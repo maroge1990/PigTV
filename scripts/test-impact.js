@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+// The test impact map: which test files a change needs (D-82). One file, runnable dry.
+//
+//   node scripts/test-impact.js record [--map <file>]           run every test file traced; write the map
+//   node scripts/test-impact.js select [--map <file>] [--worktree | --files a b ...] [--format text|list]
+//   node scripts/test-impact.js run    [--map <file>] [--worktree | --files a b ...]
+//
+// `record` runs `node --test` over test/*.test.js exactly as `npm test` does (same reporter, same exit code),
+// with scripts/test-impact-trace.js preloaded into every node process: each repo file a test file loads or
+// reads, in itself, the server it starts, its children and workers, is noted. The map says, per test file,
+// what it touched, and which commit it was built at. A full run is the only way the map is made.
+//
+// `select` diffs from the commit the map was built at (never from an older or unrelated base: a test that
+// came to read a new file did so through a change made since, which the diff then holds), adds the working
+// tree's changes with --worktree, and turns that list of changed files into test files. It FAILS OPEN: anything it cannot judge runs
+// every test file (no map, an unreadable diff, a changed file that no test read and that is not on the
+// IGNORED list, the runner or its own tracer, package files). It can also run nothing: a change to docs, or
+// to the build number alone, needs no test. It never decides for GitHub's gate or a release: those run
+// everything (docs/TESTING.md).
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync, spawnSync } = require('node:child_process');
+
+const ROOT = path.join(__dirname, '..');
+const DEFAULT_MAP = path.join(ROOT, '.test-impact.json');
+const TRACER = path.join(__dirname, 'test-impact-trace.js');
+const MAP_VERSION = 1;
+// A map more commits behind HEAD than this is rebuilt by a full run rather than trusted for a long diff.
+const MAX_MAP_AGE = 40;
+
+// Changed files no test needs when no test read them. Anything else unread runs the full suite.
+const IGNORED = [/^docs\//, /\.md$/, /^\.github\/ISSUE_TEMPLATE\//, /^\.gitignore$/, /^\.env\.example$/, /^LICENSE$/];
+// Changed files that always run the full suite: what every test runs on, or the selection itself.
+const FULL = [/^package(-lock)?\.json$/, /^Dockerfile$/, /^\.dockerignore$/, /^docker\//, /^\.github\/workflows\//,
+    /^scripts\/test-impact(-trace)?\.js$/];
+
+function testFiles(root = ROOT) {
+    return fs.readdirSync(path.join(root, 'test')).filter((f) => f.endsWith('.test.js')).sort().map((f) => `test/${f}`);
+}
+
+/**
+ * changed: repo-relative paths (null when the diff could not be had). map: a recorded map (or null).
+ * opts.buildOnly: server/version.js changed in its build number only. opts.exists(file), opts.allTests.
+ * Returns { mode: 'full' | 'selected' | 'none', reason, run: [test files], why: { test: [changed files] } }.
+ */
+function plan(changed, map, opts = {}) {
+    const allTests = opts.allTests || testFiles();
+    const exists = opts.exists || ((f) => fs.existsSync(path.join(ROOT, f)));
+    const full = (reason) => ({ mode: 'full', reason, run: allTests, why: {} });
+    if (!Array.isArray(changed)) return full('no usable list of changed files');
+    if (!map || map.version !== MAP_VERSION || !map.tests || typeof map.tests !== 'object') return full('no test impact map (run: node scripts/test-impact.js record)');
+
+    // file -> test files that read it; folder/ -> test files that listed it
+    const readers = new Map();
+    for (const [test, files] of Object.entries(map.tests)) {
+        for (const f of files) {
+            if (!readers.has(f)) readers.set(f, []);
+            readers.get(f).push(test);
+        }
+    }
+    const pick = new Map();
+    const add = (test, because) => {
+        if (!allTests.includes(test)) return;
+        if (!pick.has(test)) pick.set(test, []);
+        pick.get(test).push(because);
+    };
+    for (const f of changed) {
+        if (typeof f !== 'string' || !f || f.startsWith('/') || f.split('/').includes('..')) return full(`not a repo path: ${f}`);
+        if (FULL.some((re) => re.test(f))) return full(`${f} changed (every test depends on it)`);
+        if (f === 'server/version.js' && opts.buildOnly) continue;
+        if (/^test\/[^/]+\.test\.js$/.test(f)) {
+            if (exists(f)) add(f, f);
+            continue;
+        }
+        const direct = readers.get(f) || [];
+        const listed = readers.get(path.posix.dirname(f) + '/') || [];
+        for (const t of direct) add(t, f);
+        for (const t of listed) add(t, f);
+        if (direct.length || IGNORED.some((re) => re.test(f))) continue;
+        if (!exists(f) && !listed.length) continue;      // removed, and no test ever read it
+        return full(`no test read ${f}${listed.length ? ' (a test lists its folder, but a new file may matter to more)' : ''}`);
+    }
+    // A test file the map has never seen (new since the map was made) runs if it was changed; it is picked above.
+    if (!pick.size) return { mode: 'none', reason: 'no test reads any changed file', run: [], why: {} };
+    const run = allTests.filter((t) => pick.has(t));
+    return { mode: 'selected', reason: `${run.length} of ${allTests.length} test files read a changed file`, run, why: Object.fromEntries(pick) };
+}
+
+function git(args) {
+    return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+}
+
+/** Files changed since `base`, an ancestor of HEAD (committed; with --worktree also staged, unstaged and untracked). */
+function changedSince(base, worktree) {
+    try {
+        const out = new Set(git(['diff', '--name-only', '--no-renames', base, 'HEAD']).split('\n').filter(Boolean));
+        if (worktree) {
+            for (const f of git(['diff', '--name-only', '--no-renames', 'HEAD']).split('\n').filter(Boolean)) out.add(f);
+            for (const f of git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean)) out.add(f);
+        }
+        return [...out].sort();
+    } catch { return null; }
+}
+
+/** Every changed line of server/version.js is the BUILD constant. */
+function buildOnly(base, worktree) {
+    try {
+        const diff = git(worktree ? ['diff', '-U0', base, '--', 'server/version.js'] : ['diff', '-U0', base, 'HEAD', '--', 'server/version.js']);
+        const lines = diff.split('\n').filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---) /.test(l));
+        return lines.length > 0 && lines.every((l) => /^[+-]const BUILD = '\d{4}';$/.test(l));
+    } catch { return false; }
+}
+
+function readMap(file) {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+function record(mapFile) {
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pigtv-impact-'));
+    const tests = testFiles();
+    const env = { ...process.env, PIGTV_IMPACT_REPO: ROOT, PIGTV_IMPACT_DIR: dir,
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require "${TRACER}"`.trim() };
+    delete env.PIGTV_IMPACT_TEST;
+    delete env.NODE_TEST_CONTEXT;
+    const started = Date.now();
+    const res = spawnSync(process.execPath, ['--test', ...tests], { cwd: ROOT, env, stdio: 'inherit' });
+    const map = { version: MAP_VERSION, commit: null, builtAt: new Date().toISOString(), passed: res.status === 0,
+        seconds: Math.round((Date.now() - started) / 1000), tests: {} };
+    // The MacBook gate runs an exported tree with no .git: it passes the commit it exported.
+    map.commit = process.env.PIGTV_IMPACT_COMMIT || null;
+    if (!map.commit) try { map.commit = git(['rev-parse', 'HEAD']).trim(); } catch { /* stays null: select then runs everything */ }
+    for (const t of tests) {
+        const raw = path.join(dir, t.replace(/[^A-Za-z0-9._-]/g, '_') + '.txt');
+        const seen = new Set();
+        let lines = [];
+        try { lines = fs.readFileSync(raw, 'utf8').split('\n'); } catch { /* touched nothing traced */ }
+        for (const rel of lines) {
+            if (!rel || rel === t) continue;
+            let st;
+            try { st = fs.statSync(path.join(ROOT, rel)); } catch { continue; }   // a file made by the test, gone
+            seen.add(st.isDirectory() ? rel.replace(/\/?$/, '/') : rel);
+        }
+        map.tests[t] = [...seen].sort();
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.writeFileSync(mapFile, JSON.stringify(map) + '\n');
+    console.log(`test-impact: map of ${tests.length} test files written to ${path.relative(ROOT, mapFile) || mapFile}${map.passed ? '' : ' (the run failed; the map is still what each file read)'}`);
+    return res.status === null ? 1 : res.status;
+}
+
+function arg(argv, name) {
+    const i = argv.indexOf(name);
+    return i < 0 ? undefined : argv[i + 1];
+}
+
+function planFromArgs(argv) {
+    const map = readMap(path.resolve(arg(argv, '--map') || DEFAULT_MAP));
+    try {
+        const fi = argv.indexOf('--files');
+        if (fi >= 0) {
+            const rest = argv.slice(fi + 1);
+            const end = rest.findIndex((a) => a.startsWith('--'));
+            return plan(end < 0 ? rest : rest.slice(0, end), map, { buildOnly: argv.includes('--build-only') });
+        }
+        if (!map || !/^[0-9a-f]{40}$/.test(map.commit || '')) return plan(null, map);
+        try { git(['merge-base', '--is-ancestor', map.commit, 'HEAD']); }
+        catch { return { mode: 'full', reason: `the map's commit ${map.commit.slice(0, 7)} is not in this branch's history`, run: testFiles(), why: {} }; }
+        const age = Number(git(['rev-list', '--count', `${map.commit}..HEAD`]).trim());
+        if (age > MAX_MAP_AGE) return { mode: 'full', reason: `the map is ${age} commits old (over ${MAX_MAP_AGE}): a full run rebuilds it`, run: testFiles(), why: {} };
+        const worktree = argv.includes('--worktree');
+        const changed = changedSince(map.commit, worktree);
+        return plan(changed, map, { buildOnly: changed ? buildOnly(map.commit, worktree) : false });
+    } catch (err) { return { mode: 'full', reason: `error: ${err.message}`, run: testFiles(), why: {} }; }
+}
+
+function main(argv) {
+    const cmd = argv[0];
+    if (cmd === 'record') return record(path.resolve(arg(argv, '--map') || DEFAULT_MAP));
+    if (cmd !== 'select' && cmd !== 'run') {
+        console.error('usage: node scripts/test-impact.js record|select|run [--map <file>] [--worktree | --files a b ...] [--format text|list]');
+        return 2;
+    }
+    const p = planFromArgs(argv.slice(1));
+    if (cmd === 'select') {
+        if (arg(argv, '--format') === 'list') console.log(p.run.join(' '));
+        else {
+            console.log(`mode: ${p.mode} (${p.reason})`);
+            if (p.mode === 'selected') for (const t of p.run) console.log(`  ${t}  <- ${[...new Set(p.why[t])].slice(0, 3).join(', ')}`);
+        }
+        return 0;
+    }
+    console.log(`test-impact: ${p.mode} (${p.reason})`);
+    if (p.mode === 'none') return 0;
+    const res = spawnSync(process.execPath, ['--test', ...p.run], { cwd: ROOT, stdio: 'inherit' });
+    return res.status === null ? 1 : res.status;
+}
+
+if (require.main === module) process.exitCode = main(process.argv.slice(2));
+module.exports = { plan, IGNORED, FULL, MAP_VERSION, MAX_MAP_AGE, testFiles };

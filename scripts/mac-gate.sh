@@ -4,17 +4,23 @@
 #   bash scripts/mac-gate.sh              test the commit (HEAD, via git archive): exactly what a push would carry
 #   bash scripts/mac-gate.sh --worktree   test the working tree (tracked + untracked) for a pre-commit run
 #   bash scripts/mac-gate.sh --only "test/a.test.js test/b.test.js"   rerun just those files (record says tier "only")
+#   bash scripts/mac-gate.sh --changed [--worktree]   the test files the change needs, from the test impact map, then
+#                                                     verify-build.sh (D-82); runs the full tier when the map can't judge
+#
+# The full tier records the test impact map as it runs (scripts/test-impact.js record) and copies it back to
+# .test-impact.json here, so the next --changed run diffs from the commit that map was built at.
 #
 # PIGTV_MAC_HOST (default mac) and PIGTV_MAC_SSH_OPTS (e.g. "-o HostName=<ip>") say how to reach the Mac.
 # Output goes to .gate-logs/; one record line per run is appended to .gate-log. Exit 0 only on PASS, 3 if the Mac is unreachable.
 set -u
 cd "$(dirname "$0")/.."
-REPO=server; MODE=commit; ONLY=""
+REPO=server; MODE=commit; ONLY=""; CHANGED=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --worktree) MODE=worktree ;;
         --only) ONLY="${2:-}"; shift ;;
-        *) echo "usage: bash scripts/mac-gate.sh [--worktree] [--only \"test files\"]" >&2; exit 2 ;;
+        --changed) CHANGED=1 ;;
+        *) echo "usage: bash scripts/mac-gate.sh [--worktree] [--only \"test files\" | --changed]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -27,6 +33,17 @@ if ! mac true 2>/dev/null; then echo "mac-gate: cannot reach the Mac (host '$HOS
 
 if [ "$MODE" = worktree ]; then WHAT="worktree (dirty)"; else WHAT="$(git rev-parse --short HEAD)"; fi
 TIER=full; [ -n "$ONLY" ] && TIER=only
+if [ "$CHANGED" = 1 ] && [ -z "$ONLY" ]; then
+    # The plan is made here (git is here; the map is the copy the last full gate brought back) and is printed in the log.
+    WT=""; [ "$MODE" = worktree ] && WT="--worktree"
+    PLAN="$(node scripts/test-impact.js select $WT)"
+    echo "$PLAN"
+    case "$PLAN" in
+        "mode: selected"*) TIER=changed; ONLY="$(node scripts/test-impact.js select $WT --format list)" ;;
+        "mode: none"*) TIER=changed; ONLY="-" ;;
+        *) TIER=full ;;
+    esac
+fi
 mkdir -p .gate-logs
 LOG=".gate-logs/$(date -u +%Y%m%dT%H%M%SZ)-$REPO-$TIER.log"
 B='$HOME/pigtv-build'; G="$B/gate-$REPO"
@@ -49,12 +66,12 @@ START=$(date +%s)
     mac "mkdir -p $G && rm -rf $G/src && mkdir -p $G/src"
     if [ "$MODE" = worktree ]; then
         rsync -a -e "ssh ${SSH_OPTS[*]}" --exclude .git --exclude node_modules --exclude data --exclude user_data --exclude coverage \
-            --exclude .gate-log --exclude .gate-logs --exclude .claude ./ "$HOST:pigtv-build/gate-server/src/" || exit 1
+            --exclude .gate-log --exclude .gate-logs --exclude .test-impact.json --exclude .claude ./ "$HOST:pigtv-build/gate-server/src/" || exit 1
     else
         git archive HEAD | mac "tar -x -C $G/src"
     fi
     echo "== run on the Mac"
-    mac "REPO_G=$G ONLY='$ONLY' sh -s" <<'REMOTE'
+    mac "REPO_G=$G ONLY='$ONLY' TIER=$TIER IMPACT_COMMIT=$(git rev-parse HEAD) sh -s" <<'REMOTE'
 export PATH=/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:$PATH
 unset PIGTV_SKIP_PERF
 # a throwaway TMPDIR: a full /tmp hangs tests (AGENTS memory)
@@ -71,10 +88,16 @@ else
 fi
 ln -s "$REPO_G/node_modules" node_modules
 RC=0
-if [ -n "$ONLY" ]; then
+if [ "$TIER" = only ]; then
     echo "== node --test $ONLY"; node --test $ONLY || RC=1
+elif [ "$TIER" = changed ]; then
+    if [ "$ONLY" = "-" ]; then echo "== no test file reads a changed file"
+    else echo "== node --test (the change's test files, speed budgets on) $ONLY"; node --test $ONLY || RC=1; fi
+    echo "== verify-build.sh"; bash scripts/verify-build.sh . || { RC=1; echo "GATE-STEP-FAILED verify-build"; }
 else
-    echo "== npm test (speed budgets on)"; npm test || RC=1
+    # npm test, traced: every test file with the speed budgets on, and the test impact map as a by-product (D-82)
+    echo "== every test file (speed budgets on), recording the test impact map"
+    PIGTV_IMPACT_COMMIT="$IMPACT_COMMIT" node scripts/test-impact.js record --map "$REPO_G/impact-map.json" || RC=1
     echo "== verify-build.sh"; bash scripts/verify-build.sh . || { RC=1; echo "GATE-STEP-FAILED verify-build"; }
 fi
 rm -rf "$TMPDIR"
@@ -84,6 +107,8 @@ REMOTE
 } >"$LOG" 2>&1
 RC=$?
 SECS=$(( $(date +%s) - START ))
+# A full run's map comes back for the next --changed plan (a worktree run's map still diffs from HEAD, plus the tree).
+[ "$TIER" = full ] && scp -q "${SSH_OPTS[@]}" "$HOST:pigtv-build/gate-$REPO/impact-map.json" .test-impact.json 2>/dev/null || true
 
 if [ $RC = 0 ] && grep -q "^GATE-RESULT PASS" "$LOG"; then RES=PASS; else RES=FAIL; RC=1; fi
 # failed test names: spec reporter "✖ name" or TAP "not ok N - name"; first 10, unique, skipping the file-level and summary lines

@@ -34,12 +34,22 @@ The protocol for both repos: which tier proves what, who runs it, and the tools.
 
 | Job | Where | When |
 |---|---|---|
-| Server tests with the speed budgets on, and `verify-build.sh` | MacBook | Before each push |
+| Server tests the change needs (test impact map, D-82), speed budgets on, and `verify-build.sh` | MacBook | Before each push |
+| Every server test file, which also rebuilds the map | MacBook | When `--changed` can't judge, at least every 40 commits, and before a `:release` tag |
 | Server image build and its tests | GitHub | Every functional push; watched, a red run is fixed or reverted at once |
 | Apple unit tests (tvOS, iPad, iPhone), interface tests and speed tests | MacBook | Before each push |
 | Apple tests on GitHub | GitHub | After the push; a backstop, not blocking, not watched |
 | TestFlight build | Xcode Cloud | One run per finished set (D-75) |
 | Screenshots and device-like checks | Unraid rig | Unchanged (T3) |
+
+**The test impact map** (D-82, `scripts/test-impact.js`): a full gate run records, for each test file, every repo file it
+loaded or read (itself, the server it started, its children and workers; sandbox copies map back to `server/`), and
+copies the map back as `.test-impact.json` (not in git). `bash scripts/mac-gate.sh --changed` diffs from the commit that
+map was built at and runs the test files that read a changed file, plus any changed test file; docs and a
+build-number-only `server/version.js` need none. It fails open to every file: no map, a map over 40 commits old or off
+this branch, package files, the workflows, the selector itself, or any changed file no test read (a new module too, until
+the next full run maps it). `node scripts/test-impact.js select --files <paths>` shows a plan dry. What it can't see: what
+a non-node tool reads beyond its arguments, and which lines of a file a test uses; GitHub's gate stays the full suite.
 
 The MacBook (M1 Air, 8 cores, 8 GB, Xcode 27.2, Node 24, ffmpeg 9.0.2) is reached with `ssh mac`; if that fails, try
 192.168.1.35, then 192.168.1.146, then ask Mark: never push ungated. The tree is rsynced to `mac:~/pigtv-build/`; git is
