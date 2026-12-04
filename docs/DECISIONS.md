@@ -912,3 +912,16 @@ reviews.
   batch 2 closes on Mark's readout from one TestFlight build ("after" only: Mark chose not to install a measuring-only
   build first, so "before" on the device is by feel). The frame gap just over 100 ms that the simulator shows in
   nearly every scenario, idle included, is not a target until its cause is known.
+
+### D-82. The MacBook gate runs the test files a change needs, from a test impact map (4 Dec 2026; Mark)
+
+- **Context:** the 4 Dec audit (https://claude.ai/artifact/GmWyy8UcaZ7Z7m8VkCCGB6): every push ran all 353 test files on the
+  MacBook, whatever it touched. Replayed over the last 335 code commits, running only the test files that read a changed
+  file would have taken 32% of the test time (the median commit 5%) and picked 498 of the 499 test files those commits
+  edited. A hand-kept list (D-50) or the `require` graph can't do this: 31 server modules form one cycle, and 181 test
+  files load the server from a temp copy.
+- **Choice:** a full gate run records, per test file, the repo files it loaded or read (`scripts/test-impact.js`); before a
+  push the gate runs `--changed`: the test files that read a changed file, any changed test file, and `verify-build.sh`.
+  It fails open to every file when it can't judge. A full run is still made when it falls back, at least every 40 commits,
+  and before a `:release` tag. GitHub's gate stays the full suite: it is the only route to a published image.
+- **Consequence:** amends D-77 (the MacBook's server tier before a push); [`TESTING.md`](TESTING.md) › The test impact map.

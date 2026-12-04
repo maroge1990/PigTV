@@ -13,3 +13,4 @@ transcode-cache/
 CLAUDE.local.md
 .gate-log
 .gate-logs/
+.test-impact.json

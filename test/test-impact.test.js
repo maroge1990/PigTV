@@ -1,0 +1,123 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { plan, MAP_VERSION } = require('../scripts/test-impact');
+const { repoPath } = require('../scripts/test-impact-trace');
+
+// D-82: the test impact map picks the test files a change needs, and fails open.
+const ALL = ['test/a.test.js', 'test/b.test.js', 'test/c.test.js', 'test/new.test.js'];
+const MAP = {
+    version: MAP_VERSION,
+    tests: {
+        'test/a.test.js': ['server/db.js', 'server/services/x.js', 'docs/CLIENT-CONTRACT.md'],
+        'test/b.test.js': ['server/db.js', 'public/js/app.js', 'server/version.js'],
+        'test/c.test.js': ['public/js/', 'test/fixtures/clip.ts'],
+    },
+};
+const EXISTS = new Set(['server/db.js', 'server/services/x.js', 'public/js/app.js', 'public/js/new.js', 'server/version.js',
+    'test/a.test.js', 'test/new.test.js', 'scripts/relay-rig.js', 'docs/PRODUCT.md', 'README.md', 'test/fixtures/clip.ts']);
+const opts = (extra = {}) => ({ allTests: ALL, exists: (f) => EXISTS.has(f), ...extra });
+
+test('a changed file runs exactly the test files that read it', () => {
+    const p = plan(['server/services/x.js'], MAP, opts());
+    assert.equal(p.mode, 'selected');
+    assert.deepEqual(p.run, ['test/a.test.js']);
+    assert.deepEqual(plan(['server/db.js'], MAP, opts()).run, ['test/a.test.js', 'test/b.test.js']);
+    assert.deepEqual(plan(['test/fixtures/clip.ts'], MAP, opts()).run, ['test/c.test.js']);
+});
+
+test('a changed test file runs itself, also one the map has never seen; a deleted one runs nothing', () => {
+    assert.deepEqual(plan(['test/new.test.js'], MAP, opts()).run, ['test/new.test.js']);
+    assert.deepEqual(plan(['test/a.test.js', 'server/services/x.js'], MAP, opts()).run, ['test/a.test.js']);
+    assert.equal(plan(['test/gone.test.js'], MAP, opts()).mode, 'none');
+});
+
+test('docs and a build-number-only version.js need no test, unless a test reads them', () => {
+    assert.equal(plan(['docs/PRODUCT.md', 'README.md'], MAP, opts()).mode, 'none');
+    assert.equal(plan(['server/version.js'], MAP, opts({ buildOnly: true })).mode, 'none');
+    assert.deepEqual(plan(['server/version.js'], MAP, opts()).run, ['test/b.test.js'], 'any other change to it runs its readers');
+    assert.deepEqual(plan(['docs/CLIENT-CONTRACT.md'], MAP, opts()).run, ['test/a.test.js'], 'a doc a test reads runs that test');
+});
+
+test('a new file in a folder a test lists runs that test, and still fails open', () => {
+    // public/js/new.js: no test read it, but test c lists the folder. A new file may be loaded by more than c.
+    const p = plan(['public/js/new.js'], MAP, opts());
+    assert.equal(p.mode, 'full');
+    assert.match(p.reason, /no test read public\/js\/new\.js/);
+});
+
+test('it fails open: no map, an old map, no diff, an unread file, package files, the selector itself', () => {
+    const full = (changed, map = MAP) => plan(changed, map, opts()).mode;
+    assert.equal(full(['server/db.js'], null), 'full');
+    assert.equal(full(['server/db.js'], { ...MAP, version: MAP_VERSION + 1 }), 'full');
+    assert.equal(full(null), 'full');
+    assert.equal(full(['scripts/relay-rig.js']), 'full', 'a file no test reads is not judged');
+    for (const f of ['package.json', 'package-lock.json', 'Dockerfile', '.github/workflows/test.yml', 'scripts/test-impact.js',
+        'scripts/test-impact-trace.js']) {
+        assert.equal(full([f, 'server/db.js']), 'full', f);
+    }
+    assert.equal(full(['../outside.js']), 'full');
+    assert.equal(full(['/etc/passwd']), 'full');
+});
+
+test('a removed file no test read runs nothing; one that was read runs its readers', () => {
+    assert.equal(plan(['server/services/removed.js'], MAP, opts()).mode, 'none');
+    const map = { ...MAP, tests: { ...MAP.tests, 'test/a.test.js': [...MAP.tests['test/a.test.js'], 'server/services/removed.js'] } };
+    assert.deepEqual(plan(['server/services/removed.js'], map, opts()).run, ['test/a.test.js']);
+});
+
+test('a sandbox copy maps back to the repo; node_modules and builtins are not noted', () => {
+    const repo = '/home/me/PigTV';
+    assert.equal(repoPath('/home/me/PigTV/server/db.js', repo), 'server/db.js');
+    assert.equal(repoPath('/tmp/pigtv-access-abc/server/services/x.js', repo), 'server/services/x.js');
+    assert.equal(repoPath('/tmp/pigtv-x/public/js/app.js', repo), 'public/js/app.js');
+    assert.equal(repoPath('/home/me/PigTV/node_modules/express/index.js', repo), null);
+    assert.equal(repoPath('/tmp/s/node_modules/server/x.js', repo), null);
+    assert.equal(repoPath('node:fs', repo), null);
+    assert.equal(repoPath('/tmp/elsewhere/file.txt', repo), null);
+});
+
+test('the tracer notes what each test file and its node children read, even a child given its own environment', () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-impact-'));
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-impact-out-'));
+    try {
+        fs.mkdirSync(path.join(repo, 'test'));
+        fs.mkdirSync(path.join(repo, 'server'));
+        fs.mkdirSync(path.join(repo, 'public'));
+        fs.writeFileSync(path.join(repo, 'server', 'mod.js'), 'module.exports = 1;\n');
+        fs.writeFileSync(path.join(repo, 'public', 'page.css'), 'body {}\n');
+        fs.writeFileSync(path.join(repo, 'server', 'child.js'),
+            "require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'page.css'));\n");
+        fs.writeFileSync(path.join(repo, 'server', 'other.js'), 'module.exports = 2;\n');
+        // a second file in the same run: the runner is no test file, so each file keeps its own list
+        fs.writeFileSync(path.join(repo, 'test', 'second.test.js'), "require('../server/other.js');\n");
+        fs.writeFileSync(path.join(repo, 'test', 'probe.test.js'), [
+            "require('../server/mod.js');",
+            "const { spawnSync } = require('child_process');",
+            // a minimal environment and its own NODE_OPTIONS: the child must still be traced
+            "const r = spawnSync(process.execPath, [require('path').join(__dirname, '..', 'server', 'child.js')], { env: { NODE_OPTIONS: '--no-warnings' } });",
+            "if (r.status !== 0) throw new Error('child failed');",
+            '',
+        ].join('\n'));
+        const tracer = path.join(__dirname, '..', 'scripts', 'test-impact-trace.js');
+        const env = { ...process.env, PIGTV_IMPACT_REPO: repo, PIGTV_IMPACT_DIR: out, NODE_OPTIONS: `--require "${tracer}"` };
+        delete env.PIGTV_IMPACT_TEST;
+        delete env.NODE_TEST_CONTEXT;   // this file runs under the test runner: the inner run is a run of its own
+        const res = spawnSync(process.execPath, ['--test', 'test/probe.test.js', 'test/second.test.js'], { cwd: repo, env, encoding: 'utf8' });
+        assert.equal(res.status, 0, res.stdout + res.stderr);
+        const noted = fs.readFileSync(path.join(out, 'test_probe.test.js.txt'), 'utf8').split('\n').filter(Boolean);
+        assert.ok(noted.includes('server/mod.js'), noted.join(','));
+        assert.ok(noted.includes('server/child.js'), 'what a child is started on');
+        assert.ok(noted.includes('public/page.css'), 'what the child read');
+        assert.ok(!noted.includes('server/other.js'), 'what another test file read is not this one\'s');
+        const second = fs.readFileSync(path.join(out, 'test_second.test.js.txt'), 'utf8').split('\n').filter(Boolean);
+        assert.ok(second.includes('server/other.js'), second.join(','));
+        assert.ok(!second.includes('server/mod.js'));
+    } finally {
+        fs.rmSync(repo, { recursive: true, force: true });
+        fs.rmSync(out, { recursive: true, force: true });
+    }
+});

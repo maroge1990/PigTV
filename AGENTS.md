@@ -26,7 +26,7 @@ Repos (public): `github.com/maroge1990/PigTV` and `…/PigTV-Swift` (its own `AG
 export PATH="/opt/homebrew/opt/node@24/bin:$PATH"   # Node 24: the default node 26 can't build better-sqlite3 12
 npm ci
 npm test                          # every test file, in parallel (~70 s); the push gate runs on the MacBook (D-77)
-node --test test/<name>.test.js   # one file
+node --test test/<name>.test.js   # one file; `node scripts/test-impact.js run --worktree`: the files your change needs (D-82)
 bash scripts/verify-build.sh .    # what tests can't check: placement, things that must not come back, image, CI, doc sizes (web strings: test/web-static-strings.test.js)
 npm start                         # http://localhost:3000
 ```
@@ -46,9 +46,9 @@ goes in its commit message, not the docs.
 ## How changes ship
 
 **Claude commits to `main` and pushes it once the batch has passed its reviews** (D-34). No feature branches.
-1. Make each fix with its test and run the targeted tests. The full gates (`npm test`, budgets on, `verify-build.sh`)
-   run on the MacBook (`ssh mac`, rsync to `~/pigtv-build/`) before the review round and every push (D-77); if it can't
-   be reached, ask Mark, never push ungated.
+1. Make each fix with its test and run the targeted tests. `bash scripts/mac-gate.sh --changed` (the test files the change
+   needs, budgets on, `verify-build.sh`; every file when it can't judge, D-82) runs on the MacBook before the review round
+   and every push (D-77); if it can't be reached, ask Mark, never push ungated.
 2. A functional commit bumps `build` in `server/version.js`, and its subject starts with the number
    (`0208: what changed`). Docs-only and test-only commits have no number. Next build number: one more than `build` there (`grep "const BUILD" server/version.js`).
 3. Commits write `Refs #n`, **never** `Fixes`/`Closes` (that would close the issue on push, before it is in production).
