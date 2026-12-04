@@ -1326,3 +1326,112 @@ test('0909 (#371, Codex): a newer play arriving while the renewal\'s first playl
     assert.equal(registry.has(renewalLegs[0]), false, 'the provisional leg is retired');
     assert.equal(registry.has(newer.id), true, 'the newer play is untouched');
 });
+
+// ---- #371, the final sign-off's two mediums ---------------------------------------------------------------------------
+
+test('#371: the pin\'s feed lost for the provider\'s reason during a renewal, no standby and no backup: one fresh try at the same provider', async () => {
+    const plan = routing.plan;
+    routing.plan = async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' }); // no backup at all
+    const feed = heldFeed();
+    const s = fakeSession(); write(s, 0, 2);
+    s.stop = async () => { s.stopRequested = true; s.status = 'stopped'; };
+    const r = relay.adopt(s, ctx({ settings: shared(ctx().settings) }));
+    clearInterval(r.timer);
+    await r.ingest();
+    const pin = { endReason: null, ingest: feed, left: 0, leave() { this.left++; } };
+    const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+    const resolve = strategy.resolve;
+    const renewalLegs = [], fresh = [];
+    strategy.resolve = async (opts) => {
+        const out = await resolve(opts);
+        if (opts.sessionOptions?.relayTimeline) {
+            renewalLegs.push(out.sessionId);
+            // The feed's reconnects ran out while the renewal's first playlist was pending.
+            feed.closed = true; ingestMod._registry.delete(feed.key);
+            pin.endReason = { reason: 'upstream-lost', providerReason: true };
+        } else fresh.push({ provider: opts.providerId, joinOnly: opts.ingestSource?.joinOnly ?? null });
+        return out;
+    };
+    const notes = [];
+    const note = r.note.bind(r); r.note = (code, ...rest) => { notes.push(code); return note(code, ...rest); };
+    try {
+        await silently(() => r.switchOver('reconnected; renewing its timeline', 'reconnected', pin));
+        assert.equal(r.closed, false, `the play goes on (0909: closed, "${r.lastReason && r.lastReason.code}")`);
+        assert.equal(r.active.candidate, A, 'on the same provider');
+        assert.deepEqual(fresh, [{ provider: 1, joinOnly: null }], 'one fresh start, not bound to the lost feed');
+        assert.equal(r.active.session.options.relayTimeline, false, 'renewal off for the rest of the play');
+        assert.ok(notes.includes('renewal-failed') && notes.includes('renewal-primary-fallback'), notes.join());
+        assert.equal(registry.has(renewalLegs[0]), false, 'the renewal\'s own leg is retired');
+        assert.equal(interruptions.summary().recent[0].reason, 'renewal-failed', 'the loss is counted');
+    } finally {
+        strategy.resolve = resolve; sessions.peekSession = peek; routing.plan = plan;
+        await silently(() => r.close('test over'));
+    }
+});
+
+test('#371: the pin released (not the provider) during a renewal with no backup still ends the play, with no fresh try', async () => {
+    const plan = routing.plan;
+    routing.plan = async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' });
+    const feed = heldFeed();
+    const s = fakeSession(); write(s, 0, 2);
+    s.stop = async () => { s.stopRequested = true; s.status = 'stopped'; };
+    const r = relay.adopt(s, ctx({ settings: shared(ctx().settings) }));
+    clearInterval(r.timer);
+    await r.ingest();
+    const pin = { endReason: null, ingest: feed, left: 0, leave() { this.left++; } };
+    const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+    const resolve = strategy.resolve;
+    const fresh = [];
+    strategy.resolve = async (opts) => {
+        const out = await resolve(opts);
+        if (opts.sessionOptions?.relayTimeline) {
+            feed.closed = true; ingestMod._registry.delete(feed.key);
+            pin.endReason = { reason: 'closed', providerReason: false };
+        } else fresh.push(opts.providerId);
+        return out;
+    };
+    try {
+        await silently(() => r.switchOver('reconnected; renewing its timeline', 'reconnected', pin));
+        assert.equal(r.closed, true);
+        assert.equal(r.failed, false, 'quietly');
+        assert.deepEqual(fresh, [], 'nothing started');
+    } finally { strategy.resolve = resolve; sessions.peekSession = peek; routing.plan = plan; }
+});
+
+test('#371: two tabs of one login renewing together on their shared feed both keep playing', async () => {
+    coordinator._leases.clear();
+    const feed = heldFeed();
+    const tabs = [];
+    for (let i = 0; i < 2; i++) {
+        const s = fakeSession({ owner: 'user:1' }); write(s, 0, 2);
+        s.stop = async () => { s.stopRequested = true; s.status = 'stopped'; };
+        const r = relay.adopt(s, ctx({ settings: shared(ctx().settings), owner: 'user:1' }));
+        clearInterval(r.timer);
+        await r.ingest();
+        tabs.push({ r, pin: { endReason: null, ingest: feed, left: 0, leave() { this.left++; } } });
+    }
+    const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+    const resolve = strategy.resolve;
+    // Each renewal's session exists (registered, its first playlist pending) before either's start returns.
+    let made = 0, release;
+    const both = new Promise(res => { release = res; });
+    strategy.resolve = async (opts) => {
+        const s = fakeSession({ owner: opts.owner, providerId: opts.providerId }); write(s, 0, 1);
+        Object.assign(s.options, opts.sessionOptions || {});
+        if (++made === 2) release();
+        await both;
+        return { strategy: 'transcode', sessionId: s.id };
+    };
+    try {
+        const fallback = setTimeout(() => release(), 500); // on 0909 the second tab never gets that far
+        await silently(() => Promise.all(tabs.map(({ r, pin }) => r.switchOver('reconnected; renewing its timeline', 'reconnected', pin))));
+        clearTimeout(fallback);
+        for (const [i, { r }] of tabs.entries()) {
+            assert.equal(r.closed, false, `tab ${i + 1} keeps playing (0909: closed, read the other tab's renewal as a newer play)`);
+            assert.equal(r.switches, 1, `tab ${i + 1} renewed`);
+        }
+    } finally {
+        strategy.resolve = resolve; sessions.peekSession = peek;
+        for (const { r } of tabs) await silently(() => r.close('test over'));
+    }
+});

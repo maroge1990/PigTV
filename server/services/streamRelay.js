@@ -517,7 +517,10 @@ class Relay {
                         // otherwise live play. Try it once with renewal disabled, retaining normal
                         // admission/takeover and resolve-deadline checks.
                         // A pin ended by anything else (a viewer replacement, shutdown) still ends the play.
-                        const pinUsable = pin && (!pin.endReason || (pin.ingest && this.reclaimedPins.has(pin.ingest.key)));
+                        // #371: a pin whose feed the provider lost (its reconnects ran out) is a lost feed, not a release: one
+                        // fresh try at the same provider, as renewal off would make (a plain start, not bound to that feed).
+                        const pinUsable = pin && (!pin.endReason || pin.endReason.providerReason === true
+                            || (pin.ingest && this.reclaimedPins.has(pin.ingest.key)));
                         if (!next && (code === 'renewal-budget' || code === 'renewal-failed') && !this.closed && pinUsable) {
                             next = await this.startCold([old.candidate]);
                             if (next) this.note('renewal-primary-fallback', `no backup available; continuing on ${this.providerOf(next)} with renewal disabled`);
@@ -646,7 +649,8 @@ class Relay {
                 refusedRetryDelaysMs: [1000],
                 deadlineAt: Math.min(deadlineAt ?? Infinity, Date.now() + START_DEADLINE_MS),
                 timingNote: `, relay ${this.id} ${standby ? 'standby' : 'takeover'} on ${candidate.providerName}`,
-                sessionOptions: { relayTimeline: renewal && !standby && this.renewalEnabled(), channelName: ctx.channelName || null, ...(standby ? { standby: true } : {}) }
+                // #371: `relay` ties the session to this play from its birth, before it is a leg (its first playlist pending).
+                sessionOptions: { relayTimeline: renewal && !standby && this.renewalEnabled(), channelName: ctx.channelName || null, relay: this.id, ...(standby ? { standby: true } : {}) }
             });
         } catch (err) {
             if (renewalOf && err && err.ingestJoinGone) renewalOf.gone = true;
@@ -858,10 +862,14 @@ class Relay {
 
 // ---- the module -------------------------------------------------------------------------
 
-/** #371: the play a session belongs to: the relay that has it as a leg, else the session itself. */
+/**
+ * #371: the play a session belongs to: the relay that has it as a leg, or that started it (a leg not yet added, its first
+ * playlist pending: another tab's renewal of the same login), else the session itself.
+ */
 function playOf(sessionId) {
     for (const r of relays.values()) if (r.id === sessionId || r.legs.some(l => l.session.id === sessionId)) return r.id;
-    return sessionId;
+    const startedBy = sessionsModule().peekSession(sessionId)?.options?.relay;
+    return startedBy ? String(startedBy) : sessionId;
 }
 
 /**
