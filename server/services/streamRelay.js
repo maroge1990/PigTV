@@ -422,7 +422,7 @@ class Relay {
                     else routing().noteFailure(old.candidate, ctx.primaryKey);
                 } catch (e) { /* observation only */ }
             }
-            let next = null;
+            let next = null, renewalFailed = null;
             if (!planned && this.standbyReady()) {
                 // The standby is already running: join it on first, then let the old leg go.
                 next = this.promoteStandby();
@@ -435,7 +435,6 @@ class Relay {
                 else await this.retire(old);
                 if (planned) await this.ingest(); // include ffmpeg's flushed final pre-reconnect segment
                 if (this.closed) return;
-                let renewalFailed = null;
                 if (planned) {
                     // Never re-plan/promote a backup for an ingest that already recovered. A
                     // reconnect during resolve is absorbed: discard that attempt, settle again.
@@ -511,7 +510,10 @@ class Relay {
                         this.note('promoted', `standby on ${this.providerOf(next)} took over`, { state: 'promoted', provider: this.providerOf(next) });
                     } else {
                         if (this.standby) await this.dropStandby('not ready when it was needed', 'stalled');
-                        next = await this.startCold(null, null, null, false, code === 'renewal-failed' ? { exclude: old.candidate } : {});
+                        // #371 (Codex, 0911): a failed renewal's recovery keeps the renewal's snapshot of the owner's plays, so
+                        // another tab of the same login already playing is not read as a newer play (a play started since is).
+                        const known = renewalFailed ? knownPlays : null;
+                        next = await this.startCold(null, null, null, false, code === 'renewal-failed' ? { exclude: old.candidate, known } : {});
                         // The primary is still delivering: unavailable backups must
                         // not turn a renewal limit (or a failed renewal, #4) into the end of an
                         // otherwise live play. Try it once with renewal disabled, retaining normal
@@ -522,7 +524,7 @@ class Relay {
                         const pinUsable = pin && (!pin.endReason || pin.endReason.providerReason === true
                             || (pin.ingest && this.reclaimedPins.has(pin.ingest.key)));
                         if (!next && (code === 'renewal-budget' || code === 'renewal-failed') && !this.closed && pinUsable) {
-                            next = await this.startCold([old.candidate]);
+                            next = await this.startCold([old.candidate], null, null, false, { known });
                             if (next) this.note('renewal-primary-fallback', `no backup available; continuing on ${this.providerOf(next)} with renewal disabled`);
                         }
                     }
@@ -531,6 +533,12 @@ class Relay {
             if (this.closed || (planned && pin.endReason)) {
                 if (next) await this.retire(next, true);
                 if (!this.closed) await this.close('shared ingest ended during timeline restart', pin.endReason.providerReason === true);
+                return;
+            }
+            // #371 (Codex, 0911): a newer play may have arrived while the recovery's leg started: it is not published.
+            if (next && !planned && renewalFailed && newerPlay(ctx.owner, null, knownPlays)) {
+                await this.retire(next, true);
+                await this.close('the viewer is watching something else');
                 return;
             }
             if (!next) {
@@ -678,7 +686,7 @@ class Relay {
     }
 
     /** Cold start: re-plan providers, or renew only the supplied candidate using the retained slot. */
-    async startCold(sameCandidate = null, adopt = null, deadlineAt = null, renewal = false, { exclude = null, renewalOf = null } = {}) {
+    async startCold(sameCandidate = null, adopt = null, deadlineAt = null, renewal = false, { exclude = null, renewalOf = null, known = null } = {}) {
         const { ctx } = this;
         let candidates;
         try {
@@ -700,8 +708,10 @@ class Relay {
                 // it again would stop what they are watching now.
                 // A newer request still probing holds only an unbound viewer lease (Codex review of 0320):
                 // it counts too, so a fallback never takes the connection reserved for it.
-                if (coordinator().activeStreams().some(s => s.owner && s.owner === ctx.owner && s.id !== adopt && !s.warm)
-                    || (ctx.owner && coordinator().listLeases().some(l => l.purpose === 'viewer' && l.owner === ctx.owner && !l.sessionId))) {
+                // #371 (Codex, 0911): after a failed renewal, `known` (the renewal's snapshot) tells another tab apart.
+                if (known ? newerPlay(ctx.owner, adopt, known)
+                    : (coordinator().activeStreams().some(s => s.owner && s.owner === ctx.owner && s.id !== adopt && !s.warm)
+                    || (ctx.owner && coordinator().listLeases().some(l => l.purpose === 'viewer' && l.owner === ctx.owner && !l.sessionId)))) {
                     this.close('the viewer is watching something else');
                     return STOP;
                 }

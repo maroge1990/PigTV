@@ -301,7 +301,10 @@ reconnect renew-stall sync long` (A's reconnected feed sends a burst, then nothi
 (`failed`, `no-candidate`) and is promoted to the standby on 0904's (A/V 0 ms across the join); without `standby`, the
 provider walk takes B. The wait for the renewal's deadline is still part of the gap (22–31 s on the rig): the player's
 30 s hold covers most of it. Renewal stays off by default (D-25).
-**Known limitation (renewal on only):** the fallback has no supersession check of its own beyond the cold start's, which
+**Supersession after a failed renewal (0912, #371):** the fallback's cold starts check the renewal's snapshot of the
+owner's plays, before admission and again before the new leg is published, so another tab of the same login already
+playing does not stop the fresh try; a play started since still ends it. **Known limitation (renewal on only, before
+0912):** the fallback had no supersession check of its own beyond the cold start's, which
 treats any other session or pending viewer lease of the same owner key as a newer play; for a plain login that key is
 shared by every tab, so a wider use (tried in 0905–0906) ended plays wrongly and was taken out in 0907. A newer play of the
 same device that arrives while a failed renewal's fallback promotes the standby or starts a leg can therefore leave two

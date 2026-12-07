@@ -1435,3 +1435,51 @@ test('#371: two tabs of one login renewing together on their shared feed both ke
         for (const { r } of tabs) await silently(() => r.close('test over'));
     }
 });
+
+test('#371 (Codex, 0911): an older tab of the same login does not stop the fresh try after the provider lost the pinned feed; a newer play still does', async () => {
+    for (const newer of [false, true]) {
+        coordinator._leases.clear();
+        registry.clear(); started = [];
+        const plan = routing.plan;
+        routing.plan = async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' });
+        const olderTab = fakeSession({ owner: 'user:1', providerId: 1 }); write(olderTab, 0, 1);
+        const feed = heldFeed();
+        const s = fakeSession({ owner: 'user:1' }); write(s, 0, 2);
+        s.stop = async () => { s.stopRequested = true; s.status = 'stopped'; };
+        const r = relay.adopt(s, ctx({ settings: shared(ctx().settings), owner: 'user:1' }));
+        clearInterval(r.timer);
+        await r.ingest();
+        const pin = { endReason: null, ingest: feed, left: 0, leave() { this.left++; } };
+        const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+        const resolve = strategy.resolve;
+        const fresh = [];
+        let made = null;
+        strategy.resolve = async (opts) => {
+            const out = await resolve(opts);
+            registry.get(out.sessionId).options.relay = opts.sessionOptions?.relay;
+            if (opts.sessionOptions?.relayTimeline) {
+                feed.closed = true; ingestMod._registry.delete(feed.key);
+                pin.endReason = { reason: 'upstream-lost', providerReason: true };
+                if (newer) { made = fakeSession({ owner: 'user:1', providerId: 2 }); write(made, 0, 1); }
+            } else fresh.push(opts.providerId);
+            return out;
+        };
+        try {
+            await silently(() => r.switchOver('reconnected; renewing its timeline', 'reconnected', pin));
+            if (!newer) {
+                assert.equal(r.closed, false, `the play goes on (1fc4127: closed, "${r.lastReason && r.lastReason.code}")`);
+                assert.deepEqual(fresh, [1], 'one fresh start on A');
+                assert.equal(r.active.candidate, A);
+            } else {
+                assert.equal(r.closed, true, 'a play started during the renewal still ends it');
+                assert.equal(r.failed, false, 'quietly');
+                assert.deepEqual(fresh, [], 'nothing started for it');
+                assert.equal(registry.has(made.id), true, 'the newer play is untouched');
+            }
+            assert.equal(registry.has(olderTab.id), true, 'the older tab is untouched');
+        } finally {
+            strategy.resolve = resolve; sessions.peekSession = peek; routing.plan = plan;
+            await silently(() => r.close('test over'));
+        }
+    }
+});
