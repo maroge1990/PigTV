@@ -177,27 +177,54 @@ test('--head plans from the commit the gate exports, not whatever HEAD is by the
     } finally { r.done(); }
 });
 
-test('a local record is clean only if HEAD and a clean tree held from before the run to after it (Codex high)', () => {
+test('only the gate makes a trusted map: a local record is never clean, whatever the tree did (Codex high)', () => {
     const cases = {
-        'nothing changes': { body: '', dirty: false, clean: true },
-        'a commit lands during the run': { body: "require('child_process').execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'during']);", dirty: false, clean: false },
-        'the tree is dirty at the start and reverted during the run': { body: "require('child_process').execFileSync('git', ['checkout', '-q', '--', 'server/x.js']);", dirty: true, clean: false },
+        'nothing changes': '',
+        'a commit lands during the run': "require('child_process').execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'during']);",
     };
-    for (const [name, c] of Object.entries(cases)) {
+    for (const [name, body] of Object.entries(cases)) {
         const r = gitRepo();
         const mapFile = path.join(r.repo, '..', `${path.basename(r.repo)}-map.json`);
         try {
-            fs.writeFileSync(path.join(r.repo, 'test', 'a.test.js'), `require('../server/x.js');\n${c.body}\n`);
+            fs.writeFileSync(path.join(r.repo, 'test', 'a.test.js'), `require('../server/x.js');\n${body}\n`);
             r.git('add', '-A'); r.git('commit', '-qm', 'A');
             const before = r.git('rev-parse', 'HEAD');
-            if (c.dirty) fs.writeFileSync(path.join(r.repo, 'server', 'x.js'), 'module.exports = 3;\n');
             const res = r.impact('record', '--map', mapFile);
             assert.equal(res.status, 0, name + ': ' + res.stdout + res.stderr);
             const map = JSON.parse(fs.readFileSync(mapFile, 'utf8'));
-            assert.equal(map.clean, c.clean, name);
+            assert.equal(map.clean, false, name);
             assert.equal(map.commit, before, `${name}: stamped with the commit the run started from`);
+            assert.match(r.impact('select', '--map', mapFile).stdout, /^mode: full/, `${name}: select does not trust it`);
         } finally { fs.rmSync(mapFile, { force: true }); r.done(); }
     }
+});
+
+test('a --head plan takes the test files and what exists from that commit, not the checkout (Codex high)', () => {
+    const r = gitRepo();
+    const mapFile = path.join(r.repo, '..', `${path.basename(r.repo)}-map.json`);
+    try {
+        fs.writeFileSync(path.join(r.repo, 'test', 'a.test.js'), "require('../server/x.js');\n");
+        r.git('add', '-A'); r.git('commit', '-qm', 'A');
+        const a = r.git('rev-parse', 'HEAD');
+        fs.writeFileSync(mapFile, JSON.stringify({ version: MAP_VERSION, passed: true, clean: true, commit: a,
+            tests: { 'test/a.test.js': ['server/x.js'] } }));
+        fs.writeFileSync(path.join(r.repo, 'test', 'new.test.js'), '// new in B\n');
+        r.git('add', '-A'); r.git('commit', '-qm', 'B adds a test');
+        const b = r.git('rev-parse', 'HEAD');
+        r.git('checkout', '-q', a);   // the checkout moved back after the gate pinned B
+        const out = r.impact('select', '--map', mapFile, '--head', b).stdout;
+        assert.match(out, /^mode: selected/, out);
+        assert.match(out, /test\/new\.test\.js/);
+        // and the other way: a test B deleted is not run because the checkout still has it
+        fs.writeFileSync(mapFile, JSON.stringify({ version: MAP_VERSION, passed: true, clean: true, commit: a,
+            tests: { 'test/a.test.js': ['server/x.js'] } }));
+        r.git('checkout', '-q', b);
+        r.git('rm', '-q', 'test/a.test.js'); r.git('commit', '-qm', 'C deletes a');
+        const c = r.git('rev-parse', 'HEAD');
+        r.git('checkout', '-q', a);
+        const out2 = r.impact('select', '--map', mapFile, '--head', c, '--format', 'list').stdout.trim();
+        assert.equal(out2, 'test/new.test.js', 'a deleted test file is not run');
+    } finally { fs.rmSync(mapFile, { force: true }); r.done(); }
 });
 
 test('the MacBook gate resolves HEAD once and exports, plans and stamps that one commit (Codex high)', () => {
