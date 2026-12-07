@@ -71,7 +71,9 @@ START=$(date +%s)
         git archive HEAD | mac "tar -x -C $G/src"
     fi
     echo "== run on the Mac"
-    mac "REPO_G=$G ONLY='$ONLY' TIER=$TIER IMPACT_COMMIT=$(git rev-parse HEAD) sh -s" <<'REMOTE'
+    # A map is trusted only from an exported commit (a worktree run's tree is not the commit it is stamped with)
+    IMPACT_CLEAN=0; [ "$MODE" = commit ] && IMPACT_CLEAN=1
+    mac "REPO_G=$G ONLY='$ONLY' TIER=$TIER IMPACT_COMMIT=$(git rev-parse HEAD) IMPACT_CLEAN=$IMPACT_CLEAN sh -s" <<'REMOTE'
 export PATH=/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:$PATH
 unset PIGTV_SKIP_PERF
 # a throwaway TMPDIR: a full /tmp hangs tests (AGENTS memory)
@@ -97,7 +99,8 @@ elif [ "$TIER" = changed ]; then
 else
     # npm test, traced: every test file with the speed budgets on, and the test impact map as a by-product (D-82)
     echo "== every test file (speed budgets on), recording the test impact map"
-    PIGTV_IMPACT_COMMIT="$IMPACT_COMMIT" node scripts/test-impact.js record --map "$REPO_G/impact-map.json" || RC=1
+    rm -f "$REPO_G/impact-map.json"   # never bring back an earlier run's map
+    PIGTV_IMPACT_COMMIT="$IMPACT_COMMIT" PIGTV_IMPACT_CLEAN="$IMPACT_CLEAN" node scripts/test-impact.js record --map "$REPO_G/impact-map.json" || RC=1
     echo "== verify-build.sh"; bash scripts/verify-build.sh . || { RC=1; echo "GATE-STEP-FAILED verify-build"; }
 fi
 rm -rf "$TMPDIR"
@@ -107,10 +110,14 @@ REMOTE
 } >"$LOG" 2>&1
 RC=$?
 SECS=$(( $(date +%s) - START ))
-# A full run's map comes back for the next --changed plan (a worktree run's map still diffs from HEAD, plus the tree).
-[ "$TIER" = full ] && scp -q "${SSH_OPTS[@]}" "$HOST:pigtv-build/gate-$REPO/impact-map.json" .test-impact.json 2>/dev/null || true
 
 if [ $RC = 0 ] && grep -q "^GATE-RESULT PASS" "$LOG"; then RES=PASS; else RES=FAIL; RC=1; fi
+# Only a passing full run of a commit replaces the map the next --changed plan trusts; a failed or worktree run
+# leaves the last trusted map as it was. Fetched to a temp name and moved into place whole.
+if [ "$TIER" = full ] && [ "$MODE" = commit ] && [ "$RES" = PASS ]; then
+    scp -q "${SSH_OPTS[@]}" "$HOST:pigtv-build/gate-$REPO/impact-map.json" .test-impact.json.tmp 2>/dev/null \
+        && mv -f .test-impact.json.tmp .test-impact.json || rm -f .test-impact.json.tmp
+fi
 # failed test names: spec reporter "✖ name" or TAP "not ok N - name"; first 10, unique, skipping the file-level and summary lines
 FAILED="$(grep -E '^\s*(✖|not ok [0-9]+ -)' "$LOG" | sed -E 's/^\s*(✖|not ok [0-9]+ -) *//; s/ \([0-9.]+ms\)$//' \
     | grep -vE '^(failing tests:|$)' | awk '!s[$0]++' | head -10 | paste -sd'|' -)"
