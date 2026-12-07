@@ -1574,21 +1574,16 @@ function onCaptureStall(entry, quietMs) {
     setTimeout(() => { if (proc.exitCode === null && proc.signalCode === null) { try { proc.kill('SIGKILL'); } catch (e) { /* gone */ } } }, 5000).unref?.();
 }
 
-async function stopRecording(scheduledId, reasonStatus = 'completed') {
-    const entry = active.get(scheduledId);
-    if (!entry) return;
-    if (entry.hardStopTimer) clearTimeout(entry.hardStopTimer);
-    // Asked for (0177): an exit that follows is never a provider failure to fail over from.
-    entry.stopRequested = true;
-    stopStallWatch(entry); // #274: nothing left for it to notice
+// Asking a capture to stop (stopRecording): "q" (or the feed's end), SIGKILL after killAfterMs if it has not closed,
+// and never waiting past giveUpAfterMs. Audit (Dec 2026): both timers are cleared once it closes, so a stopped capture
+// holds the process open for nothing (each stop used to keep it up to 9 s).
+const stopTuning = { killAfterMs: 8000, giveUpAfterMs: 9000 };
 
-    // 0490 Codex round 1 (medium): a cancel during the shutdown wins over leaving it to resume.
-    if (reasonStatus === 'cancelled') entry.leaveForRestart = false;
-
-    await new Promise((resolve) => {
+/** Resolves when the capture has closed, or at giveUpAfterMs. */
+function closeCapture(entry) {
+    return new Promise((resolve) => {
         let resolved = false;
         let killTimer = null, safetyTimer = null;
-        // Audit (Dec 2026): the two timers go with the stop, so a stopped capture holds nothing open for 9 s after it.
         const done = () => { if (!resolved) { resolved = true; clearTimeout(killTimer); clearTimeout(safetyTimer); resolve(); } };
 
         entry.proc.once('close', done);
@@ -1600,22 +1595,38 @@ async function stopRecording(scheduledId, reasonStatus = 'completed') {
         } catch (e) {
             try { entry.proc.kill('SIGINT'); } catch (e2) { /* ignore */ }
         }
+        if (resolved) return; // closed while being asked to stop
 
         killTimer = setTimeout(() => {
             if (!resolved) {
                 try { entry.proc.kill('SIGKILL'); } catch (e) { /* ignore */ }
             }
-        }, 8000);
-
-        safetyTimer = setTimeout(done, 9000); // safety net so callers never hang forever
-        if (resolved) { clearTimeout(killTimer); clearTimeout(safetyTimer); } // closed while being asked to stop
+        }, stopTuning.killAfterMs);
+        safetyTimer = setTimeout(done, stopTuning.giveUpAfterMs); // safety net so callers never hang forever
     });
-    // #146: wait for the capture's exit handling (onPartExit; bounded), so the cancel below is the last word.
-    if (entry.exited) {
-        let bound = null;
-        await Promise.race([entry.exited, new Promise(r => { bound = setTimeout(r, shareFs.tuning.timeoutMs + 1000); })]);
-        clearTimeout(bound);
-    }
+}
+
+/** #146: wait for the capture's exit handling (onPartExit; bounded), so the cancel after it is the last word. */
+async function exitHandled(entry) {
+    if (!entry.exited) return;
+    let bound = null;
+    await Promise.race([entry.exited, new Promise(r => { bound = setTimeout(r, shareFs.tuning.timeoutMs + 1000); })]);
+    clearTimeout(bound);
+}
+
+async function stopRecording(scheduledId, reasonStatus = 'completed') {
+    const entry = active.get(scheduledId);
+    if (!entry) return;
+    if (entry.hardStopTimer) clearTimeout(entry.hardStopTimer);
+    // Asked for (0177): an exit that follows is never a provider failure to fail over from.
+    entry.stopRequested = true;
+    stopStallWatch(entry); // #274: nothing left for it to notice
+
+    // 0490 Codex round 1 (medium): a cancel during the shutdown wins over leaving it to resume.
+    if (reasonStatus === 'cancelled') entry.leaveForRestart = false;
+
+    await closeCapture(entry);
+    await exitHandled(entry);
 
     // The proc's 'close' handler registered in spawnPart (onPartExit -> onSegmentExit) runs
     // before the listener above, since it was registered first. For an explicit cancel, override
@@ -2173,6 +2184,7 @@ module.exports = {
     _recordingWouldUse: recordingWouldUse,
     _activeEntry: (id) => active.get(Number(id)), // tests: the running capture of a schedule
     _askToStop: askToStop,
+    _closeCapture: closeCapture, _exitHandled: exitHandled, _stopTuning: stopTuning, // audit: a stop's timers
     _stallWatchCount: () => stallWatchdogs.size, // #274: no part's watchdog outlives it
     _stopTimeOf: stopTimeOf, // #217: the stop the hard stop and the stop checks read
     _chooseProvider: chooseProvider, // #137: which candidate a join-only start is given
