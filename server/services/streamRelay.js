@@ -906,9 +906,25 @@ function ownPlays(owner, self) {
  * known, still probing then, counts as known), or a viewer lease taken since and not yet bound. Not `adopt`, nor a
  * warm session. A plain login is one owner across its tabs: a tab already playing is known, so never "newer".
  */
-/** #371 (0913): the owner's streams that belong to a play in `known`, other than `self`: never replaced by its recovery. */
+/**
+ * #371 (0913, 0914): what a failed renewal's recovery of play `self` must never replace: the owner's streams of a play in
+ * `known` (or bound to a lease known then, the same test as newerPlay), and its unbound viewer leases known then or naming
+ * a known play (another tab's recovery, still probing). Session and lease ids, as the coordinator lists streams in a pool.
+ */
 function knownStreams(owner, self, known) {
-    return new Set(coordinator().activeStreams().filter(s => s.owner === owner && known.plays.has(playOf(s.id)) && playOf(s.id) !== self).map(s => s.id));
+    const leases = coordinator().listLeases();
+    const knownLeaseSession = new Set(leases.filter(l => known.leases.has(l.id) && l.sessionId).map(l => l.sessionId));
+    const ids = new Set();
+    for (const s of coordinator().activeStreams()) {
+        if (s.owner !== owner) continue;
+        const play = playOf(s.id);
+        if (play !== self && (known.plays.has(play) || knownLeaseSession.has(s.id))) ids.add(s.id);
+    }
+    for (const l of leases) {
+        if (l.purpose !== 'viewer' || l.owner !== owner || l.sessionId) continue;
+        if (l.relay ? String(l.relay) !== self && known.plays.has(String(l.relay)) : known.leases.has(l.id)) ids.add(l.id);
+    }
+    return ids;
 }
 
 function newerPlay(owner, adopt, known) {

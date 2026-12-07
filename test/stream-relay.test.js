@@ -1589,3 +1589,49 @@ test('#371 (Codex, 0912): two tabs\' overlapping recoveries: one still probing i
         }
     }
 });
+
+// ---- #371, Codex sign-off of 0913 (two mediums) ----------------------------------------------------------------------
+
+/** A relay of `owner` whose old leg has gone (as in a failed renewal's recovery, before its fresh start). */
+function recovering(owner = 'user:1', settings = ctx().settings) {
+    const s = fakeSession({ owner }); write(s, 0, 2);
+    const r = relay.adopt(s, ctx({ settings, owner }));
+    clearInterval(r.timer);
+    registry.delete(s.id); s.status = 'stopped';
+    return r;
+}
+
+test('#371 (Codex, 0913): a recovery never reclaims the lease of another known tab\'s recovery still probing', async () => {
+    coordinator._leases.clear();
+    const r = recovering('user:1', { maxProviderStreams: 1, relayEnabled: true, ingestReconnectRenewal: true });
+    // The other tab's recovery holds the last slot, its lease unbound (probing), naming its relay.
+    const other = coordinator.takeLease(1, 'viewer', { owner: 'user:1', relay: 'tab-one' });
+    const known = { plays: new Set([r.id, 'tab-one']), leases: new Set() };
+    try {
+        const next = await silently(() => r.startCold([A], null, null, false, { known }));
+        assert.equal(coordinator.leaseAlive(other), true, 'the other recovery keeps its reservation (22394bf: reclaimed as a replacement)');
+        assert.equal(next, null, 'no free slot: this recovery is not admitted');
+    } finally { coordinator.releaseUnbound(other); await silently(() => r.close('test over')); }
+});
+
+test('#371 (Codex, 0913): a tab probing when the renewal began, bound since on another provider, is not replaced by the recovery', async () => {
+    coordinator._leases.clear();
+    const db = load('db');
+    const made = [await db.sources.create({ type: 'm3u', name: 'P', role: 'primary', url: 'http://p.invalid/l.m3u' }),
+        await db.sources.create({ type: 'm3u', name: 'Q', role: 'backup', url: 'http://q.invalid/l.m3u' })];
+    try {
+        const [primaryId, backupId] = db.sources.listParsed().map(x => Number(x.id));
+        const P = { ...A, providerId: primaryId };
+        const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id) || null;
+        const r = recovering();
+        const lease = coordinator.takeLease(backupId, 'viewer', { owner: 'user:1' });
+        const known = { plays: new Set([r.id]), leases: new Set([lease.id]) }; // probing at the snapshot
+        const tab = fakeSession({ owner: 'user:1', providerId: backupId }); write(tab, 0, 1);
+        coordinator.bindLease(lease, tab.id); // ... and bound since
+        try {
+            const next = await silently(() => r.startCold([P], null, null, false, { known }));
+            assert.ok(next, 'the recovery is admitted (spare capacity)');
+            assert.equal(registry.has(tab.id), true, 'the tab on the other provider is not replaced (22394bf: released)');
+        } finally { sessions.peekSession = peek; await silently(() => r.close('test over')); }
+    } finally { for (const m of made) await db.sources.delete(m.id); }
+});
