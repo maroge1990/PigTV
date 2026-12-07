@@ -50,6 +50,8 @@ function plan(changed, map, opts = {}) {
     const full = (reason) => ({ mode: 'full', reason, run: allTests, why: {} });
     if (!Array.isArray(changed)) return full('no usable list of changed files');
     if (!map || map.version !== MAP_VERSION || !map.tests || typeof map.tests !== 'object') return full('no test impact map (run: node scripts/test-impact.js record)');
+    // A failed run may have stopped before a test read what it needs; a dirty tree is not the commit the map names.
+    if (map.passed !== true || map.clean !== true) return full('the map is not from a passing run of a clean commit');
 
     // file -> test files that read it; folder/ -> test files that listed it
     const readers = new Map();
@@ -134,6 +136,9 @@ function record(mapFile) {
     // The MacBook gate runs an exported tree with no .git: it passes the commit it exported.
     map.commit = process.env.PIGTV_IMPACT_COMMIT || null;
     if (!map.commit) try { map.commit = git(['rev-parse', 'HEAD']).trim(); } catch { /* stays null: select then runs everything */ }
+    // clean: the tree that ran is exactly that commit. The gate says so for an exported commit; here, git status.
+    if (process.env.PIGTV_IMPACT_COMMIT) map.clean = process.env.PIGTV_IMPACT_CLEAN === '1';
+    else try { map.clean = git(['status', '--porcelain']).trim() === ''; } catch { map.clean = false; }
     for (const t of tests) {
         const raw = path.join(dir, t.replace(/[^A-Za-z0-9._-]/g, '_') + '.txt');
         const seen = new Set();

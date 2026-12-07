@@ -11,6 +11,8 @@ const { repoPath } = require('../scripts/test-impact-trace');
 const ALL = ['test/a.test.js', 'test/b.test.js', 'test/c.test.js', 'test/new.test.js'];
 const MAP = {
     version: MAP_VERSION,
+    passed: true,
+    clean: true,
     tests: {
         'test/a.test.js': ['server/db.js', 'server/services/x.js', 'docs/CLIENT-CONTRACT.md'],
         'test/b.test.js': ['server/db.js', 'public/js/app.js', 'server/version.js'],
@@ -41,6 +43,14 @@ test('a changed, added or deleted test file also runs the tests that read it or 
     assert.deepEqual(plan(['test/a.test.js'], map, opts()).run, ['test/a.test.js', 'test/c.test.js'], 'edited');
     assert.deepEqual(plan(['test/new.test.js'], map, opts()).run, ['test/c.test.js', 'test/new.test.js'], 'added');
     assert.deepEqual(plan(['test/gone.test.js'], map, opts()).run, ['test/c.test.js'], 'deleted');
+});
+
+test('a map from a failed run, or from a dirty tree, is not trusted (Codex high)', () => {
+    assert.equal(plan(['server/db.js'], { ...MAP, passed: false }, opts()).mode, 'full');
+    assert.equal(plan(['server/db.js'], { ...MAP, clean: false }, opts()).mode, 'full');
+    const { passed, clean, ...old } = MAP;   // a map recorded before these fields existed
+    assert.equal(plan(['server/db.js'], old, opts()).mode, 'full');
+    assert.equal(plan(['server/db.js'], MAP, opts()).mode, 'selected');
 });
 
 test('docs and a build-number-only version.js need no test, unless a test reads them', () => {
