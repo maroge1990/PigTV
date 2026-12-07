@@ -37,11 +37,20 @@ if [ "$MODE" = worktree ]; then WHAT="worktree (dirty)"; HEADARG=""; else WHAT="
 TIER=full; [ -n "$ONLY" ] && TIER=only
 if [ "$CHANGED" = 1 ] && [ -z "$ONLY" ]; then
     # The plan is made here (git is here; the map is the copy the last full gate brought back) and is printed in the log.
-    WT=""; [ "$MODE" = worktree ] && WT="--worktree"
-    PLAN="$(node scripts/test-impact.js select $WT $HEADARG)"
+    # In commit mode the pinned commit's own selector judges it (copied out of git next to the real one, so its paths
+    # hold), not whatever the checkout holds by now; if it can't be had or run, the full tier. One run gives the mode
+    # and the list.
+    WT=""; SEL=scripts/test-impact.js
+    if [ "$MODE" = worktree ]; then WT="--worktree"
+    else SEL="$(mktemp scripts/.test-impact-pinned.XXXXXX)" && git show "$SHA:scripts/test-impact.js" > "$SEL" || { rm -f "$SEL"; SEL=""; }
+    fi
+    PLAN=""; [ -n "$SEL" ] && PLAN="$(node "$SEL" select $WT $HEADARG)"
+    [ "$MODE" = commit ] && [ -n "$SEL" ] && rm -f "$SEL"
+    [ -n "$PLAN" ] || PLAN="mode: full (the selector could not be run)"
     echo "$PLAN"
     case "$PLAN" in
-        "mode: selected"*) TIER=changed; ONLY="$(node scripts/test-impact.js select $WT $HEADARG --format list)" ;;
+        "mode: selected"*) TIER=changed; ONLY="$(printf '%s\n' "$PLAN" | sed -n 's/^  \(test\/[^ ]*\.test\.js\)  <- .*/\1/p' | paste -sd' ' -)"
+            [ -n "$ONLY" ] || TIER=full ;;
         "mode: none"*) TIER=changed; ONLY="-" ;;
         *) TIER=full ;;
     esac
