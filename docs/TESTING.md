@@ -44,7 +44,8 @@ The protocol for both repos: which tier proves what, who runs it, and the tools.
 
 **The test impact map** (D-82, `scripts/test-impact.js`): a full gate run records, for each test file, every repo file it
 loaded or read (itself, the server it started, its children and workers; sandbox copies map back to `server/`), and
-copies the map back as `.test-impact.json` (not in git). `bash scripts/mac-gate.sh --changed` diffs from the commit that
+copies the map back as `.test-impact.json` (not in git); only a passing full gate of an exported commit makes a map
+the selector trusts (a local `record` is for looking at). `bash scripts/mac-gate.sh --changed` diffs from the commit that
 map was built at and runs the test files that read a changed file, plus any changed test file; docs and a
 build-number-only `server/version.js` need none. It fails open to every file: no map, a map over 40 commits old or off
 this branch, package files, the workflows, the selector itself, or any changed file no test read (a new module too, until
