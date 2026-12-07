@@ -51,8 +51,14 @@ const CHECK_EVERY_MS = 5 * 60 * 1000;
 const DEFER_CAP_MS = 6 * 60 * 60 * 1000;
 const NAME = /^content-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)(?:-([a-z]+(?:-[a-z]+)*)(?:-(\d+))?)?\.db(\.gz)?$/;
 const OWNER_ONLY = 0o600;
-// #366: `<final name>.pending`, created before a new snapshot gets its final name and removed once its folder is synced.
+// #366: `<final name>.pending`, holding the inode of the file it hides: written and synced (with its folder) before a new
+// snapshot gets its final name, removed once that name's folder sync succeeded. It hides only the file it names by inode.
 const PENDING = '.pending';
+// #366 (Codex review of 0910): a marker older than this belongs to no copy in progress (one takes two fsyncs).
+const PENDING_STALE_MS = 60 * 60 * 1000;
+const inoOf = (st) => String(st.ino);
+/** #366: the inode a marker names, or null (unreadable, or empty: a marker from a copy that died before writing it). */
+function markerIno(marker) { try { return fs.readFileSync(marker, 'utf8').trim() || null; } catch { return null; } }
 
 const backupsDir = (dbPath) => path.join(path.dirname(dbPath), 'backups');
 // S3 (0241): a partial older than this belongs to nobody (a backup that crashed or was killed);
@@ -83,13 +89,13 @@ function listDir(dir) {
     const byName = new Map(); // logical snapshot (the name without .gz) -> its entry
     const pending = new Set(names.filter(n => n.endsWith(PENDING)));
     for (const entry of fromNames(names)) {
-        // #366: a file whose pending marker is still there was never confirmed: not a backup (never listed, so never
-        // scheduled from, downloaded, kept or paired).
-        if (pending.has(entry.file + PENDING)) continue;
         const file = path.join(dir, entry.file);
         try {
             const st = fs.lstatSync(file);
             if (!st.isFile()) continue;
+            // #366: a file its pending marker names was never confirmed: not a backup (never listed, so never scheduled
+            // from, downloaded, kept or paired). A marker naming another inode (Codex review of 0910) hides nothing.
+            if (pending.has(entry.file + PENDING) && markerIno(file + PENDING) === inoOf(st)) continue;
             const logical = entry.file.replace(/\.gz$/, '');
             const other = byName.get(logical);
             if (other) {
@@ -188,18 +194,29 @@ function prepare(dbPath, reason, now) {
 
 /**
  * Publish `from` under the first free name (link() never replaces a file; a name is taken in either kind). Returns the path.
- * #366: the name's pending marker is created first (exclusively: a marker another copy owns makes the name taken), so
- * the file is never listed under its final name until commit() removes the marker after the folder sync.
+ * #366: only a free name gets a pending marker (created exclusively, holding `from`'s inode); the marker and its folder
+ * are synced before the link, so no crash can leave the final name without it (Codex review of 0910). The file is never
+ * listed under its final name until commit() removes the marker after the folder sync. Throws if the marker cannot be
+ * made durable (nothing published then).
  */
 function publish({ dir, base }, from, ext = '.db') {
+    const ino = inoOf(fs.statSync(from));
     for (let n = 1; ; n++) {
         // Two in the same second (a manual run beside a nightly one): the second gets -2, -3...
         const name = n === 1 ? base : `${base}-${n}`;
         if (fs.existsSync(path.join(dir, `${name}${ext === '.db' ? '.db.gz' : '.db'}`))) continue;
         const dest = path.join(dir, `${name}${ext}`);
-        try { fs.closeSync(fs.openSync(dest + PENDING, 'wx', OWNER_ONLY)); } catch (err) { if (err.code === 'EEXIST') continue; throw err; }
-        try { fs.linkSync(from, dest); } catch (err) {
-            try { fs.unlinkSync(dest + PENDING); } catch { /* gone */ } // never hide a snapshot another copy published
+        if (fs.existsSync(dest)) continue; // never a marker beside another copy's snapshot
+        const marker = dest + PENDING;
+        try { fs.writeFileSync(marker, ino, { flag: 'wx', mode: OWNER_ONLY }); } catch (err) { if (err.code === 'EEXIST') continue; throw err; }
+        ours.add(marker);
+        try {
+            syncFileNow(marker);
+            syncDirNow(dir);
+            fs.linkSync(from, dest);
+        } catch (err) {
+            try { fs.unlinkSync(marker); } catch { /* prune() takes it: it names this inode only */ }
+            ours.delete(marker);
             if (err.code === 'EEXIST') continue;
             throw err;
         }
@@ -281,18 +298,24 @@ function prune(dir, { now = Date.now(), keepAlso = null } = {}) {
             fs.unlinkSync(path.join(dir, n)); removed.push(n);
         } catch { /* gone */ }
     }
-    // #366: a snapshot whose marker is 7 days old was never confirmed: both go. A marker whose file is gone (its
-    // removal succeeded, the marker's did not) goes once it is stale.
+    // #366: a marker no copy in progress owns. The snapshot it names (same inode) was never confirmed: it is set aside
+    // as `.unconfirmed` (which builds before 0910 ignore too, Codex review of 0910; removed above 7 days on), and the
+    // marker goes only once that rename is synced. A marker naming no file or another inode just goes.
     for (const n of names.filter(f => /^content-.*\.pending$/.test(f))) {
         const marker = path.join(dir, n);
+        if (ours.has(marker)) continue;
         const file = marker.slice(0, -PENDING.length);
         try {
-            const age = now - fs.lstatSync(marker).mtimeMs;
-            const hasFile = names.includes(path.basename(file));
-            if (age < (hasFile ? UNCONFIRMED_KEEP_MS : STALE_PARTIAL_MS)) continue;
-            if (hasFile) { fs.unlinkSync(file); removed.push(path.basename(file)); }
+            if (now - fs.lstatSync(marker).mtimeMs < PENDING_STALE_MS) continue;
+            let st = null;
+            try { st = fs.lstatSync(file); } catch { /* gone */ }
+            if (st && st.isFile() && markerIno(marker) === inoOf(st)) {
+                fs.renameSync(file, `${file}.unconfirmed`);
+                syncDirNow(dir);
+                removed.push(path.basename(file));
+            }
             fs.unlinkSync(marker); removed.push(n);
-        } catch { /* gone, or still read-only */ }
+        } catch { /* still read-only: next time */ }
     }
     const entries = listDir(dir);
     const keep = retain(entries);
@@ -313,24 +336,27 @@ function prune(dir, { now = Date.now(), keepAlso = null } = {}) {
  */
 const DIR_SYNC_UNSUPPORTED = new Set(process.platform === 'win32' ? ['EISDIR', 'EPERM'] : ['EINVAL', 'ENOTSUP']);
 
+function syncFileNow(file) { const fd = fs.openSync(file, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
+function syncDirNow(dir) {
+    let fd = null;
+    try {
+        fd = fs.openSync(dir, 'r');
+        fs.fsyncSync(fd);
+    } catch (err) {
+        if (!DIR_SYNC_UNSUPPORTED.has(err && err.code)) throw err;
+    } finally {
+        if (fd !== null) try { fs.closeSync(fd); } catch { /* closed */ }
+    }
+}
+
 /**
  * 0901: how a new snapshot is made durable, in this order: the file fsynced under its temporary name, published under
  * its final one, the folder fsynced, and only then the older ones pruned. An object so a test can watch the order.
  */
 const steps = {
-    syncFile(file) { const fd = fs.openSync(file, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } },
+    syncFile: (file) => syncFileNow(file),
     publish: (target, from, ext) => publish(target, from, ext),
-    syncDir(dir) {
-        let fd = null;
-        try {
-            fd = fs.openSync(dir, 'r');
-            fs.fsyncSync(fd);
-        } catch (err) {
-            if (!DIR_SYNC_UNSUPPORTED.has(err && err.code)) throw err;
-        } finally {
-            if (fd !== null) try { fs.closeSync(fd); } catch { /* closed */ }
-        }
-    },
+    syncDir: (dir) => syncDirNow(dir),
     prune: (dir, opts) => prune(dir, opts)
 };
 
@@ -354,9 +380,10 @@ function unconfirmedError(err, { leftBehind = false } = {}) {
  * keeps, schedules from or sends, and a later successful run deletes once it is 7 days old. Either way nothing is
  * pruned and this throws BACKUP_UNCONFIRMED (its message names the error code only). So no file under a backup's name
  * exists unless both syncs succeeded.
- * #366: and should the rename fail too (the disk went read-only), the pending marker publish() made stays: the file is
- * still never listed, scheduled from or sent, also after a restart; prune() removes both once the marker is 7 days old.
- * Status then says a file was left behind (lastFailure.leftBehind). The marker goes only after the folder sync.
+ * #366: and should the rename fail too (the disk went read-only), the pending marker publish() made durable stays: the
+ * file is still never listed, scheduled from or sent, also after a restart; once the disk answers, prune() sets it
+ * aside as `.unconfirmed` (an hour on). Status then says a file was left behind (lastFailure.leftBehind). The marker is
+ * removed only after the final name's folder sync, or after the failed file's removal is synced.
  */
 function commit(target, from, ext) {
     try {
@@ -365,23 +392,36 @@ function commit(target, from, ext) {
         try { fs.unlinkSync(from); } catch { /* gone */ }
         throw unconfirmedError(err);
     }
-    const dest = steps.publish(target, from, ext);
+    let dest;
     try {
-        steps.syncDir(target.dir);
+        dest = steps.publish(target, from, ext);
     } catch (err) {
-        let leftBehind = false;
-        try { fs.unlinkSync(dest); } catch {
-            leftBehind = true;
-            try { fs.renameSync(dest, `${dest}.unconfirmed`); } catch { /* left under its name, hidden by its marker */ }
-        }
-        if (!fs.existsSync(dest)) try { fs.unlinkSync(dest + PENDING); } catch { /* prune() takes it later */ }
-        throw unconfirmedError(err, { leftBehind });
+        try { fs.unlinkSync(from); } catch { /* gone */ }
+        throw unconfirmedError(err);
     }
+    const marker = dest + PENDING;
     try {
-        fs.unlinkSync(dest + PENDING);
-    } catch (err) {
-        // Confirmed on disk but still hidden: not a backup anyone can use, so reported as a failure; prune() takes it.
-        throw unconfirmedError(err, { leftBehind: true });
+        try {
+            steps.syncDir(target.dir);
+        } catch (err) {
+            let leftBehind = false;
+            try { fs.unlinkSync(dest); } catch {
+                leftBehind = true;
+                try { fs.renameSync(dest, `${dest}.unconfirmed`); } catch { /* left under its name, hidden by its marker */ }
+            }
+            // The marker goes only once the name's removal is on disk; else prune() settles it later.
+            if (!fs.existsSync(dest)) try { syncDirNow(target.dir); fs.unlinkSync(marker); } catch { /* kept */ }
+            throw unconfirmedError(err, { leftBehind });
+        }
+        try {
+            fs.unlinkSync(marker);
+        } catch (err) {
+            // Confirmed on disk but still hidden: not a backup anyone can use, so reported as a failure.
+            throw unconfirmedError(err, { leftBehind: true });
+        }
+        try { syncDirNow(target.dir); } catch { /* the snapshot is confirmed; at worst its marker comes back */ }
+    } finally {
+        ours.delete(marker);
     }
     steps.prune(target.dir, { keepAlso: dest });
     return dest;
