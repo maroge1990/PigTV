@@ -303,7 +303,9 @@ provider walk takes B. The wait for the renewal's deadline is still part of the 
 30 s hold covers most of it. Renewal stays off by default (D-25).
 **Supersession after a failed renewal (0912, #371):** the fallback's cold starts check the renewal's snapshot of the
 owner's plays, before admission and again before the new leg is published, so another tab of the same login already
-playing does not stop the fresh try; a play started since still ends it. **Known limitation (renewal on only, before
+playing does not stop the fresh try; a play started since still ends it. Its admission never replaces those known
+tabs (in its pool or another; 0913), and its lease names its relay while it probes, so two tabs recovering at once do
+not read each other's probe as a newer play. **Known limitation (renewal on only, before
 0912):** the fallback had no supersession check of its own beyond the cold start's, which
 treats any other session or pending viewer lease of the same owner key as a newer play; for a plain login that key is
 shared by every tab, so a wider use (tried in 0905–0906) ended plays wrongly and was taken out in 0907. A newer play of the

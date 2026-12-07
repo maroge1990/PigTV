@@ -721,7 +721,10 @@ class Relay {
                 // #371: join-only: the pin's own feed, admitted only as a join (no lease, nothing released) or not at all.
                 ? { force: false, adopt, settings: ctx.settings, owner: ctx.owner, providerId: candidate.providerId, joinIngest: renewalOf.ingest.key, joinOnly: true }
                 : { force: false, adopt, settings: ctx.settings, owner: ctx.owner, providerId: candidate.providerId,
-                    joinIngest: ingest().sourceFor(candidate, ctx.settings)?.key || null }),
+                    joinIngest: ingest().sourceFor(candidate, ctx.settings)?.key || null,
+                    // #371 (0913): a failed renewal's recovery never replaces the owner's other tabs it knew of, and its
+                    // lease names this play, so another tab's recovery does not read it as a newer play.
+                    ...(known ? { relay: this.id, spare: knownStreams(ctx.owner, this.id, known) } : {}) }),
             // C-2: the running recordings could not be read (a database error): nobody is admitted
             // on this attempt, as a recording may hold the connection. Not a crash; logged once.
             admissionFailed: (err) => {
@@ -903,13 +906,19 @@ function ownPlays(owner, self) {
  * known, still probing then, counts as known), or a viewer lease taken since and not yet bound. Not `adopt`, nor a
  * warm session. A plain login is one owner across its tabs: a tab already playing is known, so never "newer".
  */
+/** #371 (0913): the owner's streams that belong to a play in `known`, other than `self`: never replaced by its recovery. */
+function knownStreams(owner, self, known) {
+    return new Set(coordinator().activeStreams().filter(s => s.owner === owner && known.plays.has(playOf(s.id)) && playOf(s.id) !== self).map(s => s.id));
+}
+
 function newerPlay(owner, adopt, known) {
     if (!owner || !known) return false;
     const leases = coordinator().listLeases();
     const knownLeaseSession = new Set(leases.filter(l => known.leases.has(l.id) && l.sessionId).map(l => l.sessionId));
     return coordinator().activeStreams().some(s => s.owner === owner && s.id !== adopt && !s.warm
             && !known.plays.has(playOf(s.id)) && !knownLeaseSession.has(s.id))
-        || leases.some(l => l.purpose === 'viewer' && l.owner === owner && !l.sessionId && !known.leases.has(l.id));
+        || leases.some(l => l.purpose === 'viewer' && l.owner === owner && !l.sessionId && !known.leases.has(l.id)
+            && !(l.relay && known.plays.has(String(l.relay)))); // #371 (0913): a known play's recovery, still probing
 }
 
 function pruneAliases(now = Date.now()) {

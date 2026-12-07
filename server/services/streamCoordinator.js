@@ -269,7 +269,7 @@ function callReclaim(lease, why) {
  * the same tick as the decision it backs. It does not check that a connection is free -
  * the caller has decided already (admitViewer, requestForRecording, tryReserveFree).
  */
-function takeLease(providerId, purpose, { owner = null, onReclaim = null, ttlMs = LEASE_TTL_MS, schedule = null } = {}) {
+function takeLease(providerId, purpose, { owner = null, onReclaim = null, ttlMs = LEASE_TTL_MS, schedule = null, relay = null } = {}) {
     const dir = providerDirectory();
     const now = Date.now();
     const lease = {
@@ -277,6 +277,8 @@ function takeLease(providerId, purpose, { owner = null, onReclaim = null, ttlMs 
         providerId: providerId ?? null,
         pool: poolKey(providerId, dir),
         owner: owner || null,
+        // #371 (0913): the relay play a viewer lease was taken for (a failed renewal's recovery), while it is unbound.
+        relay: relay || null,
         purpose,
         createdAt: now,
         expiresAt: now + ttlMs,
@@ -382,7 +384,7 @@ function leaseAsRecording(l) {
 /** Every lease currently held, for diagnostics and tests. */
 function listLeases() {
     pruneLeases();
-    return [...leases.values()].map(l => ({ id: l.id, providerId: l.providerId, pool: l.pool, owner: l.owner, purpose: l.purpose,
+    return [...leases.values()].map(l => ({ id: l.id, providerId: l.providerId, pool: l.pool, owner: l.owner, relay: l.relay || null, purpose: l.purpose,
         createdAt: l.createdAt, expiresAt: l.expiresAt, sessionId: l.sessionId, recordingId: l.recordingId }));
 }
 
@@ -923,7 +925,7 @@ function ownerKey(user) {
  * abandoned ones, then this owner's own earlier stream, and only then
  * something somebody else may be watching.
  */
-function requestForViewer({ force = false, settings = {}, owner = null, providerId = undefined, adopt = null, joinIngest = null, joinOnly = false } = {}) {
+function requestForViewer({ force = false, settings = {}, owner = null, providerId = undefined, adopt = null, joinIngest = null, joinOnly = false, spare = null } = {}) {
     // Everything below is within the pool of the provider asked for (0173): its
     // streams, its recordings, its limit. No providerId is the primary's pool,
     // which with no backup configured is every stream, as before.
@@ -934,7 +936,9 @@ function requestForViewer({ force = false, settings = {}, owner = null, provider
         ? settings.viewerIdleTimeoutSec : DEFAULT_IDLE_TIMEOUT_SEC) * 1000;
     // A device watches one thing: once admitted here, its streams on the other
     // providers go too (always none with a single provider).
-    const elsewhere = () => ownStreamsElsewhere(owner, providerId, dir).map(s => ({ stream: s, cause: 'replacement' }));
+    // #371 (0913): `spare` (session ids): plays a failed renewal's recovery must never replace (the owner's other tabs).
+    const spared = (s) => !!spare && spare.has(s.id);
+    const elsewhere = () => ownStreamsElsewhere(owner, providerId, dir).filter(s => !spared(s)).map(s => ({ stream: s, cause: 'replacement' }));
     // FR-11: ...and its earlier stream on this provider goes too, even when nothing needs the
     // connection: a play joining the ingest that stream reads, or finding a free connection, left
     // it running (ffmpeg, relay) until the idle sweep. One session at a time, never its ingest
@@ -943,7 +947,7 @@ function requestForViewer({ force = false, settings = {}, owner = null, provider
     const ownHere = (release = []) => {
         if (!owner || !String(owner).startsWith('device:')) return [];
         const gone = new Set(release.flatMap(({ stream }) => [stream.id, ...(stream.members || []).map(m => m.id)]));
-        return activeStreams().filter(s => s.owner === owner && !s.standby && !s.warm && s.id !== adopt
+        return activeStreams().filter(s => s.owner === owner && !s.standby && !s.warm && s.id !== adopt && !spared(s)
             && poolKey(s.providerId, dir) === pool && !gone.has(s.id)).map(s => ({ stream: s, cause: 'replacement' }));
     };
     const running = recordingsNow(); // read once: every count below sees the same list
@@ -986,7 +990,7 @@ function requestForViewer({ force = false, settings = {}, owner = null, provider
     take(streams.filter(s => s.warm), 'warm');
     take(streams.filter(s => s.standby), 'standby');
     take(streams.filter(s => !s.paused && s.idleMs >= idleMs), 'idle'); // #37: a paused play is asked about, never taken
-    take(streams.filter(s => owner && s.owner === owner), 'replacement');
+    take(streams.filter(s => owner && s.owner === owner && !spared(s)), 'replacement');
     if (need <= 0) return { allowed: true, release: [...release, ...ownHere(release), ...elsewhere()] };
 
     const others = streams.filter(s => !held.has(s));
@@ -1051,8 +1055,8 @@ function requestForViewer({ force = false, settings = {}, owner = null, provider
  * replaced - with no 409 and no force? Non-mutating: for walking a channel's
  * providers in order (P6) before admitViewer is called on the one chosen.
  */
-function canAdmitWithoutDisturbing({ providerId = undefined, owner = null, settings = {}, joinIngest = null, joinOnly = false } = {}) {
-    return requestForViewer({ force: false, providerId, owner, settings, joinIngest, joinOnly }).allowed === true;
+function canAdmitWithoutDisturbing({ providerId = undefined, owner = null, settings = {}, joinIngest = null, joinOnly = false, spare = null } = {}) {
+    return requestForViewer({ force: false, providerId, owner, settings, joinIngest, joinOnly, spare }).allowed === true;
 }
 
 /**
@@ -1069,7 +1073,7 @@ async function admitViewer(opts = {}) {
         // Wave 5: joining a shared ingest takes no connection, so no lease.
         const adoptsWarmLease = opts.adopt && activeStreams().some(s => s.id === opts.adopt && s.warm
             && samePool(s.providerId, opts.providerId));
-        if (!adoptsWarmLease && !verdict.joining) verdict.lease = takeLease(opts.providerId, 'viewer', { owner: opts.owner });
+        if (!adoptsWarmLease && !verdict.joining) verdict.lease = takeLease(opts.providerId, 'viewer', { owner: opts.owner, relay: opts.relay || null });
         // A recording that was admitted but has not started yet, and is forced out: it must not
         // start after all (its engine checks the lease), and its count goes with it.
         for (const id of verdict.sacrificed || []) {

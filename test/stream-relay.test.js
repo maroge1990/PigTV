@@ -1483,3 +1483,109 @@ test('#371 (Codex, 0911): an older tab of the same login does not stop the fresh
         }
     }
 });
+
+// ---- #371, Codex sign-off of 0912 (two mediums) ----------------------------------------------------------------------
+
+/** The fixture for a failed renewal of play `owner`'s tab on A (the provider ended the pinned feed), no standby. */
+async function failedRenewal({ owner = 'user:1', candidates = [A], onRenewalStart = null, holdFresh = null } = {}) {
+    const feed = heldFeed();
+    const s = fakeSession({ owner }); write(s, 0, 2);
+    s.stop = async () => { s.stopRequested = true; s.status = 'stopped'; };
+    const r = relay.adopt(s, ctx({ settings: shared(ctx().settings), owner }));
+    clearInterval(r.timer);
+    await r.ingest();
+    const pin = { endReason: null, ingest: feed, left: 0, leave() { this.left++; } };
+    return { r, pin, feed, go: () => r.switchOver('reconnected; renewing its timeline', 'reconnected', pin) };
+}
+
+test('#371 (Codex, 0912): a failed renewal\'s fresh try does not replace an older tab of the login on another provider', async () => {
+    coordinator._leases.clear();
+    const db = load('db');
+    const made = [await db.sources.create({ type: 'm3u', name: 'P', role: 'primary', url: 'http://p.invalid/l.m3u' }),
+        await db.sources.create({ type: 'm3u', name: 'Q', role: 'backup', url: 'http://q.invalid/l.m3u' })];
+    const plan = routing.plan, peek = sessions.peekSession, resolve = strategy.resolve;
+    try {
+        const ids = db.sources.listParsed().map(x => Number(x.id));
+        const primaryId = ids[0], backupId = ids[1];
+        const P = { ...A, providerId: primaryId };
+        routing.plan = async () => ({ candidates: [P], primaryKey: 'k', channelName: 'Fox Footy' });
+        assert.notEqual(coordinator.poolOf(backupId), coordinator.poolOf(primaryId), 'two pools');
+        // The older tab plays on the backup's pool; the primary has spare capacity (limit 5).
+        const olderTab = fakeSession({ owner: 'user:1', providerId: backupId }); write(olderTab, 0, 1);
+        const { r, pin, feed, go } = await failedRenewal({});
+        sessions.peekSession = id => registry.get(id);
+        strategy.resolve = async (opts) => {
+            const out = await resolve(opts);
+            if (opts.sessionOptions?.relayTimeline) {
+                feed.closed = true; ingestMod._registry.delete(feed.key);
+                pin.endReason = { reason: 'upstream-lost', providerReason: true };
+            }
+            return out;
+        };
+        try {
+            await silently(go);
+            assert.equal(r.closed, false, 'the play goes on');
+            assert.equal(registry.has(olderTab.id), true, 'the older tab on the other provider is not replaced (69664ca: released)');
+            assert.equal(olderTab.stopRequested, undefined);
+        } finally { await silently(() => r.close('test over')); }
+    } finally {
+        routing.plan = plan; sessions.peekSession = peek; strategy.resolve = resolve;
+        for (const m of made) await db.sources.delete(m.id);
+    }
+});
+
+test('#371 (Codex, 0912): two tabs\' overlapping recoveries: one still probing is not a newer play to the other; a genuinely new lease still is', async () => {
+    for (const genuine of [false, true]) {
+        coordinator._leases.clear();
+        registry.clear(); started = [];
+        const plan = routing.plan, peek = sessions.peekSession, resolve = strategy.resolve;
+        routing.plan = async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' });
+        const one = await failedRenewal({});
+        const two = await failedRenewal({});
+        // Both pins on the one feed: the same feed both tabs' renewals hold.
+        two.pin.ingest = one.feed; ingestMod._registry.set(one.feed.key, one.feed);
+        sessions.peekSession = id => registry.get(id);
+        let renewals = 0, freshOne = null, release;
+        const held = new Promise(res => { release = res; });
+        let extra = null, releaseRenewal;
+        const renewing = new Promise(res => { releaseRenewal = res; });
+        strategy.resolve = async (opts) => {
+            const relayed = async () => { const out = await resolve(opts); registry.get(out.sessionId).options.relay = opts.sessionOptions?.relay; return out; };
+            if (opts.sessionOptions?.relayTimeline) {
+                const out = await relayed();
+                if (++renewals === 2) {
+                    one.feed.closed = true; ingestMod._registry.delete(one.feed.key);
+                    one.pin.endReason = two.pin.endReason = { reason: 'upstream-lost', providerReason: true };
+                    releaseRenewal();
+                }
+                await renewing; // both renewals' first playlists pending when the feed goes
+                return out;
+            }
+            // Fresh tries: the first one is held while probing (its lease unbound), until the other's has walked.
+            if (!freshOne) {
+                freshOne = opts;
+                if (genuine) extra = coordinator.takeLease(1, 'viewer', { owner: 'user:1' }); // a new play, still probing
+                await held;
+            } else release();
+            return relayed();
+        };
+        const fallback = setTimeout(() => { release(); releaseRenewal(); }, 1500);
+        try {
+            // Both renewals in flight before either fails, so both snapshots hold both tabs.
+            await silently(() => Promise.all([one.go(), two.go()]));
+            clearTimeout(fallback);
+            if (!genuine) {
+                assert.equal(one.r.closed, false, 'tab one goes on');
+                assert.equal(two.r.closed, false, 'tab two goes on (69664ca: closed, read tab one\'s probing lease as a newer play)');
+            } else {
+                assert.equal(two.r.closed, true, 'a genuinely new play still cancels a recovery');
+                assert.equal(two.r.failed, false);
+            }
+        } finally {
+            clearTimeout(fallback);
+            strategy.resolve = resolve; sessions.peekSession = peek; routing.plan = plan;
+            if (extra) coordinator.releaseUnbound(extra);
+            await silently(() => Promise.all([one.r.close('test over'), two.r.close('test over')]));
+        }
+    }
+});
