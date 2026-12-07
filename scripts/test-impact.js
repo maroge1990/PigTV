@@ -129,16 +129,26 @@ function record(mapFile) {
         NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require "${TRACER}"`.trim() };
     delete env.PIGTV_IMPACT_TEST;
     delete env.NODE_TEST_CONTEXT;
+    // A local run reads the live tree: it is clean only if HEAD and a clean tree held from before the run to after
+    // it (a commit or a revert made meanwhile means the tests may have read something else). The gate says for itself.
+    const state = () => {
+        try { return { head: git(['rev-parse', 'HEAD']).trim(), clean: git(['status', '--porcelain']).trim() === '' }; }
+        catch { return { head: null, clean: false }; }
+    };
+    const before = process.env.PIGTV_IMPACT_COMMIT ? null : state();
     const started = Date.now();
     const res = spawnSync(process.execPath, ['--test', ...tests], { cwd: ROOT, env, stdio: 'inherit' });
     const map = { version: MAP_VERSION, commit: null, builtAt: new Date().toISOString(), passed: res.status === 0,
         seconds: Math.round((Date.now() - started) / 1000), tests: {} };
     // The MacBook gate runs an exported tree with no .git: it passes the commit it exported.
-    map.commit = process.env.PIGTV_IMPACT_COMMIT || null;
-    if (!map.commit) try { map.commit = git(['rev-parse', 'HEAD']).trim(); } catch { /* stays null: select then runs everything */ }
-    // clean: the tree that ran is exactly that commit. The gate says so for an exported commit; here, git status.
-    if (process.env.PIGTV_IMPACT_COMMIT) map.clean = process.env.PIGTV_IMPACT_CLEAN === '1';
-    else try { map.clean = git(['status', '--porcelain']).trim() === ''; } catch { map.clean = false; }
+    if (process.env.PIGTV_IMPACT_COMMIT) {
+        map.commit = process.env.PIGTV_IMPACT_COMMIT;
+        map.clean = process.env.PIGTV_IMPACT_CLEAN === '1';
+    } else {
+        const after = state();
+        map.commit = before.head;            // null: select then runs everything
+        map.clean = before.clean && after.clean && before.head !== null && before.head === after.head;
+    }
     for (const t of tests) {
         const raw = path.join(dir, t.replace(/[^A-Za-z0-9._-]/g, '_') + '.txt');
         const seen = new Set();
