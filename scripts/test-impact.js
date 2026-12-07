@@ -70,7 +70,11 @@ function plan(changed, map, opts = {}) {
         if (FULL.some((re) => re.test(f))) return full(`${f} changed (every test depends on it)`);
         if (f === 'server/version.js' && opts.buildOnly) continue;
         if (/^test\/[^/]+\.test\.js$/.test(f)) {
+            // It runs itself if it is still there; a test that reads it or lists test/ (one that pins the test
+            // files, like ci-test-plan.test.js) runs too, whether it was edited, added or deleted.
             if (exists(f)) add(f, f);
+            for (const t of readers.get(f) || []) add(t, f);
+            for (const t of readers.get('test/') || []) add(t, f);
             continue;
         }
         const direct = readers.get(f) || [];
