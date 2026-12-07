@@ -100,10 +100,11 @@ function git(args) {
 /** Files changed since `base`, an ancestor of `head` (committed; with --worktree also staged, unstaged and untracked). */
 function changedSince(base, worktree, head = 'HEAD') {
     try {
-        const out = new Set(git(['diff', '--name-only', '--no-renames', base, head]).split('\n').filter(Boolean));
+        // -z: NUL-separated and unquoted, so a path git would quote (not ASCII) is read as it is
+        const out = new Set(git(['diff', '-z', '--name-only', '--no-renames', base, head]).split('\0').filter(Boolean));
         if (worktree) {
-            for (const f of git(['diff', '--name-only', '--no-renames', 'HEAD']).split('\n').filter(Boolean)) out.add(f);
-            for (const f of git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean)) out.add(f);
+            for (const f of git(['diff', '-z', '--name-only', '--no-renames', 'HEAD']).split('\0').filter(Boolean)) out.add(f);
+            for (const f of git(['ls-files', '-z', '--others', '--exclude-standard']).split('\0').filter(Boolean)) out.add(f);
         }
         return [...out].sort();
     } catch { return null; }
@@ -193,7 +194,7 @@ function planFromArgs(argv) {
         const opts = { buildOnly: changed ? buildOnly(map.commit, worktree, head) : false };
         if (head !== 'HEAD') {
             // The exported commit's own tree says which test files there are and which files exist, not the checkout.
-            const files = new Set(git(['ls-tree', '-r', '--name-only', head]).split('\n').filter(Boolean));
+            const files = new Set(git(['ls-tree', '-r', '-z', '--name-only', head]).split('\0').filter(Boolean));
             opts.allTests = [...files].filter((f) => /^test\/[^/]+\.test\.js$/.test(f)).sort();
             opts.exists = (f) => files.has(f);
         }

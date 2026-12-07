@@ -155,7 +155,7 @@ function gitRepo() {
     const impact = (...a) => spawnSync(process.execPath, ['scripts/test-impact.js', ...a], { cwd: repo, env, encoding: 'utf8' });
     git('init', '-q');
     fs.writeFileSync(path.join(repo, 'server', 'x.js'), 'module.exports = 1;\n');
-    return { repo, git, impact, done: () => fs.rmSync(repo, { recursive: true, force: true }) };
+    return { repo, env, git, impact, done: () => fs.rmSync(repo, { recursive: true, force: true }) };
 }
 
 test('--head plans from the commit the gate exports, not whatever HEAD is by then (Codex high)', () => {
@@ -236,4 +236,50 @@ test('the MacBook gate resolves HEAD once and exports, plans and stamps that one
     assert.match(gate, /IMPACT_COMMIT=\$SHA/);
     assert.match(gate, /select \$WT \$HEADARG/, 'the --changed plan diffs to the exported commit');
     assert.match(gate, /set -o pipefail; git archive/, 'a failed export fails the gate');
+});
+
+test('paths git would quote (not ASCII) still count: the test list and the diff are read NUL-separated (Codex medium)', () => {
+    const r = gitRepo();
+    const mapFile = path.join(r.repo, '..', `${path.basename(r.repo)}-map.json`);
+    try {
+        fs.writeFileSync(path.join(r.repo, 'server', 'é.js'), 'module.exports = 1;\n');
+        fs.writeFileSync(path.join(r.repo, 'test', 'café.test.js'), "require('../server/x.js');\n");
+        fs.writeFileSync(path.join(r.repo, 'test', 'a.test.js'), "require('../server/é.js');\n");
+        r.git('add', '-A'); r.git('commit', '-qm', 'A');
+        const a = r.git('rev-parse', 'HEAD');
+        fs.writeFileSync(mapFile, JSON.stringify({ version: MAP_VERSION, passed: true, clean: true, commit: a,
+            tests: { 'test/café.test.js': ['server/x.js'], 'test/a.test.js': ['server/é.js'] } }));
+        fs.writeFileSync(path.join(r.repo, 'server', 'x.js'), 'module.exports = 2;\n');
+        fs.writeFileSync(path.join(r.repo, 'server', 'é.js'), 'module.exports = 2;\n');
+        r.git('commit', '-qam', 'B');
+        const b = r.git('rev-parse', 'HEAD');
+        const out = r.impact('select', '--map', mapFile, '--head', b, '--format', 'list').stdout.trim();
+        assert.equal(out, 'test/a.test.js test/café.test.js', 'both readers, from the pinned tree and the diff');
+    } finally { fs.rmSync(mapFile, { force: true }); r.done(); }
+});
+
+test('in commit mode the gate plans with the pinned commit\'s own selector, not the checkout\'s (Codex high)', () => {
+    const r = gitRepo();
+    const mapFile = path.join(r.repo, '.test-impact.json');
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-fake-ssh-'));
+    try {
+        fs.copyFileSync(path.join(__dirname, '..', 'scripts', 'mac-gate.sh'), path.join(r.repo, 'scripts', 'mac-gate.sh'));
+        fs.writeFileSync(path.join(r.repo, '.gitignore'), '.test-impact.json\n.gate-logs/\n.gate-log\n');
+        fs.writeFileSync(path.join(r.repo, 'test', 'a.test.js'), "require('../server/x.js');\n");
+        r.git('add', '-A'); r.git('commit', '-qm', 'A');
+        fs.writeFileSync(mapFile, JSON.stringify({ version: MAP_VERSION, passed: true, clean: true, commit: r.git('rev-parse', 'HEAD'),
+            tests: { 'test/a.test.js': ['server/x.js'] } }));
+        fs.writeFileSync(path.join(r.repo, 'server', 'x.js'), 'module.exports = 2;\n');
+        r.git('commit', '-qam', 'B');
+        // the checkout's selector is not the pinned commit's (a checkout that moved, or an edit)
+        fs.writeFileSync(path.join(r.repo, 'scripts', 'test-impact.js'), "console.log('mode: none (the checkout\\'s selector)');\n");
+        // a fake Mac: reachable, and its gate lock is taken, so the gate prints its plan and stops there
+        fs.writeFileSync(path.join(bin, 'ssh'), '#!/bin/sh\nfor a; do last="$a"; done\n[ "$last" = true ] && exit 0\nexit 1\n', { mode: 0o755 });
+        const env = { ...r.env, PATH: `${bin}${path.delimiter}${r.env.PATH}`, PIGTV_MAC_HOST: 'fake' };
+        const res = spawnSync('bash', ['scripts/mac-gate.sh', '--changed'], { cwd: r.repo, env, encoding: 'utf8' });
+        assert.equal(res.status, 4, res.stdout + res.stderr);
+        assert.match(res.stdout, /^mode: selected/m, res.stdout);
+        assert.doesNotMatch(res.stdout, /checkout's selector/);
+        assert.deepEqual(fs.readdirSync(path.join(r.repo, 'scripts')).filter((f) => f.startsWith('.')), [], 'its temp copy is removed');
+    } finally { fs.rmSync(bin, { recursive: true, force: true }); r.done(); }
 });

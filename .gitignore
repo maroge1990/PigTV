@@ -14,3 +14,4 @@ CLAUDE.local.md
 .gate-log
 .gate-logs/
 .test-impact.json
+scripts/.test-impact-pinned.*
