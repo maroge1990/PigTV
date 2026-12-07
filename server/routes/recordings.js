@@ -12,6 +12,8 @@ const shareFs = require('../services/shareFs');
 const recordingReader = require('../services/recordingReader');
 const { buildMasterPlaylist } = require('../services/transcodeSession');
 const { withStreamToken } = require('./transcode');
+const crypto = require('crypto');
+const { identityOfStat } = require('../services/shareFsWorker');
 
 // NOTE: /:id/stream, /:id/media.mp4 and /:id/download are deliberately
 // registered BEFORE the requireAuth middleware. requireAuth reads only a
@@ -26,6 +28,9 @@ const { withStreamToken } = require('./transcode');
 // libuv's pool: a share that does not answer is a 503, not a request that hangs.
 const NOT_RESPONDING = 'The recordings folder is not responding';
 const isUnresponsive = (err) => Boolean(err && err.code === 'SHARE_UNRESPONSIVE');
+// #374: the file was replaced between the look that made the answer's ETag and the read: nothing was sent; ask again.
+const changedWhileRead = (err, res) => Boolean(err && err.code === 'FILE_CHANGED' && !res.headersSent
+    && res.status(503).set('Retry-After', '1').json({ error: 'The recording changed while it was read. Try again.' }));
 /** Is there a file at `p`? Rejects with SHARE_UNRESPONSIVE when the share does not answer. */
 async function fileThere(p) { return Boolean(await segments.ioFor(p).stat(p)); }
 
@@ -46,18 +51,60 @@ async function sendFileRange(stream, res) {
  * by a child process (recordingReader), so a share that hangs mid-stream holds none of libuv's pool threads; in
  * appdata, which never hangs, as before. A HEAD request (or an empty file) gets the headers alone, as it always did.
  */
-async function sendBytes(req, res, filePath, start, end) {
+async function sendBytes(req, res, filePath, start, end, identity = null) {
     if (req.method === 'HEAD' || end < start) return res.end();
     if (segments.ioFor(filePath) !== shareFs.local) {
         try {
-            return await recordingReader.pipeRange(filePath, start, end, res);
+            return await recordingReader.pipeRange(filePath, start, end, res, identity);
         } catch (err) { // nothing sent: the caller answers 503 or 500, without this file's headers
             for (const name of ['Content-Disposition', 'Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'Cache-Control',
                 'Last-Modified', 'ETag']) res.removeHeader(name);
             throw err;
         }
     }
-    await sendFileRange(fs.createReadStream(filePath, { start, end }), res);
+    if (!identity) return sendFileRange(fs.createReadStream(filePath, { start, end }), res);
+    // #374: the bytes come from the file the ETag named: opened, checked, then read from that very handle.
+    const handle = await fsp.open(filePath, 'r');
+    try {
+        if (identityOfStat(await handle.stat({ bigint: true })) !== identity) {
+            throw Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' });
+        }
+    } catch (err) {
+        await handle.close().catch(() => {});
+        for (const name of ['Content-Disposition', 'Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'Cache-Control',
+            'Last-Modified', 'ETag']) res.removeHeader(name);
+        throw err;
+    }
+    await sendFileRange(handle.createReadStream({ start, end }), res); // the stream closes the handle
+}
+
+// #374: the validators of the file serveWithRangeSupport answers with, and the request's conditions on them (RFC 9110).
+const HTTP_DATE = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+const httpDate = (v) => (typeof v === 'string' && HTTP_DATE.test(v.trim()) ? Date.parse(v.trim()) : NaN);
+const entityTags = (v) => String(v).split(',').map(t => t.trim()).filter(Boolean);
+/** A strong ETag from the file's identity (device, inode, size, times in ns): a replaced file never shares it. */
+const strongEtag = (identity) => `"${crypto.createHash('sha256').update(identity).digest('hex').slice(0, 32)}"`;
+/**
+ * RFC 9110 13.2.2's order: If-Match (strong comparison) or else If-Unmodified-Since, then If-None-Match (weak) or else
+ * If-Modified-Since (GET and HEAD). 412, 304 or null (go on). Dates that are not an HTTP-date are ignored.
+ */
+function preconditionStatus(req, etag, lastModifiedMs) {
+    const h = req.headers;
+    const opaque = (t) => t.replace(/^W\//, '');
+    if (h['if-match'] !== undefined) {
+        const tags = entityTags(h['if-match']);
+        if (!tags.includes('*') && !tags.some(t => !t.startsWith('W/') && t === etag)) return 412;
+    } else if (!Number.isNaN(httpDate(h['if-unmodified-since'])) && lastModifiedMs > httpDate(h['if-unmodified-since'])) {
+        return 412;
+    }
+    const readOnly = req.method === 'GET' || req.method === 'HEAD';
+    if (h['if-none-match'] !== undefined) {
+        const tags = entityTags(h['if-none-match']);
+        if (tags.includes('*') || tags.some(t => opaque(t) === opaque(etag))) return readOnly ? 304 : 412;
+    } else if (readOnly && !Number.isNaN(httpDate(h['if-modified-since'])) && lastModifiedMs <= httpDate(h['if-modified-since'])) {
+        return 304;
+    }
+    return null;
 }
 
 // Serve a local file with HTTP Range support, for seeking. Shared by
@@ -66,23 +113,23 @@ async function sendBytes(req, res, filePath, start, end) {
 // and which file differ. Async to avoid blocking the event loop on slow
 // network shares (SMB); callers must await it.
 async function serveWithRangeSupport(req, res, filePath, contentType) {
-    const stat = await segments.ioFor(filePath).stat(filePath); // #289: bounded for a file on the share
-    if (!stat) return res.status(404).json({ error: 'Recording file not found' });
-    const fileSize = stat.size;
+    // #289: bounded for a file on the share. #374: which file it is (device, inode, size, times), not only its size: the
+    // validators below come from it, and the bytes are read only from that very file (sendBytes).
+    const identity = await segments.ioFor(filePath).identity(filePath);
+    if (!identity) return res.status(404).json({ error: 'Recording file not found' });
+    const [, , size, mtimeNs] = identity.split(':');
+    const fileSize = Number(size);
     // Validators, so a client can resume an interrupted download (iPad offline downloads: URLSession keeps resume data
-    // only when the answer has an ETag or Last-Modified, and resumes with If-Range). A recording's file is written whole
-    // and renamed into place, so its size and time identify its bytes: a strong ETag.
-    const mtime = new Date(Math.round(stat.mtimeMs));
-    const etag = `"${fileSize.toString(16)}-${mtime.getTime().toString(16)}"`;
-    const lastModified = mtime.toUTCString();
-    res.set({ ETag: etag, 'Last-Modified': lastModified });
-    // RFC 9110 13.1.5: an If-Range that no longer names this file (it changed since the client's first part) gets the
-    // whole file (200), never a range of a different file. An ETag compares strongly; a date must be the file's own.
+    // only when the answer has an ETag or Last-Modified, and resumes with If-Range).
+    const lastModifiedMs = Math.floor(Number(BigInt(mtimeNs) / 1000000n) / 1000) * 1000; // HTTP dates are whole seconds
+    const etag = strongEtag(identity);
+    res.set({ ETag: etag, 'Last-Modified': new Date(lastModifiedMs).toUTCString() });
+    const condition = preconditionStatus(req, etag, lastModifiedMs);
+    if (condition) return res.status(condition).end();
+    // RFC 9110 13.1.5: a range only while If-Range names this very file by its strong ETag. A date (a weak validator:
+    // two files can share a second) or a tag that no longer matches gets the whole file (200), never a range of another.
     const ifRange = req.headers['if-range'];
-    const rangeStillValid = !ifRange || (ifRange.trim().startsWith('"') || ifRange.trim().startsWith('W/')
-        ? ifRange.trim() === etag
-        : Date.parse(ifRange) === Date.parse(lastModified));
-    const range = rangeStillValid ? req.headers.range : undefined;
+    const range = ifRange === undefined || ifRange.trim() === etag ? req.headers.range : undefined;
 
     if (range) {
         // One range (a player never asks for several; only the first is served).
@@ -113,14 +160,14 @@ async function serveWithRangeSupport(req, res, filePath, contentType) {
             'Content-Length': end - start + 1,
             'Content-Type': contentType
         });
-        await sendBytes(req, res, filePath, start, end);
+        await sendBytes(req, res, filePath, start, end, identity);
     } else {
         res.set({
             'Content-Length': fileSize,
             'Content-Type': contentType,
             'Accept-Ranges': 'bytes'
         });
-        await sendBytes(req, res, filePath, 0, fileSize - 1);
+        await sendBytes(req, res, filePath, 0, fileSize - 1, identity);
     }
 }
 
@@ -186,6 +233,7 @@ router.get('/:id/stream', async (req, res) => {
         await serveWithRangeSupport(req, res, rec.file_path, isMp4 ? 'video/mp4' : ext === '.ts' ? 'video/mp2t' : 'video/x-matroska');
     } catch (err) {
         if (isUnresponsive(err)) return res.status(503).json({ error: NOT_RESPONDING });
+        if (changedWhileRead(err, res)) return;
         console.error('[Recordings] Stream error:', err);
         if (!res.headersSent) res.status(500).json({ error: err.message });
     }
@@ -209,6 +257,7 @@ router.get('/:id/media.mp4', async (req, res) => {
         await serveWithRangeSupport(req, res, filePath, 'video/mp4');
     } catch (err) {
         if (isUnresponsive(err)) return res.status(503).json({ error: NOT_RESPONDING });
+        if (changedWhileRead(err, res)) return;
         // A file the share does not have is a 404, as for /stream and /download (not a server error).
         if (err.message === 'Recording file is missing' && !res.headersSent) return res.status(404).json({ error: err.message });
         console.error('[Recordings] Native media error:', err.message);

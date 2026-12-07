@@ -25,7 +25,7 @@ const unresponsive = () => Object.assign(new Error('The recordings folder is not
  * response has them all or was closed by the client (a seek); rejects, with nothing sent, when the child cannot read the
  * file (or SHARE_UNRESPONSIVE when the share gave nothing before the stall time), so the caller answers as before.
  */
-function pipeRange(file, start, end, res) {
+function pipeRange(file, start, end, res, identity = '') {
     return new Promise((resolve, reject) => {
         const expected = end - start + 1;
         if (live.size >= MAX_READERS) {
@@ -34,7 +34,7 @@ function pipeRange(file, start, end, res) {
         }
         let child;
         try {
-            child = spawner.spawn(process.execPath, [CHILD, String(file), String(start), String(end)], { stdio: ['ignore', 'pipe', 'ignore'] });
+            child = spawner.spawn(process.execPath, [CHILD, String(file), String(start), String(end), String(identity || '')], { stdio: ['ignore', 'pipe', 'ignore'] });
         } catch (err) {
             return reject(err);
         }
@@ -85,6 +85,7 @@ function pipeRange(file, start, end, res) {
                 resolve();
                 return;
             }
+            if (code === 3) return finish(Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' }));
             finish(Object.assign(new Error(code === 2 ? 'Recording file could not be read' : 'Recording read stopped'), { code: 'READ_FAILED' }));
         });
         arm();

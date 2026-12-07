@@ -59,13 +59,14 @@ async function get(id, headers = {}, what = 'media.mp4') {
     return { status: r.status, headers: r.headers, body: Buffer.from(await r.arrayBuffer()) };
 }
 
+const content = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
+
 test('media.mp4 and /stream carry a strong ETag and Last-Modified', async () => {
-    const content = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
     const { id } = completedMp4('validators.mp4', content);
     for (const what of ['media.mp4', 'stream']) {
         const whole = await get(id, {}, what);
         assert.equal(whole.status, 200, what);
-        assert.match(whole.headers.get('etag') || '', /^"[0-9a-f]+-[0-9a-f]+"$/, what);
+        assert.match(whole.headers.get('etag') || '', /^"[0-9a-f]{32}"$/, what);
         assert.ok(!Number.isNaN(Date.parse(whole.headers.get('last-modified'))), what);
         const part = await get(id, { Range: 'bytes=100-199' }, what);
         assert.equal(part.status, 206, what);
@@ -73,9 +74,8 @@ test('media.mp4 and /stream carry a strong ETag and Last-Modified', async () => 
     }
 });
 
-test('a resume with a matching If-Range gets the rest; a stale one gets the whole file', async () => {
-    const content = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
-    const { id, file } = completedMp4('resume.mp4', content);
+test('a resume with the matching ETag in If-Range gets the rest; a date or another tag gets the whole file', async () => {
+    const { id } = completedMp4('resume.mp4', content);
     const first = await get(id);
     const etag = first.headers.get('etag'), lastModified = first.headers.get('last-modified');
 
@@ -83,18 +83,83 @@ test('a resume with a matching If-Range gets the rest; a stale one gets the whol
     assert.equal(r.status, 206);
     assert.equal(r.headers.get('content-range'), 'bytes 600-999/1000');
     assert.deepEqual(r.body, content.subarray(600));
-    r = await get(id, { Range: 'bytes=600-', 'If-Range': lastModified });
-    assert.equal(r.status, 206);
-
-    // The file is replaced (a longer one, a new time): the old validator no longer names it.
-    const changed = Buffer.concat([content, Buffer.alloc(24, 7)]);
-    fs.writeFileSync(file, changed);
-    const later = new Date(Date.now() + 5000);
-    fs.utimesSync(file, later, later);
-    for (const stale of [etag, lastModified, `W/${etag}`]) {
-        r = await get(id, { Range: 'bytes=600-', 'If-Range': stale });
-        assert.equal(r.status, 200, stale);
-        assert.equal(r.headers.get('content-range'), null, stale);
-        assert.deepEqual(r.body, changed, stale);
+    // A date is a weak validator (two files can share a second): never a range on it (Codex review of 0910).
+    for (const other of [lastModified, `W/${etag}`, '"0123456789abcdef0123456789abcdef"']) {
+        r = await get(id, { Range: 'bytes=600-', 'If-Range': other });
+        assert.equal(r.status, 200, other);
+        assert.equal(r.headers.get('content-range'), null, other);
+        assert.deepEqual(r.body, content, other);
     }
+});
+
+test('a file replaced by one of the same size and time has another ETag, so an old resume gets the whole new file', async () => {
+    const { id, file } = completedMp4('replaced.mp4', content);
+    const before = fs.statSync(file);
+    const etag = (await get(id)).headers.get('etag');
+    const changed = Buffer.from(content).reverse();
+    const temp = `${file}.new`;
+    fs.writeFileSync(temp, changed);
+    fs.utimesSync(temp, before.atime, before.mtime);
+    fs.renameSync(temp, file); // published as the server does: written whole, renamed into place
+    assert.equal(fs.statSync(file).size, before.size);
+    const r = await get(id, { Range: 'bytes=600-', 'If-Range': etag });
+    assert.notEqual(r.headers.get('etag'), etag);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, changed);
+});
+
+test('the other conditions come first: a stale If-Match is 412 and a matching If-None-Match 304, with a Range', async () => {
+    const { id } = completedMp4('conditions.mp4', content);
+    const first = await get(id);
+    const etag = first.headers.get('etag'), lastModified = first.headers.get('last-modified');
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Match': '"0123456789abcdef0123456789abcdef"' })).status, 412);
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Match': `W/${etag}` })).status, 412, 'If-Match compares strongly');
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Match': etag })).status, 206);
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-None-Match': etag })).status, 304);
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-None-Match': `W/${etag}` })).status, 304, 'If-None-Match compares weakly');
+    assert.equal((await get(id, { 'If-Modified-Since': lastModified })).status, 304);
+    assert.equal((await get(id, { 'If-Unmodified-Since': 'Thu, 01 Jan 1970 00:00:00 GMT' })).status, 412);
+    // Not an HTTP-date: ignored.
+    assert.equal((await get(id, { 'If-Modified-Since': new Date(Date.now() + 86400000).toISOString() })).status, 200);
+});
+
+test('a file replaced between the look that made the ETag and the read sends nothing of it: 503, ask again', async () => {
+    const shareFs = load('services/shareFs');
+    const segments = load('services/recordingSegments');
+    // On the share (read by the reader child) and in appdata (read in this process).
+    fs.mkdirSync(segments.workRoot(), { recursive: true });
+    const places = [
+        { io: shareFs, file: completedMp4('race-share.mp4', content) },
+        { io: shareFs.local, file: completedMp4(path.relative(sandbox, path.join(segments.workRoot(), 'race-local.mp4')), content) }
+    ];
+    for (const { io, file: { id, file } } of places) {
+        assert.equal(segments.ioFor(file), io);
+        const real = io.identity;
+        const stale = await real(file);
+        fs.writeFileSync(`${file}.new`, Buffer.alloc(1000, 9));
+        fs.renameSync(`${file}.new`, file);
+        io.identity = async () => stale; // the look saw the old file; the read opens the new one
+        try {
+            for (const range of [null, 'bytes=0-9']) {
+                const r = await get(id, range ? { Range: range } : {});
+                assert.equal(r.status, 503, `${file} ${range}`);
+                assert.doesNotMatch(r.headers.get('etag') || '', /^"/, `${file} ${range}: not the file's ETag`);
+                assert.ok(!r.body.includes(9), `${file} ${range}`);
+            }
+        } finally { io.identity = real; }
+        assert.equal((await get(id)).status, 200, 'asked again: the new file');
+    }
+});
+
+test('the share reader refuses a file that is no longer the one named (exit 3, nothing written)', async () => {
+    const { execFileSync, spawnSync } = require('node:child_process');
+    const file = path.join(sandbox, 'child.bin');
+    fs.writeFileSync(file, content);
+    const { identityOfStat } = load('services/shareFsWorker');
+    const identity = identityOfStat(fs.statSync(file, { bigint: true }));
+    const child = path.join(sandbox, 'server/services/recordingReaderChild.js');
+    assert.deepEqual(execFileSync(process.execPath, [child, file, '0', '9', identity]), content.subarray(0, 10));
+    const wrong = spawnSync(process.execPath, [child, file, '0', '9', identity.replace(/^\d+/, '1')]);
+    assert.equal(wrong.status, 3);
+    assert.equal(wrong.stdout.length, 0);
 });
