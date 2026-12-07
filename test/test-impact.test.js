@@ -177,6 +177,29 @@ test('--head plans from the commit the gate exports, not whatever HEAD is by the
     } finally { r.done(); }
 });
 
+test('a local record is clean only if HEAD and a clean tree held from before the run to after it (Codex high)', () => {
+    const cases = {
+        'nothing changes': { body: '', dirty: false, clean: true },
+        'a commit lands during the run': { body: "require('child_process').execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'during']);", dirty: false, clean: false },
+        'the tree is dirty at the start and reverted during the run': { body: "require('child_process').execFileSync('git', ['checkout', '-q', '--', 'server/x.js']);", dirty: true, clean: false },
+    };
+    for (const [name, c] of Object.entries(cases)) {
+        const r = gitRepo();
+        const mapFile = path.join(r.repo, '..', `${path.basename(r.repo)}-map.json`);
+        try {
+            fs.writeFileSync(path.join(r.repo, 'test', 'a.test.js'), `require('../server/x.js');\n${c.body}\n`);
+            r.git('add', '-A'); r.git('commit', '-qm', 'A');
+            const before = r.git('rev-parse', 'HEAD');
+            if (c.dirty) fs.writeFileSync(path.join(r.repo, 'server', 'x.js'), 'module.exports = 3;\n');
+            const res = r.impact('record', '--map', mapFile);
+            assert.equal(res.status, 0, name + ': ' + res.stdout + res.stderr);
+            const map = JSON.parse(fs.readFileSync(mapFile, 'utf8'));
+            assert.equal(map.clean, c.clean, name);
+            assert.equal(map.commit, before, `${name}: stamped with the commit the run started from`);
+        } finally { fs.rmSync(mapFile, { force: true }); r.done(); }
+    }
+});
+
 test('the MacBook gate resolves HEAD once and exports, plans and stamps that one commit (Codex high)', () => {
     const gate = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'mac-gate.sh'), 'utf8');
     assert.equal((gate.match(/git rev-parse/g) || []).length, 1, 'one read of HEAD');
