@@ -35,6 +35,14 @@ test('a changed test file runs itself, also one the map has never seen; a delete
     assert.equal(plan(['test/gone.test.js'], MAP, opts()).mode, 'none');
 });
 
+test('a changed, added or deleted test file also runs the tests that read it or list its folder (Codex high)', () => {
+    // test/c pins the test files (like ci-test-plan.test.js): it reads test/a and lists test/
+    const map = { ...MAP, tests: { ...MAP.tests, 'test/c.test.js': [...MAP.tests['test/c.test.js'], 'test/a.test.js', 'test/'] } };
+    assert.deepEqual(plan(['test/a.test.js'], map, opts()).run, ['test/a.test.js', 'test/c.test.js'], 'edited');
+    assert.deepEqual(plan(['test/new.test.js'], map, opts()).run, ['test/c.test.js', 'test/new.test.js'], 'added');
+    assert.deepEqual(plan(['test/gone.test.js'], map, opts()).run, ['test/c.test.js'], 'deleted');
+});
+
 test('docs and a build-number-only version.js need no test, unless a test reads them', () => {
     assert.equal(plan(['docs/PRODUCT.md', 'README.md'], MAP, opts()).mode, 'none');
     assert.equal(plan(['server/version.js'], MAP, opts({ buildOnly: true })).mode, 'none');
