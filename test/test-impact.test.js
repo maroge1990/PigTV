@@ -139,3 +139,51 @@ test('the tracer notes what each test file and its node children read, even a ch
         fs.rmSync(out, { recursive: true, force: true });
     }
 });
+
+// A throwaway git repo holding copies of the selector and tracer: what they do against real commits,
+// independent of this checkout's history (GitHub's checkout is shallow).
+function gitRepo() {
+    const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-impact-git-')));
+    for (const d of ['scripts', 'test', 'server']) fs.mkdirSync(path.join(repo, d));
+    for (const f of ['test-impact.js', 'test-impact-trace.js']) {
+        fs.copyFileSync(path.join(__dirname, '..', 'scripts', f), path.join(repo, 'scripts', f));
+    }
+    const env = { ...process.env };
+    for (const k of Object.keys(env)) if (k.startsWith('GIT_') || k.startsWith('PIGTV_IMPACT_') || k === 'NODE_TEST_CONTEXT') delete env[k];
+    Object.assign(env, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' });
+    const git = (...a) => spawnSync('git', ['-c', 'commit.gpgsign=false', ...a], { cwd: repo, env, encoding: 'utf8' }).stdout.trim();
+    const impact = (...a) => spawnSync(process.execPath, ['scripts/test-impact.js', ...a], { cwd: repo, env, encoding: 'utf8' });
+    git('init', '-q');
+    fs.writeFileSync(path.join(repo, 'server', 'x.js'), 'module.exports = 1;\n');
+    return { repo, git, impact, done: () => fs.rmSync(repo, { recursive: true, force: true }) };
+}
+
+test('--head plans from the commit the gate exports, not whatever HEAD is by then (Codex high)', () => {
+    const r = gitRepo();
+    try {
+        fs.writeFileSync(path.join(r.repo, 'test', 'a.test.js'), "require('../server/x.js');\n");
+        r.git('add', '-A'); r.git('commit', '-qm', 'A');
+        const a = r.git('rev-parse', 'HEAD');
+        const mapFile = path.join(r.repo, '..', `${path.basename(r.repo)}-map.json`);
+        fs.writeFileSync(mapFile, JSON.stringify({ version: MAP_VERSION, passed: true, clean: true, commit: a,
+            tests: { 'test/a.test.js': ['server/x.js'] } }));
+        try {
+            fs.writeFileSync(path.join(r.repo, 'server', 'x.js'), 'module.exports = 2;\n');
+            r.git('commit', '-qam', 'B (lands after the export of A)');
+            assert.match(r.impact('select', '--map', mapFile).stdout, /^mode: selected/, 'HEAD is B: x.js changed');
+            assert.match(r.impact('select', '--map', mapFile, '--head', a).stdout, /^mode: none/, 'the export is A: nothing changed');
+            assert.match(r.impact('select', '--map', mapFile, '--head', a.slice(0, 7)).stdout, /^mode: full/, 'only a full sha');
+        } finally { fs.rmSync(mapFile, { force: true }); }
+    } finally { r.done(); }
+});
+
+test('the MacBook gate resolves HEAD once and exports, plans and stamps that one commit (Codex high)', () => {
+    const gate = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'mac-gate.sh'), 'utf8');
+    assert.equal((gate.match(/git rev-parse/g) || []).length, 1, 'one read of HEAD');
+    assert.match(gate, /^SHA="\$\(git rev-parse HEAD\)"/m);
+    assert.match(gate, /git archive "\$SHA"/);
+    assert.doesNotMatch(gate, /git archive HEAD/);
+    assert.match(gate, /IMPACT_COMMIT=\$SHA/);
+    assert.match(gate, /select \$WT \$HEADARG/, 'the --changed plan diffs to the exported commit');
+    assert.match(gate, /set -o pipefail; git archive/, 'a failed export fails the gate');
+});

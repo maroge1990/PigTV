@@ -2,7 +2,7 @@
 // The test impact map: which test files a change needs (D-82). One file, runnable dry.
 //
 //   node scripts/test-impact.js record [--map <file>]           run every test file traced; write the map
-//   node scripts/test-impact.js select [--map <file>] [--worktree | --files a b ...] [--format text|list]
+//   node scripts/test-impact.js select [--map <file>] [--worktree | --head <sha> | --files a b ...] [--format text|list]
 //   node scripts/test-impact.js run    [--map <file>] [--worktree | --files a b ...]
 //
 // `record` runs `node --test` over test/*.test.js exactly as `npm test` does (same reporter, same exit code),
@@ -97,10 +97,10 @@ function git(args) {
     return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
-/** Files changed since `base`, an ancestor of HEAD (committed; with --worktree also staged, unstaged and untracked). */
-function changedSince(base, worktree) {
+/** Files changed since `base`, an ancestor of `head` (committed; with --worktree also staged, unstaged and untracked). */
+function changedSince(base, worktree, head = 'HEAD') {
     try {
-        const out = new Set(git(['diff', '--name-only', '--no-renames', base, 'HEAD']).split('\n').filter(Boolean));
+        const out = new Set(git(['diff', '--name-only', '--no-renames', base, head]).split('\n').filter(Boolean));
         if (worktree) {
             for (const f of git(['diff', '--name-only', '--no-renames', 'HEAD']).split('\n').filter(Boolean)) out.add(f);
             for (const f of git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean)) out.add(f);
@@ -110,9 +110,9 @@ function changedSince(base, worktree) {
 }
 
 /** Every changed line of server/version.js is the BUILD constant. */
-function buildOnly(base, worktree) {
+function buildOnly(base, worktree, head = 'HEAD') {
     try {
-        const diff = git(worktree ? ['diff', '-U0', base, '--', 'server/version.js'] : ['diff', '-U0', base, 'HEAD', '--', 'server/version.js']);
+        const diff = git(worktree ? ['diff', '-U0', base, '--', 'server/version.js'] : ['diff', '-U0', base, head, '--', 'server/version.js']);
         const lines = diff.split('\n').filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---) /.test(l));
         return lines.length > 0 && lines.every((l) => /^[+-]const BUILD = '\d{4}';$/.test(l));
     } catch { return false; }
@@ -173,13 +173,18 @@ function planFromArgs(argv) {
             return plan(end < 0 ? rest : rest.slice(0, end), map, { buildOnly: argv.includes('--build-only') });
         }
         if (!map || !/^[0-9a-f]{40}$/.test(map.commit || '')) return plan(null, map);
-        try { git(['merge-base', '--is-ancestor', map.commit, 'HEAD']); }
-        catch { return { mode: 'full', reason: `the map's commit ${map.commit.slice(0, 7)} is not in this branch's history`, run: testFiles(), why: {} }; }
-        const age = Number(git(['rev-list', '--count', `${map.commit}..HEAD`]).trim());
-        if (age > MAX_MAP_AGE) return { mode: 'full', reason: `the map is ${age} commits old (over ${MAX_MAP_AGE}): a full run rebuilds it`, run: testFiles(), why: {} };
+        // --head <sha>: the commit the gate exported (HEAD may have moved since); never with --worktree.
         const worktree = argv.includes('--worktree');
-        const changed = changedSince(map.commit, worktree);
-        return plan(changed, map, { buildOnly: changed ? buildOnly(map.commit, worktree) : false });
+        const head = arg(argv, '--head') === undefined ? 'HEAD' : arg(argv, '--head');
+        if (head !== 'HEAD' && (worktree || !/^[0-9a-f]{40}$/.test(head))) {
+            return { mode: 'full', reason: '--head takes a full commit sha, and not with --worktree', run: testFiles(), why: {} };
+        }
+        try { git(['merge-base', '--is-ancestor', map.commit, head]); }
+        catch { return { mode: 'full', reason: `the map's commit ${map.commit.slice(0, 7)} is not in this branch's history`, run: testFiles(), why: {} }; }
+        const age = Number(git(['rev-list', '--count', `${map.commit}..${head}`]).trim());
+        if (age > MAX_MAP_AGE) return { mode: 'full', reason: `the map is ${age} commits old (over ${MAX_MAP_AGE}): a full run rebuilds it`, run: testFiles(), why: {} };
+        const changed = changedSince(map.commit, worktree, head);
+        return plan(changed, map, { buildOnly: changed ? buildOnly(map.commit, worktree, head) : false });
     } catch (err) { return { mode: 'full', reason: `error: ${err.message}`, run: testFiles(), why: {} }; }
 }
 
