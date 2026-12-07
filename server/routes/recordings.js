@@ -69,7 +69,20 @@ async function serveWithRangeSupport(req, res, filePath, contentType) {
     const stat = await segments.ioFor(filePath).stat(filePath); // #289: bounded for a file on the share
     if (!stat) return res.status(404).json({ error: 'Recording file not found' });
     const fileSize = stat.size;
-    const range = req.headers.range;
+    // Validators, so a client can resume an interrupted download (iPad offline downloads: URLSession keeps resume data
+    // only when the answer has an ETag or Last-Modified, and resumes with If-Range). A recording's file is written whole
+    // and renamed into place, so its size and time identify its bytes: a strong ETag.
+    const mtime = new Date(Math.round(stat.mtimeMs));
+    const etag = `"${fileSize.toString(16)}-${mtime.getTime().toString(16)}"`;
+    const lastModified = mtime.toUTCString();
+    res.set({ ETag: etag, 'Last-Modified': lastModified });
+    // RFC 9110 13.1.5: an If-Range that no longer names this file (it changed since the client's first part) gets the
+    // whole file (200), never a range of a different file. An ETag compares strongly; a date must be the file's own.
+    const ifRange = req.headers['if-range'];
+    const rangeStillValid = !ifRange || (ifRange.trim().startsWith('"') || ifRange.trim().startsWith('W/')
+        ? ifRange.trim() === etag
+        : Date.parse(ifRange) === Date.parse(lastModified));
+    const range = rangeStillValid ? req.headers.range : undefined;
 
     if (range) {
         // One range (a player never asks for several; only the first is served).

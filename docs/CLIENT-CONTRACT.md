@@ -86,7 +86,10 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   the same fields.
 - `recordings/{id}/markers`: `startMs`/`endMs`.
 - `recordings/{id}/playback` (bearer): `{url: "/api/recordings/{id}/media.mp4", container: "mp4", durationSec}`; `media.mp4`
-  takes `?token=`, supports byte ranges (suffix and past-the-end too) and `+faststart`; `?async=1` is additive. `media.mp4`,
+  takes `?token=` (or the Bearer header), supports byte ranges (suffix and past-the-end too) and `+faststart`; `?async=1` is additive.
+  Since 0910 (#374) `media.mp4` and `/stream` answer with a strong `ETag` (size and time) and `Last-Modified`, and honour
+  `If-Range` (a validator that no longer names the file gets the whole file, 200): the iPad's offline downloads fetch
+  `media.mp4` in a background URLSession with the Bearer header, and resume an interrupted one with them. `media.mp4`,
   `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
 - `POST /api/playback/resolve` → `strategy` `"direct"` | `"transcode"`. `playbackURL` is under exactly one of
