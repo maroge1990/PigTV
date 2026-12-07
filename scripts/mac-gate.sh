@@ -31,15 +31,17 @@ mac() { ssh "${SSH_OPTS[@]}" "$HOST" "$@"; }
 
 if ! mac true 2>/dev/null; then echo "mac-gate: cannot reach the Mac (host '$HOST'; set PIGTV_MAC_HOST / PIGTV_MAC_SSH_OPTS)" >&2; exit 3; fi
 
-if [ "$MODE" = worktree ]; then WHAT="worktree (dirty)"; else WHAT="$(git rev-parse --short HEAD)"; fi
+# HEAD is read once: the commit exported, planned for and stamped on the map is this one, even if HEAD moves meanwhile.
+SHA="$(git rev-parse HEAD)" || exit 1
+if [ "$MODE" = worktree ]; then WHAT="worktree (dirty)"; HEADARG=""; else WHAT="${SHA:0:7}"; HEADARG="--head $SHA"; fi
 TIER=full; [ -n "$ONLY" ] && TIER=only
 if [ "$CHANGED" = 1 ] && [ -z "$ONLY" ]; then
     # The plan is made here (git is here; the map is the copy the last full gate brought back) and is printed in the log.
     WT=""; [ "$MODE" = worktree ] && WT="--worktree"
-    PLAN="$(node scripts/test-impact.js select $WT)"
+    PLAN="$(node scripts/test-impact.js select $WT $HEADARG)"
     echo "$PLAN"
     case "$PLAN" in
-        "mode: selected"*) TIER=changed; ONLY="$(node scripts/test-impact.js select $WT --format list)" ;;
+        "mode: selected"*) TIER=changed; ONLY="$(node scripts/test-impact.js select $WT $HEADARG --format list)" ;;
         "mode: none"*) TIER=changed; ONLY="-" ;;
         *) TIER=full ;;
     esac
@@ -68,12 +70,12 @@ START=$(date +%s)
         rsync -a -e "ssh ${SSH_OPTS[*]}" --exclude .git --exclude node_modules --exclude data --exclude user_data --exclude coverage \
             --exclude .gate-log --exclude .gate-logs --exclude .test-impact.json --exclude .claude ./ "$HOST:pigtv-build/gate-server/src/" || exit 1
     else
-        git archive HEAD | mac "tar -x -C $G/src"
+        ( set -o pipefail; git archive "$SHA" | mac "tar -x -C $G/src" ) || { echo "GATE-STEP-FAILED export"; exit 1; }
     fi
     echo "== run on the Mac"
     # A map is trusted only from an exported commit (a worktree run's tree is not the commit it is stamped with)
     IMPACT_CLEAN=0; [ "$MODE" = commit ] && IMPACT_CLEAN=1
-    mac "REPO_G=$G ONLY='$ONLY' TIER=$TIER IMPACT_COMMIT=$(git rev-parse HEAD) IMPACT_CLEAN=$IMPACT_CLEAN sh -s" <<'REMOTE'
+    mac "REPO_G=$G ONLY='$ONLY' TIER=$TIER IMPACT_COMMIT=$SHA IMPACT_CLEAN=$IMPACT_CLEAN sh -s" <<'REMOTE'
 export PATH=/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:$PATH
 unset PIGTV_SKIP_PERF
 # a throwaway TMPDIR: a full /tmp hangs tests (AGENTS memory)
