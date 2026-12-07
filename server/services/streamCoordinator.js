@@ -70,7 +70,7 @@
  */
 
 const transcodeSession = require('./transcodeSession');
-const { recordingWindow } = require('./recordingGuideEnd');
+const { recordingWindow } = require('./recordingWindow');
 
 // A session that has not asked for a segment in this long is assumed dead.
 // Transcode sessions are polled continuously by a playing client, so silence

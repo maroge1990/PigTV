@@ -682,7 +682,7 @@ const DECORATE_SLICE = 100; // channels per slice: ~1 ms of logo lookups each, t
  * passed one (a sync's or the timer's rebuild) uses this. A logo that cannot be registered is null.
  */
 function defaultDecorateChannels(channels) {
-    try { require('../routes/library').fillMissingLogos(channels); } catch (e) { /* the EPG's icons are only a fallback */ }
+    try { require('./epgLogoFallback').fillMissingLogos(channels); } catch (e) { /* the EPG's icons are only a fallback */ }
     try { require('./logoCache').applyLogoCache(channels); }
     catch (e) { for (const ch of channels) if (ch.logo && !String(ch.logo).startsWith('/api/logo/')) ch.logo = null; }
 }

@@ -22,7 +22,7 @@ function stubIngest(list) {
 function loadCoordinator(sessions) {
     const mod = { exports: {} };
     const stubs = {
-        './recordingGuideEnd': require('../server/services/recordingGuideEnd'), // the window's one owner (item 1)
+        './recordingWindow': require('../server/services/recordingWindow'), // the window's one owner (item 1)
         './transcodeSession': { getAllSessions: () => sessions, peekSession: () => null },
         '../db/sqlite': { isOpen: () => false },
         './ingest': stubIngest([])

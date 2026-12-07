@@ -31,6 +31,10 @@ How they talk: clients sign in (web login or paired device, bearer tokens), read
 through the server (opaque handles, never a provider URL). The server alone talks to providers, ESPN and the recordings
 share.
 
+Module boundaries (`test/module-boundaries.test.js`): the playback core (streamCoordinator, ingest, providerRouting,
+transcodeSession, channelWarming, playbackStrategy, feedLag) loads no Sport module, recording rule or router, and services
+never require a router. Sport may reach the core through the recording engine, never in a cycle with it.
+
 ## Storage and background jobs
 
 - **SQLite** (`data/`): sources, settings and users (since 0135), the playlist and guide (`playlist_items`, `epg_programs`
