@@ -922,7 +922,9 @@ function knownStreams(owner, self, known) {
     }
     for (const l of leases) {
         if (l.purpose !== 'viewer' || l.owner !== owner || l.sessionId) continue;
-        if (l.relay ? String(l.relay) !== self && known.plays.has(String(l.relay)) : known.leases.has(l.id)) ids.add(l.id);
+        if (l.relay && String(l.relay) === self) continue; // its own
+        // 0915: known by id at the snapshot (another tab's recovery already probing then) or naming a known play.
+        if (known.leases.has(l.id) || (l.relay && known.plays.has(String(l.relay)))) ids.add(l.id);
     }
     return ids;
 }

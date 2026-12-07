@@ -1635,3 +1635,16 @@ test('#371 (Codex, 0913): a tab probing when the renewal began, bound since on a
         } finally { sessions.peekSession = peek; await silently(() => r.close('test over')); }
     } finally { for (const m of made) await db.sources.delete(m.id); }
 });
+
+test('#371 (Codex, 0914): another tab\'s recovery already probing when the snapshot was taken keeps its reservation', async () => {
+    coordinator._leases.clear();
+    const r = recovering('user:1', { maxProviderStreams: 1, relayEnabled: true, ingestReconnectRenewal: true });
+    // Tab one had retired its old session and was probing (its lease names its relay) before this snapshot: known by id only.
+    const other = coordinator.takeLease(1, 'viewer', { owner: 'user:1', relay: 'tab-one' });
+    const known = { plays: new Set([r.id]), leases: new Set([other.id]) };
+    try {
+        const next = await silently(() => r.startCold([A], null, null, false, { known }));
+        assert.equal(coordinator.leaseAlive(other), true, 'its reservation is kept (1de540a: reclaimed as a replacement)');
+        assert.equal(next, null, 'no free slot: this recovery is not admitted');
+    } finally { coordinator.releaseUnbound(other); await silently(() => r.close('test over')); }
+});
