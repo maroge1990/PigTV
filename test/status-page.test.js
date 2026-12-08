@@ -447,6 +447,8 @@ test('#43: the backups section says when a copy waits, ran late, or failed and w
     html = h.page.render({ ...base, backups: [], backupState: state({ retryAt: Date.now() + 300000, lastFailure: { at: Date.now(), code: 'EIO' },
         lastRun: { at: Date.now(), late: false, waitedMin: 0, forced: false, ok: false, error: 'EIO' } }) });
     assert.ok(html.includes('The last backup attempt failed at') && html.includes('(EIO): nothing of it was kept'), '0903: a failed attempt, its time and code');
+    html = h.page.render({ ...base, backups: [], backupState: state({ lastFailure: { at: Date.now(), code: 'EIO', leftBehind: true } }) });
+    assert.ok(html.includes('(EIO): its file could not be removed and was left in the backups folder') && !html.includes('nothing of it was kept'), '#366: a file left behind is named');
 });
 
 // #45 (0898): the newest backup can be downloaded from Status (details), only after a warning that it holds the
