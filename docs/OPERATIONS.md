@@ -145,6 +145,9 @@ the providers' logins: its files are readable by their owner only.
 a same-day manual or nightly copy never replaces them); among the other copies, the newest of each of the 7 most recent
 days that have one and the newest of each of the 4 most recent weeks (ISO weeks, UTC); and always the newest copy. Older
 `.db` files are read the same way; a `.db` and a `.db.gz` of the same name (left by 0897-0900) count as one copy. Only regular files count: a link is ignored.
+A copy that could not be confirmed on disk and not removed either (the disk went read-only) stays as
+`<name>.unconfirmed`, or under its name beside a `<name>.pending` file: neither counts as a backup, and both are removed
+7 days later. Status says when a failed attempt left a file behind.
 
 **Not during plays:** a nightly copy falls due a day after the newest backup. It does not start while a play or a
 recording is active; it runs at the first check (every 5 minutes) after they end, and 6 hours after it fell due it runs
