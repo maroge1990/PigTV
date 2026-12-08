@@ -671,3 +671,26 @@ test('Codex sign-off round 9 high: a recording begun while the F1 page is read c
     assert.equal(out.events.find(e => e.id === last.card).result, null);
     assert.equal(out.ladder, null);
 });
+
+test('Codex sign-off round 10 high: a guide recording naming the sides by ESPN\'s short names hides a schedule-only final', async () => {
+    const finals = sixFinals();
+    const c = finals[2].competitions[0];
+    c.competitors[1].team = { id: '382', displayName: 'Manchester City', shortDisplayName: 'Man City', abbreviation: 'MCI', location: 'Manchester' };
+    const at = NOW - 20 * DAY;
+    const guide = (rid, title, extra) => rec(rid, null, { scheduled_id: null, source_id: 9, channel_item_id: 'other', title,
+        started_at: at - 600000, ended_at: at + 2 * H, position_sec: 900, ...extra });
+    for (const [rid, title] of [[106, 'The Gunners v Man City'], [107, 'Live: Manchester Derby Special'], [108, 'MCI v ARS']]) {
+        const out = arsenal(await banners({ schedule: finals, recordings: [guide(rid, title)] }));
+        const e = out.events.find(x => x.id === id(3));
+        assert.equal(e.watch.state, 'partial', title);
+        assert.equal(e.result, null, title);
+        assert.equal(e.score, null, title);
+    }
+    // another title at the same time is still not the game's
+    assert.equal(arsenal(await banners({ schedule: finals, recordings: [guide(109, 'The News')] })).events.find(x => x.id === id(3)).result, 'L');
+});
+
+test('Codex sign-off round 10: the ladder guard reads a team by its code or a word of its name too ("MCI", "Liverpool v City")', async () => {
+    assert.equal(arsenal(await banners({ recordings: [rec(110, null, { title: 'LIV v MCI', started_at: NOW - 10 * DAY })] })).ladder, null);
+    assert.ok(arsenal(await banners({ recordings: [rec(111, null, { title: 'The News', started_at: NOW - 10 * DAY })] })).ladder);
+});

@@ -264,7 +264,7 @@ function fromSchedule(answer, now, registerImage) {
             const s = t.score && typeof t.score === 'object' ? (t.score.displayValue ?? t.score.value) : t.score;
             let logo = null;
             try { logo = logoUrl(t) ? registerImage(logoUrl(t)) : null; } catch { logo = null; }
-            return { name: str(t.team.displayName) || str(t.team.name), abbr: str(t.team.abbreviation), logo,
+            return { name: str(t.team.displayName) || str(t.team.name), abbr: str(t.team.abbreviation), logo, aliases: teamAliases(t.team),
                 score: status === 'finished' && s !== undefined && s !== null && /^\d{1,4}$/.test(String(s).trim()) ? String(s).trim() : null,
                 winner: typeof t.winner === 'boolean' ? t.winner : null };
         });
@@ -275,6 +275,15 @@ function fromSchedule(answer, now, registerImage) {
             venue: str(c.venue?.fullName) || null, card: null, scoresKnown: !recent });
     }
     return out;
+}
+
+// Codex sign-off round 10 (high): a guide recording's title may name a side by any of ESPN's names ("Man City",
+// "Brighton"), so a side is matched by all of them and by each long word of its full name (cautious: more matches hide more)
+const ALIAS_SKIP = new Set(['club', 'football', 'soccer', 'team', 'the', 'and', 'women', 'womens']);
+function teamAliases(team) {
+    const names = ['displayName', 'shortDisplayName', 'name', 'location', 'nickname', 'abbreviation'].map(k => str(team?.[k])).filter(Boolean);
+    const words = names.flatMap(n => norm(n).split(' ')).filter(w => w.length >= 4 && !ALIAS_SKIP.has(w));
+    return [...new Set([...names, ...words])];
 }
 
 function resultOf(game) {
@@ -310,7 +319,8 @@ function gameEvent(game, { competition, team }) {
         score: scoreOf(game),
         ...(card?.recording ? { recording: card.recording } : {}),
         sessions: [],
-        match: { id: game.id, card, start: game.start, end: game.end, status: game.status, names: (game.sides || []).map(x => x.name) }
+        match: { id: game.id, card, start: game.start, end: game.end, status: game.status,
+            names: [...new Set((game.sides || []).flatMap(x => [x.name, ...(x.aliases || [])]))] }
     };
 }
 
@@ -377,7 +387,7 @@ async function teamLadder(follow, { src }, sportLeagues) {
                 value: t.record || (t.wins !== null && t.losses !== null ? `${t.wins}–${t.losses}` : null), followed: t.abbr === abbr }));
             const slice = around(rows, rows.findIndex(r => r.followed));
             return slice ? { ladder: { rows: slice }, prefixes: ['espn:football/nfl:'],
-                names: Object.values(page.teams || {}).flatMap(t => [t.name, t.full]).filter(Boolean) } : null;
+                names: Object.values(page.teams || {}).flatMap(t => teamAliases({ displayName: t.full, shortDisplayName: t.name, abbreviation: t.abbr })) } : null;
         }
         const leaguePage = require('./sportPageLeague');
         const candidates = [...new Set([follow.league, ...sportLeagues])].filter(l => leaguePage.leagueOf(l) === l).slice(0, 2);
@@ -394,7 +404,7 @@ async function teamLadder(follow, { src }, sportLeagues) {
             });
             const slice = around(rows, rows.findIndex(r => r.followed));
             if (slice) return { ladder: { rows: slice }, prefixes: pathsOf(league).map(p => `espn:${p}:`),
-                names: Object.values(page.teams || {}).map(t => t.name).filter(Boolean) };
+                names: Object.values(page.teams || {}).flatMap(t => teamAliases({ displayName: t.name, shortDisplayName: t.full, abbreviation: t.abbr })) };
         }
     } catch (err) { console.warn('[Sports] banners: ladder:', err.message); }
     return null;

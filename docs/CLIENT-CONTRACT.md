@@ -1335,7 +1335,7 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   recording counts (not only the library list's newest), whether it names the game itself or through its schedule. A
   guide recording naming no game is the game's when it is the schedule C-R matched to the card (`recording.scheduleId`),
   or it overlaps the game's airing on one of the card's channels, or (a game with no card) it overlaps the game's time
-  and its title names one of the sides; or (an F1 race or session, whether or not C-R still has its channels) its title
+  and its title names one of the sides (by any of ESPN's names for it, its code, or a long word of its name); or (an F1 race or session, whether or not C-R still has its channels) its title
   is F1's ("F1", "Formula 1", "Grand Prix", "GP"), and it overlaps the session's time (half an hour's grace), or it overlaps
   no other session of the weekend and began five days before to a week after; whatever place or session the title names
   (cautious: a replay counts for every session of its weekend). The last race, once the page has moved to the next
