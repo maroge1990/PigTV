@@ -79,9 +79,45 @@ async function sendBytes(req, res, filePath, start, end, identity = null) {
 }
 
 // #374: the validators of the file serveWithRangeSupport answers with, and the request's conditions on them (RFC 9110).
-const HTTP_DATE = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
-const httpDate = (v) => (typeof v === 'string' && HTTP_DATE.test(v.trim()) ? Date.parse(v.trim()) : NaN);
-const entityTags = (v) => String(v).split(',').map(t => t.trim()).filter(Boolean);
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const HTTP_DATES = [
+    // IMF-fixdate: Sun, 06 Nov 1994 08:49:37 GMT
+    [/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/, (m) => [m[3], m[2], m[1], m[4], m[5], m[6]]],
+    // RFC 850: Sunday, 06-Nov-94 08:49:37 GMT
+    [/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/,
+        (m) => [String(Number(m[3]) < 70 ? 2000 + Number(m[3]) : 1900 + Number(m[3])), m[2], m[1], m[4], m[5], m[6]]],
+    // asctime: Sun Nov  6 08:49:37 1994
+    [/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/, (m) => [m[6], m[1], m[2].trim(), m[3], m[4], m[5]]]
+];
+/** An HTTP-date (any of RFC 9110 5.6.7's three forms, a real calendar time) in ms, else NaN: anything else is ignored. */
+function httpDate(value) {
+    if (typeof value !== 'string') return NaN;
+    for (const [pattern, parts] of HTTP_DATES) {
+        const m = pattern.exec(value.trim());
+        if (!m) continue;
+        const [year, mon, day, hour, min, sec] = parts(m);
+        const month = MONTHS.indexOf(mon);
+        const [y, d, h, mi, se] = [year, day, hour, min, sec].map(Number);
+        if (month < 0 || h > 23 || mi > 59 || se > 60) return NaN;
+        const ms = Date.UTC(y, month, d, h, mi, Math.min(se, 59));
+        const back = new Date(ms);
+        return back.getUTCFullYear() === y && back.getUTCMonth() === month && back.getUTCDate() === d ? ms : NaN; // no 31 Feb
+    }
+    return NaN;
+}
+/**
+ * An If-Match/If-None-Match value: '*' alone, or a list of entity-tags (a comma inside a quoted tag is part of it). null
+ * when the value is neither (it then matches nothing).
+ */
+function entityTags(value) {
+    const text = String(value).trim();
+    if (text === '*') return '*';
+    const tags = [];
+    const item = /\s*((?:W\/)?"[\x21\x23-\x7e\x80-\xff]*")\s*(?:,|$)/y;
+    let m;
+    while (item.lastIndex < text.length && (m = item.exec(text))) tags.push(m[1]);
+    return item.lastIndex === text.length && tags.length ? tags : null;
+}
 /** A strong ETag from the file's identity (device, inode, size, times in ns): a replaced file never shares it. */
 const strongEtag = (identity) => `"${crypto.createHash('sha256').update(identity).digest('hex').slice(0, 32)}"`;
 /**
@@ -93,14 +129,14 @@ function preconditionStatus(req, etag, lastModifiedMs) {
     const opaque = (t) => t.replace(/^W\//, '');
     if (h['if-match'] !== undefined) {
         const tags = entityTags(h['if-match']);
-        if (!tags.includes('*') && !tags.some(t => !t.startsWith('W/') && t === etag)) return 412;
+        if (tags !== '*' && !(tags || []).some(t => !t.startsWith('W/') && t === etag)) return 412;
     } else if (!Number.isNaN(httpDate(h['if-unmodified-since'])) && lastModifiedMs > httpDate(h['if-unmodified-since'])) {
         return 412;
     }
     const readOnly = req.method === 'GET' || req.method === 'HEAD';
     if (h['if-none-match'] !== undefined) {
         const tags = entityTags(h['if-none-match']);
-        if (tags.includes('*') || tags.some(t => opaque(t) === opaque(etag))) return readOnly ? 304 : 412;
+        if (tags === '*' || (tags || []).some(t => opaque(t) === opaque(etag))) return readOnly ? 304 : 412;
     } else if (readOnly && !Number.isNaN(httpDate(h['if-modified-since'])) && lastModifiedMs <= httpDate(h['if-modified-since'])) {
         return 304;
     }

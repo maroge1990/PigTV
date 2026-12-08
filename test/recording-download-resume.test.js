@@ -121,6 +121,19 @@ test('the other conditions come first: a stale If-Match is 412 and a matching If
     assert.equal((await get(id, { 'If-Unmodified-Since': 'Thu, 01 Jan 1970 00:00:00 GMT' })).status, 412);
     // Not an HTTP-date: ignored.
     assert.equal((await get(id, { 'If-Modified-Since': new Date(Date.now() + 86400000).toISOString() })).status, 200);
+    // Codex sign-off of 0910: the two older HTTP-date forms count; an impossible date does not.
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Unmodified-Since': 'Thursday, 01-Jan-70 00:00:00 GMT' })).status, 412);
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Unmodified-Since': 'Thu Jan  1 00:00:00 1970' })).status, 412);
+    assert.equal((await get(id, { 'If-Modified-Since': 'Fri, 31 Feb 2099 00:00:00 GMT' })).status, 200, 'no 31 February');
+    assert.equal((await get(id, { 'If-Modified-Since': 'Fri, 01 Jan 2099 25:00:00 GMT' })).status, 200, 'no hour 25');
+    assert.equal((await get(id, { 'If-Modified-Since': 'Friday, 01-Jan-99 00:00:00 GMT' })).status, 200, '99 is 1999: modified since');
+    // A comma or an asterisk inside a quoted tag is part of the tag, never a wildcard.
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Match': '"other,*,tag"' })).status, 412);
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-None-Match': '"other,*,tag"' })).status, 206);
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Match': `"x", ${etag}` })).status, 206, 'a list');
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Match': 'garbage' })).status, 412, 'not a tag list: matches nothing');
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Match': '*' })).status, 206);
+    assert.equal((await get(id, { 'If-None-Match': '*' })).status, 304);
 });
 
 test('a file replaced between the look that made the ETag and the read sends nothing of it: 503, ask again', async () => {
