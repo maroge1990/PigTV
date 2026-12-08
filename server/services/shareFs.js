@@ -9,7 +9,7 @@
  * counts as unresponsive until a call succeeds again.
  *
  * Calls: exists, stat ({size, mtimeMs} or null), statfs ({freeBytes, totalBytes}), mkdir, writeProbe (write and
- * remove a small file: true or false), identity (which file is there, or null; #141), unlink (true, or false when
+ * remove a small file: true or false), identity (which file is there, or null; #141), version (identity and change time: a recording's ETag; #374), protect (a finished recording made read-only; #374), unlink (true, or false when
  * nothing was there; #141), link (a second name, never over an existing file: an errno answer such as EEXIST keeps its
  * code; #287), nlink (how many names a file has, or null; #287) and rename (a file moved to a new name, replacing one already
  * there: the publish of a remux, an adoption or a compression). Paths only; nothing here knows what the share holds.
@@ -229,6 +229,8 @@ const statfs = (file, opts) => call('statfs', file, opts);
 const mkdir = (file, opts) => call('mkdir', file, opts);
 const writeProbe = (file, opts) => call('writeProbe', file, opts);
 const identity = (file, opts) => call('identity', file, opts);
+const protect = (file, opts) => call('protect', file, opts);
+const version = (file, opts) => call('version', file, opts);
 const unlink = (file, opts) => call('unlink', file, opts);
 const link = (file, to, opts) => call('link', file, opts, { to: String(to) });
 const nlink = (file, opts) => call('nlink', file, opts);
@@ -249,7 +251,8 @@ function runHere(op, file, extra) {
 }
 /** #287: the same calls, made in this process: for a path on a local disk (appdata), which never hangs. */
 const local = {
-    exists: (f) => runHere('exists', f), stat: (f) => runHere('stat', f), statfs: (f) => runHere('statfs', f), identity: (f) => runHere('identity', f),
+    exists: (f) => runHere('exists', f), stat: (f) => runHere('stat', f), statfs: (f) => runHere('statfs', f), identity: (f) => runHere('identity', f), version: (f) => runHere('version', f),
+    protect: (f) => runHere('protect', f),
     unlink: (f) => runHere('unlink', f), link: (f, to) => runHere('link', f, { to: String(to) }), nlink: (f) => runHere('nlink', f),
     rename: (f, to) => runHere('rename', f, { to: String(to) }), readdir: (f) => runHere('readdir', f),
     async sizeOf(f) { try { const s = await runHere('stat', f); return s ? s.size : 0; } catch (e) { return null; } }
@@ -381,4 +384,4 @@ function reset() {
 /** Tests: run calls in this process (true) or in the helper (false). */
 function _inProcess(on) { inProcess = !!on; }
 
-module.exports = { _inProcess, _spawner: spawner, _stuck: stuck, _ownHelpers: ownHelpers, call, copyInto, sameBytes, exists, stat, statfs, mkdir, writeProbe, identity, unlink, link, nlink, rename, readdir, sizeOf, local, withOwnHelper, diskInfo, unresponsive, reset, tuning };
+module.exports = { _inProcess, _spawner: spawner, _stuck: stuck, _ownHelpers: ownHelpers, call, copyInto, sameBytes, exists, stat, statfs, mkdir, writeProbe, identity, version, protect, unlink, link, nlink, rename, readdir, sizeOf, local, withOwnHelper, diskInfo, unresponsive, reset, tuning };

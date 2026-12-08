@@ -25,16 +25,18 @@ const unresponsive = () => Object.assign(new Error('The recordings folder is not
  * response has them all or was closed by the client (a seek); rejects, with nothing sent, when the child cannot read the
  * file (or SHARE_UNRESPONSIVE when the share gave nothing before the stall time), so the caller answers as before.
  */
-function pipeRange(file, start, end, res) {
+function pipeRange(file, start, end, res, identity = '') {
     return new Promise((resolve, reject) => {
         const expected = end - start + 1;
+        // The client went while the server was still looking (Codex round 8 of #374): no reader is started for nobody.
+        if (res.destroyed || res.closed) return resolve();
         if (live.size >= MAX_READERS) {
             console.warn(`[Recordings] ${live.size} readers of the share have not exited; this request is refused`);
             return reject(unresponsive());
         }
         let child;
         try {
-            child = spawner.spawn(process.execPath, [CHILD, String(file), String(start), String(end)], { stdio: ['ignore', 'pipe', 'ignore'] });
+            child = spawner.spawn(process.execPath, [CHILD, String(file), String(start), String(end), String(identity || '')], { stdio: ['ignore', 'pipe', 'ignore'] });
         } catch (err) {
             return reject(err);
         }
@@ -70,6 +72,7 @@ function pipeRange(file, start, end, res) {
         child.stdout.on('data', (chunk) => {
             if (done) return;
             got += chunk.length;
+            if (res.destroyed || res.closed) return finish(); // the client went: the reader stops, its slot is freed
             if (res.write(chunk)) { arm(); return; }
             clearTimeout(timer); // the client is slow to read, not the share
             child.stdout.pause();
@@ -85,6 +88,7 @@ function pipeRange(file, start, end, res) {
                 resolve();
                 return;
             }
+            if (code === 3) return finish(Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' }));
             finish(Object.assign(new Error(code === 2 ? 'Recording file could not be read' : 'Recording read stopped'), { code: 'READ_FAILED' }));
         });
         arm();

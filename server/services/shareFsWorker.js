@@ -8,6 +8,16 @@ const path = require('path');
  * recording_cleanup's identity column (recordingOwners.js), wherever the stat is made.
  */
 const identityOfStat = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.birthtimeNs}`;
+/**
+ * #374 (Codex round 10): a recording's version for its strong ETag: its identity and its change time, which every write
+ * sets, even one through a handle opened before the file was made read-only that puts the modification time back.
+ */
+const versionOfStat = (st) => `${identityOfStat(st)}:${st.ctimeNs}`;
+/**
+ * Is the open file (its fstat `st`) still `version`? Any other change time is a change, a move too (Codex sign-off of
+ * round 10: a move could hide a rewrite before it). A download read while its recording moves is cut, and starts again.
+ */
+const sameVersion = (st, version) => versionOfStat(st) === version;
 
 // Tests only: any call under this folder waits (a hung share).
 const HANG = process.env.PIGTV_TEST_SHARE_HANG || null;
@@ -151,6 +161,18 @@ function run(op, file, extra = {}) {
             // #141: null when nothing is there; any other error is the caller's to see.
             try { return identityOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
         }
+        case 'version': {
+            // #374: as identity, with the change time (versionOfStat); null when nothing is there.
+            try { return versionOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+        }
+        case 'protect': {
+            // #374 (D-83): a finished recording's file loses its write bits (best effort: true when it has none now).
+            try {
+                const mode = fs.statSync(file).mode;
+                if (mode & 0o222) fs.chmodSync(file, mode & 0o7555);
+                return (fs.statSync(file).mode & 0o222) === 0;
+            } catch (e) { return false; }
+        }
         case 'unlink': {
             // #141: true when removed, false when it was not there.
             try { fs.unlinkSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
@@ -178,7 +200,7 @@ function run(op, file, extra = {}) {
     }
 }
 
-module.exports = { run, runLong, identityOfStat, tuning, LONG_OPS: Object.keys(LONG) };
+module.exports = { run, runLong, identityOfStat, versionOfStat, sameVersion, tuning, LONG_OPS: Object.keys(LONG) };
 if (require.main !== module || !process.send) return; // required in-process (tests), not forked
 
 process.on('message', (msg) => {

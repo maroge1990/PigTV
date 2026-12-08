@@ -947,3 +947,17 @@ reviews.
   It fails open to every file when it can't judge. A full run is still made when it falls back, at least every 40 commits,
   and before a `:release` tag. GitHub's gate stays the full suite: it is the only route to a published image.
 - **Consequence:** amends D-77 (the MacBook's server tier before a push); [`TESTING.md`](TESTING.md) › The test impact map.
+
+### D-83. A finished recording's file is never written in place (8 Dec 2026; Mark)
+
+- **Context:** iPad offline downloads (#374) resume with `If-Range` and the file's strong ETag (its identity and change
+  time). Codex showed that a process writing into a file in place (a shared mapping, an editor) can change its bytes
+  while every stat field stays the same, so no validator taken from stat can see it, and a resumed download would join two
+  versions. The alternatives were no resume at all (a cut download starts again) or a frozen copy per download (double the
+  disk).
+- **Choice:** a finished recording's file is never written in place: every writer (segment publish, remux, compression,
+  adoption) makes a new file and renames it into place, as they already did. Serving a finished recording also makes its
+  file read-only (best effort, as a share may ignore it). Only a finished recording gets a strong ETag; a file still being
+  written gets a weak one, which `If-Range` never matches.
+- **Consequence:** a new writer of recordings must write a new file and rename it; editing a published file in place is a
+  bug. [`architecture/recording.md`](architecture/recording.md) › Rules; [`CLIENT-CONTRACT.md`](CLIENT-CONTRACT.md).
