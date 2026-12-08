@@ -713,10 +713,11 @@ check_absent server/routes/auth.js "req.ip" "login limit never uses req.ip (spoo
 echo "=== 0067: EPG icon fallback in the library API ==="
 # Both places that build channel rows must apply it, or the guide and the channel
 # list disagree about what a channel looks like.
-if [ "$(grep -c 'fillMissingLogos(' server/routes/library.js)" = "3" ]; then
+# Defined once in services/epgLogoFallback.js (so sportsEvents.js need not load the router); the router calls it twice.
+if [ "$(grep -c '^function fillMissingLogos(' server/services/epgLogoFallback.js)" = "1" ] && [ "$(grep -c 'fillMissingLogos(' server/routes/library.js)" = "2" ]; then
   echo "  ✓ decorate() (channels, favourites) and the guide both apply it"
 else
-  echo "  ✗ MISSING: fillMissingLogos must be defined once and called from decorate() and the guide"; FAIL=1
+  echo "  ✗ MISSING: fillMissingLogos must be defined once (epgLogoFallback.js) and called from decorate() and the guide"; FAIL=1
 fi
 
 echo "=== 0072: Hide All / Show All update the group checkboxes ==="

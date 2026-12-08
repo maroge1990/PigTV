@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-// Item 1: a scheduled recording's window has one owner, recordingGuideEnd.recordingWindow. The clash check and the
+// Item 1: a scheduled recording's window has one owner, recordingWindow.js (re-exported by recordingGuideEnd). The clash check and the
 // hold check must read the event stop (#217) through it: a schedule that starts while another still records its
 // event's overrun is shown as a clash, but is never held for it (it starts late when a slot frees).
 const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-window-')));
