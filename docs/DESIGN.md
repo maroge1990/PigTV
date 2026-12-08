@@ -138,6 +138,24 @@ iPhone) and the web's parked pages; the October mock-up notes they replaced are 
 - **Channel quality labels:** UHD / HD / SD read from the channel's name today (FHD counts as HD); where a channel has
   been played, the measured stream (resolution, frame rate, HDR) confirms it, never a background probe.
 
+### Sport front page, chosen 8 Dec (D-84)
+
+Replaces the D-43 banner on the front page (sport pages keep it for now). Built in server 0927 and Apple 421.
+
+- **Banner cards, one per follow,** in a peek carousel: the featured game (title, one rose action, session tiles for an F1
+  weekend or a Test's days), then a bar with a ladder slice (the follow's row and its neighbours, no heading) and the
+  last five games plus the next as logo tiles. A tile shows a result chip bottom-left ("–" when hidden), a full pink dot
+  for unwatched and a half one for partly watched; the focused tile widens to its name and competition (or date). A
+  future game opens the long-press menu (D-44); every tile and card keeps it.
+- **Focus on the cards:** lift and rose ring, no pink fill (D-84's exception); selection is a rose tint, never a bar.
+  A live game shows a red LIVE badge, never a red card border.
+- **Below:** live and starting-soon games in one row grouped by competition (mini scoreboards; follows marked with the
+  pink outline and star; the focused one widens), then equal sport chips with "N live". Apple TV fits one screen.
+- **Missing logos** show nothing; empty, loading and error use the shared state components (#280).
+- **iPhone:** stacked follow cards that swipe (featured game, then the last five as equal boxes to pick from), then one
+  section per sport with three games each and a More sports grid. **iPad:** landscape is the TV layout at touch size,
+  portrait the iPhone card widened; both on one screen.
+
 ### Apple TV sport pages, chosen 1 Nov (D-43)
 
 Mark chose these from the canvas "PigTV Sport mock-ups" (rounds 1–3, 1 Nov). They are built and checked on the Apple

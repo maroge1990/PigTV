@@ -131,6 +131,8 @@ const APPLE_CLIENT_ROUTES = [
     // 0148 (C-I): the Sport tab and the Home screen's "Sport now & next" row.
     ['GET', '/api/sports/events'],
     ['GET', '/api/sports/dashboard'], ['GET', '/api/sports/preferences'], ['PUT', '/api/sports/preferences'], ['GET', '/api/sports/front'],
+    // #21 (C-Z): the new Sport front page's banners.
+    ['GET', '/api/sports/front/banners'],
     // 0168 (C-K): licence reminders.
     ['GET', '/api/providers/reminders'],
     // 0218 (C-L, R3): watch a recording from the start while it records.

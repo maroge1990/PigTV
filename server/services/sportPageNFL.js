@@ -277,7 +277,8 @@ function withState(value, state) {
 }
 
 async function espnPart(now, deps) {
-    const entry = await cache.get('page', now, () => build(now, deps));
+    // #21 (front page banners): `deps.coldWaitMs` waits less for a first build (it carries on for the next request)
+    const entry = await cache.get('page', now, () => build(now, deps), { waitMs: deps.coldWaitMs });
     return entry ? entry.value : { available: false };
 }
 

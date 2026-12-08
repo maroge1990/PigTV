@@ -961,3 +961,22 @@ reviews.
   written gets a weak one, which `If-Range` never matches.
 - **Consequence:** a new writer of recordings must write a new file and rename it; editing a published file in place is a
   bug. [`architecture/recording.md`](architecture/recording.md) › Rules; [`CLIENT-CONTRACT.md`](CLIENT-CONTRACT.md).
+
+### D-84. The Sport front page is built around followed teams (8 Dec 2026; Mark)
+
+- **Context:** the D-43 banner (a hero and a follows list) showed one game at a time and said little about how a team or
+  driver is going. Mark worked through 38 rounds of mock-ups on the design canvas (8 Dec,
+  https://claude.ai/artifact/CZuaBkiB4bKo6Yr5HpSiyS) and handed the build to Claude up to TestFlight.
+- **Choice:** the Sport front page opens with a carousel of banner cards, one per follow (team, national side, driver,
+  player), each with its featured game, session tiles (F1 sessions, Test days), a ladder slice and the last five games
+  as logo tiles with a result chip and a watched dot; then live and starting-soon games grouped by competition, then
+  equal sport chips. The server builds the cards (C-Z, `GET /api/sports/front/banners`) and applies spoilers there:
+  no result, score or ladder while the account is spoiler-free or has a recording of it not fully watched, judged
+  cautiously (a team's ladder counts that competition's unwatched recordings of any age). iPhone: stacked cards that
+  swipe; iPad: the TV layout at touch size in landscape, the iPhone card widened in portrait.
+- **Brand exceptions (PigBrand 1.11.0, #279's one focus treatment):** the big banner cards take the lift and rose ring
+  without the pink focus fill (other controls keep it), and selection is a rose tint with no selection bar. Both are
+  listed in `BrandRulesTests` with this reason.
+- **Consequence:** D-43's front-page banner is replaced; its sport pages stay until they are redesigned (a sport page is
+  about the sport, the front page covers follows). [`DESIGN.md`](DESIGN.md) › Sport front page;
+  [`CLIENT-CONTRACT.md`](CLIENT-CONTRACT.md) › C-Z.

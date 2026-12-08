@@ -19,6 +19,7 @@
  *   GET/PUT /api/sports/follows      (any user; 0391, C-U) -> { spoilerFree, sports: [{ sport, leagues, teams }] }, the account's
  *   GET /api/sports/catalog          (any user; 0391, C-U) -> { sports: [{ sport, leagues: [{ league, label, heading }] }] } what can be followed
  *   GET /api/sports/front            (any user; 0381, D-39) -> the Sport front page (services/sportFront.js)
+ *   GET /api/sports/front/banners    (any user; #21, C-Z) -> a banner per follow (services/sportFrontBanners.js)
  *   GET /api/sports/pages/cricket    (any user; 0383, C-S) -> the Cricket page (services/sportPageCricket.js)
  *   GET /api/sports/pages/league/:league (any user; 0388, C-T) -> any other team league's page (services/sportPageLeague.js)
  *   GET /api/sports/pages/events?league=L (any user; 0428, C-V) -> a tennis, golf, UFC, IndyCar or NASCAR league's week (services/sportPageEvents.js)
@@ -43,7 +44,7 @@ const dashboardEnabled = (req, res, next) => dashboard.dashboardEnabled() ? next
 // 0446 (#49, Codex Apple batch 6): the front page applies each account's score delay, and it runs by default, so its
 // preferences are open whenever the collector is (or the dashboard flag), not only with PIGTV_SPORTS_DASHBOARD=1.
 // #238: the pages that show live scores keep the score collector at its 30 s pace for 5 minutes (sportsDashboard.noteLook).
-const SCORE_PAGE = /^\/(front|dashboard|pages\/(?!preferences$)[^/]+(\/[^/]+)?)$/;
+const SCORE_PAGE = /^\/(front(\/banners)?|dashboard|pages\/(?!preferences$)[^/]+(\/[^/]+)?)$/;
 router.use((req, res, next) => {
     if (req.method === 'GET' && SCORE_PAGE.test(req.path)) { try { dashboard.noteLook(); } catch { /* never fails a page */ } }
     // #272: the events list keeps the event-list rebuild and the fixture refresh running for 5 minutes, not the score collector
@@ -98,6 +99,22 @@ router.get('/front', async (req, res) => {
     } catch (err) {
         console.error('[Sports] front page failed:', err.message);
         res.status(500).json({ error: 'Could not build the sport front page' });
+    }
+});
+
+// #21 (C-Z): the Sport front page's banners, one per follow in C-R's order (services/sportFrontBanners.js). Spoilers are
+// applied here (the account's spoiler-free switch, this login's recordings); any source that fails is left out.
+router.get('/front/banners', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+        channelNumbers.ensureChannelNumbers();
+        const now = Date.now();
+        res.json(await require('../services/sportFrontBanners').banners({ userId: req.user.id, now,
+            events: () => sportsEvents.eventsResponse({ reach: true, userId: req.user.id, now, decorateChannels }),
+            ended: (leagues) => sportsEvents.endedEvents({ leagues, userId: req.user.id, now, decorateChannels }) }));
+    } catch (err) {
+        console.error('[Sports] front page banners failed:', err.message);
+        res.status(500).json({ error: 'Could not build the sport front page banners' });
     }
 });
 

@@ -35,6 +35,7 @@
     "sportCategories": true,
     "sportFollows": true,
     "sportFront": true,
+    "sportFrontBanners": true,
     "sportPageCricket": true,
     "sportPageEvents": true,
     "sportPageLeagues": [

@@ -1,0 +1,570 @@
+'use strict';
+/**
+ * #21 (C-Z): the Sport front page's banners (GET /api/sports/front/banners): one per follow, in C-R's `follows[]` order,
+ * each with the follow's recent and coming events, which one the banner leads with, and a three-row slice of its ladder.
+ *
+ * Sources (v1, cautious; missing data is null or [], never invented):
+ *   C-R (sportFront.front)       the follows and their order; live, today's and upcoming cards (status, delayed scores,
+ *                                channels, the card's recording); which followed name each card is
+ *   the team's ESPN schedule     a team league's finished games (venue, scores, winner): one read per follow, kept an hour,
+ *                                stale-while-refreshing (sportPageCache), a cold read waited on at most WAIT_MS
+ *   the league / NFL page        the ladder (C-T standings; C-Q divisions), through their own caches, the same short wait
+ *   the F1 page                  the weekend (sessions, circuit map), the last race's finishing order, the drivers' table
+ *   recordings + positions       each event's watch state for this login (recordingsDb.recordings.watchRows: every one)
+ * Cricket, tennis, golf, UFC and other motorsport follows: C-R's cards only, no result, no ladder, no sessions.
+ *
+ * Spoilers, applied here: `result` and `score` are null when the account is spoiler-free, or the event (or one of its
+ * sessions; F1: any F1 recording of the season) has a recording this login has not fully watched (a guide recording naming no game matched by its airing);
+ * `ladder` is null when spoiler-free, or any event found (before the five-final trim) or any recording of its competition
+ * in the ladder's season (guard.since: F1 the calendar year; a team any time) is not fully watched, or the follow's history is incomplete, or (F1) a points session is behind the
+ * account's delayed view (finish, competitionUnwatched). Recordings that cannot be read hide every result, score and
+ * ladder (fail closed, as sportFront.withRecordings).
+ */
+const { createPageCache } = require('./sportPageCache');
+
+const HOUR_MS = 3600000;
+const SCHEDULE_TTL_MS = HOUR_MS;
+const WAIT_MS = 2000; // how long a cold page or schedule read is waited on; it carries on for the next request
+const TIMEOUT_MS = 10000;
+const MAX_FINISHED = 5, MAX_AHEAD = 2;
+const F1_TITLE_WORDS = ['formula 1', 'formula one', 'f1', 'grand prix'];
+const F1_POINTS = new Set(['race', 'sprint']); // sportPageF1's POINTS: the sessions that score championship points
+const ONGOING = new Set(['live', 'break', 'suspended']);
+const TEAM_FAMILIES = new Set(['soccer', 'australian-football', 'rugby-league', 'rugby', 'basketball', 'baseball', 'hockey', 'football']);
+const NATIONAL = new Set(['Internationals', "Women's Internationals", 'Cricket', "Women's Cricket", 'Rugby Championship', 'Six Nations', 'Rugby World Cup']);
+const BLOCKING = new Set(['unwatched', 'partial']);
+
+// Test seam: `get(url) -> { ok, json } | { ok: false, error }`, as sportsFixturesEspn.getJson.
+const fetcher = { get: (url) => require('./sportsFixturesEspn').getJson(url, TIMEOUT_MS) };
+const schedules = createPageCache({ label: 'team schedule', ttlOf: () => SCHEDULE_TTL_MS, coldWaitMs: WAIT_MS, maxEntries: 128 });
+
+const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+const norm = (v) => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const pathsOf = (league) => [].concat(require('./sportsFixtures').ESPN_LEAGUE_PATHS[league] || []);
+/** A league whose games are two teams with an ESPN team schedule: one ESPN path of a team family (not F1, cricket, groups). */
+const teamLeague = (league) => {
+    const paths = pathsOf(league);
+    return paths.length === 1 && TEAM_FAMILIES.has(paths[0].split('/')[0]);
+};
+const leagueOfPath = (path) => Object.entries(require('./sportsFixtures').ESPN_LEAGUE_PATHS).find(([, p]) => p === path)?.[0] || null;
+
+// ---- sources ------------------------------------------------------------------------------------------------------
+
+/** The followed team's id in the league's stored roster (no request), or null. */
+function rosterId(league, name) {
+    const key = norm(name);
+    if (!key) return null;
+    let teams = [];
+    try { teams = require('./sportsFixtures').teamsOf(league) || []; } catch { return null; }
+    const t = teams.find(x => /^\d{1,12}$/.test(String(x?.id ?? '')) && [x.displayName, x.name, x.shortDisplayName, x.abbreviation].some(a => norm(a) === key));
+    return t ? String(t.id) : null;
+}
+
+/**
+ * A team's ESPN schedule answer ({ json, path, teamId, league }), from the hour-long cache; null when unknown. Codex round
+ * 1 (medium): the team is looked up in each of `leagues`' stored rosters in turn (the follow's own league first), the
+ * schedule read in the first that holds it, so a follow is not lost when the first league's roster lacks the team.
+ */
+async function teamSchedule(leagues, name, now) {
+    let league = null, teamId = null;
+    for (const l of [...new Set(leagues)].filter(teamLeague)) {
+        teamId = rosterId(l, name);
+        if (teamId) { league = l; break; }
+    }
+    if (!teamId) return null;
+    const path = pathsOf(league)[0];
+    const base = require('./sportsScoresEspn').BASE; // ends with '/'
+    const entry = await schedules.get(`${path}|${teamId}`, now, async () => {
+        const r = await fetcher.get(`${base}${path}/teams/${teamId}/schedule`);
+        return r?.ok && Array.isArray(r.json?.events) ? { json: r.json, path, teamId, league } : null;
+    });
+    return entry ? entry.value : null;
+}
+
+function defaultSources({ userId, now, events, ended }) {
+    const fixturesOn = () => { try { return require('./sportsFixtures').enabled(); } catch { return false; } };
+    const registerImage = (u) => require('./logoCache').registerLogo(u);
+    return {
+        follows: () => require('./sportPagePrefs').follows(userId),
+        front: (matches) => require('./sportFront').front({ userId, events, ended, now, matches }),
+        // every recording, not the library's newest 500; the schedule link read in the same query (a failure throws: fail closed)
+        recordings: () => require('../db/recordingsDb').recordings.watchRows(userId),
+        schedule: (leagues, name) => (fixturesOn() ? teamSchedule(leagues, name, now) : null),
+        leaguePage: (league) => (fixturesOn() ? require('./sportPageLeague').page(league, now, { registerImage, coldWaitMs: WAIT_MS }) : null),
+        nflPage: () => (fixturesOn() ? require('./sportPageNFL').page(now, { registerImage, coldWaitMs: WAIT_MS }) : null),
+        f1Page: async () => {
+            if (!fixturesOn()) return null;
+            const f1 = require('./sportPageF1');
+            // Codex round 1 (medium): this account's delayed view laid over the page as C-P does (sportPageState): a race or
+            // sprint the read has further on than the view drops the drivers' table
+            let state = {};
+            try { state = require('./sportPageState').deps(userId, now); } catch { state = {}; }
+            const value = await f1.page(now, { ...state, registerImage, coldWaitMs: WAIT_MS });
+            return value?.available ? { value, facts: f1.facts(value) } : null;
+        },
+        registerImage
+    };
+}
+
+// ---- watch state ------------------------------------------------------------------------------------------------------
+
+/**
+ * Recording rows (as recordingsDb.recordings.watchRows gives them), failed ones left out: by the game they record, by
+ * their schedule, and those that name no game (a guide recording, matched to a game by its airing).
+ */
+function watchIndex(rows) {
+    const byGame = new Map(), bySchedule = new Map(), unnamed = [];
+    const add = (map, key, r) => { if (!map.has(key)) map.set(key, []); map.get(key).push(r); };
+    for (const r of rows || []) {
+        if (!r || r.status === 'failed') continue;
+        if (r.gameId) add(byGame, r.gameId, r); else unnamed.push(r);
+        if (r.scheduled_id !== null && r.scheduled_id !== undefined) add(bySchedule, r.scheduled_id, r);
+    }
+    return { byGame, bySchedule, unnamed };
+}
+
+const GAME_HOURS = 4; // a game with no end of its own: the airing it may be in (generous: more recordings match, fewer spoilers)
+/** A recording row's airing: its schedule's guide slot, else when it ran. */
+function airingOf(r, now) {
+    const start = Number.isFinite(r.program_start) ? r.program_start : r.started_at;
+    const end = Number.isFinite(r.program_end_original) ? r.program_end_original : Number.isFinite(r.program_end) ? r.program_end
+        : Number.isFinite(r.ended_at) ? r.ended_at : Number.isFinite(r.started_at) && Number.isFinite(r.duration_sec) ? r.started_at + r.duration_sec * 1000 : now;
+    return Number.isFinite(start) ? { start, end: Math.max(end, start) } : null;
+}
+
+/**
+ * Codex round 1 (high): a recording naming no game is the game's when it is the schedule C-R matched to the game's card
+ * (`card.recording.scheduleId`), or its airing overlaps the game's on one of the card's channels (as C-R's
+ * annotateRecordings), or, for a game with no card, overlaps the game's time with a title naming one of its sides.
+ */
+function unnamedFor(index, { card, start, end, names, f1 }, now) {
+    const { onChannel } = require('./sportFront');
+    const channels = card ? (Array.isArray(card.slots) && card.slots.length ? card.slots : card.channels || []) : [];
+    const gameEnd = Number.isFinite(end) && end > start ? end : start + GAME_HOURS * HOUR_MS;
+    // Codex sign-off round 11 (high): two-letter codes ("GB") count, as whole words
+    const keys = (names || []).map(norm).filter(k => k.length >= 2);
+    return index.unnamed.filter(r => {
+        const a = airingOf(r, now);
+        if (!a || !Number.isFinite(start)) return false;
+        const onCh = channels.some(c => {
+            if (!onChannel(c, r)) return false;
+            const cEnd = c.guideEnd ?? c.end;
+            return Number.isFinite(c.start) && Number.isFinite(cEnd) ? a.start < cEnd && a.end > c.start : a.start < gameEnd && a.end > start;
+        });
+        if (onCh) return true;
+        if (f1 && f1Fits(r, f1, a, start, gameEnd)) return true;
+        if (!keys.length || !(a.start < gameEnd && a.end > start)) return false;
+        const title = ` ${norm(r.title)} `;
+        return keys.some(k => title.includes(` ${k} `));
+    });
+}
+
+const F1_GUIDE_WORDS = [...F1_TITLE_WORDS, 'gp', 'formula1'];
+const F1_GRACE_MS = 30 * 60 * 1000; // sportPageF1's SESSION_GRACE_MS: an airing may start this far before the session
+// a guide recording of F1: its weekend and week. Codex sign-off round 7 (high): the last race's weekend sessions are not
+// known once the page has moved on, so five days before (a Friday practice before a Monday race, with margin) count for it
+const F1_AFTER_MS = 7 * 24 * HOUR_MS, F1_BEFORE_MS = 5 * 24 * HOUR_MS;
+/**
+ * Codex sign-off (high): a guide recording naming no game is an F1 session's (`f1: { spans }`, spans every session of
+ * its weekend as [start, end]), C-R's channels gone from a finished card, when its title is F1's (F1, Formula 1, Grand
+ * Prix, GP) and its airing overlaps the session's (half an hour's grace), or it overlaps no other session of the weekend
+ * and began within five days before to a week after the session. Sign-off rounds 3 to 6 (high): titles name places and
+ * sessions in too many ways ("Interlagos", "Full Race Replay", "Grand Prix and Quali Replays") for the title to rule a
+ * recording out, so only its time does (cautious: a replay counts for every session of its weekend).
+ */
+function f1Fits(r, f1, a, start, end) {
+    const title = ` ${norm(r.title)} `;
+    if (!F1_GUIDE_WORDS.some(k => title.includes(` ${k} `))) return false;
+    const overlaps = (s, e) => a.start < e && a.end > s - F1_GRACE_MS;
+    if (overlaps(start, end)) return true;
+    if ((f1.spans || []).some(([s, e]) => s !== start && overlaps(s, e))) return false;
+    return a.start >= start - F1_BEFORE_MS && a.start <= end + F1_AFTER_MS;
+}
+
+const NO_WATCH = Object.freeze({ state: 'none', recordingId: null, positionSec: null, durationSec: null });
+/**
+ * A game's watch state for this login: none, unwatched (no position), partial (some watched), watched (every part).
+ * `target` is `{ id, card, start, end, status, names }` (or a game id alone). A recording C-R says the card has, that has
+ * no row here yet (it cannot be resolved), is a part not watched (alone: `unwatched`; beside a watched airing: `partial`):
+ * its result is withheld.
+ */
+function watchOf(index, target, now = Date.now()) {
+    const t = typeof target === 'string' ? { id: target } : target || {};
+    if (!index || !t.id) return { ...NO_WATCH };
+    const found = new Map();
+    for (const r of index.byGame.get(t.id) || []) found.set(r.id, r);
+    const scheduleId = t.card?.recording?.scheduleId;
+    let fromSchedule = 0;
+    if (scheduleId !== null && scheduleId !== undefined) {
+        for (const r of index.bySchedule.get(scheduleId) || []) if (!r.gameId || r.gameId === t.id) { found.set(r.id, r); fromSchedule++; }
+    }
+    if (Number.isFinite(t.start)) for (const r of unnamedFor(index, t, now)) found.set(r.id, r);
+    // Codex sign-off round 7 (high): a race whose weekend's sessions are no longer known (the page moved on to the next
+    // weekend): every F1 session recorded by game id in its span counts too (a Friday practice not finished hides it)
+    if (t.f1?.wide && Number.isFinite(t.start)) {
+        const end = Number.isFinite(t.end) ? t.end : t.start + GAME_HOURS * HOUR_MS;
+        for (const [id, rows] of index.byGame) {
+            if (!String(id).startsWith('espn:racing/f1:')) continue;
+            for (const r of rows) {
+                const a = airingOf(r, now);
+                if (a && a.start >= t.start - F1_BEFORE_MS && a.start <= end + F1_AFTER_MS) found.set(r.id, r);
+            }
+        }
+    }
+    const list = [...found.values()].sort((a, b) => (a.part ?? 1) - (b.part ?? 1) || a.id - b.id);
+    // Codex sign-off (high): C-R's recording for the card, begun (the game not scheduled), resolved on its own: no eligible
+    // row for its schedule (or none for a recording C-R names without one) is a part not watched, whatever else matched
+    const unresolved = Boolean(t.card?.recording) && Boolean(t.status) && t.status !== 'scheduled'
+        && (scheduleId !== null && scheduleId !== undefined ? fromSchedule === 0 : !list.length);
+    if (!list.length) return unresolved ? { ...NO_WATCH, state: 'unwatched' } : { ...NO_WATCH };
+    const first = list[0];
+    const anyWatched = list.some(r => r.watched || r.position_sec > 0);
+    const state = !unresolved && list.every(r => r.watched) ? 'watched' : anyWatched ? 'partial' : 'unwatched';
+    return { state, recordingId: first.id, positionSec: Number.isFinite(first.position_sec) ? first.position_sec : 0,
+        durationSec: Number.isFinite(first.duration_sec) ? first.duration_sec : null };
+}
+
+// ---- events -----------------------------------------------------------------------------------------------------------
+
+const cardStatus = (g, now) => (ONGOING.has(g.status) ? 'live' : g.status === 'finished' ? 'finished' : g.status === 'scheduled' ? 'scheduled'
+    : g.status === 'unknown' ? (g.start > now ? 'scheduled' : 'live') : null);
+
+/** A C-R card as a two-sided game, the follow on side `side` (null when not known). */
+function fromCard(g, side, now) {
+    const status = cardStatus(g, now);
+    if (!status) return null;
+    const sides = (g.competitors || []).slice(0, 2).map((c, i) => ({ name: c.name, abbr: c.abbreviation || null, logo: c.logo || null,
+        aliases: teamAliases({ displayName: c.name, shortDisplayName: c.shortName, abbreviation: c.abbreviation }),
+        score: Array.isArray(g.scores) && g.scores[i] !== undefined && g.scores[i] !== null && g.scores[i] !== '' ? String(g.scores[i]) : null, winner: null }));
+    return { id: g.id, league: g.league, start: g.start, end: Number.isFinite(g.end) ? g.end : null, status, title: g.title || null,
+        sides: sides.length === 2 ? sides : null, side, venue: null, card: g, scoresKnown: true };
+}
+
+/** A team schedule's games for the followed team (football: under each event's own competition path). */
+function fromSchedule(answer, now, registerImage) {
+    const { espnState, edgeKey } = require('./espnState');
+    const { cardId } = require('./sportsScoresEspn');
+    const football = answer.path.startsWith('soccer/');
+    const out = [];
+    for (const e of answer.json.events || []) {
+        const c = e?.competitions?.[0];
+        const start = Date.parse(c?.date || e?.date || '');
+        if (!c || !Number.isFinite(start)) continue;
+        const raw = (c.competitors || []).filter(t => t?.team).slice(0, 2);
+        if (raw.length !== 2) continue;
+        const side = raw.findIndex(t => String(t.team.id) === answer.teamId);
+        if (side < 0) continue;
+        const key = edgeKey(espnState(c.status, { baseball: answer.path.startsWith('baseball/') }));
+        const status = key === 'finished' || key === 'suspended-over' ? 'finished' : key === 'scheduled' ? 'scheduled' : ONGOING.has(key) ? 'live' : null;
+        if (!status) continue;
+        const slug = str(e?.league?.slug);
+        const path = football && slug ? `soccer/${slug}` : answer.path;
+        const id = cardId(path, c.id);
+        if (!id) continue;
+        const logoUrl = (t) => str(t.team.logo) || str(t.team.logos?.[0]?.href);
+        const sides = raw.map(t => {
+            const s = t.score && typeof t.score === 'object' ? (t.score.displayValue ?? t.score.value) : t.score;
+            let logo = null;
+            try { logo = logoUrl(t) ? registerImage(logoUrl(t)) : null; } catch { logo = null; }
+            return { name: str(t.team.displayName) || str(t.team.name), abbr: str(t.team.abbreviation), logo, aliases: teamAliases(t.team),
+                score: status === 'finished' && s !== undefined && s !== null && /^\d{1,4}$/.test(String(s).trim()) ? String(s).trim() : null,
+                winner: typeof t.winner === 'boolean' ? t.winner : null };
+        });
+        if (sides.some(s => !s.name)) continue;
+        // a final within the last 12 hours that C-R does not hold may be ahead of the account's score delay: no result
+        const recent = status === 'finished' && start > now - 12 * HOUR_MS;
+        out.push({ id, league: leagueOfPath(path) || (football ? null : answer.league), start, end: null, status, title: null, sides, side,
+            venue: str(c.venue?.fullName) || null, card: null, scoresKnown: !recent });
+    }
+    return out;
+}
+
+// Codex sign-off round 10 (high): a guide recording's title may name a side by any of ESPN's names ("Man City",
+// "Brighton"), so a side is matched by all of them and by each long word of its full name (cautious: more matches hide more)
+const ALIAS_SKIP = new Set(['club', 'football', 'soccer', 'team', 'the', 'and', 'women', 'womens']);
+function teamAliases(team) {
+    const names = ['displayName', 'shortDisplayName', 'name', 'location', 'nickname', 'abbreviation'].map(k => str(team?.[k])).filter(Boolean);
+    const words = names.flatMap(n => norm(n).split(' ')).filter(w => w.length >= 4 && !ALIAS_SKIP.has(w));
+    return [...new Set([...names, ...words])];
+}
+
+function resultOf(game) {
+    if (game.status !== 'finished' || !game.sides || game.side === null || !game.scoresKnown) return null;
+    const me = game.sides[game.side], them = game.sides[1 - game.side];
+    if (me.winner === true) return 'W';
+    if (them.winner === true) return 'L';
+    if (me.score === null || them.score === null) return null;
+    const a = Number(me.score), b = Number(them.score);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    return a > b ? 'W' : a < b ? 'L' : 'D';
+}
+
+function scoreOf(game) {
+    if (!['finished', 'live'].includes(game.status) || !game.sides || !game.scoresKnown) return null;
+    const [a, b] = game.sides.map(s => s.score);
+    return a !== null && b !== null ? `${a}–${b}` : null;
+}
+
+/** One event (before spoilers): a two-sided game, from the follow's side. */
+function gameEvent(game, { competition, team }) {
+    const opp = game.sides && game.side !== null ? game.sides[1 - game.side] : null;
+    const card = game.card;
+    return {
+        id: game.id,
+        name: game.sides ? `${game.sides[0].name} v ${game.sides[1].name}` : game.title,
+        short: opp ? opp.abbr || opp.name : null,
+        logo: opp?.logo || null,
+        start: game.start, end: game.end, status: game.status,
+        competition: competition && game.league ? require('./sportCatalog').labelOf(game.league) : null,
+        venue: game.venue, channel: str(card?.channels?.[0]?.name),
+        result: team ? resultOf(game) : null,
+        score: scoreOf(game),
+        ...(card?.recording ? { recording: card.recording } : {}),
+        sessions: [],
+        match: { id: game.id, card, start: game.start, end: game.end, status: game.status,
+            // Codex sign-off round 12 (high): a card's sides by their codes too, and the schedule's aliases kept
+            names: [...new Set((game.sides || []).flatMap(x => [x.name, x.abbr, ...(x.aliases || [])]).filter(Boolean))] }
+    };
+}
+
+/** Up to 5 finished (oldest first), what is live, then up to 2 ahead. */
+function pick(list) {
+    const byStart = (a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id));
+    const finished = list.filter(e => e.status === 'finished').sort(byStart).slice(-MAX_FINISHED);
+    const live = list.filter(e => e.status === 'live').sort(byStart);
+    const ahead = list.filter(e => e.status === 'scheduled').sort(byStart).slice(0, MAX_AHEAD);
+    return [...finished, ...live, ...ahead];
+}
+
+/** Three rows around index `i` of `rows` (the first or last three at the ends). */
+function around(rows, i) {
+    if (i < 0 || !rows.length) return null;
+    const from = Math.max(0, Math.min(i - 1, rows.length - 3));
+    return rows.slice(from, from + 3);
+}
+
+// ---- one follow -------------------------------------------------------------------------------------------------------
+
+async function teamBanner(follow, ctx, sportLeagues) {
+    const { cards, matches, now, src } = ctx;
+    const mine = cards.filter(g => sportLeagues.includes(g.league) && (matches[g.id] || []).some(m => m.name === follow.name));
+    const games = new Map();
+    const team = sportLeagues.some(teamLeague);
+    let answer = null;
+    if (team) {
+        const leagues = [...new Set([follow.league, ...sportLeagues])].filter(teamLeague);
+        try { answer = leagues.length ? await src.schedule(leagues, follow.name) : null; } catch (err) { console.warn('[Sports] banners: team schedule:', err.message); }
+        if (answer) for (const g of fromSchedule(answer, now, src.registerImage)) games.set(g.id, g);
+    }
+    for (const g of mine) {
+        const side = (matches[g.id] || []).find(m => m.name === follow.name)?.competitor;
+        const fromC = fromCard(g, Number.isInteger(side) ? side : null, now);
+        if (!fromC) continue;
+        const known = games.get(g.id);
+        // the card is the delayed, guide-joined view: its status, scores, channels and recording win; the schedule's venue and
+        // winner stay (a winner only counts once the card says finished)
+        if (known && fromC.sides) fromC.sides = fromC.sides.map((s, i) => ({ ...s, logo: s.logo || known.sides[i]?.logo || null,
+            abbr: s.abbr || known.sides[i]?.abbr || null, aliases: [...(s.aliases || []), ...(known.sides[i]?.aliases || [])], winner: fromC.status === 'finished' ? known.sides[i]?.winner ?? null : null }));
+        if (known) { fromC.venue = known.venue; if (fromC.side === null) fromC.side = known.side; }
+        games.set(g.id, fromC);
+    }
+    const competition = sportLeagues.length > 1;
+    const events = [...games.values()].map(g => gameEvent(g, { competition, team: team && teamLeague(g.league || follow.league) }));
+    const table = team ? await teamLadder(follow, ctx, sportLeagues) : null;
+    // Codex sign-off round 3 (high): the followed team's first game is not the league's (an opener played earlier, a
+    // postponed game), and no verified season start is read here, so every recording of the competition counts, at any age
+    const since = null;
+    // the schedule unread (cold, timed out, team not in a roster): the follow's own results are not all known
+    return { events, ladder: table?.ladder || null, guard: table ? { complete: Boolean(answer), prefixes: table.prefixes, words: table.names, since } : null };
+}
+
+async function teamLadder(follow, { src }, sportLeagues) {
+    try {
+        if (follow.league === 'NFL') {
+            const page = await src.nflPage();
+            if (!page?.available || !page.standings) return null;
+            const abbr = Object.values(page.teams || {}).find(t => [t.name, t.full, t.abbr].some(v => norm(v) === norm(follow.name)))?.abbr;
+            const div = abbr && page.standings.divisions.find(d => d.teams.some(t => t.abbr === abbr));
+            if (!div) return null;
+            const rows = div.teams.map((t, i) => ({ pos: i + 1, name: page.teams[t.abbr]?.name || t.abbr,
+                value: t.record || (t.wins !== null && t.losses !== null ? `${t.wins}–${t.losses}` : null), followed: t.abbr === abbr }));
+            const slice = around(rows, rows.findIndex(r => r.followed));
+            return slice ? { ladder: { rows: slice }, prefixes: ['espn:football/nfl:'],
+                names: Object.values(page.teams || {}).flatMap(t => teamAliases({ ...t, displayName: t.full, shortDisplayName: t.name, abbreviation: t.abbr })) } : null;
+        }
+        const leaguePage = require('./sportPageLeague');
+        const candidates = [...new Set([follow.league, ...sportLeagues])].filter(l => leaguePage.leagueOf(l) === l).slice(0, 2);
+        for (const league of candidates) {
+            const page = await src.leaguePage(league);
+            if (!page?.available || !page.standings) continue;
+            const id = leaguePage.followingOf(page.teams, [follow.name]);
+            const group = id && page.standings.groups.find(g => g.rows.some(r => r.id === id));
+            if (!group) continue;
+            const rows = group.rows.map(r => {
+                const v = r.values || {};
+                return { pos: r.rank, name: page.teams[r.id]?.name || r.abbr, followed: r.id === id,
+                    value: v.points ?? (v.wins != null && v.losses != null ? `${v.wins}–${v.losses}` : null) };
+            });
+            const slice = around(rows, rows.findIndex(r => r.followed));
+            if (slice) return { ladder: { rows: slice }, prefixes: pathsOf(league).map(p => `espn:${p}:`),
+                names: Object.values(page.teams || {}).flatMap(t => teamAliases({ ...t, displayName: t.name, shortDisplayName: t.full, abbreviation: t.abbr })) };
+        }
+    } catch (err) { console.warn('[Sports] banners: ladder:', err.message); }
+    return null;
+}
+
+const shortRace = (name) => (name ? name.replace(/\s+Grand Prix$/i, '').trim() || name : null);
+
+async function f1Banner(follow, ctx) {
+    const { cards, now, src } = ctx;
+    let f1 = null;
+    try { f1 = await src.f1Page(); } catch (err) { console.warn('[Sports] banners: F1 page:', err.message); }
+    const f1Cards = new Map(cards.filter(g => g.league === 'F1').map(g => [g.id, g]));
+    const key = norm(follow.name);
+    const placeIn = (order) => { const i = (order || []).findIndex(n => norm(n) === key); return i >= 0 ? String(i + 1) : null; };
+    const events = [];
+    const last = f1?.facts?.lastRace || null;
+    const weekend = f1?.value?.weekend || null;
+    const race = weekend?.sessions?.find(s => s.id === 'race') || null;
+    const sessionStatus = (s) => {
+        const card = s.card ? f1Cards.get(s.card) : null;
+        const fromCard = card ? cardStatus(card, now) : null;
+        return fromCard || (s.status === 'done' ? 'finished' : s.status === 'live' ? 'live' : 'scheduled');
+    };
+    const raceEvent = ({ id, name, start, end, status, logo, venue, result, sessions, spans }) => {
+        const card = f1Cards.get(id);
+        return { id, name, short: shortRace(name), logo: logo || null, start, end: end ?? null, status, competition: null, venue: venue || null,
+            channel: str(card?.channels?.[0]?.name), result, score: null, ...(card?.recording ? { recording: card.recording } : {}),
+            sessions, match: { id, card, start, end: end ?? null, status, names: [], f1: { spans: spans || [[start, end ?? start + 2 * HOUR_MS]], wide: !spans } } };
+    };
+    if (last?.card && last.card !== race?.card) {
+        events.push(raceEvent({ id: last.card, name: last.name, start: last.start, end: last.end, status: 'finished', result: placeIn(last.order), sessions: [] }));
+    }
+    if (weekend && race?.card) {
+        const spans = weekend.sessions.filter(s => Number.isFinite(s.start)).map(s => [s.start, Number.isFinite(s.end) ? s.end : s.start + 2 * HOUR_MS]);
+        const sessions = weekend.sessions.map(s => {
+            const id = s.card || `f1:${weekend.round}:${s.id}`, end = Number.isFinite(s.end) ? s.end : null, status = sessionStatus(s);
+            return { id, name: s.name, start: s.start, end, status,
+                match: { id, card: s.card ? f1Cards.get(s.card) || null : null, start: s.start, end, status, names: [], f1: { spans } } };
+        });
+        const raceStatus = sessionStatus(race);
+        const status = raceStatus === 'finished' ? 'finished' : sessions.some(s => s.status === 'live') ? 'live' : 'scheduled';
+        events.push(raceEvent({ id: race.card, name: weekend.name, start: race.start, end: race.end, status, logo: weekend.info?.map,
+            venue: weekend.circuit, result: status === 'finished' && last?.card === race.card ? placeIn(last.order) : null, sessions, spans }));
+    }
+    let ladder = null;
+    // Codex round 1 (medium): a points session (race, sprint) whose C-R card (the account's delayed view) is behind the
+    // page's read: its points may be in the table, held back as C-P holds it back
+    const { rank } = require('./sportPageState');
+    const behind = (weekend?.sessions || []).some(s => F1_POINTS.has(s.id) && s.card && f1Cards.has(s.card)
+        && rank(cardStatus(f1Cards.get(s.card), now)) !== null && rank(s.status) !== null && rank(cardStatus(f1Cards.get(s.card), now)) < rank(s.status));
+    const drivers = behind ? [] : f1?.value?.standings?.drivers || [];
+    const i = drivers.findIndex(d => norm(d.name) === key);
+    const slice = around(drivers.map((d, j) => ({ pos: d.pos, name: d.name, value: d.points === null || d.points === undefined ? null : String(d.points), followed: j === i })), i);
+    if (slice) ladder = { rows: slice };
+    // Codex sign-off (high): the drivers' table is the season of the last race, a calendar year (UTC 1 January)
+    const since = Number.isFinite(last?.start) ? Date.UTC(new Date(last.start).getUTCFullYear(), 0, 1) : null;
+    // no last race known: the season's results are not all known here
+    return { events, ladder, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_GUIDE_WORDS, since, results: true } };
+}
+
+async function cardsBanner(follow, ctx, sportLeagues) {
+    const { cards, matches, now } = ctx;
+    const mine = cards.filter(g => sportLeagues.includes(g.league) && (matches[g.id] || []).some(m => m.name === follow.name));
+    const events = mine.map(g => {
+        const side = (matches[g.id] || []).find(m => m.name === follow.name)?.competitor;
+        return fromCard(g, Number.isInteger(side) ? side : null, now);
+    }).filter(Boolean).map(g => gameEvent(g, { competition: sportLeagues.length > 1, team: false }));
+    return { events, ladder: null };
+}
+
+function kindOf(sport, league) {
+    const catalog = require('./sportCatalog');
+    if (sport === 'Motorsport') return 'driver';
+    if (catalog.followsOf(sport) === 'person') return 'player';
+    return NATIONAL.has(league) ? 'national' : 'team';
+}
+
+/**
+ * Codex round 1 (high): a recording this login has not fully watched of the ladder's competition: one naming a game of
+ * it (its card id under one of `prefixes`), or one naming no game whose title names one of its teams (`words`). Codex
+ * sign-off (high): within the ladder's season (`since`: F1 the last race's calendar year; a team none, sign-off round 3:
+ * any age, its season's start not known here); a recording whose time is unknown counts.
+ */
+function competitionUnwatched(index, { prefixes = [], words = [], since = null }) {
+    const keys = words.map(norm).filter(k => k.length >= 2);
+    const recent = (r) => { const t = Number.isFinite(r.started_at) ? r.started_at : r.program_start; return !Number.isFinite(t) || !Number.isFinite(since) || t >= since; };
+    const named = [...index.byGame.entries()].filter(([id]) => prefixes.some(p => String(id).startsWith(p))).flatMap(([, list]) => list);
+    const titled = keys.length ? index.unnamed.filter(r => { const t = ` ${norm(r.title)} `; return keys.some(k => t.includes(` ${k} `)); }) : [];
+    return [...named, ...titled].some(r => !r.watched && recent(r));
+}
+
+/**
+ * Spoilers, watch states, the listed events and the featured one, over every event and the ladder a follow's builder
+ * found. Codex round 1 (high): the ladder is judged over every event found, before the list is trimmed to five finals,
+ * and over the whole competition (`guard`): it is null when spoiler-free, recordings are unreadable, the builder's
+ * history is incomplete, any event or session that is live or finished is unwatched or partial, or any recording of
+ * the competition in its season is not fully watched.
+ */
+function finish(follow, { events, ladder, guard = null }, { spoilerFree, watches, now }) {
+    const failed = watches === null;
+    // Codex sign-off rounds 4 to 8 (high): an F1 recording's weekend cannot always be told (replays, rollover, titles), so
+    // any F1 recording of the season not fully watched hides every F1 result too, as it hides the drivers' table
+    const seasonBlocked = !failed && Boolean(guard?.results) && competitionUnwatched(watches, guard);
+    const out = events.map(({ match, sessions, ...e }) => {
+        const watch = failed ? { ...NO_WATCH } : watchOf(watches, match, now);
+        const withWatch = (sessions || []).map(({ match: m, ...s }) => ({ ...s, watch: failed ? { ...NO_WATCH } : watchOf(watches, m || s.id, now) }));
+        const blocked = failed || seasonBlocked || BLOCKING.has(watch.state) || withWatch.some(s => BLOCKING.has(s.watch.state));
+        const spoils = (x) => ['finished', 'live'].includes(x.status) && BLOCKING.has(x.watch.state);
+        const ladderBlocked = failed || spoils({ ...e, watch }) || withWatch.some(spoils);
+        return { event: { ...e, result: spoilerFree || blocked ? null : e.result, score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, ladderBlocked };
+    });
+    const hideLadder = !ladder || spoilerFree || failed || !guard || !guard.complete || out.some(o => o.ladderBlocked)
+        || competitionUnwatched(watches, guard);
+    const list = pick(out.map(o => o.event));
+    let featured = list.findIndex(e => e.status === 'live');
+    if (featured < 0) featured = list.findIndex(e => e.status === 'finished' && BLOCKING.has(e.watch.state));
+    if (featured < 0) featured = list.findIndex(e => e.status === 'scheduled');
+    if (featured < 0) { const f = list.map(e => e.status).lastIndexOf('finished'); featured = f; }
+    return { follow, featured: featured >= 0 ? featured : null, ladder: hideLadder ? null : ladder, events: list };
+}
+
+/**
+ * The banners for a signed-in user at `now`. `events`/`ended` as sportFront.front takes them; `sources` (tests) replaces
+ * any of defaultSources' reads. Never throws on a source failing: that part is left out (null, []).
+ */
+async function banners({ userId, now = Date.now(), events, ended = null, sources = null }) {
+    const src = { ...defaultSources({ userId, now, events, ended }), ...(sources || {}) };
+    const prefs = src.follows();
+    const spoilerFree = prefs.spoilerFree === true;
+    const matches = {};
+    let front = null;
+    try { front = await src.front(matches); } catch (err) { console.warn('[Sports] banners: front page:', err.message); }
+    const follows = front?.follows || prefs.sports.flatMap(s => s.teams.map(name => ({ name, sport: s.sport, league: s.leagues[0] ?? null, logo: null })));
+    const ctx = { cards: front?.games || [], matches: front ? matches : {}, now, src };
+    const built = await Promise.all(follows.map(async (f) => {
+        const sportLeagues = prefs.sports.find(s => s.sport === f.sport)?.leagues || (f.league ? [f.league] : []);
+        const follow = { name: f.name, league: f.league ?? null, sport: f.sport ?? null, kind: kindOf(f.sport, f.league), logo: f.logo || null };
+        let parts = { events: [], ladder: null };
+        try {
+            if (f.league === 'F1' || (f.sport === 'Motorsport' && sportLeagues.includes('F1') && !f.league)) parts = await f1Banner(follow, ctx);
+            else if (sportLeagues.some(teamLeague)) parts = await teamBanner(follow, ctx, sportLeagues);
+            else parts = await cardsBanner(follow, ctx, sportLeagues);
+        } catch (err) { console.warn('[Sports] banners: a follow:', err.message); }
+        return { follow, parts };
+    }));
+    // Codex sign-off round 9 (high): the recordings are read once every page and schedule has answered (a cold read can
+    // wait seconds), and the spoiler rules are applied at once from that read, so a recording begun meanwhile counts
+    let watches;
+    try { watches = watchIndex(await src.recordings()); } catch (err) {
+        console.warn('[Sports] banners: recordings unreadable, results withheld:', err.message);
+        watches = null;
+    }
+    const out = built.map(({ follow, parts }) => finish(follow, parts, { spoilerFree, watches, now }));
+    return { now, spoilerFree, scores: front?.scores || 'unavailable', banners: out };
+}
+
+/** Tests: forget the cached schedules. */
+function reset() { schedules.reset(); }
+
+module.exports = { banners, finish, watchIndex, watchOf, fromSchedule, around, reset, fetcher, WAIT_MS };
