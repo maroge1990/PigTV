@@ -91,7 +91,7 @@ const frontOf = (games, matches, follows) => async (out) => {
 const rec = (id, gameId, extra = {}) => ({ id, gameId, status: 'completed', position_sec: 0, watched: false, duration_sec: 7200, part: null, ...extra });
 
 function sources({ games = [], matches = {}, recordings = [], schedule = sixFinals(), spoilerFree = false, follows, ...rest } = {}) {
-    return { follows: () => prefs({ spoilerFree }), front: frontOf(games, matches, follows), recordings: () => recordings,
+    return { follows: () => prefs({ spoilerFree }), front: frontOf(games, matches, follows), recordings: typeof recordings === 'function' ? recordings : () => recordings,
         schedule: async () => scheduleAnswer(schedule), leaguePage: async () => leaguePage(), nflPage: async () => null,
         f1Page: async () => f1Page(), registerImage: (u) => `/api/logo/${encodeURIComponent(u).slice(-8)}`, ...rest };
 }
@@ -658,4 +658,16 @@ test('Codex sign-off round 8 high: any F1 recording of the season not fully watc
     // last season's: not counted
     out = (await banners({ recordings: [rec(104, 'espn:racing/f1:r24', { started_at: Date.UTC(2025, 11, 7, 13) })] })).banners[0];
     assert.equal(out.events.find(e => e.id === last.card).result, '2');
+});
+
+test('Codex sign-off round 9 high: a recording begun while the F1 page is read counts (recordings read after the pages)', async () => {
+    const last = f1Page().facts.lastRace;
+    const list = [];
+    const out = (await banners({ recordings: () => list, f1Page: async () => {
+        await new Promise(r => setTimeout(r, 20));
+        list.push(rec(105, 'espn:racing/f1:fp2-21', { started_at: last.start + 9 * DAY, status: 'recording' }));
+        return f1Page();
+    } })).banners[0];
+    assert.equal(out.events.find(e => e.id === last.card).result, null);
+    assert.equal(out.ladder, null);
 });

@@ -527,14 +527,9 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
     const matches = {};
     let front = null;
     try { front = await src.front(matches); } catch (err) { console.warn('[Sports] banners: front page:', err.message); }
-    let watches;
-    try { watches = watchIndex(await src.recordings()); } catch (err) {
-        console.warn('[Sports] banners: recordings unreadable, results withheld:', err.message);
-        watches = null;
-    }
     const follows = front?.follows || prefs.sports.flatMap(s => s.teams.map(name => ({ name, sport: s.sport, league: s.leagues[0] ?? null, logo: null })));
     const ctx = { cards: front?.games || [], matches: front ? matches : {}, now, src };
-    const out = await Promise.all(follows.map(async (f) => {
+    const built = await Promise.all(follows.map(async (f) => {
         const sportLeagues = prefs.sports.find(s => s.sport === f.sport)?.leagues || (f.league ? [f.league] : []);
         const follow = { name: f.name, league: f.league ?? null, sport: f.sport ?? null, kind: kindOf(f.sport, f.league), logo: f.logo || null };
         let parts = { events: [], ladder: null };
@@ -543,8 +538,16 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
             else if (sportLeagues.some(teamLeague)) parts = await teamBanner(follow, ctx, sportLeagues);
             else parts = await cardsBanner(follow, ctx, sportLeagues);
         } catch (err) { console.warn('[Sports] banners: a follow:', err.message); }
-        return finish(follow, parts, { spoilerFree, watches, now });
+        return { follow, parts };
     }));
+    // Codex sign-off round 9 (high): the recordings are read once every page and schedule has answered (a cold read can
+    // wait seconds), and the spoiler rules are applied at once from that read, so a recording begun meanwhile counts
+    let watches;
+    try { watches = watchIndex(await src.recordings()); } catch (err) {
+        console.warn('[Sports] banners: recordings unreadable, results withheld:', err.message);
+        watches = null;
+    }
+    const out = built.map(({ follow, parts }) => finish(follow, parts, { spoilerFree, watches, now }));
     return { now, spoilerFree, scores: front?.scores || 'unavailable', banners: out };
 }
 
