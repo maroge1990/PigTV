@@ -22,9 +22,9 @@ without a device readout or real plays is built and pushed; `tf/411` is tagged f
   same kind (#35); a play reports `zapMs`, the press to the first picture (#36). #36's speed-ups wait on those figures
   from real plays; #30 is skipped (Mark, 23 Nov).
 - **Batch 7, server part (0904 to 0907, 0909):** an A/V sync meter and relay rig cases; planned timeline renewal joins
-  only the feed it holds and no longer ends when another tab of the same login is open (#371). Two mediums stay open
-  on #371, and until they are fixed renewal stays off by default: Mark has said to turn it on (D-81 is drafted on the
-  local branch `held/renewal-default`). #370 (−50 ms A/V after a renewal on the rig) needs a capture.
+  only the feed it holds and no longer ends when another tab of the same login is open (#371). Server 0911 to 0915
+  (8 Dec) close #371's mediums and four Codex rounds after them; 0924 and 0925 make renewal the default (D-81; a stored
+  off is kept). #370's −50 ms is the rig consumer's join, each leg in step (evidence on the issue).
 - **Also shipped 23 Nov:** Settings no longer re-reads sport follows on every visit (#368, Apple 398); the Sport front
   page is asked for alongside the preferences at launch, splash unchanged (#55, Apple 403); divider channels are drawn
   as a slim section heading the remote passes over (#372, Apple 404 and 405, three mediums recorded on the issue).
@@ -52,10 +52,8 @@ no speed fix ships without before and after figures from the same test on the sa
 2. **Faster channel change** (#36, with #240 and #38; playback path: bench first). Read `zapMs` and the start phases
    from Status after some days of Mark's viewing; bench the candidates (`-hls_init_time`, parallel leg close, audio
    during the resolve) on the channel audit's saved samples; measure #38's byte budget on the saved 4K sample.
-3. **Renewal on by default** (#371, then D-81's parked change on the local branch `held/renewal-default`; with #370
-   and #3). Fix #371's two mediums; find the -50 ms after a renewal on the relay rig (#370); run #3's remaining cases
-   there (an early pause, a reconnect, a standby promotion): the provider's own start measured in step on 24 Nov.
-   Released alone, with its own Codex round.
+3. **Renewal on by default**: shipped in 0924 (D-81). Left: #3's remaining rig cases (an early pause, a reconnect, a
+   standby promotion); #370 and #371 close once 0925 is in production.
 4. **Tidy-up batch:** the mediums recorded and not fixed (#372 three, #308 one, #55 one, #366 one) and the flaky
    MacBook tests (#362: the iPad/iPhone tier fails a different unrelated test on most full runs).
 5. **Close the programme:** the closing handover on #359 and the issues whose builds Mark has on his devices (D-78).
