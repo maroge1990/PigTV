@@ -1023,9 +1023,6 @@ async function moveNow(rec) {
         }
         media.verifiedNativeFiles.delete(source);
         media.verifiedNativeFiles.add(target);
-        // #374: a download of the MP4 that started in appdata resumes on the share (the same bytes keep their ETag).
-        const recordingEtag = require('./recordingEtag');
-        if (!(await recordingEtag.keepAcrossMove(rec, source, target, ioFor))) recordingEtag.forget(rec.id);
         try {
             recordingsDb.setSegmentFields(rec.id, { file_path: target });
             owners.committed(target);

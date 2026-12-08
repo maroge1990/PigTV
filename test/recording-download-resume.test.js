@@ -248,30 +248,20 @@ test('a local read of a file moved away meanwhile sends it whole', async () => {
     assert.equal(got, BIG);
 });
 
-test('a recording moved to the share keeps its ETag once the copy is proved the same bytes: an old If-Range still resumes', async () => {
+test('a recording moved to the share is another file: an old If-Range gets the whole file, never a range of it', async () => {
     const segments = load('services/recordingSegments');
-    const recordingEtag = load('services/recordingEtag');
     const { recordings } = load('db/recordingsDb');
     fs.mkdirSync(segments.workRoot(), { recursive: true });
     const { id, file: source } = completedMp4(path.relative(sandbox, path.join(segments.workRoot(), 'moving.mp4')), content);
-    const first = await get(id);
-    const etag = first.headers.get('etag');
+    const etag = (await get(id)).headers.get('etag');
     const target = path.join(sandbox, 'share-moved.mp4');
     fs.copyFileSync(source, target);
-    assert.equal(await recordingEtag.keepAcrossMove(recordings.getById(id), source, target, segments.ioFor), true);
     recordings.setSegmentFields(id, { file_path: target });
     fs.unlinkSync(source);
     const resumed = await get(id, { Range: 'bytes=600-', 'If-Range': etag });
-    assert.equal(resumed.status, 206, 'the same bytes: the same ETag');
-    assert.equal(resumed.headers.get('etag'), etag);
-    assert.deepEqual(resumed.body, content.subarray(600));
-    // A copy that is not the same bytes keeps nothing.
-    const other = completedMp4(path.relative(sandbox, path.join(segments.workRoot(), 'moving2.mp4')), content);
-    const target2 = path.join(sandbox, 'share-moved2.mp4');
-    fs.writeFileSync(target2, Buffer.alloc(content.length, 3));
-    assert.equal(await recordingEtag.keepAcrossMove(recordings.getById(other.id), other.file, target2, segments.ioFor), false);
-    assert.equal(recordingEtag.etagFor(recordings.getById(other.id), target2, load('services/shareFsWorker').identityOfStat(fs.statSync(target2, { bigint: true }))),
-        recordingEtag.strongEtag(load('services/shareFsWorker').identityOfStat(fs.statSync(target2, { bigint: true }))), 'its own ETag');
+    assert.equal(resumed.status, 200);
+    assert.notEqual(resumed.headers.get('etag'), etag);
+    assert.deepEqual(resumed.body, content);
 });
 
 test('a range of one chunk whose file changed before the end check gets a 503 to ask again, not a cut connection', async () => {

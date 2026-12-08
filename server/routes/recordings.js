@@ -13,7 +13,7 @@ const recordingReader = require('../services/recordingReader');
 const { buildMasterPlaylist } = require('../services/transcodeSession');
 const { withStreamToken } = require('./transcode');
 const { identityOfStat } = require('../services/shareFsWorker');
-const recordingEtag = require('../services/recordingEtag');
+const crypto = require('crypto');
 
 // NOTE: /:id/stream, /:id/media.mp4 and /:id/download are deliberately
 // registered BEFORE the requireAuth middleware. requireAuth reads only a
@@ -184,6 +184,8 @@ function entityTags(value) {
     }
     return item.lastIndex >= text.length && empties <= 32 && tags.length ? tags : null;
 }
+/** A strong ETag from the file's identity (device, inode, size, times in ns): another file never shares it. */
+const strongEtag = (identity) => `"${crypto.createHash('sha256').update(identity).digest('hex').slice(0, 32)}"`;
 /**
  * RFC 9110 13.2.2's order: If-Match (strong comparison) or else If-Unmodified-Since, then If-None-Match (weak) or else
  * If-Modified-Since (GET and HEAD). 412, 304 or null (go on). Dates that are not an HTTP-date are ignored.
@@ -212,7 +214,7 @@ function preconditionStatus(req, etag, lastModifiedMs) {
 // remux) — the byte-range mechanics are identical, only the content type
 // and which file differ. Async to avoid blocking the event loop on slow
 // network shares (SMB); callers must await it.
-async function serveWithRangeSupport(req, res, filePath, contentType, { finished = true, rec = null } = {}) {
+async function serveWithRangeSupport(req, res, filePath, contentType, { finished = true } = {}) {
     // #289: bounded for a file on the share. #374: which file it is (device, inode, size, times), not only its size: the
     // validators below come from it, and the bytes are read only from that very file (sendBytes).
     // D-83: a finished recording is never written in place (every writer makes a new file and renames it into place); its
@@ -226,7 +228,9 @@ async function serveWithRangeSupport(req, res, filePath, contentType, { finished
     // only when the answer has an ETag or Last-Modified, and resumes with If-Range).
     const lastModifiedMs = Math.floor(Number(BigInt(mtimeNs) / 1000000n) / 1000) * 1000; // HTTP dates are whole seconds
     // A file still being written gets a weak ETag: no If-Range ever matches it, so a resume gets the whole file.
-    const strong = recordingEtag.etagFor(rec, filePath, identity); // #374: a moved file keeps its ETag
+    // A file moved to the share (the share was down when it was finished) is another file with another ETag: a download
+    // that started before the move starts again from the beginning, never joins two files.
+    const strong = strongEtag(identity);
     const etag = finished ? strong : `W/${strong}`;
     res.set({ ETag: etag, 'Last-Modified': new Date(lastModifiedMs).toUTCString() });
     const condition = preconditionStatus(req, etag, lastModifiedMs);
@@ -336,7 +340,7 @@ router.get('/:id/stream', async (req, res) => {
         const isMp4 = path.extname(rec.file_path).toLowerCase() === '.mp4';
         const ext = path.extname(rec.file_path).toLowerCase();
         await serveWithRangeSupport(req, res, rec.file_path, isMp4 ? 'video/mp4' : ext === '.ts' ? 'video/mp2t' : 'video/x-matroska',
-            { finished: rec.status === 'completed', rec });
+            { finished: rec.status === 'completed' });
     } catch (err) {
         if (isUnresponsive(err)) return res.status(503).json({ error: NOT_RESPONDING });
         if (changedWhileRead(err, res)) return;
@@ -360,7 +364,7 @@ router.get('/:id/media.mp4', async (req, res) => {
         }
 
         const filePath = await recordingEngine.ensureNativePlayback(rec);
-        await serveWithRangeSupport(req, res, filePath, 'video/mp4', { rec });
+        await serveWithRangeSupport(req, res, filePath, 'video/mp4');
     } catch (err) {
         if (isUnresponsive(err)) return res.status(503).json({ error: NOT_RESPONDING });
         if (changedWhileRead(err, res)) return;
