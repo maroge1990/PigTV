@@ -1,0 +1,402 @@
+'use strict';
+/**
+ * #21 (C-Z): the Sport front page's banners (GET /api/sports/front/banners): one per follow, in C-R's `follows[]` order,
+ * each with the follow's recent and coming events, which one the banner leads with, and a three-row slice of its ladder.
+ *
+ * Sources (v1, cautious; missing data is null or [], never invented):
+ *   C-R (sportFront.front)       the follows and their order; live, today's and upcoming cards (status, delayed scores,
+ *                                channels, the card's recording); which followed name each card is
+ *   the team's ESPN schedule     a team league's finished games (venue, scores, winner): one read per follow, kept an hour,
+ *                                stale-while-refreshing (sportPageCache), a cold read waited on at most WAIT_MS
+ *   the league / NFL page        the ladder (C-T standings; C-Q divisions), through their own caches, the same short wait
+ *   the F1 page                  the weekend (sessions, circuit map), the last race's finishing order, the drivers' table
+ *   recordings + positions       each event's watch state for this login (recordingEngine.listRecordings)
+ * Cricket, tennis, golf, UFC and other motorsport follows: C-R's cards only, no result, no ladder, no sessions.
+ *
+ * Spoilers, applied here: `result` and `score` are null when the account is spoiler-free, or the event (or one of its
+ * sessions) has a recording this login has not fully watched; `ladder` is null when spoiler-free or any listed finished
+ * event has such a recording. Recordings that cannot be read hide every result, score and ladder (fail closed, as
+ * sportFront.withRecordings).
+ */
+const { createPageCache } = require('./sportPageCache');
+
+const HOUR_MS = 3600000;
+const SCHEDULE_TTL_MS = HOUR_MS;
+const WAIT_MS = 2000; // how long a cold page or schedule read is waited on; it carries on for the next request
+const TIMEOUT_MS = 10000;
+const MAX_FINISHED = 5, MAX_AHEAD = 2;
+const ONGOING = new Set(['live', 'break', 'suspended']);
+const TEAM_FAMILIES = new Set(['soccer', 'australian-football', 'rugby-league', 'rugby', 'basketball', 'baseball', 'hockey', 'football']);
+const NATIONAL = new Set(['Internationals', "Women's Internationals", 'Cricket', "Women's Cricket", 'Rugby Championship', 'Six Nations', 'Rugby World Cup']);
+const BLOCKING = new Set(['unwatched', 'partial']);
+
+// Test seam: `get(url) -> { ok, json } | { ok: false, error }`, as sportsFixturesEspn.getJson.
+const fetcher = { get: (url) => require('./sportsFixturesEspn').getJson(url, TIMEOUT_MS) };
+const schedules = createPageCache({ label: 'team schedule', ttlOf: () => SCHEDULE_TTL_MS, coldWaitMs: WAIT_MS, maxEntries: 128 });
+
+const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+const norm = (v) => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const pathsOf = (league) => [].concat(require('./sportsFixtures').ESPN_LEAGUE_PATHS[league] || []);
+/** A league whose games are two teams with an ESPN team schedule: one ESPN path of a team family (not F1, cricket, groups). */
+const teamLeague = (league) => {
+    const paths = pathsOf(league);
+    return paths.length === 1 && TEAM_FAMILIES.has(paths[0].split('/')[0]);
+};
+const leagueOfPath = (path) => Object.entries(require('./sportsFixtures').ESPN_LEAGUE_PATHS).find(([, p]) => p === path)?.[0] || null;
+
+// ---- sources ------------------------------------------------------------------------------------------------------
+
+/** The followed team's id in the league's stored roster (no request), or null. */
+function rosterId(league, name) {
+    const key = norm(name);
+    if (!key) return null;
+    let teams = [];
+    try { teams = require('./sportsFixtures').teamsOf(league) || []; } catch { return null; }
+    const t = teams.find(x => /^\d{1,12}$/.test(String(x?.id ?? '')) && [x.displayName, x.name, x.shortDisplayName, x.abbreviation].some(a => norm(a) === key));
+    return t ? String(t.id) : null;
+}
+
+/** A team's ESPN schedule answer ({ json, path, teamId }) for `league`, from the hour-long cache; null when unknown. */
+async function teamSchedule(league, name, now) {
+    if (!teamLeague(league)) return null;
+    const teamId = rosterId(league, name);
+    if (!teamId) return null;
+    const path = pathsOf(league)[0];
+    const base = require('./sportsFixturesEspn').BASE;
+    const entry = await schedules.get(`${path}|${teamId}`, now, async () => {
+        const r = await fetcher.get(`${base}/${path}/teams/${teamId}/schedule`);
+        return r?.ok && Array.isArray(r.json?.events) ? { json: r.json, path, teamId, league } : null;
+    });
+    return entry ? entry.value : null;
+}
+
+function defaultSources({ userId, now, events, ended }) {
+    const fixturesOn = () => { try { return require('./sportsFixtures').enabled(); } catch { return false; } };
+    const registerImage = (u) => require('./logoCache').registerLogo(u);
+    return {
+        follows: () => require('./sportPagePrefs').follows(userId),
+        front: (matches) => require('./sportFront').front({ userId, events, ended, now, matches }),
+        recordings: () => require('./recordingEngine').listRecordings(userId),
+        schedule: (league, name) => (fixturesOn() ? teamSchedule(league, name, now) : null),
+        leaguePage: (league) => (fixturesOn() ? require('./sportPageLeague').page(league, now, { registerImage, coldWaitMs: WAIT_MS }) : null),
+        nflPage: () => (fixturesOn() ? require('./sportPageNFL').page(now, { registerImage, coldWaitMs: WAIT_MS }) : null),
+        f1Page: async () => {
+            if (!fixturesOn()) return null;
+            const f1 = require('./sportPageF1');
+            const value = await f1.page(now, { registerImage, coldWaitMs: WAIT_MS });
+            return value?.available ? { value, facts: f1.facts(value) } : null;
+        },
+        registerImage
+    };
+}
+
+// ---- watch state ------------------------------------------------------------------------------------------------------
+
+/** Recording rows (as listRecordings gives them) by the game they record, failed ones left out. */
+function watchIndex(rows) {
+    const byGame = new Map();
+    for (const r of rows || []) {
+        if (!r?.gameId || r.status === 'failed') continue;
+        if (!byGame.has(r.gameId)) byGame.set(r.gameId, []);
+        byGame.get(r.gameId).push(r);
+    }
+    for (const list of byGame.values()) list.sort((a, b) => (a.part ?? 1) - (b.part ?? 1) || a.id - b.id);
+    return byGame;
+}
+
+const NO_WATCH = Object.freeze({ state: 'none', recordingId: null, positionSec: null, durationSec: null });
+/** A game's watch state for this login: none, unwatched (no position), partial (some watched), watched (every part). */
+function watchOf(index, id) {
+    const list = index && id ? index.get(id) : null;
+    if (!list?.length) return { ...NO_WATCH };
+    const first = list[0];
+    const state = list.every(r => r.watched) ? 'watched' : list.some(r => r.watched || r.position_sec > 0) ? 'partial' : 'unwatched';
+    return { state, recordingId: first.id, positionSec: Number.isFinite(first.position_sec) ? first.position_sec : 0,
+        durationSec: Number.isFinite(first.duration_sec) ? first.duration_sec : null };
+}
+
+// ---- events -----------------------------------------------------------------------------------------------------------
+
+const cardStatus = (g, now) => (ONGOING.has(g.status) ? 'live' : g.status === 'finished' ? 'finished' : g.status === 'scheduled' ? 'scheduled'
+    : g.status === 'unknown' ? (g.start > now ? 'scheduled' : 'live') : null);
+
+/** A C-R card as a two-sided game, the follow on side `side` (null when not known). */
+function fromCard(g, side, now) {
+    const status = cardStatus(g, now);
+    if (!status) return null;
+    const sides = (g.competitors || []).slice(0, 2).map((c, i) => ({ name: c.name, abbr: c.abbreviation || null, logo: c.logo || null,
+        score: Array.isArray(g.scores) && g.scores[i] !== undefined && g.scores[i] !== null && g.scores[i] !== '' ? String(g.scores[i]) : null, winner: null }));
+    return { id: g.id, league: g.league, start: g.start, end: Number.isFinite(g.end) ? g.end : null, status, title: g.title || null,
+        sides: sides.length === 2 ? sides : null, side, venue: null, card: g, scoresKnown: true };
+}
+
+/** A team schedule's games for the followed team (football: under each event's own competition path). */
+function fromSchedule(answer, now, registerImage) {
+    const { espnState, edgeKey } = require('./espnState');
+    const { cardId } = require('./sportsScoresEspn');
+    const football = answer.path.startsWith('soccer/');
+    const out = [];
+    for (const e of answer.json.events || []) {
+        const c = e?.competitions?.[0];
+        const start = Date.parse(c?.date || e?.date || '');
+        if (!c || !Number.isFinite(start)) continue;
+        const raw = (c.competitors || []).filter(t => t?.team).slice(0, 2);
+        if (raw.length !== 2) continue;
+        const side = raw.findIndex(t => String(t.team.id) === answer.teamId);
+        if (side < 0) continue;
+        const key = edgeKey(espnState(c.status, { baseball: answer.path.startsWith('baseball/') }));
+        const status = key === 'finished' || key === 'suspended-over' ? 'finished' : key === 'scheduled' ? 'scheduled' : ONGOING.has(key) ? 'live' : null;
+        if (!status) continue;
+        const slug = str(e?.league?.slug);
+        const path = football && slug ? `soccer/${slug}` : answer.path;
+        const id = cardId(path, c.id);
+        if (!id) continue;
+        const logoUrl = (t) => str(t.team.logo) || str(t.team.logos?.[0]?.href);
+        const sides = raw.map(t => {
+            const s = t.score && typeof t.score === 'object' ? (t.score.displayValue ?? t.score.value) : t.score;
+            let logo = null;
+            try { logo = logoUrl(t) ? registerImage(logoUrl(t)) : null; } catch { logo = null; }
+            return { name: str(t.team.displayName) || str(t.team.name), abbr: str(t.team.abbreviation), logo,
+                score: status === 'finished' && s !== undefined && s !== null && /^\d{1,4}$/.test(String(s).trim()) ? String(s).trim() : null,
+                winner: typeof t.winner === 'boolean' ? t.winner : null };
+        });
+        if (sides.some(s => !s.name)) continue;
+        // a final within the last 12 hours that C-R does not hold may be ahead of the account's score delay: no result
+        const recent = status === 'finished' && start > now - 12 * HOUR_MS;
+        out.push({ id, league: leagueOfPath(path) || (football ? null : answer.league), start, end: null, status, title: null, sides, side,
+            venue: str(c.venue?.fullName) || null, card: null, scoresKnown: !recent });
+    }
+    return out;
+}
+
+function resultOf(game) {
+    if (game.status !== 'finished' || !game.sides || game.side === null || !game.scoresKnown) return null;
+    const me = game.sides[game.side], them = game.sides[1 - game.side];
+    if (me.winner === true) return 'W';
+    if (them.winner === true) return 'L';
+    if (me.score === null || them.score === null) return null;
+    const a = Number(me.score), b = Number(them.score);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    return a > b ? 'W' : a < b ? 'L' : 'D';
+}
+
+function scoreOf(game) {
+    if (!['finished', 'live'].includes(game.status) || !game.sides || !game.scoresKnown) return null;
+    const [a, b] = game.sides.map(s => s.score);
+    return a !== null && b !== null ? `${a}–${b}` : null;
+}
+
+/** One event (before spoilers): a two-sided game, from the follow's side. */
+function gameEvent(game, { competition, team }) {
+    const opp = game.sides && game.side !== null ? game.sides[1 - game.side] : null;
+    const card = game.card;
+    return {
+        id: game.id,
+        name: game.sides ? `${game.sides[0].name} v ${game.sides[1].name}` : game.title,
+        short: opp ? opp.abbr || opp.name : null,
+        logo: opp?.logo || null,
+        start: game.start, end: game.end, status: game.status,
+        competition: competition && game.league ? require('./sportCatalog').labelOf(game.league) : null,
+        venue: game.venue, channel: str(card?.channels?.[0]?.name),
+        result: team ? resultOf(game) : null,
+        score: scoreOf(game),
+        ...(card?.recording ? { recording: card.recording } : {}),
+        sessions: [],
+        watchIds: [game.id]
+    };
+}
+
+/** Up to 5 finished (oldest first), what is live, then up to 2 ahead. */
+function pick(list) {
+    const byStart = (a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id));
+    const finished = list.filter(e => e.status === 'finished').sort(byStart).slice(-MAX_FINISHED);
+    const live = list.filter(e => e.status === 'live').sort(byStart);
+    const ahead = list.filter(e => e.status === 'scheduled').sort(byStart).slice(0, MAX_AHEAD);
+    return [...finished, ...live, ...ahead];
+}
+
+/** Three rows around index `i` of `rows` (the first or last three at the ends). */
+function around(rows, i) {
+    if (i < 0 || !rows.length) return null;
+    const from = Math.max(0, Math.min(i - 1, rows.length - 3));
+    return rows.slice(from, from + 3);
+}
+
+// ---- one follow -------------------------------------------------------------------------------------------------------
+
+async function teamBanner(follow, ctx, sportLeagues) {
+    const { cards, matches, now, src } = ctx;
+    const mine = cards.filter(g => sportLeagues.includes(g.league) && (matches[g.id] || []).some(m => m.name === follow.name));
+    const games = new Map();
+    const team = sportLeagues.some(teamLeague);
+    if (team) {
+        const league = [follow.league, ...sportLeagues].find(teamLeague);
+        let answer = null;
+        try { answer = league ? await src.schedule(league, follow.name) : null; } catch (err) { console.warn('[Sports] banners: team schedule:', err.message); }
+        if (answer) for (const g of fromSchedule(answer, now, src.registerImage)) games.set(g.id, g);
+    }
+    for (const g of mine) {
+        const side = (matches[g.id] || []).find(m => m.name === follow.name)?.competitor;
+        const fromC = fromCard(g, Number.isInteger(side) ? side : null, now);
+        if (!fromC) continue;
+        const known = games.get(g.id);
+        // the card is the delayed, guide-joined view: its status, scores, channels and recording win; the schedule's venue and
+        // winner stay (a winner only counts once the card says finished)
+        if (known && fromC.sides) fromC.sides = fromC.sides.map((s, i) => ({ ...s, logo: s.logo || known.sides[i]?.logo || null,
+            abbr: s.abbr || known.sides[i]?.abbr || null, winner: fromC.status === 'finished' ? known.sides[i]?.winner ?? null : null }));
+        if (known) { fromC.venue = known.venue; if (fromC.side === null) fromC.side = known.side; }
+        games.set(g.id, fromC);
+    }
+    const competition = sportLeagues.length > 1;
+    const events = pick([...games.values()].map(g => gameEvent(g, { competition, team: team && teamLeague(g.league || follow.league) })));
+    const ladder = team ? await teamLadder(follow, ctx, sportLeagues) : null;
+    return { events, ladder };
+}
+
+async function teamLadder(follow, { src }, sportLeagues) {
+    try {
+        if (follow.league === 'NFL') {
+            const page = await src.nflPage();
+            if (!page?.available || !page.standings) return null;
+            const abbr = Object.values(page.teams || {}).find(t => [t.name, t.full, t.abbr].some(v => norm(v) === norm(follow.name)))?.abbr;
+            const div = abbr && page.standings.divisions.find(d => d.teams.some(t => t.abbr === abbr));
+            if (!div) return null;
+            const rows = div.teams.map((t, i) => ({ pos: i + 1, name: page.teams[t.abbr]?.name || t.abbr,
+                value: t.record || (t.wins !== null && t.losses !== null ? `${t.wins}–${t.losses}` : null), followed: t.abbr === abbr }));
+            const slice = around(rows, rows.findIndex(r => r.followed));
+            return slice ? { rows: slice } : null;
+        }
+        const leaguePage = require('./sportPageLeague');
+        const candidates = [...new Set([follow.league, ...sportLeagues])].filter(l => leaguePage.leagueOf(l) === l).slice(0, 2);
+        for (const league of candidates) {
+            const page = await src.leaguePage(league);
+            if (!page?.available || !page.standings) continue;
+            const id = leaguePage.followingOf(page.teams, [follow.name]);
+            const group = id && page.standings.groups.find(g => g.rows.some(r => r.id === id));
+            if (!group) continue;
+            const rows = group.rows.map(r => {
+                const v = r.values || {};
+                return { pos: r.rank, name: page.teams[r.id]?.name || r.abbr, followed: r.id === id,
+                    value: v.points ?? (v.wins != null && v.losses != null ? `${v.wins}–${v.losses}` : null) };
+            });
+            const slice = around(rows, rows.findIndex(r => r.followed));
+            if (slice) return { rows: slice };
+        }
+    } catch (err) { console.warn('[Sports] banners: ladder:', err.message); }
+    return null;
+}
+
+const shortRace = (name) => (name ? name.replace(/\s+Grand Prix$/i, '').trim() || name : null);
+
+async function f1Banner(follow, ctx) {
+    const { cards, now, src } = ctx;
+    let f1 = null;
+    try { f1 = await src.f1Page(); } catch (err) { console.warn('[Sports] banners: F1 page:', err.message); }
+    const f1Cards = new Map(cards.filter(g => g.league === 'F1').map(g => [g.id, g]));
+    const key = norm(follow.name);
+    const placeIn = (order) => { const i = (order || []).findIndex(n => norm(n) === key); return i >= 0 ? String(i + 1) : null; };
+    const events = [];
+    const last = f1?.facts?.lastRace || null;
+    const weekend = f1?.value?.weekend || null;
+    const race = weekend?.sessions?.find(s => s.id === 'race') || null;
+    const sessionStatus = (s) => {
+        const card = s.card ? f1Cards.get(s.card) : null;
+        const fromCard = card ? cardStatus(card, now) : null;
+        return fromCard || (s.status === 'done' ? 'finished' : s.status === 'live' ? 'live' : 'scheduled');
+    };
+    const raceEvent = ({ id, name, start, end, status, logo, venue, result, sessions }) => {
+        const card = f1Cards.get(id);
+        return { id, name, short: shortRace(name), logo: logo || null, start, end: end ?? null, status, competition: null, venue: venue || null,
+            channel: str(card?.channels?.[0]?.name), result, score: null, ...(card?.recording ? { recording: card.recording } : {}),
+            sessions, watchIds: [id] };
+    };
+    if (last?.card && last.card !== race?.card) {
+        events.push(raceEvent({ id: last.card, name: last.name, start: last.start, end: last.end, status: 'finished', result: placeIn(last.order), sessions: [] }));
+    }
+    if (weekend && race?.card) {
+        const sessions = weekend.sessions.map(s => ({ id: s.card || `f1:${weekend.round}:${s.id}`, name: s.name, start: s.start,
+            end: Number.isFinite(s.end) ? s.end : null, status: sessionStatus(s) }));
+        const raceStatus = sessionStatus(race);
+        const status = raceStatus === 'finished' ? 'finished' : sessions.some(s => s.status === 'live') ? 'live' : 'scheduled';
+        events.push(raceEvent({ id: race.card, name: weekend.name, start: race.start, end: race.end, status, logo: weekend.info?.map,
+            venue: weekend.circuit, result: status === 'finished' && last?.card === race.card ? placeIn(last.order) : null, sessions }));
+    }
+    let ladder = null;
+    const drivers = f1?.value?.standings?.drivers || [];
+    const i = drivers.findIndex(d => norm(d.name) === key);
+    const slice = around(drivers.map((d, j) => ({ pos: d.pos, name: d.name, value: d.points === null || d.points === undefined ? null : String(d.points), followed: j === i })), i);
+    if (slice) ladder = { rows: slice };
+    return { events: events.sort((a, b) => a.start - b.start), ladder };
+}
+
+async function cardsBanner(follow, ctx, sportLeagues) {
+    const { cards, matches, now } = ctx;
+    const mine = cards.filter(g => sportLeagues.includes(g.league) && (matches[g.id] || []).some(m => m.name === follow.name));
+    const events = pick(mine.map(g => {
+        const side = (matches[g.id] || []).find(m => m.name === follow.name)?.competitor;
+        return fromCard(g, Number.isInteger(side) ? side : null, now);
+    }).filter(Boolean).map(g => gameEvent(g, { competition: sportLeagues.length > 1, team: false })));
+    return { events, ladder: null };
+}
+
+function kindOf(sport, league) {
+    const catalog = require('./sportCatalog');
+    if (sport === 'Motorsport') return 'driver';
+    if (catalog.followsOf(sport) === 'person') return 'player';
+    return NATIONAL.has(league) ? 'national' : 'team';
+}
+
+/** Spoilers, watch states and the featured event, over the events and ladder a follow's builder found. */
+function finish(follow, { events, ladder }, { spoilerFree, watches }) {
+    const failed = watches === null;
+    const out = events.map(({ watchIds, sessions, ...e }) => {
+        const watch = failed ? { ...NO_WATCH } : watchOf(watches, watchIds[0]);
+        const withWatch = (sessions || []).map(s => ({ ...s, watch: failed ? { ...NO_WATCH } : watchOf(watches, s.id) }));
+        const blocked = failed || BLOCKING.has(watch.state) || withWatch.some(s => BLOCKING.has(s.watch.state));
+        return { event: { ...e, result: spoilerFree || blocked ? null : e.result, score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, blocked };
+    });
+    const hideLadder = spoilerFree || failed || out.some(o => o.event.status === 'finished' && o.blocked);
+    const list = out.map(o => o.event);
+    let featured = list.findIndex(e => e.status === 'live');
+    if (featured < 0) featured = list.findIndex(e => e.status === 'finished' && BLOCKING.has(e.watch.state));
+    if (featured < 0) featured = list.findIndex(e => e.status === 'scheduled');
+    if (featured < 0) { const f = list.map(e => e.status).lastIndexOf('finished'); featured = f; }
+    return { follow, featured: featured >= 0 ? featured : null, ladder: hideLadder ? null : ladder, events: list };
+}
+
+/**
+ * The banners for a signed-in user at `now`. `events`/`ended` as sportFront.front takes them; `sources` (tests) replaces
+ * any of defaultSources' reads. Never throws on a source failing: that part is left out (null, []).
+ */
+async function banners({ userId, now = Date.now(), events, ended = null, sources = null }) {
+    const src = { ...defaultSources({ userId, now, events, ended }), ...(sources || {}) };
+    const prefs = src.follows();
+    const spoilerFree = prefs.spoilerFree === true;
+    const matches = {};
+    let front = null;
+    try { front = await src.front(matches); } catch (err) { console.warn('[Sports] banners: front page:', err.message); }
+    let watches;
+    try { watches = watchIndex(await src.recordings()); } catch (err) {
+        console.warn('[Sports] banners: recordings unreadable, results withheld:', err.message);
+        watches = null;
+    }
+    const follows = front?.follows || prefs.sports.flatMap(s => s.teams.map(name => ({ name, sport: s.sport, league: s.leagues[0] ?? null, logo: null })));
+    const ctx = { cards: front?.games || [], matches: front ? matches : {}, now, src };
+    const out = await Promise.all(follows.map(async (f) => {
+        const sportLeagues = prefs.sports.find(s => s.sport === f.sport)?.leagues || (f.league ? [f.league] : []);
+        const follow = { name: f.name, league: f.league ?? null, sport: f.sport ?? null, kind: kindOf(f.sport, f.league), logo: f.logo || null };
+        let parts = { events: [], ladder: null };
+        try {
+            if (f.league === 'F1' || (f.sport === 'Motorsport' && sportLeagues.includes('F1') && !f.league)) parts = await f1Banner(follow, ctx);
+            else if (sportLeagues.some(teamLeague)) parts = await teamBanner(follow, ctx, sportLeagues);
+            else parts = await cardsBanner(follow, ctx, sportLeagues);
+        } catch (err) { console.warn('[Sports] banners: a follow:', err.message); }
+        return finish(follow, parts, { spoilerFree, watches });
+    }));
+    return { now, spoilerFree, scores: front?.scores || 'unavailable', banners: out };
+}
+
+/** Tests: forget the cached schedules. */
+function reset() { schedules.reset(); }
+
+module.exports = { banners, finish, watchIndex, watchOf, fromSchedule, around, reset, fetcher, WAIT_MS };

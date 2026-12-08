@@ -50,6 +50,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `sportPages` | 0340 | `GET /api/sports/pages/f1` (C-P), on whenever ESPN fixtures are | The Formula 1 page (sport rebuild, #21) |
 | `sportPageNfl` | 0379 | `GET /api/sports/pages/nfl` (C-Q), on whenever ESPN fixtures are | The NFL page (#21) |
 | `sportFront` | 0381 | Scores are collected for `GET /api/sports/front` (C-R): ESPN fixtures on and `PIGTV_SPORTS_DASHBOARD` not `0`. Since 0503 the route answers either way (C-R) | The Sport front page (D-39) |
+| `sportFrontBanners` | #21 | `GET /api/sports/front/banners` (C-Z): a banner per follow, spoilers applied by the server; always on | The new Sport front page's banner carousel |
 | `sportPageCricket` | 0383 | `GET /api/sports/pages/cricket` (C-S), on whenever ESPN fixtures are | The Cricket page (#21) |
 | `sportPageLeagues` | 0388 | **An array**, not a boolean: the leagues `GET /api/sports/pages/league/:league` (C-T) answers, by canonical name; `[]` when ESPN fixtures are off | One page design for any other team league (#21) |
 | `sportPageEvents` | 0428 | `GET /api/sports/pages/events?league=` (C-V), on whenever ESPN fixtures are | The tennis, golf, UFC, IndyCar and NASCAR pages (#197, D-43) |
@@ -1296,3 +1297,52 @@ be 2–100 characters, else 400 `{ error }`; `limit` 1–50, default 20, applies
 
 The index is rebuilt in the background when a guide sync lands and built on the first search after a start, so the
 first search can take a little longer. A server without the flag answers the generic 404 `No such API endpoint`.
+
+### C-Z. The Sport front page's banners. Flag: `sportFrontBanners` (#21)
+
+`GET /api/sports/front/banners` (any signed-in user or paired device; `Cache-Control: private, no-store`). Always 200
+(500 `{ error }` only if the account cannot be read); `banners: []` when the account follows no team, driver or player.
+Everything else the front page draws (live and starting soon, sport chips) stays on C-R.
+
+```
+{ now, spoilerFree, scores: "fresh"|"stale"|"unavailable",          // scores as C-R's
+  banners: [ { follow: { name, league, sport, kind: "team"|"driver"|"player"|"national", logo|null },
+               featured: <index into events>|null,
+               ladder: { rows: [ { pos, name, value|null, followed } ] }|null,
+               events: [ { id, name, short|null, logo|null, start, end|null, status: "finished"|"live"|"scheduled",
+                           competition|null, venue|null, channel|null, result|null, score|null,
+                           watch: { state: "none"|"unwatched"|"partial"|"watched", recordingId|null, positionSec|null, durationSec|null },
+                           recording?,                                // C-R's card `recording`, absent when none
+                           sessions: [ { id, name, start, end|null, status, watch } ] } ] } ] }
+```
+
+- Banners are in C-R `follows[]` order (one per followed name; `follow.league`, `logo` as C-R's follow). `kind`: Motorsport
+  `driver`; tennis, golf, combat `player`; a follow whose league is an International group or a rugby internationals
+  competition `national`; else `team`.
+- `events`, oldest first: up to 5 finished, then what is live, then up to 2 scheduled. `id` is the C-R card id
+  (`espn:<path>:<competition id>`, what a recording's `gameId` carries) whether or not the game is a card now. A team:
+  `name` "Home v Away" in ESPN's order, `short` the opponent's code (else its name), `logo` the opponent's logo-cache
+  badge, `competition` the league's label when the follow's sport has several leagues (else null), `venue` from the
+  team's ESPN schedule, `channel` the first C-R channel's name. An F1 driver: the last race (finished) and the current or
+  next weekend (`id` its race's card, `logo` the circuit map, `venue` the circuit, `sessions` the weekend's sessions).
+  `status` is the card's (delayed) when the game is a card, else the schedule's.
+- `result` (finished only): a team `"W"`, `"L"`, `"D"` (ESPN's winner flag first, so a shoot-out loss is `"L"`); a driver
+  their finishing place `"1"`… from ESPN's order. `score` (finished or live) `"2–1"` in `name`'s order, a C-R card's
+  delayed score when there is one. A final in the last 12 hours that is not a C-R card has neither (it may be ahead of
+  the account's score delay).
+- `watch` is this login's: `none` (no recording of the game), `unwatched` (recorded or recording, no position),
+  `partial` (some of it watched), `watched` (every part marked watched); a failed recording does not count. `recordingId`,
+  `positionSec`, `durationSec` are the first part's. Each session has its own `watch`.
+- Spoilers, by the server: `result` and `score` are null when `spoilerFree`, or the event or one of its sessions is
+  `unwatched` or `partial`. `ladder` is null when `spoilerFree` or any listed finished event is. Recordings that cannot
+  be read: every `result`, `score` and `ladder` null and every `watch` `none`.
+- `featured`: the live event; else the oldest finished event that is `unwatched` or `partial`; else the next scheduled;
+  else the last finished; else null.
+- `ladder`: three rows around the follow (the top or bottom three at the ends), the follow's row `followed: true`. Team
+  leagues: C-T's table holding the team (`value` its points, else its W–L record); NFL: C-Q's division (`value` the
+  record); F1: the drivers' championship (`value` the points; null when the driver is outside the top ten C-P keeps).
+  Cricket, tennis, golf, UFC and other motorsport: null.
+- v1 sources: finished team games come from the team's ESPN schedule (kept an hour), the ladder and F1 data from the
+  C-T, C-Q and C-P caches. A cold source is waited on at most 2 s, then left out (null or []) and filled in for a later
+  request. Cricket, tennis, golf, UFC and other motorsport follows carry only their C-R cards, without `result`, and
+  `sessions: []` (Test days are not listed yet).

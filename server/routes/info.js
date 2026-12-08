@@ -80,6 +80,8 @@ async function sendInfo(req, res) {
             sportsDashboard: require('../services/sportsDashboard').dashboardEnabled(),
             // 0381 (D-39): GET /api/sports/front, whenever the score collector runs (on by default).
             sportFront: require('../services/sportsDashboard').collectorEnabled(),
+            // #21 (C-Z): GET /api/sports/front/banners, a banner per follow for the Sport front page (answers either way).
+            sportFrontBanners: true,
             sportFollows: true, // 0391 (#193, C-U): per-account follows, /api/sports/follows and /catalog
             // #21 (0340, C-P): GET /api/sports/pages/f1, whenever ESPN fixtures are on.
             sportPages: require('../services/sportsFixtures').enabled(),

@@ -181,9 +181,10 @@ function annotateRecordings(games, schedules) {
 /**
  * The front page for a signed-in user. `events()` answers C-I's cached 72-hour events ({ body }); `ended(leagues)`, if
  * given, the airings of those leagues that ended within the overrun window (#191, sportsEvents.endedEvents). Throws on a
- * worker failure.
+ * worker failure. `matches`, if given (an object), is filled with which followed names each card is (game id ->
+ * [{ name, competitor }]; the front page banners, sportFrontBanners.js); never in the answer.
  */
-async function front({ userId, events, ended = null, now = Date.now() }) {
+async function front({ userId, events, ended = null, now = Date.now(), matches = null }) {
     const dashboard = require('./sportsDashboard');
     const store = require('./sportPagePrefs');
     const prefs = store.follows(userId);
@@ -197,7 +198,7 @@ async function front({ userId, events, ended = null, now = Date.now() }) {
     // badges from the stored ESPN roster only. #282: with ESPN fixtures on, every game of the schedule read is a card drawn
     // like a future game (scheduleFront); with them off too, the follows and leagues alone, no card. Nothing is fetched.
     if (!dashboard.collectorEnabled()) {
-        if (require('./sportsFixtures').enabled()) return scheduleFront({ userId, prefs, leagues, nations, timezone, events, now });
+        if (require('./sportsFixtures').enabled()) return scheduleFront({ userId, prefs, leagues, nations, timezone, events, now, matches });
         const response = { now, timezone, games: [], followMatches: {} };
         return { ...arrange(response, prefs, { logoFor: followLogos(null, { catalogue: false }) }), rails: [] };
     }
@@ -208,6 +209,7 @@ async function front({ userId, events, ended = null, now = Date.now() }) {
         league: null, leagues, follow: null, broadLeagues: new Set(),
         keepFinishedToday: true, teams: store.view(prefs).teams, spoilerFree: prefs.spoilerFree, channelTimes: true, upcomingHours: 72, endedEvents, guideCards: false } });
     await withRecordings(response.games);
+    if (matches) Object.assign(matches, response.followMatches || {});
     return arrange(response, prefs, { logoFor: followLogos(dashboard.store()) });
 }
 
@@ -242,7 +244,7 @@ async function withRecordings(games) {
  * Leagues with their own feed (sportFeeds: AFLW, NRLW, netball, MotoGP, Supercars) and the whole-event ones (tennis,
  * golf, UFC, IndyCar, NASCAR) are not in it, so they have no cards here.
  */
-async function scheduleFront({ userId, prefs, leagues, nations, timezone, events, now }) {
+async function scheduleFront({ userId, prefs, leagues, nations, timezone, events, now, matches = null }) {
     const dashboard = require('./sportsDashboard');
     const cached = await events();
     const response = await dashboard.response({ eventsBody: cached.body, options: { now, userId, timezone, nations,
@@ -255,6 +257,7 @@ async function scheduleFront({ userId, prefs, leagues, nations, timezone, events
             observedAt: null, progress: {} }))
         .sort(byStart);
     await withRecordings(response.games);
+    if (matches) Object.assign(matches, response.followMatches || {});
     return { ...arrange(response, prefs, { logoFor: followLogos(null, { catalogue: false }) }), scores: 'unavailable' };
 }
 

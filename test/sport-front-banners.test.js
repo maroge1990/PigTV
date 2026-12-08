@@ -1,0 +1,278 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const express = require('express');
+
+// #21 (C-Z): GET /api/sports/front/banners, a banner per follow for the new Sport front page: order, featured event,
+// server-side spoilers (spoiler-free, recordings not fully watched), fail closed, F1 drivers, the route and its flag.
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sport-banners-'));
+fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
+fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
+fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const load = p => require(path.join(sandbox, 'server', p));
+process.env.JWT_SECRET = 'test-only-sport-banners-key-at-least-32-characters';
+process.env.PIGTV_DB_BACKUPS = '0';
+delete process.env.PIGTV_SPORTS_DASHBOARD;
+delete process.env.PIGTV_SPORT_FIXTURES;
+const H = 3600000, DAY = 24 * H;
+const NOW = Date.UTC(2026, 11, 8, 10, 0, 0);
+let server, base, token;
+
+before(async () => {
+    const auth = load('auth'), db = load('db');
+    token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
+    load('services/sportsEvents').eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
+    load('db/recordingsDb').initSchema();
+    const app = express(); app.use(express.json());
+    app.use('/api/info', load('routes/info'));
+    app.use('/api/sports', load('routes/sports'));
+    server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
+    base = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => {
+    load('services/sportsDashboard').stop();
+    load('services/sportsEvents').shutdown();
+    if (server?.listening) await new Promise(r => server.close(r));
+    load('db/sqlite').getDb().close();
+    fs.rmSync(sandbox, { recursive: true, force: true });
+});
+
+// ---- stubbed data -----------------------------------------------------------------------------------------------------
+
+const ARS = { id: '359', displayName: 'Arsenal', abbreviation: 'ARS', logo: 'https://a.espncdn.com/i/teamlogos/soccer/500/359.png' };
+const opp = (n) => ({ id: String(900 + n), displayName: `Opponent ${n}`, abbreviation: `OP${n}` });
+/** A team-schedule event (scores as ESPN's team schedule gives them: objects), Arsenal at home. */
+function schedEvent(n, start, { state = 'post', home = 2, away = 1, slug = 'eng.1', winner } = {}) {
+    const done = state === 'post';
+    const side = (team, homeAway, score, win) => ({ homeAway, team, ...(done ? { score: { value: score, displayValue: String(score) } } : {}),
+        ...(done && typeof win === 'boolean' ? { winner: win } : {}) });
+    return { id: `e${n}`, date: new Date(start).toISOString(), league: { slug },
+        competitions: [{ id: `c${n}`, date: new Date(start).toISOString(), venue: { fullName: 'Emirates Stadium' },
+            status: { type: { state, completed: done } },
+            competitors: [side(ARS, 'home', home, winner), side(opp(n), 'away', away, winner === undefined ? undefined : !winner)] }] };
+}
+const scheduleAnswer = (events) => ({ json: { events }, path: 'soccer/eng.1', teamId: '359', league: 'EPL' });
+/** Six finals (oldest dropped), W L D W L(pens: draw on score, the other side the winner) W, then one ahead. */
+const sixFinals = () => [
+    schedEvent(1, NOW - 40 * DAY, { home: 3, away: 0 }),
+    schedEvent(2, NOW - 30 * DAY, { home: 2, away: 1 }),
+    schedEvent(3, NOW - 20 * DAY, { home: 0, away: 1 }),
+    schedEvent(4, NOW - 14 * DAY, { home: 1, away: 1 }),
+    schedEvent(5, NOW - 7 * DAY, { home: 1, away: 1, slug: 'uefa.champions', winner: false }),
+    schedEvent(6, NOW - 3 * DAY, { home: 4, away: 2 }),
+    schedEvent(7, NOW + 10 * DAY, { state: 'pre' })
+];
+const card = (id, start, status, extra = {}) => ({ id, league: 'EPL', title: 'Arsenal v Brentford', start, end: null, status,
+    competitors: [{ id: '359', name: 'Arsenal', logo: '/api/logo/ars' }, { id: '337', name: 'Brentford', logo: '/api/logo/bre', abbreviation: 'BRE' }],
+    channels: [{ name: 'Stan Sport', sourceId: 1, id: 'x' }], ...extra });
+const leaguePage = () => ({ available: true, teams: {
+    359: { id: '359', abbr: 'ARS', name: 'Arsenal' }, 1: { id: '1', abbr: 'LIV', name: 'Liverpool' }, 2: { id: '2', abbr: 'MCI', name: 'Man City' }, 3: { id: '3', abbr: 'CHE', name: 'Chelsea' } },
+    standings: { groups: [{ name: null, columns: [], rows: [
+        { id: '1', abbr: 'LIV', rank: 1, values: { points: '34' } }, { id: '2', abbr: 'MCI', rank: 2, values: { points: '31' } },
+        { id: '359', abbr: 'ARS', rank: 3, values: { points: '30' } }, { id: '3', abbr: 'CHE', rank: 4, values: { points: '25' } }] }] } });
+const f1Page = () => ({ value: { available: true, weekend: { round: 22, name: 'Abu Dhabi Grand Prix', circuit: 'Yas Marina Circuit', info: { map: '/api/logo/yas?size=3840' },
+    sessions: [
+        { id: 'qualifying', name: 'Qualifying', start: NOW + 2 * DAY, end: NOW + 2 * DAY + H, status: 'scheduled', card: 'espn:racing/f1:q22' },
+        { id: 'race', name: 'Race', start: NOW + 3 * DAY, end: NOW + 3 * DAY + 2 * H, status: 'scheduled', card: 'espn:racing/f1:r22' }] },
+    standings: { drivers: [{ pos: 1, name: 'Lando Norris', points: 390 }, { pos: 2, name: 'Oscar Piastri', points: 366 }, { pos: 3, name: 'Max Verstappen', points: 341 }, { pos: 4, name: 'George Russell', points: 260 }] } },
+    facts: { lastRace: { card: 'espn:racing/f1:r21', name: 'Qatar Grand Prix', start: NOW - 7 * DAY, end: NOW - 7 * DAY + 2 * H, order: ['Max Verstappen', 'Oscar Piastri', 'Lando Norris'] } } });
+
+const prefs = (extra = {}) => ({ spoilerFree: false, sports: [
+    { sport: 'Football', leagues: ['EPL', 'Champions League'], teams: ['Arsenal'] },
+    { sport: 'Motorsport', leagues: ['F1'], teams: ['Oscar Piastri'] },
+    { sport: 'Cricket', leagues: ['Cricket'], teams: ['Australia'] }], ...extra });
+const frontOf = (games, matches, follows) => async (out) => {
+    Object.assign(out, matches);
+    return { scores: 'fresh', games, follows: follows || [
+        { name: 'Oscar Piastri', league: 'F1', sport: 'Motorsport', logo: null },
+        { name: 'Arsenal', league: 'EPL', sport: 'Football', logo: '/api/logo/ars' },
+        { name: 'Australia', league: 'Cricket', sport: 'Cricket', logo: '/api/logo/aus' }] };
+};
+const rec = (id, gameId, extra = {}) => ({ id, gameId, status: 'completed', position_sec: 0, watched: false, duration_sec: 7200, part: null, ...extra });
+
+function sources({ games = [], matches = {}, recordings = [], schedule = sixFinals(), spoilerFree = false, follows, ...rest } = {}) {
+    return { follows: () => prefs({ spoilerFree }), front: frontOf(games, matches, follows), recordings: () => recordings,
+        schedule: async () => scheduleAnswer(schedule), leaguePage: async () => leaguePage(), nflPage: async () => null,
+        f1Page: async () => f1Page(), registerImage: (u) => `/api/logo/${encodeURIComponent(u).slice(-8)}`, ...rest };
+}
+const banners = (opts) => load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: sources(opts) });
+const arsenal = (out) => out.banners.find(b => b.follow.name === 'Arsenal');
+const id = (n, slug = 'eng.1') => `espn:soccer/${slug}:c${n}`;
+
+// ---- tests ------------------------------------------------------------------------------------------------------------
+
+test('banners follow C-R\'s follows order, each with its follow\'s kind; the answer carries now, spoilerFree and scores', async () => {
+    const out = await banners();
+    assert.equal(out.now, NOW);
+    assert.equal(out.spoilerFree, false);
+    assert.equal(out.scores, 'fresh');
+    assert.deepEqual(out.banners.map(b => b.follow), [
+        { name: 'Oscar Piastri', league: 'F1', sport: 'Motorsport', kind: 'driver', logo: null },
+        { name: 'Arsenal', league: 'EPL', sport: 'Football', kind: 'team', logo: '/api/logo/ars' },
+        { name: 'Australia', league: 'Cricket', sport: 'Cricket', kind: 'national', logo: '/api/logo/aus' }]);
+    const cricket = out.banners[2];
+    assert.deepEqual(cricket.events, []);
+    assert.equal(cricket.ladder, null);
+    assert.equal(cricket.featured, null);
+});
+
+test('a team: the last 5 finals oldest first with result and score, then up to 2 ahead; the next game featured; a 3-row ladder', async () => {
+    const next = card(id(7), NOW + 10 * DAY, 'scheduled', { recording: { scheduleId: 4, status: 'scheduled', ruleId: null } });
+    const out = arsenal(await banners({ games: [next], matches: { [next.id]: [{ name: 'Arsenal', competitor: 0 }] } }));
+    assert.deepEqual(out.events.map(e => e.id), [id(2), id(3), id(4), id(5, 'uefa.champions'), id(6), id(7)]);
+    assert.deepEqual(out.events.map(e => e.result), ['W', 'L', 'D', 'L', 'W', null], 'a draw on the score that the other side won (pens) is L');
+    assert.deepEqual(out.events.map(e => e.score), ['2–1', '0–1', '1–1', '1–1', '4–2', null]);
+    assert.deepEqual(out.events.map(e => e.competition), ['EPL', 'EPL', 'EPL', 'Champions League', 'EPL', 'EPL']);
+    const e = out.events[0];
+    assert.equal(e.name, 'Arsenal v Opponent 2');
+    assert.equal(e.short, 'OP2');
+    assert.equal(e.status, 'finished');
+    assert.equal(e.venue, 'Emirates Stadium');
+    assert.deepEqual(e.watch, { state: 'none', recordingId: null, positionSec: null, durationSec: null });
+    assert.deepEqual(e.sessions, []);
+    assert.equal('recording' in e, false);
+    const ahead = out.events[5];
+    assert.equal(ahead.channel, 'Stan Sport');
+    assert.equal(ahead.short, 'BRE');
+    assert.equal(ahead.logo, '/api/logo/bre');
+    assert.deepEqual(ahead.recording, { scheduleId: 4, status: 'scheduled', ruleId: null });
+    assert.equal(out.featured, 5);
+    assert.deepEqual(out.ladder, { rows: [
+        { pos: 2, name: 'Man City', followed: false, value: '31' },
+        { pos: 3, name: 'Arsenal', followed: true, value: '30' },
+        { pos: 4, name: 'Chelsea', followed: false, value: '25' }] });
+});
+
+test('a live game is featured with its delayed score from C-R', async () => {
+    const live = card('espn:soccer/eng.1:live1', NOW - H, 'live', { scores: ['1', '0'] });
+    const out = arsenal(await banners({ games: [live], matches: { [live.id]: [{ name: 'Arsenal', competitor: 0 }] } }));
+    const i = out.events.findIndex(e => e.id === live.id);
+    assert.equal(out.featured, i);
+    assert.equal(out.events[i].status, 'live');
+    assert.equal(out.events[i].score, '1–0');
+    assert.equal(out.events[i].result, null);
+});
+
+test('spoilers: an unwatched or partly watched recording hides that game\'s result and score and the ladder, and is featured; watched shows', async () => {
+    for (const [state, extra] of [['unwatched', {}], ['partial', { position_sec: 1200 }]]) {
+        const out = arsenal(await banners({ recordings: [rec(11, id(3), extra)] }));
+        const e = out.events.find(x => x.id === id(3));
+        assert.equal(e.result, null, state);
+        assert.equal(e.score, null, state);
+        assert.deepEqual(e.watch, { state, recordingId: 11, positionSec: extra.position_sec || 0, durationSec: 7200 });
+        assert.equal(out.ladder, null, `${state}: no ladder`);
+        assert.equal(out.featured, out.events.indexOf(e), `${state}: the recorded, not fully watched game leads`);
+        assert.equal(out.events.find(x => x.id === id(2)).result, 'W', 'other games keep theirs');
+    }
+    const watched = arsenal(await banners({ recordings: [rec(11, id(3), { watched: true, position_sec: 7000 })] }));
+    const e = watched.events.find(x => x.id === id(3));
+    assert.equal(e.result, 'L');
+    assert.equal(e.score, '0–1');
+    assert.equal(e.watch.state, 'watched');
+    assert.ok(watched.ladder);
+    // a failed recording is not one to watch
+    const failed = arsenal(await banners({ recordings: [rec(12, id(3), { status: 'failed' })] }));
+    assert.equal(failed.events.find(x => x.id === id(3)).result, 'L');
+});
+
+test('spoiler-free hides every result, score and ladder', async () => {
+    const out = await banners({ spoilerFree: true });
+    assert.equal(out.spoilerFree, true);
+    for (const b of out.banners) {
+        assert.equal(b.ladder, null, b.follow.name);
+        for (const e of b.events) { assert.equal(e.result, null); assert.equal(e.score, null); }
+    }
+    assert.ok(arsenal(out).events.length > 0);
+});
+
+test('fail closed: recordings unreadable, no result, score or ladder anywhere', async () => {
+    const out = await banners({ recordings: () => { throw new Error('database is locked'); } });
+    for (const b of out.banners) {
+        assert.equal(b.ladder, null, b.follow.name);
+        for (const e of b.events) { assert.equal(e.result, null); assert.equal(e.score, null); }
+    }
+    assert.equal(arsenal(out).events.length, 6);
+});
+
+test('an F1 driver: the last race with the driver\'s place, the weekend with its sessions; the drivers\' table around the driver', async () => {
+    const out = (await banners({ recordings: [rec(21, 'espn:racing/f1:q22', { status: 'recording' })] })).banners[0];
+    assert.equal(out.follow.kind, 'driver');
+    assert.deepEqual(out.events.map(e => [e.id, e.name, e.short, e.status, e.result]), [
+        ['espn:racing/f1:r21', 'Qatar Grand Prix', 'Qatar', 'finished', '2'],
+        ['espn:racing/f1:r22', 'Abu Dhabi Grand Prix', 'Abu Dhabi', 'scheduled', null]]);
+    const weekend = out.events[1];
+    assert.equal(weekend.logo, '/api/logo/yas?size=3840');
+    assert.equal(weekend.venue, 'Yas Marina Circuit');
+    assert.deepEqual(weekend.sessions.map(s => [s.id, s.name, s.status, s.watch.state]), [
+        ['espn:racing/f1:q22', 'Qualifying', 'scheduled', 'unwatched'], ['espn:racing/f1:r22', 'Race', 'scheduled', 'none']]);
+    assert.equal(out.featured, 1, 'the next weekend');
+    assert.deepEqual(out.ladder, { rows: [
+        { pos: 1, name: 'Lando Norris', value: '390', followed: false },
+        { pos: 2, name: 'Oscar Piastri', value: '366', followed: true },
+        { pos: 3, name: 'Max Verstappen', value: '341', followed: false }] });
+    // the last race recorded and not watched: its place and the ladder go
+    const hidden = (await banners({ recordings: [rec(22, 'espn:racing/f1:r21')] })).banners[0];
+    assert.equal(hidden.events[0].result, null);
+    assert.equal(hidden.ladder, null);
+    assert.equal(hidden.featured, 0);
+});
+
+test('no follows: an empty list; the front page failing still answers, from the account\'s follows, without events', async () => {
+    const empty = await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: { ...sources(),
+        follows: () => ({ spoilerFree: false, sports: [] }), front: async () => ({ scores: 'unavailable', follows: [], games: [] }) } });
+    assert.deepEqual(empty, { now: NOW, spoilerFree: false, scores: 'unavailable', banners: [] });
+    const out = await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: { ...sources(),
+        front: async () => { throw new Error('worker gone'); }, schedule: async () => null, leaguePage: async () => null, f1Page: async () => null } });
+    assert.equal(out.scores, 'unavailable');
+    assert.deepEqual(out.banners.map(b => b.follow.name), ['Arsenal', 'Oscar Piastri', 'Australia']);
+    assert.ok(out.banners.every(b => b.events.length === 0 && b.ladder === null && b.featured === null));
+});
+
+test('a final within 12 hours that C-R does not hold has no result yet (it may be ahead of the score delay)', async () => {
+    const out = arsenal(await banners({ schedule: [schedEvent(1, NOW - 3 * H, { home: 2, away: 0 })] }));
+    assert.equal(out.events[0].status, 'finished');
+    assert.equal(out.events[0].result, null);
+    assert.equal(out.events[0].score, null);
+});
+
+test('page cache: a call may wait less than the cache\'s cold wait (the banners\' 2 s)', async () => {
+    const { createPageCache } = load('services/sportPageCache');
+    const cache = createPageCache({ label: 't', ttlOf: () => H, coldWaitMs: 5000 });
+    const t0 = Date.now();
+    const got = await cache.get('k', NOW, () => new Promise(r => setTimeout(() => r({ v: 1 }), 400)), { waitMs: 20 });
+    assert.equal(got, null);
+    assert.ok(Date.now() - t0 < 300, 'answered without waiting for the build');
+    await new Promise(r => setTimeout(r, 450));
+    assert.deepEqual((await cache.get('k', NOW, () => null, { waitMs: 20 })).value, { v: 1 }, 'the build carried on');
+});
+
+test('route: 200, private no-store, banners for the account (none followed: []); 401 without a token; /api/info sportFrontBanners', async () => {
+    const r = await fetch(`${base}/api/sports/front/banners`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('cache-control'), /private.*no-store/);
+    const body = await r.json();
+    assert.equal(typeof body.now, 'number');
+    assert.equal(body.spoilerFree, false);
+    assert.deepEqual(body.banners, []);
+    assert.equal((await fetch(`${base}/api/sports/front/banners`)).status, 401);
+    const info = await (await fetch(`${base}/api/info`)).json();
+    assert.equal(info.features.sportFrontBanners, true);
+});
+
+test('route with follows: the real sources answer, one banner per follow, ESPN asked only through the pages\' seams', async () => {
+    const asked = [];
+    const no = async (url) => { asked.push(url); return { ok: false, error: 'HTTP 400' }; };
+    load('services/sportPageLeague').fetcher.get = no;
+    load('services/sportPageF1').fetcher.get = no;
+    load('services/sportPageNFL').fetcher.get = no;
+    load('services/sportFrontBanners').fetcher.get = no;
+    const put = await fetch(`${base}/api/sports/follows`, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }, { sport: 'Motorsport', leagues: ['F1'], teams: ['Oscar Piastri'] }] }) });
+    assert.equal(put.status, 200);
+    const r = await fetch(`${base}/api/sports/front/banners`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.deepEqual(body.banners.map(b => [b.follow.name, b.follow.kind]).sort(), [['Arsenal', 'team'], ['Oscar Piastri', 'driver']]);
+    for (const b of body.banners) { assert.deepEqual(b.events, []); assert.equal(b.ladder, null); assert.equal(b.featured, null); }
+    assert.ok(asked.every(u => u.startsWith('https://site.api.espn.com/') || u.startsWith('https://sports.core.api.espn.com/')), asked.join(' '));
+});

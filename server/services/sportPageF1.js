@@ -310,7 +310,11 @@ async function build(now, { registerImage = (u) => u } = {}) {
     };
     META.set(value, {
         cards: new Map(sessions.map(s => [s.id, cardOf(s)])),
-        resultsFrom: results?.kind === 'grid' ? 'qualifying' : results && phase === 'after' ? 'race' : null
+        resultsFrom: results?.kind === 'grid' ? 'qualifying' : results && phase === 'after' ? 'race' : null,
+        // #21 (front page banners, never sent on C-P): the last finished race, its card id and every driver's finishing place
+        lastRace: lastRace ? { card: cardOf(lastRace.session), name: raceName(lastRace.event?.name) || raceName(lastRace.event?.shortName),
+            start: lastRace.session.start, end: lastRace.session.end,
+            order: lastRace.session.order.map(x => str(x?.athlete?.displayName)) } : null
     });
     return value;
 }
@@ -382,11 +386,15 @@ function overlay(value, state) {
 }
 
 async function espnPart(now, deps) {
-    const entry = await cache.get('page', now, () => build(now, deps));
+    // #21 (front page banners): `deps.coldWaitMs` waits less for a first build (it carries on for the next request)
+    const entry = await cache.get('page', now, () => build(now, deps), { waitMs: deps.coldWaitMs });
     return entry ? entry.value : { available: false };
 }
+
+/** #21 (front page banners): what a built page knows beside its answer (the last race), or null. Never sent on C-P. */
+function facts(value) { const meta = META.get(value); return meta ? { lastRace: meta.lastRace || null } : null; }
 
 /** Tests: forget everything. */
 function reset() { cache.reset(); teamsByCompetition.clear(); }
 
-module.exports = { page, build, reset, fetcher, tuning, TUNING, calendarOf, weekendIndex, sessionsOf, channelsForSessions, gridOf };
+module.exports = { page, build, reset, facts, fetcher, tuning, TUNING, calendarOf, weekendIndex, sessionsOf, channelsForSessions, gridOf };

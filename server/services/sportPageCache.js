@@ -3,12 +3,13 @@
  * #272 (D-3): the ESPN part of a sport page, kept stale-while-refreshing. The NFL, F1, league, cricket and events pages
  * each carried their own copy of this and cleared `refreshing` three different ways; this is the one.
  *
- *   get(key, now, build) -> { value, at, ttl } | null
+ *   get(key, now, build, { waitMs }) -> { value, at, ttl } | null
  *
  * - An entry is fresh while `now - at < ttl` (`ttlOf(value, now)` when it was stored). A fresh entry is returned as is.
  * - A stale or missing entry starts ONE build for the key; concurrent callers share it (`build(prior)`, `prior` the
  *   stale entry or null). The caller of a stale entry gets the stale entry at once (stale-while-refreshing).
- * - With no entry at all, the caller waits for that build, at most `coldWaitMs`, then gets null (the build carries on).
+ * - With no entry at all, the caller waits for that build, at most `coldWaitMs` (or this call's `waitMs`: #21's front
+ *   page banners wait less), then gets null (the build carries on).
  * - A build that returns a falsy value (ESPN did not answer) stores nothing; one that throws or rejects is logged and
  *   stores nothing. Either way the in-flight marker is cleared (in a `finally`, by identity, so a build that outlives
  *   a reset() cannot clear a newer build's marker), and the next call tries again.
@@ -48,11 +49,11 @@ function createPageCache({ label, ttlOf, coldWaitMs, maxEntries = Infinity }) {
         clearTimeout(timer);
     }
 
-    async function get(key, now, build) {
+    async function get(key, now, build, { waitMs: callWait } = {}) {
         const cached = entries.get(key);
         const fresh = cached && now - cached.at < cached.ttl;
         if (!fresh && !refreshing.has(key)) start(key, now, build, cached);
-        if (!entries.has(key) && refreshing.has(key)) await wait(key, waitMs());
+        if (!entries.has(key) && refreshing.has(key)) await wait(key, Number.isFinite(callWait) ? callWait : waitMs());
         return entries.get(key) || null;
     }
 

@@ -550,7 +550,8 @@ function withState(league, value, join, state) {
 }
 
 async function espnPart(league, now, deps) {
-    const entry = await cache.get(league, now, (stale) => build(league, now, { ...deps, prior: stale ? stale.value : null }));
+    // #21 (front page banners): `deps.coldWaitMs` waits less for a first build (it carries on for the next request)
+    const entry = await cache.get(league, now, (stale) => build(league, now, { ...deps, prior: stale ? stale.value : null }), { waitMs: deps.coldWaitMs });
     return entry ? entry.value : null;
 }
 
