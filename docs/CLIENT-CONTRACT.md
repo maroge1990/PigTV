@@ -1340,7 +1340,8 @@ Everything else the front page draws (live and starting soon, sport chips) stays
 - Spoilers, by the server: `result` and `score` are null when `spoilerFree`, or the event or one of its sessions is
   `unwatched` or `partial`. `ladder` is null when `spoilerFree`; or any finished or live event or session the server
   found for the follow (listed or not: the five-final limit is applied after) is `unwatched` or `partial`; or this login
-  has a recording not fully watched, begun in the last 180 days (or at an unknown time), of the ladder's competition (a
+  has a recording not fully watched, begun in the ladder's season (F1: the calendar year of the last race; a team: since
+  its ESPN schedule's first finished game, less a day; at any time when that is unknown) or at an unknown time, of the ladder's competition (a
   game of its league, NFL game, any F1 session, sprint included; or a guide recording naming no game whose title names one
   of the competition's teams, or "F1", "Formula 1", "Grand Prix"); or the follow's history is incomplete (the team's
   schedule unread, cold or timed out; F1 with no last race known); or (F1) the race or sprint is further on in the page's

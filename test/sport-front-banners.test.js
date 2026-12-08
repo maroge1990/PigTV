@@ -484,3 +484,27 @@ test('Codex medium: F1, the default source lays this account\'s delayed view ove
         assert.equal(qualifyingBehind.events.find(e => e.id === 'espn:racing/f1:601').result, '1');
     } finally { Object.assign(f1.fetcher, { get: saved.get }); state.deps = saved.deps; fixtures.enabled = saved.enabled; f1.reset(); }
 });
+
+// ---- Codex sign-off ------------------------------------------------------------------------------------------------------
+
+test('Codex sign-off high: the ladder\'s season, not 180 days: an unwatched opening round blocks the final round\'s table', async () => {
+    // F1: the Australian GP in March (over 180 days before December's last race), recorded and unwatched
+    const opener = rec(61, 'espn:racing/f1:r1', { started_at: Date.UTC(2026, 2, 8, 4) });
+    assert.ok(NOW - opener.started_at > 180 * DAY);
+    assert.equal((await banners({ recordings: [opener] })).banners[0].ladder, null, 'the same season\'s opener');
+    // an unnamed guide recording of it, by title
+    const guide = rec(62, null, { title: 'Live Australian F1 Grand Prix', started_at: Date.UTC(2026, 2, 8, 4) });
+    assert.equal((await banners({ recordings: [guide] })).banners[0].ladder, null, 'the opener, a guide recording');
+    // last season's final round does not count
+    assert.ok((await banners({ recordings: [rec(63, 'espn:racing/f1:r24', { started_at: Date.UTC(2025, 11, 7, 13) })] })).banners[0].ladder);
+    // a team: the schedule's season began 250 days ago; a league game recorded 200 days ago, unwatched
+    const season = [schedEvent(0, NOW - 250 * DAY, { home: 1, away: 0 }), ...sixFinals()];
+    assert.equal(arsenal(await banners({ schedule: season, recordings: [rec(64, 'espn:soccer/eng.1:c996', { started_at: NOW - 200 * DAY })] })).ladder, null,
+        'a game of the season over 180 days ago');
+    assert.ok(arsenal(await banners({ schedule: season, recordings: [rec(65, 'espn:soccer/eng.1:c995', { started_at: NOW - 300 * DAY })] })).ladder,
+        'before the season');
+    // no finished game in the schedule (a new season's fixtures): no season start, every age counts
+    const fresh = [schedEvent(8, NOW + 3 * DAY, { state: 'pre' })];
+    assert.equal(arsenal(await banners({ schedule: fresh, recordings: [rec(66, 'espn:soccer/eng.1:c994', { started_at: NOW - 400 * DAY })] })).ladder, null,
+        'season unknown: any age');
+});

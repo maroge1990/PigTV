@@ -16,7 +16,7 @@
  * Spoilers, applied here: `result` and `score` are null when the account is spoiler-free, or the event (or one of its
  * sessions) has a recording this login has not fully watched (a guide recording naming no game matched by its airing);
  * `ladder` is null when spoiler-free, or any event found (before the five-final trim) or any recording of its competition
- * in the last 180 days is not fully watched, or the follow's history is incomplete, or (F1) a points session is behind the
+ * in the ladder's season (guard.since; unknown: any time) is not fully watched, or the follow's history is incomplete, or (F1) a points session is behind the
  * account's delayed view (finish, competitionUnwatched). Recordings that cannot be read hide every result, score and
  * ladder (fail closed, as sportFront.withRecordings).
  */
@@ -27,9 +27,6 @@ const SCHEDULE_TTL_MS = HOUR_MS;
 const WAIT_MS = 2000; // how long a cold page or schedule read is waited on; it carries on for the next request
 const TIMEOUT_MS = 10000;
 const MAX_FINISHED = 5, MAX_AHEAD = 2;
-// Codex round 1 (high): how far back a recording of the ladder's competition not fully watched holds the ladder back (a
-// season: its result is in the table whichever games the banner lists)
-const LADDER_WINDOW_MS = 180 * 24 * HOUR_MS;
 const F1_TITLE_WORDS = ['formula 1', 'formula one', 'f1', 'grand prix'];
 const F1_POINTS = new Set(['race', 'sprint']); // sportPageF1's POINTS: the sessions that score championship points
 const ONGOING = new Set(['live', 'break', 'suspended']);
@@ -319,8 +316,12 @@ async function teamBanner(follow, ctx, sportLeagues) {
     const competition = sportLeagues.length > 1;
     const events = [...games.values()].map(g => gameEvent(g, { competition, team: team && teamLeague(g.league || follow.league) }));
     const table = team ? await teamLadder(follow, ctx, sportLeagues) : null;
+    // Codex sign-off (high): the ladder's season starts at the schedule's first finished game (a day's margin); none
+    // finished (a new season's fixtures, the table maybe last season's): no start, every recording of the competition counts
+    const firsts = answer ? fromSchedule(answer, now, () => null).filter(g => g.status === 'finished').map(g => g.start) : [];
+    const since = firsts.length ? Math.min(...firsts) - 24 * HOUR_MS : null;
     // the schedule unread (cold, timed out, team not in a roster): the follow's own results are not all known
-    return { events, ladder: table?.ladder || null, guard: table ? { complete: Boolean(answer), prefixes: table.prefixes, words: table.names } : null };
+    return { events, ladder: table?.ladder || null, guard: table ? { complete: Boolean(answer), prefixes: table.prefixes, words: table.names, since } : null };
 }
 
 async function teamLadder(follow, { src }, sportLeagues) {
@@ -406,8 +407,10 @@ async function f1Banner(follow, ctx) {
     const i = drivers.findIndex(d => norm(d.name) === key);
     const slice = around(drivers.map((d, j) => ({ pos: d.pos, name: d.name, value: d.points === null || d.points === undefined ? null : String(d.points), followed: j === i })), i);
     if (slice) ladder = { rows: slice };
+    // Codex sign-off (high): the drivers' table is the season of the last race, a calendar year (UTC 1 January)
+    const since = Number.isFinite(last?.start) ? Date.UTC(new Date(last.start).getUTCFullYear(), 0, 1) : null;
     // no last race known: the season's results are not all known here
-    return { events, ladder, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_TITLE_WORDS } };
+    return { events, ladder, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_TITLE_WORDS, since } };
 }
 
 async function cardsBanner(follow, ctx, sportLeagues) {
@@ -428,13 +431,14 @@ function kindOf(sport, league) {
 }
 
 /**
- * Codex round 1 (high): a recording this login has not fully watched of the ladder's competition within LADDER_WINDOW_MS:
- * one naming a game of it (its card id under one of `prefixes`), or one naming no game whose title names one of its teams
- * (`words`). A recording whose time is unknown counts.
+ * Codex round 1 (high): a recording this login has not fully watched of the ladder's competition: one naming a game of
+ * it (its card id under one of `prefixes`), or one naming no game whose title names one of its teams (`words`). Codex
+ * sign-off (high): within the ladder's season (`since`: F1 the last race's calendar year, a team its schedule's first
+ * finished game), any age when the season is unknown; a recording whose time is unknown counts.
  */
-function competitionUnwatched(index, { prefixes = [], words = [] }, now) {
+function competitionUnwatched(index, { prefixes = [], words = [], since = null }) {
     const keys = words.map(norm).filter(k => k.length >= 2);
-    const recent = (r) => { const t = Number.isFinite(r.started_at) ? r.started_at : r.program_start; return !Number.isFinite(t) || t >= now - LADDER_WINDOW_MS; };
+    const recent = (r) => { const t = Number.isFinite(r.started_at) ? r.started_at : r.program_start; return !Number.isFinite(t) || !Number.isFinite(since) || t >= since; };
     const named = [...index.byGame.entries()].filter(([id]) => prefixes.some(p => String(id).startsWith(p))).flatMap(([, list]) => list);
     const titled = keys.length ? index.unnamed.filter(r => { const t = ` ${norm(r.title)} `; return keys.some(k => t.includes(` ${k} `)); }) : [];
     return [...named, ...titled].some(r => !r.watched && recent(r));
@@ -445,7 +449,7 @@ function competitionUnwatched(index, { prefixes = [], words = [] }, now) {
  * found. Codex round 1 (high): the ladder is judged over every event found, before the list is trimmed to five finals,
  * and over the whole competition (`guard`): it is null when spoiler-free, recordings are unreadable, the builder's
  * history is incomplete, any event or session that is live or finished is unwatched or partial, or any recording of
- * the competition in the window is not fully watched.
+ * the competition in its season is not fully watched.
  */
 function finish(follow, { events, ladder, guard = null }, { spoilerFree, watches, now }) {
     const failed = watches === null;
@@ -458,7 +462,7 @@ function finish(follow, { events, ladder, guard = null }, { spoilerFree, watches
         return { event: { ...e, result: spoilerFree || blocked ? null : e.result, score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, ladderBlocked };
     });
     const hideLadder = !ladder || spoilerFree || failed || !guard || !guard.complete || out.some(o => o.ladderBlocked)
-        || competitionUnwatched(watches, guard, now);
+        || competitionUnwatched(watches, guard);
     const list = pick(out.map(o => o.event));
     let featured = list.findIndex(e => e.status === 'live');
     if (featured < 0) featured = list.findIndex(e => e.status === 'finished' && BLOCKING.has(e.watch.state));
