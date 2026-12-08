@@ -12,7 +12,7 @@ const shareFs = require('../services/shareFs');
 const recordingReader = require('../services/recordingReader');
 const { buildMasterPlaylist } = require('../services/transcodeSession');
 const { withStreamToken } = require('./transcode');
-const { identityOfStat } = require('../services/shareFsWorker');
+const { sameVersion } = require('../services/shareFsWorker');
 const crypto = require('crypto');
 
 // NOTE: /:id/stream, /:id/media.mp4 and /:id/download are deliberately
@@ -72,7 +72,7 @@ async function sendBytes(req, res, filePath, start, end, identity = null) {
     let handle = null;
     try {
         handle = await fsp.open(filePath, 'r');
-        if (identityOfStat(await handle.stat({ bigint: true })) !== identity) {
+        if (!sameVersion(await handle.stat({ bigint: true }), identity, filePath)) {
             throw Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' });
         }
     } catch (err) {
@@ -88,7 +88,7 @@ async function sendBytes(req, res, filePath, start, end, identity = null) {
     // Nothing sent yet (the range was one chunk): FILE_CHANGED goes to the caller, which answers 503.
     try {
         await sendChecked(handle.createReadStream({ start, end, autoClose: false }), res,
-            async () => identityOfStat(await handle.stat({ bigint: true })) === identity);
+            async () => sameVersion(await handle.stat({ bigint: true }), identity, filePath));
     } catch (err) {
         for (const name of ['Content-Disposition', 'Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'Cache-Control',
             'Last-Modified', 'ETag']) res.removeHeader(name);
@@ -229,7 +229,9 @@ async function serveWithRangeSupport(req, res, filePath, contentType, { finished
     // D-83: a finished recording is never written in place (every writer makes a new file and renames it into place); its
     // file is made read-only here too (best effort), so nothing else can change the bytes a strong ETag names.
     if (finished) await segments.ioFor(filePath).protect(filePath).catch((err) => { if (isUnresponsive(err)) throw err; });
-    const identity = await segments.ioFor(filePath).identity(filePath);
+    // Codex round 10: with the change time, so a write through a handle opened before the file was made read-only, with
+    // its modification time put back, is another version too.
+    const identity = await segments.ioFor(filePath).version(filePath);
     if (!identity) return movedAway() ? answerMoved(res) : res.status(404).json({ error: 'Recording file not found' });
     const [, , size, mtimeNs] = identity.split(':');
     const fileSize = Number(size);

@@ -173,11 +173,11 @@ test('a file replaced between the look that made the ETag and the read sends not
     ];
     for (const { io, file: { id, file } } of places) {
         assert.equal(segments.ioFor(file), io);
-        const real = io.identity;
+        const real = io.version;
         const stale = await real(file);
         fs.writeFileSync(`${file}.new`, Buffer.alloc(1000, 9));
         fs.renameSync(`${file}.new`, file);
-        io.identity = async () => stale; // the look saw the old file; the read opens the new one
+        io.version = async () => stale; // the look saw the old file; the read opens the new one
         try {
             for (const range of [null, 'bytes=0-9']) {
                 const r = await get(id, range ? { Range: range } : {});
@@ -185,7 +185,7 @@ test('a file replaced between the look that made the ETag and the read sends not
                 assert.doesNotMatch(r.headers.get('etag') || '', /^"/, `${file} ${range}: not the file's ETag`);
                 assert.ok(!r.body.includes(9), `${file} ${range}`);
             }
-        } finally { io.identity = real; }
+        } finally { io.version = real; }
         assert.equal((await get(id)).status, 200, 'asked again: the new file');
     }
 });
@@ -194,7 +194,7 @@ test('the share reader refuses a file that is no longer the one named (exit 3, n
     const { execFileSync, spawnSync } = require('node:child_process');
     const file = path.join(sandbox, 'child.bin');
     fs.writeFileSync(file, content);
-    const { identityOfStat } = load('services/shareFsWorker');
+    const { versionOfStat: identityOfStat } = load('services/shareFsWorker');
     const identity = identityOfStat(fs.statSync(file, { bigint: true }));
     const child = path.join(sandbox, 'server/services/recordingReaderChild.js');
     assert.deepEqual(execFileSync(process.execPath, [child, file, '0', '9', identity]), content.subarray(0, 10));
@@ -209,7 +209,7 @@ const BIG = 32 * 1024 * 1024;
 
 test('the share reader reads a file moved away meanwhile to its end, and stops short of one that shrank (exit 3)', async () => {
     const { spawn } = require('node:child_process');
-    const { identityOfStat } = load('services/shareFsWorker');
+    const { versionOfStat: identityOfStat } = load('services/shareFsWorker');
     const run = async (change) => {
         const file = path.join(sandbox, `child-big-${Math.random()}.bin`);
         fs.writeFileSync(file, Buffer.alloc(BIG, 1));
@@ -383,8 +383,8 @@ test('a local file moved away between the look and the open is a 503 without its
     const segments = load('services/recordingSegments');
     fs.mkdirSync(segments.workRoot(), { recursive: true });
     const { id, file } = completedMp4(path.relative(sandbox, path.join(segments.workRoot(), 'moved-before-open.mp4')), content);
-    const real = shareFs.local.identity;
-    shareFs.local.identity = async (f) => {
+    const real = shareFs.local.version;
+    shareFs.local.version = async (f) => {
         const identity = await real(f);
         if (f === file) fs.renameSync(file, `${file}.elsewhere`); // the move lands right after the look
         return identity;
@@ -395,7 +395,7 @@ test('a local file moved away between the look and the open is a 503 without its
         assert.equal(r.headers.get('retry-after'), '1');
         assert.doesNotMatch(r.headers.get('etag') || '', /^"/);
         assert.equal(r.headers.get('content-range'), null);
-    } finally { shareFs.local.identity = real; }
+    } finally { shareFs.local.version = real; }
 });
 
 // Codex round 9 of #374: a recording moved to the share between reading its row and looking at its file was a 404 (the
@@ -438,11 +438,51 @@ test('the share reader treats a named file gone before its open as changed (exit
     const { spawnSync } = require('node:child_process');
     const file = path.join(sandbox, 'child-gone.bin');
     fs.writeFileSync(file, content);
-    const identity = load('services/shareFsWorker').identityOfStat(fs.statSync(file, { bigint: true }));
+    const identity = load('services/shareFsWorker').versionOfStat(fs.statSync(file, { bigint: true }));
     fs.unlinkSync(file);
     const child = path.join(sandbox, 'server/services/recordingReaderChild.js');
     const r = spawnSync(process.execPath, [child, file, '0', '9', identity]);
     assert.equal(r.status, 3);
     assert.equal(r.stdout.length, 0);
     assert.equal(spawnSync(process.execPath, [child, file, '0', '9']).status, 2); // no identity named: unreadable, as before
+});
+
+// Codex round 10 of #374: a write through a handle opened before the file was made read-only, with its modification time
+// put back (same size, device, inode, times), kept the ETag, so a resume joined the old bytes to the new (AAAAbbbb). Its
+// change time is now in the ETag (a resume gets the whole new file), and a read of the very file checks it too.
+test('a same-size rewrite through an open handle with its time put back is another version: no joined resume, no read of it', async () => {
+    const shareFs = load('services/shareFs');
+    const segments = load('services/recordingSegments');
+    fs.mkdirSync(segments.workRoot(), { recursive: true });
+    const places = [
+        completedMp4('rewrite-share.mp4', Buffer.alloc(1000, 65)),
+        completedMp4(path.relative(sandbox, path.join(segments.workRoot(), 'rewrite-local.mp4')), Buffer.alloc(1000, 65))
+    ];
+    const rewrite = (file) => {
+        const before = fs.statSync(file);
+        fs.chmodSync(file, 0o644);
+        const fd = fs.openSync(file, 'r+');
+        fs.writeSync(fd, Buffer.alloc(1000, 98), 0, 1000, 0);
+        fs.closeSync(fd);
+        fs.chmodSync(file, before.mode);
+        fs.utimesSync(file, before.atime, before.mtime);
+    };
+    for (const { id, file } of places) {
+        const first = await get(id, { Range: 'bytes=0-499' });
+        assert.equal(first.status, 206);
+        const etag = first.headers.get('etag');
+        await new Promise(r => setTimeout(r, 20)); // a change time later than the first look's
+        rewrite(file);
+        const resumed = await get(id, { Range: 'bytes=500-', 'If-Range': etag });
+        assert.equal(resumed.status, 200, `${file}: the whole new file, never its second half`);
+        assert.notEqual(resumed.headers.get('etag'), etag);
+        assert.deepEqual(resumed.body, Buffer.alloc(1000, 98));
+        // The read itself: the look saw the version before the rewrite; the file is still there, so it is changed.
+        const io = segments.ioFor(file);
+        const real = io.version;
+        const stale = await real(file);
+        rewrite(file);
+        io.version = async () => stale;
+        try { assert.equal((await get(id, { Range: 'bytes=0-9' })).status, 503, file); } finally { io.version = real; }
+    }
 });
