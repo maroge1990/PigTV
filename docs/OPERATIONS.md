@@ -28,6 +28,9 @@ A table an earlier build writes never changes shape (#272: 0549–0552 added a c
 earlier build inserts into positionally, so a rollback from those builds loses the score store; 0553 moves the column to
 `sports_score_confirmed` and drops it at open). Roll back from 0553 or later, never from 0549–0552 straight to an older build.
 
+**Stream renewal (D-81):** on by default since 0924. To turn it off without a rollback: Settings → Playback → Stream
+recovery → untick "Renew timeline after a reconnect" (applies to new plays; plays then recover as at 0903).
+
 **Sync interval (Mark's setting, Settings → "Sync channels and guide every"):** 12 h is enough. A scheduled sync skips a
 playlist or guide that has not changed (#237), so a shorter interval mostly costs downloads; `PIGTV_DEBUG_SYNC=1` brings
 back the sync's heap and progress lines for a fault.

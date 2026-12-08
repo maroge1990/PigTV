@@ -104,7 +104,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   ≥4 s under the level it drops 2 s. Levels persist across redeploys; no-PCR feeds keep the default silence rule.
   Since 0298, concurrent ingests of one provider/channel share their learned level and count overlapping reading
   time once. The Apple hold stays 30 s; no ffmpeg flags change.
-- **0307 experimental setting** `ingestReconnectRenewal` (web Settings → Playback, off by default) opts a relay viewer into
+- **0307 setting** `ingestReconnectRenewal` (web Settings → Playback; on by default since 0924, D-81, off before) opts a relay viewer into
   renewing its ffmpeg timeline after a successful shared-ingest reconnect. It requires both relay and shared ingest to be
   enabled. The same provider and playback URL are retained; the new timeline follows `EXT-X-DISCONTINUITY` (and a fresh
   `EXT-X-MAP` for fMP4). The relay settles for 6 live seconds, forces a renewal attempt after 8 s and caps the full wait
@@ -118,9 +118,9 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   Status uses relay reason `reconnected`. From 0904 a planned renewal that cannot land (no playlist from its new leg, or its feed
   not settled by the deadline) no longer ends the play: the relay recovers as from a stall (the client sees the usual
   `EXT-X-DISCONTINUITY` join), renewal is blocked for the rest of that play, and the relay's reason reads
-  `renewal-failed`. The setting is still off by default. Recordings, probes, warm/standby readers, sessions without a relay, the 0191
+  `renewal-failed`. Since 0924 the setting is on by default (D-81). Recordings, probes, warm/standby readers, sessions without a relay, the 0191
   direct-read guard, ffmpeg flags and Apple 30 s live hold are unchanged. A promoted standby becomes a viewer. This has
-  synthetic/local tests only and is **not approved as a production sync fix**; Mark's iPhone acceptance is pending.
+  synthetic/local tests and the fake provider only; on by default from 0924 by Mark's choice (D-81).
 - **0307** prepares a container upgrade to a pinned FFmpeg/ffprobe **9.0.2** pair, matching Linux CI's release/feature
   recipe. The final image is capability-checked, checks actual session-builder encoder options and runs the suite as UID
   99 before publication. `GET /api/status` reports only each media tool's numeric version, origin and mismatch state;

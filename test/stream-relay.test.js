@@ -1068,8 +1068,82 @@ test('#4: when the ordinary path after a failed renewal finds nothing either, th
     assert.equal(registry.size, 0, 'no leg left running');
 });
 
-test('#4: renewal stays off by default', () => {
-    assert.match(fs.readFileSync(path.join(sandbox, 'server/db.js'), 'utf8'), /ingestReconnectRenewal: false,/);
+// ---- 0924 (D-81): renewal on by default ------------------------------------------------------------------------------
+
+test('0924: renewal is on by default: a relay play on the default settings opts into renewal; an explicit off does not', async () => {
+    const defaults = load('db').getDefaultSettings();
+    assert.equal(defaults.ingestReconnectRenewal, true);
+    assert.match(fs.readFileSync(path.join(sandbox, 'server/db.js'), 'utf8'), /ingestReconnectRenewal: true,/);
+    for (const [settings, on] of [[{ ...defaults, relayEnabled: true }, true], [{ ...defaults, relayEnabled: true, ingestReconnectRenewal: false }, false]]) {
+        const s = fakeSession(); write(s, 0, 1);
+        const r = await silently(() => relay.adopt(s, ctx({ settings })));
+        clearInterval(r.timer);
+        assert.equal(r.renewalEnabled(), on);
+        assert.equal(s.options.relayTimeline, on, on ? 'the default opts the leg into renewal' : 'off: as 0903');
+        await silently(() => r.close('test over'));
+    }
+});
+
+// At its connection limit a planned renewal on the default settings takes no connection: its new leg joins the ingest
+// its pin keeps (no lease, nobody released), even when a recording rides that same connection; one that could not join
+// is not started, the other viewer is never stopped, and the play goes on to the ordinary recovery (renewal-failed).
+function atLimitPlay({ register, extraSetup = null }) {
+    coordinator._leases.clear();
+    const settings = { ...load('db').getDefaultSettings(), relayEnabled: true, maxProviderStreams: 1 };
+    const src = ingestMod.sourceFor(A, settings);
+    const live = { id: `feed-${++feedSeq}`, key: src.key, pool: src.pool, url: src.url, state: 'live', providerId: 1, startedAt: Date.now(), lastByteAt: Date.now(),
+        reconnectedAt: Date.now() - 10000, waiters: 0, closed: false, subs: new Set(),
+        subscribe(info) { const sub = { ingest: live, endReason: null, info, resume() {}, leave() { live.subs.delete(sub); } }; live.subs.add(sub); return sub; } };
+    if (register) ingestMod._registry.set(src.key, live);
+    const front = fakeSession(); write(front, 0, 2);
+    front.stop = async () => { front.stopRequested = true; front.status = 'stopped'; };
+    front.feed = { ingest: live };
+    if (extraSetup) extraSetup(src.key);
+    const r = relay.adopt(front, ctx({ settings }));
+    clearInterval(r.timer);
+    const verdicts = []; const admit = coordinator.admitViewer;
+    coordinator.admitViewer = async (opts) => { const v = await admit(opts); verdicts.push({ joining: v.joining === true, lease: !!v.lease, release: (v.release || []).map(x => x.stream.id), sacrificed: v.sacrificed || [] }); return v; };
+    const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+    const notes = []; const note = r.note.bind(r); r.note = (code, ...rest) => { notes.push(code); return note(code, ...rest); };
+    const restore = () => { coordinator.admitViewer = admit; sessions.peekSession = peek; };
+    return { r, front, live, verdicts, notes, restore, async renew() {
+        await r.ingest();
+        front.emit('timeline-restart', { feed: front.feed });
+        const end = Date.now() + 3000;
+        while ((r.switching || r.switches === 0) && !r.closed && Date.now() < end) await new Promise(res => setTimeout(res, 10));
+    } };
+}
+
+test('0924: at the limit (1) a renewal joins the pinned connection: no lease, nobody released, the recording on it untouched', async () => {
+    const play = atLimitPlay({ register: true, extraSetup: (key) => coordinator.setRecordingsSource(() => [{ id: 7, providerId: 1, source_id: 1, ingestKey: key, title: 'Match', channel_name: 'Fox Footy' }]) });
+    try {
+        await silently(() => play.renew());
+        assert.equal(play.r.closed, false);
+        assert.equal(play.r.switches, 1, 'the renewal landed');
+        assert.equal(play.r.active.candidate, A);
+        assert.ok(play.notes.includes('reconnected') && !play.notes.includes('renewal-failed'), play.notes.join());
+        assert.deepEqual(play.verdicts, [{ joining: true, lease: false, release: [], sacrificed: [] }], 'a join: no connection asked for, nobody stopped');
+        assert.equal(coordinator.listLeases().filter(l => l.purpose === 'viewer').length, 0, 'no viewer lease taken');
+    } finally { play.restore(); coordinator.setRecordingsSource(null); await silently(() => play.r.close('test over')); }
+});
+
+test('0924: at the limit (1) a renewal that would need its own connection is not started; the other viewer keeps it, the play recovers as usual', async () => {
+    const plan = routing.plan;
+    routing.plan = async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' });
+    let kitchen;
+    const play = atLimitPlay({ register: false, extraSetup: () => { kitchen = fakeSession({ owner: 'device:kitchen' }); write(kitchen, 0, 2); } });
+    const renewalStarts = []; const resolve = strategy.resolve;
+    strategy.resolve = async (opts) => { if (opts.sessionOptions?.relayTimeline) renewalStarts.push(opts.providerId); return resolve(opts); };
+    try {
+        await silently(() => play.renew());
+        assert.deepEqual(renewalStarts, [], 'no renewal leg was started');
+        assert.ok(registry.has(kitchen.id) && kitchen.status === 'running' && !kitchen.stopRequested, 'the other viewer was not stopped');
+        assert.deepEqual(play.verdicts, [], 'nobody was admitted, so nobody was released');
+        assert.ok(play.notes.includes('renewal-failed'), play.notes.join());
+        assert.equal(play.r.closed, true, 'with nothing free, the ordinary path ends the play, as a stall would');
+        assert.equal(play.r.lastReason.code, 'no-candidate');
+        assert.equal(coordinator.listLeases().filter(l => l.purpose === 'viewer').length, 0);
+    } finally { play.restore(); strategy.resolve = resolve; routing.plan = plan; registry.delete(kitchen.id); }
 });
 
 // ---- 0905: Codex review of 0904 ---------------------------------------------------------------------------------------

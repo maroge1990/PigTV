@@ -538,7 +538,7 @@ test('#41: the relay keeps its invariants over random event sequences (renewal o
     assert.ok(ms < 15000 * Math.max(1, seeds.length / FIXED_SEEDS.length), `bounded: ${ms} ms`);
 });
 
-// 0907: with renewal off (the production default) the relay must behave exactly as at 0903. The same random sequences
+// 0907: with renewal off (the default until 0924; turned off explicitly since, D-81) the relay must behave exactly as at 0903. The same random sequences
 // (reconnects included) run with the setting off: the invariants and the table hold, and no renewal-only path runs:
 // no planned switch, no renewal start, no exclusion walk, no renewal note. PIGTV_MODEL_TRACE_OUT=<file> writes the
 // traces, for comparing two builds of the relay by hand (with PIGTV_MODEL_SETTLED=1 they are deterministic).
@@ -558,9 +558,9 @@ test('0907: renewal off: the same sequences, invariants held, and no renewal-onl
     if (process.env.PIGTV_MODEL_TRACE_OUT) fs.writeFileSync(process.env.PIGTV_MODEL_TRACE_OUT, JSON.stringify(traces, null, 1));
 });
 
-test('#41: renewal is off by default (server/db.js); the model turns it on for itself only', async () => {
+test('0924 (D-81): renewal is on by default (server/db.js) with no setting stored; the 0907 test above turns it off itself', async () => {
     const text = fs.readFileSync(path.join(sandbox, 'server/db.js'), 'utf8');
-    assert.match(text, /ingestReconnectRenewal: false,/);
-    assert.equal((await db.settings.get()).ingestReconnectRenewal, false);
-    assert.equal(db.getDefaultSettings ? db.getDefaultSettings().ingestReconnectRenewal ?? false : false, false);
+    assert.match(text, /ingestReconnectRenewal: true,/);
+    assert.equal((await db.settings.get()).ingestReconnectRenewal, true);
+    assert.equal(db.getDefaultSettings().ingestReconnectRenewal, true);
 });

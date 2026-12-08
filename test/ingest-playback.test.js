@@ -541,7 +541,7 @@ test('0909 (#371): a renewal meeting a cached finite analysis starts no session 
     } finally { strategy.resolve = resolve; }
 });
 
-test('R1-H3: renewal is explicitly opt-in even when relay recovery and shared ingest are enabled', async () => {
+test('R1-H3: renewal turned off (on by default since 0924) renews nothing, even with relay recovery and shared ingest on', async () => {
     await db.settings.update({ relayEnabled: true, ingestReconnectRenewal: false });
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');

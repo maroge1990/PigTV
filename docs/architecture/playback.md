@@ -300,7 +300,7 @@ then spent its one recovery and the next stall was fatal). The relay rig shows i
 reconnect renew-stall sync long` (A's reconnected feed sends a burst, then nothing) ends the play on 0903's relay
 (`failed`, `no-candidate`) and is promoted to the standby on 0904's (A/V 0 ms across the join); without `standby`, the
 provider walk takes B. The wait for the renewal's deadline is still part of the gap (22–31 s on the rig): the player's
-30 s hold covers most of it. Renewal stays off by default (D-25).
+30 s hold covers most of it. Renewal is on by default since 0924 (D-81; it was off under D-25).
 **Supersession after a failed renewal (0912, #371):** the fallback's cold starts check the renewal's snapshot of the
 owner's plays, before admission and again before the new leg is published, so another tab of the same login already
 playing does not stop the fresh try; a play started since still ends it. Its admission never replaces those known
@@ -316,9 +316,9 @@ that was not running when the renewal began (another relay, or a viewer lease ta
 relay is still starting is that relay's play (its `relay` session option), so two tabs whose shared feed reconnects
 renew together and both go on (#371). A tab already
 playing is left alone (a tab that starts something during the renewal's few seconds still ends it); for a paired device any
-other play does, as before. With renewal off (the default) the relay is as at 0903: the model test's sequences
+other play does, as before. With renewal turned off the relay is as at 0903: the model test's sequences
 give byte-identical traces on 0903's relay and 0907's.
 
 The relay's reconnect renewal and its budget, and the standby reading through the shared ingest, are in
-[`ingest.md`](ingest.md) › How the shared ingest works. Decision D-25 in [`../DECISIONS.md`](../DECISIONS.md) keeps
-renewal off in production until reconnect handling is tested.
+[`ingest.md`](ingest.md) › How the shared ingest works. Decision D-81 in [`../DECISIONS.md`](../DECISIONS.md) turns
+renewal on by default (D-25 had kept it off).

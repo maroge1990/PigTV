@@ -913,6 +913,23 @@ reviews.
   build first, so "before" on the device is by feel). The frame gap just over 100 ms that the simulator shows in
   nearly every scenario, idle included, is not a target until its cause is known.
 
+### D-81. Relay timeline renewal on by default (8 Dec 2026; Mark; follows D-25, which stays as written)
+
+- **Context:** D-25 kept renewal off until reconnect handling was tested. Builds 0904–0907 hardened it (#4): a renewal
+  that cannot land is noted `renewal-failed`, quarantines that channel only, blocks renewal for the rest of the play and
+  recovers as from a stall. 0909 and 0911–0915 (#371, five Codex rounds, signed off on 0915) made a renewal join only
+  the feed its pin holds (no lease, nothing released, no feed of its own) and told plays apart by play, not by owner, so
+  another tab of the same login is never ended by a renewal or its recovery. Proven on the fake provider (relay rig, A/V
+  meter: the -50 ms of #370 is the rig consumer's join, each leg in step) and in tests, not on a real provider or a
+  device. Production already had the switch ticked, so for it the default changes nothing.
+- **Choice:** Mark, 23 Nov 2026 ("Turn it on"), held until #371 was signed off; confirmed 8 Dec 2026: from 0924
+  `ingestReconnectRenewal` defaults on. It acts only on plays with in-stream recovery and the shared connection on.
+- **Turning it off:** Settings → Playback → Stream recovery → untick "Renew timeline after a reconnect" (new plays;
+  explicit off is 0903's relay, pinned by the model test). A value saved before 0924 still wins over the default.
+- **What to watch on Status:** relay reasons `reconnected` (a renewal landed), `renewal-failed` (it did not: also an
+  interruption row with that reason), `renewal-budget` and `renewal-primary-fallback`; a play that ends with
+  `no-candidate` straight after a `renewal-failed` is the case to report.
+
 ### D-82. The MacBook gate runs the test files a change needs, from a test impact map (4 Dec 2026; Mark)
 
 - **Context:** the 4 Dec audit (https://claude.ai/artifact/GmWyy8UcaZ7Z7m8VkCCGB6): every push ran all 353 test files on the
