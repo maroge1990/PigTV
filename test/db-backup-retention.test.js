@@ -319,6 +319,63 @@ test('0903: after a restart the schedule counts from the newest confirmed copy; 
     assert.ok(!fs.existsSync(left), 'a later successful run removed the 7-day-old leftover');
 });
 
+// #366: the folder sync fails (EIO), then the file can be neither deleted nor renamed (EROFS: the disk went read-only).
+// On 0909 the snapshot stays under its backup name: listed, downloadable and the newest for the schedule.
+function injectCleanup(code) {
+    const real = { unlinkSync: fs.unlinkSync, renameSync: fs.renameSync };
+    const fail = (p) => { if (/content-.*\.db(\.gz)?$/.test(String(p))) throw Object.assign(new Error(`${code}: injected`), { code }); };
+    fs.unlinkSync = (p, ...a) => { fail(p); return real.unlinkSync(p, ...a); };
+    fs.renameSync = (p, ...a) => { fail(p); return real.renameSync(p, ...a); };
+    return () => Object.assign(fs, real);
+}
+
+test('#366: a snapshot that can be neither removed nor set aside after a failed folder sync is never listed, scheduled from or sent, also after a restart; Status says it was left behind', async () => {
+    const { dbPath } = fixture();
+    const day0 = Date.UTC(2026, 10, 2, 3);
+    const confirmed = await dbBackup.backup(dbPath, { reason: 'nightly', now: day0 });
+    const dir = path.dirname(confirmed);
+    const restoreSync = injectFsync('dir', 'EIO');
+    const restoreCleanup = injectCleanup('EROFS');
+    try {
+        await quietErrors(() => assert.rejects(dbBackup.backup(dbPath, { reason: 'manual', now: day0 + 2 * HOUR }), { code: 'BACKUP_UNCONFIRMED' }));
+    } finally { restoreCleanup(); restoreSync(); }
+    const left = fs.readdirSync(dir).filter(n => /-manual\.db(\.gz)?$/.test(n));
+    assert.equal(left.length, 1, 'the fault really left the file under its backup name');
+    const check = async () => {
+        assert.deepEqual(dbBackup.list(dbPath).map(b => b.file), [path.basename(confirmed)], 'not listed');
+        const opened = dbBackup.openNewest(dbPath);
+        assert.equal(opened.file, path.basename(confirmed), 'not downloaded');
+        fs.closeSync(opened.fd);
+        assert.equal(await dbBackup.nightlyCheck(dbPath, { now: day0 + DAY - 60000 }), null);
+    };
+    await check();
+    const st = dbBackup.status();
+    assert.equal(st.lastFailure.code, 'EIO');
+    assert.equal(st.lastFailure.leftBehind, true, 'Status: a file was left behind');
+    dbBackup._resetState(); // a restart: nothing in memory
+    await check();
+    assert.ok(await dbBackup.nightlyCheck(dbPath, { now: day0 + DAY + 60000 }), 'due a day after the confirmed copy, not the hidden one');
+    assert.ok(fs.existsSync(path.join(dir, left[0])), 'a young leftover is kept for now');
+    // Seven days on, a successful run removes it and its marker.
+    const old = (Date.now() - 8 * DAY) / 1000;
+    for (const n of fs.readdirSync(dir).filter(n => n.startsWith(left[0]))) fs.utimesSync(path.join(dir, n), old, old);
+    await dbBackup.backup(dbPath, { reason: 'manual', now: day0 + 2 * DAY });
+    assert.deepEqual(fs.readdirSync(dir).filter(n => n.startsWith(left[0])), [], 'leftover and marker removed');
+});
+
+test('#366: a successful backup leaves no pending marker, and a name whose marker another copy holds is skipped', async () => {
+    const { dbPath } = fixture();
+    const now = Date.UTC(2026, 10, 2, 3);
+    const dir = path.join(path.dirname(dbPath), 'backups');
+    fs.mkdirSync(dir, { recursive: true });
+    const taken = 'content-2026-11-02T03-00-00Z-manual.db.gz';
+    fs.writeFileSync(path.join(dir, `${taken}.pending`), ''); // another copy is publishing under this name
+    const file = await dbBackup.backup(dbPath, { reason: 'manual', now });
+    assert.equal(path.basename(file), 'content-2026-11-02T03-00-00Z-manual-2.db.gz');
+    assert.deepEqual(fs.readdirSync(dir).filter(n => n.endsWith('.pending')), [`${taken}.pending`], 'only the other copy\'s marker');
+    assert.deepEqual(dbBackup.list(dbPath).map(b => b.file), [path.basename(file)]);
+});
+
 test('0902: a folder sync the platform does not support (allow-listed) lets the backup and pruning go ahead', async () => {
     const { dbPath } = fixture();
     const day0 = Date.UTC(2026, 10, 2, 3); // a Monday

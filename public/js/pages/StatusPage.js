@@ -647,7 +647,7 @@ class StatusPage {
         if (st.deferredSince) lines.push(`The nightly copy is waiting for plays and recordings to end (due since ${e(UI.dateTime(st.deferredSince))}; it runs anyway after ${e(Math.round((st.deferCapMin || 360) / 60))} h).`);
         const run = st.lastRun;
         if (run && run.late) lines.push(`The last nightly copy ran ${e(run.waitedMin)} min late${run.forced ? ', while something played' : ''}${run.ok === false ? ' and failed' : ''}.`);
-        if (st.lastFailure) lines.push(`The last backup attempt failed at ${e(UI.dateTime(st.lastFailure.at))} (${e(st.lastFailure.code)}): nothing of it was kept, and older copies are untouched.`);
+        if (st.lastFailure) lines.push(`The last backup attempt failed at ${e(UI.dateTime(st.lastFailure.at))} (${e(st.lastFailure.code)}): ${st.lastFailure.leftBehind ? 'its file could not be removed and was left in the backups folder (never listed or used, removed after 7 days)' : 'nothing of it was kept'}, and older copies are untouched.`);
         if (st.retryAt) lines.push(`It failed; the next try is at ${e(UI.dateTime(st.retryAt))}.`);
         return lines.map(l => `<p class="setting-hint">${l}</p>`).join('');
     }
