@@ -206,6 +206,7 @@ test('the share reader refuses a file that is no longer the one named (exit 3, n
 // Codex round 5 of #374: a finished MP4 moved from appdata to the share while it is being sent (its name removed, which
 // changes its ctime) is read to its end, whole: only a file that grew or shrank is cut (D-83: nothing else writes it).
 const BIG = 32 * 1024 * 1024;
+const WHOLE_SECOND = 1_700_000_000;
 
 test('the share reader stops short of a file moved away meanwhile, rewritten and moved, or shrunk (exit 3)', async () => {
     const { spawn } = require('node:child_process');
@@ -213,6 +214,7 @@ test('the share reader stops short of a file moved away meanwhile, rewritten and
     const run = async (change) => {
         const file = path.join(sandbox, `child-big-${Math.random()}.bin`);
         fs.writeFileSync(file, Buffer.alloc(BIG, 1));
+        fs.utimesSync(file, WHOLE_SECOND, WHOLE_SECOND); // a time a rewrite can put back exactly (a Date loses the ns)
         const identity = identityOfStat(fs.statSync(file, { bigint: true }));
         const child = spawn(process.execPath, [path.join(sandbox, 'server/services/recordingReaderChild.js'), file, '0', String(BIG - 1), identity],
             { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -229,15 +231,21 @@ test('the share reader stops short of a file moved away meanwhile, rewritten and
     const moved = await run((file) => { fs.linkSync(file, `${file}.moved`); fs.unlinkSync(file); });
     assert.equal(moved.code, 3, 'moved');
     assert.ok(moved.got < BIG);
+    const { identityOfStat: sameFile } = load('services/shareFsWorker');
+    let identities = null;
     const rewrittenThenMoved = await run((file) => {
-        const before = fs.statSync(file);
+        const before = fs.statSync(file, { bigint: true });
         const fd = fs.openSync(file, 'r+'); // a handle opened before (the file is not read-only in this test)
         fs.writeSync(fd, Buffer.alloc(4, 2), 0, 4, BIG - 4);
         fs.closeSync(fd);
-        fs.utimesSync(file, before.atime, before.mtime);
+        fs.utimesSync(file, WHOLE_SECOND, WHOLE_SECOND);
         fs.linkSync(file, `${file}.moved`);
         fs.unlinkSync(file);
+        const after = fs.statSync(`${file}.moved`, { bigint: true });
+        identities = { same: sameFile(after) === sameFile(before), ctimeChanged: after.ctimeNs !== before.ctimeNs };
     });
+    // Only the change time tells this rewrite apart (device, inode, size and times are as they were).
+    assert.deepEqual(identities, { same: true, ctimeChanged: true });
     assert.equal(rewrittenThenMoved.code, 3, 'rewritten, then moved');
     assert.ok(rewrittenThenMoved.got < BIG);
     const shrank = await run((file) => fs.truncateSync(file, BIG - 1024));
@@ -478,9 +486,10 @@ test('a same-size rewrite through an open handle with its time put back is anoth
         fs.writeSync(fd, Buffer.alloc(1000, 98), 0, 1000, 0);
         fs.closeSync(fd);
         fs.chmodSync(file, before.mode);
-        fs.utimesSync(file, before.atime, before.mtime);
+        fs.utimesSync(file, WHOLE_SECOND, WHOLE_SECOND); // put back exactly (whole seconds: no ns lost)
     };
     for (const { id, file } of places) {
+        fs.utimesSync(file, WHOLE_SECOND, WHOLE_SECOND);
         const first = await get(id, { Range: 'bytes=0-499' });
         assert.equal(first.status, 206);
         const etag = first.headers.get('etag');
