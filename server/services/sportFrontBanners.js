@@ -162,43 +162,19 @@ const F1_GUIDE_WORDS = [...F1_TITLE_WORDS, 'gp', 'formula1'];
 const F1_GRACE_MS = 30 * 60 * 1000; // sportPageF1's SESSION_GRACE_MS: an airing may start this far before the session
 const F1_AFTER_MS = 7 * 24 * HOUR_MS, F1_BEFORE_MS = 3 * 24 * HOUR_MS; // a guide recording of F1: its weekend and week
 /**
- * Codex sign-off (high): a guide recording naming no game is an F1 session's (`f1: { session, place }`, place the
- * weekend's name), C-R's channels gone from a finished card, when its title is F1's (F1, Formula 1, Grand Prix, GP) and
- * names that session among any it names, or none (f1Sessions; untold counts: cautious), and its airing overlaps the
- * session's (half an hour's grace), or it began within three days before to a week after the session, whatever place its
- * title names (sign-off rounds 3 and 4: a replay may name no place, an alias, or words the parser takes for a place).
+ * Codex sign-off (high): a guide recording naming no game is an F1 session's (`f1: { spans }`, spans every session of
+ * its weekend as [start, end]), C-R's channels gone from a finished card, when its title is F1's (F1, Formula 1, Grand
+ * Prix, GP) and its airing overlaps the session's (half an hour's grace), or it overlaps no other session of the weekend
+ * and began within three days before to a week after the session. Sign-off rounds 3 to 6 (high): titles name places and
+ * sessions in too many ways ("Interlagos", "Full Race Replay", "Grand Prix and Quali Replays") for the title to rule a
+ * recording out, so only its time does (cautious: a replay counts for every session of its weekend).
  */
-const F1_SESSION_WORDS = [
-    [/ sprint (?:qualifying|shootout) /, 'sprint qualifying'], [/ (?:free )?practice ([1-3]) /, m => `practice ${m[1]}`],
-    [/ fp ?([1-3]) /, m => `practice ${m[1]}`], [/ qualifying /, 'qualifying'], [/ quali /, 'qualifying'],
-    [/ sprint(?: race)? /, 'sprint'], [/ race /, 'race'], [/ (?:free )?practice /, 'practice']];
-/** Every F1 session a normalised, space-padded title names; "Grand Prix" / "GP" alone names the race. */
-function f1Sessions(title, first) {
-    const out = new Set();
-    for (const [re, id] of F1_SESSION_WORDS) {
-        const m = re.exec(title);
-        if (m) out.add(typeof id === 'function' ? id(m) : id);
-    }
-    if (!out.size && first) out.add(first);
-    return [...out];
-}
-
 function f1Fits(r, f1, a, start, end) {
-    const { parseTitle } = require('./sportsClassify');
     const title = ` ${norm(r.title)} `;
     if (!F1_GUIDE_WORDS.some(k => title.includes(` ${k} `))) return false;
-    let parsed = null;
-    try { parsed = parseTitle(String(r.title || '')); } catch { parsed = null; }
-    const want = f1.session || null;
-    // Codex sign-off round 5 (high): a title may name several sessions ("Full Race Replay – Sprint Weekend",
-    // "Qualifying and Race Replay"): it is each named session's, not only the parser's first
-    const told = f1Sessions(title, parsed?.session?.id || null);
-    const fits = (t) => t === want || t === 'final' || (t === 'practice' && want.startsWith('practice'));
-    if (told.length && want && !told.some(fits)) return false;
-    if (a.start < end && a.end > start - F1_GRACE_MS) return true;
-    // Codex sign-off rounds 3 and 4 (high): a replay's title may name the place by an alias, or not at all, and the
-    // title parser reads words such as "Full" as a place, so no place in the title is trusted to rule a recording out:
-    // an F1 recording begun in the weekend's span is the session's (cautious; an F1 weekend is a week from the next)
+    const overlaps = (s, e) => a.start < e && a.end > s - F1_GRACE_MS;
+    if (overlaps(start, end)) return true;
+    if ((f1.spans || []).some(([s, e]) => s !== start && overlaps(s, e))) return false;
     return a.start >= start - F1_BEFORE_MS && a.start <= end + F1_AFTER_MS;
 }
 
@@ -428,28 +404,26 @@ async function f1Banner(follow, ctx) {
         const fromCard = card ? cardStatus(card, now) : null;
         return fromCard || (s.status === 'done' ? 'finished' : s.status === 'live' ? 'live' : 'scheduled');
     };
-    const raceEvent = ({ id, name, start, end, status, logo, venue, result, sessions }) => {
+    const raceEvent = ({ id, name, start, end, status, logo, venue, result, sessions, spans }) => {
         const card = f1Cards.get(id);
         return { id, name, short: shortRace(name), logo: logo || null, start, end: end ?? null, status, competition: null, venue: venue || null,
             channel: str(card?.channels?.[0]?.name), result, score: null, ...(card?.recording ? { recording: card.recording } : {}),
-            sessions, match: { id, card, start, end: end ?? null, status, names: [], f1: { session: 'race', place: name } } };
+            sessions, match: { id, card, start, end: end ?? null, status, names: [], f1: { spans: spans || [[start, end ?? start + 2 * HOUR_MS]] } } };
     };
     if (last?.card && last.card !== race?.card) {
         events.push(raceEvent({ id: last.card, name: last.name, start: last.start, end: last.end, status: 'finished', result: placeIn(last.order), sessions: [] }));
     }
     if (weekend && race?.card) {
+        const spans = weekend.sessions.filter(s => Number.isFinite(s.start)).map(s => [s.start, Number.isFinite(s.end) ? s.end : s.start + 2 * HOUR_MS]);
         const sessions = weekend.sessions.map(s => {
             const id = s.card || `f1:${weekend.round}:${s.id}`, end = Number.isFinite(s.end) ? s.end : null, status = sessionStatus(s);
-            let want = null;
-            try { want = require('./sportsClassify').parseSession(norm(s.name))?.id || null; } catch { want = null; }
             return { id, name: s.name, start: s.start, end, status,
-                match: { id, card: s.card ? f1Cards.get(s.card) || null : null, start: s.start, end, status, names: [],
-                    f1: { session: want, place: weekend.name } } };
+                match: { id, card: s.card ? f1Cards.get(s.card) || null : null, start: s.start, end, status, names: [], f1: { spans } } };
         });
         const raceStatus = sessionStatus(race);
         const status = raceStatus === 'finished' ? 'finished' : sessions.some(s => s.status === 'live') ? 'live' : 'scheduled';
         events.push(raceEvent({ id: race.card, name: weekend.name, start: race.start, end: race.end, status, logo: weekend.info?.map,
-            venue: weekend.circuit, result: status === 'finished' && last?.card === race.card ? placeIn(last.order) : null, sessions }));
+            venue: weekend.circuit, result: status === 'finished' && last?.card === race.card ? placeIn(last.order) : null, sessions, spans }));
     }
     let ladder = null;
     // Codex round 1 (medium): a points session (race, sprint) whose C-R card (the account's delayed view) is behind the

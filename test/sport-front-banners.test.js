@@ -614,3 +614,13 @@ test('Codex sign-off round 5 high: a replay naming the race and another session 
         assert.equal(race.result, null, title);
     }
 });
+
+test('Codex sign-off round 6 high: "F1: São Paulo Grand Prix and Quali Replays", partly watched, hides the race result (titles never rule a replay out)', async () => {
+    const p = () => { const x = f1Page(); x.facts.lastRace.name = 'São Paulo Grand Prix'; return x; };
+    const last = p().facts.lastRace;
+    const out = (await banners({ f1Page: async () => p(), recordings: [rec(98, null, { scheduled_id: null, source_id: 9, channel_item_id: 'other',
+        title: 'F1: São Paulo Grand Prix and Quali Replays', position_sec: 1200, started_at: last.start + 2 * DAY, ended_at: last.start + 2 * DAY + 3 * H })] })).banners[0];
+    const race = out.events.find(e => e.id === last.card);
+    assert.equal(race.watch.state, 'partial');
+    assert.equal(race.result, null);
+});
