@@ -329,18 +329,38 @@ function injectCleanup(code) {
     return () => Object.assign(fs, real);
 }
 
-test('#366: a snapshot that can be neither removed nor set aside after a failed folder sync is never listed, scheduled from or sent, also after a restart; Status says it was left behind', async () => {
+// The disk fails right after the final name is linked: every later folder sync gives EIO (Codex review of 0920: the
+// marker and its folder are synced before the link, which these leave alone).
+function injectAfterLink(code) {
+    const real = { linkSync: fs.linkSync, fsyncSync: fs.fsyncSync };
+    let armed = false;
+    fs.linkSync = (from, to, ...a) => { const r = real.linkSync(from, to, ...a); if (/content-/.test(String(to))) armed = true; return r; };
+    fs.fsyncSync = (fd) => {
+        if (armed && fs.fstatSync(fd).isDirectory()) throw Object.assign(new Error(`${code}: injected`), { code });
+        return real.fsyncSync(fd);
+    };
+    return () => Object.assign(fs, real);
+}
+// What builds before 0920 (0909) take for a backup.
+const NAME_0909 = /^content-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)(?:-([a-z]+(?:-[a-z]+)*)(?:-(\d+))?)?\.db(\.gz)?$/;
+const ageAll = (dir, prefix, ms) => {
+    const t = (Date.now() - ms) / 1000;
+    for (const n of fs.readdirSync(dir).filter(n => n.startsWith(prefix))) fs.utimesSync(path.join(dir, n), t, t);
+};
+
+test('#366: a snapshot that can be neither removed nor set aside after a failed folder sync is never listed, scheduled from or sent, also after a restart; Status says it was left behind; once the disk answers it is set aside where 0909 ignores it too', async () => {
     const { dbPath } = fixture();
     const day0 = Date.UTC(2026, 10, 2, 3);
     const confirmed = await dbBackup.backup(dbPath, { reason: 'nightly', now: day0 });
     const dir = path.dirname(confirmed);
-    const restoreSync = injectFsync('dir', 'EIO');
+    const restoreSync = injectAfterLink('EIO');
     const restoreCleanup = injectCleanup('EROFS');
     try {
         await quietErrors(() => assert.rejects(dbBackup.backup(dbPath, { reason: 'manual', now: day0 + 2 * HOUR }), { code: 'BACKUP_UNCONFIRMED' }));
     } finally { restoreCleanup(); restoreSync(); }
     const left = fs.readdirSync(dir).filter(n => /-manual\.db(\.gz)?$/.test(n));
     assert.equal(left.length, 1, 'the fault really left the file under its backup name');
+    assert.ok(fs.existsSync(path.join(dir, `${left[0]}.pending`)), 'beside its marker');
     const check = async () => {
         assert.deepEqual(dbBackup.list(dbPath).map(b => b.file), [path.basename(confirmed)], 'not listed');
         const opened = dbBackup.openNewest(dbPath);
@@ -355,12 +375,51 @@ test('#366: a snapshot that can be neither removed nor set aside after a failed 
     dbBackup._resetState(); // a restart: nothing in memory
     await check();
     assert.ok(await dbBackup.nightlyCheck(dbPath, { now: day0 + DAY + 60000 }), 'due a day after the confirmed copy, not the hidden one');
-    assert.ok(fs.existsSync(path.join(dir, left[0])), 'a young leftover is kept for now');
-    // Seven days on, a successful run removes it and its marker.
-    const old = (Date.now() - 8 * DAY) / 1000;
-    for (const n of fs.readdirSync(dir).filter(n => n.startsWith(left[0]))) fs.utimesSync(path.join(dir, n), old, old);
+    assert.ok(fs.existsSync(path.join(dir, left[0])), 'a young leftover is not touched (it may be a copy in progress)');
+    // Two hours on, the disk answering: the next run sets it aside under a name no build lists, 0909 included.
+    ageAll(dir, left[0], 2 * HOUR);
     await dbBackup.backup(dbPath, { reason: 'manual', now: day0 + 2 * DAY });
-    assert.deepEqual(fs.readdirSync(dir).filter(n => n.startsWith(left[0])), [], 'leftover and marker removed');
+    assert.deepEqual(fs.readdirSync(dir).filter(n => n.startsWith(left[0])), [`${left[0]}.unconfirmed`], 'set aside, marker gone');
+    assert.ok(!fs.readdirSync(dir).some(n => n.startsWith(left[0]) && NAME_0909.test(n)), 'a rollback to 0909 does not list it');
+    // Seven days on, removed.
+    ageAll(dir, left[0], 8 * DAY);
+    await dbBackup.backup(dbPath, { reason: 'manual', now: day0 + 3 * DAY });
+    assert.deepEqual(fs.readdirSync(dir).filter(n => n.startsWith(left[0])), [], 'removed');
+});
+
+test('#366 (Codex review of 0920): a marker left beside another copy\'s confirmed snapshot never hides it, and goes without it', async () => {
+    const { dbPath } = fixture();
+    const now = Date.UTC(2026, 10, 2, 3);
+    const dir = path.dirname(await dbBackup.backup(dbPath, { reason: 'manual', now }));
+    // A second copy in the same second: an occupied name never gets a marker.
+    const real = fs.writeFileSync;
+    const markers = [];
+    fs.writeFileSync = (p, ...a) => { if (String(p).endsWith('.pending')) markers.push(path.basename(String(p))); return real(p, ...a); };
+    let second;
+    try { second = await dbBackup.backup(dbPath, { reason: 'manual', now }); } finally { fs.writeFileSync = real; }
+    assert.deepEqual(markers, [`${path.basename(second)}.pending`], 'only the free name got one');
+    // A stray marker (a link that raced to EEXIST and whose cleanup failed) names another inode: it hides nothing.
+    // (Retention kept only the newer of the two same-day copies.)
+    fs.writeFileSync(`${second}.pending`, String(fs.statSync(dbPath).ino));
+    assert.deepEqual(dbBackup.list(dbPath).map(b => b.file), [path.basename(second)], 'still listed');
+    ageAll(dir, `${path.basename(second)}.pending`, 2 * HOUR);
+    dbBackup.prune(dir);
+    assert.ok(fs.existsSync(second), 'never removed or set aside');
+    assert.ok(!fs.existsSync(`${second}.pending`), 'the stray marker went');
+});
+
+test('#366 (Codex review of 0920): the marker and its folder are on disk before the final name is', async () => {
+    const { dbPath } = fixture();
+    const calls = [];
+    const real = { linkSync: fs.linkSync, fsyncSync: fs.fsyncSync };
+    fs.linkSync = (from, to, ...a) => { calls.push('link'); return real.linkSync(from, to, ...a); };
+    fs.fsyncSync = (fd) => {
+        const st = fs.fstatSync(fd);
+        calls.push(st.isDirectory() ? 'dir' : st.size < 64 ? 'marker' : 'file');
+        return real.fsyncSync(fd);
+    };
+    try { await dbBackup.backup(dbPath, { reason: 'manual', now: Date.UTC(2026, 10, 2, 3) }); } finally { Object.assign(fs, real); }
+    assert.deepEqual(calls, ['file', 'marker', 'dir', 'link', 'dir', 'dir'], 'file, marker, folder, then the name, its folder, the marker\'s removal');
 });
 
 test('#366: a successful backup leaves no pending marker, and a name whose marker another copy holds is skipped', async () => {
