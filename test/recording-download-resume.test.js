@@ -207,7 +207,7 @@ test('the share reader refuses a file that is no longer the one named (exit 3, n
 // changes its ctime) is read to its end, whole: only a file that grew or shrank is cut (D-83: nothing else writes it).
 const BIG = 32 * 1024 * 1024;
 
-test('the share reader reads a file moved away meanwhile to its end, and stops short of one that shrank (exit 3)', async () => {
+test('the share reader stops short of a file moved away meanwhile, rewritten and moved, or shrunk (exit 3)', async () => {
     const { spawn } = require('node:child_process');
     const { versionOfStat: identityOfStat } = load('services/shareFsWorker');
     const run = async (change) => {
@@ -225,14 +225,27 @@ test('the share reader reads a file moved away meanwhile to its end, and stops s
         const [code] = await once(child, 'close');
         return { code, got };
     };
+    // Codex sign-off of round 10: a move is a change too (it could hide a rewrite before it): the answer is cut.
     const moved = await run((file) => { fs.linkSync(file, `${file}.moved`); fs.unlinkSync(file); });
-    assert.deepEqual(moved, { code: 0, got: BIG }, 'moved: read whole');
+    assert.equal(moved.code, 3, 'moved');
+    assert.ok(moved.got < BIG);
+    const rewrittenThenMoved = await run((file) => {
+        const before = fs.statSync(file);
+        const fd = fs.openSync(file, 'r+'); // a handle opened before (the file is not read-only in this test)
+        fs.writeSync(fd, Buffer.alloc(4, 2), 0, 4, BIG - 4);
+        fs.closeSync(fd);
+        fs.utimesSync(file, before.atime, before.mtime);
+        fs.linkSync(file, `${file}.moved`);
+        fs.unlinkSync(file);
+    });
+    assert.equal(rewrittenThenMoved.code, 3, 'rewritten, then moved');
+    assert.ok(rewrittenThenMoved.got < BIG);
     const shrank = await run((file) => fs.truncateSync(file, BIG - 1024));
     assert.equal(shrank.code, 3);
     assert.ok(shrank.got < BIG);
 });
 
-test('a local read of a file moved away meanwhile sends it whole', async () => {
+test('a local read of a file moved away meanwhile is cut short (a move is a change: ask again)', async () => {
     const segments = load('services/recordingSegments');
     fs.mkdirSync(segments.workRoot(), { recursive: true });
     const { id, file } = completedMp4(path.relative(sandbox, path.join(segments.workRoot(), 'local-big.mp4')), Buffer.alloc(BIG, 1));
@@ -244,8 +257,8 @@ test('a local read of a file moved away meanwhile sends it whole', async () => {
     fs.chmodSync(file, 0o644);
     fs.linkSync(file, `${file}.moved`);
     fs.unlinkSync(file); // its name goes (ctime changes), as when the work folder is removed after a move
-    for (;;) { const { done, value } = await reader.read(); if (done) break; got += value.length; }
-    assert.equal(got, BIG);
+    try { for (;;) { const { done, value } = await reader.read(); if (done) break; got += value.length; } } catch { /* cut */ }
+    assert.ok(got < BIG, 'cut short, never ended as if whole');
 });
 
 test('a recording moved to the share is another file: an old If-Range gets the whole file, never a range of it', async () => {

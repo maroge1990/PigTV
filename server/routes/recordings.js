@@ -72,7 +72,7 @@ async function sendBytes(req, res, filePath, start, end, identity = null) {
     let handle = null;
     try {
         handle = await fsp.open(filePath, 'r');
-        if (!sameVersion(await handle.stat({ bigint: true }), identity, filePath)) {
+        if (!sameVersion(await handle.stat({ bigint: true }), identity)) {
             throw Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' });
         }
     } catch (err) {
@@ -84,11 +84,11 @@ async function sendBytes(req, res, filePath, start, end, identity = null) {
     }
     // Codex sign-off of the #374 fixes: the file is checked again once every byte is read, and the last chunk goes only
     // if it is still that file, whole (D-83: nothing writes a finished recording in place; this catches one that grew or
-    // shrank). A name removed meanwhile (a move) changes nothing: the open file is read to its end.
+    // shrank). A move meanwhile counts as a change too (its change time; Codex sign-off of round 10): the answer is cut.
     // Nothing sent yet (the range was one chunk): FILE_CHANGED goes to the caller, which answers 503.
     try {
         await sendChecked(handle.createReadStream({ start, end, autoClose: false }), res,
-            async () => sameVersion(await handle.stat({ bigint: true }), identity, filePath));
+            async () => sameVersion(await handle.stat({ bigint: true }), identity));
     } catch (err) {
         for (const name of ['Content-Disposition', 'Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'Cache-Control',
             'Last-Modified', 'ETag']) res.removeHeader(name);

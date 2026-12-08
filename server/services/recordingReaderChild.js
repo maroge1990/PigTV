@@ -15,13 +15,13 @@ let sent = 0;
 let fd;
 try {
     fd = fs.openSync(file, 'r');
-    if (expected && !sameVersion(fs.fstatSync(fd, { bigint: true }), expected, file)) process.exit(3);
+    if (expected && !sameVersion(fs.fstatSync(fd, { bigint: true }), expected)) process.exit(3);
 } catch (e) { process.exit(expected && e.code === 'ENOENT' ? 3 : 2); } // #374: a name gone since the look is a changed file
 const input = fs.createReadStream(null, { fd, start, end, highWaterMark: 256 * 1024, autoClose: false });
 input.on('error', () => process.exit(2));
 // Codex sign-off of the #374 fixes: chunks go one behind; the last goes only once the open file is checked again after
 // every byte was read (D-83: nothing writes a finished recording in place; this catches one that grew or shrank): exit 3
-// short of the end, and the server cuts the answer. A name removed meanwhile (a move) changes nothing.
+// short of the end, and the server cuts the answer. A move meanwhile (its change time) counts as a change too (Codex sign-off of round 10).
 let held = null;
 const send = (chunk) => {
     sent += chunk.length;
@@ -37,7 +37,7 @@ input.on('data', (chunk) => {
 });
 input.on('end', () => {
     try {
-        if (expected && !sameVersion(fs.fstatSync(fd, { bigint: true }), expected, file)) process.exit(3);
+        if (expected && !sameVersion(fs.fstatSync(fd, { bigint: true }), expected)) process.exit(3);
     } catch (e) { process.exit(2); }
     if (held) send(held);
     process.stdout.end(() => process.exit(0));

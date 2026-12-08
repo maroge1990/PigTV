@@ -14,20 +14,10 @@ const identityOfStat = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${s
  */
 const versionOfStat = (st) => `${identityOfStat(st)}:${st.ctimeNs}`;
 /**
- * Is the open file (its fstat `st`) still `version`? Its change time may differ only once `file` no longer names it (it
- * was moved: to the share, which removes the old name, or renamed), never while it is still there (a write, a chmod).
- * Synchronous: called in the share reader's own process, and for appdata (local, never hangs) once per read.
+ * Is the open file (its fstat `st`) still `version`? Any other change time is a change, a move too (Codex sign-off of
+ * round 10: a move could hide a rewrite before it). A download read while its recording moves is cut, and starts again.
  */
-const sameVersion = (st, version, file) => {
-    const cut = version.lastIndexOf(':');
-    if (identityOfStat(st) !== version.slice(0, cut)) return false;
-    if (String(st.ctimeNs) === version.slice(cut + 1)) return true;
-    if (Number(st.nlink) === 0) return true;
-    try {
-        const there = fs.statSync(file, { bigint: true });
-        return there.dev !== st.dev || there.ino !== st.ino;
-    } catch (e) { return e.code === 'ENOENT'; }
-};
+const sameVersion = (st, version) => versionOfStat(st) === version;
 
 // Tests only: any call under this folder waits (a hung share).
 const HANG = process.env.PIGTV_TEST_SHARE_HANG || null;
