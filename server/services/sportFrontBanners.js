@@ -25,6 +25,10 @@ const SCHEDULE_TTL_MS = HOUR_MS;
 const WAIT_MS = 2000; // how long a cold page or schedule read is waited on; it carries on for the next request
 const TIMEOUT_MS = 10000;
 const MAX_FINISHED = 5, MAX_AHEAD = 2;
+// Codex round 1 (high): how far back a recording of the ladder's competition not fully watched holds the ladder back (a
+// season: its result is in the table whichever games the banner lists)
+const LADDER_WINDOW_MS = 180 * 24 * HOUR_MS;
+const F1_TITLE_WORDS = ['formula 1', 'formula one', 'f1', 'grand prix'];
 const ONGOING = new Set(['live', 'break', 'suspended']);
 const TEAM_FAMILIES = new Set(['soccer', 'australian-football', 'rugby-league', 'rugby', 'basketball', 'baseball', 'hockey', 'football']);
 const NATIONAL = new Set(['Internationals', "Women's Internationals", 'Cricket', "Women's Cricket", 'Rugby Championship', 'Six Nations', 'Rugby World Cup']);
@@ -287,9 +291,9 @@ async function teamBanner(follow, ctx, sportLeagues) {
     const mine = cards.filter(g => sportLeagues.includes(g.league) && (matches[g.id] || []).some(m => m.name === follow.name));
     const games = new Map();
     const team = sportLeagues.some(teamLeague);
+    let answer = null;
     if (team) {
         const leagues = [...new Set([follow.league, ...sportLeagues])].filter(teamLeague);
-        let answer = null;
         try { answer = leagues.length ? await src.schedule(leagues, follow.name) : null; } catch (err) { console.warn('[Sports] banners: team schedule:', err.message); }
         if (answer) for (const g of fromSchedule(answer, now, src.registerImage)) games.set(g.id, g);
     }
@@ -306,9 +310,10 @@ async function teamBanner(follow, ctx, sportLeagues) {
         games.set(g.id, fromC);
     }
     const competition = sportLeagues.length > 1;
-    const events = pick([...games.values()].map(g => gameEvent(g, { competition, team: team && teamLeague(g.league || follow.league) })));
-    const ladder = team ? await teamLadder(follow, ctx, sportLeagues) : null;
-    return { events, ladder };
+    const events = [...games.values()].map(g => gameEvent(g, { competition, team: team && teamLeague(g.league || follow.league) }));
+    const table = team ? await teamLadder(follow, ctx, sportLeagues) : null;
+    // the schedule unread (cold, timed out, team not in a roster): the follow's own results are not all known
+    return { events, ladder: table?.ladder || null, guard: table ? { complete: Boolean(answer), prefixes: table.prefixes, words: table.names } : null };
 }
 
 async function teamLadder(follow, { src }, sportLeagues) {
@@ -322,7 +327,8 @@ async function teamLadder(follow, { src }, sportLeagues) {
             const rows = div.teams.map((t, i) => ({ pos: i + 1, name: page.teams[t.abbr]?.name || t.abbr,
                 value: t.record || (t.wins !== null && t.losses !== null ? `${t.wins}–${t.losses}` : null), followed: t.abbr === abbr }));
             const slice = around(rows, rows.findIndex(r => r.followed));
-            return slice ? { rows: slice } : null;
+            return slice ? { ladder: { rows: slice }, prefixes: ['espn:football/nfl:'],
+                names: Object.values(page.teams || {}).flatMap(t => [t.name, t.full]).filter(Boolean) } : null;
         }
         const leaguePage = require('./sportPageLeague');
         const candidates = [...new Set([follow.league, ...sportLeagues])].filter(l => leaguePage.leagueOf(l) === l).slice(0, 2);
@@ -338,7 +344,8 @@ async function teamLadder(follow, { src }, sportLeagues) {
                     value: v.points ?? (v.wins != null && v.losses != null ? `${v.wins}–${v.losses}` : null) };
             });
             const slice = around(rows, rows.findIndex(r => r.followed));
-            if (slice) return { rows: slice };
+            if (slice) return { ladder: { rows: slice }, prefixes: pathsOf(league).map(p => `espn:${p}:`),
+                names: Object.values(page.teams || {}).map(t => t.name).filter(Boolean) };
         }
     } catch (err) { console.warn('[Sports] banners: ladder:', err.message); }
     return null;
@@ -387,16 +394,17 @@ async function f1Banner(follow, ctx) {
     const i = drivers.findIndex(d => norm(d.name) === key);
     const slice = around(drivers.map((d, j) => ({ pos: d.pos, name: d.name, value: d.points === null || d.points === undefined ? null : String(d.points), followed: j === i })), i);
     if (slice) ladder = { rows: slice };
-    return { events: events.sort((a, b) => a.start - b.start), ladder };
+    // no last race known: the season's results are not all known here
+    return { events, ladder, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_TITLE_WORDS } };
 }
 
 async function cardsBanner(follow, ctx, sportLeagues) {
     const { cards, matches, now } = ctx;
     const mine = cards.filter(g => sportLeagues.includes(g.league) && (matches[g.id] || []).some(m => m.name === follow.name));
-    const events = pick(mine.map(g => {
+    const events = mine.map(g => {
         const side = (matches[g.id] || []).find(m => m.name === follow.name)?.competitor;
         return fromCard(g, Number.isInteger(side) ? side : null, now);
-    }).filter(Boolean).map(g => gameEvent(g, { competition: sportLeagues.length > 1, team: false })));
+    }).filter(Boolean).map(g => gameEvent(g, { competition: sportLeagues.length > 1, team: false }));
     return { events, ladder: null };
 }
 
@@ -407,17 +415,39 @@ function kindOf(sport, league) {
     return NATIONAL.has(league) ? 'national' : 'team';
 }
 
-/** Spoilers, watch states and the featured event, over the events and ladder a follow's builder found. */
-function finish(follow, { events, ladder }, { spoilerFree, watches, now }) {
+/**
+ * Codex round 1 (high): a recording this login has not fully watched of the ladder's competition within LADDER_WINDOW_MS:
+ * one naming a game of it (its card id under one of `prefixes`), or one naming no game whose title names one of its teams
+ * (`words`). A recording whose time is unknown counts.
+ */
+function competitionUnwatched(index, { prefixes = [], words = [] }, now) {
+    const keys = words.map(norm).filter(k => k.length >= 2);
+    const recent = (r) => { const t = Number.isFinite(r.started_at) ? r.started_at : r.program_start; return !Number.isFinite(t) || t >= now - LADDER_WINDOW_MS; };
+    const named = [...index.byGame.entries()].filter(([id]) => prefixes.some(p => String(id).startsWith(p))).flatMap(([, list]) => list);
+    const titled = keys.length ? index.unnamed.filter(r => { const t = ` ${norm(r.title)} `; return keys.some(k => t.includes(` ${k} `)); }) : [];
+    return [...named, ...titled].some(r => !r.watched && recent(r));
+}
+
+/**
+ * Spoilers, watch states, the listed events and the featured one, over every event and the ladder a follow's builder
+ * found. Codex round 1 (high): the ladder is judged over every event found, before the list is trimmed to five finals,
+ * and over the whole competition (`guard`): it is null when spoiler-free, recordings are unreadable, the builder's
+ * history is incomplete, any event or session that is live or finished is unwatched or partial, or any recording of
+ * the competition in the window is not fully watched.
+ */
+function finish(follow, { events, ladder, guard = null }, { spoilerFree, watches, now }) {
     const failed = watches === null;
     const out = events.map(({ match, sessions, ...e }) => {
         const watch = failed ? { ...NO_WATCH } : watchOf(watches, match, now);
         const withWatch = (sessions || []).map(({ match: m, ...s }) => ({ ...s, watch: failed ? { ...NO_WATCH } : watchOf(watches, m || s.id, now) }));
         const blocked = failed || BLOCKING.has(watch.state) || withWatch.some(s => BLOCKING.has(s.watch.state));
-        return { event: { ...e, result: spoilerFree || blocked ? null : e.result, score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, blocked };
+        const spoils = (x) => ['finished', 'live'].includes(x.status) && BLOCKING.has(x.watch.state);
+        const ladderBlocked = failed || spoils({ ...e, watch }) || withWatch.some(spoils);
+        return { event: { ...e, result: spoilerFree || blocked ? null : e.result, score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, ladderBlocked };
     });
-    const hideLadder = spoilerFree || failed || out.some(o => o.event.status === 'finished' && o.blocked);
-    const list = out.map(o => o.event);
+    const hideLadder = !ladder || spoilerFree || failed || !guard || !guard.complete || out.some(o => o.ladderBlocked)
+        || competitionUnwatched(watches, guard, now);
+    const list = pick(out.map(o => o.event));
     let featured = list.findIndex(e => e.status === 'live');
     if (featured < 0) featured = list.findIndex(e => e.status === 'finished' && BLOCKING.has(e.watch.state));
     if (featured < 0) featured = list.findIndex(e => e.status === 'scheduled');

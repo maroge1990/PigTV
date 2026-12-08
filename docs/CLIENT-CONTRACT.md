@@ -1338,8 +1338,13 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   and its title names one of the sides. A card C-R says is recording whose recording cannot be read yet is `unwatched`.
   `recordingId`, `positionSec`, `durationSec` are the first part's. Each session has its own `watch`.
 - Spoilers, by the server: `result` and `score` are null when `spoilerFree`, or the event or one of its sessions is
-  `unwatched` or `partial`. `ladder` is null when `spoilerFree` or any listed finished event is. Recordings that cannot
-  be read: every `result`, `score` and `ladder` null and every `watch` `none`.
+  `unwatched` or `partial`. `ladder` is null when `spoilerFree`; or any finished or live event or session the server
+  found for the follow (listed or not: the five-final limit is applied after) is `unwatched` or `partial`; or this login
+  has a recording not fully watched, begun in the last 180 days (or at an unknown time), of the ladder's competition (a
+  game of its league, NFL game, any F1 session, sprint included; or a guide recording naming no game whose title names one
+  of the competition's teams, or "F1", "Formula 1", "Grand Prix"); or the follow's history is incomplete (the team's
+  schedule unread, cold or timed out; F1 with no last race known). Recordings that cannot be read: every `result`,
+  `score` and `ladder` null and every `watch` `none`.
 - `featured`: the live event; else the oldest finished event that is `unwatched` or `partial`; else the next scheduled;
   else the last finished; else null.
 - `ladder`: three rows around the follow (the top or bottom three at the ends), the follow's row `followed: true`. Team

@@ -206,7 +206,9 @@ test('an F1 driver: the last race with the driver\'s place, the weekend with its
     assert.deepEqual(weekend.sessions.map(s => [s.id, s.name, s.status, s.watch.state]), [
         ['espn:racing/f1:q22', 'Qualifying', 'scheduled', 'unwatched'], ['espn:racing/f1:r22', 'Race', 'scheduled', 'none']]);
     assert.equal(out.featured, 1, 'the next weekend');
-    assert.deepEqual(out.ladder, { rows: [
+    assert.equal(out.ladder, null, 'Codex round 1: an F1 recording not fully watched (any session) holds the table back');
+    const clear = (await banners()).banners[0];
+    assert.deepEqual(clear.ladder, { rows: [
         { pos: 1, name: 'Lando Norris', value: '390', followed: false },
         { pos: 2, name: 'Oscar Piastri', value: '366', followed: true },
         { pos: 3, name: 'Max Verstappen', value: '341', followed: false }] });
@@ -385,4 +387,40 @@ test('Codex medium: a follow whose first league\'s roster lacks the team keeps i
         assert.deepEqual(asked, ['https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/teams/359/schedule']);
         assert.equal(out.events.filter(e => e.status === 'finished').length, 5);
     } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
+});
+
+test('Codex high: the ladder is judged over the competition, not the five listed finals', async () => {
+    const shown = arsenal(await banners());
+    assert.ok(shown.ladder, 'nothing recorded: shown');
+    // the team's schedule unread (timed out, cold): its results are not all known
+    const unread = { ...sources(), schedule: async () => null };
+    assert.equal(arsenal(await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: unread })).ladder, null, 'schedule unread');
+    // the sixth-newest final (not listed) recorded and unwatched: still in the table
+    let out = arsenal(await banners({ recordings: [rec(41, id(1), { started_at: NOW - 40 * DAY })] }));
+    assert.equal(out.events.some(e => e.id === id(1)), false, 'not listed');
+    assert.equal(out.ladder, null, 'a dropped final');
+    // another EPL game, not the team's, recorded and unwatched
+    assert.equal(arsenal(await banners({ recordings: [rec(42, 'espn:soccer/eng.1:c999', { started_at: NOW - 10 * DAY })] })).ladder, null, 'another game of the league');
+    // a guide recording naming no game whose title names a team of the table
+    assert.equal(arsenal(await banners({ recordings: [rec(43, null, { title: 'Liverpool v Chelsea', started_at: NOW - 10 * DAY })] })).ladder, null, 'unnamed, titled');
+    // not counted: watched; another competition's game; one older than the season window
+    out = arsenal(await banners({ recordings: [rec(44, 'espn:soccer/eng.1:c998', { started_at: NOW - 10 * DAY, watched: true }),
+        rec(45, 'espn:basketball/nba:c1', { started_at: NOW - 10 * DAY }), rec(46, 'espn:soccer/eng.1:c997', { started_at: NOW - 200 * DAY })] }));
+    assert.ok(out.ladder, 'watched, other competition, out of the window');
+});
+
+test('Codex high: F1, a finished unwatched sprint holds the drivers\' table back while the Grand Prix is still ahead', async () => {
+    const withSprint = () => {
+        const p = f1Page();
+        p.value.weekend.sessions.unshift({ id: 'sprint', name: 'Sprint', start: NOW - DAY, end: NOW - DAY + H, status: 'done', card: 'espn:racing/f1:s22' });
+        return p;
+    };
+    const out = (await banners({ f1Page: async () => withSprint(), recordings: [rec(51, 'espn:racing/f1:s22', { started_at: NOW - DAY })] })).banners[0];
+    const weekend = out.events.find(e => e.id === 'espn:racing/f1:r22');
+    assert.equal(weekend.status, 'scheduled');
+    assert.equal(weekend.sessions[0].watch.state, 'unwatched');
+    assert.equal(out.ladder, null);
+    // no last race known: no ladder
+    const p = f1Page(); p.facts.lastRace = null;
+    assert.equal((await banners({ f1Page: async () => p })).banners[0].ladder, null);
 });
