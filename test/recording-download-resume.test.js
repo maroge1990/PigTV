@@ -235,3 +235,57 @@ test('the share reader refuses a file that is no longer the one named (exit 3, n
     assert.equal(rewritten.status, 3);
     assert.equal(rewritten.stdout.length, 0);
 });
+
+// Codex sign-off of the #374 fixes: a file rewritten in place (size and modified time kept) while its bytes are being read
+// never reaches the client whole: the last chunk is held until the file is checked again after the read, so the answer is
+// cut short and a resumed download never joins two versions.
+const BIG = 32 * 1024 * 1024;
+function rewriteInPlace(file, stamp, byte) {
+    const fd = fs.openSync(file, 'r+');
+    fs.writeSync(fd, Buffer.alloc(BIG, byte), 0, BIG, 0);
+    fs.closeSync(fd);
+    fs.utimesSync(file, stamp, stamp);
+}
+
+test('the share reader checks the file again after the read: rewritten meanwhile, it stops short (exit 3)', async () => {
+    const { spawn } = require('node:child_process');
+    const { versionOfStat } = load('services/shareFsWorker');
+    const file = path.join(sandbox, 'child-big.bin');
+    const stamp = new Date('2026-12-01T10:00:00Z');
+    fs.writeFileSync(file, Buffer.alloc(BIG, 1));
+    fs.utimesSync(file, stamp, stamp);
+    const version = versionOfStat(fs.statSync(file, { bigint: true }));
+    const child = spawn(process.execPath, [path.join(sandbox, 'server/services/recordingReaderChild.js'), file, '0', String(BIG - 1), version],
+        { stdio: ['ignore', 'pipe', 'ignore'] });
+    const first = await new Promise((resolve) => child.stdout.once('data', resolve));
+    child.stdout.pause(); // the child blocks on a full pipe, part-way through the file
+    await new Promise(r => setTimeout(r, 50));
+    rewriteInPlace(file, stamp, 2);
+    assert.equal(fs.statSync(file, { bigint: true }).mtimeNs, BigInt(stamp.getTime()) * 1000000n);
+    let got = first.length;
+    child.stdout.on('data', (c) => { got += c.length; });
+    child.stdout.resume();
+    const [code] = await once(child, 'close');
+    assert.equal(code, 3);
+    assert.ok(got < BIG, `stopped short (${got} of ${BIG})`);
+});
+
+test('a local read checks the file again after the read: rewritten meanwhile, the answer is cut short', async () => {
+    const segments = load('services/recordingSegments');
+    fs.mkdirSync(segments.workRoot(), { recursive: true });
+    const { id, file } = completedMp4(path.relative(sandbox, path.join(segments.workRoot(), 'local-big.mp4')), Buffer.alloc(BIG, 1));
+    const stamp = new Date('2026-12-01T10:00:00Z');
+    fs.utimesSync(file, stamp, stamp);
+    const r = await fetch(`${base}/api/recordings/${id}/media.mp4`, { headers: { Authorization: `Bearer ${token}`, Range: 'bytes=0-' } });
+    assert.equal(r.status, 206);
+    const reader = r.body.getReader();
+    let got = (await reader.read()).value.length;
+    await new Promise(res => setTimeout(res, 100)); // the server is held by back-pressure, part-way through
+    rewriteInPlace(file, stamp, 2);
+    let cut = false;
+    try {
+        for (;;) { const { done, value } = await reader.read(); if (done) break; got += value.length; }
+    } catch { cut = true; }
+    assert.ok(cut || got < BIG, `cut short (${got} of ${BIG})`);
+    assert.ok(got < BIG, `never the whole file (${got} of ${BIG})`);
+});

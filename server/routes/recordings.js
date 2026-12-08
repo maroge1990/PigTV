@@ -4,6 +4,7 @@ const fs = require('fs');
 const fsp = require('fs').promises;
 const path = require('path');
 const { pipeline } = require('stream/promises');
+const { Transform } = require('stream');
 const { requireAuth } = require('../auth');
 const recordingEngine = require('../services/recordingEngine');
 const { recordings: recordingsDb } = require('../db/recordingsDb');
@@ -37,9 +38,9 @@ async function fileThere(p) { return Boolean(await segments.ioFor(p).stat(p)); }
 // Pipe a file to the response, closing the file whatever happens. A player that
 // seeks abandons its range request part-way, which is ordinary and not logged;
 // anything else (a read error on the share) goes to the caller's error path.
-async function sendFileRange(stream, res) {
+async function sendFileRange(stream, res, through = null) {
     try {
-        await pipeline(stream, res);
+        await (through ? pipeline(stream, through, res) : pipeline(stream, res));
     } catch (err) {
         if (err.code === 'ERR_STREAM_PREMATURE_CLOSE' || res.destroyed) return;
         throw err;
@@ -75,7 +76,26 @@ async function sendBytes(req, res, filePath, start, end, identity = null) {
             'Last-Modified', 'ETag']) res.removeHeader(name);
         throw err;
     }
-    await sendFileRange(handle.createReadStream({ start, end }), res); // the stream closes the handle
+    // Codex sign-off of the #374 fixes: the file is checked again once every byte is read, and the last chunk goes only
+    // if it is still that version (a rewrite in place while it was read cuts the answer short: never two versions in one).
+    const checked = holdLastUntil(async () => versionOfStat(await handle.stat({ bigint: true })) === identity);
+    try {
+        await sendFileRange(handle.createReadStream({ start, end, autoClose: false }), res, checked);
+    } finally {
+        await handle.close().catch(() => {});
+    }
+}
+
+/** Passes chunks on one behind; the last goes only once `stillSame()` says the file was not changed meanwhile. */
+function holdLastUntil(stillSame) {
+    let held = null;
+    return new Transform({
+        transform(chunk, _enc, done) { const out = held; held = chunk; done(null, out || undefined); },
+        flush(done) {
+            stillSame().then((same) => same ? done(null, held || undefined)
+                : done(Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' })), done);
+        }
+    });
 }
 
 // #374: the validators of the file serveWithRangeSupport answers with, and the request's conditions on them (RFC 9110).

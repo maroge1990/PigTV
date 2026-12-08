@@ -17,16 +17,30 @@ try {
     fd = fs.openSync(file, 'r');
     if (expected && versionOfStat(fs.fstatSync(fd, { bigint: true })) !== expected) process.exit(3);
 } catch (e) { process.exit(2); }
-const input = fs.createReadStream(null, { fd, start, end, highWaterMark: 256 * 1024 });
+const input = fs.createReadStream(null, { fd, start, end, highWaterMark: 256 * 1024, autoClose: false });
 input.on('error', () => process.exit(2));
-input.on('data', (chunk) => {
-    if (STALL_AFTER && sent >= STALL_AFTER) { input.pause(); return Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); }
+// Codex sign-off of the #374 fixes: chunks go one behind; the last goes only once the open file is checked again after
+// every byte was read. A file rewritten in place meanwhile exits 3 short of the end (the server cuts the answer), so a
+// download never joins two versions.
+let held = null;
+const send = (chunk) => {
     sent += chunk.length;
     if (!process.stdout.write(chunk)) {
         input.pause();
         process.stdout.once('drain', () => input.resume());
     }
+};
+input.on('data', (chunk) => {
+    if (STALL_AFTER && sent >= STALL_AFTER) { input.pause(); return Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); }
+    if (held) send(held);
+    held = chunk;
 });
-input.on('end', () => process.stdout.end(() => process.exit(0)));
+input.on('end', () => {
+    try {
+        if (expected && versionOfStat(fs.fstatSync(fd, { bigint: true })) !== expected) process.exit(3);
+    } catch (e) { process.exit(2); }
+    if (held) send(held);
+    process.stdout.end(() => process.exit(0));
+});
 // The server went away (the response closed): nothing left to write to.
 process.stdout.on('error', () => process.exit(0));
