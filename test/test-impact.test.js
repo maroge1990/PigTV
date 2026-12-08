@@ -142,6 +142,9 @@ test('the tracer notes what each test file and its node children read, even a ch
 
 // A throwaway git repo holding copies of the selector and tracer: what they do against real commits,
 // independent of this checkout's history (GitHub's checkout is shallow).
+// The candidate image has no git (CI runs the suite there): the tests that build a git repo skip without one.
+const NO_GIT = spawnSync('git', ['--version']).status !== 0 && 'git is not installed';
+
 function gitRepo() {
     const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-impact-git-')));
     for (const d of ['scripts', 'test', 'server']) fs.mkdirSync(path.join(repo, d));
@@ -158,7 +161,7 @@ function gitRepo() {
     return { repo, env, git, impact, done: () => fs.rmSync(repo, { recursive: true, force: true }) };
 }
 
-test('--head plans from the commit the gate exports, not whatever HEAD is by then (Codex high)', () => {
+test('--head plans from the commit the gate exports, not whatever HEAD is by then (Codex high)', { skip: NO_GIT }, () => {
     const r = gitRepo();
     try {
         fs.writeFileSync(path.join(r.repo, 'test', 'a.test.js'), "require('../server/x.js');\n");
@@ -177,7 +180,7 @@ test('--head plans from the commit the gate exports, not whatever HEAD is by the
     } finally { r.done(); }
 });
 
-test('only the gate makes a trusted map: a local record is never clean, whatever the tree did (Codex high)', () => {
+test('only the gate makes a trusted map: a local record is never clean, whatever the tree did (Codex high)', { skip: NO_GIT }, () => {
     const cases = {
         'nothing changes': '',
         'a commit lands during the run': "require('child_process').execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'during']);",
@@ -199,7 +202,7 @@ test('only the gate makes a trusted map: a local record is never clean, whatever
     }
 });
 
-test('a --head plan takes the test files and what exists from that commit, not the checkout (Codex high)', () => {
+test('a --head plan takes the test files and what exists from that commit, not the checkout (Codex high)', { skip: NO_GIT }, () => {
     const r = gitRepo();
     const mapFile = path.join(r.repo, '..', `${path.basename(r.repo)}-map.json`);
     try {
@@ -238,7 +241,7 @@ test('the MacBook gate resolves HEAD once and exports, plans and stamps that one
     assert.match(gate, /set -o pipefail; git archive/, 'a failed export fails the gate');
 });
 
-test('paths git would quote (not ASCII) still count: the test list and the diff are read NUL-separated (Codex medium)', () => {
+test('paths git would quote (not ASCII) still count: the test list and the diff are read NUL-separated (Codex medium)', { skip: NO_GIT }, () => {
     const r = gitRepo();
     const mapFile = path.join(r.repo, '..', `${path.basename(r.repo)}-map.json`);
     try {
@@ -258,7 +261,7 @@ test('paths git would quote (not ASCII) still count: the test list and the diff 
     } finally { fs.rmSync(mapFile, { force: true }); r.done(); }
 });
 
-test('in commit mode the gate plans with the pinned commit\'s own selector, not the checkout\'s (Codex high)', () => {
+test('in commit mode the gate plans with the pinned commit\'s own selector, not the checkout\'s (Codex high)', { skip: NO_GIT }, () => {
     const r = gitRepo();
     const mapFile = path.join(r.repo, '.test-impact.json');
     const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-fake-ssh-'));
