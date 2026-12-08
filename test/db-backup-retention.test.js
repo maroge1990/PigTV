@@ -491,6 +491,34 @@ test('#366 (Codex sign-off of 0911): a stale marker goes only after the set-asid
     assert.ok(!fs.existsSync(`${left}.pending`), 'removed once a folder sync succeeded');
 });
 
+test('#366 (Codex sign-off of 0912): the cleanup reads a marker once: a read that fails after one naming another inode sets nothing aside', async () => {
+    const { dbPath } = fixture();
+    const now = Date.UTC(2026, 10, 2, 3);
+    const { dir, left } = await hiddenLeftover(dbPath, now, String(fs.statSync(dbPath).ino)); // names another inode
+    ageAll(dir, path.basename(left), 2 * HOUR);
+    const real = fs.readFileSync;
+    let reads = 0;
+    fs.readFileSync = (p, ...a) => {
+        if (String(p).endsWith('.pending') && ++reads > 1) throw Object.assign(new Error('EIO: injected'), { code: 'EIO' });
+        return real(p, ...a);
+    };
+    try { dbBackup.prune(dir); } finally { fs.readFileSync = real; }
+    assert.ok(fs.existsSync(left), 'the snapshot it does not name is not set aside');
+    assert.ok(!fs.existsSync(`${left}.unconfirmed`));
+});
+
+test('#366 (Codex sign-off of 0912): an unsupported folder sync never lets the cleanup remove a marker', async () => {
+    const { dbPath } = fixture();
+    const now = Date.UTC(2026, 10, 2, 3);
+    const { dir, left } = await hiddenLeftover(dbPath, now, '');
+    ageAll(dir, path.basename(left), 2 * HOUR);
+    const restore = injectFsync('dir', process.platform === 'win32' ? 'EPERM' : 'EINVAL');
+    try { dbBackup.prune(dir); } finally { restore(); }
+    assert.ok(fs.existsSync(`${left}.unconfirmed`), 'set aside');
+    assert.ok(fs.existsSync(`${left}.pending`), 'the marker stays: the rename is not known to be on disk');
+    assert.ok(!listed(dbPath).includes(path.basename(left)));
+});
+
 test('0902: a folder sync the platform does not support (allow-listed) lets the backup and pruning go ahead', async () => {
     const { dbPath } = fixture();
     const day0 = Date.UTC(2026, 10, 2, 3); // a Monday
