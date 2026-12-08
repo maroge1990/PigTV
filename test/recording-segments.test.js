@@ -955,12 +955,17 @@ part('stall');
 // ends the part and 0499's continuation resumes it on the same provider.
 test('#274: a single-provider capture that goes silent is noticed, ended, and continues in a new epoch on the same provider', async () => {
     tuning.endGraceMs = 0;
-    tuning.stallMs = 1500;
+    // 2.5 s, not 1.5: the first test of its process (since the split) on a loaded gate could see its part stall and end
+    // before it looked (Mac gate, 8 Dec: "its part is watched", 0 !== 1).
+    tuning.stallMs = 2500;
     tuning.stallCheckMs = 250; // sampled well inside the limit (0576 review L6)
     setBehaviour(url.A, 'stall');
     const s = due({ windowMs: 60000 });
-    await until(() => captures().length === 1 && rowsOf(s.id).length === 1, 'recording');
+    // Looked at as soon as the engine has the part (spawnPart starts its watchdog with it), not once the fake ffmpeg
+    // has started and written its first segment, which a loaded machine can take most of stallMs to do.
+    await until(() => engine.listActive().some(r => r.id === s.id), 'started');
     assert.equal(engine._stallWatchCount(), 1, 'its part is watched');
+    await until(() => captures().length === 1 && rowsOf(s.id).length === 1, 'recording');
     setBehaviour(url.A, 'ok'); // the next run (the fake reads this when it starts) is healthy
     await until(() => captures().length === 2 && engine.listActive().some(r => r.id === s.id), 'continued after the stall', 15000);
     const rows = rowsOf(s.id);
