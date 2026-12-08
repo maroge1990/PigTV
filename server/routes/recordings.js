@@ -31,6 +31,10 @@ const isUnresponsive = (err) => Boolean(err && err.code === 'SHARE_UNRESPONSIVE'
 // #374: the file was replaced between the look that made the answer's ETag and the read: nothing was sent; ask again.
 const changedWhileRead = (err, res) => Boolean(err && err.code === 'FILE_CHANGED' && !res.headersSent
     && res.status(503).set('Retry-After', '1').json({ error: 'The recording changed while it was read. Try again.' }));
+// #374 (Codex round 9): a recording moved (appdata to the share) between reading its row and opening its file: its old
+// file is gone, but the recording is not. A 503 the client retries (it then gets the new file), never a 404 or 500.
+const moved = (rec) => { const now = recordingsDb.getById(rec.id); return Boolean(now && now.file_path && now.file_path !== rec.file_path); };
+const answerMoved = (res) => res.status(503).set('Retry-After', '1').json({ error: 'The recording moved while it was read. Try again.' });
 /** Is there a file at `p`? Rejects with SHARE_UNRESPONSIVE when the share does not answer. */
 async function fileThere(p) { return Boolean(await segments.ioFor(p).stat(p)); }
 
@@ -219,14 +223,14 @@ function preconditionStatus(req, etag, lastModifiedMs) {
 // remux) — the byte-range mechanics are identical, only the content type
 // and which file differ. Async to avoid blocking the event loop on slow
 // network shares (SMB); callers must await it.
-async function serveWithRangeSupport(req, res, filePath, contentType, { finished = true } = {}) {
+async function serveWithRangeSupport(req, res, filePath, contentType, { finished = true, movedAway = () => false } = {}) {
     // #289: bounded for a file on the share. #374: which file it is (device, inode, size, times), not only its size: the
     // validators below come from it, and the bytes are read only from that very file (sendBytes).
     // D-83: a finished recording is never written in place (every writer makes a new file and renames it into place); its
     // file is made read-only here too (best effort), so nothing else can change the bytes a strong ETag names.
     if (finished) await segments.ioFor(filePath).protect(filePath).catch((err) => { if (isUnresponsive(err)) throw err; });
     const identity = await segments.ioFor(filePath).identity(filePath);
-    if (!identity) return res.status(404).json({ error: 'Recording file not found' });
+    if (!identity) return movedAway() ? answerMoved(res) : res.status(404).json({ error: 'Recording file not found' });
     const [, , size, mtimeNs] = identity.split(':');
     const fileSize = Number(size);
     // Validators, so a client can resume an interrupted download (iPad offline downloads: URLSession keeps resume data
@@ -340,12 +344,12 @@ router.get('/:id/stream', async (req, res) => {
         if (rec.status === 'recording' && rec.work_dir) {
             return res.status(409).json({ error: 'Recording is not finished yet' });
         }
-        if (!(await fileThere(rec.file_path))) return res.status(404).json({ error: 'Recording file not found' });
+        if (!(await fileThere(rec.file_path))) return moved(rec) ? answerMoved(res) : res.status(404).json({ error: 'Recording file not found' });
         // 0192: once prepared (audit R06) the recording itself is an MP4.
         const isMp4 = path.extname(rec.file_path).toLowerCase() === '.mp4';
         const ext = path.extname(rec.file_path).toLowerCase();
         await serveWithRangeSupport(req, res, rec.file_path, isMp4 ? 'video/mp4' : ext === '.ts' ? 'video/mp2t' : 'video/x-matroska',
-            { finished: rec.status === 'completed' });
+            { finished: rec.status === 'completed', movedAway: () => moved(rec) });
     } catch (err) {
         if (isUnresponsive(err)) return res.status(503).json({ error: NOT_RESPONDING });
         if (changedWhileRead(err, res)) return;
@@ -361,18 +365,20 @@ router.get('/:id/stream', async (req, res) => {
 // /:id/playback below; served here directly too so a client that already
 // has the URL cached doesn't need a resolve round-trip on every play.
 router.get('/:id/media.mp4', async (req, res) => {
+    let rec = null;
     try {
-        const rec = recordingsDb.getById(parseInt(req.params.id));
+        rec = recordingsDb.getById(parseInt(req.params.id));
         if (!rec) return res.status(404).json({ error: 'Recording not found' });
         if (rec.status !== 'completed') {
             return res.status(409).json({ error: 'Recording is not finished yet' });
         }
 
         const filePath = await recordingEngine.ensureNativePlayback(rec);
-        await serveWithRangeSupport(req, res, filePath, 'video/mp4');
+        await serveWithRangeSupport(req, res, filePath, 'video/mp4', { movedAway: () => moved(rec) });
     } catch (err) {
         if (isUnresponsive(err)) return res.status(503).json({ error: NOT_RESPONDING });
         if (changedWhileRead(err, res)) return;
+        if (rec && !res.headersSent && moved(rec)) return answerMoved(res);
         // A file the share does not have is a 404, as for /stream and /download (not a server error).
         if (err.message === 'Recording file is missing' && !res.headersSent) return res.status(404).json({ error: err.message });
         console.error('[Recordings] Native media error:', err.message);

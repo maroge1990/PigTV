@@ -397,3 +397,52 @@ test('a local file moved away between the look and the open is a 503 without its
         assert.equal(r.headers.get('content-range'), null);
     } finally { shareFs.local.identity = real; }
 });
+
+// Codex round 9 of #374: a recording moved to the share between reading its row and looking at its file was a 404 (the
+// old file is gone) or a 500; the recording is still there, so it is a 503 the client asks again, and then gets the new file.
+for (const what of ['media.mp4', 'stream']) {
+    test(`a recording moved between reading its row and looking at its file is a 503 to ask again (${what}), then the new file`, async () => {
+        const shareFs = load('services/shareFs');
+        const segments = load('services/recordingSegments');
+        const { recordings } = load('db/recordingsDb');
+        fs.mkdirSync(segments.workRoot(), { recursive: true });
+        const { id, file } = completedMp4(path.relative(sandbox, path.join(segments.workRoot(), `moving-row-${what}.mp4`)), content);
+        const target = path.join(sandbox, `moved-row-${what}.mp4`);
+        const real = shareFs.local.protect;
+        shareFs.local.protect = async (f) => {
+            if (f === file) { // the move lands right after the row was read
+                fs.copyFileSync(file, target);
+                recordings.setSegmentFields(id, { file_path: target });
+                fs.unlinkSync(file);
+            }
+            return real(f);
+        };
+        try {
+            const r = await get(id, { Range: 'bytes=0-9' }, what);
+            assert.equal(r.status, 503);
+            assert.equal(r.headers.get('retry-after'), '1');
+        } finally { shareFs.local.protect = real; }
+        const again = await get(id, {}, what);
+        assert.equal(again.status, 200);
+        assert.deepEqual(again.body, content);
+    });
+}
+
+test('a recording whose file is gone and was not moved is still a 404', async () => {
+    const { id, file } = completedMp4('gone-for-good.mp4', content);
+    fs.unlinkSync(file);
+    assert.equal((await get(id, {}, 'stream')).status, 404);
+});
+
+test('the share reader treats a named file gone before its open as changed (exit 3), not unreadable', () => {
+    const { spawnSync } = require('node:child_process');
+    const file = path.join(sandbox, 'child-gone.bin');
+    fs.writeFileSync(file, content);
+    const identity = load('services/shareFsWorker').identityOfStat(fs.statSync(file, { bigint: true }));
+    fs.unlinkSync(file);
+    const child = path.join(sandbox, 'server/services/recordingReaderChild.js');
+    const r = spawnSync(process.execPath, [child, file, '0', '9', identity]);
+    assert.equal(r.status, 3);
+    assert.equal(r.stdout.length, 0);
+    assert.equal(spawnSync(process.execPath, [child, file, '0', '9']).status, 2); // no identity named: unreadable, as before
+});

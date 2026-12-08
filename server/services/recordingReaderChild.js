@@ -16,7 +16,7 @@ let fd;
 try {
     fd = fs.openSync(file, 'r');
     if (expected && identityOfStat(fs.fstatSync(fd, { bigint: true })) !== expected) process.exit(3);
-} catch (e) { process.exit(2); }
+} catch (e) { process.exit(expected && e.code === 'ENOENT' ? 3 : 2); } // #374: a name gone since the look is a changed file
 const input = fs.createReadStream(null, { fd, start, end, highWaterMark: 256 * 1024, autoClose: false });
 input.on('error', () => process.exit(2));
 // Codex sign-off of the #374 fixes: chunks go one behind; the last goes only once the open file is checked again after
