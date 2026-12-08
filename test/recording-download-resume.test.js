@@ -321,3 +321,28 @@ test('a finished recording is served read-only with a strong ETag; one still bei
     assert.equal(resumed.status, 200, 'a weak validator never resumes');
     assert.equal(resumed.body.length, content.length);
 });
+
+test('a response the client closed before the first write ends the read at once (the file is closed, nothing waits)', async () => {
+    const http = require('node:http');
+    const { Readable } = require('node:stream');
+    const { sendChecked } = load('routes/recordings')._test;
+    let finished;
+    const local = http.createServer((req, res) => {
+        res.setHeader('Content-Length', String(BIG));
+        req.socket.destroy(); // gone before anything was written
+        finished = (async () => {
+            if (!res.closed) await once(res, 'close'); // its close has been and gone
+            const started = Date.now();
+            const chunks = (function* () { for (let i = 0; i < 64; i++) yield Buffer.alloc(BIG / 64, 1); })();
+            await sendChecked(Readable.from(chunks), res, async () => true);
+            return Date.now() - started;
+        })();
+    });
+    local.listen(0, '127.0.0.1');
+    await once(local, 'listening');
+    await fetch(`http://127.0.0.1:${local.address().port}/`).catch(() => null);
+    while (!finished) await new Promise(r => setTimeout(r, 10));
+    const took = await Promise.race([finished, new Promise(r => setTimeout(() => r('still waiting'), 3000))]);
+    local.close();
+    assert.notEqual(took, 'still waiting', 'sendChecked returned');
+});

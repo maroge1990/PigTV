@@ -93,6 +93,7 @@ async function sendBytes(req, res, filePath, start, end, identity = null) {
 
 /** The response is ready for more, or it closed. */
 const drainedOrClosed = (res) => new Promise((resolve) => {
+    if (res.destroyed || res.closed) return resolve(); // already gone: no drain or close is coming
     const done = () => { res.off('drain', done); res.off('close', done); resolve(); };
     res.on('drain', done);
     res.on('close', done);
@@ -106,6 +107,7 @@ async function sendChecked(stream, res, stillSame) {
     let held = null, sentAny = false;
     try {
         for await (const chunk of stream) {
+            if (res.destroyed || res.closed) return; // the client went (before or between writes): the caller closes the file
             if (held) {
                 sentAny = true;
                 if (!res.write(held)) await drainedOrClosed(res);
