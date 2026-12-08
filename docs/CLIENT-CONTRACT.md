@@ -1331,8 +1331,9 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   delayed score when there is one. A final in the last 12 hours that is not a C-R card has neither (it may be ahead of
   the account's score delay).
 - `watch` is this login's: `none` (no recording of the game), `unwatched` (recorded or recording, no position),
-  `partial` (some of it watched), `watched` (every part marked watched); a failed recording does not count. `recordingId`,
-  `positionSec`, `durationSec` are the first part's. Each session has its own `watch`.
+  `partial` (some of it watched), `watched` (every part marked watched); a failed recording does not count. Every
+  recording counts (not only the library list's newest), whether it names the game itself or through its schedule.
+  `recordingId`, `positionSec`, `durationSec` are the first part's. Each session has its own `watch`.
 - Spoilers, by the server: `result` and `score` are null when `spoilerFree`, or the event or one of its sessions is
   `unwatched` or `partial`. `ladder` is null when `spoilerFree` or any listed finished event is. Recordings that cannot
   be read: every `result`, `score` and `ladder` null and every `watch` `none`.

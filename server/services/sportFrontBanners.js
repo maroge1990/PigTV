@@ -10,7 +10,7 @@
  *                                stale-while-refreshing (sportPageCache), a cold read waited on at most WAIT_MS
  *   the league / NFL page        the ladder (C-T standings; C-Q divisions), through their own caches, the same short wait
  *   the F1 page                  the weekend (sessions, circuit map), the last race's finishing order, the drivers' table
- *   recordings + positions       each event's watch state for this login (recordingEngine.listRecordings)
+ *   recordings + positions       each event's watch state for this login (recordingsDb.recordings.watchRows: every one)
  * Cricket, tennis, golf, UFC and other motorsport follows: C-R's cards only, no result, no ladder, no sessions.
  *
  * Spoilers, applied here: `result` and `score` are null when the account is spoiler-free, or the event (or one of its
@@ -76,7 +76,8 @@ function defaultSources({ userId, now, events, ended }) {
     return {
         follows: () => require('./sportPagePrefs').follows(userId),
         front: (matches) => require('./sportFront').front({ userId, events, ended, now, matches }),
-        recordings: () => require('./recordingEngine').listRecordings(userId),
+        // every recording, not the library's newest 500; the schedule link read in the same query (a failure throws: fail closed)
+        recordings: () => require('../db/recordingsDb').recordings.watchRows(userId),
         schedule: (league, name) => (fixturesOn() ? teamSchedule(league, name, now) : null),
         leaguePage: (league) => (fixturesOn() ? require('./sportPageLeague').page(league, now, { registerImage, coldWaitMs: WAIT_MS }) : null),
         nflPage: () => (fixturesOn() ? require('./sportPageNFL').page(now, { registerImage, coldWaitMs: WAIT_MS }) : null),

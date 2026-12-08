@@ -276,3 +276,59 @@ test('route with follows: the real sources answer, one banner per follow, ESPN a
     for (const b of body.banners) { assert.deepEqual(b.events, []); assert.equal(b.ladder, null); assert.equal(b.featured, null); }
     assert.ok(asked.every(u => u.startsWith('https://site.api.espn.com/') || u.startsWith('https://sports.core.api.espn.com/')), asked.join(' '));
 });
+
+// ---- Codex round 1 ------------------------------------------------------------------------------------------------------
+
+/** The banners with the real recordings source (this sandbox's database), every other source stubbed. */
+function realRecordings(opts = {}) {
+    const s = sources(opts);
+    delete s.recordings;
+    return load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: s });
+}
+function insertRecording({ startedAt, gameId = null, scheduledId = null, status = 'completed', title = 'A recording', sourceId = 1, item = 'x', endedAt = null }) {
+    const db = load('db/sqlite').getDb();
+    return Number(db.prepare(`INSERT INTO recordings (scheduled_id, title, file_path, started_at, ended_at, status, sport_game_id, source_id, channel_item_id)
+        VALUES (?, ?, '/r.mp4', ?, ?, ?, ?, ?, ?)`).run(scheduledId, title, startedAt, endedAt, status, gameId, sourceId, item).lastInsertRowid);
+}
+function insertSchedule({ gameId = null, start = NOW - 30 * DAY, end = NOW - 30 * DAY + 2 * H, status = 'completed', sourceId = 1, item = 'x' }) {
+    const db = load('db/sqlite').getDb();
+    return Number(db.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, program_start, program_end, status, created_at, sport_game_id)
+        VALUES ('A schedule', ?, ?, ?, ?, ?, ?, ?)`).run(sourceId, item, start, end, status, NOW, gameId).lastInsertRowid);
+}
+function clearRecordings() {
+    const db = load('db/sqlite').getDb();
+    db.exec('DELETE FROM recordings; DELETE FROM scheduled_recordings; DELETE FROM recording_positions;');
+}
+
+test('Codex high: an old unwatched recording past the library\'s 500 newest still hides its game\'s result (no list limit)', async () => {
+    clearRecordings();
+    const old = insertRecording({ startedAt: NOW - 20 * DAY, gameId: id(3) });
+    const db = load('db/sqlite').getDb();
+    const many = db.prepare(`INSERT INTO recordings (title, file_path, started_at, status) VALUES ('Other', '/o.mp4', ?, 'completed')`);
+    db.transaction(() => { for (let i = 0; i < 500; i++) many.run(NOW - DAY + i); })();
+    try {
+        const out = arsenal(await realRecordings());
+        const e = out.events.find(x => x.id === id(3));
+        assert.equal(e.watch.state, 'unwatched');
+        assert.equal(e.watch.recordingId, old);
+        assert.equal(e.result, null);
+        assert.equal(e.score, null);
+        assert.equal(out.ladder, null);
+    } finally { clearRecordings(); }
+});
+
+test('Codex high: a recording linked to its game only through its schedule counts, even when the library\'s link lookup fails', async () => {
+    clearRecordings();
+    const sched = insertSchedule({ gameId: id(3) });
+    insertRecording({ startedAt: NOW - 20 * DAY, scheduledId: sched });
+    const scheduled = load('db/recordingsDb').scheduled;
+    const gameIds = scheduled.gameIds;
+    scheduled.gameIds = () => { throw new Error('database is locked'); };
+    try {
+        const out = arsenal(await realRecordings());
+        const e = out.events.find(x => x.id === id(3));
+        assert.equal(e.watch.state, 'unwatched');
+        assert.equal(e.result, null);
+        assert.equal(e.score, null);
+    } finally { scheduled.gameIds = gameIds; clearRecordings(); }
+});

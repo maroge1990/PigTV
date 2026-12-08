@@ -809,6 +809,26 @@ const recordings = {
             map.set(r.recording_id, { position_sec: r.position_sec, watched: !!r.watched });
         }
         return map;
+    },
+
+    /**
+     * #21 (C-Z, Codex round 1, high): every recording that has not failed, for the front page banners' spoiler guard: no
+     * limit (the library list's 500 newest would drop an old unwatched game), its game its own else its schedule's (the
+     * link read in the same query, so a failure throws and the banners fail closed), its schedule's guide slot and
+     * channel identity, and this login's position. Throws when it cannot be read.
+     */
+    watchRows(userId) {
+        initSchema();
+        return getDb().prepare(`
+            SELECT r.id, r.scheduled_id, r.status, r.part, r.title, r.duration_sec, r.started_at, r.ended_at,
+                   r.source_id, r.channel_item_id, COALESCE(r.sport_game_id, s.sport_game_id) AS gameId,
+                   s.channel_stable_id, s.program_start, s.program_end, s.program_end_original,
+                   COALESCE(p.position_sec, 0) AS position_sec, COALESCE(p.watched, 0) AS watched
+            FROM recordings r
+            LEFT JOIN scheduled_recordings s ON s.id = r.scheduled_id
+            LEFT JOIN recording_positions p ON p.recording_id = r.id AND p.user_id = ?
+            WHERE r.status <> 'failed'
+        `).all(String(userId)).map(x => ({ ...x, watched: !!x.watched }));
     }
 };
 
