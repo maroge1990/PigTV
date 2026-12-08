@@ -925,10 +925,15 @@ reviews.
 - **Choice:** Mark, 23 Nov 2026 ("Turn it on"), held until #371 was signed off; confirmed 8 Dec 2026: from 0924
   `ingestReconnectRenewal` defaults on. It acts only on plays with in-stream recovery and the shared connection on.
 - **Turning it off:** Settings → Playback → Stream recovery → untick "Renew timeline after a reconnect" (new plays;
-  explicit off is 0903's relay, pinned by the model test). A value saved before 0924 still wins over the default.
-- **What to watch on Status:** relay reasons `reconnected` (a renewal landed), `renewal-failed` (it did not: also an
-  interruption row with that reason), `renewal-budget` and `renewal-primary-fallback`; a play that ends with
-  `no-candidate` straight after a `renewal-failed` is the case to report.
+  explicit off is 0903's relay, pinned by the model test). A stored value wins over the default, and every database
+  first started before 0924 stored the old default (false) then: a stored false cannot be told from a deliberate off,
+  so it is kept, and such a server keeps renewal off until the switch is ticked (production was already ticked). Only
+  a database with nothing stored gets the new default (`test/db-retired-settings.test.js`).
+- **What to watch on Status:** relay reason `reconnected` is the renewal's attempt, noted when it begins. It landed
+  when the relay's switch count goes up with no `renewal-failed` after it; `renewal-failed` (also an interruption row
+  with that reason) is an attempt that did not, followed by the ordinary recovery (`promoted`, or `no-candidate` when
+  nothing could take over: the case to report). A play the viewer replaced during the attempt just ends. Also
+  `renewal-budget` and `renewal-primary-fallback`.
 
 ### D-82. The MacBook gate runs the test files a change needs, from a test impact map (4 Dec 2026; Mark)
 

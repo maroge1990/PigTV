@@ -1121,7 +1121,7 @@ test('0924: at the limit (1) a renewal joins the pinned connection: no lease, no
         assert.equal(play.r.closed, false);
         assert.equal(play.r.switches, 1, 'the renewal landed');
         assert.equal(play.r.active.candidate, A);
-        assert.ok(play.notes.includes('reconnected') && !play.notes.includes('renewal-failed'), play.notes.join());
+        assert.deepEqual(play.notes, ['reconnected'], 'reconnected (the attempt), then a switch: the renewal landed');
         assert.deepEqual(play.verdicts, [{ joining: true, lease: false, release: [], sacrificed: [] }], 'a join: no connection asked for, nobody stopped');
         assert.equal(coordinator.listLeases().filter(l => l.purpose === 'viewer').length, 0, 'no viewer lease taken');
     } finally { play.restore(); coordinator.setRecordingsSource(null); await silently(() => play.r.close('test over')); }
@@ -1139,7 +1139,8 @@ test('0924: at the limit (1) a renewal that would need its own connection is not
         assert.deepEqual(renewalStarts, [], 'no renewal leg was started');
         assert.ok(registry.has(kitchen.id) && kitchen.status === 'running' && !kitchen.stopRequested, 'the other viewer was not stopped');
         assert.deepEqual(play.verdicts, [], 'nobody was admitted, so nobody was released');
-        assert.ok(play.notes.includes('renewal-failed'), play.notes.join());
+        assert.deepEqual(play.notes, ['reconnected', 'renewal-failed', 'no-candidate'], 'the attempt is followed by its failure');
+        assert.equal(play.r.switches, 0, 'nothing landed');
         assert.equal(play.r.closed, true, 'with nothing free, the ordinary path ends the play, as a stall would');
         assert.equal(play.r.lastReason.code, 'no-candidate');
         assert.equal(coordinator.listLeases().filter(l => l.purpose === 'viewer').length, 0);
