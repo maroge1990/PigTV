@@ -86,7 +86,12 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   the same fields.
 - `recordings/{id}/markers`: `startMs`/`endMs`.
 - `recordings/{id}/playback` (bearer): `{url: "/api/recordings/{id}/media.mp4", container: "mp4", durationSec}`; `media.mp4`
-  takes `?token=`, supports byte ranges (suffix and past-the-end too) and `+faststart`; `?async=1` is additive. `media.mp4`,
+  takes `?token=` (or the Bearer header), supports byte ranges (suffix and past-the-end too) and `+faststart`; `?async=1` is additive.
+  Since 0924 (#374) `media.mp4` and `/stream` answer with a strong `ETag` (the file's identity: a replaced file never
+  shares it) and `Last-Modified`, evaluate `If-Match`/`If-Unmodified-Since` (412) and `If-None-Match`/`If-Modified-Since`
+  (304) first, and serve a `Range` under `If-Range` only for that very ETag (a date or another tag gets the whole file,
+  200). A file replaced between the look and the read is a 503 with nothing sent (ask again). The iPad's offline
+  downloads fetch `media.mp4` in a background URLSession with the Bearer header and resume with these. `media.mp4`,
   `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
 - `POST /api/playback/resolve` → `strategy` `"direct"` | `"transcode"`. `playbackURL` is under exactly one of
