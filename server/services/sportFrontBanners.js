@@ -160,16 +160,16 @@ function unnamedFor(index, { card, start, end, names, f1 }, now) {
 
 const F1_GUIDE_WORDS = [...F1_TITLE_WORDS, 'gp', 'formula1'];
 const F1_GRACE_MS = 30 * 60 * 1000; // sportPageF1's SESSION_GRACE_MS: an airing may start this far before the session
-const F1_AFTER_MS = 7 * 24 * HOUR_MS, F1_BEFORE_MS = 3 * 24 * HOUR_MS; // a guide recording naming the race's place: its weekend and week
+const F1_AFTER_MS = 7 * 24 * HOUR_MS, F1_BEFORE_MS = 3 * 24 * HOUR_MS; // a guide recording of F1: its weekend and week
 /**
  * Codex sign-off (high): a guide recording naming no game is an F1 session's (`f1: { session, place }`, place the
  * weekend's name), C-R's channels gone from a finished card, when its title is F1's (F1, Formula 1, Grand Prix, GP) and
  * names that session or none (sportsClassify.parseSession; untold counts: cautious), and its airing overlaps the
- * session's (half an hour's grace), or it began within three days before to a week after the session and its title
- * names no place, or names the weekend's (sportsClassify.samePlace; sign-off round 3: a replay may name no place or an alias).
+ * session's (half an hour's grace), or it began within three days before to a week after the session, whatever place its
+ * title names (sign-off rounds 3 and 4: a replay may name no place, an alias, or words the parser takes for a place).
  */
 function f1Fits(r, f1, a, start, end) {
-    const { parseTitle, samePlace } = require('./sportsClassify');
+    const { parseTitle } = require('./sportsClassify');
     const title = ` ${norm(r.title)} `;
     if (!F1_GUIDE_WORDS.some(k => title.includes(` ${k} `))) return false;
     let parsed = null;
@@ -177,14 +177,10 @@ function f1Fits(r, f1, a, start, end) {
     const told = parsed?.session?.id || null, want = f1.session || null;
     if (told && want && told !== want && !(told === 'practice' && want.startsWith('practice')) && told !== 'final') return false;
     if (a.start < end && a.end > start - F1_GRACE_MS) return true;
-    if (!(a.start >= start - F1_BEFORE_MS && a.start <= end + F1_AFTER_MS)) return false;
-    // Codex sign-off round 3 (high): a replay's title can name the place by an alias, or not at all; an F1 recording
-    // begun in the weekend's span counts unless its title names a place that is clearly another (cautious)
-    if (!f1.place || !parsed?.location?.length) return true;
-    let place = [];
-    try { place = parseTitle(f1.place).location || []; } catch { place = []; }
-    if (!place.length) return true;
-    try { return samePlace('F1', parsed.location, place); } catch { return true; }
+    // Codex sign-off rounds 3 and 4 (high): a replay's title may name the place by an alias, or not at all, and the
+    // title parser reads words such as "Full" as a place, so no place in the title is trusted to rule a recording out:
+    // an F1 recording begun in the weekend's span is the session's (cautious; an F1 weekend is a week from the next)
+    return a.start >= start - F1_BEFORE_MS && a.start <= end + F1_AFTER_MS;
 }
 
 const NO_WATCH = Object.freeze({ state: 'none', recordingId: null, positionSec: null, durationSec: null });

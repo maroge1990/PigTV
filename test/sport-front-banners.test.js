@@ -587,3 +587,17 @@ test('Codex sign-off round 3 high: an unwatched March guide recording titled "Au
     assert.equal((await banners({ recordings: [guide] })).banners[0].ladder, null);
     assert.ok((await banners({ recordings: [{ ...guide, watched: true }] })).banners[0].ladder, 'watched: shown');
 });
+
+test('Codex sign-off round 4 high: "F1: Full Race Replay" two days after the race, partly watched, no game and no C-R channel, hides its result', async () => {
+    const p = () => { const x = f1Page(); x.facts.lastRace.name = 'São Paulo Grand Prix'; return x; };
+    const last = p().facts.lastRace;
+    const replay = (rid, title, extra) => rec(rid, null, { scheduled_id: null, source_id: 9, channel_item_id: 'other', title,
+        started_at: last.start + 2 * DAY, ended_at: last.start + 2 * DAY + 2 * H, ...extra });
+    let out = (await banners({ f1Page: async () => p(), recordings: [replay(94, 'F1: Full Race Replay', { position_sec: 1200 })] })).banners[0];
+    let race = out.events.find(e => e.id === last.card);
+    assert.equal(race.watch.state, 'partial');
+    assert.equal(race.result, null);
+    // a replay naming another Grand Prix in the same span: counted too (cautious; it only hides)
+    out = (await banners({ f1Page: async () => p(), recordings: [replay(95, 'Formula 1: Qatar Grand Prix Replay')] })).banners[0];
+    assert.equal(out.events.find(e => e.id === last.card).result, null);
+});
