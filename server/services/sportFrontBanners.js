@@ -234,6 +234,7 @@ function fromCard(g, side, now) {
     const status = cardStatus(g, now);
     if (!status) return null;
     const sides = (g.competitors || []).slice(0, 2).map((c, i) => ({ name: c.name, abbr: c.abbreviation || null, logo: c.logo || null,
+        aliases: teamAliases({ displayName: c.name, shortDisplayName: c.shortName, abbreviation: c.abbreviation }),
         score: Array.isArray(g.scores) && g.scores[i] !== undefined && g.scores[i] !== null && g.scores[i] !== '' ? String(g.scores[i]) : null, winner: null }));
     return { id: g.id, league: g.league, start: g.start, end: Number.isFinite(g.end) ? g.end : null, status, title: g.title || null,
         sides: sides.length === 2 ? sides : null, side, venue: null, card: g, scoresKnown: true };
@@ -321,7 +322,8 @@ function gameEvent(game, { competition, team }) {
         ...(card?.recording ? { recording: card.recording } : {}),
         sessions: [],
         match: { id: game.id, card, start: game.start, end: game.end, status: game.status,
-            names: [...new Set((game.sides || []).flatMap(x => [x.name, ...(x.aliases || [])]))] }
+            // Codex sign-off round 12 (high): a card's sides by their codes too, and the schedule's aliases kept
+            names: [...new Set((game.sides || []).flatMap(x => [x.name, x.abbr, ...(x.aliases || [])]).filter(Boolean))] }
     };
 }
 
@@ -362,7 +364,7 @@ async function teamBanner(follow, ctx, sportLeagues) {
         // the card is the delayed, guide-joined view: its status, scores, channels and recording win; the schedule's venue and
         // winner stay (a winner only counts once the card says finished)
         if (known && fromC.sides) fromC.sides = fromC.sides.map((s, i) => ({ ...s, logo: s.logo || known.sides[i]?.logo || null,
-            abbr: s.abbr || known.sides[i]?.abbr || null, winner: fromC.status === 'finished' ? known.sides[i]?.winner ?? null : null }));
+            abbr: s.abbr || known.sides[i]?.abbr || null, aliases: [...(s.aliases || []), ...(known.sides[i]?.aliases || [])], winner: fromC.status === 'finished' ? known.sides[i]?.winner ?? null : null }));
         if (known) { fromC.venue = known.venue; if (fromC.side === null) fromC.side = known.side; }
         games.set(g.id, fromC);
     }

@@ -707,3 +707,14 @@ test('Codex sign-off round 11 high: a two-letter code ("GB") names a side; the l
     const page = () => { const p = leaguePage(); p.teams[3] = { ...p.teams[3], location: 'LA' }; return p; };
     assert.equal(arsenal(await banners({ leaguePage: async () => page(), recordings: [rec(113, null, { title: 'EPL: LA', started_at: NOW - 10 * DAY })] })).ladder, null);
 });
+
+test('Codex sign-off round 12 high: with a C-R card for the final, a recording titled with a side\'s code ("BRE") still hides it', async () => {
+    const at = NOW - 20 * DAY;
+    const fin = card(id(3), at, 'finished', { end: at + 2 * H, scores: ['0', '1'], channels: [{ name: 'Stan Sport', sourceId: 1, id: 'x' }] });
+    const out = arsenal(await banners({ games: [fin], matches: { [fin.id]: [{ name: 'Arsenal', competitor: 0 }] },
+        recordings: [rec(114, null, { scheduled_id: null, source_id: 9, channel_item_id: 'other', title: 'EPL: BRE', started_at: at - 600000, ended_at: at + 2 * H, position_sec: 900 })] }));
+    const e = out.events.find(x => x.id === id(3));
+    assert.equal(e.watch.state, 'partial');
+    assert.equal(e.result, null);
+    assert.equal(e.score, null);
+});
