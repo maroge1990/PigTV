@@ -13,7 +13,7 @@ const recordingReader = require('../services/recordingReader');
 const { buildMasterPlaylist } = require('../services/transcodeSession');
 const { withStreamToken } = require('./transcode');
 const crypto = require('crypto');
-const { identityOfStat } = require('../services/shareFsWorker');
+const { versionOfStat } = require('../services/shareFsWorker');
 
 // NOTE: /:id/stream, /:id/media.mp4 and /:id/download are deliberately
 // registered BEFORE the requireAuth middleware. requireAuth reads only a
@@ -66,7 +66,7 @@ async function sendBytes(req, res, filePath, start, end, identity = null) {
     // #374: the bytes come from the file the ETag named: opened, checked, then read from that very handle.
     const handle = await fsp.open(filePath, 'r');
     try {
-        if (identityOfStat(await handle.stat({ bigint: true })) !== identity) {
+        if (versionOfStat(await handle.stat({ bigint: true })) !== identity) {
             throw Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' });
         }
     } catch (err) {
@@ -80,45 +80,65 @@ async function sendBytes(req, res, filePath, start, end, identity = null) {
 
 // #374: the validators of the file serveWithRangeSupport answers with, and the request's conditions on them (RFC 9110).
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const HTTP_DATES = [
     // IMF-fixdate: Sun, 06 Nov 1994 08:49:37 GMT
-    [/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/, (m) => [m[3], m[2], m[1], m[4], m[5], m[6]]],
-    // RFC 850: Sunday, 06-Nov-94 08:49:37 GMT
-    [/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/,
-        (m) => [String(Number(m[3]) < 70 ? 2000 + Number(m[3]) : 1900 + Number(m[3])), m[2], m[1], m[4], m[5], m[6]]],
+    [/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/, (m) => [m[1], m[4], m[3], m[2], m[5], m[6], m[7]]],
+    // RFC 850: Sunday, 06-Nov-94 08:49:37 GMT (a two-digit year)
+    [/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/, (m) => [m[1].slice(0, 3), m[4], m[3], m[2], m[5], m[6], m[7]]],
     // asctime: Sun Nov  6 08:49:37 1994
-    [/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/, (m) => [m[6], m[1], m[2].trim(), m[3], m[4], m[5]]]
+    [/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/, (m) => [m[1], m[7], m[2], m[3].trim(), m[4], m[5], m[6]]]
 ];
-/** An HTTP-date (any of RFC 9110 5.6.7's three forms, a real calendar time) in ms, else NaN: anything else is ignored. */
-function httpDate(value) {
+/**
+ * An HTTP-date (any of RFC 9110 5.6.7's three forms, a real calendar time on the weekday it names) in ms, else NaN:
+ * anything else is ignored. A two-digit year is the one in `now`'s century, or the century before when that would be
+ * more than 50 years ahead of `now` (RFC 9110 5.6.7).
+ */
+function httpDate(value, now = Date.now()) {
     if (typeof value !== 'string') return NaN;
     for (const [pattern, parts] of HTTP_DATES) {
         const m = pattern.exec(value.trim());
         if (!m) continue;
-        const [year, mon, day, hour, min, sec] = parts(m);
+        const [weekday, year, mon, day, hour, min, sec] = parts(m);
         const month = MONTHS.indexOf(mon);
-        const [y, d, h, mi, se] = [year, day, hour, min, sec].map(Number);
+        let [y, d, h, mi, se] = [year, day, hour, min, sec].map(Number);
         if (month < 0 || h > 23 || mi > 59 || se > 60) return NaN;
-        const ms = Date.UTC(y, month, d, h, mi, Math.min(se, 59));
-        const back = new Date(ms);
-        return back.getUTCFullYear() === y && back.getUTCMonth() === month && back.getUTCDate() === d ? ms : NaN; // no 31 Feb
+        const at = (fullYear) => { const t = new Date(Date.UTC(2000, month, d, h, mi, Math.min(se, 59))); t.setUTCFullYear(fullYear); return t; };
+        if (year.length === 2) {
+            const nowDate = new Date(now);
+            const limit = new Date(nowDate); limit.setUTCFullYear(nowDate.getUTCFullYear() + 50);
+            y += nowDate.getUTCFullYear() - (nowDate.getUTCFullYear() % 100);
+            if (at(y) > limit) y -= 100;
+        }
+        const back = at(y);
+        if (back.getUTCFullYear() !== y || back.getUTCMonth() !== month || back.getUTCDate() !== d) return NaN; // no 31 Feb
+        return DAYS[back.getUTCDay()] === weekday ? back.getTime() : NaN; // a weekday that is not that date's: not a date
     }
     return NaN;
 }
 /**
- * An If-Match/If-None-Match value: '*' alone, or a list of entity-tags (a comma inside a quoted tag is part of it). null
- * when the value is neither (it then matches nothing).
+ * An If-Match/If-None-Match value: '*' alone, or a list of entity-tags (a comma inside a quoted tag is part of it; empty
+ * members, up to a few dozen, are skipped as RFC 9110 5.6.1.2 asks). null when the value is neither (it then matches nothing).
  */
 function entityTags(value) {
     const text = String(value).trim();
     if (text === '*') return '*';
     const tags = [];
-    const item = /\s*((?:W\/)?"[\x21\x23-\x7e\x80-\xff]*")\s*(?:,|$)/y;
-    let m;
-    while (item.lastIndex < text.length && (m = item.exec(text))) tags.push(m[1]);
-    return item.lastIndex === text.length && tags.length ? tags : null;
+    const empty = /[\s,]*/y, item = /((?:W\/)?"[\x21\x23-\x7e\x80-\xff]*")\s*(?:,|$)/y;
+    let empties = 0;
+    while (true) {
+        empty.lastIndex = item.lastIndex;
+        const skipped = empty.exec(text)[0];
+        empties += (skipped.match(/,/g) || []).length;
+        item.lastIndex = empty.lastIndex;
+        if (item.lastIndex >= text.length || empties > 32) break;
+        const m = item.exec(text);
+        if (!m) return null;
+        tags.push(m[1]);
+    }
+    return item.lastIndex >= text.length && empties <= 32 && tags.length ? tags : null;
 }
-/** A strong ETag from the file's identity (device, inode, size, times in ns): a replaced file never shares it. */
+/** A strong ETag from the file's version (device, inode, size, times in ns, ctime): a replaced or rewritten file never shares it. */
 const strongEtag = (identity) => `"${crypto.createHash('sha256').update(identity).digest('hex').slice(0, 32)}"`;
 /**
  * RFC 9110 13.2.2's order: If-Match (strong comparison) or else If-Unmodified-Since, then If-None-Match (weak) or else
@@ -149,9 +169,9 @@ function preconditionStatus(req, etag, lastModifiedMs) {
 // and which file differ. Async to avoid blocking the event loop on slow
 // network shares (SMB); callers must await it.
 async function serveWithRangeSupport(req, res, filePath, contentType) {
-    // #289: bounded for a file on the share. #374: which file it is (device, inode, size, times), not only its size: the
+    // #289: bounded for a file on the share. #374: which version of which file it is (device, inode, size, times, ctime), not only its size: the
     // validators below come from it, and the bytes are read only from that very file (sendBytes).
-    const identity = await segments.ioFor(filePath).identity(filePath);
+    const identity = await segments.ioFor(filePath).version(filePath);
     if (!identity) return res.status(404).json({ error: 'Recording file not found' });
     const [, , size, mtimeNs] = identity.split(':');
     const fileSize = Number(size);
@@ -773,3 +793,5 @@ router.delete('/:id', async (req, res) => {
 });
 
 module.exports = router;
+// Tests only: the header parsers, with a clock of the test's own.
+module.exports._test = { httpDate, entityTags };

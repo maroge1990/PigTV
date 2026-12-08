@@ -122,7 +122,7 @@ test('the other conditions come first: a stale If-Match is 412 and a matching If
     // Not an HTTP-date: ignored.
     assert.equal((await get(id, { 'If-Modified-Since': new Date(Date.now() + 86400000).toISOString() })).status, 200);
     // Codex sign-off of 0910: the two older HTTP-date forms count; an impossible date does not.
-    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Unmodified-Since': 'Thursday, 01-Jan-70 00:00:00 GMT' })).status, 412);
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Unmodified-Since': 'Saturday, 01-Jan-77 00:00:00 GMT' })).status, 412);
     assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Unmodified-Since': 'Thu Jan  1 00:00:00 1970' })).status, 412);
     assert.equal((await get(id, { 'If-Modified-Since': 'Fri, 31 Feb 2099 00:00:00 GMT' })).status, 200, 'no 31 February');
     assert.equal((await get(id, { 'If-Modified-Since': 'Fri, 01 Jan 2099 25:00:00 GMT' })).status, 200, 'no hour 25');
@@ -134,6 +134,55 @@ test('the other conditions come first: a stale If-Match is 412 and a matching If
     assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Match': 'garbage' })).status, 412, 'not a tag list: matches nothing');
     assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Match': '*' })).status, 206);
     assert.equal((await get(id, { 'If-None-Match': '*' })).status, 304);
+    // Codex final check: empty list members are skipped, not a reason to ignore the list.
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Match': `, ${etag}` })).status, 206, 'a leading comma');
+    assert.equal((await get(id, { Range: 'bytes=0-9', 'If-Match': `"x", , ${etag}` })).status, 206, 'two commas');
+    assert.equal((await get(id, { 'If-None-Match': `, ${etag}` })).status, 304, 'a leading comma');
+    assert.equal((await get(id, { 'If-None-Match': `"x", , ${etag}` })).status, 304, 'two commas');
+    // A date on the wrong weekday is not a date: ignored (1 Jan 2099 is a Thursday).
+    assert.equal((await get(id, { 'If-Modified-Since': 'Mon, 01 Jan 2099 00:00:00 GMT' })).status, 200);
+});
+
+test('HTTP-dates: a two-digit year within 50 years ahead is this century, a wrong weekday is no date', () => {
+    const { httpDate, entityTags } = load('routes/recordings')._test;
+    const now = Date.UTC(2026, 11, 8);
+    assert.equal(httpDate('Wednesday, 01-Jan-76 00:00:00 GMT', now), Date.UTC(2076, 0, 1));
+    assert.equal(httpDate('Saturday, 01-Jan-77 00:00:00 GMT', now), Date.UTC(1977, 0, 1), 'more than 50 years ahead: the century before');
+    assert.equal(httpDate('Sunday, 06-Nov-94 08:49:37 GMT', now), Date.UTC(1994, 10, 6, 8, 49, 37));
+    assert.equal(httpDate('Monday, 05-Dec-76 00:00:00 GMT', Date.UTC(2026, 11, 5)), NaN, '5 Dec 2076 is a Saturday');
+    assert.equal(httpDate('Saturday, 05-Dec-76 00:00:00 GMT', Date.UTC(2026, 11, 5)), Date.UTC(2076, 11, 5));
+    assert.ok(Number.isNaN(httpDate('Mon, 01 Jan 2099 00:00:00 GMT', now)));
+    assert.equal(httpDate('Thu, 01 Jan 2099 00:00:00 GMT', now), Date.UTC(2099, 0, 1));
+    assert.equal(httpDate('Thu Jan  1 00:00:00 1970', now), 0);
+    assert.ok(Number.isNaN(httpDate('Wed Jan  1 00:00:00 1970', now)));
+    assert.deepEqual(entityTags(', "a"'), ['"a"']);
+    assert.deepEqual(entityTags('"x", , "a",'), ['"x"', '"a"']);
+    assert.equal(entityTags(' , '), null, 'no tag at all');
+    assert.equal(entityTags('"a" "b"'), null, 'not a list');
+    assert.deepEqual(entityTags('"o,*,t"'), ['"o,*,t"'], 'a comma or * inside a tag');
+});
+
+test('a file rewritten in place, keeping its size and modified time, gets a new ETag: an old If-Range gets the whole file', async () => {
+    const { id, file } = completedMp4('in-place.mp4', content);
+    const stamp = new Date('2026-12-01T10:00:00Z'); // whole seconds, so setting it back is exact to the nanosecond
+    fs.utimesSync(file, stamp, stamp);
+    const first = await get(id);
+    const etag = first.headers.get('etag');
+    const before = fs.statSync(file);
+    await new Promise(r => setTimeout(r, 20)); // ctime moves on the rewrite
+    const changed = Buffer.alloc(content.length, 7);
+    const fd = fs.openSync(file, 'r+'); // the same inode, written over
+    fs.writeSync(fd, changed, 0, changed.length, 0);
+    fs.closeSync(fd);
+    fs.utimesSync(file, stamp, stamp);
+    const after = fs.statSync(file, { bigint: true });
+    assert.equal(after.ino, BigInt(before.ino));
+    assert.equal(after.mtimeNs, BigInt(stamp.getTime()) * 1000000n, 'the modified time is back to the nanosecond');
+    assert.equal(Number(after.size), before.size);
+    const r = await get(id, { Range: 'bytes=600-', 'If-Range': etag });
+    assert.notEqual(r.headers.get('etag'), etag);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, changed);
 });
 
 test('a file replaced between the look that made the ETag and the read sends nothing of it: 503, ask again', async () => {
@@ -147,11 +196,11 @@ test('a file replaced between the look that made the ETag and the read sends not
     ];
     for (const { io, file: { id, file } } of places) {
         assert.equal(segments.ioFor(file), io);
-        const real = io.identity;
+        const real = io.version;
         const stale = await real(file);
         fs.writeFileSync(`${file}.new`, Buffer.alloc(1000, 9));
         fs.renameSync(`${file}.new`, file);
-        io.identity = async () => stale; // the look saw the old file; the read opens the new one
+        io.version = async () => stale; // the look saw the old file; the read opens the new one
         try {
             for (const range of [null, 'bytes=0-9']) {
                 const r = await get(id, range ? { Range: range } : {});
@@ -159,7 +208,7 @@ test('a file replaced between the look that made the ETag and the read sends not
                 assert.doesNotMatch(r.headers.get('etag') || '', /^"/, `${file} ${range}: not the file's ETag`);
                 assert.ok(!r.body.includes(9), `${file} ${range}`);
             }
-        } finally { io.identity = real; }
+        } finally { io.version = real; }
         assert.equal((await get(id)).status, 200, 'asked again: the new file');
     }
 });
@@ -168,11 +217,21 @@ test('the share reader refuses a file that is no longer the one named (exit 3, n
     const { execFileSync, spawnSync } = require('node:child_process');
     const file = path.join(sandbox, 'child.bin');
     fs.writeFileSync(file, content);
-    const { identityOfStat } = load('services/shareFsWorker');
-    const identity = identityOfStat(fs.statSync(file, { bigint: true }));
+    const { versionOfStat } = load('services/shareFsWorker');
+    const stamp = new Date('2026-12-01T10:00:00Z'); // whole seconds, so setting it back is exact
+    fs.utimesSync(file, stamp, stamp);
+    const identity = versionOfStat(fs.statSync(file, { bigint: true }));
     const child = path.join(sandbox, 'server/services/recordingReaderChild.js');
     assert.deepEqual(execFileSync(process.execPath, [child, file, '0', '9', identity]), content.subarray(0, 10));
     const wrong = spawnSync(process.execPath, [child, file, '0', '9', identity.replace(/^\d+/, '1')]);
     assert.equal(wrong.status, 3);
     assert.equal(wrong.stdout.length, 0);
+    // Codex final check: rewritten in place with its size and modified time kept, only ctime tells.
+    await new Promise(r => setTimeout(r, 20));
+    fs.writeFileSync(file, Buffer.alloc(content.length, 5));
+    fs.utimesSync(file, stamp, stamp);
+    assert.equal(fs.statSync(file, { bigint: true }).mtimeNs, BigInt(stamp.getTime()) * 1000000n);
+    const rewritten = spawnSync(process.execPath, [child, file, '0', '9', identity]);
+    assert.equal(rewritten.status, 3);
+    assert.equal(rewritten.stdout.length, 0);
 });
