@@ -926,10 +926,9 @@ reviews.
   `ingestReconnectRenewal` defaults on. It acts only on plays with in-stream recovery and the shared connection on.
 - **Turning it off:** Settings → Playback → Stream recovery → untick "Renew timeline after a reconnect" (new plays;
   explicit off is 0903's relay, pinned by the model test). On an upgrade it goes by what is stored: a stored false
-  stays off (a database first started on 0307–0923 stored the old default then, and that cannot be told from a
-  deliberate off, so it is kept until the switch is ticked); a stored true stays on (production); no stored value,
-  for a new database or one first started before 0307 that never saved the key, reads the new default, on
-  (`test/db-retired-settings.test.js`).
+  stays off (a fresh install initialised with 0307–0923's defaults stored it, and that cannot be told from a
+  deliberate off, so it is kept until the switch is ticked); a stored true stays on (production); no stored value
+  reads the new default, on (`test/db-retired-settings.test.js`). Check the switch after upgrading.
 - **What to watch on Status:** relay reason `reconnected` is the renewal's attempt, noted when it begins. It landed
   when the relay's switch count goes up with no `renewal-failed` after it; `renewal-failed` (also an interruption row
   with that reason) is an attempt that did not, followed by the ordinary recovery (`promoted`, or `no-candidate` when
