@@ -63,14 +63,17 @@ async function sendBytes(req, res, filePath, start, end, identity = null) {
         }
     }
     if (!identity) return sendFileRange(fs.createReadStream(filePath, { start, end }), res);
-    // #374: the bytes come from the file the ETag named: opened, checked, then read from that very handle.
-    const handle = await fsp.open(filePath, 'r');
+    // #374: the bytes come from the file the ETag named: opened, checked, then read from that very handle. Gone since the
+    // look (moved to the share: Codex round 8) counts as changed too: a 503, without this file's headers, to ask again.
+    let handle = null;
     try {
+        handle = await fsp.open(filePath, 'r');
         if (identityOfStat(await handle.stat({ bigint: true })) !== identity) {
             throw Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' });
         }
     } catch (err) {
-        await handle.close().catch(() => {});
+        if (handle) await handle.close().catch(() => {});
+        if (err.code === 'ENOENT') { err.code = 'FILE_CHANGED'; }
         for (const name of ['Content-Disposition', 'Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'Cache-Control',
             'Last-Modified', 'ETag']) res.removeHeader(name);
         throw err;

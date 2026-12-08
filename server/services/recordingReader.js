@@ -28,6 +28,8 @@ const unresponsive = () => Object.assign(new Error('The recordings folder is not
 function pipeRange(file, start, end, res, identity = '') {
     return new Promise((resolve, reject) => {
         const expected = end - start + 1;
+        // The client went while the server was still looking (Codex round 8 of #374): no reader is started for nobody.
+        if (res.destroyed || res.closed) return resolve();
         if (live.size >= MAX_READERS) {
             console.warn(`[Recordings] ${live.size} readers of the share have not exited; this request is refused`);
             return reject(unresponsive());
@@ -70,6 +72,7 @@ function pipeRange(file, start, end, res, identity = '') {
         child.stdout.on('data', (chunk) => {
             if (done) return;
             got += chunk.length;
+            if (res.destroyed || res.closed) return finish(); // the client went: the reader stops, its slot is freed
             if (res.write(chunk)) { arm(); return; }
             clearTimeout(timer); // the client is slow to read, not the share
             child.stdout.pause();

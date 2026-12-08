@@ -346,3 +346,54 @@ test('a response the client closed before the first write ends the read at once 
     local.close();
     assert.notEqual(took, 'still waiting', 'sendChecked returned');
 });
+
+test('the share reader starts nothing for a client that went while the server was still looking (no slot kept)', async () => {
+    const http = require('node:http');
+    const reader = load('services/recordingReader');
+    const realSpawn = reader._spawner.spawn;
+    let spawned = 0;
+    reader._spawner.spawn = (...args) => { spawned++; return realSpawn(...args); };
+    const file = path.join(sandbox, 'gone-client.bin');
+    fs.writeFileSync(file, content);
+    let done;
+    const local = http.createServer((req, res) => {
+        req.socket.destroy();
+        done = (async () => {
+            if (!res.closed) await once(res, 'close');
+            await reader.pipeRange(file, 0, content.length - 1, res, '');
+        })();
+    });
+    try {
+        local.listen(0, '127.0.0.1');
+        await once(local, 'listening');
+        await fetch(`http://127.0.0.1:${local.address().port}/`).catch(() => null);
+        while (!done) await new Promise(r => setTimeout(r, 10));
+        const outcome = await Promise.race([done.then(() => 'resolved'), new Promise(r => setTimeout(() => r('still waiting'), 3000))]);
+        assert.equal(outcome, 'resolved');
+        assert.equal(spawned, 0, 'no reader started');
+        assert.equal(reader._live.size, 0, 'no slot kept');
+    } finally {
+        reader._spawner.spawn = realSpawn;
+        local.close();
+    }
+});
+
+test('a local file moved away between the look and the open is a 503 without its ETag (ask again), not a 500', async () => {
+    const shareFs = load('services/shareFs');
+    const segments = load('services/recordingSegments');
+    fs.mkdirSync(segments.workRoot(), { recursive: true });
+    const { id, file } = completedMp4(path.relative(sandbox, path.join(segments.workRoot(), 'moved-before-open.mp4')), content);
+    const real = shareFs.local.identity;
+    shareFs.local.identity = async (f) => {
+        const identity = await real(f);
+        if (f === file) fs.renameSync(file, `${file}.elsewhere`); // the move lands right after the look
+        return identity;
+    };
+    try {
+        const r = await get(id, { Range: 'bytes=0-9' });
+        assert.equal(r.status, 503);
+        assert.equal(r.headers.get('retry-after'), '1');
+        assert.doesNotMatch(r.headers.get('etag') || '', /^"/);
+        assert.equal(r.headers.get('content-range'), null);
+    } finally { shareFs.local.identity = real; }
+});
