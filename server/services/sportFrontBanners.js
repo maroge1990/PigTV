@@ -190,7 +190,8 @@ const NO_WATCH = Object.freeze({ state: 'none', recordingId: null, positionSec: 
 /**
  * A game's watch state for this login: none, unwatched (no position), partial (some watched), watched (every part).
  * `target` is `{ id, card, start, end, status, names }` (or a game id alone). A recording C-R says the card has, that has
- * no row here yet (it cannot be resolved), is `unwatched`: its result is withheld.
+ * no row here yet (it cannot be resolved), is a part not watched (alone: `unwatched`; beside a watched airing: `partial`):
+ * its result is withheld.
  */
 function watchOf(index, target, now = Date.now()) {
     const t = typeof target === 'string' ? { id: target } : target || {};
@@ -198,14 +199,20 @@ function watchOf(index, target, now = Date.now()) {
     const found = new Map();
     for (const r of index.byGame.get(t.id) || []) found.set(r.id, r);
     const scheduleId = t.card?.recording?.scheduleId;
-    if (scheduleId !== null && scheduleId !== undefined) for (const r of index.bySchedule.get(scheduleId) || []) if (!r.gameId || r.gameId === t.id) found.set(r.id, r);
+    let fromSchedule = 0;
+    if (scheduleId !== null && scheduleId !== undefined) {
+        for (const r of index.bySchedule.get(scheduleId) || []) if (!r.gameId || r.gameId === t.id) { found.set(r.id, r); fromSchedule++; }
+    }
     if (Number.isFinite(t.start)) for (const r of unnamedFor(index, t, now)) found.set(r.id, r);
     const list = [...found.values()].sort((a, b) => (a.part ?? 1) - (b.part ?? 1) || a.id - b.id);
-    if (!list.length) {
-        return t.card?.recording && t.status && t.status !== 'scheduled' ? { ...NO_WATCH, state: 'unwatched' } : { ...NO_WATCH };
-    }
+    // Codex sign-off (high): C-R's recording for the card, begun (the game not scheduled), resolved on its own: no eligible
+    // row for its schedule (or none for a recording C-R names without one) is a part not watched, whatever else matched
+    const unresolved = Boolean(t.card?.recording) && Boolean(t.status) && t.status !== 'scheduled'
+        && (scheduleId !== null && scheduleId !== undefined ? fromSchedule === 0 : !list.length);
+    if (!list.length) return unresolved ? { ...NO_WATCH, state: 'unwatched' } : { ...NO_WATCH };
     const first = list[0];
-    const state = list.every(r => r.watched) ? 'watched' : list.some(r => r.watched || r.position_sec > 0) ? 'partial' : 'unwatched';
+    const anyWatched = list.some(r => r.watched || r.position_sec > 0);
+    const state = !unresolved && list.every(r => r.watched) ? 'watched' : anyWatched ? 'partial' : 'unwatched';
     return { state, recordingId: first.id, positionSec: Number.isFinite(first.position_sec) ? first.position_sec : 0,
         durationSec: Number.isFinite(first.duration_sec) ? first.duration_sec : null };
 }

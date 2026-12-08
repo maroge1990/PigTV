@@ -538,3 +538,24 @@ test('Codex sign-off high: a completed F1 guide recording with no game and no C-
     assert.deepEqual(weekend.sessions.map(s => s.watch.state), ['unwatched', 'none']);
     assert.equal(out.ladder, null);
 });
+
+test('Codex sign-off high: a watched airing does not mask C-R\'s other, unresolved schedule for the game (its live score withheld)', async () => {
+    const live = card('espn:soccer/eng.1:live3', NOW - H, 'live', { scores: ['2', '1'], recording: { scheduleId: 88, status: 'recording', ruleId: null } });
+    const m = { [live.id]: [{ name: 'Arsenal', competitor: 0 }] };
+    // another airing of the game, recorded by game id and marked watched; schedule 88 has no row yet
+    let out = arsenal(await banners({ games: [live], matches: m, recordings: [rec(81, live.id, { watched: true, position_sec: 3000, scheduled_id: 87 })] }));
+    let e = out.events.find(x => x.id === live.id);
+    assert.equal(e.watch.state, 'partial', 'one airing watched, C-R\'s schedule not resolved');
+    assert.equal(e.score, null);
+    assert.equal(out.ladder, null);
+    // schedule 88's row is another game's: still not resolved for this one
+    out = arsenal(await banners({ games: [live], matches: m, recordings: [rec(81, live.id, { watched: true, scheduled_id: 87 }),
+        rec(82, 'espn:soccer/eng.1:other', { scheduled_id: 88 })] }));
+    assert.equal(out.events.find(x => x.id === live.id).score, null);
+    // schedule 88's row exists and is watched too: watched, the score shown
+    out = arsenal(await banners({ games: [live], matches: m, recordings: [rec(81, live.id, { watched: true, scheduled_id: 87 }),
+        rec(83, null, { scheduled_id: 88, watched: true, title: 'The News', started_at: NOW - 60 * DAY })] }));
+    e = out.events.find(x => x.id === live.id);
+    assert.equal(e.watch.state, 'watched');
+    assert.equal(e.score, '2–1');
+});

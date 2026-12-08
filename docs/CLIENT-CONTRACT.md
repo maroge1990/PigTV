@@ -1338,7 +1338,8 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   and its title names one of the sides; or (an F1 race or session, whether or not C-R still has its channels) its title
   is F1's ("F1", "Formula 1", "Grand Prix", "GP") and names that session or none, and it overlaps the session's time
   (half an hour's grace) or names the weekend's place and began three days before to a week after. A card C-R says is
-  recording whose recording cannot be read yet is `unwatched`.
+  recording whose recording cannot be read yet (no row for its `recording.scheduleId`, judged on its own whatever else
+  matched) is a part not watched: `unwatched`, or `partial` beside another airing already watched.
   `recordingId`, `positionSec`, `durationSec` are the first part's. Each session has its own `watch`.
 - Spoilers, by the server: `result` and `score` are null when `spoilerFree`, or the event or one of its sessions is
   `unwatched` or `partial`. `ladder` is null when `spoilerFree`; or any finished or live event or session the server
