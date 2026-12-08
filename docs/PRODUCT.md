@@ -30,6 +30,7 @@ exists, not built).
 | Relay timeline renewal | A fresh leg after a shared-connection reconnect | — | — | — | on by default since 0924 when in-stream recovery is on (D-81) |
 | Recordings | Scheduled from the guide, made on the server, ad-break detection (Comskip), playback with break skipping; on the web, picture cards with Coming up, rules and recent problems on one page, and delete or cancel with a 10-second Undo | ✓ | ✓ | ✓ | shipped |
 | Segmented recordings | Watch a recording from the start while it records; survives restarts and failover | — | ✓ | ✓ | always on (D-48) |
+| Offline downloads | A finished recording downloaded to the iPad or iPhone over Wi-Fi, in the background (resumes after an interruption), to play with no connection, also from the Offline screen; Sign out deletes them (#374) | — | — | ✓ | implemented |
 | Recording rules | Sport follow and series rules, de-duplicated | ✓ | ✓ | ✓ | shipped |
 | Sport events (C-I) | Sport recognised per programme across every channel, with a follow list, replays and a 72-hour horizon, checked against ESPN's free fixtures | ✓ | ✓ | ✓ | shipped |
 | Live now dashboard (C-O) | Live and upcoming games with scores, Hide scores and delay settings | — (the web reads C-R since Web 3) | ✓ | ✓ | gated (`sportsDashboard`) |

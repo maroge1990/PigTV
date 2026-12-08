@@ -8,6 +8,12 @@ const path = require('path');
  * recording_cleanup's identity column (recordingOwners.js), wherever the stat is made.
  */
 const identityOfStat = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.birthtimeNs}`;
+/**
+ * #374: which version of a file it is, for a download's ETag: its identity and its change time (ctime), which a rewrite in
+ * place moves even when it keeps the size and sets the modified time back. Not the cleanup identity: a chmod or a link
+ * changes ctime, and that must not make cleanup think the file was replaced.
+ */
+const versionOfStat = (st) => `${identityOfStat(st)}:${st.ctimeNs}`;
 
 // Tests only: any call under this folder waits (a hung share).
 const HANG = process.env.PIGTV_TEST_SHARE_HANG || null;
@@ -151,6 +157,18 @@ function run(op, file, extra = {}) {
             // #141: null when nothing is there; any other error is the caller's to see.
             try { return identityOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
         }
+        case 'version': {
+            // #374: identity plus ctime (versionOfStat), or null when nothing is there.
+            try { return versionOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+        }
+        case 'protect': {
+            // #374 (D-83): a finished recording's file loses its write bits (best effort: true when it has none now).
+            try {
+                const mode = fs.statSync(file).mode;
+                if (mode & 0o222) fs.chmodSync(file, mode & 0o7555);
+                return (fs.statSync(file).mode & 0o222) === 0;
+            } catch (e) { return false; }
+        }
         case 'unlink': {
             // #141: true when removed, false when it was not there.
             try { fs.unlinkSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
@@ -178,7 +196,7 @@ function run(op, file, extra = {}) {
     }
 }
 
-module.exports = { run, runLong, identityOfStat, tuning, LONG_OPS: Object.keys(LONG) };
+module.exports = { run, runLong, identityOfStat, versionOfStat, tuning, LONG_OPS: Object.keys(LONG) };
 if (require.main !== module || !process.send) return; // required in-process (tests), not forked
 
 process.on('message', (msg) => {

@@ -161,6 +161,10 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
 
 ## Rules
 
+- **A finished recording's file is never written in place** (D-83, #374): every writer makes a new file and renames it
+  into place. `/stream` and `media.mp4` make a finished file read-only when they serve it, and only a finished one gets a
+  strong ETag (a download resumes with `If-Range` on it); a file still being written gets a weak one.
+
 - **Rules** (R5, 0219, `recordingRules.js`, tables `recording_rules`, `recording_rule_hits`; C-M): `sport` = a follow
   keyword over Sport's events (never replays) on the best channel; `series` = a title on one channel (7 days, optionally new
   episodes only). De-duplicated by identity (event id; episode number/subtitle, kept at ingest in `epg_programs.data` as
