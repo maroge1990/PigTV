@@ -87,7 +87,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
 - `recordings/{id}/markers`: `startMs`/`endMs`.
 - `recordings/{id}/playback` (bearer): `{url: "/api/recordings/{id}/media.mp4", container: "mp4", durationSec}`; `media.mp4`
   takes `?token=` (or the Bearer header), supports byte ranges (suffix and past-the-end too) and `+faststart`; `?async=1` is additive.
-  Since 0924 (#374) `media.mp4` and `/stream` answer with a strong `ETag` (the file's identity: a replaced file never
+  Since 0924 (#374) `media.mp4` and `/stream` answer with a strong `ETag` (the file's identity and change time: a replaced or rewritten file never
   shares it) and `Last-Modified`, evaluate `If-Match`/`If-Unmodified-Since` (412) and `If-None-Match`/`If-Modified-Since`
   (304) first, and serve a `Range` under `If-Range` only for that very ETag (a date or another tag gets the whole file,
   200). A file replaced between the look and the read is a 503 with nothing sent (ask again). The iPad's offline
