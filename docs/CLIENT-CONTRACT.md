@@ -91,7 +91,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   shares it) and `Last-Modified`, evaluate `If-Match`/`If-Unmodified-Since` (412) and `If-None-Match`/`If-Modified-Since`
   (304) first, and serve a `Range` under `If-Range` only for that very ETag (a date or another tag gets the whole file,
   200). A file replaced between the look and the read is a 503 with nothing sent (ask again). The iPad's offline
-  downloads fetch `media.mp4` in a background URLSession with the Bearer header and resume with these. `media.mp4`,
+  downloads fetch `media.mp4` in a background URLSession with the Bearer header and resume with these; the server answers `media.mp4` itself and never redirects it (a background transfer follows a redirect without asking the app, so a proxy in front must not redirect it either; the app checks with a one-byte request that refuses redirects before it starts). `media.mp4`,
   `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
 - `POST /api/playback/resolve` → `strategy` `"direct"` | `"transcode"`. `playbackURL` is under exactly one of
