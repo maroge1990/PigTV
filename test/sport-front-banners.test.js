@@ -403,10 +403,10 @@ test('Codex high: the ladder is judged over the competition, not the five listed
     assert.equal(arsenal(await banners({ recordings: [rec(42, 'espn:soccer/eng.1:c999', { started_at: NOW - 10 * DAY })] })).ladder, null, 'another game of the league');
     // a guide recording naming no game whose title names a team of the table
     assert.equal(arsenal(await banners({ recordings: [rec(43, null, { title: 'Liverpool v Chelsea', started_at: NOW - 10 * DAY })] })).ladder, null, 'unnamed, titled');
-    // not counted: watched; another competition's game; one older than the season window
+    // not counted: watched; another competition's game
     out = arsenal(await banners({ recordings: [rec(44, 'espn:soccer/eng.1:c998', { started_at: NOW - 10 * DAY, watched: true }),
-        rec(45, 'espn:basketball/nba:c1', { started_at: NOW - 10 * DAY }), rec(46, 'espn:soccer/eng.1:c997', { started_at: NOW - 200 * DAY })] }));
-    assert.ok(out.ladder, 'watched, other competition, out of the window');
+        rec(45, 'espn:basketball/nba:c1', { started_at: NOW - 10 * DAY })] }));
+    assert.ok(out.ladder, 'watched, other competition');
 });
 
 test('Codex high: F1, a finished unwatched sprint holds the drivers\' table back while the Grand Prix is still ahead', async () => {
@@ -501,8 +501,9 @@ test('Codex sign-off high: the ladder\'s season, not 180 days: an unwatched open
     const season = [schedEvent(0, NOW - 250 * DAY, { home: 1, away: 0 }), ...sixFinals()];
     assert.equal(arsenal(await banners({ schedule: season, recordings: [rec(64, 'espn:soccer/eng.1:c996', { started_at: NOW - 200 * DAY })] })).ladder, null,
         'a game of the season over 180 days ago');
-    assert.ok(arsenal(await banners({ schedule: season, recordings: [rec(65, 'espn:soccer/eng.1:c995', { started_at: NOW - 300 * DAY })] })).ladder,
-        'before the season');
+    // sign-off round 3: a team's season start is not known (its first game is not the league's), so any age counts
+    assert.equal(arsenal(await banners({ schedule: season, recordings: [rec(65, 'espn:soccer/eng.1:c995', { started_at: NOW - 300 * DAY })] })).ladder, null,
+        'before the team\'s first game: may be the league\'s');
     // no finished game in the schedule (a new season's fixtures): no season start, every age counts
     const fresh = [schedEvent(8, NOW + 3 * DAY, { state: 'pre' })];
     assert.equal(arsenal(await banners({ schedule: fresh, recordings: [rec(66, 'espn:soccer/eng.1:c994', { started_at: NOW - 400 * DAY })] })).ladder, null,
@@ -558,4 +559,31 @@ test('Codex sign-off high: a watched airing does not mask C-R\'s other, unresolv
     e = out.events.find(x => x.id === live.id);
     assert.equal(e.watch.state, 'watched');
     assert.equal(e.score, '2–1');
+});
+
+// ---- Codex sign-off round 3 ------------------------------------------------------------------------------------------------
+
+test('Codex sign-off round 3 high: an unwatched league opener three days before the followed team\'s first game hides the ladder', async () => {
+    const season = [schedEvent(0, NOW - 100 * DAY, { home: 1, away: 0 }), ...sixFinals()];
+    const opener = rec(91, 'espn:soccer/eng.1:c990', { started_at: NOW - 103 * DAY });
+    assert.equal(arsenal(await banners({ schedule: season, recordings: [opener] })).ladder, null);
+    assert.ok(arsenal(await banners({ schedule: season, recordings: [{ ...opener, watched: true }] })).ladder, 'watched: shown');
+});
+
+test('Codex sign-off round 3 high: "Formula 1: Interlagos Replay" two days after the São Paulo GP, no game and no C-R channel, hides its result', async () => {
+    const p = () => { const x = f1Page(); x.facts.lastRace.name = 'São Paulo Grand Prix'; return x; };
+    const last = p().facts.lastRace;
+    const replay = rec(92, null, { scheduled_id: null, source_id: 9, channel_item_id: 'other', title: 'Formula 1: Interlagos Replay',
+        started_at: last.start + 2 * DAY, ended_at: last.start + 2 * DAY + 2 * H });
+    const out = (await banners({ f1Page: async () => p(), recordings: [replay] })).banners[0];
+    const race = out.events.find(e => e.id === last.card);
+    assert.equal(race.watch.state, 'unwatched');
+    assert.equal(race.result, null);
+    assert.equal(out.ladder, null);
+});
+
+test('Codex sign-off round 3 high: an unwatched March guide recording titled "Australian GP" hides December\'s drivers\' table', async () => {
+    const guide = rec(93, null, { scheduled_id: null, title: 'Australian GP', started_at: Date.UTC(2026, 2, 8, 4), ended_at: Date.UTC(2026, 2, 8, 6) });
+    assert.equal((await banners({ recordings: [guide] })).banners[0].ladder, null);
+    assert.ok((await banners({ recordings: [{ ...guide, watched: true }] })).banners[0].ladder, 'watched: shown');
 });

@@ -1337,17 +1337,18 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   or it overlaps the game's airing on one of the card's channels, or (a game with no card) it overlaps the game's time
   and its title names one of the sides; or (an F1 race or session, whether or not C-R still has its channels) its title
   is F1's ("F1", "Formula 1", "Grand Prix", "GP") and names that session or none, and it overlaps the session's time
-  (half an hour's grace) or names the weekend's place and began three days before to a week after. A card C-R says is
+  (half an hour's grace) or began three days before to a week after and names no place or the weekend's (an alias such
+  as Interlagos counts). A card C-R says is
   recording whose recording cannot be read yet (no row for its `recording.scheduleId`, judged on its own whatever else
   matched) is a part not watched: `unwatched`, or `partial` beside another airing already watched.
   `recordingId`, `positionSec`, `durationSec` are the first part's. Each session has its own `watch`.
 - Spoilers, by the server: `result` and `score` are null when `spoilerFree`, or the event or one of its sessions is
   `unwatched` or `partial`. `ladder` is null when `spoilerFree`; or any finished or live event or session the server
   found for the follow (listed or not: the five-final limit is applied after) is `unwatched` or `partial`; or this login
-  has a recording not fully watched, begun in the ladder's season (F1: the calendar year of the last race; a team: since
-  its ESPN schedule's first finished game, less a day; at any time when that is unknown) or at an unknown time, of the ladder's competition (a
+  has a recording not fully watched, begun in the ladder's season (F1: the calendar year of the last race; a team: at
+  any time, its league's season start not being known) or at an unknown time, of the ladder's competition (a
   game of its league, NFL game, any F1 session, sprint included; or a guide recording naming no game whose title names one
-  of the competition's teams, or "F1", "Formula 1", "Grand Prix"); or the follow's history is incomplete (the team's
+  of the competition's teams, or "F1", "Formula 1", "Grand Prix", "GP"); or the follow's history is incomplete (the team's
   schedule unread, cold or timed out; F1 with no last race known); or (F1) the race or sprint is further on in the page's
   read than in this account's delayed view (C-P's rule, and C-R's card for it still live or scheduled). Recordings that cannot be read: every `result`,
   `score` and `ladder` null and every `watch` `none`.

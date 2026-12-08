@@ -16,7 +16,7 @@
  * Spoilers, applied here: `result` and `score` are null when the account is spoiler-free, or the event (or one of its
  * sessions) has a recording this login has not fully watched (a guide recording naming no game matched by its airing);
  * `ladder` is null when spoiler-free, or any event found (before the five-final trim) or any recording of its competition
- * in the ladder's season (guard.since; unknown: any time) is not fully watched, or the follow's history is incomplete, or (F1) a points session is behind the
+ * in the ladder's season (guard.since: F1 the calendar year; a team any time) is not fully watched, or the follow's history is incomplete, or (F1) a points session is behind the
  * account's delayed view (finish, competitionUnwatched). Recordings that cannot be read hide every result, score and
  * ladder (fail closed, as sportFront.withRecordings).
  */
@@ -165,8 +165,8 @@ const F1_AFTER_MS = 7 * 24 * HOUR_MS, F1_BEFORE_MS = 3 * 24 * HOUR_MS; // a guid
  * Codex sign-off (high): a guide recording naming no game is an F1 session's (`f1: { session, place }`, place the
  * weekend's name), C-R's channels gone from a finished card, when its title is F1's (F1, Formula 1, Grand Prix, GP) and
  * names that session or none (sportsClassify.parseSession; untold counts: cautious), and its airing overlaps the
- * session's (half an hour's grace), or its title names the weekend's place (sportsClassify.samePlace) and it began
- * within three days before to a week after the session.
+ * session's (half an hour's grace), or it began within three days before to a week after the session and its title
+ * names no place, or names the weekend's (sportsClassify.samePlace; sign-off round 3: a replay may name no place or an alias).
  */
 function f1Fits(r, f1, a, start, end) {
     const { parseTitle, samePlace } = require('./sportsClassify');
@@ -177,13 +177,14 @@ function f1Fits(r, f1, a, start, end) {
     const told = parsed?.session?.id || null, want = f1.session || null;
     if (told && want && told !== want && !(told === 'practice' && want.startsWith('practice')) && told !== 'final') return false;
     if (a.start < end && a.end > start - F1_GRACE_MS) return true;
-    if (!f1.place || !(a.start >= start - F1_BEFORE_MS && a.start <= end + F1_AFTER_MS)) return false;
+    if (!(a.start >= start - F1_BEFORE_MS && a.start <= end + F1_AFTER_MS)) return false;
+    // Codex sign-off round 3 (high): a replay's title can name the place by an alias, or not at all; an F1 recording
+    // begun in the weekend's span counts unless its title names a place that is clearly another (cautious)
+    if (!f1.place || !parsed?.location?.length) return true;
     let place = [];
     try { place = parseTitle(f1.place).location || []; } catch { place = []; }
-    if (!place.length) return false;
-    // a title naming no session has no parsed place: the weekend's place words in it, in order
-    if (!parsed?.location?.length) return title.includes(` ${norm(place.join(' '))} `);
-    try { return samePlace('F1', parsed.location, place); } catch { return false; }
+    if (!place.length) return true;
+    try { return samePlace('F1', parsed.location, place); } catch { return true; }
 }
 
 const NO_WATCH = Object.freeze({ state: 'none', recordingId: null, positionSec: null, durationSec: null });
@@ -352,10 +353,9 @@ async function teamBanner(follow, ctx, sportLeagues) {
     const competition = sportLeagues.length > 1;
     const events = [...games.values()].map(g => gameEvent(g, { competition, team: team && teamLeague(g.league || follow.league) }));
     const table = team ? await teamLadder(follow, ctx, sportLeagues) : null;
-    // Codex sign-off (high): the ladder's season starts at the schedule's first finished game (a day's margin); none
-    // finished (a new season's fixtures, the table maybe last season's): no start, every recording of the competition counts
-    const firsts = answer ? fromSchedule(answer, now, () => null).filter(g => g.status === 'finished').map(g => g.start) : [];
-    const since = firsts.length ? Math.min(...firsts) - 24 * HOUR_MS : null;
+    // Codex sign-off round 3 (high): the followed team's first game is not the league's (an opener played earlier, a
+    // postponed game), and no verified season start is read here, so every recording of the competition counts, at any age
+    const since = null;
     // the schedule unread (cold, timed out, team not in a roster): the follow's own results are not all known
     return { events, ladder: table?.ladder || null, guard: table ? { complete: Boolean(answer), prefixes: table.prefixes, words: table.names, since } : null };
 }
@@ -449,7 +449,7 @@ async function f1Banner(follow, ctx) {
     // Codex sign-off (high): the drivers' table is the season of the last race, a calendar year (UTC 1 January)
     const since = Number.isFinite(last?.start) ? Date.UTC(new Date(last.start).getUTCFullYear(), 0, 1) : null;
     // no last race known: the season's results are not all known here
-    return { events, ladder, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_TITLE_WORDS, since } };
+    return { events, ladder, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_GUIDE_WORDS, since } };
 }
 
 async function cardsBanner(follow, ctx, sportLeagues) {
@@ -472,8 +472,8 @@ function kindOf(sport, league) {
 /**
  * Codex round 1 (high): a recording this login has not fully watched of the ladder's competition: one naming a game of
  * it (its card id under one of `prefixes`), or one naming no game whose title names one of its teams (`words`). Codex
- * sign-off (high): within the ladder's season (`since`: F1 the last race's calendar year, a team its schedule's first
- * finished game), any age when the season is unknown; a recording whose time is unknown counts.
+ * sign-off (high): within the ladder's season (`since`: F1 the last race's calendar year; a team none, sign-off round 3:
+ * any age, its season's start not known here); a recording whose time is unknown counts.
  */
 function competitionUnwatched(index, { prefixes = [], words = [], since = null }) {
     const keys = words.map(norm).filter(k => k.length >= 2);
