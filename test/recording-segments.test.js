@@ -1,4 +1,4 @@
-const { test, before, after, afterEach } = require('node:test');
+const { test: nodeTest, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -12,6 +12,15 @@ const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue, until: unti
 // event playlist like ffmpeg's; as the watch-copy follower it writes init.mp4 and .m4s pieces.
 // The remux and its checks (recordingMedia.nativeTools) are stood in for here; the real ffmpeg
 // runs the same arguments in recording-segments-media.test.js.
+// Audit (Dec 2026): this file took ~100 s, nearly all of it waiting on timers, and set the floor of a full run. Its
+// tests run in three processes at once: this file (PART 'main'), recording-segments-failover.test.js and
+// recording-segments-stall.test.js, which each pick their part (helpers/testPart.js) and load this file. Each process
+// has its own sandbox; a test registers only in its own part (`part(...)` below marks where each part begins).
+const PART = require('./helpers/testPart').get() || 'main';
+let section = 'main';
+const part = (name) => { section = name; };
+const test = (...args) => (section === PART ? nodeTest(...args) : undefined);
+
 const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-rec-segments-')));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
 fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
@@ -99,6 +108,8 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     for (const [, f] of segments._followers) { try { f.proc?.kill?.('SIGKILL'); } catch { /* gone */ } }
+    // The share helper's last call can hold the process for its whole deadline after the tests (~9 s a part): ended here.
+    try { load('services/shareFs').reset(); } catch { /* none started */ }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
     process.chdir(os.tmpdir());
     try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
@@ -732,6 +743,7 @@ test('DVR-5: a write that fails part-way removes the partial file and keeps the 
     });
 });
 
+part('failover');
 // ------------------------------------------------------------ failover and restart --
 
 test('provider dies mid-recording with a backup: the same recording continues in a second epoch (no part 2)', async () => {
@@ -937,6 +949,7 @@ test('0499: a capture that ends early for no provider reason, with one provider:
     assert.equal(captures().length, 2, 'a requested stop is not continued');
 });
 
+part('stall');
 // #274 (D-10): the stall check skipped every route without a backup, so a single-provider capture whose provider went
 // silent without closing sat there until the hard stop. Now every part has its own watchdog; with one provider a stall
 // ends the part and 0499's continuation resumes it on the same provider.
@@ -1163,6 +1176,7 @@ test('#274: the stall watch of a recording whose epoch holds thousands of segmen
     await engine.cancelScheduled(s.id);
 });
 
+part('main');
 /** fs calls (stat, lstat, readdir, sync or not) on paths inside `dir` while `work` runs. */
 const FS_NAMES = ['statSync', 'lstatSync', 'readdirSync', 'existsSync', 'stat', 'lstat', 'readdir'];
 function patchFs(dir, onCall) {
@@ -2248,7 +2262,9 @@ test('S2: a sweep stuck on the share holds the queues for a bounded time only, a
         try {
             sweeping = engine._owners.sweepCleanup(); // never ends while the share is stuck
             moving = segments.moveOne(recordings.getById(rec.id));
-            const outcome = await Promise.race([moving.then(() => 'moved'), new Promise(r => setTimeout(() => r('still waiting'), 5000))]);
+            let bound;
+            const outcome = await Promise.race([moving.then(() => 'moved'), new Promise(r => { bound = setTimeout(() => r('still waiting'), 5000); })]);
+            clearTimeout(bound); // left running, it held the file's exit for 5 s
             assert.equal(outcome, 'moved', 'the queue goes on after its bounded wait');
             const done = recordings.getById(rec.id);
             // #287: the move takes that file back first (it is still the journalled one), so the name may be reused by a
