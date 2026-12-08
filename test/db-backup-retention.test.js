@@ -435,6 +435,62 @@ test('#366: a successful backup leaves no pending marker, and a name whose marke
     assert.deepEqual(dbBackup.list(dbPath).map(b => b.file), [path.basename(file)]);
 });
 
+// Codex sign-off of 0921: a marker without an inode (0920's empty ones) or one that cannot be read still hides its
+// snapshot, and the stale cleanup removes a marker only after a folder sync that succeeded.
+async function hiddenLeftover(dbPath, now, content) {
+    const dir = path.dirname(await dbBackup.backup(dbPath, { reason: 'nightly', now }));
+    // What a failed save left: a newer complete snapshot under its name, beside its marker.
+    const left = path.join(dir, 'content-2026-11-02T05-00-00Z-manual.db.gz');
+    fs.copyFileSync(dbBackup.list(dbPath)[0].path, left);
+    fs.writeFileSync(`${left}.pending`, content);
+    return { dir, left };
+}
+const listed = (dbPath) => dbBackup.list(dbPath).map(b => b.file);
+
+test('#366 (Codex sign-off of 0921): an empty marker (as 0920 wrote) hides its snapshot, which is then set aside', async () => {
+    const { dbPath } = fixture();
+    const now = Date.UTC(2026, 10, 2, 3);
+    const { dir, left } = await hiddenLeftover(dbPath, now, '');
+    assert.ok(!listed(dbPath).includes(path.basename(left)), 'not listed');
+    const opened = dbBackup.openNewest(dbPath);
+    assert.notEqual(opened.file, path.basename(left), 'not downloaded');
+    fs.closeSync(opened.fd);
+    ageAll(dir, path.basename(left), 2 * HOUR);
+    dbBackup.prune(dir);
+    assert.deepEqual(fs.readdirSync(dir).filter(n => n.startsWith(path.basename(left))), [`${path.basename(left)}.unconfirmed`]);
+});
+
+test('#366 (Codex sign-off of 0921): a marker that cannot be read hides its snapshot and is kept with it', async () => {
+    const { dbPath } = fixture();
+    const now = Date.UTC(2026, 10, 2, 3);
+    const { dir, left } = await hiddenLeftover(dbPath, now, String(fs.statSync(dbPath).ino));
+    ageAll(dir, path.basename(left), 2 * HOUR);
+    const real = fs.readFileSync;
+    fs.readFileSync = (p, ...a) => { if (String(p).endsWith('.pending')) throw Object.assign(new Error('EIO: injected'), { code: 'EIO' }); return real(p, ...a); };
+    try {
+        assert.ok(!listed(dbPath).includes(path.basename(left)), 'not listed');
+        dbBackup.prune(dir);
+    } finally { fs.readFileSync = real; }
+    assert.ok(fs.existsSync(left) && fs.existsSync(`${left}.pending`), 'both kept for the next run');
+});
+
+test('#366 (Codex sign-off of 0921): a stale marker goes only after the set-aside is synced, also on a retry', async () => {
+    const { dbPath } = fixture();
+    const now = Date.UTC(2026, 10, 2, 3);
+    const { dir, left } = await hiddenLeftover(dbPath, now, '');
+    ageAll(dir, path.basename(left), 2 * HOUR);
+    const restore = injectFsync('dir', 'EIO');
+    try {
+        dbBackup.prune(dir);
+        assert.ok(fs.existsSync(`${left}.unconfirmed`), 'renamed');
+        assert.ok(fs.existsSync(`${left}.pending`), 'the folder sync failed: the marker stays');
+        dbBackup.prune(dir); // a retry: the name is gone, the sync still fails
+        assert.ok(fs.existsSync(`${left}.pending`), 'still kept: the rename is not known to be on disk');
+    } finally { restore(); }
+    dbBackup.prune(dir);
+    assert.ok(!fs.existsSync(`${left}.pending`), 'removed once a folder sync succeeded');
+});
+
 test('0902: a folder sync the platform does not support (allow-listed) lets the backup and pruning go ahead', async () => {
     const { dbPath } = fixture();
     const day0 = Date.UTC(2026, 10, 2, 3); // a Monday
