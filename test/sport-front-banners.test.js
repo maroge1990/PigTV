@@ -332,3 +332,39 @@ test('Codex high: a recording linked to its game only through its schedule count
         assert.equal(e.score, null);
     } finally { scheduled.gameIds = gameIds; clearRecordings(); }
 });
+
+test('Codex high: guide recordings naming no game: by C-R\'s matched schedule, by airing on the card\'s channel, by time and title; unresolved withheld', async () => {
+    const unnamed = (rid, extra) => rec(rid, null, { scheduled_id: null, source_id: 9, channel_item_id: 'other', title: 'The News', started_at: NOW - 60 * DAY, ended_at: NOW - 60 * DAY + H, ...extra });
+    // (a) a live game whose card C-R matched to an unnamed schedule (by channel and airing): that schedule's recording
+    const live = card('espn:soccer/eng.1:live2', NOW - H, 'live', { scores: ['1', '0'], recording: { scheduleId: 77, status: 'recording', ruleId: null } });
+    const m = { [live.id]: [{ name: 'Arsenal', competitor: 0 }] };
+    let out = arsenal(await banners({ games: [live], matches: m, recordings: [unnamed(31, { scheduled_id: 77, status: 'recording' })] }));
+    let e = out.events.find(x => x.id === live.id);
+    assert.equal(e.watch.state, 'unwatched');
+    assert.equal(e.watch.recordingId, 31);
+    assert.equal(e.score, null, 'its delayed score withheld');
+    // (b) a finished card today, an unnamed completed recording on its channel overlapping its airing
+    const done = card('espn:soccer/eng.1:fin2', NOW - 6 * H, 'finished', { end: NOW - 4 * H, scores: ['3', '0'],
+        channels: [{ name: 'Stan Sport', sourceId: 1, id: 'x', start: NOW - 6 * H, end: NOW - 4 * H }] });
+    out = arsenal(await banners({ games: [done], matches: { [done.id]: [{ name: 'Arsenal', competitor: 0 }] },
+        recordings: [unnamed(32, { source_id: 1, channel_item_id: 'x', title: 'Premier League', started_at: NOW - 6 * H - 300000, ended_at: NOW - 4 * H + 300000 })] }));
+    e = out.events.find(x => x.id === done.id);
+    assert.equal(e.watch.state, 'unwatched');
+    assert.equal(e.result, null);
+    assert.equal(e.score, null);
+    assert.equal(out.ladder, null);
+    // (c) a final with no card: an unnamed recording at its time whose title names a side
+    out = arsenal(await banners({ recordings: [unnamed(33, { title: 'Live: Arsenal v Opponent 3', started_at: NOW - 20 * DAY - 600000, ended_at: NOW - 20 * DAY + 2 * H })] }));
+    e = out.events.find(x => x.id === id(3));
+    assert.equal(e.watch.state, 'unwatched');
+    assert.equal(e.result, null);
+    // (d) C-R says the live card is recording, and no row is readable for it yet: withheld as unwatched
+    out = arsenal(await banners({ games: [live], matches: m, recordings: [] }));
+    e = out.events.find(x => x.id === live.id);
+    assert.equal(e.watch.state, 'unwatched');
+    assert.equal(e.score, null);
+    // an unnamed recording on another channel with another title at the same time is not the game's
+    out = arsenal(await banners({ recordings: [unnamed(34, { started_at: NOW - 20 * DAY, ended_at: NOW - 20 * DAY + 2 * H })] }));
+    assert.equal(out.events.find(x => x.id === id(3)).result, 'L');
+    assert.ok(out.ladder);
+});

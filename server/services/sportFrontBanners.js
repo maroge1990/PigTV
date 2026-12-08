@@ -93,23 +93,73 @@ function defaultSources({ userId, now, events, ended }) {
 
 // ---- watch state ------------------------------------------------------------------------------------------------------
 
-/** Recording rows (as listRecordings gives them) by the game they record, failed ones left out. */
+/**
+ * Recording rows (as recordingsDb.recordings.watchRows gives them), failed ones left out: by the game they record, by
+ * their schedule, and those that name no game (a guide recording, matched to a game by its airing).
+ */
 function watchIndex(rows) {
-    const byGame = new Map();
+    const byGame = new Map(), bySchedule = new Map(), unnamed = [];
+    const add = (map, key, r) => { if (!map.has(key)) map.set(key, []); map.get(key).push(r); };
     for (const r of rows || []) {
-        if (!r?.gameId || r.status === 'failed') continue;
-        if (!byGame.has(r.gameId)) byGame.set(r.gameId, []);
-        byGame.get(r.gameId).push(r);
+        if (!r || r.status === 'failed') continue;
+        if (r.gameId) add(byGame, r.gameId, r); else unnamed.push(r);
+        if (r.scheduled_id !== null && r.scheduled_id !== undefined) add(bySchedule, r.scheduled_id, r);
     }
-    for (const list of byGame.values()) list.sort((a, b) => (a.part ?? 1) - (b.part ?? 1) || a.id - b.id);
-    return byGame;
+    return { byGame, bySchedule, unnamed };
+}
+
+const GAME_HOURS = 4; // a game with no end of its own: the airing it may be in (generous: more recordings match, fewer spoilers)
+/** A recording row's airing: its schedule's guide slot, else when it ran. */
+function airingOf(r, now) {
+    const start = Number.isFinite(r.program_start) ? r.program_start : r.started_at;
+    const end = Number.isFinite(r.program_end_original) ? r.program_end_original : Number.isFinite(r.program_end) ? r.program_end
+        : Number.isFinite(r.ended_at) ? r.ended_at : Number.isFinite(r.started_at) && Number.isFinite(r.duration_sec) ? r.started_at + r.duration_sec * 1000 : now;
+    return Number.isFinite(start) ? { start, end: Math.max(end, start) } : null;
+}
+
+/**
+ * Codex round 1 (high): a recording naming no game is the game's when it is the schedule C-R matched to the game's card
+ * (`card.recording.scheduleId`), or its airing overlaps the game's on one of the card's channels (as C-R's
+ * annotateRecordings), or, for a game with no card, overlaps the game's time with a title naming one of its sides.
+ */
+function unnamedFor(index, { card, start, end, names }, now) {
+    const { onChannel } = require('./sportFront');
+    const channels = card ? (Array.isArray(card.slots) && card.slots.length ? card.slots : card.channels || []) : [];
+    const gameEnd = Number.isFinite(end) && end > start ? end : start + GAME_HOURS * HOUR_MS;
+    const keys = (names || []).map(norm).filter(k => k.length >= 3);
+    return index.unnamed.filter(r => {
+        const a = airingOf(r, now);
+        if (!a || !Number.isFinite(start)) return false;
+        const onCh = channels.some(c => {
+            if (!onChannel(c, r)) return false;
+            const cEnd = c.guideEnd ?? c.end;
+            return Number.isFinite(c.start) && Number.isFinite(cEnd) ? a.start < cEnd && a.end > c.start : a.start < gameEnd && a.end > start;
+        });
+        if (onCh) return true;
+        if (!keys.length || !(a.start < gameEnd && a.end > start)) return false;
+        const title = ` ${norm(r.title)} `;
+        return keys.some(k => title.includes(` ${k} `));
+    });
 }
 
 const NO_WATCH = Object.freeze({ state: 'none', recordingId: null, positionSec: null, durationSec: null });
-/** A game's watch state for this login: none, unwatched (no position), partial (some watched), watched (every part). */
-function watchOf(index, id) {
-    const list = index && id ? index.get(id) : null;
-    if (!list?.length) return { ...NO_WATCH };
+/**
+ * A game's watch state for this login: none, unwatched (no position), partial (some watched), watched (every part).
+ * `target` is `{ id, card, start, end, status, names }` (or a game id alone). A recording C-R says the card has, that has
+ * no row here yet (it cannot be resolved), is `unwatched`: its result is withheld.
+ */
+function watchOf(index, target, now = Date.now()) {
+    const t = typeof target === 'string' ? { id: target } : target || {};
+    if (!index || !t.id) return { ...NO_WATCH };
+    const found = new Map();
+    for (const r of index.byGame.get(t.id) || []) found.set(r.id, r);
+    const scheduleId = t.card?.recording?.scheduleId;
+    if (scheduleId !== null && scheduleId !== undefined) for (const r of index.bySchedule.get(scheduleId) || []) if (!r.gameId || r.gameId === t.id) found.set(r.id, r);
+    if (Number.isFinite(t.start)) for (const r of unnamedFor(index, t, now)) found.set(r.id, r);
+    const list = [...found.values()].sort((a, b) => (a.part ?? 1) - (b.part ?? 1) || a.id - b.id);
+    if (!list.length) {
+        return t.card?.recording && t.status && t.status !== 'scheduled' ? { ...NO_WATCH, state: 'unwatched' } : { ...NO_WATCH };
+    }
     const first = list[0];
     const state = list.every(r => r.watched) ? 'watched' : list.some(r => r.watched || r.position_sec > 0) ? 'partial' : 'unwatched';
     return { state, recordingId: first.id, positionSec: Number.isFinite(first.position_sec) ? first.position_sec : 0,
@@ -203,7 +253,7 @@ function gameEvent(game, { competition, team }) {
         score: scoreOf(game),
         ...(card?.recording ? { recording: card.recording } : {}),
         sessions: [],
-        watchIds: [game.id]
+        match: { id: game.id, card, start: game.start, end: game.end, status: game.status, names: (game.sides || []).map(x => x.name) }
     };
 }
 
@@ -309,14 +359,17 @@ async function f1Banner(follow, ctx) {
         const card = f1Cards.get(id);
         return { id, name, short: shortRace(name), logo: logo || null, start, end: end ?? null, status, competition: null, venue: venue || null,
             channel: str(card?.channels?.[0]?.name), result, score: null, ...(card?.recording ? { recording: card.recording } : {}),
-            sessions, watchIds: [id] };
+            sessions, match: { id, card, start, end: end ?? null, status, names: [] } };
     };
     if (last?.card && last.card !== race?.card) {
         events.push(raceEvent({ id: last.card, name: last.name, start: last.start, end: last.end, status: 'finished', result: placeIn(last.order), sessions: [] }));
     }
     if (weekend && race?.card) {
-        const sessions = weekend.sessions.map(s => ({ id: s.card || `f1:${weekend.round}:${s.id}`, name: s.name, start: s.start,
-            end: Number.isFinite(s.end) ? s.end : null, status: sessionStatus(s) }));
+        const sessions = weekend.sessions.map(s => {
+            const id = s.card || `f1:${weekend.round}:${s.id}`, end = Number.isFinite(s.end) ? s.end : null, status = sessionStatus(s);
+            return { id, name: s.name, start: s.start, end, status,
+                match: { id, card: s.card ? f1Cards.get(s.card) || null : null, start: s.start, end, status, names: [] } };
+        });
         const raceStatus = sessionStatus(race);
         const status = raceStatus === 'finished' ? 'finished' : sessions.some(s => s.status === 'live') ? 'live' : 'scheduled';
         events.push(raceEvent({ id: race.card, name: weekend.name, start: race.start, end: race.end, status, logo: weekend.info?.map,
@@ -348,11 +401,11 @@ function kindOf(sport, league) {
 }
 
 /** Spoilers, watch states and the featured event, over the events and ladder a follow's builder found. */
-function finish(follow, { events, ladder }, { spoilerFree, watches }) {
+function finish(follow, { events, ladder }, { spoilerFree, watches, now }) {
     const failed = watches === null;
-    const out = events.map(({ watchIds, sessions, ...e }) => {
-        const watch = failed ? { ...NO_WATCH } : watchOf(watches, watchIds[0]);
-        const withWatch = (sessions || []).map(s => ({ ...s, watch: failed ? { ...NO_WATCH } : watchOf(watches, s.id) }));
+    const out = events.map(({ match, sessions, ...e }) => {
+        const watch = failed ? { ...NO_WATCH } : watchOf(watches, match, now);
+        const withWatch = (sessions || []).map(({ match: m, ...s }) => ({ ...s, watch: failed ? { ...NO_WATCH } : watchOf(watches, m || s.id, now) }));
         const blocked = failed || BLOCKING.has(watch.state) || withWatch.some(s => BLOCKING.has(s.watch.state));
         return { event: { ...e, result: spoilerFree || blocked ? null : e.result, score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, blocked };
     });
@@ -392,7 +445,7 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
             else if (sportLeagues.some(teamLeague)) parts = await teamBanner(follow, ctx, sportLeagues);
             else parts = await cardsBanner(follow, ctx, sportLeagues);
         } catch (err) { console.warn('[Sports] banners: a follow:', err.message); }
-        return finish(follow, parts, { spoilerFree, watches });
+        return finish(follow, parts, { spoilerFree, watches, now });
     }));
     return { now, spoilerFree, scores: front?.scores || 'unavailable', banners: out };
 }

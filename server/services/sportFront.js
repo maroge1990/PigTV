@@ -309,4 +309,4 @@ function followLogos(store, { catalogue: useCatalogue = true } = {}) {
     };
 }
 
-module.exports = { front, arrange, followLogos, finishEstimate, annotateRecordings, withRecordings };
+module.exports = { front, arrange, followLogos, finishEstimate, annotateRecordings, withRecordings, onChannel };
