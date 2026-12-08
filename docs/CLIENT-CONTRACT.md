@@ -1337,8 +1337,9 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   or it overlaps the game's airing on one of the card's channels, or (a game with no card) it overlaps the game's time
   and its title names one of the sides; or (an F1 race or session, whether or not C-R still has its channels) its title
   is F1's ("F1", "Formula 1", "Grand Prix", "GP"), and it overlaps the session's time (half an hour's grace), or it overlaps
-  no other session of the weekend and began three days before to a week after; whatever place or session the title names
-  (cautious: a replay counts for every session of its weekend). A card C-R says is
+  no other session of the weekend and began five days before to a week after; whatever place or session the title names
+  (cautious: a replay counts for every session of its weekend). The last race, once the page has moved to the next
+  weekend, also counts every F1 session recorded by game id in that span. A card C-R says is
   recording whose recording cannot be read yet (no row for its `recording.scheduleId`, judged on its own whatever else
   matched) is a part not watched: `unwatched`, or `partial` beside another airing already watched.
   `recordingId`, `positionSec`, `durationSec` are the first part's. Each session has its own `watch`.

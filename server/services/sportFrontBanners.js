@@ -160,12 +160,14 @@ function unnamedFor(index, { card, start, end, names, f1 }, now) {
 
 const F1_GUIDE_WORDS = [...F1_TITLE_WORDS, 'gp', 'formula1'];
 const F1_GRACE_MS = 30 * 60 * 1000; // sportPageF1's SESSION_GRACE_MS: an airing may start this far before the session
-const F1_AFTER_MS = 7 * 24 * HOUR_MS, F1_BEFORE_MS = 3 * 24 * HOUR_MS; // a guide recording of F1: its weekend and week
+// a guide recording of F1: its weekend and week. Codex sign-off round 7 (high): the last race's weekend sessions are not
+// known once the page has moved on, so five days before (a Friday practice before a Monday race, with margin) count for it
+const F1_AFTER_MS = 7 * 24 * HOUR_MS, F1_BEFORE_MS = 5 * 24 * HOUR_MS;
 /**
  * Codex sign-off (high): a guide recording naming no game is an F1 session's (`f1: { spans }`, spans every session of
  * its weekend as [start, end]), C-R's channels gone from a finished card, when its title is F1's (F1, Formula 1, Grand
  * Prix, GP) and its airing overlaps the session's (half an hour's grace), or it overlaps no other session of the weekend
- * and began within three days before to a week after the session. Sign-off rounds 3 to 6 (high): titles name places and
+ * and began within five days before to a week after the session. Sign-off rounds 3 to 6 (high): titles name places and
  * sessions in too many ways ("Interlagos", "Full Race Replay", "Grand Prix and Quali Replays") for the title to rule a
  * recording out, so only its time does (cautious: a replay counts for every session of its weekend).
  */
@@ -196,6 +198,18 @@ function watchOf(index, target, now = Date.now()) {
         for (const r of index.bySchedule.get(scheduleId) || []) if (!r.gameId || r.gameId === t.id) { found.set(r.id, r); fromSchedule++; }
     }
     if (Number.isFinite(t.start)) for (const r of unnamedFor(index, t, now)) found.set(r.id, r);
+    // Codex sign-off round 7 (high): a race whose weekend's sessions are no longer known (the page moved on to the next
+    // weekend): every F1 session recorded by game id in its span counts too (a Friday practice not finished hides it)
+    if (t.f1?.wide && Number.isFinite(t.start)) {
+        const end = Number.isFinite(t.end) ? t.end : t.start + GAME_HOURS * HOUR_MS;
+        for (const [id, rows] of index.byGame) {
+            if (!String(id).startsWith('espn:racing/f1:')) continue;
+            for (const r of rows) {
+                const a = airingOf(r, now);
+                if (a && a.start >= t.start - F1_BEFORE_MS && a.start <= end + F1_AFTER_MS) found.set(r.id, r);
+            }
+        }
+    }
     const list = [...found.values()].sort((a, b) => (a.part ?? 1) - (b.part ?? 1) || a.id - b.id);
     // Codex sign-off (high): C-R's recording for the card, begun (the game not scheduled), resolved on its own: no eligible
     // row for its schedule (or none for a recording C-R names without one) is a part not watched, whatever else matched
@@ -408,7 +422,7 @@ async function f1Banner(follow, ctx) {
         const card = f1Cards.get(id);
         return { id, name, short: shortRace(name), logo: logo || null, start, end: end ?? null, status, competition: null, venue: venue || null,
             channel: str(card?.channels?.[0]?.name), result, score: null, ...(card?.recording ? { recording: card.recording } : {}),
-            sessions, match: { id, card, start, end: end ?? null, status, names: [], f1: { spans: spans || [[start, end ?? start + 2 * HOUR_MS]] } } };
+            sessions, match: { id, card, start, end: end ?? null, status, names: [], f1: { spans: spans || [[start, end ?? start + 2 * HOUR_MS]], wide: !spans } } };
     };
     if (last?.card && last.card !== race?.card) {
         events.push(raceEvent({ id: last.card, name: last.name, start: last.start, end: last.end, status: 'finished', result: placeIn(last.order), sessions: [] }));

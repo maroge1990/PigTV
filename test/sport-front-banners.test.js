@@ -624,3 +624,20 @@ test('Codex sign-off round 6 high: "F1: São Paulo Grand Prix and Quali Replays"
     assert.equal(race.watch.state, 'partial');
     assert.equal(race.result, null);
 });
+
+test('Codex sign-off round 7 high: after the weekend rolls over, an earlier session of the last race\'s weekend not finished hides its result', async () => {
+    const last = f1Page().facts.lastRace;
+    const friday = last.start - 3 * DAY - 2 * H;
+    // recorded by game id (its practice card) and partly watched
+    let out = (await banners({ recordings: [rec(99, 'espn:racing/f1:fp1-21', { started_at: friday, ended_at: friday + H, position_sec: 600 })] })).banners[0];
+    let race = out.events.find(e => e.id === last.card);
+    assert.equal(race.watch.state, 'partial');
+    assert.equal(race.result, null);
+    // a guide recording naming no game
+    out = (await banners({ recordings: [rec(100, null, { scheduled_id: null, title: 'Formula 1 Practice 1', started_at: friday, ended_at: friday + H })] })).banners[0];
+    race = out.events.find(e => e.id === last.card);
+    assert.equal(race.result, null);
+    // watched: the result shows
+    out = (await banners({ recordings: [rec(101, 'espn:racing/f1:fp1-21', { started_at: friday, ended_at: friday + H, watched: true })] })).banners[0];
+    assert.equal(out.events.find(e => e.id === last.card).result, '2');
+});
