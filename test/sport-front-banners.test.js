@@ -694,3 +694,16 @@ test('Codex sign-off round 10: the ladder guard reads a team by its code or a wo
     assert.equal(arsenal(await banners({ recordings: [rec(110, null, { title: 'LIV v MCI', started_at: NOW - 10 * DAY })] })).ladder, null);
     assert.ok(arsenal(await banners({ recordings: [rec(111, null, { title: 'The News', started_at: NOW - 10 * DAY })] })).ladder);
 });
+
+test('Codex sign-off round 11 high: a two-letter code ("GB") names a side; the ladder guard reads a team\'s location ("LA")', async () => {
+    const finals = sixFinals();
+    finals[2].competitions[0].competitors[1].team = { id: '9', displayName: 'Green Bay Packers', abbreviation: 'GB', location: 'Green Bay' };
+    const at = NOW - 20 * DAY;
+    const out = arsenal(await banners({ schedule: finals, recordings: [rec(112, null, { scheduled_id: null, title: 'NFL: GB',
+        started_at: at - 600000, ended_at: at + 2 * H, position_sec: 900 })] }));
+    const e = out.events.find(x => x.id === id(3));
+    assert.equal(e.watch.state, 'partial');
+    assert.equal(e.score, null);
+    const page = () => { const p = leaguePage(); p.teams[3] = { ...p.teams[3], location: 'LA' }; return p; };
+    assert.equal(arsenal(await banners({ leaguePage: async () => page(), recordings: [rec(113, null, { title: 'EPL: LA', started_at: NOW - 10 * DAY })] })).ladder, null);
+});

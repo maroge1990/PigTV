@@ -141,7 +141,8 @@ function unnamedFor(index, { card, start, end, names, f1 }, now) {
     const { onChannel } = require('./sportFront');
     const channels = card ? (Array.isArray(card.slots) && card.slots.length ? card.slots : card.channels || []) : [];
     const gameEnd = Number.isFinite(end) && end > start ? end : start + GAME_HOURS * HOUR_MS;
-    const keys = (names || []).map(norm).filter(k => k.length >= 3);
+    // Codex sign-off round 11 (high): two-letter codes ("GB") count, as whole words
+    const keys = (names || []).map(norm).filter(k => k.length >= 2);
     return index.unnamed.filter(r => {
         const a = airingOf(r, now);
         if (!a || !Number.isFinite(start)) return false;
@@ -387,7 +388,7 @@ async function teamLadder(follow, { src }, sportLeagues) {
                 value: t.record || (t.wins !== null && t.losses !== null ? `${t.wins}–${t.losses}` : null), followed: t.abbr === abbr }));
             const slice = around(rows, rows.findIndex(r => r.followed));
             return slice ? { ladder: { rows: slice }, prefixes: ['espn:football/nfl:'],
-                names: Object.values(page.teams || {}).flatMap(t => teamAliases({ displayName: t.full, shortDisplayName: t.name, abbreviation: t.abbr })) } : null;
+                names: Object.values(page.teams || {}).flatMap(t => teamAliases({ ...t, displayName: t.full, shortDisplayName: t.name, abbreviation: t.abbr })) } : null;
         }
         const leaguePage = require('./sportPageLeague');
         const candidates = [...new Set([follow.league, ...sportLeagues])].filter(l => leaguePage.leagueOf(l) === l).slice(0, 2);
@@ -404,7 +405,7 @@ async function teamLadder(follow, { src }, sportLeagues) {
             });
             const slice = around(rows, rows.findIndex(r => r.followed));
             if (slice) return { ladder: { rows: slice }, prefixes: pathsOf(league).map(p => `espn:${p}:`),
-                names: Object.values(page.teams || {}).flatMap(t => teamAliases({ displayName: t.name, shortDisplayName: t.full, abbreviation: t.abbr })) };
+                names: Object.values(page.teams || {}).flatMap(t => teamAliases({ ...t, displayName: t.name, shortDisplayName: t.full, abbreviation: t.abbr })) };
         }
     } catch (err) { console.warn('[Sports] banners: ladder:', err.message); }
     return null;
