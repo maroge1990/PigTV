@@ -14,9 +14,11 @@
  * Cricket, tennis, golf, UFC and other motorsport follows: C-R's cards only, no result, no ladder, no sessions.
  *
  * Spoilers, applied here: `result` and `score` are null when the account is spoiler-free, or the event (or one of its
- * sessions) has a recording this login has not fully watched; `ladder` is null when spoiler-free or any listed finished
- * event has such a recording. Recordings that cannot be read hide every result, score and ladder (fail closed, as
- * sportFront.withRecordings).
+ * sessions) has a recording this login has not fully watched (a guide recording naming no game matched by its airing);
+ * `ladder` is null when spoiler-free, or any event found (before the five-final trim) or any recording of its competition
+ * in the last 180 days is not fully watched, or the follow's history is incomplete, or (F1) a points session is behind the
+ * account's delayed view (finish, competitionUnwatched). Recordings that cannot be read hide every result, score and
+ * ladder (fail closed, as sportFront.withRecordings).
  */
 const { createPageCache } = require('./sportPageCache');
 
@@ -29,6 +31,7 @@ const MAX_FINISHED = 5, MAX_AHEAD = 2;
 // season: its result is in the table whichever games the banner lists)
 const LADDER_WINDOW_MS = 180 * 24 * HOUR_MS;
 const F1_TITLE_WORDS = ['formula 1', 'formula one', 'f1', 'grand prix'];
+const F1_POINTS = new Set(['race', 'sprint']); // sportPageF1's POINTS: the sessions that score championship points
 const ONGOING = new Set(['live', 'break', 'suspended']);
 const TEAM_FAMILIES = new Set(['soccer', 'australian-football', 'rugby-league', 'rugby', 'basketball', 'baseball', 'hockey', 'football']);
 const NATIONAL = new Set(['Internationals', "Women's Internationals", 'Cricket', "Women's Cricket", 'Rugby Championship', 'Six Nations', 'Rugby World Cup']);
@@ -95,7 +98,11 @@ function defaultSources({ userId, now, events, ended }) {
         f1Page: async () => {
             if (!fixturesOn()) return null;
             const f1 = require('./sportPageF1');
-            const value = await f1.page(now, { registerImage, coldWaitMs: WAIT_MS });
+            // Codex round 1 (medium): this account's delayed view laid over the page as C-P does (sportPageState): a race or
+            // sprint the read has further on than the view drops the drivers' table
+            let state = {};
+            try { state = require('./sportPageState').deps(userId, now); } catch { state = {}; }
+            const value = await f1.page(now, { ...state, registerImage, coldWaitMs: WAIT_MS });
             return value?.available ? { value, facts: f1.facts(value) } : null;
         },
         registerImage
@@ -390,7 +397,12 @@ async function f1Banner(follow, ctx) {
             venue: weekend.circuit, result: status === 'finished' && last?.card === race.card ? placeIn(last.order) : null, sessions }));
     }
     let ladder = null;
-    const drivers = f1?.value?.standings?.drivers || [];
+    // Codex round 1 (medium): a points session (race, sprint) whose C-R card (the account's delayed view) is behind the
+    // page's read: its points may be in the table, held back as C-P holds it back
+    const { rank } = require('./sportPageState');
+    const behind = (weekend?.sessions || []).some(s => F1_POINTS.has(s.id) && s.card && f1Cards.has(s.card)
+        && rank(cardStatus(f1Cards.get(s.card), now)) !== null && rank(s.status) !== null && rank(cardStatus(f1Cards.get(s.card), now)) < rank(s.status));
+    const drivers = behind ? [] : f1?.value?.standings?.drivers || [];
     const i = drivers.findIndex(d => norm(d.name) === key);
     const slice = around(drivers.map((d, j) => ({ pos: d.pos, name: d.name, value: d.points === null || d.points === undefined ? null : String(d.points), followed: j === i })), i);
     if (slice) ladder = { rows: slice };

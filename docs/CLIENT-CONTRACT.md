@@ -1343,7 +1343,8 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   has a recording not fully watched, begun in the last 180 days (or at an unknown time), of the ladder's competition (a
   game of its league, NFL game, any F1 session, sprint included; or a guide recording naming no game whose title names one
   of the competition's teams, or "F1", "Formula 1", "Grand Prix"); or the follow's history is incomplete (the team's
-  schedule unread, cold or timed out; F1 with no last race known). Recordings that cannot be read: every `result`,
+  schedule unread, cold or timed out; F1 with no last race known); or (F1) the race or sprint is further on in the page's
+  read than in this account's delayed view (C-P's rule, and C-R's card for it still live or scheduled). Recordings that cannot be read: every `result`,
   `score` and `ladder` null and every `watch` `none`.
 - `featured`: the live event; else the oldest finished event that is `unwatched` or `partial`; else the next scheduled;
   else the last finished; else null.

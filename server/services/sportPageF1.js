@@ -381,8 +381,10 @@ function overlay(value, state) {
     if (!changed) return { value, renew };
     const race = sessions.find(s => s.id === 'race');
     const phase = race?.status === 'done' ? 'after' : sessions.some(s => s.status !== 'scheduled') ? 'during' : 'before';
-    return { value: { ...value, weekend: { ...value.weekend, phase, sessions }, results: dropResults ? null : value.results,
-        standings: dropStandings ? null : value.standings }, renew };
+    const next = { ...value, weekend: { ...value.weekend, phase, sessions }, results: dropResults ? null : value.results,
+        standings: dropStandings ? null : value.standings };
+    META.set(next, meta); // #21 (front page banners): facts() of the account's view are its read's
+    return { value: next, renew };
 }
 
 async function espnPart(now, deps) {

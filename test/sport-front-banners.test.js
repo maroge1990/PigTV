@@ -424,3 +424,63 @@ test('Codex high: F1, a finished unwatched sprint holds the drivers\' table back
     const p = f1Page(); p.facts.lastRace = null;
     assert.equal((await banners({ f1Page: async () => p })).banners[0].ladder, null);
 });
+
+test('Codex medium: F1, an ESPN final the account\'s delayed C-R card still shows live holds the drivers\' table back', async () => {
+    const p = f1Page();
+    const race = p.value.weekend.sessions.find(s => s.id === 'race');
+    Object.assign(race, { start: NOW - 3 * H, end: NOW - H, status: 'done' });
+    p.value.weekend.sessions[0] = { ...p.value.weekend.sessions[0], start: NOW - DAY, end: NOW - DAY + H, status: 'done' };
+    p.facts.lastRace = { card: race.card, name: 'Abu Dhabi Grand Prix', start: race.start, end: race.end, order: ['Oscar Piastri', 'Lando Norris'] };
+    const raceCard = { id: race.card, league: 'F1', title: 'Abu Dhabi Grand Prix', start: race.start, end: null, status: 'live', competitors: [], channels: [] };
+    const out = (await banners({ f1Page: async () => p, games: [raceCard] })).banners[0];
+    const weekend = out.events.find(e => e.id === race.card);
+    assert.equal(weekend.status, 'live', 'the delayed card\'s status');
+    assert.equal(weekend.result, null);
+    assert.equal(out.ladder, null, 'the table may count the race');
+    const caughtUp = (await banners({ f1Page: async () => p, games: [{ ...raceCard, status: 'finished' }] })).banners[0];
+    assert.ok(caughtUp.ladder, 'shown once the delayed view has the final');
+    assert.equal(caughtUp.events.find(e => e.id === race.card).result, '1');
+});
+
+test('Codex medium: F1, the default source lays this account\'s delayed view over the page as C-P does (race behind: no table)', async () => {
+    const f1 = load('services/sportPageF1'), state = load('services/sportPageState'), fixtures = load('services/sportsFixtures');
+    const saved = { get: f1.fetcher.get, deps: state.deps, enabled: fixtures.enabled };
+    const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const start = NOW - 3 * H;
+    const final = { clock: 0, displayClock: '0:00', period: 1, type: { id: '3', name: 'STATUS_FINAL', state: 'post', completed: true, description: 'Final', detail: 'Final', shortDetail: 'Final' } };
+    const drivers = [['901', 'Oscar Piastri'], ['902', 'Lando Norris']];
+    const board = { leagues: [{ id: '2030', name: 'Formula 1', calendar: [{ label: 'Scripted Grand Prix', startDate: iso(start - 2 * DAY), endDate: iso(start + 2 * H),
+        event: { $ref: 'http://sports.core.api.espn.com/v2/sports/racing/leagues/f1/events/600' } }] }],
+        events: [{ id: '600', name: 'Scripted Grand Prix', shortName: 'Scripted GP', date: iso(start), endDate: iso(start + 2 * H),
+            circuit: { fullName: 'Scripted Circuit' }, status: final,
+            competitions: [['599', 'Q', start - DAY], ['601', 'R', start]].map(([cid, abbr, at]) => ({ id: cid, date: iso(at), type: { abbreviation: abbr }, status: final,
+                competitors: drivers.map(([id, name], i) => ({ id, type: 'athlete', order: i + 1, winner: i === 0, athlete: { displayName: name } })) })) }] };
+    const table = { children: [{ name: 'Driver Standings', standings: { entries: drivers.map(([id, name], i) => ({ athlete: { id, displayName: name },
+        stats: [{ name: 'rank', value: i + 1 }, { name: 'championshipPts', value: 25 - 7 * i }] })) } }] };
+    f1.fetcher.get = async (url) => (url.includes('/racing/f1/scoreboard') ? { ok: true, json: board } : url.includes('/racing/f1/standings') ? { ok: true, json: table } : { ok: false, error: 'HTTP 404' });
+    fixtures.enabled = () => true;
+    let word = 'live', qualifying = 'finished';
+    const words = { 'espn:racing/f1:601': () => word, 'espn:racing/f1:599': () => qualifying };
+    state.deps = () => ({ state: (cardId) => (words[cardId] ? { snapshot: { espn: { key: words[cardId]() } } } : null), delay: 90 });
+    f1.reset();
+    try {
+        const s = sources({ follows: [{ name: 'Oscar Piastri', league: 'F1', sport: 'Motorsport', logo: null }] });
+        delete s.f1Page;
+        const ask = async () => (await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: s })).banners[0];
+        const behind = await ask();
+        const ev = behind.events.find(e => e.id === 'espn:racing/f1:601');
+        assert.ok(ev, 'the race listed');
+        assert.equal(ev.status, 'live');
+        assert.equal(ev.result, null);
+        assert.equal(behind.ladder, null, 'the race is behind the delayed view: no table');
+        word = 'finished';
+        const over = await ask();
+        assert.ok(over.ladder, 'the view has the final: the table');
+        assert.equal(over.events.find(e => e.id === 'espn:racing/f1:601').result, '1');
+        // a session that scores no points behind the view: the table and the race's facts stay
+        qualifying = 'live';
+        const qualifyingBehind = await ask();
+        assert.ok(qualifyingBehind.ladder, 'qualifying behind: the table stays');
+        assert.equal(qualifyingBehind.events.find(e => e.id === 'espn:racing/f1:601').result, '1');
+    } finally { Object.assign(f1.fetcher, { get: saved.get }); state.deps = saved.deps; fixtures.enabled = saved.enabled; f1.reset(); }
+});
