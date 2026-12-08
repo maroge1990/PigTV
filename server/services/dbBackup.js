@@ -57,8 +57,16 @@ const PENDING = '.pending';
 // #366 (Codex review of 0916): a marker older than this belongs to no copy in progress (one takes two fsyncs).
 const PENDING_STALE_MS = 60 * 60 * 1000;
 const inoOf = (st) => String(st.ino);
-/** #366: the inode a marker names, or null (unreadable, or empty: a marker from a copy that died before writing it). */
-function markerIno(marker) { try { return fs.readFileSync(marker, 'utf8').trim() || null; } catch { return null; } }
+/**
+ * #366: whether a marker hides the file `st` describes: one naming its inode does, one naming another inode does not.
+ * Codex sign-off of 0917: an empty marker (a 0916 one, or a copy that died while writing it) or one that cannot be read
+ * hides it too: unsure is unconfirmed.
+ */
+function markerHides(marker, st) {
+    let text;
+    try { text = fs.readFileSync(marker, 'utf8').trim(); } catch { return true; }
+    return !text || text === inoOf(st);
+}
 
 const backupsDir = (dbPath) => path.join(path.dirname(dbPath), 'backups');
 // S3 (0241): a partial older than this belongs to nobody (a backup that crashed or was killed);
@@ -95,7 +103,7 @@ function listDir(dir) {
             if (!st.isFile()) continue;
             // #366: a file its pending marker names was never confirmed: not a backup (never listed, so never scheduled
             // from, downloaded, kept or paired). A marker naming another inode (Codex review of 0916) hides nothing.
-            if (pending.has(entry.file + PENDING) && markerIno(file + PENDING) === inoOf(st)) continue;
+            if (pending.has(entry.file + PENDING) && markerHides(file + PENDING, st)) continue;
             const logical = entry.file.replace(/\.gz$/, '');
             const other = byName.get(logical);
             if (other) {
@@ -298,9 +306,11 @@ function prune(dir, { now = Date.now(), keepAlso = null } = {}) {
             fs.unlinkSync(path.join(dir, n)); removed.push(n);
         } catch { /* gone */ }
     }
-    // #366: a marker no copy in progress owns. The snapshot it names (same inode) was never confirmed: it is set aside
-    // as `.unconfirmed` (which builds before 0916 ignore too, Codex review of 0916; removed above 7 days on), and the
-    // marker goes only once that rename is synced. A marker naming no file or another inode just goes.
+    // #366: a marker no copy in progress owns. The snapshot it hides (markerHides) was never confirmed: it is set aside
+    // as `.unconfirmed` (which builds before 0916 ignore too, Codex review of 0916; removed above 7 days on). The marker
+    // goes only after a folder sync that succeeds (Codex sign-off of 0917: also when the name is already gone, which
+    // may be an unsynced rename of another pass), and is kept on any doubt (a file it cannot stat or a marker it
+    // cannot read): retried at the next run.
     for (const n of names.filter(f => /^content-.*\.pending$/.test(f))) {
         const marker = path.join(dir, n);
         if (ours.has(marker)) continue;
@@ -308,12 +318,17 @@ function prune(dir, { now = Date.now(), keepAlso = null } = {}) {
         try {
             if (now - fs.lstatSync(marker).mtimeMs < PENDING_STALE_MS) continue;
             let st = null;
-            try { st = fs.lstatSync(file); } catch { /* gone */ }
-            if (st && st.isFile() && markerIno(marker) === inoOf(st)) {
-                fs.renameSync(file, `${file}.unconfirmed`);
-                syncDirNow(dir);
-                removed.push(path.basename(file));
+            try { st = fs.lstatSync(file); } catch (err) { if (err.code !== 'ENOENT') continue; }
+            if (st) {
+                let readable = true;
+                try { fs.readFileSync(marker); } catch { readable = false; }
+                if (!readable) continue;
+                if (st.isFile() && markerHides(marker, st)) {
+                    fs.renameSync(file, `${file}.unconfirmed`);
+                    removed.push(path.basename(file));
+                }
             }
+            syncDirNow(dir);
             fs.unlinkSync(marker); removed.push(n);
         } catch { /* still read-only: next time */ }
     }
