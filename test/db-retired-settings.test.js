@@ -56,9 +56,9 @@ test('shared ingest defaults on and a stored false survives a settings reload', 
     assert.equal((await reloaded.settings.get()).sharedIngestEnabled, false);
 });
 
-// D-81 (0924, Codex): renewal's new default reaches a database with no stored value only. A database first started on a
-// build before 0924 stored the old default (false) at its first start, and a stored false is kept: it cannot be told
-// apart from someone turning the switch off, so such a server keeps renewal off until it is ticked in Settings.
+// D-81 (0924, Codex): renewal's new default reaches a database with no stored value only (a new one, or one first
+// started before 0307 that never saved the key). A stored false (seeded at first start on 0307-0923, or saved) is kept:
+// it cannot be told apart from someone turning the switch off, so such a server keeps renewal off until it is ticked.
 test('0924: renewal defaults on where nothing is stored; a stored false (an older first start, or an explicit off) stays off', async () => {
     const put = sqlite.getDb().prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)');
     sqlite.getDb().prepare('DELETE FROM app_settings WHERE key = ?').run('ingestReconnectRenewal');
