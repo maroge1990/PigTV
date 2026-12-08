@@ -1086,18 +1086,18 @@ test('#274: a delete or a container stop leaves no watchdog for the part', async
     assert.equal(engine._stallWatchCount(), 0, 'a delete leaves none');
 });
 
-// Audit (Dec 2026): a stop left its two fallback timers (SIGKILL at 8 s, give up at 9 s) and the exit-handling bound
-// running after the capture had closed, so each stop held the process open for up to 9 s (a test file's exit waited on it).
-test('a stopped capture leaves none of its stop timers running', async () => {
-    const timeouts = () => process.getActiveResourcesInfo().filter(t => t === 'Timeout').length;
+// Audit (Dec 2026, 0912; Codex medium): the stop's timers are pinned on a controlled clock in recording-stop-timers.test.js;
+// here, on a real capture, a stop resolves only once the capture has closed.
+test('a stop resolves once its capture has closed', async () => {
     tuning.endGraceMs = 0;
     const s = due({ windowMs: 60000 });
     await until(() => engine.listActive().some(r => r.id === s.id), 'recording');
-    await sleep(100);
-    const running = timeouts(); // with the capture's own
+    const { proc } = engine._activeEntry(s.id);
+    let closed = false;
+    proc.once('close', () => { closed = true; });
     await engine.stopAllActive(3000, { forRestart: true });
-    await sleep(50);
-    assert.ok(timeouts() <= running, `${timeouts()} timers after the stop, ${running} while it ran: the stop left its own`);
+    assert.equal(closed, true, 'the capture closed before the stop resolved');
+    assert.ok(proc.exitCode !== null || proc.signalCode !== null);
 });
 
 // 0576 review (Opus M1): every stall used up one of the recording's 20 resumes, never given back, so a provider that
