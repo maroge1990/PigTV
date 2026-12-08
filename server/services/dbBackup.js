@@ -63,10 +63,12 @@ const inoOf = (st) => String(st.ino);
  * hides it too: unsure is unconfirmed.
  */
 function markerHides(marker, st) {
-    let text;
-    try { text = fs.readFileSync(marker, 'utf8').trim(); } catch { return true; }
-    return !text || text === inoOf(st);
+    const text = readMarker(marker);
+    return text === null || hidesBy(text, st);
 }
+/** A marker's text (trimmed), or null when it cannot be read. Read once per decision (Codex sign-off of 0922). */
+function readMarker(marker) { try { return fs.readFileSync(marker, 'utf8').trim(); } catch { return null; } }
+const hidesBy = (text, st) => !text || text === inoOf(st);
 
 const backupsDir = (dbPath) => path.join(path.dirname(dbPath), 'backups');
 // S3 (0241): a partial older than this belongs to nobody (a backup that crashed or was killed);
@@ -320,15 +322,14 @@ function prune(dir, { now = Date.now(), keepAlso = null } = {}) {
             let st = null;
             try { st = fs.lstatSync(file); } catch (err) { if (err.code !== 'ENOENT') continue; }
             if (st) {
-                let readable = true;
-                try { fs.readFileSync(marker); } catch { readable = false; }
-                if (!readable) continue;
-                if (st.isFile() && markerHides(marker, st)) {
+                const text = readMarker(marker); // once: the same read decides both (Codex sign-off of 0922)
+                if (text === null) continue;
+                if (st.isFile() && hidesBy(text, st)) {
                     fs.renameSync(file, `${file}.unconfirmed`);
                     removed.push(path.basename(file));
                 }
             }
-            syncDirNow(dir);
+            syncDirNow(dir, { strict: true });
             fs.unlinkSync(marker); removed.push(n);
         } catch { /* still read-only: next time */ }
     }
@@ -352,13 +353,17 @@ function prune(dir, { now = Date.now(), keepAlso = null } = {}) {
 const DIR_SYNC_UNSUPPORTED = new Set(process.platform === 'win32' ? ['EISDIR', 'EPERM'] : ['EINVAL', 'ENOTSUP']);
 
 function syncFileNow(file) { const fd = fs.openSync(file, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
-function syncDirNow(dir) {
+/**
+ * `strict` (Codex sign-off of 0922): an unsupported folder sync fails too. The stale-marker cleanup uses it, so a marker
+ * goes only after a sync that succeeded; on such a platform it stays (it hides only its own file, which is set aside).
+ */
+function syncDirNow(dir, { strict = false } = {}) {
     let fd = null;
     try {
         fd = fs.openSync(dir, 'r');
         fs.fsyncSync(fd);
     } catch (err) {
-        if (!DIR_SYNC_UNSUPPORTED.has(err && err.code)) throw err;
+        if (strict || !DIR_SYNC_UNSUPPORTED.has(err && err.code)) throw err;
     } finally {
         if (fd !== null) try { fs.closeSync(fd); } catch { /* closed */ }
     }
