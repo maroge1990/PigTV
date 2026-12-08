@@ -203,37 +203,46 @@ test('the share reader refuses a file that is no longer the one named (exit 3, n
     assert.equal(wrong.stdout.length, 0);
 });
 
-// Codex round 5 of #374: a finished MP4 moved from appdata to the share while it is being sent (its name removed, which
-// changes its ctime) is read to its end, whole: only a file that grew or shrank is cut (D-83: nothing else writes it).
+// A finished MP4 moved from appdata to the share while it is being sent (its name removed, which changes its ctime) was
+// read to its end (Codex round 5 of #374); since the sign-off of round 10 any change, a move too, cuts it.
 const BIG = 32 * 1024 * 1024;
 const WHOLE_SECOND = 1_700_000_000;
 
-test('the share reader stops short of a file moved away meanwhile, rewritten and moved, or shrunk (exit 3)', async () => {
+// The share reader child over a 32 MiB file, paused part-way while `change` is made to the file.
+const runChildReader = async (change) => {
     const { spawn } = require('node:child_process');
-    const { versionOfStat: identityOfStat } = load('services/shareFsWorker');
-    const run = async (change) => {
-        const file = path.join(sandbox, `child-big-${Math.random()}.bin`);
-        fs.writeFileSync(file, Buffer.alloc(BIG, 1));
-        fs.utimesSync(file, WHOLE_SECOND, WHOLE_SECOND); // a time a rewrite can put back exactly (a Date loses the ns)
-        const identity = identityOfStat(fs.statSync(file, { bigint: true }));
-        const child = spawn(process.execPath, [path.join(sandbox, 'server/services/recordingReaderChild.js'), file, '0', String(BIG - 1), identity],
-            { stdio: ['ignore', 'pipe', 'ignore'] });
-        let got = (await new Promise((resolve) => child.stdout.once('data', resolve))).length;
-        child.stdout.pause(); // the child blocks on a full pipe, part-way through the file
-        await new Promise(r => setTimeout(r, 50));
-        change(file);
-        child.stdout.on('data', (c) => { got += c.length; });
-        child.stdout.resume();
-        const [code] = await once(child, 'close');
-        return { code, got };
-    };
+    const { versionOfStat } = load('services/shareFsWorker');
+    const file = path.join(sandbox, `child-big-${Math.random()}.bin`);
+    fs.writeFileSync(file, Buffer.alloc(BIG, 1));
+    fs.utimesSync(file, WHOLE_SECOND, WHOLE_SECOND); // a time a rewrite can put back exactly (a Date loses the ns)
+    const identity = versionOfStat(fs.statSync(file, { bigint: true }));
+    const child = spawn(process.execPath, [path.join(sandbox, 'server/services/recordingReaderChild.js'), file, '0', String(BIG - 1), identity],
+        { stdio: ['ignore', 'pipe', 'ignore'] });
+    let got = (await new Promise((resolve) => child.stdout.once('data', resolve))).length;
+    child.stdout.pause(); // the child blocks on a full pipe, part-way through the file
+    await new Promise(r => setTimeout(r, 50));
+    change(file);
+    child.stdout.on('data', (c) => { got += c.length; });
+    child.stdout.resume();
+    const [code] = await once(child, 'close');
+    return { code, got };
+};
+
+test('the share reader stops short of a file moved away meanwhile, or shrunk (exit 3)', async () => {
     // Codex sign-off of round 10: a move is a change too (it could hide a rewrite before it): the answer is cut.
-    const moved = await run((file) => { fs.linkSync(file, `${file}.moved`); fs.unlinkSync(file); });
+    const moved = await runChildReader((file) => { fs.linkSync(file, `${file}.moved`); fs.unlinkSync(file); });
     assert.equal(moved.code, 3, 'moved');
     assert.ok(moved.got < BIG);
+    const shrank = await runChildReader((file) => fs.truncateSync(file, BIG - 1024));
+    assert.equal(shrank.code, 3);
+    assert.ok(shrank.got < BIG);
+});
+
+// Codex round 12 of #374: the rewrite-then-move case on its own, so it shows the old comparator let it through.
+test('the share reader stops short of a file rewritten through an open handle, its time put back, then moved (exit 3)', async () => {
     const { identityOfStat: sameFile } = load('services/shareFsWorker');
     let identities = null;
-    const rewrittenThenMoved = await run((file) => {
+    const rewrittenThenMoved = await runChildReader((file) => {
         const before = fs.statSync(file, { bigint: true });
         const fd = fs.openSync(file, 'r+'); // a handle opened before (the file is not read-only in this test)
         fs.writeSync(fd, Buffer.alloc(4, 2), 0, 4, BIG - 4);
@@ -248,9 +257,6 @@ test('the share reader stops short of a file moved away meanwhile, rewritten and
     assert.deepEqual(identities, { same: true, ctimeChanged: true });
     assert.equal(rewrittenThenMoved.code, 3, 'rewritten, then moved');
     assert.ok(rewrittenThenMoved.got < BIG);
-    const shrank = await run((file) => fs.truncateSync(file, BIG - 1024));
-    assert.equal(shrank.code, 3);
-    assert.ok(shrank.got < BIG);
 });
 
 test('a local read of a file moved away meanwhile is cut short (a move is a change: ask again)', async () => {
