@@ -1587,7 +1587,9 @@ async function stopRecording(scheduledId, reasonStatus = 'completed') {
 
     await new Promise((resolve) => {
         let resolved = false;
-        const done = () => { if (!resolved) { resolved = true; resolve(); } };
+        let killTimer = null, safetyTimer = null;
+        // Audit (Dec 2026): the two timers go with the stop, so a stopped capture holds nothing open for 9 s after it.
+        const done = () => { if (!resolved) { resolved = true; clearTimeout(killTimer); clearTimeout(safetyTimer); resolve(); } };
 
         entry.proc.once('close', done);
 
@@ -1599,16 +1601,21 @@ async function stopRecording(scheduledId, reasonStatus = 'completed') {
             try { entry.proc.kill('SIGINT'); } catch (e2) { /* ignore */ }
         }
 
-        setTimeout(() => {
+        killTimer = setTimeout(() => {
             if (!resolved) {
                 try { entry.proc.kill('SIGKILL'); } catch (e) { /* ignore */ }
             }
         }, 8000);
 
-        setTimeout(done, 9000); // safety net so callers never hang forever
+        safetyTimer = setTimeout(done, 9000); // safety net so callers never hang forever
+        if (resolved) { clearTimeout(killTimer); clearTimeout(safetyTimer); } // closed while being asked to stop
     });
     // #146: wait for the capture's exit handling (onPartExit; bounded), so the cancel below is the last word.
-    if (entry.exited) await Promise.race([entry.exited, new Promise(r => setTimeout(r, shareFs.tuning.timeoutMs + 1000))]);
+    if (entry.exited) {
+        let bound = null;
+        await Promise.race([entry.exited, new Promise(r => { bound = setTimeout(r, shareFs.tuning.timeoutMs + 1000); })]);
+        clearTimeout(bound);
+    }
 
     // The proc's 'close' handler registered in spawnPart (onPartExit -> onSegmentExit) runs
     // before the listener above, since it was registered first. For an explicit cancel, override

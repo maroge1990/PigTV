@@ -1086,6 +1086,20 @@ test('#274: a delete or a container stop leaves no watchdog for the part', async
     assert.equal(engine._stallWatchCount(), 0, 'a delete leaves none');
 });
 
+// Audit (Dec 2026): a stop left its two fallback timers (SIGKILL at 8 s, give up at 9 s) and the exit-handling bound
+// running after the capture had closed, so each stop held the process open for up to 9 s (a test file's exit waited on it).
+test('a stopped capture leaves none of its stop timers running', async () => {
+    const timeouts = () => process.getActiveResourcesInfo().filter(t => t === 'Timeout').length;
+    tuning.endGraceMs = 0;
+    const s = due({ windowMs: 60000 });
+    await until(() => engine.listActive().some(r => r.id === s.id), 'recording');
+    await sleep(100);
+    const running = timeouts(); // with the capture's own
+    await engine.stopAllActive(3000, { forRestart: true });
+    await sleep(50);
+    assert.ok(timeouts() <= running, `${timeouts()} timers after the stop, ${running} while it ran: the stop left its own`);
+});
+
 // 0576 review (Opus M1): every stall used up one of the recording's 20 resumes, never given back, so a provider that
 // pauses now and then over a long event ended the recording for good at its 21st pause (before 0576 the pauses only
 // left gaps). #288 removed the cap; this still pins that such a run is continued at once each time.
