@@ -14,7 +14,7 @@
  * Cricket, tennis, golf, UFC and other motorsport follows: C-R's cards only, no result, no ladder, no sessions.
  *
  * Spoilers, applied here: `result` and `score` are null when the account is spoiler-free, or the event (or one of its
- * sessions) has a recording this login has not fully watched (a guide recording naming no game matched by its airing);
+ * sessions; F1: any F1 recording of the season) has a recording this login has not fully watched (a guide recording naming no game matched by its airing);
  * `ladder` is null when spoiler-free, or any event found (before the five-final trim) or any recording of its competition
  * in the ladder's season (guard.since: F1 the calendar year; a team any time) is not fully watched, or the follow's history is incomplete, or (F1) a points session is behind the
  * account's delayed view (finish, competitionUnwatched). Recordings that cannot be read hide every result, score and
@@ -452,7 +452,7 @@ async function f1Banner(follow, ctx) {
     // Codex sign-off (high): the drivers' table is the season of the last race, a calendar year (UTC 1 January)
     const since = Number.isFinite(last?.start) ? Date.UTC(new Date(last.start).getUTCFullYear(), 0, 1) : null;
     // no last race known: the season's results are not all known here
-    return { events, ladder, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_GUIDE_WORDS, since } };
+    return { events, ladder, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_GUIDE_WORDS, since, results: true } };
 }
 
 async function cardsBanner(follow, ctx, sportLeagues) {
@@ -495,10 +495,13 @@ function competitionUnwatched(index, { prefixes = [], words = [], since = null }
  */
 function finish(follow, { events, ladder, guard = null }, { spoilerFree, watches, now }) {
     const failed = watches === null;
+    // Codex sign-off rounds 4 to 8 (high): an F1 recording's weekend cannot always be told (replays, rollover, titles), so
+    // any F1 recording of the season not fully watched hides every F1 result too, as it hides the drivers' table
+    const seasonBlocked = !failed && Boolean(guard?.results) && competitionUnwatched(watches, guard);
     const out = events.map(({ match, sessions, ...e }) => {
         const watch = failed ? { ...NO_WATCH } : watchOf(watches, match, now);
         const withWatch = (sessions || []).map(({ match: m, ...s }) => ({ ...s, watch: failed ? { ...NO_WATCH } : watchOf(watches, m || s.id, now) }));
-        const blocked = failed || BLOCKING.has(watch.state) || withWatch.some(s => BLOCKING.has(s.watch.state));
+        const blocked = failed || seasonBlocked || BLOCKING.has(watch.state) || withWatch.some(s => BLOCKING.has(s.watch.state));
         const spoils = (x) => ['finished', 'live'].includes(x.status) && BLOCKING.has(x.watch.state);
         const ladderBlocked = failed || spoils({ ...e, watch }) || withWatch.some(spoils);
         return { event: { ...e, result: spoilerFree || blocked ? null : e.result, score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, ladderBlocked };

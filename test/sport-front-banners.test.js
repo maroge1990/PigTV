@@ -197,8 +197,9 @@ test('fail closed: recordings unreadable, no result, score or ladder anywhere', 
 test('an F1 driver: the last race with the driver\'s place, the weekend with its sessions; the drivers\' table around the driver', async () => {
     const out = (await banners({ recordings: [rec(21, 'espn:racing/f1:q22', { status: 'recording' })] })).banners[0];
     assert.equal(out.follow.kind, 'driver');
+    // sign-off round 8: an F1 recording of the season not fully watched (here qualifying, recording) hides every F1 result
     assert.deepEqual(out.events.map(e => [e.id, e.name, e.short, e.status, e.result]), [
-        ['espn:racing/f1:r21', 'Qatar Grand Prix', 'Qatar', 'finished', '2'],
+        ['espn:racing/f1:r21', 'Qatar Grand Prix', 'Qatar', 'finished', null],
         ['espn:racing/f1:r22', 'Abu Dhabi Grand Prix', 'Abu Dhabi', 'scheduled', null]]);
     const weekend = out.events[1];
     assert.equal(weekend.logo, '/api/logo/yas?size=3840');
@@ -208,6 +209,7 @@ test('an F1 driver: the last race with the driver\'s place, the weekend with its
     assert.equal(out.featured, 1, 'the next weekend');
     assert.equal(out.ladder, null, 'Codex round 1: an F1 recording not fully watched (any session) holds the table back');
     const clear = (await banners()).banners[0];
+    assert.equal(clear.events[0].result, '2', 'nothing recorded: the place');
     assert.deepEqual(clear.ladder, { rows: [
         { pos: 1, name: 'Lando Norris', value: '390', followed: false },
         { pos: 2, name: 'Oscar Piastri', value: '366', followed: true },
@@ -639,5 +641,21 @@ test('Codex sign-off round 7 high: after the weekend rolls over, an earlier sess
     assert.equal(race.result, null);
     // watched: the result shows
     out = (await banners({ recordings: [rec(101, 'espn:racing/f1:fp1-21', { started_at: friday, ended_at: friday + H, watched: true })] })).banners[0];
+    assert.equal(out.events.find(e => e.id === last.card).result, '2');
+});
+
+test('Codex sign-off round 8 high: any F1 recording of the season not fully watched hides every F1 result (a practice replay linked by game id, aired over a week after the race)', async () => {
+    const last = f1Page().facts.lastRace;
+    const replay = rec(102, 'espn:racing/f1:fp2-21', { started_at: last.start + 8 * DAY, ended_at: last.start + 8 * DAY + H, position_sec: 600 });
+    let out = (await banners({ recordings: [replay] })).banners[0];
+    assert.equal(out.events.find(e => e.id === last.card).result, null);
+    assert.equal(out.ladder, null);
+    // a March recording of this season, unwatched: still hidden; watched: shown
+    out = (await banners({ recordings: [rec(103, 'espn:racing/f1:r1', { started_at: Date.UTC(2026, 2, 8, 4) })] })).banners[0];
+    assert.equal(out.events.find(e => e.id === last.card).result, null);
+    out = (await banners({ recordings: [{ ...replay, watched: true }] })).banners[0];
+    assert.equal(out.events.find(e => e.id === last.card).result, '2');
+    // last season's: not counted
+    out = (await banners({ recordings: [rec(104, 'espn:racing/f1:r24', { started_at: Date.UTC(2025, 11, 7, 13) })] })).banners[0];
     assert.equal(out.events.find(e => e.id === last.card).result, '2');
 });

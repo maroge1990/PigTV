@@ -1344,7 +1344,8 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   matched) is a part not watched: `unwatched`, or `partial` beside another airing already watched.
   `recordingId`, `positionSec`, `durationSec` are the first part's. Each session has its own `watch`.
 - Spoilers, by the server: `result` and `score` are null when `spoilerFree`, or the event or one of its sessions is
-  `unwatched` or `partial`. `ladder` is null when `spoilerFree`; or any finished or live event or session the server
+  `unwatched` or `partial`, or (F1) any F1 recording of the season is not fully watched (the drivers' table's rule
+  below: an F1 recording's weekend cannot always be told). `ladder` is null when `spoilerFree`; or any finished or live event or session the server
   found for the follow (listed or not: the five-final limit is applied after) is `unwatched` or `partial`; or this login
   has a recording not fully watched, begun in the ladder's season (F1: the calendar year of the last race; a team: at
   any time, its league's season start not being known) or at an unknown time, of the ladder's competition (a
