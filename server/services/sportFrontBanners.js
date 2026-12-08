@@ -137,7 +137,7 @@ function airingOf(r, now) {
  * (`card.recording.scheduleId`), or its airing overlaps the game's on one of the card's channels (as C-R's
  * annotateRecordings), or, for a game with no card, overlaps the game's time with a title naming one of its sides.
  */
-function unnamedFor(index, { card, start, end, names }, now) {
+function unnamedFor(index, { card, start, end, names, f1 }, now) {
     const { onChannel } = require('./sportFront');
     const channels = card ? (Array.isArray(card.slots) && card.slots.length ? card.slots : card.channels || []) : [];
     const gameEnd = Number.isFinite(end) && end > start ? end : start + GAME_HOURS * HOUR_MS;
@@ -151,10 +151,39 @@ function unnamedFor(index, { card, start, end, names }, now) {
             return Number.isFinite(c.start) && Number.isFinite(cEnd) ? a.start < cEnd && a.end > c.start : a.start < gameEnd && a.end > start;
         });
         if (onCh) return true;
+        if (f1 && f1Fits(r, f1, a, start, gameEnd)) return true;
         if (!keys.length || !(a.start < gameEnd && a.end > start)) return false;
         const title = ` ${norm(r.title)} `;
         return keys.some(k => title.includes(` ${k} `));
     });
+}
+
+const F1_GUIDE_WORDS = [...F1_TITLE_WORDS, 'gp', 'formula1'];
+const F1_GRACE_MS = 30 * 60 * 1000; // sportPageF1's SESSION_GRACE_MS: an airing may start this far before the session
+const F1_AFTER_MS = 7 * 24 * HOUR_MS, F1_BEFORE_MS = 3 * 24 * HOUR_MS; // a guide recording naming the race's place: its weekend and week
+/**
+ * Codex sign-off (high): a guide recording naming no game is an F1 session's (`f1: { session, place }`, place the
+ * weekend's name), C-R's channels gone from a finished card, when its title is F1's (F1, Formula 1, Grand Prix, GP) and
+ * names that session or none (sportsClassify.parseSession; untold counts: cautious), and its airing overlaps the
+ * session's (half an hour's grace), or its title names the weekend's place (sportsClassify.samePlace) and it began
+ * within three days before to a week after the session.
+ */
+function f1Fits(r, f1, a, start, end) {
+    const { parseTitle, samePlace } = require('./sportsClassify');
+    const title = ` ${norm(r.title)} `;
+    if (!F1_GUIDE_WORDS.some(k => title.includes(` ${k} `))) return false;
+    let parsed = null;
+    try { parsed = parseTitle(String(r.title || '')); } catch { parsed = null; }
+    const told = parsed?.session?.id || null, want = f1.session || null;
+    if (told && want && told !== want && !(told === 'practice' && want.startsWith('practice')) && told !== 'final') return false;
+    if (a.start < end && a.end > start - F1_GRACE_MS) return true;
+    if (!f1.place || !(a.start >= start - F1_BEFORE_MS && a.start <= end + F1_AFTER_MS)) return false;
+    let place = [];
+    try { place = parseTitle(f1.place).location || []; } catch { place = []; }
+    if (!place.length) return false;
+    // a title naming no session has no parsed place: the weekend's place words in it, in order
+    if (!parsed?.location?.length) return title.includes(` ${norm(place.join(' '))} `);
+    try { return samePlace('F1', parsed.location, place); } catch { return false; }
 }
 
 const NO_WATCH = Object.freeze({ state: 'none', recordingId: null, positionSec: null, durationSec: null });
@@ -381,7 +410,7 @@ async function f1Banner(follow, ctx) {
         const card = f1Cards.get(id);
         return { id, name, short: shortRace(name), logo: logo || null, start, end: end ?? null, status, competition: null, venue: venue || null,
             channel: str(card?.channels?.[0]?.name), result, score: null, ...(card?.recording ? { recording: card.recording } : {}),
-            sessions, match: { id, card, start, end: end ?? null, status, names: [] } };
+            sessions, match: { id, card, start, end: end ?? null, status, names: [], f1: { session: 'race', place: name } } };
     };
     if (last?.card && last.card !== race?.card) {
         events.push(raceEvent({ id: last.card, name: last.name, start: last.start, end: last.end, status: 'finished', result: placeIn(last.order), sessions: [] }));
@@ -389,8 +418,11 @@ async function f1Banner(follow, ctx) {
     if (weekend && race?.card) {
         const sessions = weekend.sessions.map(s => {
             const id = s.card || `f1:${weekend.round}:${s.id}`, end = Number.isFinite(s.end) ? s.end : null, status = sessionStatus(s);
+            let want = null;
+            try { want = require('./sportsClassify').parseSession(norm(s.name))?.id || null; } catch { want = null; }
             return { id, name: s.name, start: s.start, end, status,
-                match: { id, card: s.card ? f1Cards.get(s.card) || null : null, start: s.start, end, status, names: [] } };
+                match: { id, card: s.card ? f1Cards.get(s.card) || null : null, start: s.start, end, status, names: [],
+                    f1: { session: want, place: weekend.name } } };
         });
         const raceStatus = sessionStatus(race);
         const status = raceStatus === 'finished' ? 'finished' : sessions.some(s => s.status === 'live') ? 'live' : 'scheduled';

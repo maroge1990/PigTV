@@ -508,3 +508,33 @@ test('Codex sign-off high: the ladder\'s season, not 180 days: an unwatched open
     assert.equal(arsenal(await banners({ schedule: fresh, recordings: [rec(66, 'espn:soccer/eng.1:c994', { started_at: NOW - 400 * DAY })] })).ladder, null,
         'season unknown: any age');
 });
+
+test('Codex sign-off high: a completed F1 guide recording with no game and no C-R channel hides the race result (watched shows)', async () => {
+    const p = () => { const x = f1Page(); x.facts.lastRace.name = 'São Paulo Grand Prix'; return x; };
+    const last = p().facts.lastRace;
+    const guide = (rid, extra) => rec(rid, null, { scheduled_id: null, source_id: 9, channel_item_id: 'other', title: 'Live Sao Paulo F1 Grand Prix',
+        started_at: last.start - 10 * 60000, ended_at: last.end + 10 * 60000, ...extra });
+    let out = (await banners({ f1Page: async () => p(), recordings: [guide(71)] })).banners[0];
+    let race = out.events.find(e => e.id === last.card);
+    assert.equal(race.watch.state, 'unwatched');
+    assert.equal(race.watch.recordingId, 71);
+    assert.equal(race.result, null, 'the finishing place withheld');
+    assert.equal(out.ladder, null);
+    out = (await banners({ f1Page: async () => p(), recordings: [guide(72, { watched: true, position_sec: 7000 })] })).banners[0];
+    race = out.events.find(e => e.id === last.card);
+    assert.equal(race.watch.state, 'watched');
+    assert.equal(race.result, '2');
+    assert.ok(out.ladder);
+    // a replay two days later naming the place, the session untold: the race's (cautious)
+    out = (await banners({ f1Page: async () => p(), recordings: [guide(73, { title: 'Formula 1: Sao Paulo', started_at: last.start + 2 * DAY, ended_at: last.start + 2 * DAY + 2 * H })] })).banners[0];
+    assert.equal(out.events.find(e => e.id === last.card).result, null);
+    // another place at another time is not the race's
+    out = (await banners({ f1Page: async () => p(), recordings: [guide(74, { title: 'Live Qatar F1 Grand Prix', started_at: last.start - 7 * DAY, ended_at: last.start - 7 * DAY + 2 * H, watched: true })] })).banners[0];
+    assert.equal(out.events.find(e => e.id === last.card).result, '2');
+    // a weekend session: a finished qualifying recorded off the guide is that session's, not the race's
+    const q = p(); Object.assign(q.value.weekend.sessions[0], { start: NOW - DAY, end: NOW - DAY + H, status: 'done' });
+    out = (await banners({ f1Page: async () => q, recordings: [guide(75, { title: 'Formula 1 Abu Dhabi Grand Prix Qualifying', started_at: NOW - DAY - 5 * 60000, ended_at: NOW - DAY + H })] })).banners[0];
+    const weekend = out.events.find(e => e.id === 'espn:racing/f1:r22');
+    assert.deepEqual(weekend.sessions.map(s => s.watch.state), ['unwatched', 'none']);
+    assert.equal(out.ladder, null);
+});

@@ -1335,7 +1335,10 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   recording counts (not only the library list's newest), whether it names the game itself or through its schedule. A
   guide recording naming no game is the game's when it is the schedule C-R matched to the card (`recording.scheduleId`),
   or it overlaps the game's airing on one of the card's channels, or (a game with no card) it overlaps the game's time
-  and its title names one of the sides. A card C-R says is recording whose recording cannot be read yet is `unwatched`.
+  and its title names one of the sides; or (an F1 race or session, whether or not C-R still has its channels) its title
+  is F1's ("F1", "Formula 1", "Grand Prix", "GP") and names that session or none, and it overlaps the session's time
+  (half an hour's grace) or names the weekend's place and began three days before to a week after. A card C-R says is
+  recording whose recording cannot be read yet is `unwatched`.
   `recordingId`, `positionSec`, `durationSec` are the first part's. Each session has its own `watch`.
 - Spoilers, by the server: `result` and `score` are null when `spoilerFree`, or the event or one of its sessions is
   `unwatched` or `partial`. `ladder` is null when `spoilerFree`; or any finished or live event or session the server
