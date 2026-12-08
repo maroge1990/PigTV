@@ -29,7 +29,10 @@ const post = require('./recordingPost');
 const jobs = require('./recordingJobs');
 const segments = require('./recordingSegments'); // R3: segmented recordings
 const owners = require('./recordingOwners'); // R5-D1: recordings being deleted, for every job
-const { recordingWindow } = require('./recordingWindow');
+const { recordingWindow, stopOf } = require('./recordingWindow');
+const { recordingSlots, clashOutcome } = require('./recordingClash'); // #12, D-42: who records when schedules clash
+const { programmeImage, channelLogo, withChannelLogo, withImage, withEndView } = require('./recordingRows'); // R6, #217: rows as the API lists them
+const folderHealth = require('./recordingFolderHealth'); // 0157
 const ingest = require('./ingest'); // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 const { createStallWatchdog } = require('./stallWatchdog');
 const { getFreeSpaceGB, compressionTargetPath, nativePlaybackTargetPath, verifiedNativeFiles } = media;
@@ -347,52 +350,6 @@ async function announceProviderFor(schedule, settings) {
     return freeCandidate(route, settings) >= 0 ? undefined : route.candidates[0].providerId;
 }
 
-/**
- * R6: the programme's image as the guide gives it (epg_programs.data.img, kept since 0220's
- * sync), found by the channel's guide id and the programme's start. Null when there is none.
- */
-function programmeImage(sourceId, channelItemId, programStart) {
-    try {
-        const db = getDb();
-        const raw = bareChannelId(channelItemId);
-        const row = db.prepare(`SELECT item_id, stable_id, tvg_id, data FROM playlist_items
-            WHERE source_id = ? AND type = 'live' AND (item_id = ? OR stable_id = ?) LIMIT 1`).get(sourceId, raw, raw);
-        if (!row) return null;
-        const tvgId = require('./epgMapping').rowTvgId(sourceId, row);
-        if (!tvgId) return null;
-        const prog = db.prepare(`SELECT data FROM epg_live WHERE channel_id = ? AND start_time BETWEEN ? AND ?
-            ORDER BY ABS(start_time - ?) LIMIT 1`).get(tvgId, programStart - 60000, programStart + 60000, programStart);
-        const img = prog && prog.data ? JSON.parse(prog.data).img : null;
-        return typeof img === 'string' && /^https?:\/\//i.test(img) ? img : null;
-    } catch (e) {
-        return null; // artwork never stops a schedule
-    }
-}
-
-/** R6: a row as the API lists it: `image` is /api/logo/<key> (never the URL itself), or null. */
-/** A channel logo as clients get it: through the logo cache (/api/logo/<key>), or null when it cannot be registered. */
-function channelLogo(url) {
-    if (!url) return null;
-    try { return require('./logoCache').registerLogo(url); } catch (e) { return null; }
-}
-/** A schedule or recording row's channel logo through the logo cache (rows stored before it went through it too). */
-function withChannelLogo(row) {
-    return row && 'channel_logo' in row ? { ...row, channel_logo: channelLogo(row.channel_logo) } : row;
-}
-
-// Every schedule and recording row a route answers with goes through this (listed, scheduled, a duplicate, cancelled,
-// chosen, active): `image` in place of the stored image_url, the channel logo through the logo cache.
-function withImage(row) {
-    if (!row) return row;
-    // #217: a schedule's link to its game and its event stop stay internal (C-M lists `endsWith`/`overrun` instead).
-    const { image_url: url, sport_game_id: _game, event_stop: _stop, cancelling: _cancelling, ...rest } = withChannelLogo(row);
-    let image = null;
-    try { image = url ? require('./logoCache').registerLogo(url) : null; } catch (e) { image = null; }
-    // #345: a schedule row names the sport game it records (null for none); recordings rows get theirs in listRecordings
-    // #347: a schedule whose cancel is under way is listed as `cancelling` (C-M), whatever it was
-    return { ...rest, ...(_cancelling ? { status: 'cancelling' } : {}), image, ...('sport_game_id' in row ? { gameId: _game || null } : {}) };
-}
-
 async function scheduleFromProgram({
     sourceId, channelItemId, channelName, channelLogo: channelLogoUrl,
     title, description, programStart, programEnd,
@@ -482,11 +439,6 @@ const RECENT_PROBLEMS_MS = 7 * 24 * 60 * 60 * 1000; // how long a missed/failed 
 const SLOT_REASON = 'Another recording is using the recording slot.';
 const SLOT_MISSED = 'Other recordings used every recording slot for the whole programme (Settings → Recordings: simultaneous recordings).';
 
-/** One provider connection per recorded channel (D-28): a schedule's channel, for sharing and clashes. */
-function channelKeyOf(schedule) {
-    return `${schedule.source_id}:${schedule.channel_stable_id || schedule.channel_item_id}`;
-}
-
 /** #12: how many provider connections the active recordings hold (recordings on one shared ingest are one). */
 function recordingConnections() {
     const keys = new Set();
@@ -516,139 +468,6 @@ async function sharedRecordingKey(schedule, settings) {
     return null;
 }
 
-/** #12: recordings that can run at once (the cap). */
-function recordingSlots(settings) {
-    return settings.maxConcurrentRecordings || 2;
-}
-
-const CLASH_LIST_MAX = 10; // ids per schedule in conflictsWith
-
-/**
- * #12 (D-42: the recording scheduled first wins): which of two clashing schedules keeps the connection. A recording
- * already running keeps it (the rule never stops one); then a schedule someone chose (the latest choice first); then
- * the one scheduled first. -1 when a outranks b.
- */
-function outranks(a, b) {
-    const key = (r) => [r.status === 'recording' ? 0 : 1, r.chosen_at ? 0 : 1, -(r.chosen_at || 0), r.created_at || 0, r.id];
-    const x = key(a), y = key(b);
-    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
-    return 0;
-}
-
-/**
- * #12 (D-28: clashes are shown when scheduling, never silent): for each schedule, up to CLASH_LIST_MAX ids of the
- * others it clashes with; and (D-42, `beatenBy`) for each that loses a clash, the ids of those that win it: at an
- * overloaded moment the connections are given out in rank order (outranks, by each connection's best schedule), and
- * every schedule on a connection that does not fit is beaten by those given one. Each schedule needs a connection (its channel's, shared by that channel's schedules when
- * recordings share an ingest; its own when they do not, #135); at a moment when more connections are wanted than the
- * cap, or than a provider pool's limit for the schedules on it (#136: a backup is not counted, so this may warn when
- * a backup could have helped), every schedule then wanted lists those on other connections. One sweep over the
- * windows' boundaries (#134), padding included. The advisory list counts a sport event's overrun (`stopsAt`); `hard`
- * stops at the guide end plus padding (`floor`), so a schedule due during another's overrun waits for a free slot and
- * starts late, as before 0567 (D-42's "a loser never records the part after the winner" is for clashes seen when scheduling).
- */
-function clashOutcome(rows, settings, { hard = false } = {}) {
-    const sharing = ingest.enabled(settings);
-    // 0411 (0410 Codex round 1, high): a hold must be certain, so only the recording limit decides who waits (`hard`),
-    // as it alone decides starts between recordings: a backup may carry what the primary has no room for, and the
-    // coordinator does not count recordings against a provider's limit. The advisory list stays cautious (#136).
-    const poolsBind = !hard;
-    const keyOf = new Map(rows.map(r => [r.id, sharing ? channelKeyOf(r) : `own:${r.id}`]));
-    const poolOfKey = new Map();
-    const limitOf = new Map();
-    for (const r of rows) {
-        let pool = 'primary';
-        try { pool = coordinator.poolOf(r.source_id); } catch (e) { /* one pool */ }
-        poolOfKey.set(keyOf.get(r.id), pool);
-        if (!limitOf.has(pool)) {
-            let limit = Infinity;
-            try { if (poolsBind) limit = coordinator.providerLimit(r.source_id, settings); } catch (e) { /* unknown: the cap alone */ }
-            limitOf.set(pool, Math.max(1, limit));
-        }
-    }
-    const cap = recordingSlots(settings);
-    const overloaded = (counts) => {
-        if (counts.size > cap) return true;
-        const perPool = new Map();
-        for (const key of counts.keys()) {
-            const pool = poolOfKey.get(key);
-            const n = (perPool.get(pool) || 0) + 1;
-            if (n > limitOf.get(pool)) return true;
-            perPool.set(pool, n);
-        }
-        return false;
-    };
-    const events = [];
-    for (const r of rows) {
-        const w = recordingWindow(r);
-        const start = w.startsAt, end = hard ? w.floor : w.stopsAt; // an overrun is shown as a clash, never held on (see above)
-        if (end > start) events.push([start, 1, r], [end, 0, r]);
-    }
-    events.sort((x, y) => x[0] - y[0] || x[1] - y[1]); // a window ending as another starts does not overlap it
-    // Live schedules grouped by the connection they need: a row is only ever compared with other groups (#138).
-    const byKey = new Map();
-    const found = new Map();
-    const beaten = new Map();
-    const bestOf = new Map(); // a connection's best schedule now; dropped when it leaves, found again when asked
-    const best = (key) => {
-        if (!bestOf.has(key)) { let top = null; for (const r of byKey.get(key)) if (!top || outranks(r, top) < 0) top = r; bestOf.set(key, top); }
-        return bestOf.get(key);
-    };
-    for (let i = 0; i < events.length;) {
-        const t = events[i][0];
-        for (; i < events.length && events[i][0] === t; i++) {
-            const [, starts, r] = events[i];
-            const key = keyOf.get(r.id);
-            if (starts) {
-                if (!byKey.has(key)) byKey.set(key, new Set());
-                byKey.get(key).add(r);
-                if (bestOf.has(key) && outranks(r, bestOf.get(key)) < 0) bestOf.set(key, r);
-                continue;
-            }
-            const group = byKey.get(key);
-            group.delete(r);
-            if (bestOf.get(key) === r) bestOf.delete(key);
-            if (!group.size) byKey.delete(key);
-        }
-        if (byKey.size < 2 || !overloaded(byKey)) continue;
-        // Each group lists the first CLASH_LIST_MAX schedules of the other groups once, and every member shares it.
-        const firstOf = new Map([...byKey].map(([key, group]) => {
-            const ids = [];
-            for (const r of group) { ids.push(r.id); if (ids.length >= CLASH_LIST_MAX) break; }
-            return [key, ids];
-        }));
-        for (const [key, group] of byKey) {
-            const others = [];
-            for (const [other, ids] of firstOf) {
-                if (other === key) continue;
-                for (const id of ids) { others.push(id); if (others.length >= CLASH_LIST_MAX) break; }
-                if (others.length >= CLASH_LIST_MAX) break;
-            }
-            for (const r of group) {
-                const ids = found.get(r.id) || new Set();
-                if (ids.size >= CLASH_LIST_MAX) continue;
-                for (const id of others) { ids.add(id); if (ids.size >= CLASH_LIST_MAX) break; }
-                found.set(r.id, ids);
-            }
-        }
-        // D-42: connections in rank order while they fit; the rest are beaten by those that got one.
-        const admitted = new Map();
-        for (const key of [...byKey.keys()].sort((a, b) => outranks(best(a), best(b)))) {
-            admitted.set(key, byKey.get(key));
-            if (!overloaded(admitted)) continue;
-            admitted.delete(key);
-            const winners = [...admitted.keys()].map(k => best(k).id).slice(0, CLASH_LIST_MAX);
-            for (const r of byKey.get(key)) {
-                const ids = beaten.get(r.id) || new Set();
-                for (const id of winners) if (ids.size < CLASH_LIST_MAX) ids.add(id);
-                beaten.set(r.id, ids);
-            }
-        }
-    }
-    const sorted = (map) => new Map([...map].filter(([, ids]) => ids.size).map(([id, ids]) => [id, [...ids].sort((a, b) => a - b)]));
-    return { conflicts: sorted(found), beatenBy: sorted(beaten) };
-}
-
 /**
  * #12 (D-42): choose a schedule over the ones it clashes with ("Record this one instead"). Only one that has not
  * started; a running recording is never stopped by a choice. -> the schedule as listed, or null (unknown or started).
@@ -661,23 +480,6 @@ function chooseScheduled(id, settings = null) {
     if (row.status === 'waiting' && String(row.error || '').startsWith(CLASH_PREFIX)) setScheduleStatus(id, 'scheduled', { error: null });
     console.log(`[Recordings] Schedule #${id} "${row.title}": chosen over its clashes`);
     return listScheduled({ settings }).find(r => r.id === id) || null;
-}
-
-/**
- * #217 (C-M, additive): each listed schedule's `endsWith` ("event" | "guide") and, while it records past its guide end
- * because its event is still on, `overrun: true`. The internal columns are not listed. The score catalog is read once,
- * only when a row has no stored link to try the join on.
- */
-function withEndView(rows) {
-    let catalog = null;
-    if (rows.some(r => !r.sport_game_id)) {
-        try { catalog = require('./sportsDashboard').store().catalog(); } catch (e) { catalog = null; }
-    }
-    const guideEnd = require('./recordingGuideEnd');
-    const now = Date.now();
-    return (r) => {
-        return { ...r, ...guideEnd.endView(r, catalog, now) }; // the internal columns go in withImage
-    };
 }
 
 function listScheduled({ includeRecent = false, settings = null } = {}) {
@@ -2036,7 +1838,7 @@ async function enforceFreeSpaceDuringRecording() {
  * (`event_stop`, never earlier: recordingGuideEnd.eventStop).
  */
 function stopTimeOf(schedule) {
-    return require('./recordingGuideEnd').stopOf(schedule); // 0442: capped at the current floor + 4 h
+    return stopOf(schedule); // 0442: capped at the current floor + 4 h
 }
 
 /**
@@ -2223,47 +2025,6 @@ async function tick() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Recordings folder health (0157)
-//
-// Checked at startup and every 15 minutes, independently of any recording
-// being due - a broken share should be visible on the Status page long before
-// the next scheduled recording tries to use it and fails. A warning is logged
-// only when the state actually changes (never every 15 minutes for a folder
-// that has been broken for days), plus one line when it recovers.
-// ---------------------------------------------------------------------------
-
-const FOLDER_HEALTH_INTERVAL_MS = 15 * 60 * 1000;
-let folderHealthTimer = null;
-let folderHealthState = null; // 'ok' | 'problem:<type>' | null (never checked yet)
-let folderHealth = { ok: true, problem: null, freeBytes: null, totalBytes: null, root: null, checkedAt: null };
-
-async function checkFolderHealthNow() {
-    const settings = await getSettings();
-    const root = settings.recordingsPath || '/app/recordings';
-    const minFreeGB = Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10;
-    const result = await checkRecordingsFolderAsync(root, minFreeGB); // #8
-    const state = result.ok ? 'ok' : `problem:${result.problem}`;
-
-    if (state !== folderHealthState) {
-        if (result.ok) {
-            if (folderHealthState !== null) console.log(`[Recordings] Recordings folder is reachable again: ${root}`);
-        } else {
-            console.warn(`[Recordings] ${refusalMessage(result, root, minFreeGB)}`);
-        }
-    }
-    folderHealthState = state;
-    folderHealth = { ...result, root, checkedAt: Date.now() };
-    // #141: the share answers: files of deleted recordings it had not answered for go now.
-    if (result.ok) owners.retryDeleted().catch(err => console.warn('[Recordings] Could not remove files of deleted recordings:', err.message));
-    return folderHealth;
-}
-
-/** The last recordings-folder health check, for GET /api/status (0157). */
-function getFolderHealth() {
-    return folderHealth;
-}
-
 /**
  * R4: after an EPG sync, move each pending or running schedule's end to where the guide now
  * says its programme ends (services/recordingGuideEnd.js has the rules), and re-arm the
@@ -2306,11 +2067,7 @@ function init({ ffmpegPath, ffprobePath } = {}) {
     tick(); // run once immediately
     followGuide(); // R4: a guide synced while the server was down
 
-    checkFolderHealthNow().catch(err => console.warn('[Recordings] Folder health check failed:', err.message));
-    if (folderHealthTimer) clearInterval(folderHealthTimer);
-    folderHealthTimer = setInterval(() => {
-        checkFolderHealthNow().catch(err => console.warn('[Recordings] Folder health check failed:', err.message));
-    }, FOLDER_HEALTH_INTERVAL_MS);
+    folderHealth.start(getSettings);
 
     console.log('[Recordings] Recording engine initialized');
     return reconciled;
@@ -2319,8 +2076,7 @@ function init({ ffmpegPath, ffprobePath } = {}) {
 function shutdown() {
     if (tickTimer) clearInterval(tickTimer);
     tickTimer = null;
-    if (folderHealthTimer) clearInterval(folderHealthTimer);
-    folderHealthTimer = null;
+    folderHealth.stop();
 }
 
 /**
@@ -2373,8 +2129,8 @@ module.exports = {
     deleteRecording,
     resolveStreamUrl,
     tick,
-    getFolderHealth,
-    checkFolderHealthNow,
+    getFolderHealth: folderHealth.get,
+    checkFolderHealthNow: () => folderHealth.check(getSettings),
     getRecordingsRoot,
     // After a recording (recordingPost.js)
     processCompressionQueue,
