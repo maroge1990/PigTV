@@ -4,7 +4,6 @@ const fs = require('fs');
 const fsp = require('fs').promises;
 const path = require('path');
 const { pipeline } = require('stream/promises');
-const { Transform } = require('stream');
 const { requireAuth } = require('../auth');
 const recordingEngine = require('../services/recordingEngine');
 const { recordings: recordingsDb } = require('../db/recordingsDb');
@@ -38,9 +37,9 @@ async function fileThere(p) { return Boolean(await segments.ioFor(p).stat(p)); }
 // Pipe a file to the response, closing the file whatever happens. A player that
 // seeks abandons its range request part-way, which is ordinary and not logged;
 // anything else (a read error on the share) goes to the caller's error path.
-async function sendFileRange(stream, res, through = null) {
+async function sendFileRange(stream, res) {
     try {
-        await (through ? pipeline(stream, through, res) : pipeline(stream, res));
+        await pipeline(stream, res);
     } catch (err) {
         if (err.code === 'ERR_STREAM_PREMATURE_CLOSE' || res.destroyed) return;
         throw err;
@@ -78,24 +77,50 @@ async function sendBytes(req, res, filePath, start, end, identity = null) {
     }
     // Codex sign-off of the #374 fixes: the file is checked again once every byte is read, and the last chunk goes only
     // if it is still that version (a rewrite in place while it was read cuts the answer short: never two versions in one).
-    const checked = holdLastUntil(async () => versionOfStat(await handle.stat({ bigint: true })) === identity);
+    // Nothing sent yet (the range was one chunk): FILE_CHANGED goes to the caller, which answers 503.
     try {
-        await sendFileRange(handle.createReadStream({ start, end, autoClose: false }), res, checked);
+        await sendChecked(handle.createReadStream({ start, end, autoClose: false }), res,
+            async () => versionOfStat(await handle.stat({ bigint: true })) === identity);
+    } catch (err) {
+        for (const name of ['Content-Disposition', 'Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'Cache-Control',
+            'Last-Modified', 'ETag']) res.removeHeader(name);
+        throw err;
     } finally {
         await handle.close().catch(() => {});
     }
 }
 
-/** Passes chunks on one behind; the last goes only once `stillSame()` says the file was not changed meanwhile. */
-function holdLastUntil(stillSame) {
-    let held = null;
-    return new Transform({
-        transform(chunk, _enc, done) { const out = held; held = chunk; done(null, out || undefined); },
-        flush(done) {
-            stillSame().then((same) => same ? done(null, held || undefined)
-                : done(Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' })), done);
+/** The response is ready for more, or it closed. */
+const drainedOrClosed = (res) => new Promise((resolve) => {
+    const done = () => { res.off('drain', done); res.off('close', done); resolve(); };
+    res.on('drain', done);
+    res.on('close', done);
+});
+
+/**
+ * `stream` to `res` one chunk behind; the last goes only once `stillSame()` says the file was not changed meanwhile. A
+ * change (or a read error) once bytes are out cuts the response; before any are, it rejects, with the response untouched.
+ */
+async function sendChecked(stream, res, stillSame) {
+    let held = null, sentAny = false;
+    try {
+        for await (const chunk of stream) {
+            if (held) {
+                sentAny = true;
+                if (!res.write(held)) await drainedOrClosed(res);
+                if (res.destroyed) return; // the client went (a seek): ordinary
+            }
+            held = chunk;
         }
-    });
+        if (!(await stillSame())) throw Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' });
+        if (res.destroyed) return;
+        res.end(held || undefined);
+    } catch (err) {
+        stream.destroy();
+        if (res.destroyed) return;
+        if (sentAny || res.headersSent) { res.destroy(); return; }
+        throw err;
+    }
 }
 
 // #374: the validators of the file serveWithRangeSupport answers with, and the request's conditions on them (RFC 9110).
@@ -814,4 +839,4 @@ router.delete('/:id', async (req, res) => {
 
 module.exports = router;
 // Tests only: the header parsers, with a clock of the test's own.
-module.exports._test = { httpDate, entityTags };
+module.exports._test = { httpDate, entityTags, sendChecked };

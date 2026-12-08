@@ -289,3 +289,33 @@ test('a local read checks the file again after the read: rewritten meanwhile, th
     assert.ok(cut || got < BIG, `cut short (${got} of ${BIG})`);
     assert.ok(got < BIG, `never the whole file (${got} of ${BIG})`);
 });
+
+test('a range of one chunk whose file changed before the end check gets a 503 to ask again, not a cut connection', async () => {
+    const http = require('node:http');
+    const { Readable } = require('node:stream');
+    const { sendChecked } = load('routes/recordings')._test;
+    const local = http.createServer(async (req, res) => {
+        res.setHeader('Content-Type', 'video/mp4');
+        res.setHeader('Content-Length', '10');
+        try {
+            await sendChecked(Readable.from([Buffer.alloc(10, 1)]), res, async () => req.url !== '/changed');
+        } catch (err) {
+            assert.equal(err.code, 'FILE_CHANGED');
+            res.removeHeader('Content-Type');
+            res.removeHeader('Content-Length');
+            res.writeHead(503, { 'Retry-After': '1' }).end();
+        }
+    });
+    local.listen(0, '127.0.0.1');
+    await once(local, 'listening');
+    const at = `http://127.0.0.1:${local.address().port}`;
+    try {
+        const same = await fetch(`${at}/same`);
+        assert.equal(same.status, 200);
+        assert.deepEqual(Buffer.from(await same.arrayBuffer()), Buffer.alloc(10, 1));
+        const changed = await fetch(`${at}/changed`);
+        assert.equal(changed.status, 503);
+        assert.equal(changed.headers.get('retry-after'), '1');
+        assert.equal((await changed.arrayBuffer()).byteLength, 0);
+    } finally { local.close(); }
+});
