@@ -601,3 +601,16 @@ test('Codex sign-off round 4 high: "F1: Full Race Replay" two days after the rac
     out = (await banners({ f1Page: async () => p(), recordings: [replay(95, 'Formula 1: Qatar Grand Prix Replay')] })).banners[0];
     assert.equal(out.events.find(e => e.id === last.card).result, null);
 });
+
+test('Codex sign-off round 5 high: a replay naming the race and another session ("Full Race Replay – Sprint Weekend") hides the race result', async () => {
+    const p = () => { const x = f1Page(); x.facts.lastRace.name = 'São Paulo Grand Prix'; return x; };
+    const last = p().facts.lastRace;
+    const replay = (rid, title) => rec(rid, null, { scheduled_id: null, source_id: 9, channel_item_id: 'other', title, position_sec: 1200,
+        started_at: last.start + 2 * DAY, ended_at: last.start + 2 * DAY + 2 * H });
+    for (const [rid, title] of [[96, 'F1: Full Race Replay – Sprint Weekend'], [97, 'Formula 1 Qualifying and Race Replay']]) {
+        const out = (await banners({ f1Page: async () => p(), recordings: [replay(rid, title)] })).banners[0];
+        const race = out.events.find(e => e.id === last.card);
+        assert.equal(race.watch.state, 'partial', title);
+        assert.equal(race.result, null, title);
+    }
+});
