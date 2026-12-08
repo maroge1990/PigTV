@@ -29,9 +29,10 @@ earlier build inserts into positionally, so a rollback from those builds loses t
 `sports_score_confirmed` and drops it at open). Roll back from 0553 or later, never from 0549–0552 straight to an older build.
 
 **Stream renewal (D-81):** on by default since 0924. To turn it off without a rollback: Settings → Playback → Stream
-recovery → untick "Renew timeline after a reconnect" (applies to new plays; plays then recover as at 0903). On an upgrade it goes by the stored value: a stored off
-(any database first started on 0307–0923) stays off until ticked, a stored on stays on, and no stored value (a new
-database, or one from before 0307 never saved with the key) is on.
+recovery → untick "Renew timeline after a reconnect" (applies to new plays; plays then recover as at 0903). On an upgrade it goes by the stored value only: a stored off
+stays off until ticked, a stored on stays on, and no stored value is on. (A database first started on 0307–0923 had
+off seeded then, unless a later save changed it; one from before 0307 never saved with the key has no value.) Check
+the switch in Settings to know which a server has.
 
 **Sync interval (Mark's setting, Settings → "Sync channels and guide every"):** 12 h is enough. A scheduled sync skips a
 playlist or guide that has not changed (#237), so a shorter interval mostly costs downloads; `PIGTV_DEBUG_SYNC=1` brings
