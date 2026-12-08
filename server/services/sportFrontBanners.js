@@ -56,15 +56,22 @@ function rosterId(league, name) {
     return t ? String(t.id) : null;
 }
 
-/** A team's ESPN schedule answer ({ json, path, teamId }) for `league`, from the hour-long cache; null when unknown. */
-async function teamSchedule(league, name, now) {
-    if (!teamLeague(league)) return null;
-    const teamId = rosterId(league, name);
+/**
+ * A team's ESPN schedule answer ({ json, path, teamId, league }), from the hour-long cache; null when unknown. Codex round
+ * 1 (medium): the team is looked up in each of `leagues`' stored rosters in turn (the follow's own league first), the
+ * schedule read in the first that holds it, so a follow is not lost when the first league's roster lacks the team.
+ */
+async function teamSchedule(leagues, name, now) {
+    let league = null, teamId = null;
+    for (const l of [...new Set(leagues)].filter(teamLeague)) {
+        teamId = rosterId(l, name);
+        if (teamId) { league = l; break; }
+    }
     if (!teamId) return null;
     const path = pathsOf(league)[0];
-    const base = require('./sportsFixturesEspn').BASE;
+    const base = require('./sportsScoresEspn').BASE; // ends with '/'
     const entry = await schedules.get(`${path}|${teamId}`, now, async () => {
-        const r = await fetcher.get(`${base}/${path}/teams/${teamId}/schedule`);
+        const r = await fetcher.get(`${base}${path}/teams/${teamId}/schedule`);
         return r?.ok && Array.isArray(r.json?.events) ? { json: r.json, path, teamId, league } : null;
     });
     return entry ? entry.value : null;
@@ -78,7 +85,7 @@ function defaultSources({ userId, now, events, ended }) {
         front: (matches) => require('./sportFront').front({ userId, events, ended, now, matches }),
         // every recording, not the library's newest 500; the schedule link read in the same query (a failure throws: fail closed)
         recordings: () => require('../db/recordingsDb').recordings.watchRows(userId),
-        schedule: (league, name) => (fixturesOn() ? teamSchedule(league, name, now) : null),
+        schedule: (leagues, name) => (fixturesOn() ? teamSchedule(leagues, name, now) : null),
         leaguePage: (league) => (fixturesOn() ? require('./sportPageLeague').page(league, now, { registerImage, coldWaitMs: WAIT_MS }) : null),
         nflPage: () => (fixturesOn() ? require('./sportPageNFL').page(now, { registerImage, coldWaitMs: WAIT_MS }) : null),
         f1Page: async () => {
@@ -281,9 +288,9 @@ async function teamBanner(follow, ctx, sportLeagues) {
     const games = new Map();
     const team = sportLeagues.some(teamLeague);
     if (team) {
-        const league = [follow.league, ...sportLeagues].find(teamLeague);
+        const leagues = [...new Set([follow.league, ...sportLeagues])].filter(teamLeague);
         let answer = null;
-        try { answer = league ? await src.schedule(league, follow.name) : null; } catch (err) { console.warn('[Sports] banners: team schedule:', err.message); }
+        try { answer = leagues.length ? await src.schedule(leagues, follow.name) : null; } catch (err) { console.warn('[Sports] banners: team schedule:', err.message); }
         if (answer) for (const g of fromSchedule(answer, now, src.registerImage)) games.set(g.id, g);
     }
     for (const g of mine) {

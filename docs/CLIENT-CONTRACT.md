@@ -1346,7 +1346,8 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   leagues: C-T's table holding the team (`value` its points, else its W–L record); NFL: C-Q's division (`value` the
   record); F1: the drivers' championship (`value` the points; null when the driver is outside the top ten C-P keeps).
   Cricket, tennis, golf, UFC and other motorsport: null.
-- v1 sources: finished team games come from the team's ESPN schedule (kept an hour), the ladder and F1 data from the
+- v1 sources: finished team games come from the team's ESPN schedule (kept an hour; the team found in the stored
+  roster of the follow's league, else of its sport's other selected leagues), the ladder and F1 data from the
   C-T, C-Q and C-P caches. A cold source is waited on at most 2 s, then left out (null or []) and filled in for a later
   request. Cricket, tennis, golf, UFC and other motorsport follows carry only their C-R cards, without `result`, and
   `sessions: []` (Test days are not listed yet).

@@ -368,3 +368,21 @@ test('Codex high: guide recordings naming no game: by C-R\'s matched schedule, b
     assert.equal(out.events.find(x => x.id === id(3)).result, 'L');
     assert.ok(out.ladder);
 });
+
+test('Codex medium: a follow whose first league\'s roster lacks the team keeps its schedule, read in the league whose roster holds it', async () => {
+    const fixtures = load('services/sportsFixtures'), mod = load('services/sportFrontBanners');
+    const saved = { enabled: fixtures.enabled, teamsOf: fixtures.teamsOf, get: mod.fetcher.get };
+    const asked = [];
+    fixtures.enabled = () => true;
+    fixtures.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', abbreviation: 'ARS' }] : [{ id: '81', displayName: 'Barcelona' }]);
+    mod.fetcher.get = async (url) => { asked.push(url); return { ok: true, json: { events: sixFinals() } }; };
+    mod.reset();
+    try {
+        const s = sources({ follows: [{ name: 'Arsenal', league: 'Champions League', sport: 'Football', logo: null }] });
+        delete s.schedule;
+        s.follows = () => ({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['Champions League', 'EPL'], teams: ['Arsenal'] }] });
+        const out = (await mod.banners({ userId: 1, now: NOW, sources: s })).banners[0];
+        assert.deepEqual(asked, ['https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/teams/359/schedule']);
+        assert.equal(out.events.filter(e => e.status === 'finished').length, 5);
+    } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
+});
