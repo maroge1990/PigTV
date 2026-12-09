@@ -1029,8 +1029,14 @@ class VideoPlayer {
     }
 
     /** The Go to live button back to unknown (a stream switch), until the new stream shows its live edge. */
+    /** Codex r5: the Go to live control, through the player's document (none in a bare harness: null). */
+    liveButton() {
+        const doc = this._document || (typeof document !== 'undefined' ? document : null);
+        return doc && typeof doc.getElementById === 'function' ? doc.getElementById('btn-go-live') : null;
+    }
+
     resetLiveEdge() {
-        const btn = document.getElementById('btn-go-live');
+        const btn = this.liveButton();
         if (!btn) return;
         btn.classList.remove('at-live');
         btn.setAttribute('data-live-state', 'unknown');
@@ -1041,7 +1047,7 @@ class VideoPlayer {
     /** The Go to live button: its words, its accessible name and its style all come from the one state. Unknown is
      *  neutral: the action ("Go to live", white, no dot), never a claim that it is live. */
     updateLiveButton() {
-        const btn = document.getElementById('btn-go-live');
+        const btn = this.liveButton();
         if (!btn) return;
         const latency = this.getLiveLatency();
         const state = VideoPlayer.liveEdgeState(latency);
@@ -1252,6 +1258,10 @@ class VideoPlayer {
     retry() {
         const channel = this.currentChannel;
         if (!channel) return;
+        // Codex r5: a failed game is asked for again (pending; Watching only once it plays)
+        const ended = this._retryGame;
+        this._retryGame = null;
+        if (ended) window.app?.channelList?.resumeGame?.(ended, channel);
         this.play(channel, this.currentStreamUrl);
     }
 
@@ -1396,7 +1406,7 @@ class VideoPlayer {
         const fav = document.getElementById('btn-favourite');
         if (fav) {
             const list = window.app && window.app.channelList;
-            const isFavourite = !!(channel && list && typeof list.isFavorite === 'function' && list.isFavorite(channel.sourceId, channel.id));
+            const isFavourite = !!(channel && list && typeof list.isFavorite === 'function' && list.isFavorite(channel.sourceId, channel.id, channel));
             const label = isFavourite ? 'Unfavourite' : 'Favourite';
             fav.setAttribute('aria-pressed', String(isFavourite));
             fav.setAttribute('aria-label', label);
@@ -1441,12 +1451,12 @@ class VideoPlayer {
         const channel = this.currentChannel;
         const list = window.app && window.app.channelList;
         if (!channel || !list || this._favouriteBusy) return;
-        const was = list.isFavorite(channel.sourceId, channel.id);
+        const was = list.isFavorite(channel.sourceId, channel.id, channel); // Codex r5: by the playing channel's identity
         this._favouriteBusy = true;
         try {
-            await list.toggleFavorite(channel.sourceId, channel.id);
+            await list.toggleFavorite(channel.sourceId, channel.id, channel);
         } catch (err) { /* the list puts its own change back */ } finally { this._favouriteBusy = false; }
-        const now = list.isFavorite(channel.sourceId, channel.id);
+        const now = list.isFavorite(channel.sourceId, channel.id, channel);
         this.updatePlayerActions();
         if (now === was) this.playerNotice('Could not update favourites.', { kind: 'error' });
         else this.playerNotice(now ? 'Added to favourites' : 'Removed from favourites');
@@ -2329,7 +2339,8 @@ class VideoPlayer {
      * Show error overlay
      */
     showError(message, { retry = false } = {}) {
-        window.app?.channelList?.playEnded?.(); // Codex r3: a terminal failure: no game is requested or watched
+        // Codex r3: a terminal failure: no game is requested or watched. Codex r5: kept for Try again.
+        this._retryGame = window.app?.channelList?.playEnded?.() || null;
         // #321: on another page the player (and its error) is out of sight: the notice says it there.
         if (this._away && typeof UI !== 'undefined' && UI.toast) UI.toast(String(message ?? ''), { kind: 'error' });
         this.overlay.classList.remove('hidden');

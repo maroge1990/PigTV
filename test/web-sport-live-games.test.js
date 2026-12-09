@@ -446,7 +446,7 @@ test('Codex r3: Watching follows the player: not on request, set when the channe
     assert.doesNotMatch(cl.container.innerHTML, /aria-current|Watching/, 'stopped');
     const player = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public/js/components/VideoPlayer.js'), 'utf8');
     assert.match(player, /abandonPlay\(\) \{\s*window\.app\?\.channelList\?\.playEnded\?\.\(\);/, 'a decline or cancel tells the list');
-    assert.match(player, /showError\(message, \{ retry = false \} = \{\}\) \{\s*window\.app\?\.channelList\?\.playEnded\?\.\(\);/, 'a terminal failure too');
+    assert.match(player, /showError\(message, \{ retry = false \} = \{\}\) \{[\s\S]{0,200}this\._retryGame = window\.app\?\.channelList\?\.playEnded\?\.\(\) \|\| null;/, 'a terminal failure too (kept for Try again, Codex r5)');
     stop(cl);
 });
 
@@ -544,5 +544,37 @@ test('Codex r4: previous / next pass over a game that cannot play to the next th
     await new Promise(r => setImmediate(r));
     assert.equal(cl.games.gameId, 'cri', 'wrapping to the end');
     assert.ok(played.length >= 3);
+    stop(cl);
+});
+
+test('Codex r5: a failed game is pending again on Try again, and Watching once it plays', () => {
+    const { cl } = list();
+    const ended = cl.playEnded(); // a terminal failure
+    assert.equal(ended.id, 'ars');
+    assert.doesNotMatch(cl.container.innerHTML, /aria-current/);
+    assert.equal(cl.resumeGame(ended, cl.channels[0]), true);
+    assert.equal(cl.games.requested.id, 'ars');
+    assert.doesNotMatch(cl.container.innerHTML, /aria-current/, 'pending, not Watching');
+    cl.setPlaying(cl.channels[0]);
+    assert.match(rowOf(cl, 'ars'), /aria-current="true"/, 'Watching once it plays');
+    assert.equal(cl.resumeGame(ended, cl.channels[1]), false, 'another channel: not that game');
+    stop(cl);
+});
+
+test('Codex r5: hiding a channel takes it out of the library Live games plays from (a cached sports answer), and Undo puts it back', async () => {
+    const { cl, b } = list();
+    cl.libraryChannels = cl.channels.slice();
+    cl.sourceSelect = { value: '' };
+    let undo;
+    b.context.API.channels = { hide: async () => {}, show: async () => {} };
+    b.context.UI.toast = (m, o) => { if (o && o.action) undo = o.action.run; };
+    const ars = cl.games.front.games.find(g => g.id === 'ars');
+    assert.equal(cl.gameAiring(ars), true);
+    await cl.hideChannel(1, 'p1');
+    assert.equal(cl.gameAiring(ars), false, 'hidden: the game cannot tune it');
+    assert.equal(cl.libraryChannels.some(c => c.id === 'p1'), false);
+    await undo();
+    assert.equal(cl.gameAiring(ars), true, 'Undo: it can again');
+    assert.deepEqual(cl.libraryChannels.map(c => c.id), ['p1', 'p9']);
     stop(cl);
 });

@@ -819,6 +819,15 @@ class EpgGuide {
      * Toggle favorite (bare id; stored and matched on the channel's identity)
      */
     async toggleFavorite(sourceId, channelId) {
+        // Codex r5: one write path with Live TV (serialized per channel, the last click persists)
+        const list = window.app?.channelList;
+        if (list && typeof list.writeFavourite === 'function') {
+            const row = this.findRow(sourceId, channelId);
+            const channel = list.findLibraryChannel(sourceId, channelId) || row || { sourceId, id: channelId };
+            await list.writeFavourite(channel, !list.favoriteKeys.has(list.favKey(channel)));
+            if (this.selectedGroup === 'Favorites') this.render();
+            return;
+        }
         const channel = this.findRow(sourceId, channelId) || { sourceId, id: channelId };
         const key = this.favKey(channel);
         const wasFavorite = this.favorites.has(key);

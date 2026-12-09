@@ -563,10 +563,10 @@ test('Codex r4: overlapping favourite changes: a stale failure does not roll bac
     b.context.API.favorites = { remove: () => new Promise((_, no) => { failRemove = () => no(new Error('offline')); }), add: async () => {} };
     const removing = cl.toggleFavorite(1, '7');
     assert.equal(favRid(), undefined, 'removed at once');
-    await cl.toggleFavorite(1, '7');
+    const adding = cl.toggleFavorite(1, '7'); // Codex r5: queued behind the remove (one write at a time)
     const added = favRid();
     assert.ok(added, 'added back');
-    failRemove(); await removing;
+    failRemove(); await removing; await adding;
     assert.ok(cl.favoriteKeys.has('1:s7'), 'the stale failure does not undo the newer add');
     assert.equal(favRid(), added, 'and the row keeps its render id');
     assert.equal(cl.renderedChannels.filter(c => c._renderGroup === 'Favorites').length, 1, 'one Favourites row');
@@ -578,4 +578,81 @@ test('Codex r4: overlapping favourite changes: a stale failure does not roll bac
     assert.equal(appended.length, 0, 'no second row');
     assert.equal(favRid(), added);
     assert.equal(cl.renderedChannels.filter(c => c._renderGroup === 'Favorites').length, 1);
+});
+
+function favList({ library = null } = {}) {
+    const vm = require('node:vm');
+    const { browser, js } = require('./helpers/sportWeb');
+    const b = browser({ request: async () => ({}) });
+    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
+    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(js('components/EpgGuide.js'), b.context);
+    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
+    cl.container = b.document.createElement('div');
+    const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
+    Object.assign(cl, { channels: [seven], libraryChannels: library || [seven], favoriteKeys: new Set(['1:s7']), favoriteRows: [{ sourceId: 1, stableId: 's7', id: '7' }],
+        renderedChannels: [], categories: [], collapsedGroups: new Set(), _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }, { id: 2 }],
+        searchInput: { value: '' }, observer: { observe() {} }, logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {}, setFavoriteButtons() {} });
+    cl.render();
+    const calls = [], pending = [];
+    const call = (op) => (s, id) => new Promise((ok, no) => { calls.push([op, `${s}:${id}`]); pending.push({ ok, no }); });
+    b.context.API.favorites = { add: call('add'), remove: call('remove') };
+    b.context.app ||= {};
+    const settle = async (fail = false) => { const p = pending.shift(); fail ? p.no(new Error('offline')) : p.ok(); for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); };
+    return { b, cl, seven, calls, pending, settle, vm };
+}
+
+test('Codex r5: favourite writes are one at a time per channel, Live TV and the Guide alike, and the last click is what persists', async () => {
+    const { b, cl, calls, pending, settle, vm } = favList();
+    const guide = Object.create(vm.runInContext('EpgGuide', b.context).prototype);
+    Object.assign(guide, { favorites: new Set(['1:s7']), rows: [{ sourceId: 1, stableId: 's7', id: '7' }], container: b.document.createElement('div'), selectedGroup: 'All' });
+    b.context.app.channelList = cl; b.context.app.epgGuide = guide;
+    const done = cl.toggleFavorite(1, '7');           // Live TV: remove
+    const g = guide.toggleFavorite(1, '7');           // the Guide: add, while the remove is out
+    cl.toggleFavorite(1, '7');                        // Live TV: remove again (the last click)
+    assert.deepEqual(calls, [['remove', '1:7']], 'one write in flight');
+    assert.equal(cl.favoriteKeys.has('1:s7'), false, 'shown at once');
+    assert.equal(guide.favorites.has('1:s7'), false, 'the Guide follows');
+    await settle();
+    assert.deepEqual(calls, [['remove', '1:7']], 'the server already holds the last click: nothing more');
+    await done; await g;
+    assert.equal(cl.favoriteKeys.has('1:s7'), false);
+    // a failed write with a newer click queued: back to what the server confirmed, then nothing more
+    cl.toggleFavorite(1, '7');                        // add (fails)
+    cl.toggleFavorite(1, '7');                        // remove: matches the confirmed state
+    cl.toggleFavorite(1, '7');                        // add again
+    await settle(true);
+    assert.equal(pending.length, 0, 'the failure reconciles to the confirmed state: no further write');
+    assert.equal(cl.favoriteKeys.has('1:s7'), false, 'and shows it');
+    assert.equal(guide.favorites.has('1:s7'), false);
+});
+
+test('Codex r5: the player heart works for a game channel outside the source filter; the Favourites group stays the filter\'s', async () => {
+    const outside = { sourceId: 2, stableId: 'x5', id: '5', name: 'Five Sport', groupTitle: 'Sport' };
+    const { b, cl, seven, calls, settle } = favList();
+    cl.libraryChannels = [seven, outside];
+    b.context.app.channelList = cl;
+    const { player } = playerHarness({ currentPage: 'live', channelList: cl });
+    player.currentChannel = { ...outside };
+    player.updatePlayerActions = () => {};
+    player.playerNotice = () => {};
+    assert.equal(cl.isFavorite(2, '5', player.currentChannel), false);
+    const heart = player.toggleFavourite();
+    assert.deepEqual(calls, [['add', '2:5']], 'the heart writes the playing channel');
+    await settle(); await heart;
+    assert.equal(cl.isFavorite(2, '5', player.currentChannel), true, 'and reads it back');
+    assert.ok(cl.favoriteKeys.has('2:x5'));
+    assert.equal(cl.renderedChannels.filter(c => c._renderGroup === 'Favorites').map(c => c.id).join(), '7', 'no row outside the filter');
+});
+
+test('Codex r5: Try again asks for the failed game again (pending), Watching only once it plays', () => {
+    const calls = [];
+    const ended = { id: 'ars', channel: { sourceId: 1, stableId: 's1', id: 'p1' }, game: { id: 'ars' } };
+    const app = { currentPage: 'live', channelList: { playEnded: () => ended, resumeGame: (e, ch) => calls.push(['resume', e, ch.id]), setPlaying: (c) => calls.push(['playing', c]) } };
+    const { player } = playerHarness(app);
+    Object.assign(player, { overlay: { classList: { remove() {} }, querySelector: () => null }, currentChannel: { sourceId: 1, stableId: 's1', id: 'p1' },
+        play: () => calls.push(['play']) });
+    player.showError('The stream failed', { retry: true });
+    player.retry();
+    assert.deepEqual(calls, [['resume', ended, 'p1'], ['play']], 'pending again before the play; no Watching yet');
 });

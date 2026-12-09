@@ -45,6 +45,12 @@ class ChannelList {
         return `${channel.sourceId}:${channel.stableId || channel.id}`;
     }
 
+    /** Codex r5: a channel in the source filter's view, else anywhere in the enabled library; or null. */
+    findLibraryChannel(sourceId, channelId) {
+        return this.findChannel(sourceId, channelId) || (this.libraryChannels || []).find(c =>
+            String(c.id) === String(channelId) && String(c.sourceId) === String(sourceId)) || null;
+    }
+
     findChannel(sourceId, channelId) {
         return this.channels.find(c =>
             String(c.id) === String(channelId) &&
@@ -631,9 +637,25 @@ class ChannelList {
     /** Codex r3/r4: the player gave up or was stopped (Stop, a declined takeover or cancel, a terminal failure): no game
      *  is requested or watched any more. */
     playEnded() {
-        if (this.games) { this.games.requested = null; this.games.watching = null; this.games.gameId = null; }
+        const g = this.games;
+        // Codex r5: what ended (the game asked for or watched, with its snapshot), for Try again to ask for again
+        const ended = g ? (g.requested ? { ...g.requested } : (g.gameId && g.watching ? { id: g.gameId, channel: g.watching.channel, game: g.watching.game } : null)) : null;
+        if (g) { g.requested = null; g.watching = null; g.gameId = null; }
         this.setPlaying(null);
-        if (this.games) this.renderGames();
+        if (g) this.renderGames();
+        return ended;
+    }
+
+    /** Codex r5: Try again on a failed game: the same game is pending again (Watching follows on `playing`). */
+    resumeGame(ended, channel) {
+        const g = this.games;
+        if (!g || !ended || !ended.channel || !channel) return false;
+        const same = String(ended.channel.sourceId) === String(channel.sourceId)
+            && (ended.channel.stableId && channel.stableId ? ended.channel.stableId === channel.stableId : String(ended.channel.id) === String(channel.id));
+        if (!same) return false;
+        g.requested = { id: ended.id, channel: ended.channel, game: ended.game || null };
+        this.renderGames();
+        return true;
     }
 
     /** Codex r4: games mode is the view shown (not its Channels view): prev/next and channel keys step the games. */
@@ -906,8 +928,9 @@ class ChannelList {
     /**
      * Check if channel is favorite
      */
-    isFavorite(sourceId, channelId) {
-        const channel = this.findChannel(sourceId, channelId);
+    isFavorite(sourceId, channelId, given = null) {
+        // Codex r5: the whole library (a Live games channel may be outside the source filter), else the channel given
+        const channel = this.findLibraryChannel(sourceId, channelId) || given;
         return this.favoriteKeys.has(channel ? this.favKey(channel) : `${sourceId}:${channelId}`);
     }
 
@@ -925,43 +948,58 @@ class ChannelList {
     /**
      * Toggle favorite status
      */
-    async toggleFavorite(sourceId, channelId) {
-        const channel = this.findChannel(sourceId, channelId);
+    async toggleFavorite(sourceId, channelId, given = null) {
+        const channel = this.findLibraryChannel(sourceId, channelId) || given;
         if (!channel) return;
+        return this.writeFavourite(channel, !this.favoriteKeys.has(this.favKey(channel)));
+    }
+
+    /**
+     * Codex r5: the one way a favourite is changed (Live TV, the player's heart, the Guide). Shown at once; written to
+     * the server one at a time per channel identity, until the server holds the last choice. A failed write puts back
+     * the last state the server confirmed (a later click that already matches it stands).
+     */
+    writeFavourite(channel, desired) {
         const key = this.favKey(channel);
-        const wasFavorite = this.favoriteKeys.has(key);
-        // Codex r4: overlapping changes to one favourite: only the latest one's answer (or rollback) counts
-        this._favSeq ||= new Map();
-        const seq = (this._favSeq.get(key) || 0) + 1;
-        this._favSeq.set(key, seq);
-        const latest = () => this._favSeq.get(key) === seq;
-
-        const apply = (isFavorite) => {
-            if (isFavorite) this.favoriteKeys.add(key);
-            else this.favoriteKeys.delete(key);
-            this.setFavoriteButtons(key, isFavorite);
-            this.updateFavoritesGroup(channel, isFavorite);
-        };
-
-        try {
-            apply(!wasFavorite); // Optimistic; do NOT call this.render() - it causes lag
-
-            // The bare id: favourites are stored and matched on the channel's identity.
-            if (wasFavorite) {
-                await API.favorites.remove(channel.sourceId, channel.id, 'channel');
-            } else {
-                await API.favorites.add(channel.sourceId, channel.id, 'channel');
-            }
-
-            if (!latest()) return; // a newer change to this favourite owns the outcome
-            // Sync to EPG Guide
-            if (window.app?.epgGuide) {
-                window.app.epgGuide.syncFavorite(channel.sourceId, channel.id, !wasFavorite);
-            }
-        } catch (err) {
-            console.error('Error toggling favorite:', err);
-            if (latest()) apply(wasFavorite); // Revert on error, unless a newer change has been made since
+        this._favWrites ||= new Map();
+        let w = this._favWrites.get(key);
+        if (!w) { w = { confirmed: this.favoriteKeys.has(key), desired, running: null }; this._favWrites.set(key, w); }
+        w.desired = desired;
+        this.showFavourite(channel, desired); // Optimistic; do NOT call this.render() - it causes lag
+        if (!w.running) {
+            w.running = (async () => {
+                try {
+                    while (w.confirmed !== w.desired) {
+                        const target = w.desired;
+                        try {
+                            // The bare id: favourites are stored and matched on the channel's identity.
+                            if (target) await API.favorites.add(channel.sourceId, channel.id, 'channel');
+                            else await API.favorites.remove(channel.sourceId, channel.id, 'channel');
+                            w.confirmed = target;
+                        } catch (err) {
+                            console.error('Error toggling favorite:', err);
+                            w.desired = w.confirmed;
+                            this.showFavourite(channel, w.confirmed);
+                        }
+                    }
+                } finally {
+                    this._favWrites.delete(key);
+                }
+            })();
         }
+        return w.running;
+    }
+
+    /** Codex r5: a favourite's state on every view of it: the stars, the Favourites group, the Guide, the heart. */
+    showFavourite(channel, on) {
+        const key = this.favKey(channel);
+        const was = this.favoriteKeys.has(key);
+        if (on) this.favoriteKeys.add(key);
+        else this.favoriteKeys.delete(key);
+        this.setFavoriteButtons(key, on);
+        if (was !== on) this.updateFavoritesGroup(channel, on);
+        window.app?.epgGuide?.syncFavorite?.(channel.sourceId, channel.id, on);
+        window.app?.player?.updatePlayerActions?.();
     }
 
     /**
@@ -974,6 +1012,8 @@ class ChannelList {
         this.favoriteRows = this.favoriteRows.filter(r => `${r.sourceId}:${r.stableId || r.id}` !== key);
         if (isAdded) this.favoriteRows.push({ sourceId: channel.sourceId, id: channel.id, stableId: channel.stableId });
         if (!this.groupedChannels) return;
+        // Codex r5: the Favourites group lists the source filter's channels only: one outside it has no row here
+        if (!(this.channels || []).some(c => this.favKey(c) === key)) return;
         const favArray = this.getFavoriteChannels();
         this.groupedChannels['Favorites'] = favArray;
 
@@ -1204,15 +1244,21 @@ class ChannelList {
             UI.toast(UI.errorText(err, 'Could not hide the channel.'), { kind: 'error' });
             return;
         }
-        // The library lists only visible channels: drop it here too.
+        // The library lists only visible channels: drop it here too, from the view and (Codex r5) the whole library
+        // Live games plays from, together.
+        const libIndex = (this.libraryChannels || []).findIndex(same);
+        const libChannel = libIndex >= 0 ? this.libraryChannels[libIndex] : null;
         const afterHide = this.channels.filter(c => !same(c));
+        const libAfterHide = this.libraryChannels ? this.libraryChannels.filter(c => !same(c)) : this.libraryChannels;
         this.channels = afterHide;
+        this.libraryChannels = libAfterHide;
         this.render();
         UI.toast('Channel hidden', { action: { label: 'Undo', run: async () => {
             await API.channels.show(parseInt(sourceId), 'channel', itemId);
-            if (channel && this.channels === afterHide && this.sourceSelect.value === source) {
+            if (channel && this.channels === afterHide && this.libraryChannels === libAfterHide && this.sourceSelect.value === source) {
                 // Nothing changed since the hide (same list, same source filter): the row goes back where it was.
                 this.channels.splice(Math.min(index, this.channels.length), 0, channel);
+                if (libChannel && this.libraryChannels) this.libraryChannels.splice(Math.min(libIndex, this.libraryChannels.length), 0, libChannel);
                 this.render();
             } else {
                 // The list was replaced meanwhile (another source chosen): reload it for the current selection,

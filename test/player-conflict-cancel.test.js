@@ -53,6 +53,8 @@ function makePlayer({ answer = false, unavailable = false, status = 404 } = {}) 
     overlay.add('hidden');          // a play is starting, so the "select a channel" overlay is hidden
     loadingSpinner.add('show');
 
+    const goLive = { attrs: { 'data-live-state': 'live' }, classList: classList(), setAttribute(k, v) { this.attrs[k] = v; }, title: 'Live' };
+    goLive.classList.add('at-live');
     const played = [];
     const localStrategy = [];
     const shown = [];
@@ -62,6 +64,8 @@ function makePlayer({ answer = false, unavailable = false, status = 404 } = {}) 
         overlay: { classList: overlay, querySelector: () => null }, controlsOverlay: { classList: controlsOverlay },
         loadingSpinner: { classList: loadingSpinner },
         settings: {},
+        // Codex r5: the player's document (the bare context has none): the Go to live control is reset through it
+        _document: { getElementById: (id) => (id === 'btn-go-live' ? goLive : null) },
         getCodecCapabilities: () => ({}),
         showError: (m) => { shown.push(m); },
         needsAudioEncode: () => false,
@@ -74,7 +78,7 @@ function makePlayer({ answer = false, unavailable = false, status = 404 } = {}) 
         startTranscodeSession: async (...a) => { localStrategy.push(['session', ...a]); return '/x.m3u8'; },
         capabilityQueryString: () => { localStrategy.push(['probe']); return ''; },
     });
-    return { player, played, localStrategy, resolveCalls, overlay, controlsOverlay, loadingSpinner, context, shown };
+    return { player, played, localStrategy, resolveCalls, overlay, controlsOverlay, loadingSpinner, context, shown, goLive };
 }
 
 test('cancelling the takeover prompt stops the play - it does not fall through to the local strategy', async () => {
@@ -141,4 +145,12 @@ test('#60: a channel that is not available (404) is shown at once with the serve
     assert.equal(resolveCalls.length, 1, 'no second provider attempt');
     assert.equal(shown.length, 1);
     assert.equal(shown[0], 'No such API endpoint');
+});
+
+test('Codex r5: a new play resets Go to live through the player\'s document, in a context with no global document', async () => {
+    const { player, goLive } = makePlayer({ answer: true });
+    await player.play(CHANNEL, '/x');
+    assert.equal(goLive.attrs['data-live-state'], 'unknown');
+    assert.equal(goLive.classList.contains('at-live'), false);
+    assert.equal(goLive.title, 'Go to live');
 });
