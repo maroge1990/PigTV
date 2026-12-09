@@ -268,3 +268,26 @@ test('Codex 10: an open Search redraws at the next airing boundary (focus kept) 
     assert.match(toasts[0], /Starting isn’t on now\./);
     panel.close();
 });
+
+test('Codex 10 (sign-off): a boundary crossed between drawing the rows and scheduling still redraws, at once', () => {
+    const { panel, context, document } = browser();
+    const t0 = Date.UTC(2026, 11, 10, 9, 0), M = 60000;
+    // every clock reading is 2 minutes later than the one before: the start at t0 + 1 min passes between reads
+    let reads = 0;
+    context.SearchPanel.now = () => t0 + 2 * M * reads++;
+    const timers = [];
+    context.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+    context.clearTimeout = () => {};
+    panel.query = 'news';
+    panel.answer = { q: 'news', programmes: [{ channel, title: 'Starting', start: t0 + M, end: t0 + 60 * M }] };
+    // the window open (one draw, no new search)
+    const results = document.createElement('div');
+    Object.assign(panel, { dialog: { isOpen: () => true, close() {} }, resultsEl: results });
+    panel.render();
+    assert.equal(results.querySelector('[data-action="watch"]'), null, 'drawn before its start');
+    const next = timers.filter(t => t.ms >= 50).pop();
+    assert.ok(next, 'a redraw is scheduled');
+    assert.equal(next.ms, 50, 'the start is already past: at once, not at the following boundary');
+    next.fn();
+    assert.ok(results.querySelector('[data-action="watch"]'), 'Watch after the redraw');
+});

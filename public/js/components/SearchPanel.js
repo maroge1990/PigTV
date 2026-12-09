@@ -100,9 +100,11 @@ class SearchPanel {
     }
 
     render() {
+        // Codex 10 (sign-off): one clock reading draws the rows and finds the next boundary, so none is skipped between
+        const drawnAt = SearchPanel.now();
         if (this.recentEl) this.recentEl.innerHTML = this.query.trim().length >= SearchPanel.MIN_CHARS ? '' : this.recentHtml(SearchPanel.recent());
-        if (this.resultsEl) this.resultsEl.innerHTML = this.resultsHtml();
-        this.scheduleBoundary();
+        if (this.resultsEl) this.resultsEl.innerHTML = this.resultsHtml(drawnAt);
+        this.scheduleBoundary(drawnAt);
     }
 
     /** The clock the rows are drawn by (a test sets it). */
@@ -120,13 +122,14 @@ class SearchPanel {
     }
 
     /** While the window is open, redraw the rows at the next boundary, so Live and Watch never go stale. */
-    scheduleBoundary() {
+    scheduleBoundary(drawnAt = SearchPanel.now()) {
         clearTimeout(this._boundary);
         this._boundary = null;
         if (!this.dialog || !this.answer) return;
-        const now = SearchPanel.now(), at = this.nextBoundary(now);
+        const at = this.nextBoundary(drawnAt); // the first boundary after the rows' own clock reading
         if (at === null) return;
-        this._boundary = setTimeout(() => this.refreshAtBoundary(), Math.min(at - now + 50, 2147483647));
+        // the wait counts from now: a boundary crossed since the rows were drawn redraws at once
+        this._boundary = setTimeout(() => this.refreshAtBoundary(), Math.min(Math.max(0, at - SearchPanel.now()) + 50, 2147483647));
     }
 
     /** The boundary: redraw, keeping keyboard focus on the same button (its row's other action if it went; else the box). */
@@ -151,7 +154,7 @@ class SearchPanel {
     }
 
     /** The right-hand side: the hint before typing, the answer grouped, or why there is none. */
-    resultsHtml() {
+    resultsHtml(now = SearchPanel.now()) {
         const text = this.query.trim();
         if (text.length < SearchPanel.MIN_CHARS) {
             return UI.stateBlock('empty', 'Search for a team, a game, a programme, a channel or a recording.', null, { className: 'search-state' });
@@ -168,11 +171,10 @@ class SearchPanel {
         ].filter(([, , list]) => Array.isArray(list) && list.length);
         if (!groups.length) return UI.stateBlock('empty', `Nothing found for “${text}”`, null, { className: 'search-state' });
         return groups.map(([title, kind, list]) => `<section class="search-group" aria-label="${title}"><h3 class="search-group-title">${title}</h3>`
-            + `<ul class="search-list">${list.map((item, i) => `<li class="search-hit">${this.hitHtml(kind, item, i)}</li>`).join('')}</ul></section>`).join('');
+            + `<ul class="search-list">${list.map((item, i) => `<li class="search-hit">${this.hitHtml(kind, item, i, now)}</li>`).join('')}</ul></section>`).join('');
     }
 
-    hitHtml(kind, item, i) {
-        const now = SearchPanel.now();
+    hitHtml(kind, item, i, now = SearchPanel.now()) {
         const e = UI.escape;
         // D-85 (S5): a per-row action is always secondary, so a page of results shows no rose button
         const button = (action, label) => `<button type="button" class="btn btn-secondary btn-sm" id="search-${action}-${kind}-${i}" data-action="${action}" data-kind="${kind}" data-index="${i}">${label}</button>`;
