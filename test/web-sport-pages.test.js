@@ -68,7 +68,7 @@ test('the address: #sports/Football is the sport\'s page, Back and the page\'s b
     const p = page(b, app);
     await p.show('American%20football');
     eq(p.route, { sport: 'American football', league: null, list: null });
-    assert.match(p.root.innerHTML, /<h2 class="xtitle">American football<\/h2>/);
+    assert.match(p.root.innerHTML, /<h2 class="xtitle">NFL<\/h2>/, 'a one-league sport is titled by its league (Mark, round 50)');
     eq(p.titleParts('Football/EPL'), ['Football', 'EPL']);
     p.labels = { EPL: 'Premier League' };
     eq(p.titleParts('Football/EPL'), ['Football', 'Premier League']);

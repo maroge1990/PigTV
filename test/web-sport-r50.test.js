@@ -151,7 +151,7 @@ test('the front page (rule 48): the server\'s four sections, More sports from `m
     assert.deepEqual(secs, ['Football', 'Cricket', 'Basketball', 'Tennis']);
     const tiles = [...html.matchAll(/class="xtile [^"]*" data-act="open-sport" data-sport="([^"]+)"/g)].map(m => m[1]);
     assert.deepEqual(tiles, ['Combat', 'American football', 'Motorsport', 'Rugby league', 'Golf']);
-    assert.match(html, /data-sport="Combat" data-key="tile:Combat"><span class="s">Combat<\/span><span class="lv"><span class="dot" aria-hidden="true"><\/span>1 live<\/span>/);
+    assert.match(html, /data-sport="Combat" data-key="tile:Combat"><span class="s">UFC<\/span><span class="lv"><span class="dot" aria-hidden="true"><\/span>1 live<\/span>/);
     // without sections/more (an older server): the first four sports, the rest as tiles, live first
     const old = R.front(); delete old.sections; delete old.more;
     assert.equal((V.front({ ...ctx, front: old }).match(/<section class="fsec" /g) || []).length, 4);
@@ -210,4 +210,34 @@ test("rule 17 on the front page too: the hero line and the follow cards read \"S
         assert.match(html, /\d:\d{2} [ap]m/, shape);
         assert.doesNotMatch(html, /\d\s?(AM|PM)\b/, shape);
     }
+});
+
+test("Mark (round 50): a one-league sport is titled by its league everywhere (NFL, NHL, MLB); two or more keep the sport name", async () => {
+    const { V } = browser();
+    const nfl = V.sportSkeleton("American football", "NFL", "nfl", { answer: R.nfl() }, c());
+    assert.match(nfl, /<div class="xtop"><h2 class="xtitle">NFL<\/h2>/);
+    assert.doesNotMatch(nfl, /xtitle">American football/);
+    const pills = [...nfl.matchAll(/class="xpill[^"]*" data-act="pill" data-league="([^"]+)"/g)].map(m => m[1]);
+    assert.deepEqual(pills, ["NFL"], "one pill, NFL: no college football");
+    assert.match(V.sportSkeleton("American football", "NFL", "nfl", { answer: R.nfl() }, c(), "games"), /<span class="visually-hidden">Back to <\/span>NFL<\/button>/);
+    assert.match(football(V), /<h2 class="xtitle">Football<\/h2>/, "two or more leagues: the sport name");
+    const front = V.front(c("wide", { links: true, heroId: null, followIndex: null }));
+    assert.match(front, /data-sport="American football" data-key="tile:American football"><span class="s">NFL<\/span>/);
+    assert.equal(V.sportTitle("Ice hockey"), "NHL");
+    assert.equal(V.sportTitle("Baseball"), "MLB");
+    assert.equal(V.sportTitle("Basketball"), "Basketball");
+    // the catalogue decides once read: its one league, by its label
+    assert.equal(V.sportTitle("Basketball", { catalog: { Basketball: ["NBA"] }, labels: {} }), "NBA");
+    assert.equal(V.sportTitle("American football", { catalog: { "American football": ["NFL", "CFL"] } }), "American football");
+    // the controller: the NFL page through the real catalogue answer
+    const { page } = require("./helpers/sportWeb");
+    const catalog = require("../server/services/sportCatalog");
+    const b = browser({ request: async (m, url) => (url === "/sports/front" ? R.front() : url === "/sports/pages/preferences" ? { spoilerFree: false }
+        : url === "/info" ? { features: R.FEATURES } : url.startsWith("/sports/pages/league/NFL") ? R.nfl()
+            : url === "/sports/catalog" ? { sports: catalog.SPORTS.map(s => ({ sport: s.sport, leagues: s.leagues.map(league => ({ league, label: league })) })) } : {}) });
+    const p = page(b, { setLocation() {} });
+    await p.show("American%20football/NFL");
+    for (let i = 0; i < 4; i++) await new Promise(setImmediate);
+    assert.match(p.root.innerHTML, /<h2 class="xtitle">NFL<\/h2>/);
+    assert.deepEqual([...p.root.innerHTML.matchAll(/data-act="pill" data-league="([^"]+)"/g)].map(m => m[1]), ["NFL"]);
 });

@@ -186,15 +186,16 @@ class SportsPage {
         this.labelsLoaded = true;
         try {
             const catalog = await API.request('GET', '/sports/catalog');
-            const labels = {}, sports = {};
+            const labels = {}, sports = {}, leagues = {};
             for (const s of catalog?.sports || []) {
                 for (const l of s.leagues || []) {
                     if (l && l.league && l.label) labels[l.league] = l.label;
-                    if (l && l.league && s && typeof s.sport === 'string' && s.sport) sports[l.league] = s.sport;
+                    if (l && l.league && s && typeof s.sport === 'string' && s.sport) { sports[l.league] = s.sport; (leagues[s.sport] = leagues[s.sport] || []).push(l.league); }
                 }
             }
             this.labels = labels;
             this.leagueSports = sports;
+            this.catalog = leagues;
             this.render();
         } catch { this.labelsLoaded = false; }
     }
@@ -327,7 +328,7 @@ class SportsPage {
     // ---------- drawing ----------
 
     context() {
-        return { front: this.front, hide: this.hidden, now: this.now(), labels: this.labels, phone: this.phone, shape: this.shape,
+        return { front: this.front, hide: this.hidden, now: this.now(), labels: this.labels, catalog: this.catalog || null, phone: this.phone, shape: this.shape,
             heroId: this.heroId, followIndex: this.followIndex, map: this.f1Map, stale: this.stale, staleSince: this.updatedAt,
             links: true, features: this.features || {}, pages: SportsPage.PAGES, chosen: this.chosen[this.route.sport] || null,
             following: this.shownLeague() ? this.followingIn(this.shownLeague()) : [], dark: this.isDark(),

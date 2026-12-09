@@ -258,6 +258,16 @@ const SportView = (() => {
     }
 
     const label = (league, labels) => (labels && labels[league]) || league;
+    /** The catalogue's one-league sports (server/services/sportCatalog.js), until the catalogue itself is read. */
+    const ONE_LEAGUE = { 'American football': 'NFL', 'Ice hockey': 'NHL', Baseball: 'MLB', Combat: 'UFC', Netball: 'Super Netball' };
+    /**
+     * Mark (round 50): a sport whose catalogue has exactly one league is titled by that league's pill name everywhere in
+     * Sport ("NFL", not "American football"); a sport of two or more leagues keeps its own name.
+     */
+    function sportTitle(sport, ctx = {}) {
+        const leagues = ctx.catalog && Array.isArray(ctx.catalog[sport]) ? ctx.catalog[sport] : ONE_LEAGUE[sport] ? [ONE_LEAGUE[sport]] : null;
+        return leagues && leagues.length === 1 ? label(leagues[0], ctx.labels) : sport;
+    }
     /** The sport a league belongs to: the rail's own, else its `sports[]` entry's, else the league. */
     function sportOf(league, railSport, front) {
         if (railSport) return railSport;
@@ -536,7 +546,7 @@ const SportView = (() => {
     }
 
     /** The hero's buttons: Watch (on now, the one rose button); Record; "Open Football". Remind me is in the game's menu (#345). */
-    function heroButtons(g, now, open = null) {
+    function heroButtons(g, now, open = null, heroCtx = {}) {
         let out = '';
         const act = g ? action(g, now) : 'none';
         const ev = g && !terminal(g) ? event(g) : null;
@@ -544,7 +554,7 @@ const SportView = (() => {
             if (act === 'watch') out += `<button type="button" class="pill primary" data-act="watch" data-id="${e(g.id)}" data-key="hero:watch">${ICON.play}Watch</button>`;
             out += `<button type="button" class="pill" data-act="record-menu" aria-haspopup="menu" data-id="${e(g.id)}" data-key="hero:record">${ICON.rec}Record</button>`;
         }
-        if (open) out += `<button type="button" class="pill" data-act="open-sport" data-sport="${e(open)}" data-key="hero:open">Open ${e(open)}${ICON.chev}</button>`;
+        if (open) out += `<button type="button" class="pill" data-act="open-sport" data-sport="${e(open)}" data-key="hero:open">Open ${e(sportTitle(open, heroCtx))}${ICON.chev}</button>`;
         return out;
     }
 
@@ -605,11 +615,11 @@ const SportView = (() => {
         const sport = g ? sportOf(g.league, null, front) : null;
         const html = banner({ hero: words, items: followItems(front, now),
             listTitle: '<span class="up">Following</span> · your order, playing now on top', selected: followIndex,
-            art: backdrop(g, front, followIndex, map), actions: heroButtons(g, now, links ? sport : null) });
+            art: backdrop(g, front, followIndex, map), actions: heroButtons(g, now, links ? sport : null, ctx) });
         // round 50 (rule 48): four sport sections side by side, three rows each; the rest are More sports tiles
         const secs = nothingOn(front, now) ? `<p class="xnote fquiet" role="status">${e(NOTHING_ON)}</p>`
             : `<div class="fsecs">${prioritySections(front).map(s => frontSection(s, ctx, { link: links })).join('')}</div>`;
-        return html + secs + moreTiles(front, now, { link: links });
+        return html + secs + moreTiles(front, now, { link: links }, ctx);
     }
 
     // ---------- round 50: the front page's sections by priority (rule 48) and More sports (rule 40) ----------
@@ -648,19 +658,19 @@ const SportView = (() => {
         const { front, now } = ctx;
         const live = sportLive(front, sec.sport);
         const note = live > 0 ? `<span class="lv">${dot()}${e(`${live} live`)}</span>` : '';
-        const head = link ? `<button type="button" class="fsec-h" data-act="open-sport" data-sport="${e(sec.sport)}" data-key="sec:${e(sec.sport)}"><span class="s">${e(sec.sport)}</span><span class="chev" aria-hidden="true">›</span>${note}</button>`
-            : `<span class="fsec-h"><span class="s">${e(sec.sport)}</span>${note}</span>`;
+        const head = link ? `<button type="button" class="fsec-h" data-act="open-sport" data-sport="${e(sec.sport)}" data-key="sec:${e(sec.sport)}"><span class="s">${e(sportTitle(sec.sport, ctx))}</span><span class="chev" aria-hidden="true">›</span>${note}</button>`
+            : `<span class="fsec-h"><span class="s">${e(sportTitle(sec.sport, ctx))}</span>${note}</span>`;
         const rows = sectionGames(sec, front).slice(0, ROWS_PER_SPORT).map(g => xrow(cardItem(g, ctx, { code: true })));
         const next = nextStart(sec.sport, front);
-        return `<section class="fsec" aria-label="${e(sec.sport)}"><h3 class="sec-title">${head}</h3>`
+        return `<section class="fsec" aria-label="${e(sportTitle(sec.sport, ctx))}"><h3 class="sec-title">${head}</h3>`
             + (rows.length ? `<div class="xcard">${rows.join('')}</div>` : emptyLine(next != null ? `Next: ${rowTime(next, now)}` : 'Nothing in the next three days')) + '</section>';
     }
     /** More sports: a tile per sport in its brand colour (S3), "● N live" on a live one. */
-    function moreTiles(front, now, { link = false } = {}) {
+    function moreTiles(front, now, { link = false } = {}, tileCtx = {}) {
         const list = moreSports(front);
         if (!list.length) return '';
         const tile = (m) => {
-            const inner = `<span class="s">${e(m.sport)}</span>${m.live > 0 ? `<span class="lv">${dot()}${e(`${m.live} live`)}</span>` : ''}`;
+            const inner = `<span class="s">${e(sportTitle(m.sport, tileCtx))}</span>${m.live > 0 ? `<span class="lv">${dot()}${e(`${m.live} live`)}</span>` : ''}`;
             const cls = `xtile lg-${SPORT_TONE[m.sport] || 'other'}`;
             return link ? `<button type="button" class="${cls}" data-act="open-sport" data-sport="${e(m.sport)}" data-key="tile:${e(m.sport)}">${inner}</button>` : `<span class="${cls}">${inner}</span>`;
         };
@@ -771,11 +781,11 @@ const SportView = (() => {
             const games = sectionGames(sec, front).slice(0, ROWS_PER_SPORT);
             const note = headerLine(sec, front, now, labels);
             const head = links
-                ? `<button type="button" class="grp-h" data-act="open-sport" data-sport="${e(sec.sport)}" data-key="grp:${e(sec.sport)}"><span class="s">${e(sec.sport)}</span><span class="chev" aria-hidden="true">›</span><span class="note">${e(note)}</span></button>`
-                : `<div class="grp-h"><span class="s">${e(sec.sport)}</span><span class="note">${e(note)}</span></div>`;
-            html += `<section class="grp" aria-label="${e(sec.sport)}"><h3 class="sec-title">${head}</h3><div class="rows">${games.map(g => rowHtml(g, ctx)).join('')}</div></section>`;
+                ? `<button type="button" class="grp-h" data-act="open-sport" data-sport="${e(sec.sport)}" data-key="grp:${e(sec.sport)}"><span class="s">${e(sportTitle(sec.sport, ctx))}</span><span class="chev" aria-hidden="true">›</span><span class="note">${e(note)}</span></button>`
+                : `<div class="grp-h"><span class="s">${e(sportTitle(sec.sport, ctx))}</span><span class="note">${e(note)}</span></div>`;
+            html += `<section class="grp" aria-label="${e(sportTitle(sec.sport, ctx))}"><h3 class="sec-title">${head}</h3><div class="rows">${games.map(g => rowHtml(g, ctx)).join('')}</div></section>`;
         }
-        return html + moreTiles(front, now, { link: links });
+        return html + moreTiles(front, now, { link: links }, ctx);
     }
 
     /** The front page's whole content below the header, for either layout; or the state block's place when empty. */
@@ -1712,7 +1722,7 @@ const SportView = (() => {
                 + `${live ? `${dot()}<span class="visually-hidden">Live: </span>` : ''}${e(label(x.league, ctx.labels))}</button>`;
         }).join('');
         // rule 51: on the full-list screen the title is the back control, a rose chevron in the margin before it
-        const title = back ? `<button type="button" class="xback" data-act="back" data-key="xback"><span class="chev" aria-hidden="true">${ICON.back}</span><span class="visually-hidden">Back to </span>${e(sport)}</button>` : e(sport);
+        const title = back ? `<button type="button" class="xback" data-act="back" data-key="xback"><span class="chev" aria-hidden="true">${ICON.back}</span><span class="visually-hidden">Back to </span>${e(sportTitle(sport, ctx))}</button>` : e(sportTitle(sport, ctx));
         return `<div class="xtop"><h2 class="xtitle">${title}</h2>${pills ? `<div class="xpills" role="group" aria-label="${e(`${sport} leagues`)}">${pills}</div>` : ''}</div>`;
     }
 
@@ -2333,7 +2343,7 @@ const SportView = (() => {
         qualityOf, baseName, channelGroups, qualityBadge, copyBadge,
         prioritySections, moreSports, nothingOn, NOTHING_ON, frontSection, moreTiles,
         // round 50
-        SLOTS, chipLabel, shapeOf, recDot, recOf, rowTime, countsLine, pickRows, xrow, allRow, rowCols, tableHtml, stripHtml, titleRow, skeleton, fullList,
+        SLOTS, chipLabel, sportTitle, shapeOf, recDot, recOf, rowTime, countsLine, pickRows, xrow, allRow, rowCols, tableHtml, stripHtml, titleRow, skeleton, fullList,
         skeletonLoading, cantReach, offSeasonLine, fixtureItem, fixtureModel, f1Model, cricketModel, eventsModel, cardItem, gamesModel, pageModel, sportSkeleton, NO_SCORES
     };
 })();

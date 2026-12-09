@@ -103,7 +103,7 @@ test('#sports/Football/EPL asks for the league\'s page, draws it under the sport
         if (url === '/sports/pages/preferences') return { spoilerFree: false, teams: { EPL: ['Arsenal'] } };
         if (url === '/info') return { features: { sportPageLeagues: ['EPL'] } };
         if (url === '/sports/pages/league/EPL') return afl();
-        return { sports: [{ sport: 'Football', leagues: [{ league: 'EPL', label: 'Premier League' }] }] };
+        return { sports: [{ sport: 'Football', leagues: [{ league: 'EPL', label: 'Premier League' }, { league: 'A-League', label: 'A-League' }] }] };
     } });
     const p = page(b, { setLocation() {} });
     await p.show('Football/EPL');
