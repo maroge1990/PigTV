@@ -814,3 +814,52 @@ test('Codex round 47 (low): ten live events still make a bar of nine', () => {
     assert.equal(out.length, 9);
     assert.ok(out.every(e => e.status === 'live'), 'live first');
 });
+
+// Codex on r50-mainfix (high): the DVR's side of a game's state on the banners too (sportDue, as on the sport pages).
+const dueReplay = (gameId, extra = {}) => ({ id: 71, status: 'waiting', title: 'Arsenal v Opponent 3 (Replay)', sport_game_id: gameId, source_id: 1,
+    channel_item_id: 'zz', program_start: NOW + 5 * 60e3, program_end: NOW + 3 * H, pre_buffer_min: 10, post_buffer_min: 0, ...extra });
+
+test('spoilers: a finished game\'s linked replay inside its pre-padding, no recording, no card: its result, score and the ladder hidden', async () => {
+    const out = arsenal(await banners({ schedules: () => [dueReplay(id(3))] }));
+    const e = out.events.find(x => x.id === id(3));
+    assert.equal(e.watch.state, 'unwatched');
+    assert.equal(e.result, null);
+    assert.equal(e.score, null);
+    assert.equal(out.ladder, null);
+    // an hour before its window: nothing hidden
+    const early = arsenal(await banners({ schedules: () => [dueReplay(id(3), { program_start: NOW + H })] }));
+    assert.equal(early.events.find(x => x.id === id(3)).result, 'L');
+    assert.ok(early.ladder);
+});
+
+test('spoilers: a due linked schedule of another game of the competition hides the ladder unless that game is known to be upcoming', async () => {
+    const other = 'espn:soccer/eng.1:c99';
+    const finished = arsenal(await banners({ schedules: () => [dueReplay(other)], catalog: () => ({ start: NOW - 5 * H, finished_at: NOW - 3 * H }) }));
+    assert.equal(finished.ladder, null);
+    const unknown = arsenal(await banners({ schedules: () => [dueReplay(other)], catalog: () => null }));
+    assert.equal(unknown.ladder, null, 'unknown status: protected');
+    const ahead = arsenal(await banners({ schedules: () => [dueReplay(other)], catalog: () => ({ start: NOW + 5 * 60e3, finished_at: null }) }));
+    assert.ok(ahead.ladder, 'a game known not to have begun hides nothing');
+});
+
+test('spoilers: every schedule on a live card counts, not only C-R\'s pick: a watched tagged one beside an untagged one with no recording', async () => {
+    const live = card('espn:soccer/eng.1:live2', NOW - H, 'live', { scores: ['1', '0'],
+        channels: [{ name: 'Stan Sport', sourceId: 1, id: 'x' }, { name: 'Optus', sourceId: 1, id: 'y' }],
+        recording: { scheduleId: 81, status: 'recording', ruleId: null } });
+    const tagged = { id: 81, status: 'recording', title: 'Arsenal v Brentford', sport_game_id: live.id, source_id: 1, channel_item_id: 'x', program_start: NOW - H, program_end: NOW + H };
+    const untagged = { id: 82, status: 'recording', title: 'Premier League: Arsenal v Brentford', sport_game_id: null, source_id: 1, channel_item_id: 'y', program_start: NOW - H, program_end: NOW + H };
+    const seen = rec(31, live.id, { scheduled_id: 81, watched: true, position_sec: 3600 });
+    const out = arsenal(await banners({ games: [live], matches: { [live.id]: [{ name: 'Arsenal', competitor: 0 }] }, recordings: [seen], schedules: () => [tagged, untagged] }));
+    const e = out.events.find(x => x.id === live.id);
+    assert.equal(e.watch.state, 'partial');
+    assert.equal(e.score, null);
+    assert.equal(out.ladder, null);
+});
+
+test('spoilers: the schedules unreadable: every result, score and ladder hidden (fail closed)', async () => {
+    const out = await banners({ schedules: () => { throw new Error('database is locked'); } });
+    for (const b of out.banners) {
+        assert.equal(b.ladder, null);
+        assert.ok(b.events.every(e => e.result === null && e.score === null));
+    }
+});

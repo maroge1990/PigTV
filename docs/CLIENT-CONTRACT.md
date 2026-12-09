@@ -1360,8 +1360,12 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   of the competition's teams (NFL, since 0928: by full name, nickname, a word of the nickname or a code of 3+ letters,
   never by a place alone or a two-letter code), or "F1", "Formula 1", "Grand Prix", "GP"); or the follow's history is incomplete (the team's
   schedule unread, cold or timed out; F1 with no last race known); or (F1) the race or sprint is further on in the page's
-  read than in this account's delayed view (C-P's rule, and C-R's card for it still live or scheduled). Recordings that cannot be read: every `result`,
-  `score` and `ladder` null and every `watch` `none`.
+  read than in this account's delayed view (C-P's rule, and C-R's card for it still live or scheduled). Since 0951 the
+  DVR's schedules count as on C-AA's sport pages: a begun event is `unwatched` (or `partial`) for any active schedule of
+  it, a due one linked by game id (window open, pre-padding included) or one C-R's rules match to its card, each judged
+  on its own, with no recording here or one not fully watched; and `ladder` (and, F1, every result) is null for a due
+  linked schedule with no recording of any game of the competition not known to be upcoming. Recordings or (since 0951)
+  schedules that cannot be read: every `result`, `score` and `ladder` null and every `watch` `none`.
 - `featured`: the live event; else the oldest finished event that is `unwatched` or `partial`; else the next scheduled;
   else the last finished; else null.
 - `ladder`: three rows around the follow (the top or bottom three at the ends), the follow's row `followed: true`. Team
