@@ -342,7 +342,7 @@ class ChannelList {
      * Render channel list
      */
     render() {
-        if (this.games) { this.renderGames(); return; }
+        if (this.games && this.games.view !== 'channels') { this.renderGames(); return; }
         const searchTerm = this.searchInput.value.toLowerCase();
         // W2 (0239): the list is rebuilt; keyboard focus returns to the same channel (or group header).
         const focus = this.focusIdentity();
@@ -351,6 +351,13 @@ class ChannelList {
         this.currentBatch = 0;
         this.batchSize = 100; // Number of groups to render per batch
         this.container.innerHTML = ''; // Clear container
+        // Codex 5: a games session shown as its channels keeps the Channels / Live games switch on top, so it can go back
+        if (this.games) {
+            const sw = document.createElement('div');
+            sw.className = 'live-games gr-switch';
+            sw.innerHTML = this.gamesTabsHtml('channels');
+            this.container.appendChild(sw);
+        }
         this.firstRun?.stop(); // #63: the first-run checklist only redraws itself while the empty state below asks it to
 
         const groupedChannels = {};
@@ -473,6 +480,8 @@ class ChannelList {
     /** W2: what has keyboard focus in the list, by identity. Null when none. */
     focusIdentity(el = typeof document !== 'undefined' ? document.activeElement : null) {
         if (!el || !this.container || !this.container.contains(el)) return null;
+        const tab = el.getAttribute && el.getAttribute('data-gr-tab');
+        if (tab) return { tab };
         const groupIndex = (g) => (this.sortedGroups || []).indexOf(g);
         const header = el.closest('.group-header');
         if (header) return { group: header.dataset.group, groupIndex: groupIndex(header.dataset.group) };
@@ -504,6 +513,7 @@ class ChannelList {
         if (!id || !this.container) return;
         const q = (v) => String(v).replace(/["\\]/g, '\\$&');
         let target = null;
+        if (id.tab) target = this.container.querySelector(`[data-gr-tab="${q(id.tab)}"]`);
         if (id.channelId !== undefined) {
             const base = `.channel-item[data-source-id="${q(id.sourceId)}"][data-channel-id="${q(id.channelId)}"]`;
             const find = () => this.container.querySelector(`${base}[data-render-group="${q(id.group)}"]`) || this.container.querySelector(base);
@@ -1132,7 +1142,7 @@ class ChannelList {
      * Select next channel in the current list
      */
     selectNextChannel() {
-        if (this.games) { this.stepGame(1); return; }
+        if (this.games && this.games.view !== 'channels') { this.stepGame(1); return; }
         const currentIndex = this.currentRenderIndex();
         if (currentIndex === -1) return;
         this.selectRendered((currentIndex + 1) % this.renderedChannels.length);
@@ -1142,7 +1152,7 @@ class ChannelList {
      * Select previous channel in the current list
      */
     selectPrevChannel() {
-        if (this.games) { this.stepGame(-1); return; }
+        if (this.games && this.games.view !== 'channels') { this.stepGame(-1); return; }
         const currentIndex = this.currentRenderIndex();
         if (currentIndex === -1) return;
         this.selectRendered((currentIndex - 1 + this.renderedChannels.length) % this.renderedChannels.length);
@@ -1157,7 +1167,7 @@ class ChannelList {
     startGames({ gameId, front, prefs, received }) {
         if (!front || !Array.isArray(front.games)) return;
         this.games = { gameId, front, prefs: { known: !!(prefs && prefs.known), spoilerFree: !(prefs && prefs.spoilerFree === false) },
-            received: Number.isFinite(received) ? received : Date.now(), dropped: new Set() };
+            received: Number.isFinite(received) ? received : Date.now(), dropped: new Set(), view: 'games' };
         this.scheduleGamesRefresh();
         this.render();
     }
@@ -1184,9 +1194,12 @@ class ChannelList {
         if (!this.games) return [];
         const front = this.games.front;
         const all = front.games.filter(g => g && !this.games.dropped.has(g.id) && (SportView.showsLive(g) || g.id === this.games.gameId));
-        // the followed sports in the answer's order (sports[], then any only a rail names), as the Sport page reads it
+        // Codex 8: the account's sport priority as the server sends it (sportOrder, rule 48); an answer without one falls
+        // back to the followed sports in the answer's order (sports[], then any only a rail names)
         const order = [];
-        for (const s of [...(front.sports || []).map(x => x.sport || x.league), ...(front.rails || []).map(r => r.sport || r.league)]) if (s && !order.includes(s)) order.push(s);
+        const given = Array.isArray(front.sportOrder) && front.sportOrder.length ? front.sportOrder
+            : [...(front.sports || []).map(x => x.sport || x.league), ...(front.rails || []).map(r => r.sport || r.league)];
+        for (const s of given) if (s && !order.includes(s)) order.push(s);
         const rank = (g) => { const i = order.indexOf(g.sport || SportView.sportOf(g.league, null, front)); return i < 0 ? order.length : i; };
         const byOrder = (list) => list.map((g, i) => ({ g, i })).sort((a, b) => rank(a.g) - rank(b.g) || a.i - b.i).map(x => x.g);
         return [...byOrder(all.filter(g => g.followed === true)), ...byOrder(all.filter(g => g.followed !== true))];
@@ -1199,10 +1212,12 @@ class ChannelList {
      * top-right corner (ring: set to record, filled: recording, rule 14). No row is selected (rule 26): the game playing
      * says so in words and aria-current. A long score shows its short part (SportView.splitScore); the label has it whole.
      */
-    gameItemHtml(g, { active = false, hide = true, front = null } = {}) {
+    gameItemHtml(g, { active = false, hide = true, front = null, now = Date.now() } = {}) {
         const e = UI.escape, V = SportView;
         const rec = g.recording && g.recording.status ? g.recording : null;
         const recording = !!rec;
+        // Codex 7: a Record rule waiting for the guide to list the game (C-R recordWhenListed) is the rose ring too
+        const waiting = !rec && !!(g.recordWhenListed && g.recordWhenListed.ruleId != null);
         const sc = recording ? null : V.scores(g, front, hide);
         const two = Array.isArray(g.competitors) && g.competitors.length === 2;
         const names = ((front && front.follows) || []).map(f => f.name);
@@ -1215,15 +1230,25 @@ class ChannelList {
             sides = `<span class="gr-s one">${V.leagueBadge(g.league || '')}<span class="gr-n">${e(g.session ? `${g.title} · ${g.session}` : g.title)}</span>`
                 + `${g.followed === true ? V.star() : ''}</span>`;
         }
-        const live = V.showsLive(g);
+        // Codex 6: the red dot and Play only when a channel airs it now (the click's check, on the server's clock); a
+        // competition under way with no airing says why instead
+        const airing = this.gameAiring(g, now);
+        const live = airing && V.showsLive(g);
         const clock = V.cardClock(g, front, hide, !two);
-        const where = active ? 'Watching' : (g.channels && g.channels[0] && g.channels[0].name) || '';
+        const best = g.channels && g.channels[0];
+        const ev = best ? V.event(g) : null;
+        const where = active ? 'Watching' : airing ? best.name
+            : ev && ev.start > now ? `${best.name} at ${UI.time(ev.start)}`
+                : g.availability === 'unavailable' ? 'Channel unavailable' : 'Not on your channels';
         const detail = [g.league, where].filter(Boolean).join(' · ');
-        const recWords = rec ? (rec.status === 'recording' ? 'Recording' : 'Set to record') : '';
-        const label = [g.title, recording ? recWords : (sc ? sc.join(' to ') : ''), clock].filter(Boolean).join(', ');
-        const mark = rec ? `<span class="gr-rec${rec.status === 'recording' ? ' on' : ''}" role="img" aria-label="${e(recWords)}"></span>` : '';
+        const recWords = rec ? (rec.status === 'recording' ? 'Recording' : 'Set to record') : waiting ? 'Records when it’s listed' : '';
+        const label = [g.title, recording ? recWords : (sc ? sc.join(' to ') : ''), waiting ? recWords : '', clock].filter(Boolean).join(', ');
+        const mark = rec ? `<span class="gr-rec${rec.status === 'recording' ? ' on' : ''}" role="img" aria-label="${e(recWords)}"></span>`
+            : waiting ? `<span class="gr-rec wait" role="img" aria-label="${e(recWords)}"></span>` : '';
+        const playable = airing || active;
         return `<div class="gr-row${g.followed === true ? ' fol' : ''}" data-game-id="${e(g.id)}">`
-            + `<button type="button" class="gr-b" aria-label="${e(`Play ${label}`)}"${active ? ' aria-current="true"' : ''}>`
+            + `<button type="button" class="gr-b" id="gr-game-${e(g.id)}" data-gr-game="${e(g.id)}" aria-label="${e(playable ? `Play ${label}` : `${label}, ${where}`)}"`
+            + `${playable ? '' : ' aria-disabled="true"'}${active ? ' aria-current="true"' : ''}>`
             + `<span class="gr-sides">${sides}</span>`
             + `<span class="gr-st"><span class="gr-1${live ? ' live' : ''}">${live ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${e(clock)}</span>`
             + `<span class="gr-2">${e(detail)}</span></span>`
@@ -1231,26 +1256,77 @@ class ChannelList {
     }
 
     /** Draw the live games in the channel list's place: the Channels / Live games pills, the heading, the rows. */
+    /** A game a channel airs now (the Sport page's Watch check on the server's clock, as playGame's). */
+    gameAiring(g, now = this.gamesNow()) {
+        return !!g && SportView.action(g, now) === 'watch';
+    }
+
+    /** Codex 5: the Channels / Live games switch, in both views of a games session; `view` is the one shown. */
+    gamesTabsHtml(view) {
+        const tab = (v, words) => `<button type="button" class="gr-tab${view === v ? ' is-selected' : ''}" id="gr-tab-${v}" data-gr-tab="${v}" aria-pressed="${view === v}">${words}</button>`;
+        return `<div class="gr-tabs" role="group" aria-label="Show">${tab('channels', 'Channels')}${tab('games', 'Live games')}</div>`;
+    }
+
+    /** Show the games session as its live games or as the channels (the switch); the session goes on either way. */
+    showGamesView(view) {
+        if (!this.games || this.games.view === view) return;
+        this.games.view = view;
+        this.render();
+    }
+
+    /** Codex 5: what has keyboard focus in the games list, by identity (a tab, or a game and its place), or null. */
+    gamesFocus(el = typeof document !== 'undefined' ? document.activeElement : null) {
+        if (!el || !this.container || !this.container.contains(el) || !el.getAttribute) return null;
+        const tab = el.getAttribute('data-gr-tab');
+        if (tab) return { tab };
+        const game = el.getAttribute('data-gr-game');
+        if (game === null || game === undefined) return null;
+        return { game, index: [...this.container.querySelectorAll('[data-gr-game]')].indexOf(el) };
+    }
+
+    /** Focus the same tab or game again after a redraw; a game gone: the row now at its place; else the shown tab. */
+    restoreGamesFocus(f) {
+        if (!f || !this.container) return;
+        const q = (v) => String(v).replace(/["\\]/g, '\\$&');
+        let target = f.tab ? this.container.querySelector(`[data-gr-tab="${q(f.tab)}"]`) : this.container.querySelector(`[data-gr-game="${q(f.game)}"]`);
+        if (!target && f.game !== undefined) {
+            const all = this.container.querySelectorAll('[data-gr-game]');
+            if (all.length) target = all[Math.min(Math.max(f.index, 0), all.length - 1)];
+        }
+        if (!target) target = this.container.querySelector('.gr-tab.is-selected');
+        if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+    }
+
     renderGames() {
         if (!this.games || !this.container) return;
-        const games = this.liveGames(), hide = this.gamesHide(), front = this.games.front;
+        if (this.games.view === 'channels') return; // the channels are shown: the next switch back draws the games
+        const games = this.liveGames(), hide = this.gamesHide(), front = this.games.front, now = this.gamesNow();
+        const focus = this.gamesFocus();
         this.firstRun?.stop?.();
-        const live = games.filter(g => SportView.showsLive(g)).length;
+        const live = games.filter(g => SportView.showsLive(g) && this.gameAiring(g, now)).length;
         let html = '<div class="channel-list-content live-games">'
-            + '<div class="gr-tabs" role="group" aria-label="Show"><button type="button" class="gr-tab" data-gr-tab="channels">Channels</button>'
-            + '<button type="button" class="gr-tab is-selected" aria-pressed="true">Live games</button></div>'
+            + this.gamesTabsHtml('games')
             + `<h2 class="live-games-head"><b>Live games</b>${live ? `<span> · <span class="pig-amount">${live}</span> live</span>` : ''}</h2>`;
         if (!games.length) html += '<p class="live-games-empty">No games are live right now.</p>';
-        for (const g of games) html += this.gameItemHtml(g, { active: g.id === this.games.gameId, hide, front });
+        for (const g of games) html += this.gameItemHtml(g, { active: g.id === this.games.gameId, hide, front, now });
         html += '</div>';
         this.container.innerHTML = html;
+        this.restoreGamesFocus(focus);
         if (!this._gamesWired && this.container.addEventListener) {
             this._gamesWired = true;
             this.container.addEventListener('click', (ev) => {
                 if (!this.games || !ev.target || !ev.target.closest) return;
-                if (ev.target.closest('[data-gr-tab="channels"]')) { this.endGames(); return; }
+                const tab = ev.target.closest('[data-gr-tab]');
+                if (tab) { this.showGamesView(tab.getAttribute('data-gr-tab')); return; }
                 const row = ev.target.closest('[data-game-id]');
-                if (row) this.playGame(row.getAttribute('data-game-id'));
+                if (!row) return;
+                const btn = ev.target.closest('.gr-b');
+                if (btn && btn.getAttribute && btn.getAttribute('aria-disabled') === 'true') {
+                    const g = this.games.front.games.find(x => x && x.id === row.getAttribute('data-game-id'));
+                    UI.toast(`${g ? g.title : 'This game'} isn’t on air on your channels now.`);
+                    return;
+                }
+                this.playGame(row.getAttribute('data-game-id'));
             });
             // a badge whose logo does not load becomes its monogram disc, as on the Sport page
             this.container.addEventListener('error', (ev) => {

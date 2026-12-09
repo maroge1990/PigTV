@@ -716,6 +716,7 @@
 .live-games .gr-rec { position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; border-radius: 50%; background: #17121C; pointer-events: none; }
 .live-games .gr-rec::after { content: ""; position: absolute; inset: 5px; box-sizing: border-box; border-radius: 50%; border: 2.5px solid var(--color-accent); }
 .live-games .gr-rec.on::after { background: var(--color-accent); }
+.live-games .gr-rec.wait::after { border-style: dashed; } /* Codex 7: records when the guide lists it (as Sport's .rmark.wait) */
 .live-games .gr-row:has(.gr-rec) .gr-st { padding-right: 18px; }
 .live-games .badge { display: block; flex: none; object-fit: contain; }
 .live-games .disc { display: grid; flex: none; place-items: center; border-radius: 50%; background: var(--disc); color: #fff; font-weight: 800; line-height: 1; }

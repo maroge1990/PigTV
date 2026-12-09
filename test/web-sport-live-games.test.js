@@ -34,24 +34,27 @@ test('games mode replaces the channel list with the live games, followed first, 
     const { cl } = list();
     const html = cl.container.innerHTML;
     assert.match(html, /class="channel-list-content live-games"/);
-    assert.match(html, /<div class="gr-tabs" role="group" aria-label="Show"><button type="button" class="gr-tab" data-gr-tab="channels">Channels<\/button><button type="button" class="gr-tab is-selected" aria-pressed="true">Live games<\/button><\/div>/, 'the pills');
+    assert.match(html, /<div class="gr-tabs" role="group" aria-label="Show"><button type="button" class="gr-tab" id="gr-tab-channels" data-gr-tab="channels" aria-pressed="false">Channels<\/button><button type="button" class="gr-tab is-selected" id="gr-tab-games" data-gr-tab="games" aria-pressed="true">Live games<\/button><\/div>/, 'the pills');
     assert.match(html, /<h2 class="live-games-head"><b>Live games<\/b><span> · <span class="pig-amount">4<\/span> live<\/span><\/h2>/, 'the heading counts the live games');
     assert.doesNotMatch(html, /data-channel-id=/, 'no channel rows');
     assert.deepEqual(rows(html), ['ars', 'pen', 'nfl', 'cri'], 'live games only (no result, no upcoming game), the followed one first');
-    assert.match(html, /class="gr-row fol" data-game-id="ars"><button type="button" class="gr-b" aria-label="[^"]*" aria-current="true">/, 'the game playing: aria-current, no selected style');
+    assert.match(html, /class="gr-row fol" data-game-id="ars"><button type="button" class="gr-b" id="gr-game-ars" data-gr-game="ars" aria-label="[^"]*" aria-current="true">/, 'the game playing: aria-current, no selected style');
     assert.doesNotMatch(html, /\bactive\b/, 'rule 26: no selected row');
     assert.match(html, /class="gr-row" data-game-id="pen"/);
     assert.match(html.slice(html.indexOf('data-game-id="ars"'), html.indexOf('data-game-id="pen"')), /<span class="gr-2">EPL · Watching<\/span>/);
     stop(cl);
 });
 
-test('the Channels pill goes back to the channel list', () => {
+test('the Channels pill shows the channel list; the games session goes on (Codex 5)', () => {
     const { cl } = list();
     let drawn = 0;
     cl.render = () => { drawn++; };
-    cl.container.listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-gr-tab="channels"]' ? {} : null) } }));
-    assert.equal(cl.games, null);
+    const tab = { getAttribute: (k) => (k === 'data-gr-tab' ? 'channels' : null) };
+    cl.container.listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-gr-tab]' ? tab : null) } }));
+    assert.ok(cl.games, 'the session stays');
+    assert.equal(cl.games.view, 'channels');
     assert.equal(drawn, 1);
+    stop(cl);
 });
 
 test('rule 48: followed games first, then the rest, each in the account\'s sport order, then the feed\'s', () => {
@@ -102,7 +105,8 @@ test('scores hidden: the account\'s choice unknown or hidden, the answer spoiler
 
 test('a game without two competitors (F1) shows its title and clock, no score', () => {
     const front = answer();
-    Object.assign(front.games.find(g => g.id === 'f1'), { status: 'live', start: Date.now() - 600000 });
+    Object.assign(front.games.find(g => g.id === 'f1'), { status: 'live', start: NOW - 600000,
+        channels: [{ sourceId: 1, stableId: 's1', id: '101', name: 'Stan Sport 1', start: NOW - 600000, end: NOW + 3600000 }] });
     const { cl } = list({ front });
     const html = cl.container.innerHTML;
     const at = html.indexOf('data-game-id="f1"'), f1 = html.slice(at, html.indexOf('data-game-id=', at + 1));
@@ -123,8 +127,8 @@ test('a row clicked plays its game\'s channels[0] with no picker; the list stays
     assert.deepEqual(played, ['p9'], 'the game\'s first (preferred) channel, found again by its identity');
     assert.ok(cl.games, 'still in games mode');
     assert.equal(cl.games.gameId, 'nfl');
-    assert.match(cl.container.innerHTML, /data-game-id="nfl"><button type="button" class="gr-b" aria-label="[^"]*" aria-current="true">/);
-    assert.doesNotMatch(cl.container.innerHTML, /data-game-id="ars"><button type="button" class="gr-b" aria-label="[^"]*" aria-current/);
+    assert.match(cl.container.innerHTML, /data-game-id="nfl"><button type="button" class="gr-b"[^>]* aria-label="[^"]*" aria-current="true">/);
+    assert.doesNotMatch(cl.container.innerHTML, /data-game-id="ars"><button [^>]*aria-current/);
     stop(cl);
 });
 
@@ -215,5 +219,86 @@ test('a row whose channel no longer airs the game: nothing switches, the notice 
     assert.equal(b.context.toasts.at(-1)[0], 'Packers v Bears isn’t on air now.');
     assert.ok(!rows(cl.container.innerHTML).includes('nfl'), 'the row is dropped');
     assert.equal(await cl.playGame('pen'), true, 'a game still on air plays');
+    stop(cl);
+});
+
+test('Codex 5: the switch stays in both views; keyboard focus follows the tab and the game across redraws and a refresh', () => {
+    const { cl, b } = list();
+    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
+    const doc = b.document;
+    const click = (el) => cl.container.listeners.click.forEach(fn => fn({ target: el }));
+    const tab = (v) => cl.container.querySelector(`[data-gr-tab="${v}"]`);
+    tab('channels').focus();
+    click(tab('channels'));
+    assert.ok(cl.games, 'the games session goes on');
+    assert.equal(cl.games.view, 'channels');
+    assert.ok(cl.container.querySelector('.gr-switch'), 'the channels view keeps the switch');
+    assert.ok(tab('channels').classList.contains('is-selected') && !tab('games').classList.contains('is-selected'), 'Channels shown');
+    assert.match(cl.container.querySelector('.gr-switch').innerHTML, /data-gr-tab="channels" aria-pressed="true">Channels<\/button><button [^>]*data-gr-tab="games" aria-pressed="false">Live games/);
+    assert.equal(doc.activeElement, tab('channels'), 'focus stays on the Channels pill after the redraw');
+    tab('games').focus();
+    click(tab('games'));
+    assert.equal(cl.games.view, 'games');
+    assert.ok(cl.container.querySelector('[data-gr-game="ars"]'), 'back to the games');
+    assert.equal(doc.activeElement, tab('games'), 'focus on the Live games pill');
+    // a game focused, then the minute refresh redraws the list in another order: the same game keeps focus
+    cl.container.querySelector('[data-gr-game="pen"]').focus();
+    const next = answer(); next.games.reverse();
+    cl.games.front = next; cl.renderGames();
+    assert.equal(doc.activeElement && doc.activeElement.getAttribute('data-gr-game'), 'pen');
+    // that game gone: the row now at its place
+    const gone = answer(); gone.games = gone.games.filter(g => g.id !== 'pen');
+    const at = [...cl.container.querySelectorAll('[data-gr-game]')].indexOf(doc.activeElement);
+    cl.games.front = gone; cl.renderGames();
+    const ids = [...cl.container.querySelectorAll('[data-gr-game]')].map(x => x.getAttribute('data-gr-game'));
+    assert.equal(doc.activeElement.getAttribute('data-gr-game'), ids[Math.min(at, ids.length - 1)]);
+    stop(cl);
+});
+
+test('Codex 6: a competition under way that no channel airs now has no red dot, no count, no Play; it says why', () => {
+    const front = answer();
+    // the server's shape: live, the channel unavailable, no channels
+    Object.assign(front.games.find(g => g.id === 'pen'), { status: 'live', availability: 'unavailable', channels: [] });
+    // live, its channel airing later (a delayed broadcast)
+    Object.assign(front.games.find(g => g.id === 'cri'), { channels: [{ sourceId: 1, stableId: 's2', id: '102', name: 'Stan Sport 2', start: NOW + 1800000, end: NOW + 9000000 }] });
+    const { cl, b, played } = list({ front });
+    const toasts = []; b.context.UI.toast = (m) => toasts.push(m);
+    const html = cl.container.innerHTML;
+    const row = (id) => { const at = html.indexOf(`data-game-id="${id}"`), n = html.indexOf('data-game-id=', at + 1); return html.slice(at, n < 0 ? undefined : n); };
+    assert.match(html, /<b>Live games<\/b><span> · <span class="pig-amount">2<\/span> live<\/span>/, 'only the two that air now count');
+    assert.doesNotMatch(row('pen'), /live-dot|gr-1 live/);
+    assert.match(row('pen'), /<span class="gr-2">EPL · Channel unavailable<\/span>/);
+    assert.match(row('pen'), /aria-label="Liverpool v Man City[^"]*, Channel unavailable" aria-disabled="true"/);
+    assert.doesNotMatch(row('pen'), /aria-label="Play /);
+    assert.doesNotMatch(row('cri'), /live-dot/);
+    assert.match(row('cri'), /<span class="gr-2">Cricket · Stan Sport 2 at [^<]+<\/span>/, 'upcoming: the channel and when');
+    assert.match(row('nfl'), /live-dot/, 'one airing now keeps its dot');
+    // a click on it: says so, plays nothing, the row stays
+    const btn = { getAttribute: (k) => (k === 'aria-disabled' ? 'true' : null) }, r = { getAttribute: () => 'pen' };
+    cl.container.listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-game-id]' ? r : sel === '.gr-b' ? btn : null) } }));
+    assert.deepEqual(played, []);
+    assert.match(toasts[0], /Liverpool v Man City isn’t on air on your channels now\./);
+    assert.ok(!cl.games.dropped.has('pen'));
+    stop(cl);
+});
+
+test('Codex 7: a Record rule waiting for the guide (recordWhenListed, the front feed\'s shape) is a rose ring that says so', () => {
+    const front = answer();
+    front.games.find(g => g.id === 'pen').recordWhenListed = { ruleId: 7 };
+    const { cl } = list({ front });
+    const html = cl.container.innerHTML;
+    const pen = html.slice(html.indexOf('data-game-id="pen"'), html.indexOf('data-game-id=', html.indexOf('data-game-id="pen"') + 1));
+    assert.match(pen, /<span class="gr-rec wait" role="img" aria-label="Records when it’s listed"><\/span>/);
+    assert.match(pen, /aria-label="Play Liverpool v Man City, 58 to 59, Records when it’s listed, /, 'said in the row too; scores not hidden');
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public/css/sport.css'), 'utf8');
+    assert.match(css, /\.live-games \.gr-rec\.wait::after \{ border-style: dashed; \}/, 'the rose ring, dashed as on Sport');
+    stop(cl);
+});
+
+test('Codex 8: the games follow the answer\'s sportOrder when it differs from the sports tiles\' order', () => {
+    const front = answer();
+    front.sportOrder = ['Cricket', 'American football', 'Football', 'Motorsport'];
+    const { cl } = list({ front });
+    assert.deepEqual(rows(cl.container.innerHTML), ['ars', 'cri', 'nfl', 'pen'], 'sportOrder, not sports[] (Football, NFL, Cricket)');
     stop(cl);
 });
