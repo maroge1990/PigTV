@@ -226,3 +226,40 @@ test('spoilers: an untagged MotoGP Grand Prix recording does not hide F1; one na
         assert.deepEqual(apply('f1', f1Page(), untagged(t), NOW).spoiler, { hidden: true, reason: 'unwatched' }, t);
     }
 });
+
+// Codex freeze round 7, checked on main (no freeze): a DVR schedule linked to a game by id, its recording window open
+// (recordingWindow(s).startsAt, pre-padding included) and no recording row yet, is a part of that game not watched.
+const nflPage = (games) => ({ available: true, season: { year: 2026 }, teams: {},
+    standings: { divisions: [{ name: 'AFC East', teams: [{ abbr: 'BUF', wins: 711 }] }], conferences: [], focus: 'AFC' },
+    weeks: [{ key: '2:9', games }] });
+const nflGame = (id, status, start, scores) => ({ id, card: `espn:football/nfl:${id}`, status, start, channels: [],
+    home: { abbr: 'BUF', score: scores[0] }, away: { abbr: 'MIA', score: scores[1] } });
+const linked = (gameId, programStart, extra = {}) => ({ id: 61, status: 'waiting', title: 'NFL Replay: Dolphins at Bills', source_id: 4,
+    channel_item_id: '44', program_start: programStart, program_end: programStart + 3 * H, pre_buffer_min: 10, sport_game_id: gameId, ...extra });
+
+test('spoilers: a game-linked schedule with its window open and no recording hides the NFL table on ?period= to another week', () => {
+    const other = nflPage([nflGame('W', 'scheduled', NOW + 30 * H, [null, null])]);
+    const out = apply('nfl', other, { spoilerFree: false, rows: [], schedules: [linked('espn:football/nfl:G', NOW - 2 * H)], rules: [] }, NOW);
+    assert.deepEqual(out.spoiler, { hidden: true, reason: 'unwatched' });
+    assert.equal(out.standings.hidden, true);
+    assert.ok(!JSON.stringify(out).includes('711'));
+    // a league page the same way
+    const league = leaguePage();
+    const lout = apply('league', league, { spoilerFree: false, rows: [], schedules: [linked('espn:soccer/eng.1:99', NOW - 2 * H)], rules: [] }, NOW);
+    assert.deepEqual(lout.spoiler, { hidden: true, reason: 'unwatched' });
+    // its window not open yet: nothing to protect
+    const ahead = apply('nfl', other, { spoilerFree: false, rows: [], schedules: [linked('espn:football/nfl:G', NOW + 2 * H)], rules: [] }, NOW);
+    assert.equal('spoiler' in ahead, false);
+});
+
+test('spoilers: a finished game whose linked replay is inside its pre-padding, no channel shown, no recording: score hidden', () => {
+    const page = nflPage([nflGame('G', 'done', NOW - 6 * H, [30, 10])]);
+    const due = apply('nfl', page, { spoilerFree: false, rows: [], schedules: [linked('espn:football/nfl:G', NOW + 5 * 60e3)], rules: [] }, NOW);
+    const g = due.weeks[0].games[0];
+    assert.equal(g.rec, 'unwatched');
+    assert.deepEqual([g.home.score, g.away.score], [null, null]);
+    assert.equal(due.standings.hidden, true);
+    // an hour away: still `will`, as before
+    const later = apply('nfl', page, { spoilerFree: false, rows: [], schedules: [linked('espn:football/nfl:G', NOW + H)], rules: [] }, NOW);
+    assert.equal(later.weeks[0].games[0].rec, 'will');
+});

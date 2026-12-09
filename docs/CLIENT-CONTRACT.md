@@ -1474,7 +1474,10 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   recording naming a game under the league's ESPN paths, or naming none whose title names one of its teams or, F1, F1 itself (F1, Formula 1:
   since 0947 "Grand Prix" or "GP" alone is not F1, and a title naming another series, MotoGP, IndyCar, Formula E, F2…,
   never is);
-  the NFL from its season's 1 July, F1 its calendar year; a recording of a returned item not begun does not count);
+  the NFL from its season's 1 July, F1 its calendar year; a recording of a returned item not begun does not count;
+  also a DVR schedule linked to a game of the competition by game id whose recording window has opened, pre-padding
+  included, with no recording yet, whatever period is returned. Such a schedule makes its begun game `unwatched` too,
+  whatever channels it shows, where before it was `will`);
   then only the side data is withheld and the returned items keep their scores unless themselves blocked.
   `spoilerFree` (the account's switch) or `unknown` (its recordings cannot be read): every
   item's results are null. In all three the side data is not sent (since 0944; a client before round 50 ignores

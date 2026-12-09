@@ -43,7 +43,19 @@ function contextOf({ rows, schedules = [], rules = [] }, now) {
         will.get(game).push(Number.isFinite(s.program_start) ? s.program_start : null);
     }
     for (const r of rules || []) if (r?.kind === 'game' && r.enabled && r.gameId && !will.has(r.gameId)) will.set(r.gameId, [null]);
-    return { index, will, now, banners, schedules: schedules || [] };
+    // Codex freeze round 7 (high and medium, checked on main): the games with a schedule linked by game id whose recording
+    // window has opened (recordingWindow's startsAt: pre-padding included) and no recording row of it yet: a part not
+    // watched, whatever channels the page shows and whatever period it returns
+    const { recordingWindow } = require('./recordingWindow');
+    const due = new Set();
+    for (const s of schedules || []) {
+        const game = s?.gameId ?? s?.sport_game_id;
+        if (!game || !['scheduled', 'waiting', 'recording'].includes(s.status) || !Number.isFinite(s.program_start)) continue;
+        if (recordingWindow(s).startsAt > now) continue;
+        if (index && (index.bySchedule.get(s.id) || []).length) continue;
+        due.add(game);
+    }
+    return { index, will, due, now, banners, schedules: schedules || [] };
 }
 
 const HOUR_MS = 3600 * 1000;
@@ -72,6 +84,7 @@ function recOf(x, ctx) {
     if (!x?.card || !ctx.index) return null;
     const state = ctx.banners.watchOf(ctx.index, targetOf(x, ctx), ctx.now).state;
     if (BLOCKING.has(state)) return state;
+    if (started(x.status) && ctx.due.has(x.card)) return state === 'watched' ? 'partial' : 'unwatched';
     return ctx.will.has(x.card) ? 'will' : null;
 }
 
@@ -217,6 +230,7 @@ function seasonBlocked(kind, answer, entries, ctx) {
     const ahead = new Set(entries.filter(x => x.card && !started(x.status)).map(x => x.card));
     const byGame = new Map([...ctx.index.byGame].filter(([id]) => !ahead.has(id)));
     const unnamed = guard.exclude ? ctx.index.unnamed.filter(r => !guard.exclude.test(String(r.title || ''))) : ctx.index.unnamed;
+    if ([...ctx.due].some(id => !ahead.has(id) && guard.prefixes.some(p => String(id).startsWith(p)))) return true;
     return require('./sportFrontBanners').competitionUnwatched({ ...ctx.index, byGame, unnamed }, guard);
 }
 
