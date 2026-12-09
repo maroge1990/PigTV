@@ -71,6 +71,12 @@ const ymd = (t) => new Date(t).toISOString().slice(0, 10).replace(/-/g, '');
 const SPONSOR_RE = /^(?:Qatar Airways|Heineken|Aramco|Gulf Air|STC|Crypto\.com|Lenovo|MSC Cruises|Pirelli|Moët & Chandon|AWS|Tag Heuer|Singapore Airlines|Etihad Airways)\s+/i;
 const raceName = (name) => { const n = str(name); return n ? n.replace(SPONSOR_RE, '') : null; };
 
+let seasonRaces = [];
+/** The season's races last read ([{ name, start, end }], the calendar's approximate dates); [] before any read. */
+function seasonCalendar() { return seasonRaces.slice(); }
+/** Tests: set the season's races. */
+function setSeasonCalendar(list) { seasonRaces = Array.isArray(list) ? list.slice() : []; }
+
 /** The season's race weekends in order: [{ label, eventId, start, end }]. */
 function calendarOf(json) {
     const cal = json?.leagues?.[0]?.calendar;
@@ -251,6 +257,8 @@ async function build(now, { registerImage = (u) => u } = {}) {
     if (!sb.ok) return null;
     const calendar = calendarOf(sb.json);
     if (!calendar.length) return null;
+    // #377 (Codex round 7 on r50-mainfix): the season's races by name, for the spoiler guard's bare "Grand Prix" titles
+    seasonRaces = calendar.map(c => ({ name: raceName(c.label), start: c.start, end: c.end })).filter(c => c.name);
     const index = weekendIndex(calendar, now);
     const entry = calendar[index];
     const [event, standingsAnswer, info] = await Promise.all([
@@ -411,4 +419,4 @@ function facts(value) { const meta = META.get(value); return meta ? { lastRace: 
 /** Tests: forget everything. */
 function reset() { cache.reset(); teamsByCompetition.clear(); }
 
-module.exports = { page, build, reset, facts, fetcher, tuning, TUNING, calendarOf, weekendIndex, sessionsOf, channelsForSessions, gridOf };
+module.exports = { seasonCalendar, setSeasonCalendar, page, build, reset, facts, fetcher, tuning, TUNING, calendarOf, weekendIndex, sessionsOf, channelsForSessions, gridOf };

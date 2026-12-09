@@ -220,7 +220,8 @@ function competitionOf(kind, a) {
         // round 6: the one F1 season classifier, C-Z's F1 banner's too (sportDue.F1_SEASON)
         const { F1_SEASON } = require('./sportDue');
         return { prefixes: ['espn:racing/f1:'], words: F1_SEASON.words, since: Number.isFinite(start) ? Date.UTC(new Date(start).getUTCFullYear(), 0, 1) : null,
-            exclude: F1_SEASON.exclude, catalogAliases: F1_SEASON.catalogAliases };
+            exclude: F1_SEASON.exclude, catalogAliases: F1_SEASON.catalogAliases, calendarTitles: F1_SEASON.calendarTitles,
+            calendar: require('./sportPageF1').seasonCalendar() };
     }
     return null;
 }

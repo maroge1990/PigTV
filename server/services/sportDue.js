@@ -173,9 +173,30 @@ function catalogWords(prefixes) {
  * counts only when it names F1 itself ("Grand Prix" or "GP" alone is every series': "MotoGP: Qatar Grand Prix - Race"),
  * never when it names another series. The banners' broader replay matching stays for individual sessions only.
  */
-const F1_SEASON = Object.freeze({ words: ['formula 1', 'formula one', 'f1', 'formula1', 'formule 1', 'formule1'],
+const F1_SEASON = Object.freeze({ words: ['formula 1', 'formula one', 'f1', 'formula1', 'formule 1', 'formule1'], calendarTitles: true,
     exclude: /\b(moto ?gp|moto ?[23]|indy ?car|nascar|supercars?|formula ?e|formula (?:2|3|two|three)|f[234]|wec|world endurance|le mans|imsa|btcc|dtm|w ?series|f1 academy|extreme e|wrc|rally)\b/i,
     catalogAliases: false });
+
+const normTitle = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const DAY = 86400000;
+/**
+ * Codex round 7 (high): F1's season guard for an untagged title naming no F1 word: one naming a Grand Prix ("Grand Prix",
+ * "GP") and a race of the season's calendar by name ("Australian GP": the Australian Grand Prix), aired from three days
+ * before that race weekend on, counts; never one naming a rival series (F1_SEASON.exclude). The calendar not read yet:
+ * any such Grand Prix title counts (cautious).
+ */
+function f1TitleFits(calendar) {
+    const races = (Array.isArray(calendar) ? calendar : []).map(c => ({ key: normTitle(String(c?.name || '').replace(/grand prix/ig, '')), start: c?.start }))
+        .filter(c => c.key.length >= 3);
+    return (r) => {
+        if (F1_SEASON.exclude.test(String(r?.title || ''))) return false;
+        const title = ` ${normTitle(r?.title)} `;
+        if (!/ (grand prix|gp) /.test(title)) return false;
+        if (!races.length) return true;
+        const t = Number.isFinite(r.started_at) ? r.started_at : r.program_start;
+        return races.some(c => title.includes(` ${c.key} `) && (!Number.isFinite(t) || !Number.isFinite(c.start) || t >= c.start - 3 * DAY));
+    };
+}
 
 /**
  * Codex round 5: THE competition-wide guard, one function for C-AA's sport pages and C-Z's banners (ladder, F1 season):
@@ -196,10 +217,11 @@ function competitionBlocked(index, guard, { schedules = [], due: dueMap = null, 
     // the catalogue's team names, except where the guard names its own words only (F1_SEASON: drivers are no title test)
     if (guard.catalogAliases !== false) { try { extra = typeof wordsOf === 'function' ? wordsOf(prefixes) || [] : []; } catch { extra = []; } }
     const words = [...new Set([...(guard.words || []), ...extra])];
-    return require('./sportFrontBanners').competitionUnwatched({ ...index, byGame, unnamed }, { ...guard, words });
+    const fits = guard.calendarTitles ? f1TitleFits(guard.calendar) : null;
+    return require('./sportFrontBanners').competitionUnwatched({ ...index, byGame, unnamed }, { ...guard, words, fits });
 }
 
 /** The account's active schedules (recordingsDb). Throws when they cannot be read: callers fail closed. */
 function readSchedules() { return require('../db/recordingsDb').scheduled.listUpcoming(); }
 
-module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, catalogNames, catalogWords, enriched, competitionBlocked, F1_SEASON, readSchedules, gameOf };
+module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, catalogNames, catalogWords, enriched, competitionBlocked, F1_SEASON, f1TitleFits, readSchedules, gameOf };

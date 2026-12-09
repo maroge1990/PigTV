@@ -185,6 +185,8 @@ const F1_AFTER_MS = 7 * 24 * HOUR_MS, F1_BEFORE_MS = 5 * 24 * HOUR_MS;
 function f1Fits(r, f1, a, start, end) {
     const title = ` ${norm(r.title)} `;
     if (!F1_GUIDE_WORDS.some(k => title.includes(` ${k} `))) return false;
+    // Codex round 7 (medium): never a title naming a rival series ("MotoGP: ... Grand Prix"), as the season guard
+    if (require('./sportDue').F1_SEASON.exclude.test(String(r.title || ''))) return false;
     const overlaps = (s, e) => a.start < e && a.end > s - F1_GRACE_MS;
     if (overlaps(start, end)) return true;
     if ((f1.spans || []).some(([s, e]) => s !== start && overlaps(s, e))) return false;
@@ -525,7 +527,7 @@ async function f1Banner(follow, ctx) {
     // series never); F1_GUIDE_WORDS' broader replay matching stays for the individual sessions (f1Fits)
     const { F1_SEASON } = require('./sportDue');
     return { events, ladder, color, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_SEASON.words, exclude: F1_SEASON.exclude,
-        catalogAliases: F1_SEASON.catalogAliases, since, results: true } };
+        catalogAliases: F1_SEASON.catalogAliases, calendarTitles: F1_SEASON.calendarTitles, calendar: require('./sportPageF1').seasonCalendar(), since, results: true } };
 }
 
 async function cardsBanner(follow, ctx, sportLeagues) {
@@ -551,11 +553,12 @@ function kindOf(sport, league) {
  * sign-off (high): within the ladder's season (`since`: F1 the last race's calendar year; a team none, sign-off round 3:
  * any age, its season's start not known here); a recording whose time is unknown counts.
  */
-function competitionUnwatched(index, { prefixes = [], words = [], since = null }) {
+function competitionUnwatched(index, { prefixes = [], words = [], since = null, fits = null }) {
     const keys = words.map(norm).filter(k => k.length >= 2);
     const recent = (r) => { const t = Number.isFinite(r.started_at) ? r.started_at : r.program_start; return !Number.isFinite(t) || !Number.isFinite(since) || t >= since; };
     const named = [...index.byGame.entries()].filter(([id]) => prefixes.some(p => String(id).startsWith(p))).flatMap(([, list]) => list);
-    const titled = keys.length ? index.unnamed.filter(r => { const t = ` ${norm(r.title)} `; return keys.some(k => t.includes(` ${k} `)); }) : [];
+    // `fits` (sportDue.f1TitleFits): a title the guard's own rule counts beside its words (F1: a calendar race's Grand Prix)
+    const titled = index.unnamed.filter(r => { const t = ` ${norm(r.title)} `; return keys.some(k => t.includes(` ${k} `)) || (typeof fits === 'function' && fits(r)); });
     return [...named, ...titled].some(r => !r.watched && recent(r));
 }
 

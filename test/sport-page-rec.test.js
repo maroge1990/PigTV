@@ -216,7 +216,13 @@ test('spoilers: an untagged MotoGP Grand Prix recording does not hide F1; one na
     for (const t of ['IndyCar: Grand Prix of Long Beach', 'Formula E: Mexico City E-Prix', 'F2 Feature Race - Monaco Grand Prix']) {
         assert.equal('spoiler' in apply('f1', f1Page(), untagged(t), NOW), false, t);
     }
-    assert.equal('spoiler' in apply('f1', f1Page(), untagged('Qatar Grand Prix'), NOW), false, 'race words alone are not F1');
+    // 0959 (Codex round 7 on r50-mainfix): a bare Grand Prix title counts when it names a race of the season's calendar
+    const f1Mod = require('../server/services/sportPageF1');
+    try {
+        f1Mod.setSeasonCalendar([{ name: 'Australian Grand Prix', start: NOW - 270 * 24 * H, end: NOW - 268 * 24 * H }]);
+        assert.equal('spoiler' in apply('f1', f1Page(), untagged('Qatar Grand Prix'), NOW), false, 'a race not on the calendar: not F1');
+        assert.deepEqual(apply('f1', f1Page(), untagged('Australian GP'), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'a calendar race');
+    } finally { f1Mod.setSeasonCalendar([]); }
     const f1 = apply('f1', f1Page(), untagged('Formula 1 Mexico City Grand Prix - Race'), NOW);
     assert.deepEqual(f1.spoiler, { hidden: true, reason: 'unwatched' });
     assert.deepEqual(f1.standings.drivers, []);

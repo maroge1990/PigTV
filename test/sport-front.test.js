@@ -814,12 +814,15 @@ test('durable aliases: the source game pruned, an unwatched "Spurs Replay" keeps
 
 // Codex round 6 on r50-mainfix: the durable alias index is created by the schema step and filled once from the
 // catalogue already held (a server upgraded with games in its catalogue).
-test("durable aliases: the migration fills the index from the catalogue held", async () => {
+test("durable aliases: an interrupted migration (table, no marker) is backfilled on restart and survives pruning", async () => {
     clearGames();
     const now = Date.now(), gid = "espn:soccer/eng.1:621";
-    dashboard.store().ingest([game(gid, "EPL", now - H, [{ id: "367", name: "Tottenham Hotspur", aliases: ["Spurs"], logo: null }, team("359", "Arsenal")], live(["0", "0"]))], now - H);
-    sql().exec("DROP TABLE sports_competition_aliases");
-    load("services/sportsDashboardStore").initSchema(sql());
+    dashboard.store().ingest([game(gid, "EPL", now - 10 * 24 * H, [{ id: "367", name: "Tottenham Hotspur", aliases: ["Spurs"], logo: null }, team("359", "Arsenal")], live(["0", "0"]))], now - 10 * 24 * H);
+    // interrupted: the table exists (an earlier build, or a run stopped after CREATE) but nothing was backfilled
+    sql().exec("DELETE FROM sports_competition_aliases; DELETE FROM sports_dashboard_meta WHERE key = 'competition_aliases_backfilled'");
+    load("services/sportsDashboardStore").initSchema(sql()); // restart
+    dashboard.store().prune(now);
+    assert.equal(sql().prepare("SELECT 1 FROM sports_dashboard_catalog WHERE id = ?").get(gid), undefined, "pruned");
     const aliases = sql().prepare("SELECT alias FROM sports_competition_aliases WHERE prefix = ?").all("espn:soccer/eng.1:").map(r => r.alias);
     assert.ok(aliases.includes("Spurs") && aliases.includes("Tottenham Hotspur") && aliases.includes("Arsenal"), JSON.stringify(aliases));
     clearGames();
