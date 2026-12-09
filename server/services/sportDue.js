@@ -19,10 +19,22 @@ const { recordingWindow } = require('./recordingWindow');
 const ACTIVE = new Set(['scheduled', 'waiting', 'recording']);
 const gameOf = (s) => s?.gameId ?? s?.sport_game_id ?? null;
 
+/**
+ * A schedule's effective stop: a listed row's own `stopsAt` (recordingEngine.listScheduled: the event stop through an
+ * overrun, which the listed row no longer carries as event_stop), else recordingWindow's from the raw DVR row.
+ */
+const stopOfRow = (s) => (Number.isFinite(s?.stopsAt) ? s.stopsAt : recordingWindow(s).stopsAt);
+
+/** An active schedule not past its effective stop (one past it records nothing, even before it is marked missed). */
+function active(s, now) {
+    if (!s || !ACTIVE.has(s.status)) return false;
+    const stop = stopOfRow(s);
+    return !(Number.isFinite(stop) && stop <= now);
+}
+
 function due(s, now) {
-    if (!s || !ACTIVE.has(s.status) || !Number.isFinite(s.program_start)) return false;
-    const w = recordingWindow(s);
-    return w.startsAt <= now && !(Number.isFinite(w.stopsAt) && w.stopsAt <= now);
+    if (!active(s, now) || !Number.isFinite(s.program_start)) return false;
+    return recordingWindow(s).startsAt <= now;
 }
 
 const rowsOf = (index, s, gameId) => (index?.bySchedule?.get(s.id) || []).filter(r => !r.gameId || r.gameId === gameId);
@@ -63,7 +75,7 @@ function stateOf(base, target, { schedules, index, now }) {
     if (!target || typeof target !== 'object' || !target.id || !target.status || target.status === 'scheduled') return base;
     const linked = (schedules || []).filter(s => gameOf(s) === target.id && due(s, now));
     let blocks = false, some = base === 'watched' || base === 'partial';
-    for (const s of new Set([...linked, ...cardSchedules(target, (schedules || []).filter(x => ACTIVE.has(x.status)))])) {
+    for (const s of new Set([...linked, ...cardSchedules(target, (schedules || []).filter(x => active(x, now)))])) {
         const rows = rowsOf(index, s, target.id);
         if (rows.length && rows.every(r => r.watched)) continue;
         blocks = true;
@@ -74,22 +86,32 @@ function stateOf(base, target, { schedules, index, now }) {
 }
 
 /**
- * Whether game `id` is known not to have begun: `status` (the page item's) if given, else `catalog(id)` (catalogRow: the
- * score collector's row, { start, finished_at }); unknown is not upcoming.
+ * Whether game `id` is known not to have begun. Affirmative evidence only (Codex sign-off, medium): its start ahead, by
+ * the shown item (`item`: { status, start }, status 'scheduled') or the score collector's catalogue (`catalog(id)`:
+ * catalogRow). Play the catalogue confirmed (finished, or any snapshot not scheduled) overrides a stale or delayed
+ * `scheduled`; an item shown begun is begun; anything else (unknown, a start passed) is not upcoming: protected.
  */
-function upcoming(id, now, status = undefined, catalog = null) {
-    if (status !== undefined && status !== null) return status === 'scheduled';
+function upcoming(id, now, item = null, catalog = null) {
     let row = null;
     try { row = typeof catalog === 'function' ? catalog(id) : null; } catch { row = null; }
-    return Boolean(row) && !row.finished_at && Number.isFinite(row.start) && row.start > now;
+    if (row && (row.finished_at || row.played)) return false;
+    if (item && item.status && item.status !== 'scheduled') return false;
+    if (item && item.status === 'scheduled' && Number.isFinite(item.start) && item.start > now) return true;
+    return Boolean(row) && Number.isFinite(row.start) && row.start > now;
 }
 
-/** The score collector's catalogue row of game `id` ({ start, finished_at }), or null. */
+/** The score collector's catalogue row of game `id` ({ start, finished_at, played: a snapshot not scheduled }), or null. */
 function catalogRow(id) {
-    try { return require('../db/sqlite').getDb().prepare('SELECT start, finished_at FROM sports_dashboard_catalog WHERE id = ?').get(id) || null; } catch { return null; }
+    try {
+        const db = require('../db/sqlite').getDb();
+        const row = db.prepare('SELECT start, finished_at FROM sports_dashboard_catalog WHERE id = ?').get(id);
+        if (!row) return null;
+        const played = db.prepare("SELECT 1 FROM sports_score_history WHERE game_id = ? AND COALESCE(json_extract(data, '$.state'), 'scheduled') <> 'scheduled' LIMIT 1").get(id);
+        return { ...row, played: Boolean(played) };
+    } catch { return null; }
 }
 
 /** The account's active schedules (recordingsDb). Throws when they cannot be read: callers fail closed. */
 function readSchedules() { return require('../db/recordingsDb').scheduled.listUpcoming(); }
 
-module.exports = { due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, readSchedules, gameOf };
+module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, readSchedules, gameOf };

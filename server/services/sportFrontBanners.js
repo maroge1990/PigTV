@@ -563,7 +563,7 @@ function finish(rawFollow, { events, ladder, guard = null, color = null }, { spo
         const state = D.stateOf(w.state, target, { schedules, index: watches, now });
         return state === w.state ? w : { ...w, state };
     };
-    const known = new Map(events.flatMap(e => [e.match, ...(e.sessions || []).map(x => x.match)]).filter(m => m && m.id).map(m => [m.id, m.status]));
+    const known = new Map(events.flatMap(e => [e.match, ...(e.sessions || []).map(x => x.match)]).filter(m => m && m.id).map(m => [m.id, { status: m.status, start: m.start }]));
     const dueOfCompetition = !failed && Boolean(guard?.prefixes?.length) && [...D.dueLinked(schedules, watches, now).keys()]
         .some(id => guard.prefixes.some(p => String(id).startsWith(p)) && !D.upcoming(id, now, known.get(id), catalog));
     // Codex sign-off rounds 4 to 8 (high): an F1 recording's weekend cannot always be told (replays, rollover, titles), so

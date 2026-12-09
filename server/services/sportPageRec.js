@@ -65,7 +65,9 @@ function targetOf(x, ctx) {
     const card = { id: x.card, channels };
     if (channels.length && start !== null && ctx.schedules.length) {
         const pseudo = { id: x.card, channels, events: [{ start, end: end ?? start + 4 * HOUR_MS }] };
-        require('./sportFront').annotateRecordings([pseudo], ctx.schedules.map(r => ({ ...r, gameId: r.gameId ?? r.sport_game_id ?? null })));
+        // only schedules not past their effective stop mark the card (sportDue.active), as the all-schedules check
+        const live = ctx.schedules.filter(r => require('./sportDue').active(r, ctx.now));
+        require('./sportFront').annotateRecordings([pseudo], live.map(r => ({ ...r, gameId: r.gameId ?? r.sport_game_id ?? null })));
         if (pseudo.recording) card.recording = pseudo.recording;
     }
     return { id: x.card, card, start, end, status: x.status || null, names: x.names || [], ...(x.f1 ? { f1: x.f1 } : {}) };
@@ -228,7 +230,7 @@ function seasonBlocked(kind, answer, entries, ctx) {
     const unnamed = guard.exclude ? ctx.index.unnamed.filter(r => !guard.exclude.test(String(r.title || ''))) : ctx.index.unnamed;
     // a due linked schedule of the competition's game with no recording, whatever period is returned; only a game known
     // not to have begun (its item here, else the catalogue) is left out (Codex round 7 on main, medium)
-    const status = new Map(entries.filter(x => x.card).map(x => [x.card, started(x.status) ? 'begun' : 'scheduled']));
+    const status = new Map(entries.filter(x => x.card).map(x => [x.card, { status: started(x.status) ? 'begun' : 'scheduled', start: x.item?.start }]));
     const { upcoming } = require('./sportDue');
     if ([...ctx.due.keys()].some(id => guard.prefixes.some(p => String(id).startsWith(p)) && !upcoming(id, ctx.now, status.get(id), ctx.catalog))) return true;
     return require('./sportFrontBanners').competitionUnwatched({ ...ctx.index, byGame, unnamed }, guard);

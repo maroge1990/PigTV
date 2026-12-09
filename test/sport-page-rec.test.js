@@ -114,9 +114,9 @@ test('rec: an untagged guide recording counts, by its channel and airing, by a s
     // on another channel, its title naming a side, overlapping the game
     check(apply('league', page(), { spoilerFree: false, rows: [row(21, null, { title: 'Arsenal v Chelsea', source_id: 2, channel_item_id: '9' })],
         schedules: [], rules: [] }, NOW), 'title');
-    // the schedule C-R matches to the card (still recording, no row of it yet: a part not watched)
+    // the schedule C-R matches to the card (still recording, no row of it yet: a part not watched; since 0953 never one past its stop)
     check(apply('league', page(), { spoilerFree: false, rows: [], rules: [], schedules: [{ id: 7, status: 'recording', source_id: 1, channel_item_id: '5',
-        channel_stable_id: null, program_start: NOW - 20 * H, program_end: NOW - 18 * H, sport_game_id: null }] }, NOW), 'schedule');
+        channel_stable_id: null, program_start: NOW - 20 * H, program_end: NOW + H, sport_game_id: null }] }, NOW), 'schedule');
     // a recording of something else on another channel is not the game's
     const other = apply('league', page(), { spoilerFree: false, rows: [row(22, null, { title: 'Film', source_id: 2, channel_item_id: '9' })], schedules: [], rules: [] }, NOW);
     assert.equal('spoiler' in other, false);
@@ -307,4 +307,36 @@ test('spoilers: the schedules unreadable, the recordings read and empty: unknown
         assert.deepEqual([out.weeks[0].games[0].home.score, out.weeks[0].games[0].away.score], [null, null]);
         assert.equal(out.standings.hidden, true);
     } finally { [rdb.recordings.watchRows, rdb.scheduled.listUpcoming, prefs.follows, rules.list] = real; }
+});
+
+// Codex sign-off on r50-mainfix (medium): a schedule past its effective stop, not yet marked missed, matched to the card
+// by channel and airing: neither the card's mark lookup nor the all-schedules check blocks on it.
+test('spoilers: an expired schedule on the game\'s channel during its airing blocks nothing', () => {
+    const T = NOW - 8 * H;
+    const g = { ...nflGame('G', 'done', T, [30, 10]), end: T + 3 * H, channels: [{ sourceId: 4, id: '44', stableId: null, name: 'Sports 1', start: T, end: T + 3 * H }] };
+    const expired = { id: 62, status: 'waiting', title: 'Dolphins at Bills', source_id: 4, channel_item_id: '44', program_start: T, program_end: T + 3 * H,
+        pre_buffer_min: 0, post_buffer_min: 10, sport_game_id: null };
+    const out = apply('nfl', nflPage([g]), { spoilerFree: false, rows: [], schedules: [expired], rules: [] }, NOW);
+    assert.equal(out.weeks[0].games[0].rec, null);
+    assert.deepEqual([out.weeks[0].games[0].home.score, out.weeks[0].games[0].away.score], [30, 10]);
+    assert.equal('spoiler' in out, false);
+    // the same schedule before its stop still blocks
+    const open = apply('nfl', nflPage([g]), { spoilerFree: false, rows: [], schedules: [{ ...expired, program_end: NOW + H }] , rules: [] }, NOW);
+    assert.equal(open.weeks[0].games[0].rec, 'unwatched');
+});
+
+// Codex sign-off on r50-mainfix (medium): "upcoming" needs affirmative evidence. A stale `scheduled` on the page, its
+// start passed, with play the catalogue confirmed: the due replay protects the table in both periods.
+test('spoilers: a stale scheduled status the catalogue contradicts never exempts a due replay, in either period', () => {
+    const stale = nflGame('S', 'scheduled', NOW - H, [null, null]);
+    const dvr = (catalog) => ({ spoilerFree: false, rows: [], rules: [], schedules: [linked('espn:football/nfl:S', NOW - 30 * 60e3)], catalog });
+    const played = () => ({ start: NOW - H, finished_at: null, played: true });
+    assert.deepEqual(apply('nfl', nflPage([stale]), dvr(played), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'its own period');
+    assert.deepEqual(apply('nfl', nflPage([nflGame('W', 'scheduled', NOW + 30 * H, [null, null])]), dvr(played), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'another');
+    // a start passed with no play confirmed is no evidence either
+    assert.deepEqual(apply('nfl', nflPage([stale]), dvr(() => null), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'no evidence');
+    // affirmative evidence: its start ahead, nothing played
+    const ahead = nflGame('S', 'scheduled', NOW + 5 * 60e3, [null, null]);
+    const fresh = () => ({ start: NOW + 5 * 60e3, finished_at: null, played: false });
+    assert.equal('spoiler' in apply('nfl', nflPage([ahead]), { ...dvr(fresh), schedules: [linked('espn:football/nfl:S', NOW + 5 * 60e3)] }, NOW), false);
 });

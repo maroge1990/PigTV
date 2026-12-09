@@ -249,22 +249,23 @@ async function front({ userId, events, ended = null, now = Date.now(), matches =
 }
 
 /**
- * Codex on r50-mainfix (high): a begun game with a due schedule linked to it by game id (sportDue, as the sport pages and
- * the banners read it) that its channels did not match (none shown, or another): the card says so (`recording`) and,
- * while that schedule has no recording here or one not fully watched, carries no score and no situation. The
- * recordings unreadable throws (the caller withholds every score).
+ * Codex on r50-mainfix (high): each begun card's watch state for this account, as the banners and the sport pages judge
+ * it (sportFrontBanners.watchOf over the full card, then sportDue.stateOf over every eligible schedule of it: a due one
+ * linked by game id, each one matched to its card on its own). A due linked schedule its channels did not match marks
+ * the card (`recording`). While any part is unwatched or partial (a recording not fully watched, or a schedule with
+ * none here: an untagged guide recording included) the card carries no score and no situation, spoilers on or off.
+ * The recordings unreadable throws (the caller withholds every score).
  */
 function dueOnCards(games, schedules, userId, now) {
-    const D = require('./sportDue');
-    const index = require('./sportFrontBanners').watchIndex(require('../db/recordingsDb').recordings.watchRows(userId));
+    const D = require('./sportDue'), B = require('./sportFrontBanners');
+    const index = B.watchIndex(require('../db/recordingsDb').recordings.watchRows(userId));
     for (const g of games) {
-        if (!g || g.status === 'scheduled') continue;
+        if (!g || !g.status || g.status === 'scheduled') continue;
         const linked = schedules.filter(s => D.gameOf(s) === g.id && D.due(s, now));
-        if (!linked.length) continue;
-        if (!g.recording) g.recording = { scheduleId: linked[0].id, status: linked[0].status, ruleId: linked[0].rule_id ?? null };
-        if (['unwatched', 'partial'].includes(D.stateOf('none', { id: g.id, card: null, status: g.status || 'live' }, { schedules: linked, index, now }))) {
-            delete g.scores; delete g.situation;
-        }
+        if (linked.length && !g.recording) g.recording = { scheduleId: linked[0].id, status: linked[0].status, ruleId: linked[0].rule_id ?? null };
+        const target = { id: g.id, card: g, start: g.start, end: g.end, status: g.status, names: [] };
+        const state = D.stateOf(B.watchOf(index, target, now).state, target, { schedules, index, now });
+        if (state === 'unwatched' || state === 'partial') { delete g.scores; delete g.situation; }
     }
 }
 
@@ -273,7 +274,8 @@ async function withRecordings(games, { userId = null, now = Date.now() } = {}) {
     require('./logoCache').applyLogoCache(games.flatMap(g => g.competitors));
     try {
         const settings = await require('../db').settings.get();
-        const schedules = require('./recordingEngine').listScheduled({ settings });
+        // only schedules not past their effective stop (sportDue.active: a listed row's stopsAt, an overrun included)
+        const schedules = require('./recordingEngine').listScheduled({ settings }).filter(s => require('./sportDue').active(s, now));
         annotateRecordings(games, schedules);
         if (userId !== null && userId !== undefined) dueOnCards(games, schedules, userId, now);
     } catch (err) {

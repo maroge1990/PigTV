@@ -620,3 +620,44 @@ test('front: a due linked replay on another channel, no recording: the final car
         clearGames();
     }
 });
+
+// Codex sign-off on r50-mainfix (high): a linked recording still running through an overrun, past its guide end but
+// before its effective stop (the listed row's stopsAt), on a channel the card does not show: still due, score withheld.
+test('front: a linked recording past its guide end, before its effective stop, on another channel: no score', async () => {
+    clearGames();
+    const now = Date.now(), gid = 'espn:football/nfl:612';
+    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {} })).status, 200);
+    dashboard.store().ingest([game(gid, 'NFL', now - 4 * H, [packers, team('8', 'Lions')], live(['21', '20']))], now - 100000);
+    const rdb = load('db/recordingsDb');
+    const made = rdb.scheduled.create({ title: 'NFL: Lions at Packers', description: null, source_id: 78, channel_item_id: 'other', channel_name: 'Other',
+        channel_logo: null, program_start: now - 4 * H, program_end: now - 30 * MIN, pre_buffer_min: 0, post_buffer_min: 0, created_by: null, created_at: now - 5 * H });
+    sql().prepare("UPDATE scheduled_recordings SET sport_game_id = ?, status = 'recording', event_stop = ? WHERE id = ?").run(gid, now + 30 * MIN, made.id);
+    try {
+        const card = (await front()).games.find(c => c.id === gid);
+        assert.equal(card.scores, undefined);
+        assert.equal(card.situation, undefined);
+        assert.equal(card.recording?.scheduleId, made.id);
+    } finally { sql().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(made.id); clearGames(); }
+});
+
+// Codex sign-off on r50-mainfix (high): an untagged guide recording C-R matches to the card by channel and airing, for an
+// account with spoilers on (the account-wide hide off): the card carries the mark and no score or situation.
+test('front: an untagged guide recording on the card\'s channel, spoilers on: the mark, and no score or situation', async () => {
+    clearGames();
+    const now = Date.now(), gid = 'espn:football/nfl:613';
+    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
+    dashboard.store().ingest([game(gid, 'NFL', now - 30 * MIN, [packers, team('3', 'Bears')], live(['7', '3']))], now - 100000);
+    guideEvents = [{ id: 'ev-613', league: 'NFL', title: 'Packers v Bears', kind: 'event', start: now - 30 * MIN, end: now + 3 * H, live: true,
+        channels: [{ sourceId: 1, id: 'pos_3', stableId: 's3', name: 'Fox HD', quality: 'HD', start: now - 35 * MIN, end: now + 3 * H }] }];
+    const rdb = load('db/recordingsDb');
+    const made = rdb.scheduled.create({ title: 'Packers v Bears', description: null, source_id: 1, channel_item_id: 'pos_3', channel_name: 'Fox HD',
+        channel_logo: null, program_start: now - 35 * MIN, program_end: now + 3 * H, pre_buffer_min: 0, post_buffer_min: 0, created_by: null, created_at: now - H,
+        channel_stable_id: 's3' });
+    sql().prepare("UPDATE scheduled_recordings SET status = 'recording' WHERE id = ?").run(made.id);
+    try {
+        const card = (await front()).games.find(c => c.id === gid);
+        assert.equal(card.recording?.scheduleId, made.id, 'C-R matched it to the card');
+        assert.equal(card.scores, undefined);
+        assert.equal(card.situation, undefined);
+    } finally { sql().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(made.id); guideEvents = []; clearGames(); }
+});

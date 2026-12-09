@@ -1127,7 +1127,11 @@ account follows nothing; only the server's owner (its first admin account) takes
   Since 0952 a begun game with a DVR schedule linked to it by game id whose recording window is open (pre-padding
   included, to the scheduler's stop) carries that `recording` even when none of its channels matched, and no `scores`
   or `situation` while that schedule has no recording of this account's or one not fully watched; the account's
-  recordings unreadable: no card carries them (as above).
+  recordings unreadable: no card carries them (as above). Since 0953 every begun card is judged as C-Z's banners judge
+  an event (its recordings, matched by game id, schedule, channel and airing; and every eligible schedule of it), with
+  spoilers on or off: any part unwatched or partial, an untagged guide recording on its channel included, and it
+  carries no `scores` or `situation`. A schedule is due until its effective stop (an overrun's event stop included);
+  one past it marks no card.
 - C-R since 0392: `rails[]` puts the leagues with a game on now (`live`, `break`, `suspended`) first, then the rest, each
   part in the account's order (D-41); `sports[]` keeps the account's order (until 0427: C-R, D-43, moves them up too).
 - Since 0395 (#195): `UEFA` is three leagues, `Champions League`, `Europa League` and `Conference League` (a stored or
@@ -1368,7 +1372,8 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   DVR's schedules count as on C-AA's sport pages: a begun event is `unwatched` (or `partial`) for any active schedule of
   it, a due one linked by game id (window open, pre-padding included) or one C-R's rules match to its card, each judged
   on its own, with no recording here or one not fully watched; and `ladder` (and, F1, every result) is null for a due
-  linked schedule with no recording of any game of the competition not known to be upcoming. Recordings or (since 0951)
+  linked schedule with no recording of any game of the competition not known to be upcoming (since 0953 on
+  affirmative evidence only, as C-AA). Recordings or (since 0951)
   schedules that cannot be read: every `result`, `score` and `ladder` null and every `watch` `none`.
 - `featured`: the live event; else the oldest finished event that is `unwatched` or `partial`; else the next scheduled;
   else the last finished; else null.
@@ -1485,11 +1490,13 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   the NFL from its season's 1 July, F1 its calendar year; a recording of a returned item not begun does not count;
   also a DVR schedule linked to a game of the competition by game id whose recording window is open (from its start
   less the start-early to the scheduler's stop: since 0950 a schedule past its stop counts for nothing, even before it
-  is marked missed), with no recording yet, whatever period is returned, unless that game is known not to have begun
-  (its item here, else the score collector's catalogue; since 0950, never the returned period alone). Such a schedule
+  is marked missed; since 0953 the stop is the effective one, an overrun's event stop included), with no recording
+  yet, whatever period is returned, unless that game is known not to have begun (since 0953 only on affirmative
+  evidence: its start still ahead, by its item here shown scheduled or by the score collector's catalogue, and no play
+  the catalogue confirmed, which overrides a stale or delayed `scheduled`; unknown is protected). Such a schedule
   makes its begun game `unwatched` too, whatever channels it shows, where before it was `will`; since 0950 so does every
   active schedule C-R's channel and airing rules match to its card, each judged on its own, while it has no recording
-  here or one not fully watched);
+  here or one not fully watched; since 0953 a schedule past its effective stop never marks a card nor counts);
   then only the side data is withheld and the returned items keep their scores unless themselves blocked.
   `spoilerFree` (the account's switch) or `unknown` (its recordings, or since 0950 its schedules, cannot be read): every
   item's results are null. In all three the side data is not sent (since 0944; a client before round 50 ignores
