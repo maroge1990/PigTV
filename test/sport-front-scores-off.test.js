@@ -54,7 +54,7 @@ async function call(url, body) {
     return { status: r.status, body: await r.json() };
 }
 const ID = 'espn:football/nfl:900';
-const KEYS = ['now', 'timezone', 'spoilerFree', 'scores', 'sports', 'follows', 'hero', 'rails', 'games'];
+const KEYS = ['now', 'timezone', 'spoilerFree', 'scores', 'sportOrder', 'sections', 'more', 'sports', 'follows', 'hero', 'rails', 'games'];
 
 async function scoresOffFront(label, { rails = [] } = {}) {
     dashboard.start(); // as the server's start-up does: with the collector off it must start nothing

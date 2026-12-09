@@ -245,7 +245,7 @@ test('front: no fixture games, one guide listing on now: scores unavailable, no 
     await call('/api/sports/pages/preferences', { sports: [] });
     const empty = await front();
     assert.deepEqual(empty, { now: empty.now, timezone: process.env.TZ, spoilerFree: false, scores: 'unavailable',
-        sports: [], follows: [], hero: { reason: 'none', followIndex: null, gameId: null }, rails: [], games: [] });
+        sportOrder: load('services/sportFront').sportOrderOf([]), sections: [], more: [], sports: [], follows: [], hero: { reason: 'none', followIndex: null, gameId: null }, rails: [], games: [] });
 });
 
 test('front: a followed team\'s game tomorrow is its sport\'s next and leads with nothing live; /dashboard keeps today only', async () => {
@@ -400,6 +400,43 @@ test('0427 (D-43 points 3 and 5): sports keep the account\'s order and follows t
     const later = arrange({ now, timezone: 'Etc/GMT', followMatches, games: games.map(g => g.id === 'espn:nba:1' ? { ...g, status: 'finished' } : g) }, prefs);
     assert.deepEqual(later.follows.map(x => x.name).slice(2), ['Melbourne United', 'Carlton', 'Boston Celtics', 'Scottie Scheffler']);
     assert.deepEqual(later.sports.map(s => s.league), ['ATP Tour', 'NFL', 'AFL', 'NBA', 'NBL', 'PGA Tour']);
+});
+
+test('#377 (rule 48): 4 sport sections in priority order, live or starting within 12 h first, filled when fewer qualify; the rest in more, live first', () => {
+    const { arrange } = load('services/sportFront');
+    const now = Date.parse('2026-12-09T01:40:00Z'); // Wed 12:40 pm in Sydney
+    const card = (id, league, status, start) => ({ id, league, start, end: null, status, followed: false, freshness: 'fresh',
+        competitors: [], channels: [], canWatch: false });
+    const follow = (sport, ...leagues) => ({ sport, leagues, teams: [] });
+    // The mock's order: Football, Cricket, Basketball, NFL, Tennis, UFC, Motorsport, Rugby league, Golf
+    const prefs = { spoilerFree: false, sports: [follow('Football', 'EPL', 'A-League'), follow('Cricket', 'Cricket'), follow('Basketball', 'NBA'),
+        follow('American football', 'NFL'), follow('Tennis', 'ATP Tour'), follow('Combat', 'UFC'), follow('Motorsport', 'F1'),
+        follow('Rugby league', 'NRL'), follow('Golf', 'PGA Tour')] };
+    const mock = [card('epl:1', 'EPL', 'live', now - H), card('cricket:1', 'Cricket', 'live', now - 3 * H), card('nba:1', 'NBA', 'scheduled', now + 6 * H),
+        card('nfl:1', 'NFL', 'scheduled', now + 13 * H), card('atp:1', 'ATP Tour', 'scheduled', now + 2 * H), card('ufc:1', 'UFC', 'live', now - H),
+        card('f1:1', 'F1', 'scheduled', now + 30 * H)];
+    const f = arrange({ now, timezone: 'Etc/GMT', games: mock, followMatches: {} }, prefs);
+    assert.deepEqual(f.sportOrder.slice(0, 9), ['Football', 'Cricket', 'Basketball', 'American football', 'Tennis', 'Combat', 'Motorsport', 'Rugby league', 'Golf']);
+    assert.deepEqual(f.sections, [{ sport: 'Football', reason: 'live', leagues: ['EPL', 'A-League'] }, { sport: 'Cricket', reason: 'live', leagues: ['Cricket'] },
+        { sport: 'Basketball', reason: 'soon', leagues: ['NBA'] }, { sport: 'Tennis', reason: 'soon', leagues: ['ATP Tour'] }]);
+    assert.deepEqual(f.more.map(m => [m.sport, m.live]), [['Combat', 1], ['American football', 0], ['Motorsport', 0], ['Rugby league', 0], ['Golf', 0]]);
+    // UFC live but below 4 qualifying higher sports: blocked from the sections
+    assert.ok(!f.sections.some(s => s.sport === 'Combat'));
+    // 12 h boundary: NFL at exactly now + 12 h qualifies and, above Tennis, takes its place
+    const edge = arrange({ now, timezone: 'Etc/GMT', followMatches: {}, games: mock.map(g => g.id === 'nfl:1' ? { ...g, start: now + 12 * H } : g) }, prefs);
+    assert.deepEqual(edge.sections.map(s => [s.sport, s.reason]), [['Football', 'live'], ['Cricket', 'live'], ['Basketball', 'soon'], ['American football', 'soon']]);
+    assert.deepEqual(edge.more.map(m => m.sport), ['Combat', 'Tennis', 'Motorsport', 'Rugby league', 'Golf']);
+    const over = arrange({ now, timezone: 'Etc/GMT', followMatches: {}, games: mock.map(g => g.id === 'nfl:1' ? { ...g, start: now + 12 * H + 1 } : g) }, prefs);
+    assert.ok(!over.sections.some(s => s.sport === 'American football'), '12 h and a millisecond is not soon');
+    // Fewer than 4 qualify: only Golf live; the highest-priority others fill, sections still in priority order
+    const quiet = arrange({ now, timezone: 'Etc/GMT', followMatches: {}, games: [card('pga:1', 'PGA Tour', 'live', now - H)] }, prefs);
+    assert.deepEqual(quiet.sections.map(s => [s.sport, s.reason]), [['Football', 'fill'], ['Cricket', 'fill'], ['Basketball', 'fill'], ['Golf', 'live']]);
+    assert.deepEqual(quiet.more.map(m => m.sport), ['American football', 'Tennis', 'Combat', 'Motorsport', 'Rugby league']);
+    // Fewer than 4 sports followed: one section each; unfollowed sports only in sportOrder, after the followed, in the default order
+    const two = arrange({ now, timezone: 'Etc/GMT', followMatches: {}, games: [] }, { spoilerFree: false, sports: [follow('Golf', 'PGA Tour'), follow('Tennis', 'ATP Tour')] });
+    assert.deepEqual(two.sections.map(s => s.sport), ['Golf', 'Tennis']);
+    assert.deepEqual(two.more, []);
+    assert.deepEqual(two.sportOrder.slice(0, 5), ['Golf', 'Tennis', 'Football', 'Cricket', 'Basketball']);
 });
 
 test('#215: follows run live (account order), then soonest next start, then no fixture, ties and the last group by name', () => {

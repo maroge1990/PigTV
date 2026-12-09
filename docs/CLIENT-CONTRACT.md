@@ -188,6 +188,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
 | C-S Sport pages: Cricket | `sportPageCricket` | 0383 | (sport rebuild) |
 | C-T Sport pages: any team league | `sportPageLeagues` | 0388 | (sport rebuild) |
 | C-Y Search | `librarySearch` | #57 | (D-66) |
+| C-AA Sport skeleton, round 50 | none (additive fields) | 0932– (#377) | (round 50) |
 
 C-A to C-K are implemented on both sides and verified on devices (results in `docs/archive/TEST-BLOCK-2026-10-13.md`). C-L
 onwards are not verified yet.
@@ -1372,3 +1373,27 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   C-T, C-Q and C-P caches. A cold source is waited on at most 2 s, then left out (null or []) and filled in for a later
   request. Cricket, tennis, golf, UFC and other motorsport follows carry only their C-R cards, without `result`, and
   `sessions: []` (Test days are not listed yet).
+
+### C-AA. Sport skeleton, round 50 (#377)
+
+Round 50's sport skeleton (sport title and league pills, a 5-chip period strip, main rows, side column) and the front
+page's 4 sections. Every field is additive: a client that finds one absent falls back to the older shape. No flag.
+
+**Front page (C-R), rule 48** (since 0932). `GET /api/sports/front` gains:
+
+```
+sportOrder: [ "Football", "Cricket", ... ]                          // every catalogue sport, in the account's priority
+sections:   [ { sport, reason: "live"|"soon"|"fill", leagues: [league] } ]   // min(4, followed sports), in priority order
+more:       [ { sport, live: n, leagues: [league] } ]                // every other followed sport: live first, then priority
+```
+
+- Priority is the account's follow order (C-U `sports[]`), then the sports it does not follow in the order Football,
+  Cricket, Basketball, American football, Tennis, Combat (UFC), Motorsport, Rugby league, Golf, then the rest in catalogue
+  order. Sport names are C-U's catalogue names.
+- Only followed sports (with at least one league) get a section or a tile; `leagues` are the sport's followed leagues
+  in the account's order (C-R `sports[].league`).
+- A sport qualifies when one of its leagues has a game live (C-R's live: live, break, suspended or on air) or its next
+  scheduled game starts within 12 hours of `now` (inclusive). Walking the priority order, qualifying sports are taken
+  until there are 4 (`reason` `live` or `soon`); when fewer qualify, the highest-priority sports not taken fill the rest
+  (`fill`). `sections` are listed in priority order, not qualifying order.
+- `more[].live` is the sport's live-game count. The TV chips use `sections` then `more`, in that order.

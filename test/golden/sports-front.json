@@ -224,6 +224,15 @@
     "gameId": "espn:football/nfl:401",
     "reason": "follow-live"
   },
+  "more": [
+    {
+      "leagues": [
+        "Cricket"
+      ],
+      "live": 0,
+      "sport": "Cricket"
+    }
+  ],
   "now": 1793491920000,
   "rails": [
     {
@@ -243,7 +252,27 @@
     }
   ],
   "scores": "fresh",
+  "sections": [
+    {
+      "leagues": [
+        "NFL"
+      ],
+      "reason": "live",
+      "sport": "American football"
+    },
+    {
+      "leagues": [
+        "AFL"
+      ],
+      "reason": "soon",
+      "sport": "Australian football"
+    }
+  ],
   "spoilerFree": false,
+  "sportOrder": [
+    "American football",
+    "Australian football"
+  ],
   "sports": [
     {
       "league": "NFL",

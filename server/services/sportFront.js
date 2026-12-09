@@ -42,8 +42,42 @@ const byFinish = (a, b) => finishEstimate(a) - finishEstimate(b) || byStart(a, b
 const playingFirst = (list, playing) => [...list.filter(playing), ...list.filter(x => !playing(x))];
 
 function emptyFront({ now, timezone, spoilerFree }) {
-    return { now, timezone, spoilerFree, scores: 'unavailable', sports: [], follows: [],
+    return { now, timezone, spoilerFree, scores: 'unavailable', sportOrder: sportOrderOf([]), sections: [], more: [], sports: [], follows: [],
         hero: { reason: 'none', followIndex: null, gameId: null }, rails: [], games: [] };
+}
+
+// #377 (rule 48): the order of the sports the account does not follow, after the ones it does; then the catalogue's.
+const DEFAULT_SPORT_ORDER = ['Football', 'Cricket', 'Basketball', 'American football', 'Tennis', 'Combat', 'Motorsport', 'Rugby league', 'Golf'];
+const SECTIONS = 4, SOON = 12 * HOUR;
+/** #377 (rule 48): every catalogue sport in the account's priority: its follow order, then DEFAULT_SPORT_ORDER, then the catalogue's. */
+function sportOrderOf(followed) {
+    return [...new Set([...followed, ...DEFAULT_SPORT_ORDER, ...require('./sportCatalog').SPORTS.map(s => s.sport)])];
+}
+/**
+ * #377 (rule 48): the front page's 4 sport sections and the More sports tiles, from the league tiles (`sports`). A followed
+ * sport qualifies when one of its leagues has a game live or starting within 12 h of `now`; walking the priority order,
+ * qualifying sports are taken until there are 4, then the highest-priority sports left fill the rest (`reason: "fill"`).
+ * Sections stay in priority order; `more` is every other followed sport, live ones first, then priority order. Only
+ * followed sports have games here, so only they get a section or a tile. Pure.
+ */
+function prioritize(prefs, tiles, now) {
+    const sportOrder = sportOrderOf(prefs.sports.map(s => s.sport));
+    const followed = sportOrder.filter(sport => prefs.sports.some(s => s.sport === sport && s.leagues.length));
+    const info = new Map(followed.map(sport => {
+        const leagues = prefs.sports.filter(s => s.sport === sport).flatMap(s => s.leagues);
+        const rows = tiles.filter(t => leagues.includes(t.league));
+        const live = rows.reduce((n, t) => n + t.live, 0);
+        const soon = rows.some(t => t.next && t.next.start <= now + SOON);
+        return [sport, { leagues, live, reason: live ? 'live' : soon ? 'soon' : null }];
+    }));
+    const taken = new Map();
+    for (const sport of followed) if (taken.size < SECTIONS && info.get(sport).reason) taken.set(sport, info.get(sport).reason);
+    for (const sport of followed) if (taken.size < SECTIONS && !taken.has(sport)) taken.set(sport, 'fill');
+    const sections = followed.filter(s => taken.has(s)).map(sport => ({ sport, reason: taken.get(sport), leagues: info.get(sport).leagues }));
+    const rest = followed.filter(s => !taken.has(s));
+    const more = [...rest.filter(s => info.get(s).live), ...rest.filter(s => !info.get(s).live)]
+        .map(sport => ({ sport, live: info.get(sport).live, leagues: info.get(sport).leagues }));
+    return { sportOrder, sections, more };
 }
 
 /**
@@ -113,7 +147,8 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     const rails = liveFirst.map(league => ({ league, sport: sportOf.get(league), gameIds: inLeague(league).sort((a, b) => rank(a) - rank(b) ||
         (rank(a) === 1 ? (b.end ?? b.start) - (a.end ?? a.start) || a.id.localeCompare(b.id) : byStart(a, b))).map(g => g.id) }));
 
-    return { now: response.now, timezone: response.timezone, spoilerFree: prefs.spoilerFree, scores, sports, follows, hero, rails, games };
+    return { now: response.now, timezone: response.timezone, spoilerFree: prefs.spoilerFree, scores,
+        ...prioritize(prefs, sports, response.now), sports, follows, hero, rails, games };
 }
 
 const bare = (id) => bareChannelId(id ?? '');
@@ -309,4 +344,4 @@ function followLogos(store, { catalogue: useCatalogue = true } = {}) {
     };
 }
 
-module.exports = { front, arrange, followLogos, finishEstimate, annotateRecordings, withRecordings, onChannel };
+module.exports = { front, arrange, prioritize, sportOrderOf, DEFAULT_SPORT_ORDER, followLogos, finishEstimate, annotateRecordings, withRecordings, onChannel };
