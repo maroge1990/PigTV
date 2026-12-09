@@ -736,8 +736,9 @@ h4 {
 }
 
 /* D-85 (rule 26): no selected rows. The channel playing is marked by a rose play glyph before its name (and
-   aria-current), never a tint; a favourite channel takes the follow tint and a star right after its name (S4, Q1 A). */
-.channel-item.active .channel-name::before {
+   aria-current), never a tint; a favourite channel takes the follow tint and a star right after its name (S4, Q1 A).
+   Codex 9: .is-playing comes from the player (ChannelList.setPlaying), one row; .active is only the selection. */
+.channel-item.is-playing .channel-name::before {
   content: "";
   flex: none;
   width: 8px;

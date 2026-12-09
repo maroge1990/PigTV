@@ -960,6 +960,7 @@ class VideoPlayer {
 
         this._playing = true;
         this._resumeChannel = null;
+        window.app?.channelList?.setPlaying?.(channel); // Codex 9: the list marks what plays, not what is selected
         this._programmeTitle = '';
         this.rememberChannel(channel);
         this.updateTabTitle();
@@ -2008,6 +2009,7 @@ class VideoPlayer {
 
         // Reset UI to idle state
         this._playing = false;
+        window.app?.channelList?.setPlaying?.(null);
         this.renderNowPlayingBar();
         this.cancelPrompt();
         this.updateTabTitle();

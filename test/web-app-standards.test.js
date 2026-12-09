@@ -153,9 +153,11 @@ test('rules 13, 14, 41: recording marks are rose: tags, the top banner, Search, 
 
 test('rule 26: no selected rows: the channel playing is not tinted and a picked tile is neutral', () => {
     const tinted = (sel) => SHEETS.main.filter(r => r.media === '' && r.selectors.includes(sel) && /background[^;]*--color-accent/.test(r.body));
-    assert.deepEqual(tinted('.channel-item.active'), [], 'the playing channel row');
+    assert.deepEqual(tinted('.channel-item.active'), [], 'the selected channel row');
+    assert.deepEqual(tinted('.channel-item.is-playing'), [], 'the playing channel row');
     assert.deepEqual(tinted('.rec-tile.is-picked'), [], 'a picked recording tile');
-    const glyph = body('main', '.channel-item.active .channel-name::before');
+    const glyph = body('main', '.channel-item.is-playing .channel-name::before');
+    assert.equal(body('main', '.channel-item.active .channel-name::before'), '', 'Codex 9: not from the selection');
     assert.match(glyph, /background:\s*var\(--color-accent-text\)/, 'the playing row has the rose play glyph');
     assert.match(glyph, /clip-path:\s*polygon/);
 });
@@ -185,8 +187,9 @@ test('rule 26: Live TV says which channel plays with aria-current (no tint); the
     Object.assign(cl, { favoriteKeys: new Set(), channels: [] });
     cl.favKey = (c) => `${c.sourceId}:${c.id}`; cl.logoUrl = () => ''; cl.getProgramInfo = () => 'News';
     const ch = { id: '7', sourceId: 1, name: 'Seven <HD>' };
-    const playing = cl.channelItemHtml(ch, { isActive: true });
+    const playing = cl.channelItemHtml(ch, { isActive: true, isPlaying: true });
     assert.match(playing, /class="channel-info"[^>]*aria-current="true"/);
+    assert.doesNotMatch(cl.channelItemHtml(ch, { isActive: true }), /aria-current|is-playing/, 'Codex 9: selected (the Resume offer) is not playing');
     assert.match(playing, /<div class="channel-name"><span class="channel-name-text">Seven &lt;HD&gt;<\/span><\/div>/);
     assert.doesNotMatch(cl.channelItemHtml(ch), /aria-current/);
 });
@@ -266,4 +269,46 @@ test('Codex 3: Go to live words, accessible name and style come from one state; 
     const html = read('index.html');
     const b = html.slice(html.indexOf('id="btn-go-live"'), html.indexOf('</button>', html.indexOf('id="btn-go-live"')));
     assert.match(b, /aria-label="Go to live"/, 'the first paint (no state yet) shows and says "Go to live"');
+});
+
+test('Codex 9: the playing glyph and aria-current follow the player, on one row: none while idle after Resume or stopped', () => {
+    const vm = require('node:vm');
+    const { browser, js } = require('./helpers/sportWeb');
+    const b = browser({ request: async () => ({}) });
+    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
+    vm.runInContext(js('components/ChannelList.js'), b.context);
+    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
+    cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
+    const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' }, nine = { sourceId: 1, stableId: 's9', id: '9', name: 'Nine', groupTitle: 'News' };
+    Object.assign(cl, { channels: [seven, nine], favoriteKeys: new Set(['1:s7']), favoriteRows: [{ sourceId: 1, stableId: 's7', id: '7' }], renderedChannels: [],
+        categories: [], collapsedGroups: new Set(), _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }],
+        searchInput: { value: '' }, observer: { observe() {} }, logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {} });
+    cl.favKey = (c) => `${c.sourceId}:${c.stableId || c.id}`;
+    // the rows each redraw draws (the fake DOM does not parse markup into elements)
+    let drawn = [];
+    const rowsHtml = cl.groupChannelsHtml.bind(cl);
+    cl.groupChannelsHtml = (g) => { const h = rowsHtml(g); drawn.push(h); return h; };
+    const render = cl.render.bind(cl);
+    cl.render = () => { drawn = []; render(); };
+    const count = (re) => (drawn.join('').match(re) || []).length;
+    cl.render();
+    assert.equal(count(/data-channel-id="7"/g), 2, 'Seven is listed twice: Favourites and News');
+    // the Resume offer: the remembered channel is selected while the player is idle
+    cl.currentChannel = seven;
+    cl.render();
+    assert.equal(count(/aria-current/g), 0, 'idle after Resume: no aria-current');
+    assert.equal(count(/is-playing/g), 0, 'and no playing glyph');
+    // the player plays it: one row only, after a redraw too
+    cl.setPlaying(seven);
+    cl.render();
+    assert.equal(count(/aria-current="true"/g), 1, 'one current row, not one per listing');
+    assert.equal(count(/ is-playing"/g), 1);
+    // stopped
+    cl.setPlaying(null);
+    cl.render();
+    assert.equal(count(/aria-current|is-playing/g), 0, 'stopped: none');
+    // the player tells the list: play() and stop() call setPlaying
+    const player = read('js/components/VideoPlayer.js');
+    assert.match(player, /this\._playing = true;[\s\S]{0,120}channelList\?\.setPlaying\?\.\(channel\)/);
+    assert.match(player, /this\._playing = false;\s*window\.app\?\.channelList\?\.setPlaying\?\.\(null\)/);
 });

@@ -24,7 +24,8 @@ class ChannelList {
         this._userExpandedGroups = new Set(); // Track groups user has explicitly expanded
         this.favoriteKeys = new Set(); // Set<"sourceId:identity"> (see favKey)
         this.favoriteRows = [];        // /api/library/favourites rows, one per channel
-        this.currentChannel = null;
+        this.currentChannel = null;      // the channel selected (also the Resume offer's, while idle)
+        this.playingChannel = null;      // Codex 9: the channel the player plays now, from its lifecycle (setPlaying)
         this.sources = [];
         this.isLoading = false;
         this.renderedChannels = [];
@@ -284,10 +285,10 @@ class ChannelList {
      * The markup of one channel row. `renderId`/`renderGroup` tie it to its place
      * in renderedChannels (for up/down navigation).
      */
-    channelItemHtml(channel, { isActive = false, isNavActive = false, renderId = '', renderGroup = '' } = {}) {
+    channelItemHtml(channel, { isActive = false, isNavActive = false, isPlaying = false, renderId = '', renderGroup = '' } = {}) {
         const isFavorite = this.favoriteKeys.has(this.favKey(channel));
         return `
-          <div class="channel-item ${isActive ? 'active' : ''} ${isNavActive ? 'nav-active' : ''}"
+          <div class="channel-item ${isActive ? 'active' : ''} ${isNavActive ? 'nav-active' : ''}${isPlaying ? ' is-playing' : ''}"
                data-channel-id="${UI.escape(channel.id)}"
                data-source-id="${UI.escape(channel.sourceId)}"
                data-fav-key="${UI.escape(this.favKey(channel))}"
@@ -296,7 +297,7 @@ class ChannelList {
             <img class="channel-logo" src="${UI.escape(this.logoUrl(channel.tvgLogo))}"
                  alt="" onerror="this.onerror=null;this.src='/img/placeholder.png'">
             <div class="channel-info" role="button" tabindex="0" data-key-activate
-                 aria-label="Play ${UI.escape(channel.name)}"${isActive ? ' aria-current="true"' : ''}>
+                 aria-label="Play ${UI.escape(channel.name)}"${isPlaying ? ' aria-current="true"' : ''}>
               <div class="channel-name"><span class="channel-name-text">${UI.escape(channel.name)}</span></div>
               <div class="channel-program">${UI.escape(this.getProgramInfo(channel) || '')}</div>
             </div>
@@ -607,17 +608,53 @@ class ChannelList {
     /** The rows of one group, each tied to its entry in renderedChannels. */
     groupChannelsHtml(groupName) {
         const channels = this.groupedChannels[groupName] || [];
+        const playingRid = this.playingRenderId();
         let html = '';
         for (const channel of channels) {
             const rendered = this._renderedByKey?.get(`${groupName}\u0000${channel.sourceId}:${channel.id}`);
             html += this.channelItemHtml(channel, {
                 isActive: this.isCurrent(channel),
+                isPlaying: !!(playingRid && rendered && rendered._renderId === playingRid),
                 isNavActive: !!(this.currentRenderId && rendered && rendered._renderId === this.currentRenderId),
                 renderId: rendered?._renderId || '',
                 renderGroup: groupName
             });
         }
         return html;
+    }
+
+    /** Codex 9: the player's lifecycle says what plays (a channel) or that nothing does (null: idle, stopped, Resume). */
+    setPlaying(channel) {
+        this.playingChannel = channel && channel.id !== undefined ? { sourceId: channel.sourceId, id: channel.id } : null;
+        this.markPlayingRow();
+    }
+
+    isPlaying(channel) {
+        const p = this.playingChannel;
+        return !!p && !!channel && String(p.id) === String(channel.id) && String(p.sourceId) === String(channel.sourceId);
+    }
+
+    /** The one row marked as playing: the row chosen, if it is the playing channel's; else that channel's first row. */
+    playingRenderId() {
+        if (!this.playingChannel) return null;
+        const list = this.renderedChannels || [];
+        const row = (this.currentRenderId && list.find(c => c._renderId === this.currentRenderId && this.isPlaying(c))) || list.find(c => this.isPlaying(c));
+        return row ? row._renderId : null;
+    }
+
+    /** Put the playing glyph and aria-current on that one row in place (no redraw); none while nothing plays. */
+    markPlayingRow() {
+        if (!this.container) return;
+        for (const el of this.container.querySelectorAll('.channel-item.is-playing')) {
+            el.classList.remove('is-playing');
+            el.querySelector('.channel-info')?.removeAttribute('aria-current');
+        }
+        const rid = this.playingRenderId();
+        const el = rid ? this.container.querySelector(`.channel-item[data-render-id="${rid}"]`) : null;
+        if (el) {
+            el.classList.add('is-playing');
+            el.querySelector('.channel-info')?.setAttribute('aria-current', 'true');
+        }
     }
 
     isCurrent(channel) {
@@ -939,7 +976,6 @@ class ChannelList {
         this.container.querySelectorAll('.channel-item.active').forEach(el => {
             el.classList.remove('active');
             el.classList.remove('nav-active');
-            el.querySelector('.channel-info')?.removeAttribute('aria-current'); // D-85: the playing row, said not tinted
         });
 
         // Try to find specific render instance first
@@ -972,7 +1008,7 @@ class ChannelList {
         if (activeItem) {
             activeItem.classList.add('active');
             activeItem.classList.add('nav-active'); // Add specific class for navigation tracking
-            activeItem.querySelector('.channel-info')?.setAttribute('aria-current', 'true');
+            this.markPlayingRow(); // Codex 9: the playing mark follows what plays (setPlaying), on the row chosen
 
             // Handle Group Expansion & Scrolling (Focus Mode)
             const groupHeader = activeItem.closest('.channel-group')?.querySelector('.group-header');
