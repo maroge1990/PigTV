@@ -1029,3 +1029,39 @@ test('#348: a blank or placeholder picture in the last 6 h sinks the channel bel
         load('services/sportsEvents').reset();
     }
 });
+
+// Codex on r50-mainfix (high): through the route, a finished game whose linked replay is inside its pre-padding, with no
+// recording and no channel on the page: its score and the table are withheld (sportDue, as the banners and cards).
+test('/api/sports/pages/nfl: a finished game\'s due linked replay with no recording hides its score and the standings', async () => {
+    const nfl = load('services/sportPageNFL');
+    // the fixtures' competitions carry no id; with one, each game has its C-R card id (as live answers do)
+    const fx = (name) => { const j = JSON.parse(JSON.stringify(require(`./fixtures/espn/nfl/${name}`)));
+        for (const e of j.events || []) for (const c of e.competitions || []) c.id = c.id ?? e.id;
+        return j; };
+    const realGet = nfl.fetcher.get;
+    nfl.fetcher.get = async (url) => ({ ok: true, json: /standings/.test(url) ? fx('standings.json') : /week=7/.test(url) ? fx('scoreboard-week7.json') : fx('scoreboard-week8.json') });
+    nfl.reset();
+    const rdb = load('db/recordingsDb');
+    rdb.initSchema();
+    let made = null;
+    try {
+        const plain = (await call('GET', '/api/sports/pages/nfl', { token: viewerToken })).body;
+        const g = plain.weeks.flatMap(w => w.games).find(x => x.status === 'done' && x.card && x.home.score !== null);
+        assert.ok(g, 'a final with its score');
+        assert.equal(plain.spoiler, undefined);
+        made = rdb.scheduled.create({ title: 'NFL Replay', description: null, source_id: 77, channel_item_id: 'replay', channel_name: 'Replay', channel_logo: null,
+            program_start: Date.now() + 5 * M, program_end: Date.now() + 3 * H, pre_buffer_min: 10, post_buffer_min: 0, created_by: null, created_at: Date.now() });
+        sqlite.getDb().prepare("UPDATE scheduled_recordings SET sport_game_id = ?, status = 'waiting' WHERE id = ?").run(g.card, made.id);
+        const r = await call('GET', '/api/sports/pages/nfl', { token: viewerToken });
+        assert.equal(r.status, 200);
+        const same = r.body.weeks.flatMap(w => w.games).find(x => x.card === g.card);
+        assert.equal(same.rec, 'unwatched');
+        assert.deepEqual([same.home.score, same.away.score], [null, null]);
+        assert.deepEqual(r.body.spoiler, { hidden: true, reason: 'unwatched' });
+        assert.equal(r.body.standings.hidden, true);
+    } finally {
+        if (made) sqlite.getDb().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(made.id);
+        nfl.fetcher.get = realGet;
+        nfl.reset();
+    }
+});

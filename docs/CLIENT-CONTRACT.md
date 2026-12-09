@@ -1475,11 +1475,15 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   since 0947 "Grand Prix" or "GP" alone is not F1, and a title naming another series, MotoGP, IndyCar, Formula E, F2…,
   never is);
   the NFL from its season's 1 July, F1 its calendar year; a recording of a returned item not begun does not count;
-  also a DVR schedule linked to a game of the competition by game id whose recording window has opened, pre-padding
-  included, with no recording yet, whatever period is returned. Such a schedule makes its begun game `unwatched` too,
-  whatever channels it shows, where before it was `will`);
+  also a DVR schedule linked to a game of the competition by game id whose recording window is open (from its start
+  less the start-early to the scheduler's stop: since 0950 a schedule past its stop counts for nothing, even before it
+  is marked missed), with no recording yet, whatever period is returned, unless that game is known not to have begun
+  (its item here, else the score collector's catalogue; since 0950, never the returned period alone). Such a schedule
+  makes its begun game `unwatched` too, whatever channels it shows, where before it was `will`; since 0950 so does every
+  active schedule C-R's channel and airing rules match to its card, each judged on its own, while it has no recording
+  here or one not fully watched);
   then only the side data is withheld and the returned items keep their scores unless themselves blocked.
-  `spoilerFree` (the account's switch) or `unknown` (its recordings cannot be read): every
+  `spoilerFree` (the account's switch) or `unknown` (its recordings, or since 0950 its schedules, cannot be read): every
   item's results are null. In all three the side data is not sent (since 0944; a client before round 50 ignores
   `hidden`), only what draws the hidden state, in the shapes the old decoders take: C-T `standings: { groups: [],
   hidden: true }`; C-Q `standings: { divisions: [], conferences: [], focus, hidden: true }` and every game side's

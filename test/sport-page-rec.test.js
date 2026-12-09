@@ -263,3 +263,48 @@ test('spoilers: a finished game whose linked replay is inside its pre-padding, n
     const later = apply('nfl', page, { spoilerFree: false, rows: [], schedules: [linked('espn:football/nfl:G', NOW + H)], rules: [] }, NOW);
     assert.equal(later.weeks[0].games[0].rec, 'will');
 });
+
+// Codex on r50-mainfix (medium): a linked game's status is its own, never the returned period's. The same DVR state: an
+// upcoming game in its pre-padding (known not begun: the catalogue) protects nothing in either period; a finished
+// game's due schedule protects the table in both.
+test('spoilers: a due schedule of an upcoming game hides nothing in any period; a finished game\'s hides the table in every one', () => {
+    const upcomingGame = nflGame('U', 'scheduled', NOW + 5 * 60e3, [null, null]);
+    const dvr = { spoilerFree: false, rows: [], rules: [], schedules: [linked('espn:football/nfl:U', NOW + 5 * 60e3)],
+        catalog: (id) => (id === 'espn:football/nfl:U' ? { start: NOW + 5 * 60e3, finished_at: null } : null) };
+    const withIt = apply('nfl', nflPage([upcomingGame]), dvr, NOW);
+    const without = apply('nfl', nflPage([nflGame('W', 'scheduled', NOW + 30 * H, [null, null])]), dvr, NOW);
+    assert.equal('spoiler' in withIt, false, 'its own period');
+    assert.equal('spoiler' in without, false, 'another period');
+    const finished = { ...dvr, schedules: [linked('espn:football/nfl:F', NOW - H)], catalog: () => ({ start: NOW - 5 * H, finished_at: NOW - 2 * H }) };
+    assert.deepEqual(apply('nfl', nflPage([nflGame('F', 'done', NOW - 5 * H, [30, 10])]), finished, NOW).spoiler, { hidden: true, reason: 'unwatched' });
+    assert.deepEqual(apply('nfl', nflPage([nflGame('W', 'scheduled', NOW + 30 * H, [null, null])]), finished, NOW).spoiler, { hidden: true, reason: 'unwatched' });
+});
+
+// Codex on r50-mainfix (medium): a schedule past the scheduler's stop (stopsAt) records nothing, even while it is not yet
+// marked missed: it hides neither the score nor the table.
+test('spoilers: a linked schedule past its stopsAt, still waiting, hides no score and no table', () => {
+    const page = nflPage([nflGame('G', 'done', NOW - 6 * H, [30, 10])]);
+    const expired = linked('espn:football/nfl:G', NOW - 5 * H, { program_end: NOW - 2 * H, post_buffer_min: 10 });
+    const out = apply('nfl', page, { spoilerFree: false, rows: [], schedules: [expired], rules: [] }, NOW);
+    assert.notEqual(out.weeks[0].games[0].rec, 'unwatched');
+    assert.deepEqual([out.weeks[0].games[0].home.score, out.weeks[0].games[0].away.score], [30, 10]);
+    assert.equal('spoiler' in out, false);
+});
+
+// Codex on r50-mainfix (medium): schedules that cannot be read are an unknown watch state (logged, every result
+// withheld), even when the recordings read fine and are empty.
+test('spoilers: the schedules unreadable, the recordings read and empty: unknown, every score hidden', () => {
+    const rec = require('../server/services/sportPageRec');
+    const rdb = require('../server/db/recordingsDb'), prefs = require('../server/services/sportPagePrefs'), rules = require('../server/services/recordingRules');
+    const real = [rdb.recordings.watchRows, rdb.scheduled.listUpcoming, prefs.follows, rules.list];
+    rdb.recordings.watchRows = () => [];
+    rdb.scheduled.listUpcoming = () => { throw new Error('database is locked'); };
+    prefs.follows = () => ({ spoilerFree: false, sports: [] });
+    rules.list = () => [];
+    try {
+        const out = rec.forUser('nfl', nflPage([nflGame('G', 'done', NOW - 6 * H, [30, 10])]), 'u1', NOW);
+        assert.deepEqual(out.spoiler, { hidden: true, reason: 'unknown' });
+        assert.deepEqual([out.weeks[0].games[0].home.score, out.weeks[0].games[0].away.score], [null, null]);
+        assert.equal(out.standings.hidden, true);
+    } finally { [rdb.recordings.watchRows, rdb.scheduled.listUpcoming, prefs.follows, rules.list] = real; }
+});

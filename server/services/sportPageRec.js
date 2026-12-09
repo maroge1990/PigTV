@@ -26,13 +26,14 @@ function sourcesFor(userId) {
     try { spoilerFree = require('./sportPagePrefs').follows(userId).spoilerFree === true; } catch { spoilerFree = false; }
     let rows = null, schedules = [], rules = [];
     try { rows = require('../db/recordingsDb').recordings.watchRows(userId); } catch (err) { console.warn('[Sports] page recordings unreadable, results withheld:', err.message); }
-    try { schedules = require('../db/recordingsDb').scheduled.listUpcoming(); } catch { schedules = []; }
+    // Codex round 7 on main (medium): schedules that cannot be read are an unknown watch state, never none
+    try { schedules = require('./sportDue').readSchedules(); } catch (err) { console.warn('[Sports] page schedules unreadable, results withheld:', err.message); schedules = null; }
     try { rules = require('./recordingRules').list(); } catch { rules = []; }
-    return { spoilerFree, rows, schedules, rules };
+    return { spoilerFree, rows, schedules, rules, catalog: require('./sportDue').catalogRow };
 }
 
 /** The context the item and period states come from. */
-function contextOf({ rows, schedules = [], rules = [] }, now) {
+function contextOf({ rows, schedules = [], rules = [], catalog = null }, now) {
     const banners = require('./sportFrontBanners');
     const index = rows ? banners.watchIndex(rows) : null;
     const will = new Map(); // card id -> [program_start]
@@ -43,19 +44,10 @@ function contextOf({ rows, schedules = [], rules = [] }, now) {
         will.get(game).push(Number.isFinite(s.program_start) ? s.program_start : null);
     }
     for (const r of rules || []) if (r?.kind === 'game' && r.enabled && r.gameId && !will.has(r.gameId)) will.set(r.gameId, [null]);
-    // Codex freeze round 7 (high and medium, checked on main): the games with a schedule linked by game id whose recording
-    // window has opened (recordingWindow's startsAt: pre-padding included) and no recording row of it yet: a part not
-    // watched, whatever channels the page shows and whatever period it returns
-    const { recordingWindow } = require('./recordingWindow');
-    const due = new Set();
-    for (const s of schedules || []) {
-        const game = s?.gameId ?? s?.sport_game_id;
-        if (!game || !['scheduled', 'waiting', 'recording'].includes(s.status) || !Number.isFinite(s.program_start)) continue;
-        if (recordingWindow(s).startsAt > now) continue;
-        if (index && (index.bySchedule.get(s.id) || []).length) continue;
-        due.add(game);
-    }
-    return { index, will, due, now, banners, schedules: schedules || [] };
+    // Codex round 7 on main: the games with a due schedule linked by game id and no recording of it (sportDue, shared
+    // with the front page's banners and cards)
+    const due = require('./sportDue').dueLinked(schedules, index, now);
+    return { index, will, due, now, banners, schedules: schedules || [], catalog };
 }
 
 const HOUR_MS = 3600 * 1000;
@@ -84,7 +76,11 @@ function recOf(x, ctx) {
     if (!x?.card || !ctx.index) return null;
     const state = ctx.banners.watchOf(ctx.index, targetOf(x, ctx), ctx.now).state;
     if (BLOCKING.has(state)) return state;
-    if (started(x.status) && ctx.due.has(x.card)) return state === 'watched' ? 'partial' : 'unwatched';
+    // every active schedule of a begun item, linked and due or matched to its card, each on its own (sportDue.stateOf)
+    if (started(x.status)) {
+        const more = require('./sportDue').stateOf(state, targetOf(x, ctx), ctx);
+        if (BLOCKING.has(more)) return more;
+    }
     return ctx.will.has(x.card) ? 'will' : null;
 }
 
@@ -230,7 +226,11 @@ function seasonBlocked(kind, answer, entries, ctx) {
     const ahead = new Set(entries.filter(x => x.card && !started(x.status)).map(x => x.card));
     const byGame = new Map([...ctx.index.byGame].filter(([id]) => !ahead.has(id)));
     const unnamed = guard.exclude ? ctx.index.unnamed.filter(r => !guard.exclude.test(String(r.title || ''))) : ctx.index.unnamed;
-    if ([...ctx.due].some(id => !ahead.has(id) && guard.prefixes.some(p => String(id).startsWith(p)))) return true;
+    // a due linked schedule of the competition's game with no recording, whatever period is returned; only a game known
+    // not to have begun (its item here, else the catalogue) is left out (Codex round 7 on main, medium)
+    const status = new Map(entries.filter(x => x.card).map(x => [x.card, started(x.status) ? 'begun' : 'scheduled']));
+    const { upcoming } = require('./sportDue');
+    if ([...ctx.due.keys()].some(id => guard.prefixes.some(p => String(id).startsWith(p)) && !upcoming(id, ctx.now, status.get(id), ctx.catalog))) return true;
     return require('./sportFrontBanners').competitionUnwatched({ ...ctx.index, byGame, unnamed }, guard);
 }
 
@@ -241,7 +241,7 @@ function seasonBlocked(kind, answer, entries, ctx) {
 function apply(kind, answer, sources, now = Date.now()) {
     if (!answer || answer.available !== true || !KINDS[kind]) return answer;
     const ctx = contextOf(sources, now);
-    const unknown = !ctx.index;
+    const unknown = !ctx.index || sources.schedules === null;
     const entries = KINDS[kind](answer).map(x => ({ ...x, rec: unknown ? null : recOf(x, ctx) }));
     const blocked = entries.filter(x => BLOCKING.has(x.rec) && started(x.status));
     const reason = unknown ? 'unknown' : sources.spoilerFree ? 'spoilerFree' : blocked.length || seasonBlocked(kind, answer, entries, ctx) ? 'unwatched' : null;
