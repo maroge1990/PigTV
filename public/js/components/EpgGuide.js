@@ -913,7 +913,7 @@ class EpgGuide {
             const width = (progEnd - progStart) / 60000 * this.pixelsPerMinute;
             const isCurrent = prog.startMs <= now && prog.stopMs > now;
             // D-85 (Q5 C): the part of the programme on now that has gone is shaded darker, up to now within this cell
-            const elapsed = isCurrent ? Math.min(100, Math.max(0, Math.round((now - progStart) / Math.max(1, progEnd - progStart) * 1000) / 10)) : null;
+            const elapsed = isCurrent ? EpgGuide.elapsedPercent(now, progStart, progEnd) : null;
             const isRecordable = canRecord && prog.stopMs > now; // can't record something already over
             const schedule = canRecord ? this.scheduleFor(channel.sourceId, channel.id, prog.startMs) : null;
 
@@ -926,6 +926,7 @@ class EpgGuide {
              data-description="${UI.escape(prog.description || '')}"
              data-start="${prog.start}"
              data-stop="${prog.stop}"
+             data-vis-start="${progStart}" data-vis-end="${progEnd}"
              data-recordable="${isRecordable}"
              ${channelAttrs}>
           <div class="epg-program-title">${EpgGuide.recordingMarkHtml(schedule)}${UI.escape(prog.title || 'Unknown')}</div>
@@ -958,8 +959,35 @@ class EpgGuide {
         }
     }
 
+    /** How much of a cell's visible span (visStart..visEnd, ms) has gone by `now`, in percent to one decimal. */
+    static elapsedPercent(now, visStart, visEnd) {
+        return Math.min(100, Math.max(0, Math.round((now - visStart) / Math.max(1, visEnd - visStart) * 1000) / 10));
+    }
+
+    /**
+     * D-85 (Q5 C): on the minute clock, the cells already on screen follow now: the programme on now is `.current` with
+     * its gone part (--elapsed) shaded, and one that has ended (or not begun) is not. No redraw, so it works when the
+     * guide version is unchanged.
+     */
+    syncCurrentCells(now = Date.now()) {
+        if (!this.container) return;
+        for (const cell of this.container.querySelectorAll('.epg-program[data-start]')) {
+            const d = cell.dataset || {};
+            const start = Date.parse(d.start), stop = Date.parse(d.stop);
+            const on = start <= now && stop > now;
+            cell.classList.toggle('current', on);
+            if (on) {
+                const vs = Number(d.visStart) || start, ve = Number(d.visEnd) || stop;
+                cell.style.setProperty('--elapsed', `${EpgGuide.elapsedPercent(now, vs, ve)}%`);
+            } else {
+                cell.style.removeProperty('--elapsed');
+            }
+        }
+    }
+
     updateNowIndicator() {
-        const now = new Date();
+        const now = new Date(Date.now());
+        this.syncCurrentCells(now.getTime());
         // Place indicator inside the spacer so it scrolls with content
         const spacer = this.container.querySelector('.epg-spacer');
         if (!spacer) return;

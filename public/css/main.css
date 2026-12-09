@@ -29,6 +29,8 @@
   --color-bg-primary: #15111A;
   --color-bg-secondary: #1E1925;
   --color-bg-tertiary: #251E2E;
+  /* the gone part of the programme on now in the Guide: darker than a cell in both appearances */
+  --color-epg-elapsed: color-mix(in srgb, var(--color-bg-primary) 70%, var(--color-bg-tertiary));
 
   --color-accent: #EF7AAE;
   --color-on-accent: #442A19;
@@ -157,6 +159,7 @@
   --color-bg-primary: #FBF8FA;
   --color-bg-secondary: #FFFFFF;
   --color-bg-tertiary: #F2ECF0;
+  --color-epg-elapsed: color-mix(in srgb, var(--color-bg-tertiary) 88%, #000000);
 
   --color-accent: #D6336C;
   --color-accent-rgb: 214, 51, 108;
@@ -1821,7 +1824,7 @@ body.ui-dialog-open {
 /* D-85 (rule 26, Q5 C): the programme on now is not rose-tinted (rose is follow and selection); the "now" pill on
    the now-line marks now, and the part already gone (--elapsed, set by EpgGuide) is shaded darker. */
 .epg-program.current {
-  background: linear-gradient(to right, color-mix(in srgb, var(--color-bg-primary) 70%, var(--color-bg-tertiary)) var(--elapsed, 0%), var(--color-bg-tertiary) var(--elapsed, 0%));
+  background: linear-gradient(to right, var(--color-epg-elapsed) var(--elapsed, 0%), var(--color-bg-tertiary) var(--elapsed, 0%));
 }
 
 .epg-program-time {

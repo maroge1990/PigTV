@@ -97,6 +97,44 @@ test('D-85 (Q5 C): the programme on now carries how much of it has gone (--elaps
     assert.doesNotMatch(next, /--elapsed/, 'a later programme has none');
     const css = fs.readFileSync(path.join(__dirname, '../public/css/main.css'), 'utf8');
     const rule = (css.match(/\n\.epg-program\.current \{([^}]*)\}/) || [])[1] || '';
-    assert.match(rule, /background: linear-gradient\(to right, color-mix\(.*\) var\(--elapsed, 0%\), var\(--color-bg-tertiary\) var\(--elapsed, 0%\)\);/, 'darker up to --elapsed, the usual cell after');
+    assert.match(rule, /background: linear-gradient\(to right, var\(--color-epg-elapsed\) var\(--elapsed, 0%\), var\(--color-bg-tertiary\) var\(--elapsed, 0%\)\);/, 'darker up to --elapsed, the usual cell after');
     assert.doesNotMatch(rule, /--color-accent/);
+});
+
+test('Codex 1: on the minute clock the cells follow now across a programme boundary, with the guide version unchanged', () => {
+    const { guide, document, context } = browser([]);
+    const t0 = Date.parse('2026-12-10T03:50:00Z'), end = t0 + 10 * 60000;
+    const container = document.createElement('div');
+    const mk = (title, s, e, current) => {
+        const cell = document.createElement('div');
+        cell.className = `epg-program${current ? ' current' : ''}`;
+        cell.setAttribute('data-start', new Date(s).toISOString());
+        cell.dataset = { title, start: new Date(s).toISOString(), stop: new Date(e).toISOString(), visStart: String(s), visEnd: String(e) };
+        const props = {};
+        cell.style = { setProperty: (k, v) => { props[k] = v; }, removeProperty: (k) => { delete props[k]; }, props };
+        container.appendChild(cell); return cell;
+    };
+    const a = mk('Now', end - HOUR, end, true), b = mk('Next', end, end + HOUR, false);
+    Object.assign(guide, { container, startTime: new Date(t0 - 2 * HOUR), loadedVersion: 'v1' });
+    const clock = (ms) => vm.runInContext(`Date.now = () => ${ms}`, context);
+    clock(t0); guide.updateNowIndicator();
+    assert.ok(a.classList.contains('current'));
+    assert.equal(a.style.props['--elapsed'], '83.3%');
+    clock(end + 15 * 60000); guide.updateNowIndicator(); // the minute timer, past the boundary; no reload
+    assert.equal(guide.loadedVersion, 'v1');
+    assert.ok(!a.classList.contains('current'), 'the ended programme is no longer on now');
+    assert.equal(a.style.props['--elapsed'], undefined);
+    assert.ok(b.classList.contains('current'), 'the next one is');
+    assert.equal(b.style.props['--elapsed'], '25%');
+});
+
+test('Codex 1: the gone part darkens in both appearances', () => {
+    const css = fs.readFileSync(path.join(__dirname, '../public/css/main.css'), 'utf8');
+    const block = (sel) => { const i = css.indexOf(`\n${sel} {`); return i < 0 ? '' : css.slice(i, css.indexOf('}', i)); };
+    const tok = (b, n) => ((b.match(new RegExp(`--${n}: ([^;]+);`)) || [])[1] || '').trim();
+    const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) & 255) + ((n >> 8) & 255) + (n & 255); };
+    const dark = block(':root'), light = block('[data-theme="light"]');
+    assert.equal(tok(dark, 'color-epg-elapsed'), 'color-mix(in srgb, var(--color-bg-primary) 70%, var(--color-bg-tertiary))');
+    assert.ok(lum(tok(dark, 'color-bg-primary')) < lum(tok(dark, 'color-bg-tertiary')), 'dark: mixed toward the darker page colour');
+    assert.equal(tok(light, 'color-epg-elapsed'), 'color-mix(in srgb, var(--color-bg-tertiary) 88%, #000000)', 'light: mixed toward black, darker, not paler');
 });
