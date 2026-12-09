@@ -243,17 +243,39 @@ async function front({ userId, events, ended = null, now = Date.now(), matches =
     const response = await dashboard.response({ eventsBody: cached.body, options: { now, userId, timezone, nations,
         league: null, leagues, follow: null, broadLeagues: new Set(),
         keepFinishedToday: true, teams: store.view(prefs).teams, spoilerFree: prefs.spoilerFree, channelTimes: true, upcomingHours: 72, endedEvents, guideCards: false } });
-    await withRecordings(response.games);
+    await withRecordings(response.games, { userId, now });
     if (matches) Object.assign(matches, response.followMatches || {});
     return arrange(response, prefs, { logoFor: followLogos(dashboard.store()) });
 }
 
+/**
+ * Codex on r50-mainfix (high): a begun game with a due schedule linked to it by game id (sportDue, as the sport pages and
+ * the banners read it) that its channels did not match (none shown, or another): the card says so (`recording`) and,
+ * while that schedule has no recording here or one not fully watched, carries no score and no situation. The
+ * recordings unreadable throws (the caller withholds every score).
+ */
+function dueOnCards(games, schedules, userId, now) {
+    const D = require('./sportDue');
+    const index = require('./sportFrontBanners').watchIndex(require('../db/recordingsDb').recordings.watchRows(userId));
+    for (const g of games) {
+        if (!g || g.status === 'scheduled') continue;
+        const linked = schedules.filter(s => D.gameOf(s) === g.id && D.due(s, now));
+        if (!linked.length) continue;
+        if (!g.recording) g.recording = { scheduleId: linked[0].id, status: linked[0].status, ruleId: linked[0].rule_id ?? null };
+        if (['unwatched', 'partial'].includes(D.stateOf('none', { id: g.id, card: null, status: g.status || 'live' }, { schedules: linked, index, now }))) {
+            delete g.scores; delete g.situation;
+        }
+    }
+}
+
 /** Badges through the logo cache, and each card's recording (annotateRecordings) and waiting 'game' rule (#234). */
-async function withRecordings(games) {
+async function withRecordings(games, { userId = null, now = Date.now() } = {}) {
     require('./logoCache').applyLogoCache(games.flatMap(g => g.competitors));
     try {
         const settings = await require('../db').settings.get();
-        annotateRecordings(games, require('./recordingEngine').listScheduled({ settings }));
+        const schedules = require('./recordingEngine').listScheduled({ settings });
+        annotateRecordings(games, schedules);
+        if (userId !== null && userId !== undefined) dueOnCards(games, schedules, userId, now);
     } catch (err) {
         // #334 (D-66, Codex high): which games record is unknown, so any of them may be recording: fail closed, no game
         // in this answer carries a score or a situation (as spoiler-free), whichever client reads it.
@@ -291,7 +313,7 @@ async function scheduleFront({ userId, prefs, leagues, nations, timezone, events
         .map(({ scores, situation, breakLabel, overrun, ...g }) => ({ ...g, status: 'scheduled', freshness: 'unavailable',
             observedAt: null, progress: {} }))
         .sort(byStart);
-    await withRecordings(response.games);
+    await withRecordings(response.games, { userId, now });
     if (matches) Object.assign(matches, response.followMatches || {});
     return { ...arrange(response, prefs, { logoFor: followLogos(null, { catalogue: false }) }), scores: 'unavailable' };
 }

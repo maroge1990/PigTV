@@ -593,3 +593,30 @@ test('front: the recording schedules unreadable: no game carries scores or a sit
         assert.ok(f.games.every(x => x.scores === undefined && x.situation === undefined));
     } finally { engine.listScheduled = real; }
 });
+
+// Codex on r50-mainfix (high): a finished game whose linked replay is inside its pre-padding, on a channel the card does
+// not show, with no recording: the card carries the recording and no score (sportDue, as the pages and banners).
+test('front: a due linked replay on another channel, no recording: the final card has no score and carries the recording', async () => {
+    clearGames();
+    const now = Date.now(), gid = 'espn:football/nfl:611';
+    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {} })).status, 200);
+    dashboard.store().ingest([game(gid, 'NFL', now - 5 * H, [packers, team('8', 'Lions')], live(['14', '10']))], now - 4 * H);
+    dashboard.store().ingest([game(gid, 'NFL', now - 5 * H, [packers, team('8', 'Lions')], { state: 'finished', progress: { clock: '0:00', period: 4 }, scores: ['24', '17'], situation: null })], now - 3 * H);
+    assert.deepEqual((await front()).games.find(c => c.id === gid).scores, ['24', '17'], 'no schedule: the score shows');
+    const rdb = load('db/recordingsDb');
+    const made = rdb.scheduled.create({ title: 'NFL Replay: Lions at Packers', description: null, source_id: 77, channel_item_id: 'replay', channel_name: 'Replay',
+        channel_logo: null, program_start: now + 5 * MIN, program_end: now + 3 * H, pre_buffer_min: 10, post_buffer_min: 0, created_by: null, created_at: now });
+    sql().prepare("UPDATE scheduled_recordings SET sport_game_id = ?, status = 'waiting' WHERE id = ?").run(gid, made.id);
+    try {
+        const card = (await front()).games.find(c => c.id === gid);
+        assert.equal(card.scores, undefined);
+        assert.equal(card.situation, undefined);
+        assert.equal(card.recording?.scheduleId, made.id);
+        const banner = await call('/api/sports/front/banners');
+        assert.equal(banner.status, 200);
+        assert.ok(!JSON.stringify(banner.body).includes('24–17') && !JSON.stringify(banner.body).includes('17–24'), 'nor on the banners');
+    } finally {
+        sql().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(made.id);
+        clearGames();
+    }
+});
