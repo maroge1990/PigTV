@@ -217,14 +217,14 @@ function competitionOf(kind, a) {
         const start = (a.weekend?.sessions || []).map(s => s.start).find(Number.isFinite);
         // Codex sign-off (medium): an untagged title counts only when it names F1 itself ("Grand Prix" or "GP" alone is
         // every series': "MotoGP: Qatar Grand Prix - Race"), and never when it names another series (OTHER_SERIES)
-        return { prefixes: ['espn:racing/f1:'], words: F1_OWN_WORDS, since: Number.isFinite(start) ? Date.UTC(new Date(start).getUTCFullYear(), 0, 1) : null,
-            exclude: OTHER_SERIES };
+        // round 6: the one F1 season classifier, C-Z's F1 banner's too (sportDue.F1_SEASON)
+        const { F1_SEASON } = require('./sportDue');
+        return { prefixes: ['espn:racing/f1:'], words: F1_SEASON.words, since: Number.isFinite(start) ? Date.UTC(new Date(start).getUTCFullYear(), 0, 1) : null,
+            exclude: F1_SEASON.exclude, catalogAliases: F1_SEASON.catalogAliases };
     }
     return null;
 }
 
-const F1_OWN_WORDS = ['formula 1', 'formula one', 'f1', 'formula1', 'formule 1', 'formule1'];
-const OTHER_SERIES = /\b(moto ?gp|moto ?[23]|indy ?car|nascar|supercars?|formula ?e|formula (?:2|3|two|three)|f[234]|wec|world endurance|le mans|imsa|btcc|dtm|w ?series|f1 academy|extreme e|wrc|rally)\b/i;
 
 function seasonBlocked(kind, answer, entries, ctx) {
     const guard = competitionOf(kind, answer);

@@ -521,7 +521,11 @@ async function f1Banner(follow, ctx) {
     // Codex sign-off (high): the drivers' table is the season of the last race, a calendar year (UTC 1 January)
     const since = Number.isFinite(last?.start) ? Date.UTC(new Date(last.start).getUTCFullYear(), 0, 1) : null;
     // no last race known: the season's results are not all known here
-    return { events, ladder, color, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_GUIDE_WORDS, since, results: true } };
+    // Codex round 6 (medium): the season guard is C-AA's F1 page's own classifier (sportDue.F1_SEASON: F1 named, other
+    // series never); F1_GUIDE_WORDS' broader replay matching stays for the individual sessions (f1Fits)
+    const { F1_SEASON } = require('./sportDue');
+    return { events, ladder, color, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_SEASON.words, exclude: F1_SEASON.exclude,
+        catalogAliases: F1_SEASON.catalogAliases, since, results: true } };
 }
 
 async function cardsBanner(follow, ctx, sportLeagues) {

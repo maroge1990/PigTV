@@ -782,3 +782,45 @@ test('front: a DVR-protected shoot-out, spoilers on, drops its period as hidden 
         clearGames();
     }
 });
+
+// Codex round 6 on r50-mainfix (high): the collector prunes old catalogue games while the account's recordings stay; the
+// team names the competition guard reads are kept in a durable index, so an unwatched "Spurs Replay" still hides the
+// page standings and the banner ladder once its source game is pruned (the REAL store and pruner).
+test('durable aliases: the source game pruned, an unwatched "Spurs Replay" keeps the standings and the banner ladder hidden', async () => {
+    clearGames();
+    const now = Date.now(), gid = 'espn:soccer/eng.1:620';
+    const spurs = { id: '367', name: 'Tottenham Hotspur', aliases: ['Tottenham Hotspur', 'Spurs', 'TOT'], logo: null };
+    const fin = { state: 'finished', progress: { clock: "90'", period: 2 }, scores: ['2', '1'], situation: null };
+    dashboard.store().ingest([game(gid, 'EPL', now - 10 * 24 * H, [spurs, team('359', 'Arsenal')], fin)], now - 10 * 24 * H);
+    dashboard.store().prune(now);
+    assert.equal(sql().prepare('SELECT 1 FROM sports_dashboard_catalog WHERE id = ?').get(gid), undefined, 'the game is pruned');
+    const D = load('services/sportDue'), rec = load('services/sportPageRec'), B = load('services/sportFrontBanners');
+    const replay = { id: 9001, gameId: null, scheduled_id: null, status: 'completed', part: null, title: 'Spurs Replay', duration_sec: 7200,
+        source_id: 9, channel_item_id: 'q', started_at: now - 9 * 24 * H, ended_at: now - 9 * 24 * H + 2 * H, program_start: null, program_end: null,
+        position_sec: 0, watched: false };
+    const page = { available: true, league: 'EPL', teams: { 359: { id: '359', abbr: 'ARS', name: 'Arsenal' } }, rounds: [{ key: 'r', games: [] }],
+        standings: { groups: [{ name: null, columns: [], rows: [{ id: '359', abbr: 'ARS', rank: 1, values: {} }] }] } };
+    const out = rec.apply('league', page, { spoilerFree: false, rows: [replay], schedules: [], rules: [], catalog: D.catalogRow, catalogWords: D.catalogWords }, now);
+    assert.deepEqual(out.spoiler, { hidden: true, reason: 'unwatched' });
+    assert.equal(out.standings.hidden, true);
+    const b = B.finish({ name: 'Arsenal' }, { events: [], ladder: { rows: [{ pos: 1, name: 'Arsenal', value: '30', followed: true }] },
+        guard: { complete: true, prefixes: ['espn:soccer/eng.1:'], words: ['Arsenal'], since: null } }, { spoilerFree: false, watches: B.watchIndex([replay]), now, schedules: [] });
+    assert.equal(b.ladder, null);
+    // watched: both show
+    const seen = { ...replay, watched: true };
+    assert.equal('spoiler' in rec.apply('league', page, { spoilerFree: false, rows: [seen], schedules: [], rules: [], catalog: D.catalogRow, catalogWords: D.catalogWords }, now), false);
+    clearGames();
+});
+
+// Codex round 6 on r50-mainfix: the durable alias index is created by the schema step and filled once from the
+// catalogue already held (a server upgraded with games in its catalogue).
+test("durable aliases: the migration fills the index from the catalogue held", async () => {
+    clearGames();
+    const now = Date.now(), gid = "espn:soccer/eng.1:621";
+    dashboard.store().ingest([game(gid, "EPL", now - H, [{ id: "367", name: "Tottenham Hotspur", aliases: ["Spurs"], logo: null }, team("359", "Arsenal")], live(["0", "0"]))], now - H);
+    sql().exec("DROP TABLE sports_competition_aliases");
+    load("services/sportsDashboardStore").initSchema(sql());
+    const aliases = sql().prepare("SELECT alias FROM sports_competition_aliases WHERE prefix = ?").all("espn:soccer/eng.1:").map(r => r.alias);
+    assert.ok(aliases.includes("Spurs") && aliases.includes("Tottenham Hotspur") && aliases.includes("Arsenal"), JSON.stringify(aliases));
+    clearGames();
+});

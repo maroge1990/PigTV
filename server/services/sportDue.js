@@ -145,10 +145,16 @@ function enriched(target, namesOf = catalogNames) {
  * guard, whatever games a page or banner returns.
  */
 function catalogWords(prefixes) {
+    const out = new Set();
+    // round 6 (high): the durable index first (sportsDashboardStore: sports_competition_aliases, never pruned), so a
+    // recording keeps its protection after its game leaves the catalogue
+    try {
+        const stmt = require('../db/sqlite').getDb().prepare('SELECT alias FROM sports_competition_aliases WHERE prefix = ?');
+        for (const p of prefixes || []) for (const r of stmt.all(String(p))) out.add(r.alias);
+    } catch { /* no index yet: the catalogue alone */ }
     try {
         const db = require('../db/sqlite').getDb();
         const stmt = db.prepare("SELECT data FROM sports_dashboard_catalog WHERE id LIKE ? ESCAPE '\\'");
-        const out = new Set();
         for (const p of prefixes || []) {
             for (const row of stmt.all(`${String(p).replace(/[\\%_]/g, '\\$&')}%`)) {
                 let data = null;
@@ -158,9 +164,18 @@ function catalogWords(prefixes) {
                 }
             }
         }
-        return [...out];
-    } catch { return []; }
+    } catch { /* the index alone */ }
+    return [...out];
 }
+
+/**
+ * Codex round 6 (medium): F1's season title classifier, one for C-AA's F1 page and C-Z's F1 banner: an untagged title
+ * counts only when it names F1 itself ("Grand Prix" or "GP" alone is every series': "MotoGP: Qatar Grand Prix - Race"),
+ * never when it names another series. The banners' broader replay matching stays for individual sessions only.
+ */
+const F1_SEASON = Object.freeze({ words: ['formula 1', 'formula one', 'f1', 'formula1', 'formule 1', 'formule1'],
+    exclude: /\b(moto ?gp|moto ?[23]|indy ?car|nascar|supercars?|formula ?e|formula (?:2|3|two|three)|f[234]|wec|world endurance|le mans|imsa|btcc|dtm|w ?series|f1 academy|extreme e|wrc|rally)\b/i,
+    catalogAliases: false });
 
 /**
  * Codex round 5: THE competition-wide guard, one function for C-AA's sport pages and C-Z's banners (ladder, F1 season):
@@ -178,7 +193,8 @@ function competitionBlocked(index, guard, { schedules = [], due: dueMap = null, 
     const pending = dueMap || dueLinked(schedules, index, now);
     if ([...pending.keys()].some(id => prefixes.some(p => String(id).startsWith(p)) && !ahead(id))) return true;
     let extra = [];
-    try { extra = typeof wordsOf === 'function' ? wordsOf(prefixes) || [] : []; } catch { extra = []; }
+    // the catalogue's team names, except where the guard names its own words only (F1_SEASON: drivers are no title test)
+    if (guard.catalogAliases !== false) { try { extra = typeof wordsOf === 'function' ? wordsOf(prefixes) || [] : []; } catch { extra = []; } }
     const words = [...new Set([...(guard.words || []), ...extra])];
     return require('./sportFrontBanners').competitionUnwatched({ ...index, byGame, unnamed }, { ...guard, words });
 }
@@ -186,4 +202,4 @@ function competitionBlocked(index, guard, { schedules = [], due: dueMap = null, 
 /** The account's active schedules (recordingsDb). Throws when they cannot be read: callers fail closed. */
 function readSchedules() { return require('../db/recordingsDb').scheduled.listUpcoming(); }
 
-module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, catalogNames, catalogWords, enriched, competitionBlocked, readSchedules, gameOf };
+module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, catalogNames, catalogWords, enriched, competitionBlocked, F1_SEASON, readSchedules, gameOf };

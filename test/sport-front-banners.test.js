@@ -591,10 +591,13 @@ test('Codex sign-off round 3 high: "Formula 1: Interlagos Replay" two days after
     assert.equal(out.ladder, null);
 });
 
-test('Codex sign-off round 3 high: an unwatched March guide recording titled "Australian GP" hides December\'s drivers\' table', async () => {
-    const guide = rec(93, null, { scheduled_id: null, title: 'Australian GP', started_at: Date.UTC(2026, 2, 8, 4), ended_at: Date.UTC(2026, 2, 8, 6) });
+// 0957 (Codex round 6 on r50-mainfix, medium): the season guard is the F1 page's classifier (C-AA since 0947): a title
+// naming F1 counts at any time of the season; "Australian GP" alone is every series' and no longer does.
+test('Codex sign-off round 3 high: an unwatched March guide recording naming F1 hides December\'s drivers\' table; "GP" alone does not', async () => {
+    const guide = rec(93, null, { scheduled_id: null, title: 'Australian F1 GP', started_at: Date.UTC(2026, 2, 8, 4), ended_at: Date.UTC(2026, 2, 8, 6) });
     assert.equal((await banners({ recordings: [guide] })).banners[0].ladder, null);
     assert.ok((await banners({ recordings: [{ ...guide, watched: true }] })).banners[0].ladder, 'watched: shown');
+    assert.ok((await banners({ recordings: [{ ...guide, title: 'Australian GP' }] })).banners[0].ladder, '"GP" alone: as on the F1 page');
 });
 
 test('Codex sign-off round 4 high: "F1: Full Race Replay" two days after the race, partly watched, no game and no C-R channel, hides its result', async () => {
@@ -921,4 +924,20 @@ test('F1: a recording of a session two days ahead hides no result and no table',
     const out = (await banners({ recordings: [rec(23, 'espn:racing/f1:q22', { status: 'recording' })] })).banners[0];
     assert.equal(out.events[0].result, '2');
     assert.ok(out.ladder);
+});
+
+// Codex round 6 on r50-mainfix (medium): the F1 banner's season guard is the F1 page's own classifier: an old unwatched
+// "MotoGP: Qatar Grand Prix - Race" hides neither the banner's ladder and result nor the page.
+test('F1: an old MotoGP Grand Prix recording hides neither the banner ladder and result nor the F1 page', async () => {
+    const moto = rec(81, null, { scheduled_id: null, source_id: 9, channel_item_id: 'm', title: 'MotoGP: Qatar Grand Prix - Race',
+        started_at: NOW - 40 * DAY, ended_at: NOW - 40 * DAY + 2 * H });
+    const out = (await banners({ recordings: [moto] })).banners[0];
+    assert.equal(out.events[0].result, '2');
+    assert.ok(out.ladder);
+    const page = load('services/sportPageRec').apply('f1', f1Page().value, { spoilerFree: false, rows: [moto], schedules: [], rules: [] }, NOW);
+    assert.equal('spoiler' in page, false);
+    // naming F1: both hide
+    const f1 = { ...moto, title: 'Formula 1: Qatar Grand Prix - Race' };
+    assert.equal((await banners({ recordings: [f1] })).banners[0].ladder, null);
+    assert.deepEqual(load('services/sportPageRec').apply('f1', f1Page().value, { spoilerFree: false, rows: [f1], schedules: [], rules: [] }, NOW).spoiler, { hidden: true, reason: 'unwatched' });
 });

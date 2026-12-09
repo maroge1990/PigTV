@@ -1383,7 +1383,9 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   such a recording is not fully watched. Since 0957 the ladder's (and F1's season) competition guard is C-AA's own:
   a recording of a game known not to have begun (its start ahead, no play confirmed) is left out as its rowless schedule
   is, and a guide recording naming any team of the competition by the score collector's names counts, whatever events
-  are listed. Recordings or (since 0951)
+  are listed. Since 0958 F1's season guard (the drivers' table and every F1 result) counts an untagged title only when
+  it names F1 itself, never another series ("MotoGP: Qatar Grand Prix - Race"), as C-AA's F1 page; "Grand Prix" or
+  "GP" alone still matches an individual session's replay by its time. Recordings or (since 0951)
   schedules that cannot be read: every `result`, `score` and `ladder` null and every `watch` `none`.
 - `featured`: the live event; else the oldest finished event that is `unwatched` or `partial`; else the next scheduled;
   else the last finished; else null.
@@ -1511,7 +1513,9 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   not begun, for recordings and due linked schedules alike: affirmative evidence only, as above (a recording of a game
   shown `scheduled` that the catalogue says is played counts). Since 0957 the competition-wide guard is one rule with
   C-Z's: a guide recording counts when its title names any team of the competition by the score collector's names too
-  (4+ characters: "Spurs"), whatever period is returned. Such a schedule
+  (4+ characters: "Spurs"), whatever period is returned; since 0958 from a durable index the catalogue's pruning never
+  empties, so such a recording protects as long as it is not fully watched. F1's season guard names F1 only (C-Z's
+  F1 banner uses this same classifier since 0958). Such a schedule
   makes its begun game `unwatched` too, whatever channels it shows, where before it was `will`; since 0950 so does every
   active schedule C-R's channel and airing rules match to its card, each judged on its own, while it has no recording
   here or one not fully watched; since 0953 a schedule past its effective stop never marks a card nor counts);

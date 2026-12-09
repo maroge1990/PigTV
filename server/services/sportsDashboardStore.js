@@ -40,6 +40,35 @@ function initSchema(db) {
         })();
     }
     if (!db.prepare("SELECT 1 FROM pragma_table_info('sports_dashboard_coverage') WHERE name='teams'").get()) db.exec('ALTER TABLE sports_dashboard_coverage ADD COLUMN teams TEXT');
+    // #377 (Codex round 6 on r50-mainfix, high): the names every team of a competition is known by (`prefix`: its card ids'
+    // prefix, "espn:soccer/eng.1:"), kept whatever the catalogue prunes, for the spoiler guard over the account's
+    // recordings, which outlive the games (sportDue.catalogWords). Written as the catalogue ingests; never pruned (a few
+    // rows a team). Migration: created here, then filled once from the catalogue already held.
+    const fresh = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sports_competition_aliases'").get();
+    db.exec(`CREATE TABLE IF NOT EXISTS sports_competition_aliases (prefix TEXT NOT NULL, alias TEXT NOT NULL, seen_at INTEGER NOT NULL,
+        PRIMARY KEY (prefix, alias))`);
+    if (fresh) {
+        const put = db.prepare('INSERT OR IGNORE INTO sports_competition_aliases (prefix, alias, seen_at) VALUES (?, ?, ?)');
+        db.transaction(() => {
+            for (const row of db.prepare('SELECT id, data, observed_at FROM sports_dashboard_catalog').all()) {
+                let data = null;
+                try { data = JSON.parse(row.data); } catch { data = null; }
+                for (const [prefix, alias] of aliasesOf(row.id, data?.competitors)) put.run(prefix, alias, row.observed_at);
+            }
+        })();
+    }
+}
+
+/** [prefix, alias] for each competitor name and alias of 4+ characters of game `id` (never a bare code). */
+function aliasesOf(id, competitors) {
+    const i = String(id).lastIndexOf(':');
+    if (i <= 0 || !Array.isArray(competitors)) return [];
+    const prefix = String(id).slice(0, i + 1);
+    const out = new Set();
+    for (const c of competitors) for (const n of [c?.name, ...(Array.isArray(c?.aliases) ? c.aliases : [])]) {
+        if (typeof n === 'string' && n.trim().length >= 4) out.add(n.trim());
+    }
+    return [...out].map(a => [prefix, a]);
 }
 const hasConfirmed = (db) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sports_score_confirmed'").get();
 function createStore(db, { readOnly = false } = {}) {
@@ -122,6 +151,8 @@ function createStore(db, { readOnly = false } = {}) {
     const previousStmt = db.prepare('SELECT observed_at,finished_at FROM sports_dashboard_catalog WHERE id=?');
     const putCatalog = db.prepare('INSERT OR REPLACE INTO sports_dashboard_catalog VALUES(?,?,?,?,?,?)');
     const putHistory = db.prepare('INSERT INTO sports_score_history(game_id,observed_at,data) VALUES(?,?,?)');
+    const putAlias = db.prepare(`INSERT INTO sports_competition_aliases (prefix, alias, seen_at) VALUES (?, ?, ?)
+        ON CONFLICT(prefix, alias) DO UPDATE SET seen_at = MAX(seen_at, excluded.seen_at)`);
     const newestStmt = db.prepare(`SELECT h.observed_at,h.data,${confirmedOf} AS confirmed_at FROM sports_score_history h WHERE h.game_id=? ORDER BY h.observed_at DESC LIMIT 1`);
     const confirmStmt = db.prepare('INSERT OR REPLACE INTO sports_score_confirmed (confirmed_at, game_id, observed_at) VALUES (?, ?, ?)');
     result.updatePreferences = db.transaction((userId, patch) => {
@@ -157,6 +188,7 @@ function createStore(db, { readOnly = false } = {}) {
                 putHistory.run(game.id, at, record);
             }
             putCatalog.run(game.id, game.league, game.start, JSON.stringify(metadata), at, finishedAt);
+            for (const [prefix, alias] of aliasesOf(game.id, game.competitors)) putAlias.run(prefix, alias, at);
         }
     });
     // #272 (D-1): a league's last complete scoreboard window (every day of it answered): the span it covers, its oldest
