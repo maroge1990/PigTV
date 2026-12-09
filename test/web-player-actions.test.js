@@ -228,3 +228,34 @@ test('Codex r8 fix: after a reorder, Try again resolved by identity at the new p
     assert.equal(h.scheduled.length, 1);
     assert.equal(h.scheduled[0].channelItemId, '8', 'never the channel now at 7');
 });
+
+test('Codex r8 fix: Record this after a reorder and Try again takes the programme of the channel\'s identity, not a stale guide\'s row at its new position', async () => {
+    const vm = require('node:vm');
+    const now = Date.now();
+    let position = '7';
+    const h = await harness({ resolve: (n, body) => ({ status: 200, body: { strategy: 'transcode', container: 'hls', videoMode: 'copy',
+        url: `/api/transcode/s${n}/master.m3u8`, sessionId: `s${n}`, ...(body.stableId ? { channelId: position } : {}) } }) });
+    // the real Guide lookup over a guide loaded BEFORE the reorder: Football (sF) at 7, News (sN) at 8
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/components/EpgGuide.js'), 'utf8'), h.context);
+    const guide = Object.create(vm.runInContext('EpgGuide', h.context).prototype);
+    const football = [{ title: 'Football', description: '', startMs: now - 600000, stopMs: now + 5400000 }];
+    const news = [{ title: 'News', description: '', startMs: now - 600000, stopMs: now + 1200000 }];
+    guide.rows = [{ sourceId: 1, id: '7', stableId: 'sF', name: 'Sport', programmes: football }, { sourceId: 1, id: '8', stableId: 'sN', name: 'News', programmes: news }];
+    guide.byChannel = new Map([['1:7', football], ['1:8', news]]);
+    guide.byIdentity = new Map([['1:sF', football], ['1:sN', news]]);
+    guide.byTvgId = new Map(); guide.byName = new Map();
+    h.context.app.epgGuide = guide;
+    await h.player.play({ sourceId: 1, id: '7', stableId: 'sF', name: 'Sport' }, null);
+    position = '8'; // the reorder: Football is at 8 now (News moved away); the guide still says 8 is News
+    h.player.retry();
+    await h.clock.flush();
+    h.$('btn-record').click();
+    await h.clock.flush();
+    assert.equal(h.scheduled.length, 1);
+    assert.equal(h.scheduled[0].channelItemId, '8', 'the resolved position');
+    assert.equal(h.scheduled[0].title, 'Football');
+    assert.equal(h.scheduled[0].programEnd, football[0].stopMs, 'Football\'s end, not News\'s (which would cut it short)');
+    // the identity not in the guide at all, and another channel at its position: nothing from that row
+    guide.byIdentity.delete('1:sF');
+    assert.equal(guide.getCurrentProgramFor({ sourceId: 1, id: '8', stableId: 'sF' }), null);
+});
