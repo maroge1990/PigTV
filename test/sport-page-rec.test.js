@@ -202,3 +202,23 @@ test('spoilers: the table stays protected after ?period= to a week without the p
     assert.equal('spoiler' in other, false);
     assert.equal(other.standings.groups.length, 1);
 });
+
+// Codex sign-off of 0946 (medium): the F1 season guard took "Grand Prix" or "GP" anywhere in an untagged title as F1, so
+// a MotoGP race recording hid F1's results and standings all season. A title must name F1 and no other series.
+test('spoilers: an untagged MotoGP Grand Prix recording does not hide F1; one naming Formula 1 does', () => {
+    const f1Page = () => ({ available: true, weekend: { sessions: [{ id: 'race', card: 'espn:racing/f1:700', status: 'scheduled', start: NOW + 50 * H, top: null }] },
+        results: { kind: 'race', title: 'Last race', date: NOW - 7 * 24 * H, rows: [{ pos: 1, driver: 'Kimi Antonelli', points: 25 }] },
+        standings: { afterRound: 20, drivers: [{ pos: 1, name: 'Kimi Antonelli', points: 365 }], constructors: [] } });
+    const untagged = (title) => ({ spoilerFree: false, schedules: [], rules: [], rows: [row(30, null, { title, source_id: 7 })] });
+    const moto = apply('f1', f1Page(), untagged('MotoGP: Qatar Grand Prix - Race'), NOW);
+    assert.equal('spoiler' in moto, false);
+    assert.equal(moto.standings.drivers.length, 1);
+    for (const t of ['IndyCar: Grand Prix of Long Beach', 'Formula E: Mexico City E-Prix', 'F2 Feature Race - Monaco Grand Prix']) {
+        assert.equal('spoiler' in apply('f1', f1Page(), untagged(t), NOW), false, t);
+    }
+    assert.equal('spoiler' in apply('f1', f1Page(), untagged('Qatar Grand Prix'), NOW), false, 'race words alone are not F1');
+    const f1 = apply('f1', f1Page(), untagged('Formula 1 Mexico City Grand Prix - Race'), NOW);
+    assert.deepEqual(f1.spoiler, { hidden: true, reason: 'unwatched' });
+    assert.deepEqual(f1.standings.drivers, []);
+    assert.deepEqual(f1.results.rows, []);
+});

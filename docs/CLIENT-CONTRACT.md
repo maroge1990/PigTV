@@ -1471,7 +1471,9 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   `toPar`, `rounds` and `status` with the field by name, UFC `result` and `winner`; such an event carries
   `events[].hidden: true`). Since 0946 `unwatched` also when the side data's competition has a recording of this login
   not fully watched, whatever period is returned (`?period=`): C-T, C-Q and C-P, as C-Z's ladder guard judges it (a
-  recording naming a game under the league's ESPN paths, or naming none whose title names one of its teams or, F1, F1;
+  recording naming a game under the league's ESPN paths, or naming none whose title names one of its teams or, F1, F1 itself (F1, Formula 1:
+  since 0947 "Grand Prix" or "GP" alone is not F1, and a title naming another series, MotoGP, IndyCar, Formula E, F2…,
+  never is);
   the NFL from its season's 1 July, F1 its calendar year; a recording of a returned item not begun does not count);
   then only the side data is withheld and the returned items keep their scores unless themselves blocked.
   `spoilerFree` (the account's switch) or `unknown` (its recordings cannot be read): every

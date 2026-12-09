@@ -200,17 +200,24 @@ function competitionOf(kind, a) {
     }
     if (kind === 'f1') {
         const start = (a.weekend?.sessions || []).map(s => s.start).find(Number.isFinite);
-        return { prefixes: ['espn:racing/f1:'], words: B.F1_GUIDE_WORDS, since: Number.isFinite(start) ? Date.UTC(new Date(start).getUTCFullYear(), 0, 1) : null };
+        // Codex sign-off (medium): an untagged title counts only when it names F1 itself ("Grand Prix" or "GP" alone is
+        // every series': "MotoGP: Qatar Grand Prix - Race"), and never when it names another series (OTHER_SERIES)
+        return { prefixes: ['espn:racing/f1:'], words: F1_OWN_WORDS, since: Number.isFinite(start) ? Date.UTC(new Date(start).getUTCFullYear(), 0, 1) : null,
+            exclude: OTHER_SERIES };
     }
     return null;
 }
+
+const F1_OWN_WORDS = ['formula 1', 'formula one', 'f1', 'formula1'];
+const OTHER_SERIES = /\b(moto ?gp|moto ?[23]|indy ?car|nascar|supercars?|formula ?e|formula (?:2|3|two|three)|f[234]|wec|world endurance|le mans|imsa|btcc|dtm|w ?series|f1 academy|extreme e|wrc|rally)\b/i;
 
 function seasonBlocked(kind, answer, entries, ctx) {
     const guard = competitionOf(kind, answer);
     if (!guard || !ctx.index) return false;
     const ahead = new Set(entries.filter(x => x.card && !started(x.status)).map(x => x.card));
     const byGame = new Map([...ctx.index.byGame].filter(([id]) => !ahead.has(id)));
-    return require('./sportFrontBanners').competitionUnwatched({ ...ctx.index, byGame }, guard);
+    const unnamed = guard.exclude ? ctx.index.unnamed.filter(r => !guard.exclude.test(String(r.title || ''))) : ctx.index.unnamed;
+    return require('./sportFrontBanners').competitionUnwatched({ ...ctx.index, byGame, unnamed }, guard);
 }
 
 /**
