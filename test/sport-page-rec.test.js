@@ -351,3 +351,14 @@ test('rec: an expired linked schedule gives no will badge to its game or period'
     const open = apply('league', leaguePage(), { spoilerFree: false, rows: [], schedules: [{ ...expired, program_start: NOW + 5 * H, program_end: NOW + 7 * H }], rules: [] }, NOW);
     assert.equal(open.rounds[1].games[0].rec, 'will');
 });
+
+// Codex round 3 on r50-mainfix (medium): a raw DVR row whose cancel is under way (cancelling: 1, status still active)
+// protects nothing on a sport page.
+test('spoilers: a raw linked schedule being cancelled (cancelling: 1) protects nothing', () => {
+    const page = nflPage([nflGame('G', 'done', NOW - 6 * H, [30, 10])]);
+    const raw = linked('espn:football/nfl:G', NOW - H, { status: 'recording', cancelling: 1 });
+    const out = apply('nfl', page, { spoilerFree: false, rows: [], schedules: [raw], rules: [] }, NOW);
+    assert.notEqual(out.weeks[0].games[0].rec, 'unwatched');
+    assert.equal('spoiler' in out, false);
+    assert.equal(apply('nfl', page, { spoilerFree: false, rows: [], schedules: [{ ...raw, cancelling: 0 }], rules: [] }, NOW).weeks[0].games[0].rec, 'unwatched');
+});

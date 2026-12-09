@@ -1133,7 +1133,10 @@ account follows nothing; only the server's owner (its first admin account) takes
   carries no `scores` or `situation`. A schedule is due until its effective stop (an overrun's event stop included);
   one past it marks no card. Since 0954 a card is matched as C-Z matches an event, by its sides' names, codes and
   aliases too (a guide recording whose title names a side, on another channel, counts for a final with no channel);
-  `recordingCancelling` is kept for a schedule whose cancel is under way, which counts for no spoiler.
+  `recordingCancelling` is kept for a schedule whose cancel is under way, which counts for no spoiler. Since 0955 also
+  by the score collector's own aliases of its sides ("Spurs" for Tottenham Hotspur); and a card whose result is
+  withheld (this rule, or the schedules unreadable) carries its `progress` as with scores hidden (football's period 5,
+  the shoot-out, left out), whatever the account's spoiler switch.
 - C-R since 0392: `rails[]` puts the leagues with a game on now (`live`, `break`, `suspended`) first, then the rest, each
   part in the account's order (D-41); `sports[]` keeps the account's order (until 0427: C-R, D-43, moves them up too).
 - Since 0395 (#195): `UEFA` is three leagues, `Champions League`, `Europa League` and `Conference League` (a stored or
@@ -1497,7 +1500,8 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   evidence: its start still ahead, by its item here shown scheduled or by the score collector's catalogue, and no play
   the catalogue confirmed, which overrides a stale or delayed `scheduled`; unknown is protected. Since 0954 play is
   confirmed only by a live, break, suspended or finished state, never an unknown one). Since 0954 an item's or
-  period's `will` never comes from a schedule past its effective stop. Such a schedule
+  period's `will` never comes from a schedule past its effective stop. Since 0955 a schedule whose cancel is under way
+  counts for nothing here (nor on C-Z's banners). Such a schedule
   makes its begun game `unwatched` too, whatever channels it shows, where before it was `will`; since 0950 so does every
   active schedule C-R's channel and airing rules match to its card, each judged on its own, while it has no recording
   here or one not fully watched; since 0953 a schedule past its effective stop never marks a card nor counts);

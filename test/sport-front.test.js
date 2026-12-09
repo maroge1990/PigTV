@@ -728,3 +728,57 @@ test('sportDue: an unknown then scheduled F1 session ahead is not played (upcomi
     assert.equal(D.upcoming(nfl, now, { status: 'scheduled', start: now + 2 * H }, D.catalogRow), false);
     clearGames();
 });
+
+// Codex round 3 on r50-mainfix (high): a channel-less Tottenham final and an unwatched "Spurs Replay" during it: "Spurs"
+// is neither its display name nor its code, only the catalogue's alias, which front cards now match by too.
+test('front: a guide recording naming a side by a catalogue alias only ("Spurs") withholds a channel-less final\'s score', async () => {
+    clearGames();
+    const now = Date.now(), gid = 'espn:soccer/eng.1:618';
+    assert.equal((await call('/api/sports/pages/preferences', { sports: ['EPL'], teams: {}, spoilerFree: false })).status, 200);
+    const spurs = { id: '367', name: 'Tottenham Hotspur', aliases: ['Tottenham Hotspur', 'Spurs', 'TOT'], logo: null };
+    const fin = { state: 'finished', progress: { clock: "90'", period: 2 }, scores: ['2', '1'], situation: null };
+    dashboard.store().ingest([game(gid, 'EPL', now - 3 * H, [spurs, team('359', 'Arsenal')], live(['1', '1']))], now - 2.5 * H);
+    dashboard.store().ingest([game(gid, 'EPL', now - 3 * H, [spurs, team('359', 'Arsenal')], fin)], now - H);
+    const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
+    const rdb = load('db/recordingsDb');
+    const r = rdb.recordings.create({ scheduled_id: null, title: 'Spurs Replay', channel_name: 'B', channel_logo: null, source_id: 79,
+        channel_item_id: 'b', file_path: '/tmp/s.ts', started_at: now - 3 * H });
+    sql().prepare("UPDATE recordings SET status = 'completed', ended_at = ? WHERE id = ?").run(now - H, r.id);
+    try {
+        assert.equal((await front()).games.find(c => c.id === gid).scores, undefined);
+        sql().prepare('INSERT INTO recording_positions (recording_id, user_id, position_sec, watched, updated_at) VALUES (?, ?, ?, 1, ?)').run(r.id, ownerId, 7000, now);
+        assert.deepEqual((await front()).games.find(c => c.id === gid).scores, ['2', '1'], 'watched: the score shows');
+    } finally {
+        sql().prepare('DELETE FROM recording_positions WHERE recording_id = ?').run(r.id);
+        sql().prepare('DELETE FROM recordings WHERE id = ?').run(r.id);
+        clearGames();
+    }
+});
+
+// Codex round 3 on r50-mainfix (medium): a protected shoot-out (football period 5) never says "Pens", spoilers on, whether
+// the DVR protects it or the schedules cannot be read.
+test('front: a DVR-protected shoot-out, spoilers on, drops its period as hidden scores do; the fail-closed path too', async () => {
+    clearGames();
+    const now = Date.now(), gid = 'espn:soccer/eng.1:619';
+    assert.equal((await call('/api/sports/pages/preferences', { sports: ['EPL'], teams: {}, spoilerFree: false })).status, 200);
+    const pens = { state: 'live', progress: { clock: '', period: 5 }, scores: ['1', '1'], situation: null };
+    dashboard.store().ingest([game(gid, 'EPL', now - 2.5 * H, [team('367', 'Tottenham Hotspur'), team('359', 'Arsenal')], pens)], now - 100000);
+    assert.equal((await front()).games.find(c => c.id === gid).progress.period, 5, 'unprotected: as before');
+    const rdb = load('db/recordingsDb');
+    const made = rdb.scheduled.create({ title: 'Tottenham v Arsenal', description: null, source_id: 78, channel_item_id: 'a', channel_name: 'A',
+        channel_logo: null, program_start: now - 2.5 * H, program_end: now + H, pre_buffer_min: 0, post_buffer_min: 0, created_by: null, created_at: now - 3 * H });
+    sql().prepare("UPDATE scheduled_recordings SET sport_game_id = ?, status = 'recording' WHERE id = ?").run(gid, made.id);
+    const engine = load('services/recordingEngine');
+    const real = engine.listScheduled;
+    try {
+        const card = (await front()).games.find(c => c.id === gid);
+        assert.equal(card.scores, undefined);
+        assert.equal(card.progress.period, undefined);
+        engine.listScheduled = () => { throw new Error('database is locked'); };
+        assert.equal((await front()).games.find(c => c.id === gid).progress.period, undefined, 'fail closed');
+    } finally {
+        engine.listScheduled = real;
+        sql().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(made.id);
+        clearGames();
+    }
+});

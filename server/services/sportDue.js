@@ -27,7 +27,9 @@ const stopOfRow = (s) => (Number.isFinite(s?.stopsAt) ? s.stopsAt : recordingWin
 
 /** An active schedule not past its effective stop (one past it records nothing, even before it is marked missed). */
 function active(s, now) {
-    if (!s || !ACTIVE.has(s.status)) return false;
+    // Codex round 3 (medium): a raw DVR row whose cancel is under way (cancelling: 1, its status still active) records
+    // nothing for this; the listed row's `cancelling` status keeps C-R's marker (annotateRecordings) on its own
+    if (!s || !ACTIVE.has(s.status) || s.cancelling) return false;
     const stop = stopOfRow(s);
     return !(Number.isFinite(stop) && stop <= now);
 }
@@ -113,7 +115,20 @@ function catalogRow(id) {
     } catch { return null; }
 }
 
+/**
+ * Codex round 3 (high): the names the score collector's catalogue knows game `id`'s sides by (each competitor's name and
+ * aliases: "Spurs" for Tottenham), which a C-R card no longer carries; [] when unknown.
+ */
+function catalogNames(id) {
+    try {
+        const row = require('../db/sqlite').getDb().prepare('SELECT data FROM sports_dashboard_catalog WHERE id = ?').get(id);
+        const data = row ? JSON.parse(row.data) : null;
+        return (Array.isArray(data?.competitors) ? data.competitors : [])
+            .flatMap(c => [c?.name, ...(Array.isArray(c?.aliases) ? c.aliases : [])]).filter(n => typeof n === 'string' && n.trim());
+    } catch { return []; }
+}
+
 /** The account's active schedules (recordingsDb). Throws when they cannot be read: callers fail closed. */
 function readSchedules() { return require('../db/recordingsDb').scheduled.listUpcoming(); }
 
-module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, readSchedules, gameOf };
+module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, catalogNames, readSchedules, gameOf };

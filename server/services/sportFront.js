@@ -249,6 +249,15 @@ async function front({ userId, events, ended = null, now = Date.now(), matches =
 }
 
 /**
+ * A card whose result is withheld: no scores, no situation, and its progress as the dashboard projects it with scores
+ * hidden (Codex round 3, medium: football's period 5, the shoot-out, would say "Pens").
+ */
+function withheld(g) {
+    delete g.scores; delete g.situation;
+    if (g.progress && typeof g.progress === 'object') g.progress = require('./sportsDashboard').progressFor(g, g.progress, true);
+}
+
+/**
  * Codex on r50-mainfix (high): each begun card's watch state for this account, as the banners and the sport pages judge
  * it (sportFrontBanners.watchOf over the full card, then sportDue.stateOf over every eligible schedule of it: a due one
  * linked by game id, each one matched to its card on its own). A due linked schedule its channels did not match marks
@@ -265,9 +274,11 @@ function dueOnCards(games, schedules, userId, now) {
         if (linked.length && !g.recording) g.recording = { scheduleId: linked[0].id, status: linked[0].status, ruleId: linked[0].rule_id ?? null };
         // the banners' own target for a card (sportFrontBanners.cardTarget): its sides' names and aliases too, so a guide
         // recording whose title names a side counts on a card without channels (a final), as on the banners
-        const target = B.cardTarget(g, now) || { id: g.id, card: g, start: g.start, end: g.end, status: g.status, names: [] };
+        const base = B.cardTarget(g, now) || { id: g.id, card: g, start: g.start, end: g.end, status: g.status, names: [] };
+        // Codex round 3 (high): and the catalogue's own aliases of its sides ("Spurs"), as the banners merge the schedule's
+        const target = { ...base, names: [...new Set([...(base.names || []), ...D.catalogNames(g.id)])] };
         const state = D.stateOf(B.watchOf(index, target, now).state, target, { schedules, index, now });
-        if (state === 'unwatched' || state === 'partial') { delete g.scores; delete g.situation; }
+        if (state === 'unwatched' || state === 'partial') withheld(g);
     }
 }
 
@@ -287,7 +298,7 @@ async function withRecordings(games, { userId = null, now = Date.now() } = {}) {
         // #334 (D-66, Codex high): which games record is unknown, so any of them may be recording: fail closed, no game
         // in this answer carries a score or a situation (as spoiler-free), whichever client reads it.
         console.warn('[Sports] recordings on the front page, scores withheld:', err.message);
-        for (const g of games) { delete g.scores; delete g.situation; }
+        for (const g of games) withheld(g);
         return;
     }
     try {

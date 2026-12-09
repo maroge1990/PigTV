@@ -863,3 +863,13 @@ test('spoilers: the schedules unreadable: every result, score and ladder hidden 
         assert.ok(b.events.every(e => e.result === null && e.score === null));
     }
 });
+
+// Codex round 3 on r50-mainfix (medium): a raw DVR row being cancelled (cancelling: 1, still `recording`) hides nothing.
+test('spoilers: a raw linked schedule being cancelled hides no result and no ladder', async () => {
+    const raw = dueReplay(id(3), { status: 'recording', program_start: NOW - H, cancelling: 1 });
+    const out = arsenal(await banners({ schedules: () => [raw] }));
+    assert.equal(out.events.find(x => x.id === id(3)).result, 'L');
+    assert.ok(out.ladder);
+    const live = arsenal(await banners({ schedules: () => [{ ...raw, cancelling: 0 }] }));
+    assert.equal(live.events.find(x => x.id === id(3)).result, null);
+});
