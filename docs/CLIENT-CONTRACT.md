@@ -1455,8 +1455,11 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
 ```
 
 - Items: C-T `rounds[].games[]`, C-Q `weeks[].games[]`, C-P `weekend.sessions[]`, C-S `lead`, `series.matches[]` and
-  `others[]`, C-V `events[]`. `unwatched` / `partial`: this login's recordings of the item, matched by its card id as
-  C-Z's `watch` (by game id, through its schedule, or a guide recording overlapping its airing); `watched` is null.
+  `others[]`, C-V `events[]`. `unwatched` / `partial`: this login's recordings of the item, matched as C-Z's `watch`
+  matches a banner's (since 0943): by game id; through the schedule recording it on one of the item's `channels` (as
+  C-R's `recording`; one still recording with no recording row yet is `unwatched`); an untagged guide recording whose
+  airing overlaps the item's on one of its channels, or overlaps its time with a title naming a side (C-T and C-S team
+  names, C-Q nicknames and codes) or the C-V event; an F1 guide recording by C-Z's F1 rules. `watched` is null.
   `will`: an upcoming schedule (scheduled or waiting) or an enabled game rule naming the item's card id. Else null.
 - A period of one event (a Test day, a tennis or golf round, a UFC card part) takes the event's recordings whose airing
   overlaps the period's time (its `start` to the next period's start, else its `end`, else a day), else a schedule

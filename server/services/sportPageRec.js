@@ -43,16 +43,47 @@ function contextOf({ rows, schedules = [], rules = [] }, now) {
         will.get(game).push(Number.isFinite(s.program_start) ? s.program_start : null);
     }
     for (const r of rules || []) if (r?.kind === 'game' && r.enabled && r.gameId && !will.has(r.gameId)) will.set(r.gameId, [null]);
-    return { index, will, now, banners };
+    return { index, will, now, banners, schedules: schedules || [] };
 }
 
-/** An item's state by its card id. */
-function recOf(card, ctx) {
-    if (!card || !ctx.index) return null;
-    const state = ctx.banners.watchOf(ctx.index, { id: card }, ctx.now).state;
-    if (BLOCKING.has(state)) return state;
-    return ctx.will.has(card) ? 'will' : null;
+const HOUR_MS = 3600 * 1000;
+/**
+ * Codex review of round 50 (high): an item as the banners match it (sportFrontBanners.watchOf's target, as gameEvent
+ * builds one): its card id, its channels and, as C-R's annotateRecordings finds it, the schedule recording it on one
+ * of them (`card.recording.scheduleId`), its airing (start, end) and its sides' names, so an untagged guide recording of
+ * it (no game id) counts, as on the front page's banners.
+ */
+function targetOf(x, ctx) {
+    const it = x.item || {};
+    const channels = Array.isArray(it.channels) ? it.channels : [];
+    const start = Number.isFinite(it.start) ? it.start : null;
+    const end = Number.isFinite(it.end) && start !== null && it.end > start ? it.end : null;
+    const card = { id: x.card, channels };
+    if (channels.length && start !== null && ctx.schedules.length) {
+        const pseudo = { id: x.card, channels, events: [{ start, end: end ?? start + 4 * HOUR_MS }] };
+        require('./sportFront').annotateRecordings([pseudo], ctx.schedules.map(r => ({ ...r, gameId: r.gameId ?? r.sport_game_id ?? null })));
+        if (pseudo.recording) card.recording = pseudo.recording;
+    }
+    return { id: x.card, card, start, end, status: x.status || null, names: x.names || [], ...(x.f1 ? { f1: x.f1 } : {}) };
 }
+
+/** An item's state (`x`: a KINDS entry): this login's recordings of it, matched as the banners match them. */
+function recOf(x, ctx) {
+    if (!x?.card || !ctx.index) return null;
+    const state = ctx.banners.watchOf(ctx.index, targetOf(x, ctx), ctx.now).state;
+    if (BLOCKING.has(state)) return state;
+    return ctx.will.has(x.card) ? 'will' : null;
+}
+
+// the names a recording's title may call a side by (as the banners' ladders: teamAliases, nflAliases)
+const sideNames = (t, fallback) => (t ? require('./sportFrontBanners').teamAliases({ ...t, displayName: t.name, shortDisplayName: t.full,
+    abbreviation: t.abbr }) : fallback ? [fallback] : []);
+const leagueNames = (a, g) => [...new Set([g.home, g.away].flatMap(s => sideNames(a.teams?.[s?.id], s?.abbr)))];
+const nflNames = (a, g) => [...new Set([g.home, g.away].flatMap(s => (a.teams?.[s?.abbr]
+    ? require('./sportFrontBanners').nflAliases(a.teams[s.abbr]) : [])))];
+const cricketNames = (m) => [...new Set((m.teams || []).flatMap(t => sideNames(t && { ...t, full: null }, null)))];
+const f1Spans = (a) => ({ spans: (a.weekend?.sessions || []).filter(s => Number.isFinite(s.start))
+    .map(s => [s.start, Number.isFinite(s.end) ? s.end : s.start + 2 * HOUR_MS]) });
 
 /** An event's state within [from, to): its recordings whose airing starts there, else a schedule for it starting there. */
 function recIn(card, from, to, ctx) {
@@ -71,17 +102,17 @@ const started = (status) => ON.has(status) || OVER.has(status);
 
 /** Items of one answer, by kind: [{ item, period, card, status, clear(item) }] (clear: the item without its result). */
 const KINDS = {
-    league: (a) => (a.rounds || []).flatMap(r => (r.games || []).map(g => ({ item: g, period: r.key, card: g.card, status: g.status,
+    league: (a) => (a.rounds || []).flatMap(r => (r.games || []).map(g => ({ item: g, period: r.key, card: g.card, status: g.status, names: leagueNames(a, g),
         clear: (x) => ({ ...x, home: { ...x.home, score: null }, away: { ...x.away, score: null } }) }))),
-    nfl: (a) => (a.weeks || []).flatMap(w => (w.games || []).map(g => ({ item: g, period: w.key, card: g.card, status: g.status,
+    nfl: (a) => (a.weeks || []).flatMap(w => (w.games || []).map(g => ({ item: g, period: w.key, card: g.card, status: g.status, names: nflNames(a, g),
         clear: (x) => ({ ...x, home: { ...x.home, score: null }, away: { ...x.away, score: null }, situation: null }) }))),
-    f1: (a) => (a.weekend?.sessions || []).map(s => ({ item: s, period: s.id, card: s.card, status: s.status, clear: (x) => ({ ...x, top: null }) })),
+    f1: (a) => (a.weekend?.sessions || []).map(s => ({ item: s, period: s.id, card: s.card, status: s.status, f1: f1Spans(a), clear: (x) => ({ ...x, top: null }) })),
     cricket: (a) => [
-        ...(a.lead ? [{ item: a.lead, period: null, card: a.lead.card, status: a.lead.status,
+        ...(a.lead ? [{ item: a.lead, period: null, card: a.lead.card, status: a.lead.status, names: cricketNames(a.lead),
             clear: (x) => ({ ...x, innings: (x.innings || []).map(() => []), summary: null, crease: null }) }] : []),
         ...(a.series?.matches || []).map(m => ({ item: m, period: m.id, card: m.card, status: m.status, clear: (x) => ({ ...x, result: null }) })),
-        ...(a.others || []).map(m => ({ item: m, period: null, card: m.card, status: m.status, clear: (x) => ({ ...x, scores: null, line: null }) }))],
-    events: (a) => (a.events || []).map(e => ({ item: e, period: null, card: e.id, status: e.status, clear: (x) => clearEvent(x) }))
+        ...(a.others || []).map(m => ({ item: m, period: null, card: m.card, status: m.status, names: cricketNames(m), clear: (x) => ({ ...x, scores: null, line: null }) }))],
+    events: (a) => (a.events || []).map(e => ({ item: e, period: null, card: e.id, status: e.status, names: e.name ? [e.name] : [], clear: (x) => clearEvent(x) }))
 };
 
 /** An event without its results (as sportPageEvents' delayed view): sets, winners, positions, scores to par, bout results. */
@@ -118,7 +149,7 @@ function apply(kind, answer, sources, now = Date.now()) {
     if (!answer || answer.available !== true || !KINDS[kind]) return answer;
     const ctx = contextOf(sources, now);
     const unknown = !ctx.index;
-    const entries = KINDS[kind](answer).map(x => ({ ...x, rec: unknown ? null : recOf(x.card, ctx) }));
+    const entries = KINDS[kind](answer).map(x => ({ ...x, rec: unknown ? null : recOf(x, ctx) }));
     const blocked = entries.filter(x => BLOCKING.has(x.rec) && started(x.status));
     const reason = unknown ? 'unknown' : sources.spoilerFree ? 'spoilerFree' : blocked.length ? 'unwatched' : null;
     const all = reason === 'spoilerFree' || reason === 'unknown';

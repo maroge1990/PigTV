@@ -88,3 +88,37 @@ test('NFL standings, F1 results and standings, and a UFC card part from the reco
 test('an unavailable page is answered as it is', () => {
     assert.deepEqual(apply('league', { available: false }, { spoilerFree: true, rows: null }, NOW), { available: false });
 });
+
+// Codex review of round 50 (high, H1): the page matched a recording by game id only, so an untagged guide recording of a
+// game (no game id: recorded from the guide) counted as unwatched on the front pages
+
+// Codex review of round 50 (high, H1): the page matched a recording by game id only, so an untagged guide recording of a
+// game (no game id: recorded from the guide) counted as unwatched on the front page's banners but not on the league
+// page, which sent both final scores. Items are now matched as the banners match them (watchOf's whole target).
+test('rec: an untagged guide recording counts, by its channel and airing, by a side named in its title, or by its schedule', () => {
+    const ch = { sourceId: 1, id: '5', stableId: null, name: 'Sky Sports', start: NOW - 20 * H, end: NOW - 18 * H };
+    const page = () => {
+        const p = leaguePage();
+        p.teams = { h: { id: 'h', abbr: 'ARS', name: 'Arsenal', full: 'Arsenal' }, a: { id: 'a', abbr: 'CHE', name: 'Chelsea', full: 'Chelsea' } };
+        p.rounds[0].games[0] = { ...p.rounds[0].games[0], home: { id: 'h', abbr: 'ARS', score: '2' }, away: { id: 'a', abbr: 'CHE', score: '1' }, channels: [ch] };
+        return p;
+    };
+    const check = (out, why) => {
+        const g = out.rounds[0].games[0];
+        assert.equal(g.rec, 'unwatched', why);
+        assert.deepEqual(out.spoiler, { hidden: true, reason: 'unwatched' }, why);
+        assert.deepEqual([g.home.score, g.away.score], [null, null], why);
+    };
+    // on the game's channel during its airing, titled as the guide titles it
+    check(apply('league', page(), { spoilerFree: false, rows: [row(20, null, { title: 'Premier League Live' })], schedules: [], rules: [] }, NOW), 'channel');
+    // on another channel, its title naming a side, overlapping the game
+    check(apply('league', page(), { spoilerFree: false, rows: [row(21, null, { title: 'Arsenal v Chelsea', source_id: 2, channel_item_id: '9' })],
+        schedules: [], rules: [] }, NOW), 'title');
+    // the schedule C-R matches to the card (still recording, no row of it yet: a part not watched)
+    check(apply('league', page(), { spoilerFree: false, rows: [], rules: [], schedules: [{ id: 7, status: 'recording', source_id: 1, channel_item_id: '5',
+        channel_stable_id: null, program_start: NOW - 20 * H, program_end: NOW - 18 * H, sport_game_id: null }] }, NOW), 'schedule');
+    // a recording of something else on another channel is not the game's
+    const other = apply('league', page(), { spoilerFree: false, rows: [row(22, null, { title: 'Film', source_id: 2, channel_item_id: '9' })], schedules: [], rules: [] }, NOW);
+    assert.equal('spoiler' in other, false);
+    assert.equal(other.rounds[0].games[0].home.score, '2');
+});
