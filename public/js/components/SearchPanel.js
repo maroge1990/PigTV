@@ -150,13 +150,14 @@ class SearchPanel {
             const start = ch?.start ?? item.start, end = ch?.end ?? item.end;
             const onNow = start <= now && end > now;
             const meta = `${e(item.league || 'Sport')} · ${e(when(start, end))}${ch ? ` · ${e(ch.name)}` : ''}`;
-            return row(logo(ch?.logo), item.title, meta, onNow ? SearchPanel.badge('live') : '',
+            return row(logo(ch?.logo), item.title, meta, onNow ? SearchPanel.liveMark(true) : '',
                 (onNow && ch ? button('watch', 'Watch') : '') + (ch ? button('record', 'Record') : ''));
         }
         if (kind === 'programme') {
             const ch = item.channel || {};
             const onNow = item.start <= now && item.end > now;
-            const badges = (item.live ? SearchPanel.badge('live') : '') + (item.new ? SearchPanel.badge('new') : '');
+            // N7: a provider's live flag is red only once the programme is on air; before it starts it is grey, no dot
+            const badges = (item.live ? SearchPanel.liveMark(onNow) : '') + (item.new ? SearchPanel.badge('new') : '');
             const episode = [item.episode, item.subtitle].filter(Boolean).map(e).join(' · ');
             const meta = [episode, e(when(item.start, item.end)), e(ch.name || '')].filter(Boolean).join(' · ');
             return row(logo(item.image || ch.logo), item.title, meta, badges,
@@ -172,8 +173,14 @@ class SearchPanel {
     }
 
     static badge(kind) {
-        const text = { live: 'LIVE', new: 'NEW', rec: 'REC' }[kind];
+        const text = { new: 'NEW', rec: 'REC' }[kind];
         return `<span class="search-badge search-badge-${kind}">${text}</span> `;
+    }
+
+    /** D-85 (S1): live is a red dot and the red word "Live", never a badge; not yet on air (N7) the word is grey, no dot. */
+    static liveMark(onAir) {
+        return onAir ? '<span class="search-live"><span class="live-dot" aria-hidden="true"></span>Live</span> '
+            : '<span class="search-live is-upcoming">Live</span> ';
     }
 
     onClick(e) {

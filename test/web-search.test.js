@@ -75,7 +75,10 @@ test('the groups in order (Teams, Games, Programmes, Channels, Recordings), badg
     const order = ['Teams', 'Games', 'Programmes', 'Channels', 'Recordings'].map((t) => html.indexOf(`<h3 class="search-group-title">${t}</h3>`));
     assert.ok(order.every((i) => i >= 0), 'every group');
     assert.deepEqual([...order].sort((a, b) => a - b), order, 'in that order');
-    assert.match(html, /search-badge-live">LIVE<\/span> <span class="search-badge search-badge-new">NEW<\/span> Doctor Who/);
+    // D-85 (S1): live is a red dot and "Live", never a LIVE badge
+    assert.match(html, /<span class="search-live"><span class="live-dot" aria-hidden="true"><\/span>Live<\/span> <span class="search-badge search-badge-new">NEW<\/span> Doctor Who/);
+    assert.doesNotMatch(html, />LIVE</);
+    assert.doesNotMatch(html, /search-badge-live/);
     assert.equal((html.match(/search-badge-new/g) || []).length, 1, 'new: false is no badge');
     assert.match(html, /S2 E5 · The &lt;Star&gt; Beast/);
     assert.match(html, /BBC &lt;One&gt;/);
@@ -213,4 +216,15 @@ test('opening the window draws the query box and the hint; typing waits for a pa
     assert.deepEqual(JSON.parse(store.pigtvRecentSearches), ['doctor']);
     panel.close();
     assert.equal(document.modals.length, 0);
+});
+
+test('N7 (D-85): a provider\'s live flag on a programme not yet on air is grey "Live" with no dot; a game on now is red', () => {
+    const { panel } = browser();
+    panel.query = 'who';
+    panel.answer = { q: 'who', programmes: [{ channel, title: 'Later Live', start: NOW + H, end: NOW + 2 * H, live: true }],
+        events: [{ id: 'e2', title: 'On Now Game', league: 'NBA', start: NOW - H, end: NOW + H, channels: [{ ...channel, start: NOW - H, end: NOW + H }] }] };
+    const html = panel.resultsHtml();
+    assert.match(html, /<span class="search-live is-upcoming">Live<\/span> Later Live/);
+    assert.doesNotMatch(html.slice(html.indexOf('Programmes')), /live-dot/);
+    assert.match(html, /<span class="search-live"><span class="live-dot" aria-hidden="true"><\/span>Live<\/span> On Now Game/);
 });

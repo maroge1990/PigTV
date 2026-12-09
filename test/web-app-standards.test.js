@@ -100,3 +100,34 @@ test('S5: no search result row carries a rose button: every row action is second
     const src = read('js/components/SearchPanel.js');
     assert.doesNotMatch(src, /btn-primary/);
 });
+
+test('S1: one red live dot; Search draws live as a dot and red "Live", no rose LIVE badge left in the CSS', () => {
+    const dot = body('main', '.live-dot');
+    assert.deepEqual(decl(dot, 'background'), ['var(--color-error)']);
+    assert.match(decl(dot, 'border-radius').join(), /50%/);
+    assert.deepEqual(decl(body('main', '.search-live'), 'color'), ['var(--color-error-text)']);
+    assert.deepEqual(decl(body('main', '.search-live.is-upcoming'), 'color'), ['var(--color-text-secondary)'], 'N7: not yet on air, grey');
+    assert.equal(SHEETS.main.filter(r => r.selectors.some(s => s.includes('search-badge-live'))).length, 0);
+});
+
+test('S1: Go to live at the edge is the state, red dot and red "Live", never dimmed; behind, "Go to live" with no dot', () => {
+    const at = body('main', '#btn-go-live.at-live');
+    assert.doesNotMatch(at, /opacity/, 'not dimmed at the edge');
+    assert.deepEqual(decl(at, 'color'), ['var(--color-error-text)']);
+    assert.deepEqual(decl(body('main', '#btn-go-live.at-live .live-dot'), 'background'), ['var(--color-error)']);
+    assert.deepEqual(decl(body('main', '#btn-go-live'), 'color'), ['var(--media-text)'], 'behind: white');
+    const hidden = SHEETS.main.filter(r => /display:\s*none/.test(r.body)).flatMap(r => r.selectors);
+    assert.ok(hidden.includes('#btn-go-live .live-dot'), 'behind: no dot');
+    assert.ok(hidden.includes('#btn-go-live .live-label') && hidden.includes('#btn-go-live.at-live .go-live-label'), 'one word at a time');
+    const html = read('index.html');
+    const btn = html.slice(html.indexOf('id="btn-go-live"'), html.indexOf('</button>', html.indexOf('id="btn-go-live"')));
+    assert.match(btn, /<span class="live-label">Live<\/span>/);
+    assert.match(btn, /<span class="go-live-label">Go to live<\/span>/);
+    assert.doesNotMatch(btn, /LIVE/);
+});
+
+test('S1 (Q6 A): Settings › Sport preview marks a live event with the red dot and red "Live"', () => {
+    const src = read('js/pages/settings/SportPreview.js');
+    assert.match(src, /<span class="status-event status-live"><span class="live-dot" aria-hidden="true"><\/span>Live<\/span>/);
+    assert.deepEqual(decl(body('main', '.status-live'), 'color'), ['var(--color-error-text)']);
+});

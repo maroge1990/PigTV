@@ -536,3 +536,19 @@ test('#276 one rose button (btn-primary) per screen; a per-row action is never r
 });
 
 module.exports = { breToRegExp, matcher, ROWS };
+
+// D-85 (S1, N2): live is "Live" with a red dot, never a LIVE badge or capitals, outside the Sport pages (their own batch).
+test('D-85: no "LIVE" word drawn by the web app outside SportView.js and SportsPage.js', () => {
+    const files = [];
+    const walk = (dir) => fs.readdirSync(path.join(__dirname, '../public', dir), { withFileTypes: true }).forEach((d) => {
+        const rel = `${dir}/${d.name}`;
+        if (d.isDirectory()) walk(rel); else if (d.name.endsWith('.js') && !/SportView\.js$|SportsPage\.js$/.test(d.name)) files.push(rel);
+    });
+    walk('js');
+    const hits = [];
+    for (const f of [...files, 'index.html']) {
+        const src = read(f).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+        for (const m of src.matchAll(/>\s*LIVE\s*<|['"`]LIVE['"`]|['"`]LIVE[ ·]/g)) hits.push(`${f}: ${m[0]}`);
+    }
+    assert.deepEqual(hits, []);
+});

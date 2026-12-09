@@ -91,7 +91,7 @@ Object.assign(SettingsPage.prototype, {
                 : '';
             return `
                 <tr class="sports-event-row">
-                    <td><span class="pig-amount">${e(this.sportsTime(ev))}</span>${ev.live ? ' <span class="status-event status-failure">Live</span>' : ''}</td>
+                    <td><span class="pig-amount">${e(this.sportsTime(ev))}</span>${ev.live ? ' <span class="status-event status-live"><span class="live-dot" aria-hidden="true"></span>Live</span>' : ''}</td>
                     <td>${e(ev.title)}${titles}</td>
                     <td>${e(ev.league)}</td>
                     <td>${e(rules[ev.rule] || ev.rule || '–')}${ev.match ? `<div class="setting-hint">${e(ev.match)}</div>` : ''}${ev.kindRule ? `<div class="setting-hint">${e(ev.kindRule)}</div>` : ''}</td>
