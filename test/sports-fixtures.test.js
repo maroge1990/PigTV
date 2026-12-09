@@ -684,6 +684,26 @@ test('0496: ESPN\'s F1 session matches a place spelt without accents or by its c
     assert.equal(classify.samePlace('F1', place('Qatar Airways Miami Grand Prix'), place('Formula 1: Miami Grand Prix')), true);
 });
 
+// #377 (0964, Codex validation of 0963, medium): 0963 added the season's other title sponsors to the place cleanup, so
+// "Pirelli Grand Prix" is no place at all; ESPN's check must not take that for a wildcard. Flagged previously shown at
+// the Barcelona kickoff, it stays the replay it was before 0963 (the guide's flag decides); a bare session title is unchanged.
+test('0964: a guide title whose place is only a sponsor ("Pirelli Grand Prix") is no Grand Prix for ESPN\'s check', () => {
+    const race = Date.parse('2026-06-14T13:00Z'), at = Date.parse('2026-06-14T08:00Z');
+    const fixture = (name, start) => ({ start, end: null, teamsAliases: null, session: { id: 'race', label: 'Race' },
+        location: classify.parseTitle(name).location });
+    const snap = new Map([['F1', { fixtures: [fixture('MSC Cruises Barcelona-Catalunya Grand Prix', race)], teamsAliases: [],
+        coverage: { from: at - 36 * H, to: at + 72 * H, at } }]]);
+    const pirelli = airing('Pirelli Grand Prix', race, { league: 'F1', channel: 'Sky Sports F1' });
+    pirelli.flags = classify.FLAGS.PREVIOUSLY_SHOWN;
+    const [kind] = resolve(snap, at, pirelli);
+    assert.doesNotMatch(kind, /ESPN: the session started/, 'not taken for the Barcelona race');
+    assert.match(kind, /^replay: /, 'the guide\'s previously-shown flag decides');
+    const place = (t) => classify.parseTitle(t).location;
+    assert.equal(classify.samePlace('F1', place('Pirelli Grand Prix'), place('MSC Cruises Barcelona-Catalunya Grand Prix')), false);
+    assert.equal(classify.samePlace('F1', [], place('MSC Cruises Barcelona-Catalunya Grand Prix')), true, 'a bare title: as before');
+    assert.equal(classify.samePlace('F1', place('MSC Cruises Barcelona GP'), place('MSC Cruises Barcelona-Catalunya Grand Prix')), true);
+});
+
 test('#282: the schedule read\'s games carry the collector\'s ids, teams with ids and badges, and no state', async () => {
     const now = Date.parse('2026-09-27T12:00Z');
     await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': readFx('teams-nfl'),

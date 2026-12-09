@@ -757,6 +757,10 @@ function samePlace(league, a, b) {
     if (league === 'F1') {
         // 0497 (0496 Codex round 1 and its check, high): sponsors dropped for both the weekend and the words.
         fa = f1PlaceWords(a); fb = f1PlaceWords(b);
+        // #377 (0964, Codex validation of 0963, medium): a place the sponsor cleanup emptied ("Pirelli Grand Prix") is no
+        // place, never a wildcard: nothing is concluded from it (ESPN's live check leaves the guide's replay flag to
+        // decide). A location empty as given (a bare session title) keeps locationMatch's wildcard as before.
+        if ((a.length && !fa.length) || (b.length && !fb.length)) return false;
         // Both name a known weekend: those decide, so a shared stray word never joins two Grands Prix.
         const ga = placeGroups(fa), gb = placeGroups(fb);
         if (ga.size && gb.size) return [...ga].some(g => gb.has(g));

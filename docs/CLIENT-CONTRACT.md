@@ -1529,7 +1529,8 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   place ("Qatar Airways Grand Prix Highlights"), and a rival series is recognised however it is punctuated ("Moto-GP",
   "Formula-2", "Indy-Car"). Since 0963 the race's own ESPN title (sponsored) is compared with the guide title by the
   guide join's own place test, sponsors dropped on both sides ("MSC Cruises Barcelona GP" is the Barcelona-Catalunya
-  Grand Prix; "MSC Cruises GP" names no race), and the guide join no longer takes a sponsor-only title for any race. Such a schedule
+  Grand Prix; "MSC Cruises GP" names no race), and the guide join no longer takes a sponsor-only title for any race;
+  since 0964 nor does ESPN's live check (a "Pirelli Grand Prix" listing keeps the guide's replay flag). Such a schedule
   makes its begun game `unwatched` too, whatever channels it shows, where before it was `will`; since 0950 so does every
   active schedule C-R's channel and airing rules match to its card, each judged on its own, while it has no recording
   here or one not fully watched; since 0953 a schedule past its effective stop never marks a card nor counts);
