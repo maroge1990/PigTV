@@ -132,6 +132,7 @@
         }
       ],
       "name": "Guangzhou Open",
+      "rec": null,
       "start": 1792728000000,
       "status": "live",
       "venue": {
@@ -308,6 +309,7 @@
         }
       ],
       "name": "Chennai Open",
+      "rec": null,
       "start": 1793419200000,
       "status": "live",
       "venue": {
@@ -327,6 +329,7 @@
       "key": "Round 2",
       "label": "Round 2",
       "live": 0,
+      "rec": null,
       "selected": true,
       "start": 1793250000000,
       "state": "upcoming",
@@ -337,6 +340,7 @@
       "key": "Quarterfinal",
       "label": "Quarters",
       "live": 0,
+      "rec": null,
       "selected": false,
       "start": 1793175900000,
       "state": "upcoming",

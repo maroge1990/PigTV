@@ -1,0 +1,159 @@
+'use strict';
+/**
+ * #377 (round 50, C-AA): a sport page's per-account recording state and spoilers, laid over the shared (cached) page at
+ * the route layer, never kept with it.
+ *
+ *   items    each game, session, match or event with a C-R card id gains `rec`: "unwatched" | "partial" (this login's
+ *            recordings of it, matched as the front page's banners match them: sportFrontBanners.watchOf) | "will" (an
+ *            upcoming schedule or a waiting game rule naming it) | null ("watched" and nothing are null)
+ *   periods  each gains `rec`: the strongest of its items' (unwatched > partial > will); a period of one event (a Test
+ *            day, a tennis or golf round, a UFC card part) from the event's recordings whose airing falls in the period
+ *   spoiler  { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } when the account is spoiler-free, has a
+ *            finished or live item here `unwatched` or `partial`, or its recordings cannot be read. Then those items'
+ *            results and scores are null (every item's when spoiler-free or unknown), and the side data (table,
+ *            standings, results, series, an event's draw or leaderboard) carries `hidden: true`. Absent otherwise.
+ *
+ * A true freeze at the last fully watched point is not done here (round 50's OPEN-QUESTIONS Q1).
+ */
+const RANK = { unwatched: 3, partial: 2, will: 1 };
+const BLOCKING = new Set(['unwatched', 'partial']);
+const strongest = (list) => list.reduce((best, r) => ((RANK[r] || 0) > (RANK[best] || 0) ? r : best), null);
+const DAY_MS = 24 * 3600 * 1000;
+
+/** The sources for one account: { spoilerFree, rows, schedules, rules } (rows null when the recordings cannot be read). */
+function sourcesFor(userId) {
+    let spoilerFree = false;
+    try { spoilerFree = require('./sportPagePrefs').follows(userId).spoilerFree === true; } catch { spoilerFree = false; }
+    let rows = null, schedules = [], rules = [];
+    try { rows = require('../db/recordingsDb').recordings.watchRows(userId); } catch (err) { console.warn('[Sports] page recordings unreadable, results withheld:', err.message); }
+    try { schedules = require('../db/recordingsDb').scheduled.listUpcoming(); } catch { schedules = []; }
+    try { rules = require('./recordingRules').list(); } catch { rules = []; }
+    return { spoilerFree, rows, schedules, rules };
+}
+
+/** The context the item and period states come from. */
+function contextOf({ rows, schedules = [], rules = [] }, now) {
+    const banners = require('./sportFrontBanners');
+    const index = rows ? banners.watchIndex(rows) : null;
+    const will = new Map(); // card id -> [program_start]
+    for (const s of schedules || []) {
+        const game = s?.gameId ?? s?.sport_game_id;
+        if (!game || !['scheduled', 'waiting'].includes(s.status)) continue;
+        if (!will.has(game)) will.set(game, []);
+        will.get(game).push(Number.isFinite(s.program_start) ? s.program_start : null);
+    }
+    for (const r of rules || []) if (r?.kind === 'game' && r.enabled && r.gameId && !will.has(r.gameId)) will.set(r.gameId, [null]);
+    return { index, will, now, banners };
+}
+
+/** An item's state by its card id. */
+function recOf(card, ctx) {
+    if (!card || !ctx.index) return null;
+    const state = ctx.banners.watchOf(ctx.index, { id: card }, ctx.now).state;
+    if (BLOCKING.has(state)) return state;
+    return ctx.will.has(card) ? 'will' : null;
+}
+
+/** An event's state within [from, to): its recordings whose airing starts there, else a schedule for it starting there. */
+function recIn(card, from, to, ctx) {
+    if (!card || !ctx.index || !Number.isFinite(from)) return null;
+    const rows = (ctx.index.byGame.get(card) || []).filter(r => {
+        const a = ctx.banners.airingOf(r, ctx.now);
+        return a && a.end > from && a.start < to;
+    });
+    if (rows.length) return rows.every(r => r.watched) ? null : rows.some(r => r.watched || r.position_sec > 0) ? 'partial' : 'unwatched';
+    return (ctx.will.get(card) || []).some(t => t === null ? false : t >= from && t < to) ? 'will' : null;
+}
+
+const ON = new Set(['live', 'break', 'suspended']);
+const OVER = new Set(['done', 'finished']);
+const started = (status) => ON.has(status) || OVER.has(status);
+
+/** Items of one answer, by kind: [{ item, period, card, status, clear(item) }] (clear: the item without its result). */
+const KINDS = {
+    league: (a) => (a.rounds || []).flatMap(r => (r.games || []).map(g => ({ item: g, period: r.key, card: g.card, status: g.status,
+        clear: (x) => ({ ...x, home: { ...x.home, score: null }, away: { ...x.away, score: null } }) }))),
+    nfl: (a) => (a.weeks || []).flatMap(w => (w.games || []).map(g => ({ item: g, period: w.key, card: g.card, status: g.status,
+        clear: (x) => ({ ...x, home: { ...x.home, score: null }, away: { ...x.away, score: null }, situation: null }) }))),
+    f1: (a) => (a.weekend?.sessions || []).map(s => ({ item: s, period: s.id, card: s.card, status: s.status, clear: (x) => ({ ...x, top: null }) })),
+    cricket: (a) => [
+        ...(a.lead ? [{ item: a.lead, period: null, card: a.lead.card, status: a.lead.status,
+            clear: (x) => ({ ...x, innings: (x.innings || []).map(() => []), summary: null, crease: null }) }] : []),
+        ...(a.series?.matches || []).map(m => ({ item: m, period: m.id, card: m.card, status: m.status, clear: (x) => ({ ...x, result: null }) })),
+        ...(a.others || []).map(m => ({ item: m, period: null, card: m.card, status: m.status, clear: (x) => ({ ...x, scores: null, line: null }) }))],
+    events: (a) => (a.events || []).map(e => ({ item: e, period: null, card: e.id, status: e.status, clear: (x) => clearEvent(x) }))
+};
+
+/** An event without its results (as sportPageEvents' delayed view): sets, winners, positions, scores to par, bout results. */
+function clearEvent(e) {
+    const out = { ...e };
+    if (Array.isArray(e.matches)) out.matches = e.matches.map(m => ({ ...m, sets: null, players: (m.players || []).map(p => ({ ...p, winner: null })) }));
+    if (Array.isArray(e.leaderboard)) out.leaderboard = e.leaderboard.map(r => ({ ...r, pos: null, toPar: null, rounds: (r.rounds || []).map(() => null), status: null }))
+        .sort((a, b) => (a.name === null) - (b.name === null) || String(a.name || '').localeCompare(String(b.name || '')));
+    if (Array.isArray(e.bouts)) out.bouts = e.bouts.map(b => ({ ...b, result: null, fighters: (b.fighters || []).map(f => ({ ...f, winner: null })) }));
+    return out;
+}
+
+/** Puts each item back where it came from (items are replaced by identity). */
+function rebuild(kind, a, swap) {
+    const s = (x) => swap.get(x) || x;
+    switch (kind) {
+        case 'league': return { ...a, rounds: a.rounds.map(r => ({ ...r, games: r.games.map(s) })) };
+        case 'nfl': return { ...a, weeks: a.weeks.map(w => ({ ...w, games: w.games.map(s) })) };
+        case 'f1': return a.weekend ? { ...a, weekend: { ...a.weekend, sessions: a.weekend.sessions.map(s) } } : a;
+        case 'cricket': return { ...a, lead: a.lead ? s(a.lead) : a.lead, ...(a.series ? { series: { ...a.series, matches: a.series.matches.map(s) } } : {}),
+            others: (a.others || []).map(s) };
+        case 'events': return { ...a, events: a.events.map(s) };
+        default: return a;
+    }
+}
+
+const hide = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? { ...v, hidden: true } : v);
+
+/**
+ * The answer of page `kind` ('league' | 'nfl' | 'f1' | 'cricket' | 'events') for an account: `sources` as sourcesFor
+ * gives them. Pure. An unavailable page is returned as it is.
+ */
+function apply(kind, answer, sources, now = Date.now()) {
+    if (!answer || answer.available !== true || !KINDS[kind]) return answer;
+    const ctx = contextOf(sources, now);
+    const unknown = !ctx.index;
+    const entries = KINDS[kind](answer).map(x => ({ ...x, rec: unknown ? null : recOf(x.card, ctx) }));
+    const blocked = entries.filter(x => BLOCKING.has(x.rec) && started(x.status));
+    const reason = unknown ? 'unknown' : sources.spoilerFree ? 'spoilerFree' : blocked.length ? 'unwatched' : null;
+    const all = reason === 'spoilerFree' || reason === 'unknown';
+    const swap = new Map(entries.map(x => {
+        const hidden = reason && (all || blocked.includes(x));
+        return [x.item, { ...(hidden ? x.clear(x.item) : x.item), rec: x.rec }];
+    }));
+    let out = rebuild(kind, answer, swap);
+    // the periods: the strongest of their items', or (a period of one event) its recordings in the period's time
+    if (Array.isArray(out.periods)) {
+        const event = kind === 'events' ? (out.events || []).find(e => e.id === out.periodEvent) : kind === 'cricket' && !(out.series?.matches || []).some(m => out.periods.some(p => p.key === m.id)) ? out.lead : null;
+        out.periods = out.periods.map((p, i, list) => {
+            let rec;
+            if (event) {
+                const to = Number.isFinite(list[i + 1]?.start) ? list[i + 1].start : Number.isFinite(p.end) ? p.end : Number.isFinite(p.start) ? p.start + DAY_MS : NaN;
+                rec = unknown ? null : recIn(kind === 'events' ? event.id : event.card, p.start, to, ctx);
+            } else rec = strongest(entries.filter(x => x.period === p.key).map(x => x.rec));
+            return { ...p, rec };
+        });
+    }
+    if (reason) {
+        out.spoiler = { hidden: true, reason };
+        if (kind === 'league' || kind === 'nfl') out.standings = hide(out.standings);
+        if (kind === 'f1') { out.standings = hide(out.standings); out.results = hide(out.results); }
+        if (kind === 'cricket') out.series = hide(out.series);
+        if (kind === 'events') out.events = out.events.map(e => (all || blocked.some(x => x.card === e.id) ? { ...e, hidden: true } : e));
+        if (kind === 'events' && 'lastWinner' in out && all) out.lastWinner = null;
+    }
+    return out;
+}
+
+/** The answer for the signed-in account `userId` (the route layer). */
+function forUser(kind, answer, userId, now = Date.now()) {
+    if (!answer || answer.available !== true) return answer;
+    return apply(kind, answer, sourcesFor(userId), now);
+}
+
+module.exports = { apply, forUser, sourcesFor, recOf, strongest };

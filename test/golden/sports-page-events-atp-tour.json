@@ -128,6 +128,7 @@
         }
       ],
       "name": "Rolex Paris Masters",
+      "rec": null,
       "start": 1793419200000,
       "status": "break",
       "venue": {
@@ -147,6 +148,7 @@
       "key": "Round 1",
       "label": "Round 1",
       "live": 0,
+      "rec": null,
       "selected": true,
       "start": 1793595600000,
       "state": "upcoming",
@@ -157,6 +159,7 @@
       "key": "Round 2",
       "label": "Round 2",
       "live": 0,
+      "rec": null,
       "selected": false,
       "start": 1793768400000,
       "state": "upcoming",

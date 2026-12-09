@@ -24,6 +24,7 @@
       "key": "practice 1",
       "label": "FP1",
       "live": 0,
+      "rec": null,
       "selected": true,
       "start": 1793385000000,
       "state": "upcoming",
@@ -34,6 +35,7 @@
       "key": "practice 2",
       "label": "FP2",
       "live": 0,
+      "rec": null,
       "selected": false,
       "start": 1793397600000,
       "state": "upcoming",
@@ -128,6 +130,7 @@
         "end": 1793388600000,
         "id": "practice 1",
         "name": "Practice 1",
+        "rec": null,
         "start": 1793385000000,
         "status": "scheduled",
         "top": null
@@ -138,6 +141,7 @@
         "end": 1793401200000,
         "id": "practice 2",
         "name": "Practice 2",
+        "rec": null,
         "start": 1793397600000,
         "status": "scheduled",
         "top": null

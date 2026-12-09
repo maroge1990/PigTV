@@ -610,4 +610,4 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
 /** Tests: forget the cached schedules. */
 function reset() { schedules.reset(); }
 
-module.exports = { banners, finish, watchIndex, watchOf, fromSchedule, around, pick, reset, fetcher, WAIT_MS };
+module.exports = { banners, finish, watchIndex, watchOf, airingOf, fromSchedule, around, pick, reset, fetcher, WAIT_MS };

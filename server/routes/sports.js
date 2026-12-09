@@ -161,14 +161,16 @@ router.get('/events', async (req, res) => {
 // validates the request before anything is built and either answers it itself (returns false) or returns what the
 // handler needs; the channel numbers are ensured unless `channelNumbers: false`; the handler returns the page, which
 // goes out as JSON; any throw is logged and answered 500 with the page's own message.
-function pageRoute({ name, error, channelNumbers: ensureNumbers = true, prepare }, handler) {
+function pageRoute({ name, error, channelNumbers: ensureNumbers = true, prepare, rec = null }, handler) {
     return async (req, res) => {
         if (!require('../services/sportsFixtures').enabled()) return res.status(404).json({ error: 'Sport pages are off on this server' });
         let ctx;
         if (prepare) { ctx = prepare(req, res); if (ctx === false) return undefined; }
         try {
             if (ensureNumbers) channelNumbers.ensureChannelNumbers();
-            return res.json(await handler(req, ctx));
+            const page = await handler(req, ctx);
+            // #377: this account's recording state and spoilers, laid over the shared page here, never kept with it
+            return res.json(rec ? require('../services/sportPageRec').forUser(rec, page, req.user.id) : page);
         } catch (err) {
             console.error(`[Sports] ${name} page failed:`, err.message);
             return res.status(500).json({ error });
@@ -178,7 +180,7 @@ function pageRoute({ name, error, channelNumbers: ensureNumbers = true, prepare 
 
 // #21 (0340, C-P): the Formula 1 page. On whenever ESPN fixtures are (PIGTV_SPORT_FIXTURES).
 const HOUR_MS = 60 * 60 * 1000;
-router.get('/pages/f1', pageRoute({ name: 'F1', error: 'Could not build the Formula 1 page' }, async (req) => {
+router.get('/pages/f1', pageRoute({ name: 'F1', error: 'Could not build the Formula 1 page', rec: 'f1' }, async (req) => {
     const f1 = require('../services/sportPageF1');
     const now = Date.now();
     return f1.page(now, {
@@ -194,7 +196,7 @@ router.get('/pages/f1', pageRoute({ name: 'F1', error: 'Could not build the Form
 }));
 
 // #21 (0379, C-Q): the NFL page, as the F1 page: on whenever ESPN fixtures are.
-router.get('/pages/nfl', pageRoute({ name: 'NFL', error: 'Could not build the NFL page' }, async (req) => {
+router.get('/pages/nfl', pageRoute({ name: 'NFL', error: 'Could not build the NFL page', rec: 'nfl' }, async (req) => {
     const nfl = require('../services/sportPageNFL');
     const now = Date.now();
     return nfl.page(now, {
@@ -212,7 +214,7 @@ router.get('/pages/nfl', pageRoute({ name: 'NFL', error: 'Could not build the NF
 
 // #21 (0383, C-S): the Cricket page, as the NFL page: on whenever ESPN fixtures are. The lead follows the household's
 // followed cricket teams (sportPagePrefs `teams.Cricket`).
-router.get('/pages/cricket', pageRoute({ name: 'Cricket', error: 'Could not build the Cricket page' }, async (req) => {
+router.get('/pages/cricket', pageRoute({ name: 'Cricket', error: 'Could not build the Cricket page', rec: 'cricket' }, async (req) => {
     const cricket = require('../services/sportPageCricket');
     const cricketFollow = require('../services/sportPagePrefs').follows(req.user.id).sports.find(s => s.sport === 'Cricket');
     const now = Date.now();
@@ -232,7 +234,7 @@ router.get('/pages/cricket', pageRoute({ name: 'Cricket', error: 'Could not buil
 
 // #21 (0388, C-T): the page of any other ESPN team league (sportPageLeague.LEAGUES; /api/info `sportPageLeagues`), as the
 // NFL page: on whenever ESPN fixtures are. An unknown league, or one with its own page (F1, NFL, cricket), is a 404.
-router.get('/pages/league/:league', pageRoute({ name: 'league', error: 'Could not build the sport page',
+router.get('/pages/league/:league', pageRoute({ name: 'league', error: 'Could not build the sport page', rec: 'league',
     prepare: (req, res) => {
         const league = require('../services/sportPageLeague').leagueOf(req.params.league);
         if (!league) { res.status(404).json({ error: 'No sport page for that league' }); return false; }
@@ -256,7 +258,7 @@ router.get('/pages/league/:league', pageRoute({ name: 'league', error: 'Could no
 // 0428 (C-V, #197, D-43): this week's events of a tennis, golf, UFC, IndyCar or NASCAR league, as the other pages: on
 // whenever ESPN fixtures are. `followed` names come from the account's follows in the league's sport (C-U). Unlike the
 // others it has no channels to number and a bad league is a 400.
-router.get('/pages/events', pageRoute({ name: 'events', error: 'Could not build the sport page', channelNumbers: false,
+router.get('/pages/events', pageRoute({ name: 'events', error: 'Could not build the sport page', channelNumbers: false, rec: 'events',
     prepare: (req, res) => {
         const events = require('../services/sportPageEvents');
         const league = events.leagueOf(req.query.league);

@@ -58,6 +58,7 @@
     "label": "3rd Test",
     "league": "Cricket",
     "nextStart": 1793435400000,
+    "rec": null,
     "seriesId": "24203",
     "seriesLine": "Series level 1–1 · third of three Tests",
     "session": null,
@@ -88,6 +89,7 @@
       "league": "Cricket",
       "line": "Bangladesh lead by 106 runs",
       "nextStart": 1793417400000,
+      "rec": null,
       "scores": [
         "272 & 79/6 (29 ov)",
         "245"
@@ -116,6 +118,7 @@
       "league": "Cricket",
       "line": "Starts at 20:00 local time",
       "nextStart": 1793516400000,
+      "rec": null,
       "scores": [
         null,
         null
@@ -143,6 +146,7 @@
       "key": "day1",
       "label": "Day 1",
       "live": 0,
+      "rec": null,
       "selected": false,
       "start": 1793059200000,
       "state": "finished",
@@ -153,6 +157,7 @@
       "key": "day2",
       "label": "Day 2",
       "live": 0,
+      "rec": null,
       "selected": false,
       "start": 1793145600000,
       "state": "finished",
@@ -168,6 +173,7 @@
         "end": 1790269200000,
         "id": "1525655",
         "label": "1st ODI",
+        "rec": null,
         "result": "South Africa won by 67 runs",
         "start": 1790236800000,
         "status": "done"
@@ -178,6 +184,7 @@
         "end": 1790528400000,
         "id": "1525656",
         "label": "2nd ODI",
+        "rec": null,
         "result": "South Africa won by 32 runs",
         "start": 1790496000000,
         "status": "done"
@@ -188,6 +195,7 @@
         "end": 1793458800000,
         "id": "1525661",
         "label": "3rd Test",
+        "rec": null,
         "result": null,
         "start": 1793089800000,
         "status": "break"

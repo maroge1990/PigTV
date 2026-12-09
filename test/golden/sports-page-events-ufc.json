@@ -57,6 +57,7 @@
       "followed": [],
       "id": "espn:mma/ufc:600061420",
       "name": "UFC Fight Night: Moicano vs. Nolan",
+      "rec": null,
       "start": 1793480400000,
       "status": "finished",
       "venue": {
@@ -110,6 +111,7 @@
       "followed": [],
       "id": "espn:mma/ufc:600061268",
       "name": "UFC Fight Night: Cortes Acosta vs. Walker",
+      "rec": null,
       "start": 1794088800000,
       "status": "scheduled",
       "venue": {
@@ -129,6 +131,7 @@
       "key": "prelims",
       "label": "Prelims",
       "live": 0,
+      "rec": null,
       "selected": false,
       "start": 1793480400000,
       "state": "finished",
@@ -139,6 +142,7 @@
       "key": "main",
       "label": "Main card",
       "live": 0,
+      "rec": null,
       "selected": true,
       "start": 1793491200000,
       "state": "finished",

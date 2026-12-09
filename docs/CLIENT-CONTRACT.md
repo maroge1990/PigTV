@@ -1439,3 +1439,28 @@ offSeason: { startsAt|null, label|null } | null
   ESPN's off season (season type 4) nulls; F1 with no weekend, cricket with no lead or series, events with no event (`next`
   where known): nulls or what is known. Else null.
 - Every item list stays complete (clients trim to 9 + "All N ›").
+
+**Sport pages: recording state and spoilers** (since 0934). Per account, laid over the shared page by the route (never
+kept with it):
+
+```
+<item>.rec:   "will" | "unwatched" | "partial" | null      // each item with a C-R card id
+periods[].rec: the same                                    // the strongest of the period's (unwatched > partial > will)
+spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" }   // absent when nothing is hidden
+```
+
+- Items: C-T `rounds[].games[]`, C-Q `weeks[].games[]`, C-P `weekend.sessions[]`, C-S `lead`, `series.matches[]` and
+  `others[]`, C-V `events[]`. `unwatched` / `partial`: this login's recordings of the item, matched by its card id as
+  C-Z's `watch` (by game id, through its schedule, or a guide recording overlapping its airing); `watched` is null.
+  `will`: an upcoming schedule (scheduled or waiting) or an enabled game rule naming the item's card id. Else null.
+- A period of one event (a Test day, a tennis or golf round, a UFC card part) takes the event's recordings whose airing
+  overlaps the period's time (its `start` to the next period's start, else its `end`, else a day), else a schedule
+  for the event starting then (`will`).
+- `spoiler` (rule 12, round 50's form): `unwatched` when a finished or live item here is `unwatched` or `partial`; then
+  those items' results are null (C-T/C-Q scores and C-Q `situation`; C-P `top`; C-S `innings` emptied, `summary`,
+  `crease`, a match's `result`, `others[].scores` and `line`; C-V tennis `sets` and `winner`, golf `pos`, `toPar`,
+  `rounds` and `status` with the field by name, UFC `result` and `winner`). `spoilerFree` (the account's switch) or
+  `unknown` (its recordings cannot be read): every item's results are null. In all three the side data gains
+  `hidden: true` and is still sent: C-T and C-Q `standings`, C-P `standings` and `results`, C-S `series`, a C-V event
+  (`events[].hidden`: its draw, leaderboard and bouts). Clients show "–" for a hidden score and "Hidden until you've
+  watched" for hidden side data. A freeze at the last fully watched point is not done yet.

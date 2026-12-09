@@ -17,6 +17,7 @@
       "key": "3:1",
       "label": "Wildcard Finals",
       "live": 0,
+      "rec": null,
       "selected": false,
       "start": 1787727600000,
       "state": "finished",
@@ -27,6 +28,7 @@
       "key": "3:2",
       "label": "Qualifying & Elimination Finals",
       "live": 0,
+      "rec": null,
       "selected": false,
       "start": 1788332400000,
       "state": "finished",
@@ -53,6 +55,7 @@
             "score": "71"
           },
           "id": "1133710",
+          "rec": null,
           "start": 1789724400000,
           "status": "done",
           "venue": "SCG"
@@ -73,6 +76,7 @@
             "score": "122"
           },
           "id": "1133709",
+          "rec": null,
           "start": 1789802100000,
           "status": "done",
           "venue": "MCG"
@@ -100,6 +104,7 @@
             "score": "89"
           },
           "id": "1133711",
+          "rec": null,
           "start": 1790397000000,
           "status": "done",
           "venue": "MCG"
