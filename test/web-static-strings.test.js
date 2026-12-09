@@ -377,7 +377,7 @@ for (const file of [...new Set(ROWS.map((r) => r.file))]) {
 // alt attributes of index.html and login.html, and the quoted strings (two words or more) of public/js outside code lines
 // that only log. The tables below are the rules; an allow-list names what is deliberately kept, and why.
 
-const JS_FILES = ['app.js', 'api.js', 'ui.js', 'providerReminders.js', 'recordingsFeed.js']
+const JS_FILES = ['app.js', 'api.js', 'ui.js', 'providerReminders.js', 'recordingsFeed.js', 'favouriteStore.js']
     .concat(fs.readdirSync(path.join(__dirname, '../public/js/pages')).filter((f) => f.endsWith('.js')).map((f) => `pages/${f}`))
     .concat(SETTINGS_FILES.filter((f) => f.startsWith('pages/settings/')))
     .concat(fs.readdirSync(path.join(__dirname, '../public/js/components')).map((f) => `components/${f}`));

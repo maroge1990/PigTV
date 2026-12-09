@@ -309,6 +309,7 @@ class EpgGuide {
     }
 
     async loadGuideWindow(start, end, generation) {
+        const asOf = this.favStore()?.beginFetch() ?? 0;
         const [categories, favourites] = await Promise.all([
             API.library.categories(),
             API.library.favourites()
@@ -343,7 +344,14 @@ class EpgGuide {
             this.programmes.push(...ch.programmes);
         }
 
-        this.favorites = new Set((favourites || []).map(f => this.favKey(f)));
+        const store = this.favStore();
+        if (store) {
+            // Codex r6: the shared store, reconciled with writes made since this was asked for (asOf)
+            store.applySnapshot(favourites || [], asOf);
+            this.favorites = store.keys();
+        } else {
+            this.favorites = new Set((favourites || []).map(f => this.favKey(f)));
+        }
         this.loaded = true;
         return true;
     }
@@ -816,63 +824,43 @@ class EpgGuide {
     }
 
     /**
-     * Toggle favorite (bare id; stored and matched on the channel's identity)
+     * Toggle favorite (bare id; stored and matched on the channel's identity). Codex r6: through the shared favourites,
+     * the one write path with Live TV and the player heart.
      */
     async toggleFavorite(sourceId, channelId) {
-        // Codex r5: one write path with Live TV (serialized per channel, the last click persists)
-        const list = window.app?.channelList;
-        if (list && typeof list.writeFavourite === 'function') {
-            const row = this.findRow(sourceId, channelId);
-            const channel = list.findLibraryChannel(sourceId, channelId) || row || { sourceId, id: channelId };
-            await list.writeFavourite(channel, !list.favoriteKeys.has(list.favKey(channel)));
-            if (this.selectedGroup === 'Favorites') this.render();
-            return;
-        }
-        const channel = this.findRow(sourceId, channelId) || { sourceId, id: channelId };
-        const key = this.favKey(channel);
-        const wasFavorite = this.favorites.has(key);
-        const isNowFavorite = !wasFavorite;
-
-        const apply = (isFavorite) => {
-            if (isFavorite) this.favorites.add(key);
-            else this.favorites.delete(key);
-            this.setFavoriteButtons(key, isFavorite);
-            window.app?.channelList?.syncFavorite(sourceId, channelId, isFavorite);
-        };
-
-        apply(isNowFavorite); // Optimistic
-
+        const store = this.favStore();
+        if (!store) return false;
+        const channel = this.findRow(sourceId, channelId) || window.app?.channelList?.findLibraryChannel?.(sourceId, channelId) || { sourceId, id: channelId };
+        let ok = true;
         try {
-            if (wasFavorite) {
-                await API.favorites.remove(sourceId, channelId, 'channel');
-            } else {
-                await API.favorites.add(sourceId, channelId, 'channel');
-            }
-
-            // Re-render if viewing Favorites group (so new favorites appear immediately)
-            if (this.selectedGroup === 'Favorites') {
-                this.render();
-            }
+            await store.toggle(channel);
         } catch (err) {
             console.error('Error toggling favorite in EPG:', err);
-            apply(wasFavorite); // Revert
+            ok = false;
         }
+        // Re-render if viewing Favorites group (so new favorites appear immediately)
+        if (this.selectedGroup === 'Favorites') this.render();
+        return ok;
     }
 
-    /**
-     * Sync favorite status from external source (e.g. ChannelList) without API call
-     */
-    syncFavorite(sourceId, channelId, isFavorite) {
-        const channel = this.findRow(sourceId, channelId) || { sourceId, id: channelId };
-        const key = this.favKey(channel);
-        if (this.favorites.has(key) === isFavorite) return; // No change needed
+    /** Codex r6: the shared favourites (favouriteStore.js), followed here for the stars. */
+    favStore() {
+        if (typeof FavouriteStore === 'undefined') return null;
+        const store = FavouriteStore.shared();
+        if (this._favStore !== store) {
+            this._favStore = store;
+            store.subscribe((e) => this.onFavourite(e));
+            store.addDirectory(() => this.rows || []);
+        }
+        return store;
+    }
 
-        if (isFavorite) this.favorites.add(key);
-        else this.favorites.delete(key);
-        this.setFavoriteButtons(key, isFavorite);
-
-        // Note: We don't call render() here - the favorites Set is updated
-        // and will be used when the user navigates to Guide or switches groups
+    /** A change in the shared favourites: the stars follow (the Favorites group is drawn from the set when shown). */
+    onFavourite(e) {
+        if (e.snapshot) { this.favorites = this._favStore.keys(); return; }
+        if (e.on) this.favorites.add(e.key);
+        else this.favorites.delete(e.key);
+        if (this.container) this.setFavoriteButtons(e.key, e.on);
     }
 
     /**

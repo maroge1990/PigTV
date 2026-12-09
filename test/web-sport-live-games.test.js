@@ -463,8 +463,10 @@ test('Codex r3: a refreshed feed that leaves out the game still playing keeps it
     assert.doesNotMatch(ars, /gr-sc pig-amount">\d/, 'no cached scores');
     assert.doesNotMatch(ars, /live-dot|gr-1 live/, 'no live marker');
     assert.match(ars, /Watching · Not in the latest scores/);
-    cl.setPlaying(null);
-    assert.equal(rowOf(cl, 'ars'), null, 'playback changed: the snapshot goes');
+    cl.setPlaying(null); // a reconnect (Codex r4/r6): asked for again, its snapshot kept, no longer Watching
+    assert.doesNotMatch(rowOf(cl, 'ars'), /aria-current|Watching/);
+    cl.playEnded();
+    assert.equal(rowOf(cl, 'ars'), null, 'playback ended: the snapshot goes');
     stop(cl);
 });
 
@@ -576,5 +578,24 @@ test('Codex r5: hiding a channel takes it out of the library Live games plays fr
     await undo();
     assert.equal(cl.gameAiring(ars), true, 'Undo: it can again');
     assert.deepEqual(cl.libraryChannels.map(c => c.id), ['p1', 'p9']);
+    stop(cl);
+});
+
+test('Codex r6: a retried game the feed drops stays listed while it buffers (not tunable, not Watching), and the step keys go on from it', async () => {
+    const { cl, ChannelList, played } = list();
+    const nfl = cl.games.front.games.find(g => g.id === 'nfl');
+    cl.playEnded();
+    cl.resumeGame({ id: 'nfl', channel: { sourceId: 1, stableId: 's1', id: 'p1' }, game: ChannelList.gameSnapshot(nfl) }, cl.channels[0]); // Try again
+    const next = answer(); next.games = next.games.filter(g => g.id !== 'nfl');
+    cl.games.front = next; cl.renderGames();
+    const row = rowOf(cl, 'nfl');
+    assert.ok(row, 'still listed while it buffers');
+    assert.match(row, /aria-disabled="true"/);
+    assert.doesNotMatch(row, /aria-current|Watching|live-dot|gr-1 live/);
+    assert.deepEqual(rows(cl.container.innerHTML), ['ars', 'pen', 'nfl', 'cri']);
+    cl.selectNextChannel(); // the channel-down key
+    await new Promise(r => setImmediate(r));
+    assert.equal(played.pop(), 'p1');
+    assert.equal(cl.games.gameId || (cl.games.requested && cl.games.requested.id), 'cri', 'the game after it, not the first');
     stop(cl);
 });

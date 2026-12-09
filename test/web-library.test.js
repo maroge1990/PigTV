@@ -68,7 +68,7 @@ const libraryRoutes = {
 };
 
 function channelList(routes = libraryRoutes, extra = {}) {
-    const env = browser(['api.js', 'components/ChannelList.js'], routes, extra);
+    const env = browser(['api.js', 'favouriteStore.js', 'components/ChannelList.js'], routes, extra);
     const list = Object.create(env.context.ChannelList.prototype);
     Object.assign(list, {
         container: { innerHTML: '', querySelectorAll: () => [], querySelector: () => null },
@@ -222,4 +222,52 @@ test('no live-TV script still calls the Xtream-emulation or whole-EPG proxy rout
             assert.ok(!src.includes(needle), `${file} still references ${needle}`);
         }
     }
+});
+
+test('Codex r6: a fresh Guide (Live TV never loaded) unfavourites a favourite: the first click sends a remove, not an add', async () => {
+    const { context, requests } = browser(['api.js', 'favouriteStore.js', 'components/ChannelList.js', 'components/EpgGuide.js'], {
+        'GET /api/library/categories': () => CATEGORIES,
+        'GET /api/library/favourites': () => [row(2, 'pos_2', 'Two', 'Sport')],
+        'GET /api/library/guide': () => ({ channels: [{ ...row(2, 'pos_2', 'Two', 'Sport'), programmes: [] }], nextCursor: null }),
+        'POST /api/favorites': () => ({ success: true }),
+        'DELETE /api/favorites': () => ({ success: true })
+    });
+    // Live TV's list exists but has loaded nothing (the app opened on #guide)
+    const list = Object.create(context.ChannelList.prototype);
+    Object.assign(list, { channels: [], favoriteKeys: new Set(), favoriteRows: [] });
+    context.window = context; context.app = { channelList: list };
+    const guide = Object.create(context.EpgGuide.prototype);
+    Object.assign(guide, { timeOffset: 0, rows: [], favorites: new Set(), selectedGroup: 'All' });
+    await guide.fetchEpgData();
+    assert.ok(guide.favorites.has('1:s2'));
+    requests.length = 0;
+    await guide.toggleFavorite(1, 'pos_2');
+    assert.deepEqual(plain(requests.filter(r => r.url === '/api/favorites')), [{ url: '/api/favorites', method: 'DELETE', body: { sourceId: 1, itemId: 'pos_2', itemType: 'channel' } }]);
+    assert.equal(guide.favorites.has('1:s2'), false);
+    assert.equal(list.isFavorite(1, 'pos_2', { sourceId: 1, stableId: 's2', id: 'pos_2' }), false, 'Live TV reads the same store');
+});
+
+test('Codex r6: a favourites reload between the optimistic change and its answer does not undo it', async () => {
+    let favourites = [];
+    let answerAdd;
+    const routes = { ...libraryRoutes, 'GET /api/library/favourites': () => favourites };
+    const { list, context } = channelList(routes);
+    await list.loadChannels();
+    context.API.favorites.add = () => new Promise(res => { answerAdd = res; });
+    const adding = list.toggleFavorite(1, 'pos_5');
+    assert.ok(list.favoriteKeys.has('1:s5'), 'shown at once');
+    await list.loadFavorites(); // a source reload: asked and answered before the add's answer (the server has not got it)
+    assert.ok(list.favoriteKeys.has('1:s5'), 'the pending add stands');
+    assert.equal(list.isFavorite(1, 'pos_5'), true);
+    answerAdd({ success: true }); await adding;
+    const asked = context.FavouriteStore.shared().beginFetch(); // a reload asked for before the add was confirmed...
+    favourites = [];
+    context.FavouriteStore.shared().applySnapshot([], asked - 1); // ...and answered after it: older than the confirmation
+    assert.equal(list.isFavorite(1, 'pos_5'), true, 'the confirmed add stands');
+    favourites = [CHANNELS[4]];
+    await list.loadFavorites(); // a reload asked for after: the server's answer is taken
+    assert.equal(list.isFavorite(1, 'pos_5'), true);
+    favourites = [];
+    await list.loadFavorites();
+    assert.equal(list.isFavorite(1, 'pos_5'), false, 'a later answer without it (removed elsewhere) is taken');
 });

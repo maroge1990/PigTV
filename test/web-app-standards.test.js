@@ -441,12 +441,21 @@ test('Codex r2: the collapsed desktop sidebar hides the Channels / Live games sw
     assert.ok(hidden.length && hidden.every(r => /visibility:\s*hidden/.test(r.body)));
 });
 
+/** Codex r6: the shared favourite store in a test browser, holding these rows as the server's answer. */
+function seedFavourites(b, rows) {
+    const vm = require('node:vm');
+    const { js } = require('./helpers/sportWeb');
+    vm.runInContext(js('favouriteStore.js'), b.context);
+    vm.runInContext('FavouriteStore', b.context).shared().applySnapshot(rows);
+}
+
 test('Codex r3: unfavouriting (and the rollback) while playing keeps the render index in step; the mark is on a row on screen', async () => {
     const vm = require('node:vm');
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
     vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
     vm.runInContext(js('components/ChannelList.js'), b.context);
+    seedFavourites(b, [{ sourceId: 1, stableId: 's7', id: '7' }]); // Codex r6: the shared favourites
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
     const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
@@ -549,6 +558,7 @@ test('Codex r4: overlapping favourite changes: a stale failure does not roll bac
     const b = browser({ request: async () => ({}) });
     vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
     vm.runInContext(js('components/ChannelList.js'), b.context);
+    seedFavourites(b, [{ sourceId: 1, stableId: 's7', id: '7' }]); // Codex r6: the shared favourites
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     cl.container = b.document.createElement('div');
     const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
@@ -586,6 +596,7 @@ function favList({ library = null } = {}) {
     const b = browser({ request: async () => ({}) });
     vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
     vm.runInContext(js('components/ChannelList.js'), b.context);
+    seedFavourites(b, [{ sourceId: 1, stableId: 's7', id: '7' }]); // Codex r6: the shared favourites
     vm.runInContext(js('components/EpgGuide.js'), b.context);
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     cl.container = b.document.createElement('div');
@@ -655,4 +666,27 @@ test('Codex r5: Try again asks for the failed game again (pending), Watching onl
     player.showError('The stream failed', { retry: true });
     player.retry();
     assert.deepEqual(calls, [['resume', ended, 'p1'], ['play']], 'pending again before the play; no Watching yet');
+});
+
+test('Codex r6: the player heart after a playlist reorder writes the channel\'s current bare id; an identity gone is refused', async () => {
+    const vm = require('node:vm');
+    const calls = [];
+    const app = { currentPage: 'live', channelList: null };
+    const { player, context } = playerHarness(app);
+    vm.runInContext(read('js/favouriteStore.js'), context);
+    context.API.favorites = { add: async (s, id) => calls.push(['add', `${s}:${id}`]), remove: async (s, id) => calls.push(['remove', `${s}:${id}`]) };
+    const store = vm.runInContext('FavouriteStore', context).shared();
+    let lineup = [{ sourceId: 1, stableId: 's7', id: 'pos_8', name: 'Seven' }]; // reordered: Seven is now at position 8
+    store.addDirectory(() => lineup);
+    store.applySnapshot([]);
+    const notices = [];
+    Object.assign(player, { currentChannel: { sourceId: 1, stableId: 's7', id: 'pos_7', name: 'Seven' }, updatePlayerActions() {}, playerNotice: (m) => notices.push(m) });
+    await player.toggleFavourite();
+    assert.deepEqual(calls, [['add', '1:pos_8']], 'by stableId, with the bare id it has now');
+    assert.equal(store.has({ sourceId: 1, stableId: 's7', id: 'pos_7' }), true);
+    lineup = [{ sourceId: 1, stableId: 's9', id: 'pos_7', name: 'Nine' }]; // Seven is gone; pos_7 is another channel now
+    await player.toggleFavourite();
+    assert.equal(calls.length, 1, 'nothing written for a channel no longer in the lineup');
+    assert.equal(notices.pop(), 'Could not update favourites.');
+    assert.equal(store.has({ sourceId: 1, stableId: 's7' }), true, 'unchanged');
 });

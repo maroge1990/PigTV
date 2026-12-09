@@ -1400,13 +1400,26 @@ class VideoPlayer {
         this.updatePlayerActions();
     }
 
+    /** Codex r6: the shared favourites (favouriteStore.js); the heart follows them. */
+    favStore() {
+        if (typeof FavouriteStore === 'undefined') return null;
+        const store = FavouriteStore.shared();
+        if (this._favStore !== store) {
+            this._favStore = store;
+            store.subscribe(() => this.updatePlayerActions());
+        }
+        return store;
+    }
+
     /** The actions' state for the channel playing now: favourite or not, Last channel shown or not, the audio tracks. */
     updatePlayerActions() {
         const channel = this.currentChannel;
         const fav = document.getElementById('btn-favourite');
         if (fav) {
             const list = window.app && window.app.channelList;
-            const isFavourite = !!(channel && list && typeof list.isFavorite === 'function' && list.isFavorite(channel.sourceId, channel.id, channel));
+            const store = this.favStore();
+            const isFavourite = !!channel && (store && store.loaded ? store.has(channel)
+                : !!(list && typeof list.isFavorite === 'function' && list.isFavorite(channel.sourceId, channel.id, channel)));
             const label = isFavourite ? 'Unfavourite' : 'Favourite';
             fav.setAttribute('aria-pressed', String(isFavourite));
             fav.setAttribute('aria-label', label);
@@ -1449,14 +1462,19 @@ class VideoPlayer {
     /** Favourite / Unfavourite the channel playing, through the channel list (its star, the Favourites group and the guide follow). */
     async toggleFavourite() {
         const channel = this.currentChannel;
+        const store = this.favStore();
         const list = window.app && window.app.channelList;
-        if (!channel || !list || this._favouriteBusy) return;
-        const was = list.isFavorite(channel.sourceId, channel.id, channel); // Codex r5: by the playing channel's identity
+        if (!channel || (!store && !list) || this._favouriteBusy) return;
+        // Codex r6: the playing channel by source + stableId; written with its current bare id, refused if it is gone.
+        // (No store loaded: through the channel list.)
+        const isOn = () => (store ? store.has(channel) : list.isFavorite(channel.sourceId, channel.id, channel));
+        const was = isOn();
         this._favouriteBusy = true;
         try {
-            await list.toggleFavorite(channel.sourceId, channel.id, channel);
-        } catch (err) { /* the list puts its own change back */ } finally { this._favouriteBusy = false; }
-        const now = list.isFavorite(channel.sourceId, channel.id, channel);
+            if (store) await store.toggle(channel, { strict: true });
+            else await list.toggleFavorite(channel.sourceId, channel.id, channel);
+        } catch (err) { /* the store puts its own change back */ } finally { this._favouriteBusy = false; }
+        const now = isOn();
         this.updatePlayerActions();
         if (now === was) this.playerNotice('Could not update favourites.', { kind: 'error' });
         else this.playerNotice(now ? 'Added to favourites' : 'Removed from favourites');

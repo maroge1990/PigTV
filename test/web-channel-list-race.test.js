@@ -68,3 +68,43 @@ test('an earlier load that answers first is dropped too', async () => {
     await second;
     assert.deepEqual(drawn, [['Two B']]);
 });
+
+test('Codex r6: a load asked for before a hide (or its Undo) never puts the old list back', async () => {
+    const hidden = new Set();
+    const pending = [];
+    const API = { library: {
+        categories: () => Promise.resolve([]),
+        allChannels: () => { const rows = [{ sourceId: 1, id: 'a1', name: 'One A', category: 'x' }, { sourceId: 1, id: 'a2', name: 'Two A', category: 'x' }]
+            .filter(r => !hidden.has(r.id)); return new Promise(res => pending.push(() => res(rows))); },
+        favourites: () => Promise.resolve([])
+    }, channels: { hide: async (s, t, id) => { hidden.add(id); }, show: async (s, t, id) => { hidden.delete(id); } } };
+    const context = vm.createContext({
+        console: { ...console, log() {}, warn() {}, error() {} }, window: {}, API,
+        document: { addEventListener() {}, getElementById: () => null, createElement: () => ({ dataset: {}, style: {}, className: '', querySelector: () => null, querySelectorAll: () => [], addEventListener() {} }) },
+        Icons: { favorite: '', favoriteOutline: '' }, localStorage: { getItem: () => null, setItem() {} }
+    });
+    loadUi(context);
+    let undo = null;
+    vm.runInContext('UI', context).toast = (m, o) => { if (o && o.action) undo = o.action.run; };
+    vm.runInContext(read('js/components/ChannelList.js'), context);
+    const list = Object.create(vm.runInContext('ChannelList', context).prototype);
+    Object.assign(list, { sources: [{ id: 1, enabled: true, type: 'm3u' }], sourceSelect: { value: '' }, container: {}, favoriteKeys: new Set(), favoriteRows: [], render() {} });
+    const names = () => list.channels.map(c => c.id).join();
+    const first = list.loadChannels(); pending.shift()(); await first;
+    assert.equal(names(), 'a1,a2');
+    // a reload in flight (asked before the hide), then the hide
+    const older = list.loadChannels(); await settle();
+    await list.hideChannel(1, 'a1');
+    assert.equal(names(), 'a2');
+    pending.shift()(); await older; await settle(); // the older answer (with a1) lands
+    assert.equal(names(), 'a2', 'the hidden channel stays hidden');
+    pending.shift()(); await settle(); await settle();
+    assert.equal(names(), 'a2');
+    // a reload in flight (asked while hidden), then Undo
+    const older2 = list.loadChannels(); await settle();
+    const undoing = undo(); await settle();
+    pending.shift()(); await older2; await settle(); // the older answer (without a1) lands
+    pending.shift()(); await undoing; await settle(); await settle();
+    assert.equal(names(), 'a1,a2', 'the channel shown again stays');
+    assert.equal(list.isLoading, false);
+});
