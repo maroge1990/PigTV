@@ -489,7 +489,8 @@ async function f1Banner(follow, ctx) {
         // Codex round 47 (medium): no card and no sessions yet, so nothing to match a recording to: an empty watch state
         // (the broad F1 matcher gave a São Paulo tile the Mexico City replay's dot)
         const row = raceEvent({ id: `f1:weekend:${next.eventId}`, name: next.name, start: next.start, status: 'scheduled', result: null, sessions: [] });
-        events.push({ ...row, match: row.id });
+        // Codex sign-off (medium): not even by its own id (a recording may carry any id the schedule API was given)
+        events.push({ ...row, match: null });
     }
     let ladder = null;
     // Codex round 1 (medium): a points session (race, sprint) whose C-R card (the account's delayed view) is behind the
