@@ -1306,7 +1306,7 @@ Everything else the front page draws (live and starting soon, sport chips) stays
 
 ```
 { now, spoilerFree, scores: "fresh"|"stale"|"unavailable",          // scores as C-R's
-  banners: [ { follow: { name, league, sport, kind: "team"|"driver"|"player"|"national", logo|null },
+  banners: [ { follow: { name, league, sport, kind: "team"|"driver"|"player"|"national", logo|null, color? },
                featured: <index into events>|null,
                ladder: { rows: [ { pos, name, value|null, followed } ] }|null,
                events: [ { id, name, short|null, logo|null, start, end|null, status: "finished"|"live"|"scheduled",
@@ -1319,12 +1319,18 @@ Everything else the front page draws (live and starting soon, sport chips) stays
 - Banners are in C-R `follows[]` order (one per followed name; `follow.league`, `logo` as C-R's follow). `kind`: Motorsport
   `driver`; tennis, golf, combat `player`; a follow whose league is an International group or a rugby internationals
   competition `national`; else `team`.
-- `events`, oldest first: up to 5 finished, then what is live, then up to 2 scheduled. `id` is the C-R card id
+- `follow.color` (since 0928, absent when not known): the team's or (a driver) their team's ESPN colour, six hex digits
+  upper case ("EF0107"), for the banner's tint.
+- `events`, oldest first: what is finished, then what is live, then what is scheduled, nine in all at most (since 0928:
+  the bar filled): up to 5 finished while there are enough scheduled to fill the rest, more finished when there are not,
+  more scheduled when there are fewer finished. `id` is the C-R card id
   (`espn:<path>:<competition id>`, what a recording's `gameId` carries) whether or not the game is a card now. A team:
   `name` "Home v Away" in ESPN's order, `short` the opponent's code (else its name), `logo` the opponent's logo-cache
   badge, `competition` the league's label when the follow's sport has several leagues (else null), `venue` from the
   team's ESPN schedule, `channel` the first C-R channel's name. An F1 driver: the last race (finished) and the current or
-  next weekend (`id` its race's card, `logo` the circuit map, `venue` the circuit, `sessions` the weekend's sessions).
+  next weekend (`id` its race's card, `logo` the circuit map, `venue` the circuit, `sessions` the weekend's sessions),
+  then (since 0928) the season's later weekends by ESPN's calendar: `id` `f1:weekend:<ESPN event id>` (no card yet),
+  `start` the calendar's approximate weekend start (it orders them), `logo` null, `sessions: []`, `scheduled`.
   `status` is the card's (delayed) when the game is a card, else the schedule's.
 - `result` (finished only): a team `"W"`, `"L"`, `"D"` (ESPN's winner flag first, so a shoot-out loss is `"L"`); a driver
   their finishing place `"1"`… from ESPN's order. `score` (finished or live) `"2–1"` in `name`'s order, a C-R card's
@@ -1347,10 +1353,11 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   `unwatched` or `partial`, or (F1) any F1 recording of the season is not fully watched (the drivers' table's rule
   below: an F1 recording's weekend cannot always be told). `ladder` is null when `spoilerFree`; or any finished or live event or session the server
   found for the follow (listed or not: the five-final limit is applied after) is `unwatched` or `partial`; or this login
-  has a recording not fully watched, begun in the ladder's season (F1: the calendar year of the last race; a team: at
-  any time, its league's season start not being known) or at an unknown time, of the ladder's competition (a
+  has a recording not fully watched, begun in the ladder's season (F1: the calendar year of the last race; NFL: from 1 July of C-Q's season year; another
+  team league: at any time, its season start not being known) or at an unknown time, of the ladder's competition (a
   game of its league, NFL game, any F1 session, sprint included; or a guide recording naming no game whose title names one
-  of the competition's teams, or "F1", "Formula 1", "Grand Prix", "GP"); or the follow's history is incomplete (the team's
+  of the competition's teams (NFL, since 0928: by full name, nickname, a word of the nickname or a code of 3+ letters,
+  never by a place alone or a two-letter code), or "F1", "Formula 1", "Grand Prix", "GP"); or the follow's history is incomplete (the team's
   schedule unread, cold or timed out; F1 with no last race known); or (F1) the race or sprint is further on in the page's
   read than in this account's delayed view (C-P's rule, and C-R's card for it still live or scheduled). Recordings that cannot be read: every `result`,
   `score` and `ladder` null and every `watch` `none`.
