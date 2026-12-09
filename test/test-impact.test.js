@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { plan, MAP_VERSION } = require('../scripts/test-impact');
+const { plan, buildOnlyChange, MAP_VERSION } = require('../scripts/test-impact');
 const { repoPath } = require('../scripts/test-impact-trace');
 
 // D-82: the test impact map picks the test files a change needs, and fails open.
@@ -285,4 +285,76 @@ test('in commit mode the gate plans with the pinned commit\'s own selector, not 
         assert.doesNotMatch(res.stdout, /checkout's selector/);
         assert.deepEqual(fs.readdirSync(path.join(r.repo, 'scripts')).filter((f) => f.startsWith('.')), [], 'its temp copy is removed');
     } finally { fs.rmSync(bin, { recursive: true, force: true }); r.done(); }
+});
+
+// #375: the four mediums Codex left on D-82.
+test('a build-number change counts only where the number was: a moved BUILD declaration runs the tests (#375)', () => {
+    const v = (build, moved) => moved
+        ? `const pkg = require('../package.json');\nconst build = process.env.PIGTV_BUILD || BUILD;\nconst BUILD = '${build}';\n`
+        : `const pkg = require('../package.json');\nconst BUILD = '${build}';\nconst build = process.env.PIGTV_BUILD || BUILD;\n`;
+    assert.equal(buildOnlyChange(v('0927'), v('0928')), true);
+    assert.equal(buildOnlyChange(v('0927'), v('0928', true)), false, 'moved below its first use');
+    assert.equal(buildOnlyChange(v('0927'), v('0927', true)), false, 'moved, number unchanged');
+    assert.equal(buildOnlyChange(v('0927'), v('0927')), false, 'no change at all');
+    assert.equal(buildOnlyChange(v('0927'), v('0928') + "const BUILD = '0929';\n"), false, 'a second declaration');
+});
+
+test('the build-number exemption is judged on the two files, through the selector (#375)', { skip: NO_GIT }, () => {
+    const r = gitRepo();
+    const mapFile = path.join(r.repo, '..', `${path.basename(r.repo)}-map.json`);
+    try {
+        const ver = (b, moved) => moved ? `const x = BUILD;\nconst BUILD = '${b}';\n` : `const BUILD = '${b}';\nconst x = BUILD;\n`;
+        fs.writeFileSync(path.join(r.repo, 'server', 'version.js'), ver('0001'));
+        fs.writeFileSync(path.join(r.repo, 'test', 'a.test.js'), "require('../server/version.js');\n");
+        r.git('add', '-A'); r.git('commit', '-qm', 'A');
+        fs.writeFileSync(mapFile, JSON.stringify({ version: MAP_VERSION, passed: true, clean: true, commit: r.git('rev-parse', 'HEAD'),
+            tests: { 'test/a.test.js': ['server/version.js'] } }));
+        fs.writeFileSync(path.join(r.repo, 'server', 'version.js'), ver('0002'));
+        assert.match(r.impact('select', '--map', mapFile, '--worktree').stdout, /^mode: none/);
+        fs.writeFileSync(path.join(r.repo, 'server', 'version.js'), ver('0002', true));
+        assert.match(r.impact('select', '--map', mapFile, '--worktree').stdout, /^mode: selected/);
+        r.git('commit', '-qam', 'B (moved)');
+        assert.match(r.impact('select', '--map', mapFile).stdout, /^mode: selected/);
+    } finally { fs.rmSync(mapFile, { force: true }); r.done(); }
+});
+
+test('a selected test file with a space in its name runs the full suite rather than being dropped by the gate (#375)', () => {
+    const all = [...ALL, 'test/two words.test.js'];
+    const map = { ...MAP, tests: { ...MAP.tests, 'test/two words.test.js': ['server/services/x.js'] } };
+    const p = plan(['server/services/x.js'], map, opts({ allTests: all }));
+    assert.equal(p.mode, 'full', p.reason);
+    assert.equal(plan(['server/db.js'], map, opts({ allTests: all })).mode, 'selected', 'unaffected when it is not picked');
+});
+
+test('the tracer: a child given a copy of the environment with its own NODE_OPTIONS is still traced, and a promisified execFile keeps its shape (#375)', () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-impact-'));
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-impact-out-'));
+    try {
+        for (const d of ['test', 'server', 'public']) fs.mkdirSync(path.join(repo, d));
+        fs.writeFileSync(path.join(repo, 'public', 'page.css'), 'body {}\n');
+        fs.writeFileSync(path.join(repo, 'server', 'child.js'),
+            "require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'page.css')); process.stdout.write('ok');\n");
+        fs.writeFileSync(path.join(repo, 'test', 'probe.test.js'), [
+            "const cp = require('child_process'); const util = require('util'); const path = require('path');",
+            "const child = path.join(__dirname, '..', 'server', 'child.js');",
+            // like crash-record.test.js: all of process.env (which carries the run's marker) and NODE_OPTIONS of its own
+            "const r = cp.spawnSync(process.execPath, ['--no-warnings', child], { env: { ...process.env, NODE_OPTIONS: '--no-deprecation' } });",
+            "if (r.status !== 0) throw new Error('child failed');",
+            "util.promisify(cp.execFile)(process.execPath, ['-e', '1']).then((res) => {",
+            "  if (typeof res !== 'object' || res.stdout !== '' || res.stderr !== '') throw new Error('promisified execFile resolved to ' + JSON.stringify(res));",
+            "});",
+            '',
+        ].join('\n'));
+        const tracer = path.join(__dirname, '..', 'scripts', 'test-impact-trace.js');
+        const env = { ...process.env, PIGTV_IMPACT_REPO: repo, PIGTV_IMPACT_DIR: out, NODE_OPTIONS: `--require "${tracer}"` };
+        delete env.PIGTV_IMPACT_TEST;
+        delete env.NODE_TEST_CONTEXT;
+        const res = spawnSync(process.execPath, ['--test', 'test/probe.test.js'], { cwd: repo, env, encoding: 'utf8' });
+        assert.equal(res.status, 0, res.stdout + res.stderr);
+        const noted = fs.readFileSync(path.join(out, 'test_probe.test.js.txt'), 'utf8').split('\n').filter(Boolean);
+        assert.ok(noted.includes('public/page.css'), 'what the child read: ' + noted.join(','));
+    } finally {
+        fs.rmSync(repo, { recursive: true, force: true });
+        fs.rmSync(out, { recursive: true, force: true });
+    }
 });

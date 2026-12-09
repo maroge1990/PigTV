@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const childProcess = require('node:child_process');
+const util = require('node:util');
 
 const REPO = process.env.PIGTV_IMPACT_REPO;
 const DIR = process.env.PIGTV_IMPACT_DIR;
@@ -71,7 +72,9 @@ function start() {
     // A child given its own environment (a test's minimal env, or its own NODE_OPTIONS) is still traced.
     const keep = (env) => {
         if (!env || typeof env !== 'object') return env;
-        if (env.PIGTV_IMPACT_DIR) return env;    // a tracing run of its own (the tracer's own test)
+        // A tracing run of its own (the tracer's own test) writes elsewhere. One that only inherited this run's
+        // marker (a copy of process.env given its own NODE_OPTIONS) still needs the preload (#375).
+        if (env.PIGTV_IMPACT_DIR && env.PIGTV_IMPACT_DIR !== DIR) return env;
         const opt = env.NODE_OPTIONS || '';
         return { ...env, PIGTV_IMPACT_REPO: REPO, PIGTV_IMPACT_DIR: DIR, PIGTV_IMPACT_TEST: TEST,
             NODE_OPTIONS: opt.includes(SELF) ? opt : `${opt} --require "${SELF}"`.trim() };
@@ -86,6 +89,22 @@ function start() {
             if (options && typeof options === 'object') return orig.call(this, file, args, { ...options, env: keep(options.env) }, ...rest);
             return orig.call(this, file, args, options, ...rest);
         };
+        // util.promisify(execFile) resolves to { stdout, stderr } through the original's custom form: keep that
+        // shape, through the traced call, so a test behaves the same traced and untraced (#375).
+        const custom = orig[util.promisify.custom];
+        if (typeof custom === 'function') {
+            const traced = childProcess[name];
+            Object.defineProperty(traced, util.promisify.custom, { configurable: true, value(...a) {
+                let child;
+                const p = new Promise((resolve, reject) => {
+                    child = traced(...a, (err, stdout, stderr) => {
+                        if (err) { err.stdout = stdout; err.stderr = stderr; reject(err); } else resolve({ stdout, stderr });
+                    });
+                });
+                p.child = child;
+                return p;
+            } });
+        }
     }
 }
 

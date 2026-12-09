@@ -90,6 +90,9 @@ function plan(changed, map, opts = {}) {
     // A test file the map has never seen (new since the map was made) runs if it was changed; it is picked above.
     if (!pick.size) return { mode: 'none', reason: 'no test reads any changed file', run: [], why: {} };
     const run = allTests.filter((t) => pick.has(t));
+    // The gate passes the list through the shell, split on spaces: a name with a space would be lost (#375).
+    const spaced = run.find((t) => /\s/.test(t));
+    if (spaced) return full(`${spaced} has a space in its name`);
     return { mode: 'selected', reason: `${run.length} of ${allTests.length} test files read a changed file`, run, why: Object.fromEntries(pick) };
 }
 
@@ -110,12 +113,21 @@ function changedSince(base, worktree, head = 'HEAD') {
     } catch { return null; }
 }
 
-/** Every changed line of server/version.js is the BUILD constant. */
+const BUILD_LINES = /^const BUILD = '\d{4}';$/gm;
+
+/** The two versions of server/version.js differ in the BUILD number only, on the line it was on (#375: a moved
+ *  declaration is a real change: version.js then throws before it). */
+function buildOnlyChange(before, after) {
+    if (typeof before !== 'string' || typeof after !== 'string' || before === after) return false;
+    const one = (s) => (s.match(BUILD_LINES) || []).length === 1;
+    return one(before) && one(after) && before.replace(BUILD_LINES, '') === after.replace(BUILD_LINES, '');
+}
+
 function buildOnly(base, worktree, head = 'HEAD') {
     try {
-        const diff = git(worktree ? ['diff', '-U0', base, '--', 'server/version.js'] : ['diff', '-U0', base, head, '--', 'server/version.js']);
-        const lines = diff.split('\n').filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---) /.test(l));
-        return lines.length > 0 && lines.every((l) => /^[+-]const BUILD = '\d{4}';$/.test(l));
+        const before = git(['show', `${base}:server/version.js`]);
+        const after = worktree ? fs.readFileSync(path.join(ROOT, 'server', 'version.js'), 'utf8') : git(['show', `${head}:server/version.js`]);
+        return buildOnlyChange(before, after);
     } catch { return false; }
 }
 
@@ -225,4 +237,4 @@ function main(argv) {
 }
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
-module.exports = { plan, IGNORED, FULL, MAP_VERSION, MAX_MAP_AGE, testFiles };
+module.exports = { plan, buildOnlyChange, IGNORED, FULL, MAP_VERSION, MAX_MAP_AGE, testFiles };
