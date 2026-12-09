@@ -25,9 +25,14 @@ process.env.PIGTV_DB_BACKUPS = '0';
 delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 delete process.env.PIGTV_BUILD; delete process.env.PIGTV_COMMIT; delete process.env.PIGTV_BUILT_AT;
+// The whole run starts on a fixed clock (#377): the fake provider's guide is made relative to the time it is asked for
+// (its filler, and which slots carry an episode, follow from the hour 24 h back), so on the real clock whether the
+// visible channels' next "Australia" programmes include one with an episode, which library-search.json has, depended
+// on the date and time of day. From START the clock ticks on as usual.
+const START = Date.parse('2026-11-01T00:00:00Z');
 // A zone where it is mid-morning now, so the front page's games (5 h before to 3 h after now) are all today (as sport-front).
 const MIN = 60000, H = 60 * MIN;
-let offset = 10 - new Date().getUTCHours();
+let offset = 10 - new Date(START).getUTCHours();
 if (offset < -12) offset += 24;
 process.env.TZ = offset === 0 ? 'Etc/GMT' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
 process.chdir(sandbox);
@@ -42,15 +47,16 @@ globalThis.fetch = (input, init) => {
 };
 
 // The sport pages' samples were captured at fixed times: their routes run with the clock moved there (a Date that
-// keeps ticking, shifted), everything else on the real clock.
+// keeps ticking, shifted), everything else on the run's clock (from START).
 const RealDate = Date;
-let shift = 0;
+const runShift = START - RealDate.now();
+let shift = runShift;
 class ShiftedDate extends RealDate {
     constructor(...a) { if (a.length === 0) super(RealDate.now() + shift); else super(...a); }
     static now() { return RealDate.now() + shift; }
 }
 globalThis.Date = ShiftedDate;
-async function atClock(ms, fn) { shift = ms - RealDate.now(); try { return await fn(); } finally { shift = 0; } }
+async function atClock(ms, fn) { shift = ms - RealDate.now(); try { return await fn(); } finally { shift = runShift; } }
 
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
