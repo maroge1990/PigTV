@@ -1264,15 +1264,24 @@ on whenever ESPN fixtures are, as the other pages.
   no read is that old yet (just after a restart, or an event first seen on) are they the delayed-view blanks above, and
   then also each match's and bout's `status` is `scheduled` and golf's `round` null. With
   no delay, the current read as before. `updatedAt` stays the current read's. Also where the collector holds no fresh
-  snapshot for the event: its `status`, `breakLabel` and detail are still that delay old (an event over before the
-  server first read it: as read).
+  snapshot for the event: its `status`, `breakLabel` and detail are still that delay old. Since 0998 (#377) an event
+  over in the read whose final the server first read less than that delay ago (first seen over, as after a restart:
+  every final is then held one delay) is withheld (below), and `lastWinner` is null while its race's final is that
+  new; once the first read of the final is the delay old, the event as read (before 0998: an event over before the
+  server first read it was shown as read at once).
 - Since 0997 (#377, additive): `events[].resultsWithheld: true` on every event shown without its results, the delayed-view
   blanks above and the spoiler-hidden events below (C-AA `hidden: true`) alike; absent otherwise (an event shown from an
-  old enough read is not withheld). In such an event a tennis match keeps its players only when its `round` is an
-  opening round by its name ("Round 1", "1st Round", "Qualifying 1st Round", "Round Robin"): every other match's
-  players are `{ name: null, seed: null, country: null, winner: null }` (as TBD), since they say who won before, and
-  `followed` holds only the names still shown. Never take the first round present as the opening one: ESPN's week may
-  list a draw from Round 2 on. Golf's field and UFC's fighters keep their names (by name, without results, as above).
+  old enough read is not withheld). In such an event a tennis player keeps its name only when it was known before any
+  result; every other is `{ name: null, seed: null, country: null, winner: null }` (as TBD), since it says who won
+  before, and `followed` holds only the names still shown. Since 0998 "known before" is: a slot of an opening round by
+  ESPN's round id (1 the main draw's, 11 qualifying's; by its name, "Round 1", "1st Round", "Qualifying 1st Round",
+  "Round Robin", only without an id; an id and name that disagree are not); in the main draw's opening round only a
+  slot with no qualifier or lucky-loser marker (`Q` / `LL`), whose player plays in no qualifying round of the draw, and
+  only once no qualifying match of the draw is still to finish. Never take the first round present as the opening one:
+  ESPN's week may list a draw from Round 2 on. Golf's field and UFC's fighters keep their names (by name, without
+  results, as above). With spoilers hidden, `periodEvent` and `periods` are chosen from the events as hidden (since
+  0998). The front page (C-R) marks a tennis card `followed` by the same names only, for an account with spoilers hidden
+  or a score delay (since 0998).
 - A server before 0428 answers 404 to `/api/sports/pages/events`: ask only with this flag.
 
 ### C-W. Live pause. Flag: `livePause` (0468, #37)

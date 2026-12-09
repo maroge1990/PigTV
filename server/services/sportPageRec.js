@@ -132,8 +132,8 @@ const KINDS = {
 
 /**
  * An event without its results: sportPageEvents' delayed view (withoutResults), so both withheld paths agree: sets,
- * winners, positions, scores to par, bout results; a tennis match outside an opening round nameless (#377, Codex high:
- * never "the draw's first round present", which may be a later one); `followed` only names still shown; and
+ * winners, positions, scores to par, bout results; a tennis player nameless unless known before any result (#377:
+ * sportIndividual.knownBefore, never "the draw's first round present"); `followed` only names still shown; and
  * `resultsWithheld: true`.
  */
 function clearEvent(e) {
@@ -247,6 +247,9 @@ function apply(kind, answer, sources, now = Date.now()) {
         return [x.item, { ...(hidden ? x.clear(x.item) : x.item), rec: x.rec }];
     }));
     let out = rebuild(kind, answer, swap);
+    // #377 (Codex round 1 on 0997, M1): the events page's strip again from the events as hidden: its event was chosen
+    // by `followed`, which named a player still in (the tournament where a followed player is in the final)
+    if (kind === 'events' && reason && 'periodEvent' in out) out = { ...out, ...require('./sportPeriods').eventsStrip(out) };
     // the periods: the strongest of their items', or (a period of one event) its recordings in the period's time
     if (Array.isArray(out.periods)) {
         const event = kind === 'events' ? (out.events || []).find(e => e.id === out.periodEvent) : kind === 'cricket' && !(out.series?.matches || []).some(m => out.periods.some(p => p.key === m.id)) ? out.lead : null;

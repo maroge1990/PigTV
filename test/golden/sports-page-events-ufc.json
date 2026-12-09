@@ -58,6 +58,7 @@
       "id": "espn:mma/ufc:600061420",
       "name": "UFC Fight Night: Moicano vs. Nolan",
       "rec": null,
+      "resultsWithheld": true,
       "start": 1793480400000,
       "status": "finished",
       "venue": {

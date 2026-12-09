@@ -311,11 +311,16 @@ function progressFor(game,progress,hidden) {
 // #197: a card that lists its players (a draw, field, fight card or entry list) is followed only for the names in it; a
 // motorsport card without one (MotoGP, Supercars) for every name no other series lists (`listedBy`: name -> leagues),
 // since the sport's names are one list under each of its leagues.
-function followMatchesFor(g,teams,listedBy=new Map()) {
+// #377 (Codex round 1 on 0997, H2): `withheld` (spoilers hidden or a score delay): a tennis card only by the names known
+// before any result (its `safePlayers`, sportIndividual.knownBefore: the events page's rule), never by who is still in;
+// a card stored before 0998 has none, so none (fail closed) until the collector reads it again.
+function followMatchesFor(g,teams,listedBy=new Map(),withheld=false) {
     const names=(teams?.[g.league] || []).filter(n=>typeof n==='string' && n);
     if(!names.length) return [];
-    if(Array.isArray(g.players)) {
-        const listed=new Set(g.players.map(individual.personKey));
+    const tennis=individual.LEAGUES[g.league]?.kind==='tennis';
+    const players=withheld && tennis ? (Array.isArray(g.safePlayers) ? g.safePlayers : []) : g.players;
+    if(Array.isArray(players)) {
+        const listed=new Set(players.map(individual.personKey));
         return names.filter(name=>listed.has(individual.personKey(name))).map(name=>({name,competitor:null}));
     }
     if(MOTOR.has(g.league)) return names.filter(name=>![...(listedBy.get(individual.personKey(name)) || [])].some(l=>l!==g.league))
@@ -401,6 +406,8 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
     const narrowed=new Set(nations);
     const prefs=store.preferences(userId),today=localDay(now,zone);
     const hidden=typeof spoilerFree==='boolean' ? spoilerFree : prefs.avoidSpoilers;
+    // #377 (H2): results withheld from this account (spoilers hidden, or a score delay): follows only by names known before
+    const withheld=hidden || prefs.scoreDelaySeconds>0;
     const followMatches=teams ? {} : null;
     // All catalog entries participate in ambiguity checks, even when filtered out of the requested view.
     const view=store.view(now,prefs.scoreDelaySeconds);
@@ -414,7 +421,7 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
     const fixedSeries=fixedCricketSeries();
     for(const g of catalog) {
         if(league && league!==g.league || leagues && !leagues.has(g.league) || strayGroupCard(g,fixedSeries)) continue;
-        if(narrowed.has(g.league) && !isTournament(g) && !followMatchesFor(g,teams,listedBy).length) continue;
+        if(narrowed.has(g.league) && !isTournament(g) && !followMatchesFor(g,teams,listedBy,withheld).length) continue;
         if(follow && !broadLeagues.has(g.league) && !follow.some(k=>classify.canonicalLeague(k)===g.league)) {
             const teams=follow.map(classify.teamFollow).filter(t=>t?.league===g.league);
             if(teams.length && !teams.some(t=>g.competitors.some(c=>c.aliases.some(a=>norm(a)===norm(t.team))))) continue;
@@ -473,7 +480,7 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
         if(!hidden && shown && selected.data.scores!==null) card.scores=selected.data.scores;
         if(!hidden && shown && selected.data.situation) card.situation=selected.data.situation;
         if(followMatches) {
-            const found=followMatchesFor(g,teams,listedBy);
+            const found=followMatchesFor(g,teams,listedBy,withheld);
             card.followed=found.length>0;
             if(found.length) followMatches[g.id]=found;
             // #249 (0493, C-R additive): which sides are followed, as the server matched them (aliases and

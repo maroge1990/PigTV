@@ -81,6 +81,69 @@ function playersOf(competitions) {
     }
     return [...out].sort((a, b) => a.localeCompare(b)); // by name: a leaderboard's or a result's order is never kept
 }
+/**
+ * #377 (Codex round 1 on 0997): while results are withheld (a score delay, spoilers hidden) a tennis name is shown, or a
+ * follow matched by it, only when it was known before any result of the event. The one rule, for the events page
+ * (sportPageEvents) and the front page's follows (sportsDashboard, through a card's `safePlayers`):
+ *  - a round is an opening round by ESPN's round id (1 the main draw's first, 11 qualifying's first); by its name only
+ *    when there is no id ("Round 1", "1st Round", "First Round", "Qualifying 1st Round", "Round Robin"); an id and a
+ *    name that disagree (an opening id with a later round's name, or the reverse) are not an opening round (fail closed);
+ *  - every slot of qualifying's opening round is known before (its entrants);
+ *  - a main-draw opening slot is known before only if it carries no qualifier or lucky-loser marker (an entry, seed or
+ *    name "Q" / "LL"), its player appears in no qualifying round of the same draw (a qualifier or a lucky loser), and
+ *    no qualifying match of that draw is still to finish (provenance not yet known: fail closed). A draw whose
+ *    qualifying ESPN no longer lists keeps its unmarked Round 1 names (no evidence either way);
+ *  - every later round's slots are not.
+ */
+const OPENING_NAME = /^(?:qualifying\s+)?(?:round\s+1|1st\s+round|first\s+round)$|^round[\s-]+robin$/i;
+const LATER_NAME = /^(?:qualifying\s+)?(?:round\s+(?:[2-9]|\d{2,})|(?:2nd|3rd|\d+th)\s+round|(?:second|third|fourth)\s+round|round\s+of\s+\d+|quarter-?finals?|semi-?finals?|finals?)$/i;
+const QUALIFYING_IDS = new Set([11, 12, 13, 14, 15]);
+/** ESPN round `{ id, displayName }` -> { opening, qualifying } (opening false when the id and the name disagree). */
+function roundClass(round) {
+    const n = Number(round?.id), name = text(round?.displayName, 60);
+    const idKnown = round?.id !== undefined && round?.id !== null && round?.id !== '' && Number.isInteger(n) && n > 0;
+    const idOpen = idKnown ? n === 1 || n === 11 : null;
+    const nameOpen = OPENING_NAME.test(name) ? true : LATER_NAME.test(name) ? false : null;
+    const idQual = idKnown ? QUALIFYING_IDS.has(n) : null, nameQual = name ? /qualif/i.test(name) : null;
+    const conflict = (idOpen !== null && nameOpen !== null && idOpen !== nameOpen)
+        || (idQual !== null && nameOpen !== null && nameQual !== null && idQual !== nameQual);
+    const qualifying = Boolean(idQual ?? nameQual);
+    return { opening: !conflict && (idOpen ?? nameOpen ?? false), qualifying };
+}
+const ENTRY_MARK = /^\(?(?:q|ll|qualifier|lucky[\s-]*loser)\)?$/i;
+function marked(x) {
+    const fields = [x?.entry, x?.entryStatus, x?.seed, x?.athlete?.entry, x?.curatedRank?.entry,
+        x?.qualifier === true ? 'Q' : null, x?.luckyLoser === true ? 'LL' : null];
+    if (fields.some(v => typeof v === 'string' && ENTRY_MARK.test(v.trim()))) return true;
+    const names = [x?.athlete?.displayName, x?.roster?.displayName, ...(Array.isArray(x?.roster?.athletes) ? x.roster.athletes.map(a => a?.displayName) : [])];
+    return names.some(v => typeof v === 'string' && /\((?:q|ll)\)\s*$/i.test(v.trim()));
+}
+// a competitor's identities: ESPN's id (never a TBD's negative one) and each name
+const slotKeys = (x) => [...(x?.id !== undefined && x?.id !== null && !String(x.id).startsWith('-') ? [`id:${x.id}`] : []),
+    ...namesOf(x).map(n => `name:${personKey(n)}`)];
+/** #377: each competition of a tennis event (by object) -> one boolean per competitor in ESPN's array: known before. */
+function knownBefore(event) {
+    const out = new Map();
+    for (const g of Array.isArray(event?.groupings) ? event.groupings : []) {
+        const comps = (Array.isArray(g?.competitions) ? g.competitions : []).filter(c => c && typeof c === 'object');
+        const classes = new Map(comps.map(c => [c, roundClass(c.round)]));
+        const qual = comps.filter(c => classes.get(c).qualifying);
+        const inQual = new Set(qual.flatMap(c => (Array.isArray(c.competitors) ? c.competitors : []).flatMap(slotKeys)));
+        const qualOpen = qual.some(c => !['finished', 'cancelled', 'postponed'].includes(stateOf(c.status)));
+        for (const c of comps) {
+            const { opening, qualifying } = classes.get(c);
+            out.set(c, (Array.isArray(c.competitors) ? c.competitors : []).map(x => opening && (qualifying
+                || (!qualOpen && !marked(x) && !slotKeys(x).some(k => inQual.has(k))))));
+        }
+    }
+    return out;
+}
+/** #377: a tennis event's names known before any result (knownBefore), sorted as `players`. */
+function safePlayersOf(event) {
+    const out = new Set();
+    for (const [c, keep] of knownBefore(event)) c.competitors.forEach((x, i) => { if (keep[i]) for (const n of namesOf(x)) if (out.size < MAX_PLAYERS) out.add(n); });
+    return [...out].sort((a, b) => a.localeCompare(b));
+}
 function place(venue) {
     const name = text(venue?.fullName || venue?.displayName);
     if (!name) return null;
@@ -103,7 +166,8 @@ function normalize(json, league, source) {
             const start = time(e.date), end = time(e.endDate);
             if (start === null) continue;
             const matches = (Array.isArray(e.groupings) ? e.groupings : []).flatMap(g => Array.isArray(g?.competitions) ? g.competitions : []);
-            out.push(card({ ...base, start, end, circuit: place(e.venue), players: playersOf(matches), snapshot: snapshot(tennisState(matches)) }));
+            // #377: `safePlayers` (internal, as `players`): the names a follow may match while results are withheld
+            out.push(card({ ...base, start, end, circuit: place(e.venue), players: playersOf(matches), safePlayers: safePlayersOf(e), snapshot: snapshot(tennisState(matches)) }));
         } else if (spec.kind === 'golf') {
             if (spec.major !== undefined && GOLF_MAJOR.test(title) !== spec.major) continue;
             const c = Array.isArray(e.competitions) ? e.competitions[0] : null;
@@ -133,4 +197,4 @@ function normalize(json, league, source) {
 
 // 0428 (C-V): the events page (sportPageEvents.js) reads the same events with the same helpers, so its ids, dates and
 // states are the cards'.
-module.exports = { LEAGUES, MAX_BYTES, has, normalize, personKey, stateOf, place, text, time };
+module.exports = { LEAGUES, MAX_BYTES, has, normalize, personKey, stateOf, place, text, time, roundClass, knownBefore, safePlayersOf };

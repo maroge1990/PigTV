@@ -392,11 +392,82 @@ test('#377: a page with spoilers hidden names only opening-round players and fla
     assert.equal('resultsWithheld' in shown.events[0], false);
 });
 
-test('#377: the opening round is by name only; golf and UFC withheld events carry the flag too, their names unchanged', () => {
-    for (const yes of ['Round 1', 'round 1', 'Qualifying 1st Round', '1st Round', 'Round Robin']) assert.equal(pe.openingRound(yes), true, yes);
-    for (const no of ['Round 2', 'Round 16', 'Quarterfinal', 'Qualifying Final', 'Qualifying 2nd Round', 'Final', '', null, undefined]) assert.equal(pe.openingRound(no), false, String(no));
+test('#377: the opening round by ESPN\'s round id, its name only without one; golf and UFC withheld events carry the flag too, their names unchanged', () => {
+    const { roundClass } = require('../server/services/sportIndividual');
+    const opening = (round) => roundClass(round).opening;
+    for (const yes of [{ id: '1', displayName: 'Round 1' }, { id: 11, displayName: 'Qualifying 1st Round' }, { id: '1', displayName: 'Primera ronda' },
+        { displayName: 'Round 1' }, { displayName: '1st Round' }, { displayName: 'Round Robin' }]) assert.equal(opening(yes), true, JSON.stringify(yes));
+    for (const no of [{ id: '2', displayName: 'Round 2' }, { id: '5', displayName: 'Quarterfinal' }, { id: 14, displayName: 'Qualifying Final' },
+        { id: '2', displayName: 'Round 1' }, { id: '1', displayName: 'Quarterfinal' }, { displayName: 'Round 16' }, { displayName: 'Primera ronda' }, {}, null])
+        assert.equal(opening(no), false, JSON.stringify(no));
     const golf = pe.withoutResults({ id: 'g', leaderboard: [{ pos: '1', name: 'Zed Young', toPar: '-9', rounds: [66, null, null, null], status: null }, { pos: '2', name: 'Abe Ames', toPar: '-3', rounds: [70, null, null, null], status: null }] });
     assert.deepEqual([golf.resultsWithheld, golf.leaderboard.map(r => r.name)], [true, ['Abe Ames', 'Zed Young']]);
     const ufc = pe.withoutResults({ id: 'u', bouts: [{ id: 'b', result: { round: 1 }, fighters: [{ name: 'Eve Ford', winner: true }, { name: 'Gil Hart', winner: false }] }] });
     assert.deepEqual([ufc.resultsWithheld, ufc.bouts[0].result, ufc.bouts[0].fighters], [true, null, [{ name: 'Eve Ford', winner: null }, { name: 'Gil Hart', winner: null }]]);
+});
+
+// #377, Codex round 1 on 0997. A tennis week built match by match: `[id, round, state, [a, b], competitor extras]`.
+function tennisWeek(comps, { id = '781', name = 'Scripted Masters' } = {}) {
+    const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    return { leagues: [{ id: '850', calendar: [] }], events: [{ id, name, date: iso(T0 - 72 * H), endDate: iso(T0 + 48 * H), major: false,
+        groupings: [{ grouping: { displayName: "Men's Singles" }, competitions: comps.map(([cid, round, state, pair, extra = []], i) => ({ id: cid, date: iso(T0 - (40 - i) * H), round,
+            status: ESPN_STATUS[state], competitors: pair.map((n, j) => ({ id: `${n.replace(/\W/g, '')}`, order: j + 1, winner: state === 'post' && j === 0,
+                athlete: { displayName: n }, linescores: state === 'pre' ? [] : [{ value: j === 0 ? 6 : 3 }], ...(extra[j] || {}) })) })) }] }] };
+}
+const Q1 = { id: '11', displayName: 'Qualifying 1st Round' }, QF_ = { id: '14', displayName: 'Qualifying Final' }, R1 = { id: '1', displayName: 'Round 1' };
+const withheldNames = async (json) => { stub({ 'tennis/atp/scoreboard$': { ok: true, json } }); return named(pe.withoutResults((await pe.build('ATP Tour', T0)).events[0])); };
+
+test('#377 H1: a qualifier\'s or lucky loser\'s Round 1 slot names nobody while results are withheld; a direct entrant\'s does', async () => {
+    // qualifying over: Quinn qualified, Lucky lost the qualifying final and came in as a lucky loser
+    const over = await withheldNames(tennisWeek([['1', Q1, 'post', ['Quinn Quay', 'Ola Out']], ['2', Q1, 'post', ['Lucky Lee', 'Pia Pass']],
+        ['3', QF_, 'post', ['Quinn Quay', 'Lucky Lee']], ['4', R1, 'post', ['Dan Direct', 'Quinn Quay']], ['5', R1, 'in', ['Eli Entry', 'Lucky Lee']]]));
+    assert.deepEqual(over, [['Qualifying 1st Round', 'Quinn Quay', 'Ola Out'], ['Qualifying 1st Round', 'Lucky Lee', 'Pia Pass'], ['Qualifying Final', null, null],
+        ['Round 1', 'Dan Direct', null], ['Round 1', 'Eli Entry', null]]);
+    // qualifying still being played: no Round 1 name is known to be a direct entrant's (fail closed)
+    const open = await withheldNames(tennisWeek([['1', Q1, 'post', ['Quinn Quay', 'Ola Out']], ['3', QF_, 'in', ['Quinn Quay', 'Rex Rival']],
+        ['4', R1, 'pre', ['Dan Direct', 'Eli Entry']]]));
+    assert.deepEqual(open, [['Qualifying 1st Round', 'Quinn Quay', 'Ola Out'], ['Qualifying Final', null, null], ['Round 1', null, null]]);
+    // no qualifying listed: ESPN's own marker (an entry "Q" / "LL", or "(Q)" after the name)
+    const marked = await withheldNames(tennisWeek([['4', R1, 'post', ['Dan Direct', 'Quinn Quay'], [{}, { entry: 'Q' }]], ['5', R1, 'post', ['Eli Entry', 'Lucky Lee (LL)']]]));
+    assert.deepEqual(marked, [['Round 1', 'Dan Direct', null], ['Round 1', 'Eli Entry', null]]);
+});
+
+test('#377 M2: the opening round from ESPN\'s round id; a localised name is kept, an id and name that disagree are not', async () => {
+    const names = await withheldNames(tennisWeek([['1', { id: '1', displayName: 'Primera ronda' }, 'post', ['Ana Uno', 'Bea Dos']],
+        ['2', { id: '2', displayName: 'Round 1' }, 'post', ['Cai Tres', 'Dia Cuatro']], ['3', { displayName: 'Round 1' }, 'post', ['Eva Cinco', 'Fe Seis']],
+        ['4', { id: '1', displayName: 'Quarterfinal' }, 'post', ['Gil Siete', 'Hu Ocho']]]));
+    assert.deepEqual(names, [['Primera ronda', 'Ana Uno', 'Bea Dos'], ['Round 1', null, null], ['Round 1', 'Eva Cinco', 'Fe Seis'], ['Quarterfinal', null, null]]);
+});
+
+test('#377 H3: for a delayed account a final first read less than the delay ago is withheld (tennis names, NASCAR lastWinner), then shown', async () => {
+    const noSnapshot = () => null; // the collector holds nothing fresh for the event (as after a restart)
+    stub({ 'tennis/atp/scoreboard$': { ok: true, json: drawWeek({ over: true }) } });
+    const cold = (await pe.page('ATP Tour', T0, { names: ['Ann Ash'], event: noSnapshot, delay: 90 })).events[0];
+    assert.equal(cold.status, 'finished');
+    assert.equal(cold.resultsWithheld, true);
+    assert.deepEqual(named(cold), [...R1_NAMES, ...UNNAMED]);
+    assert.ok(cold.matches.every(m => m.sets === null && m.players.every(p => p.winner === null)));
+    const own = (await pe.page('ATP Tour', T0, { names: ['Ann Ash'] })).events[0];
+    assert.equal('resultsWithheld' in own, false, 'no delay: the final as read');
+    const cleared = (await pe.page('ATP Tour', T0 + 100000, { names: ['Ann Ash'], event: noSnapshot, delay: 90 })).events[0];
+    assert.equal('resultsWithheld' in cleared, false, 'its first read is now the delay old');
+    assert.deepEqual(named(cleared).at(-1), ['Semifinal', 'Ann Ash', 'Gia Gold']);
+    // NASCAR: last week's race, first read now
+    const race = await pe.page('NASCAR', NOW, { event: noSnapshot, delay: 90 });
+    assert.equal(race.lastWinner, null, 'held back one delay after the final is first read');
+    assert.ok((await pe.page('NASCAR', NOW)).lastWinner?.name, 'no delay: the winner as read');
+    assert.ok((await pe.page('NASCAR', NOW + 100000, { event: noSnapshot, delay: 90 })).lastWinner?.name, 'then shown');
+});
+
+test('#377 M1: with spoilers hidden the period strip is not chosen by a followed player still in a later round', async () => {
+    const { apply } = require('../server/services/sportPageRec');
+    const a = drawWeek({ over: true }).events[0];
+    const b = JSON.parse(JSON.stringify({ ...drawWeek({ laterOnly: true, over: true }).events[0], id: '772', name: 'Other Indoors' }).replaceAll('Gia Gold', 'Zoe Zed'));
+    stub({ 'tennis/atp/scoreboard$': { ok: true, json: { leagues: [{ id: '850', calendar: [] }], events: [a, b] } } });
+    const page = await pe.page('ATP Tour', T0, { names: ['Zoe Zed'] });
+    assert.equal(page.periodEvent, 'espn:tennis/atp:772', 'results shown: the event Zoe Zed plays in');
+    const hidden = apply('events', page, { spoilerFree: true, rows: [], schedules: [], rules: [] }, T0);
+    assert.equal(hidden.periodEvent, 'espn:tennis/atp:771', 'hidden: not the tournament whose semi-final she is in');
+    assert.deepEqual(hidden.periods.map(p => p.key), ['Round 1', 'Round 2', 'Quarterfinal', 'Semifinal']);
+    assert.ok(!JSON.stringify(hidden).includes('Zoe Zed'));
 });

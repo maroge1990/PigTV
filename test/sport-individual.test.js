@@ -104,6 +104,7 @@ test('#197: a followed player, fighter or driver marks only the events they are 
         format: null, snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } };
     s.ingest([vienna, paris, race, f1, motogp], NOW - 100000);
     const someone = vienna.players.find(p => !paris.players.includes(p));
+    s.updatePreferences('1', { revision: 0, scoreDelaySeconds: 0 }); // #377: an account with no delay and spoilers shown: every name in the draw
     const motor = ['Lewis Hamilton', 'Denny Hamlin', 'Marc Márquez'];
     const r = dashboard.buildDashboard(s, { now: NOW, userId: '1', timezone: 'Australia/Melbourne', events: [], upcomingHours: 72, guideCards: false,
         leagues: new Set(['ATP Tour', 'NASCAR', 'F1', 'MotoGP']),
@@ -199,4 +200,31 @@ test('personKey: Nordic and accented spellings are one name; ASCII keys are exac
         ["St Kilda","st kilda"],["  Lewis   Hamilton ","lewis hamilton"],["Man. City","man city"],["Zhang Wei Jr.","zhang wei jr"]];
     for (const [name, key] of before) assert.equal(k(name), key, name);
     assert.equal(classify.normText('Bodø'), 'bodø', 'stored session keys keep normText as it was');
+});
+
+// #377 (Codex round 1 on 0997, H2): the front page matched a tennis follow by every name in the current draw even with
+// results withheld, so a card said a followed player was still in (Vienna's draw here is its semi-finals and final). With
+// spoilers hidden or a score delay a follow matches only the names known before any result (the events page's rule):
+// Paris's Round 1 (its qualifying's first round over, none to come) is, Vienna's semi-finals are not.
+test('#377 H2: with results withheld a tennis follow matches only names known before any result', () => {
+    const s = store();
+    const atp = individual.normalize(json('tennis-atp-2026-11-01.json'), 'ATP Tour', 'tennis/atp');
+    // Paris from the events page's capture of the same morning: its qualifying's first round over and Round 1 drawn
+    const vienna = atp.find(g => g.title === 'Erste Bank Open');
+    const paris = individual.normalize(require(path.join(__dirname, 'fixtures/espn-events/tennis-atp-2026-11-01.json')), 'ATP Tour', 'tennis/atp').find(g => g.title === 'Rolex Paris Masters');
+    s.ingest([vienna, paris], NOW - 100000);
+    const semi = vienna.players.find(p => !paris.players.includes(p));
+    const followed = ({ delay, spoilerFree }) => {
+        s.updatePreferences('1', { revision: s.preferences('1').revision, scoreDelaySeconds: delay });
+        const r = dashboard.buildDashboard(s, { now: NOW, userId: '1', timezone: 'Australia/Melbourne', events: [], guideCards: false, spoilerFree,
+            leagues: new Set(['ATP Tour']), teams: { 'ATP Tour': [semi, 'Holger Rune'] } });
+        return [vienna.id, paris.id].map(id => r.games.find(g => g.id === id).followed);
+    };
+    assert.deepEqual(followed({ delay: 0, spoilerFree: false }), [true, true], 'results shown: every name in the draw');
+    assert.deepEqual(followed({ delay: 90, spoilerFree: false }), [false, true], 'a score delay: the semi-finalist is not');
+    assert.deepEqual(followed({ delay: 0, spoilerFree: true }), [false, true], 'spoilers hidden: nor here');
+    // a card stored before 0998 (no safePlayers) matches no tennis follow while withheld
+    const { safePlayers: _s, ...old } = paris;
+    s.ingest([old], NOW - 50000);
+    assert.deepEqual(followed({ delay: 90, spoilerFree: false }), [false, false]);
 });

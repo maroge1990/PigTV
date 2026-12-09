@@ -59,9 +59,19 @@ const DETAIL = ['matches', 'draws', 'round', 'leaderboard', 'bouts'];
 const ON = new Set(['live', 'break', 'suspended']);
 const OVER = new Set(['finished', 'postponed', 'cancelled']);
 const reads = new Map(); // league -> Map(event id -> [{ at, event }], oldest first)
+// #377 (Codex round 1 on 0997, high): when each final was first read: league -> Map(event id | winnerKey -> at). Kept
+// while the reads still list the event (or the race as `lastWinner`); memory only, so after a restart every final is
+// first read then and held one delay.
+const finals = new Map();
+const winnerKey = (w) => `winner:${w.race}|${w.date}`;
 let readGeneration = 0;
 
 function keepRead(league, value, at) {
+    const seen = finals.get(league) || new Map(), next = new Map();
+    const note = (key) => next.set(key, Math.min(seen.get(key) ?? at, at));
+    for (const e of value.events) if (e.status === 'finished') note(e.id);
+    if (value.lastWinner) note(winnerKey(value.lastWinner));
+    finals.set(league, next);
     if (!reads.has(league)) reads.set(league, new Map());
     const byEvent = reads.get(league);
     for (const e of value.events) {
@@ -83,6 +93,8 @@ function keepRead(league, value, at) {
 }
 const oldestRead = (league, id) => reads.get(league)?.get(id)?.[0]?.event || null;
 const hasReads = (league, id) => Boolean(reads.get(league)?.get(id)?.length);
+/** #377: whether the final `key` (an event id or winnerKey) was first read at or before `asOf`. */
+const finalBy = (league, key, asOf) => (finals.get(league)?.get(key) ?? Infinity) <= asOf;
 /** The event `id` from the newest kept read at or before `asOf`, or null. */
 function readAsOf(league, id, asOf) {
     const kept = reads.get(league)?.get(id) || [];
@@ -147,6 +159,7 @@ function setsOf(players) {
 const roundKey = (r) => [/qualif/i.test(r.name) ? 0 : 1, Number(r.id) || 99];
 function tennisPart(event) {
     const matches = [], draws = [];
+    const known = individual.knownBefore(event); // #377: which names were known before any result
     for (const g of list(event?.groupings)) {
         const draw = text(g?.grouping?.displayName, 80);
         if (!draw) continue;
@@ -157,8 +170,11 @@ function tennisPart(event) {
             const competitors = list(c?.competitors).slice().sort(byOrder);
             const round = text(c?.round?.displayName, 60) || null;
             const status = stateOf(c?.status);
-            matches.push({ id, draw, round, start: time(c?.date), status, court: text(c?.venue?.court, 60) || null,
-                players: competitors.map(x => tennisPlayer(x, status)), sets: setsOf(competitors) });
+            const match = { id, draw, round, start: time(c?.date), status, court: text(c?.venue?.court, 60) || null,
+                players: competitors.map(x => tennisPlayer(x, status)), sets: setsOf(competitors) };
+            const keep = known.get(c) || [];
+            KNOWN.set(match, competitors.map(x => keep[list(c?.competitors).indexOf(x)] === true));
+            matches.push(match);
             const key = round || '';
             if (!rounds.has(key)) rounds.set(key, { id: c?.round?.id, name: round, matchIds: [] });
             rounds.get(key).matchIds.push({ id, start: time(c?.date) });
@@ -317,8 +333,9 @@ async function page(league, now = Date.now(), deps = {}) {
 async function pageOf(league, now = Date.now(), { names = [], event: eventState = null, delay = 0 } = {}) {
     let value = await cached(league, now);
     if (!value) return { available: false };
-    const delayed = Number.isFinite(delay) && delay > 0 ? (id) => readAsOf(league, id, now - delay * 1000) : null;
-    if (eventState) value = await withState(league, value, now, eventState, delayed);
+    // `delayed.asOf`: the instant the account's view is at (#377: a final first read after it is withheld)
+    const delayed = Number.isFinite(delay) && delay > 0 ? Object.assign((id) => readAsOf(league, id, now - delay * 1000), { asOf: now - delay * 1000 }) : null;
+    if (eventState || delayed) value = await withState(league, value, now, eventState || (() => null), delayed);
     const wanted = new Set(names.map(personKey).filter(Boolean));
     return { ...value, events: value.events.map(({ players, ...e }) => ({ ...e, followed: players.filter(p => wanted.has(personKey(p))) })) };
 }
@@ -333,7 +350,9 @@ async function pageOf(league, now = Date.now(), { names = [], event: eventState 
  * read (withoutResults) and no `lastWinner` when it is this race's. Each match, round and bout keeps its own state.
  * #328: with a score delay (`delayed(id)`: the event from the newest read at least the delay old), an event on for the
  * account and on or over in the read takes its draws, matches, round, leaderboard and bouts from that older read; only
- * when no read is old enough yet does it fall back to withoutResults.
+ * when no read is old enough yet does it fall back to withoutResults. #377 (H3): an event over in the read whose final
+ * was first read less than the delay ago (first seen over: after a restart, or never seen on) is withheld too, and its
+ * `lastWinner`, until that first read of the final is the delay old (no longer "shown as read").
  */
 async function withState(league, value, now, state, delayed = null) {
     let view = overlay(value, state, delayed);
@@ -345,14 +364,17 @@ async function withState(league, value, now, state, delayed = null) {
 }
 
 /**
- * #377 (Codex, high): a round every one of whose players is known before any match of the draw is played: ESPN's main
- * draw "Round 1" (round id 1), a qualifying draw's first round ("Qualifying 1st Round", id 11) or a round robin. Only the
- * round's own name says so, never its place in the answer: ESPN's week may list a draw from its second round on (the
- * WTA's Guangzhou, 1 Nov 2026: Round 2, Quarterfinal, Semifinal, Final), and a client's "first round present" is then
- * a later one.
+ * #377 (Codex round 1 on 0997, M2): each match's names known before any result of the event, one boolean per player, as
+ * tennisPart read them from ESPN (sportIndividual.knownBefore: the round's id first, its name only without one, a
+ * qualifier's or lucky loser's slot never). Internal: never sent; a copy of a match carries its entry on (sameMatch). A
+ * match with no entry (not from tennisPart) names nobody while results are withheld (fail closed).
  */
-const OPENING_ROUND = /^(?:qualifying\s+)?(?:round\s+1|1st\s+round|first\s+round)$|^round[\s-]+robin$/i;
-const openingRound = (round) => typeof round === 'string' && OPENING_ROUND.test(round.trim());
+const KNOWN = new WeakMap();
+function sameMatch(m, patch) {
+    const copy = { ...m, ...patch };
+    if (KNOWN.has(m)) KNOWN.set(copy, KNOWN.get(m));
+    return copy;
+}
 
 /**
  * #297 (Opus review, medium): an event the page's read has further on than the account's delayed view (over in the read,
@@ -361,15 +383,19 @@ const openingRound = (round) => typeof round === 'string' && OPENING_ROUND.test(
  * (the race's `lastWinner` is held back by overlay()). The draws, the card and each match's or bout's own status and start
  * stay: matches go by start, bouts by the card's running order, neither by result.
  * #377 (Codex, high): a tennis match after its draw's opening round names who won the round before, so while results are
- * withheld only a match affirmatively in an opening round (openingRound) keeps its players; every other match's are
- * unnamed (`name`, `seed`, `country` null: TBD), and `followed` (and the internal `players` it comes from) keeps only the
- * names still shown. Every event withheld here carries `resultsWithheld: true` (sportPageRec's hidden events too).
+ * withheld a player keeps its name only when it was known before any result (KNOWN: an opening round's, not a
+ * qualifier's); every other is unnamed (`name`, `seed`, `country` null: TBD), and `followed` (and the internal
+ * `players` it comes from) keeps only the names still shown. Every event withheld here carries `resultsWithheld: true`
+ * (sportPageRec's hidden events too).
  */
 function withoutResults(e) {
     const out = { ...e, resultsWithheld: true };
     if (Array.isArray(e.matches)) {
-        out.matches = e.matches.map(m => ({ ...m, sets: null, players: (m.players || []).map(p => (openingRound(m.round)
-            ? { ...p, winner: null } : { ...p, name: null, seed: null, country: null, winner: null })) }));
+        out.matches = e.matches.map(m => {
+            const keep = KNOWN.get(m) || [];
+            return sameMatch(m, { sets: null, players: (m.players || []).map((p, i) => (keep[i] === true
+                ? { ...p, winner: null } : { ...p, name: null, seed: null, country: null, winner: null })) });
+        });
         const shown = new Set(out.matches.flatMap(m => m.players.flatMap(p => (p.name ? p.name.split(' / ') : []))).map(personKey).filter(Boolean));
         for (const k of ['players', 'followed']) if (Array.isArray(e[k])) out[k] = e[k].filter(n => shown.has(personKey(n)));
     }
@@ -386,7 +412,7 @@ function withoutResults(e) {
  */
 function beforeAnyRead(e) {
     const out = withoutResults(e);
-    if (Array.isArray(out.matches)) out.matches = out.matches.map(m => ({ ...m, status: 'scheduled' }));
+    if (Array.isArray(out.matches)) out.matches = out.matches.map(m => sameMatch(m, { status: 'scheduled' }));
     if (Array.isArray(out.bouts)) out.bouts = out.bouts.map(b => ({ ...b, status: 'scheduled' }));
     if ('round' in out) out.round = null;
     return out;
@@ -410,8 +436,16 @@ function overlay(value, state, delayed = null, league = value.league) {
         const theirs = rank(word), ours = rank(e.status) ?? 0; // the page's `unknown`: nothing shown yet
         if (theirs === null) {
             // #328 (lead's call): no fresh snapshot for the event: its status and detail still the delay old while it is
-            // on in the read, or over with reads of it on kept (an event never seen on is shown as read)
+            // on in the read, or over with reads of it on kept
             const ownOn = ours === 1 || (ours === 2 && delayed !== null && hasReads(league, e.id));
+            // #377 (Codex round 1 on 0997, H3; replaces "an event never seen on is shown as read"): a final first read
+            // less than the delay ago (an event first seen over, as after a restart) is withheld until that read is the
+            // delay old, and so is its race's `lastWinner`
+            if (delayed !== null && !ownOn && e.status === 'finished' && !finalBy(league, e.id, delayed.asOf)) {
+                changed = true;
+                if (lastWinner && lastWinner.race === e.name && lastWinner.date === e.start) lastWinner = null;
+                return withoutResults(e);
+            }
             if (delayed === null || !ownOn) return e;
             changed = true;
             // its status too: the delayed read's, else the oldest kept read's (on), never a newer one
@@ -430,11 +464,13 @@ function overlay(value, state, delayed = null, league = value.league) {
         const { breakLabel: _drop, ...rest } = e;
         return { ...(behind ? held(rest, theirs) : rest), status: word, ...(breakLabel ? { breakLabel } : {}) };
     });
+    // #377 (H3): a `lastWinner` whose race's final was first read less than the delay ago (this week's or the calendar's)
+    if (delayed !== null && lastWinner && !finalBy(league, winnerKey(lastWinner), delayed.asOf)) { lastWinner = null; changed = true; }
     if (!changed) return { value, renew };
     return { value: { ...value, events, ...('lastWinner' in value ? { lastWinner } : {}) }, renew };
 }
 
 /** Tests: forget everything. */
-function reset() { caches.reset(); reads.clear(); readGeneration++; }
+function reset() { caches.reset(); reads.clear(); finals.clear(); readGeneration++; }
 
-module.exports = { LEAGUES, leagueOf, page, build, reset, fetcher, tuning, TUNING, READS_KEPT, READS_MS, _reads: reads, withoutResults, openingRound };
+module.exports = { LEAGUES, leagueOf, page, build, reset, fetcher, tuning, TUNING, READS_KEPT, READS_MS, _reads: reads, withoutResults };

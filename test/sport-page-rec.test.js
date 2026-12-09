@@ -163,7 +163,8 @@ test('spoilers: the serialized answer for an account with an unwatched recording
         matches: [{ id: 'a', draw: "Men's Singles", round: 'Round 1', status: 'finished', sets: [[6, 4]], players: [{ name: 'Tommy Paul', winner: false }, { name: 'Holger Rune', winner: true }] },
             { id: 'b', draw: "Men's Singles", round: 'Round 2', status: 'scheduled', sets: null, players: [{ name: 'Holger Rune', seed: 9, winner: null }, { name: null, winner: null }] }] }],
     lastWinner: { name: 'Holger Rune' } }, { spoilerFree: false, rows: rows('espn:tennis/atp:1'), schedules: [], rules: [] }, NOW));
-    assert.equal(tennis.split('Holger Rune').length - 1, 1, 'the first round names him; the second round and lastWinner do not');
+    // #377 (0998): these matches were not read from ESPN (no round id or entry evidence): nobody is named (fail closed)
+    assert.equal(tennis.split('Holger Rune').length - 1, 0, 'neither round nor lastWinner names him');
     assert.ok(!tennis.includes('[6,4]') && !tennis.includes('"winner":true'));
 });
 
