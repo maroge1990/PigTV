@@ -1466,12 +1466,17 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   for the event starting then (`will`).
 - `spoiler` (rule 12, round 50's form): `unwatched` when a finished or live item here is `unwatched` or `partial`; then
   those items' results are null (C-T/C-Q scores and C-Q `situation`; C-P `top`; C-S `innings` emptied, `summary`,
-  `crease`, a match's `result`, `others[].scores` and `line`; C-V tennis `sets` and `winner`, golf `pos`, `toPar`,
-  `rounds` and `status` with the field by name, UFC `result` and `winner`). `spoilerFree` (the account's switch) or
-  `unknown` (its recordings cannot be read): every item's results are null. In all three the side data gains
-  `hidden: true` and is still sent: C-T and C-Q `standings`, C-P `standings` and `results`, C-S `series`, a C-V event
-  (`events[].hidden`: its draw, leaderboard and bouts). Clients show "–" for a hidden score and "Hidden until you've
-  watched" for hidden side data. A freeze at the last fully watched point is not done yet.
+  `crease`, a match's `result`, `others[].scores` and `line`; C-V tennis `sets` and `winner`, and the players of a
+  match after its draw's first round nameless (`name`, `country`, `seed` null: they say who won before), golf `pos`,
+  `toPar`, `rounds` and `status` with the field by name, UFC `result` and `winner`; such an event carries
+  `events[].hidden: true`). `spoilerFree` (the account's switch) or `unknown` (its recordings cannot be read): every
+  item's results are null. In all three the side data is not sent (since 0944; a client before round 50 ignores
+  `hidden`), only what draws the hidden state, in the shapes the old decoders take: C-T `standings: { groups: [],
+  hidden: true }`; C-Q `standings: { divisions: [], conferences: [], focus, hidden: true }` and every game side's
+  `record` null; C-P `results: { kind, title, date, rows: [], hidden: true }`, `standings: { afterRound, drivers: [],
+  constructors: [], hidden: true }` and the grid (`drivers`) by name; C-S `series` with every match's `result` null and
+  `hidden: true`, the lead's `seriesLine` null; C-V `lastWinner` null. Clients show "–" for a hidden score and "Hidden
+  until you've watched" where `hidden` is true. A freeze at the last fully watched point is not done yet.
 
 **NFL conferences and golf's field** (since 0935).
 

@@ -11,7 +11,7 @@
  *   spoiler  { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } when the account is spoiler-free, has a
  *            finished or live item here `unwatched` or `partial`, or its recordings cannot be read. Then those items'
  *            results and scores are null (every item's when spoiler-free or unknown), and the side data (table,
- *            standings, results, series, an event's draw or leaderboard) carries `hidden: true`. Absent otherwise.
+ *            standings, results, series) is emptied and carries `hidden: true` (protect, below). Absent otherwise.
  *
  * A true freeze at the last fully watched point is not done here (round 50's OPEN-QUESTIONS Q1).
  */
@@ -115,10 +115,17 @@ const KINDS = {
     events: (a) => (a.events || []).map(e => ({ item: e, period: null, card: e.id, status: e.status, names: e.name ? [e.name] : [], clear: (x) => clearEvent(x) }))
 };
 
-/** An event without its results (as sportPageEvents' delayed view): sets, winners, positions, scores to par, bout results. */
+/**
+ * An event without its results (as sportPageEvents' delayed view): sets, winners, positions, scores to par, bout results.
+ * Codex review of round 50 (high, H2): a tennis match after its draw's first round names who won the round before, so
+ * its players are nameless there (as a match still to be decided).
+ */
 function clearEvent(e) {
     const out = { ...e };
-    if (Array.isArray(e.matches)) out.matches = e.matches.map(m => ({ ...m, sets: null, players: (m.players || []).map(p => ({ ...p, winner: null })) }));
+    const first = new Map((Array.isArray(e.draws) ? e.draws : []).map(d => [d?.name, d?.rounds?.[0]?.name]));
+    const later = (m) => first.has(m.draw) && m.round !== first.get(m.draw);
+    if (Array.isArray(e.matches)) out.matches = e.matches.map(m => ({ ...m, sets: null, players: (m.players || []).map(p => (later(m)
+        ? { ...p, name: null, country: null, seed: null, winner: null } : { ...p, winner: null })) }));
     if (Array.isArray(e.leaderboard)) out.leaderboard = e.leaderboard.map(r => ({ ...r, pos: null, toPar: null, rounds: (r.rounds || []).map(() => null), status: null }))
         .sort((a, b) => (a.name === null) - (b.name === null) || String(a.name || '').localeCompare(String(b.name || '')));
     if (Array.isArray(e.bouts)) out.bouts = e.bouts.map(b => ({ ...b, result: null, fighters: (b.fighters || []).map(f => ({ ...f, winner: null })) }));
@@ -139,7 +146,37 @@ function rebuild(kind, a, swap) {
     }
 }
 
-const hide = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? { ...v, hidden: true } : v);
+/**
+ * Codex review of round 50 (high, H2): the side data, hidden, is not sent: a pre-round-50 client ignores `hidden` and
+ * would draw it. Kept: what draws the hidden state, in shapes the old decoders take (empty lists; nulls where optional).
+ *   league   standings { groups: [], hidden }
+ *   nfl      standings { divisions: [], conferences: [], focus, hidden }; every game side's `record` null
+ *   f1       results { kind, title, date, rows: [], hidden }, standings { afterRound, drivers: [], constructors: [],
+ *            hidden }, the grid (`drivers`) by name
+ *   cricket  series { …, matches' `result` null, hidden }, the lead's `seriesLine` null
+ *   events   `lastWinner` null
+ */
+const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
+function protect(kind, out) {
+    const o = { ...out };
+    if (kind === 'league' && object(o.standings)) o.standings = { groups: [], hidden: true };
+    if (kind === 'nfl') {
+        if (object(o.standings)) o.standings = { divisions: [], conferences: [], ...('focus' in o.standings ? { focus: o.standings.focus } : {}), hidden: true };
+        const side = (s) => (object(s) && 'record' in s ? { ...s, record: null } : s);
+        o.weeks = (o.weeks || []).map(w => ({ ...w, games: (w.games || []).map(g => ({ ...g, home: side(g.home), away: side(g.away) })) }));
+    }
+    if (kind === 'f1') {
+        if (object(o.results)) o.results = { kind: o.results.kind ?? null, title: o.results.title ?? null, date: o.results.date ?? null, rows: [], hidden: true };
+        if (object(o.standings)) o.standings = { afterRound: o.standings.afterRound ?? null, drivers: [], constructors: [], hidden: true };
+        if (Array.isArray(o.drivers)) o.drivers = [...o.drivers].sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || '')));
+    }
+    if (kind === 'cricket') {
+        if (object(o.series)) o.series = { ...o.series, matches: (o.series.matches || []).map(m => ({ ...m, result: null })), hidden: true };
+        if (object(o.lead) && 'seriesLine' in o.lead) o.lead = { ...o.lead, seriesLine: null };
+    }
+    if (kind === 'events' && 'lastWinner' in o) o.lastWinner = null;
+    return o;
+}
 
 /**
  * The answer of page `kind` ('league' | 'nfl' | 'f1' | 'cricket' | 'events') for an account: `sources` as sourcesFor
@@ -171,12 +208,9 @@ function apply(kind, answer, sources, now = Date.now()) {
         });
     }
     if (reason) {
+        out = protect(kind, out);
         out.spoiler = { hidden: true, reason };
-        if (kind === 'league' || kind === 'nfl') out.standings = hide(out.standings);
-        if (kind === 'f1') { out.standings = hide(out.standings); out.results = hide(out.results); }
-        if (kind === 'cricket') out.series = hide(out.series);
         if (kind === 'events') out.events = out.events.map(e => (all || blocked.some(x => x.card === e.id) ? { ...e, hidden: true } : e));
-        if (kind === 'events' && 'lastWinner' in out && all) out.lastWinner = null;
     }
     return out;
 }

@@ -33,7 +33,7 @@ test('rec: unwatched and partial from this login\'s recordings, will from an upc
     assert.deepEqual([games[0].home.score, games[0].away.score], [null, null]);
     assert.deepEqual([games[1].home.score, games[1].away.score], ['2', '1']);
     assert.equal(out.standings.hidden, true);
-    assert.equal(out.standings.groups.length, 1, 'the table is still sent; clients show "Hidden until you\'ve watched"');
+    assert.deepEqual(out.standings.groups, [], 'the table is not sent (H2); clients show "Hidden until you\'ve watched"');
     const partial = apply('league', leaguePage(), { spoilerFree: false, rows: [row(10, 'espn:soccer/eng.1:1', { position_sec: 600 })], schedules: [], rules: [] }, NOW);
     assert.equal(partial.rounds[0].games[0].rec, 'partial');
     assert.equal(partial.periods[0].rec, 'partial');
@@ -121,4 +121,48 @@ test('rec: an untagged guide recording counts, by its channel and airing, by a s
     const other = apply('league', page(), { spoilerFree: false, rows: [row(22, null, { title: 'Film', source_id: 2, channel_item_id: '9' })], schedules: [], rules: [] }, NOW);
     assert.equal('spoiler' in other, false);
     assert.equal(other.rounds[0].games[0].home.score, '2');
+});
+
+// Codex review of round 50 (high, H2): hidden side data was flagged `hidden: true` but still sent, and a pre-round-50
+// client ignores the flag (the old NFL decoder reads standings.divisions). The serialized answer now holds none of it.
+test('spoilers: the serialized answer for an account with an unwatched recording holds no protected score or standings number', () => {
+    const rows = (card) => [row(1, card)];
+    const league = leaguePage();
+    league.rounds[0].games[0] = { ...league.rounds[0].games[0], home: { id: 'h', abbr: 'CHE', score: '83' }, away: { id: 'a', abbr: 'NEW', score: '71' } };
+    league.standings = { groups: [{ name: null, columns: [{ key: 'points', label: 'Pts' }], rows: [{ id: 'h', abbr: 'CHE', rank: 1,
+        values: { played: '23', points: '76', percentage: '137.200' } }] }] };
+    const l = JSON.stringify(apply('league', league, { spoilerFree: false, rows: rows('espn:soccer/eng.1:1'), schedules: [], rules: [] }, NOW));
+    for (const v of ['"83"', '"71"', '"76"', '"137.200"', '"rank"']) assert.ok(!l.includes(v), `league: ${v}`);
+    assert.ok(l.includes('"standings":{"groups":[],"hidden":true}'));
+
+    const nfl = apply('nfl', { available: true, teams: {}, weeks: [{ key: '2:14', games: [{ id: '9', card: 'espn:football/nfl:9', status: 'done',
+        home: { abbr: 'GB', score: 327, record: '11-2' }, away: { abbr: 'CHI', score: 320, record: '9-4' }, situation: null },
+    { id: '10', card: 'espn:football/nfl:10', status: 'scheduled', home: { abbr: 'SF', score: null, record: '10-3' }, away: { abbr: 'NE', score: null, record: '8-5' } }] }],
+    standings: { divisions: [{ name: 'NFC North', conference: 'NFC', teams: [{ abbr: 'GB', wins: 911, losses: 902, record: '11-2', pointsFor: 397, seed: 1 }] }],
+        conferences: [{ name: 'NFC', teams: [{ abbr: 'GB', wins: 911, losses: 902, pct: 0.846, seed: 1 }] }], focus: 'NFC' } },
+    { spoilerFree: false, rows: rows('espn:football/nfl:9'), schedules: [], rules: [] }, NOW);
+    const n = JSON.stringify(nfl);
+    for (const v of [':327', ':320', ':911', ':902', ':397', ':0.846', '11-2', '9-4', '10-3']) assert.ok(!n.includes(v), `nfl: ${v}`);
+    assert.deepEqual(nfl.standings, { divisions: [], conferences: [], focus: 'NFC', hidden: true });
+
+    const f1 = JSON.stringify(apply('f1', { available: true, weekend: { sessions: [{ id: 'race', card: 'espn:racing/f1:601', status: 'done', start: NOW - 20 * H,
+        top: { kind: 'winner', driver: 'Kimi Antonelli' } }] },
+    results: { kind: 'race', title: 'Last race', date: NOW, rows: [{ pos: 1, driver: 'Kimi Antonelli', points: 25 }] },
+    standings: { afterRound: 20, drivers: [{ pos: 1, name: 'Kimi Antonelli', points: 365 }], constructors: [{ pos: 1, name: 'Mercedes', points: 607 }] },
+    drivers: [{ name: 'Lando Norris' }, { name: 'Alex Albon' }] }, { spoilerFree: false, rows: rows('espn:racing/f1:601'), schedules: [], rules: [] }, NOW));
+    for (const v of [':365', ':607', '"pos"', 'Antonelli']) assert.ok(!f1.includes(v), `f1: ${v}`);
+    assert.ok(f1.indexOf('Alex Albon') < f1.indexOf('Lando Norris'), 'the grid by name, not by place');
+
+    const cricket = JSON.stringify(apply('cricket', { available: true, lead: { id: '1', card: 'espn:cricket:1', status: 'done', innings: [[{ runs: 329 }]],
+        summary: 'India won by 41 runs', seriesLine: 'India lead 2-1' }, series: { id: 's', name: 'Test series', matches: [{ id: '0', status: 'done', result: 'Australia won by 7 wickets' }] },
+    others: [] }, { spoilerFree: false, rows: rows('espn:cricket:1'), schedules: [], rules: [] }, NOW));
+    for (const v of [':329', 'won by', 'lead 2-1']) assert.ok(!cricket.includes(v), `cricket: ${v}`);
+
+    const tennis = JSON.stringify(apply('events', { available: true, events: [{ id: 'espn:tennis/atp:1', name: 'Paris', status: 'live',
+        draws: [{ name: "Men's Singles", rounds: [{ name: 'Round 1', matchIds: ['a'] }, { name: 'Round 2', matchIds: ['b'] }] }],
+        matches: [{ id: 'a', draw: "Men's Singles", round: 'Round 1', status: 'finished', sets: [[6, 4]], players: [{ name: 'Tommy Paul', winner: false }, { name: 'Holger Rune', winner: true }] },
+            { id: 'b', draw: "Men's Singles", round: 'Round 2', status: 'scheduled', sets: null, players: [{ name: 'Holger Rune', seed: 9, winner: null }, { name: null, winner: null }] }] }],
+    lastWinner: { name: 'Holger Rune' } }, { spoilerFree: false, rows: rows('espn:tennis/atp:1'), schedules: [], rules: [] }, NOW));
+    assert.equal(tennis.split('Holger Rune').length - 1, 1, 'the first round names him; the second round and lastWinner do not');
+    assert.ok(!tennis.includes('[6,4]') && !tennis.includes('"winner":true'));
 });
