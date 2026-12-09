@@ -510,7 +510,17 @@ test('a team league page (AFL, round mode) at 31 Oct 2026 07:40 UTC', async () =
     const ROUTES = [[/afl\/scoreboard$/, 'afl-scoreboard'], [/afl\/scoreboard\?seasontype=3&week=4&dates=2026$/, 'afl-week4'], [/afl\/standings$/, 'afl-standings']];
     pages.league.reset();
     pages.league.fetcher.get = async (url) => { for (const [re, n] of ROUTES) if (re.test(url)) return answer(fx(`espn/league/${n}.json`)); return { ok: false, error: 'HTTP 400' }; };
-    const page = await atClock(Date.parse('2026-10-31T07:40:00Z'), () => get('sports-page-league-afl', '/api/sports/pages/league/AFL', { delta: 0 }));
+    // 0946 (#377): the page as an account with no unwatched AFL recording sees it, its table sent (the recordings test's
+    // finished one names an AFL game, which C-AA's competition-wide protection would withhold it for: sport-page-rec.test.js)
+    const db = sqlite.getDb();
+    const held = db.prepare("SELECT id, sport_game_id FROM recordings WHERE sport_game_id LIKE 'espn:australian-football/%'").all();
+    for (const r of held) db.prepare('UPDATE recordings SET sport_game_id = NULL WHERE id = ?').run(r.id);
+    let page;
+    try {
+        page = await atClock(Date.parse('2026-10-31T07:40:00Z'), () => get('sports-page-league-afl', '/api/sports/pages/league/AFL', { delta: 0 }));
+    } finally {
+        for (const r of held) db.prepare('UPDATE recordings SET sport_game_id = ? WHERE id = ?').run(r.sport_game_id, r.id);
+    }
     assert.equal(page.available, true);
 });
 

@@ -166,3 +166,39 @@ test('spoilers: the serialized answer for an account with an unwatched recording
     assert.equal(tennis.split('Holger Rune').length - 1, 1, 'the first round names him; the second round and lastWinner do not');
     assert.ok(!tennis.includes('[6,4]') && !tennis.includes('"winner":true'));
 });
+
+// Codex freeze review (high): protection was decided from the returned items alone, so `?period=` to a week without the
+// recorded game sent the whole table with no spoiler. The side data is the competition's: judged over its recordings.
+test('spoilers: the table stays protected after ?period= to a week without the partly watched recording (NFL and a league)', () => {
+    const nflGame = (id, week, status, score) => ({ id, card: `espn:football/nfl:${id}`, status, start: NOW - week * H,
+        home: { abbr: 'GB', score, record: '9-4' }, away: { abbr: 'CHI', score, record: '6-7' }, situation: null });
+    const standings = () => ({ divisions: [{ name: 'NFC North', conference: 'NFC', teams: [{ abbr: 'GB', wins: 9, losses: 4 }] }], conferences: [], focus: 'NFC' });
+    const nflPage = (weeks) => ({ available: true, season: { year: 2026, type: 'regular' }, teams: { GB: { abbr: 'GB', name: 'Packers', full: 'Green Bay Packers' } },
+        weeks, standings: standings(), periods: weeks.map(w => ({ key: w.key, start: NOW })) });
+    const week7 = { key: '2:7', games: [nflGame('7', 200, 'done', 21)] }, week16 = { key: '2:16', games: [nflGame('16', 2, 'done', 30)] };
+    const src = { spoilerFree: false, rows: [row(1, 'espn:football/nfl:7', { position_sec: 900 })], schedules: [], rules: [] };
+    const all = apply('nfl', nflPage([week7, week16]), src, NOW);
+    assert.deepEqual(all.spoiler, { hidden: true, reason: 'unwatched' });
+    assert.deepEqual(all.standings.divisions, []);
+    const one = apply('nfl', nflPage([week16]), src, NOW);
+    assert.deepEqual(one.spoiler, { hidden: true, reason: 'unwatched' }, 'week 16 alone: still the season of the partly watched week 7');
+    assert.deepEqual(one.standings.divisions, []);
+    assert.equal(one.weeks[0].games[0].home.score, 30, 'the returned game (no recording of it) keeps its score');
+    // an untagged guide recording naming a team counts too; one of something else does not
+    const titled = apply('nfl', nflPage([week16]), { ...src, rows: [row(2, null, { title: 'Green Bay Packers at Chicago Bears', source_id: 3 })] }, NOW);
+    assert.deepEqual(titled.standings.divisions, []);
+    const clean = apply('nfl', nflPage([week16]), { ...src, rows: [row(3, null, { title: 'Film', source_id: 3 })] }, NOW);
+    assert.equal('spoiler' in clean, false);
+    assert.equal(clean.standings.divisions.length, 1);
+
+    const league = (rounds) => ({ ...leaguePage(), rounds });
+    const lsrc = { spoilerFree: false, rows: [row(4, 'espn:soccer/eng.1:old', { position_sec: 60 })], schedules: [], rules: [] };
+    const today = leaguePage().rounds[1];
+    const l = apply('league', league([today]), lsrc, NOW);
+    assert.deepEqual(l.spoiler, { hidden: true, reason: 'unwatched' });
+    assert.deepEqual(l.standings.groups, []);
+    // another competition's recording is not this one's
+    const other = apply('league', league([today]), { ...lsrc, rows: [row(5, 'espn:basketball/nba:1')] }, NOW);
+    assert.equal('spoiler' in other, false);
+    assert.equal(other.standings.groups.length, 1);
+});

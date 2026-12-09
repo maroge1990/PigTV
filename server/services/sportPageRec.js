@@ -179,6 +179,41 @@ function protect(kind, out) {
 }
 
 /**
+ * Codex freeze review (high): the side data (table, standings, results) is the whole competition's, not the returned
+ * period's: `?period=` to a week without the recorded game still sent the table. It is protected when this login has a
+ * recording of the competition not fully watched, as the banners' ladder guard judges it (competitionUnwatched): a
+ * recording naming a game of it (card id under the league's ESPN paths), or naming none whose title names one of its
+ * teams (the NFL from its season's start, F1 its calendar year). A recording of an item here not begun does not count.
+ * Per-item scores stay scoped to the returned items.
+ */
+function competitionOf(kind, a) {
+    const B = require('./sportFrontBanners');
+    if (kind === 'nfl') {
+        const year = Number(a.season?.year);
+        return { prefixes: ['espn:football/nfl:'], words: ['NFL', 'National Football League', ...Object.values(a.teams || {}).flatMap(B.nflAliases)],
+            since: Number.isInteger(year) ? Date.UTC(year, 6, 1) : null };
+    }
+    if (kind === 'league') {
+        const paths = [].concat(require('./sportsFixtures').ESPN_LEAGUE_PATHS[a.league] || []);
+        return { prefixes: paths.map(p => `espn:${p}:`), since: null,
+            words: Object.values(a.teams || {}).flatMap(t => B.teamAliases({ ...t, displayName: t.name, shortDisplayName: t.full, abbreviation: t.abbr })) };
+    }
+    if (kind === 'f1') {
+        const start = (a.weekend?.sessions || []).map(s => s.start).find(Number.isFinite);
+        return { prefixes: ['espn:racing/f1:'], words: B.F1_GUIDE_WORDS, since: Number.isFinite(start) ? Date.UTC(new Date(start).getUTCFullYear(), 0, 1) : null };
+    }
+    return null;
+}
+
+function seasonBlocked(kind, answer, entries, ctx) {
+    const guard = competitionOf(kind, answer);
+    if (!guard || !ctx.index) return false;
+    const ahead = new Set(entries.filter(x => x.card && !started(x.status)).map(x => x.card));
+    const byGame = new Map([...ctx.index.byGame].filter(([id]) => !ahead.has(id)));
+    return require('./sportFrontBanners').competitionUnwatched({ ...ctx.index, byGame }, guard);
+}
+
+/**
  * The answer of page `kind` ('league' | 'nfl' | 'f1' | 'cricket' | 'events') for an account: `sources` as sourcesFor
  * gives them. Pure. An unavailable page is returned as it is.
  */
@@ -188,7 +223,7 @@ function apply(kind, answer, sources, now = Date.now()) {
     const unknown = !ctx.index;
     const entries = KINDS[kind](answer).map(x => ({ ...x, rec: unknown ? null : recOf(x, ctx) }));
     const blocked = entries.filter(x => BLOCKING.has(x.rec) && started(x.status));
-    const reason = unknown ? 'unknown' : sources.spoilerFree ? 'spoilerFree' : blocked.length ? 'unwatched' : null;
+    const reason = unknown ? 'unknown' : sources.spoilerFree ? 'spoilerFree' : blocked.length || seasonBlocked(kind, answer, entries, ctx) ? 'unwatched' : null;
     const all = reason === 'spoilerFree' || reason === 'unknown';
     const swap = new Map(entries.map(x => {
         const hidden = reason && (all || blocked.includes(x));

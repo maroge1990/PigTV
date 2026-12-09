@@ -1469,7 +1469,12 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   `crease`, a match's `result`, `others[].scores` and `line`; C-V tennis `sets` and `winner`, and the players of a
   match after its draw's first round nameless (`name`, `country`, `seed` null: they say who won before), golf `pos`,
   `toPar`, `rounds` and `status` with the field by name, UFC `result` and `winner`; such an event carries
-  `events[].hidden: true`). `spoilerFree` (the account's switch) or `unknown` (its recordings cannot be read): every
+  `events[].hidden: true`). Since 0946 `unwatched` also when the side data's competition has a recording of this login
+  not fully watched, whatever period is returned (`?period=`): C-T, C-Q and C-P, as C-Z's ladder guard judges it (a
+  recording naming a game under the league's ESPN paths, or naming none whose title names one of its teams or, F1, F1;
+  the NFL from its season's 1 July, F1 its calendar year; a recording of a returned item not begun does not count);
+  then only the side data is withheld and the returned items keep their scores unless themselves blocked.
+  `spoilerFree` (the account's switch) or `unknown` (its recordings cannot be read): every
   item's results are null. In all three the side data is not sent (since 0944; a client before round 50 ignores
   `hidden`), only what draws the hidden state, in the shapes the old decoders take: C-T `standings: { groups: [],
   hidden: true }`; C-Q `standings: { divisions: [], conferences: [], focus, hidden: true }` and every game side's
