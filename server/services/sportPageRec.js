@@ -29,11 +29,12 @@ function sourcesFor(userId) {
     // Codex round 7 on main (medium): schedules that cannot be read are an unknown watch state, never none
     try { schedules = require('./sportDue').readSchedules(); } catch (err) { console.warn('[Sports] page schedules unreadable, results withheld:', err.message); schedules = null; }
     try { rules = require('./recordingRules').list(); } catch { rules = []; }
-    return { spoilerFree, rows, schedules, rules, catalog: require('./sportDue').catalogRow, catalogNames: require('./sportDue').catalogNames };
+    return { spoilerFree, rows, schedules, rules, catalog: require('./sportDue').catalogRow, catalogNames: require('./sportDue').catalogNames,
+        catalogWords: require('./sportDue').catalogWords };
 }
 
 /** The context the item and period states come from. */
-function contextOf({ rows, schedules = [], rules = [], catalog = null, catalogNames = null }, now) {
+function contextOf({ rows, schedules = [], rules = [], catalog = null, catalogNames = null, catalogWords = null }, now) {
     const banners = require('./sportFrontBanners');
     const index = rows ? banners.watchIndex(rows) : null;
     const will = new Map(); // card id -> [program_start]
@@ -48,7 +49,7 @@ function contextOf({ rows, schedules = [], rules = [], catalog = null, catalogNa
     // Codex round 7 on main: the games with a due schedule linked by game id and no recording of it (sportDue, shared
     // with the front page's banners and cards)
     const due = require('./sportDue').dueLinked(schedules, index, now);
-    return { index, will, due, now, banners, schedules: schedules || [], catalog, catalogNames };
+    return { index, will, due, now, banners, schedules: schedules || [], catalog, catalogNames, catalogWords };
 }
 
 const HOUR_MS = 3600 * 1000;
@@ -228,17 +229,11 @@ const OTHER_SERIES = /\b(moto ?gp|moto ?[23]|indy ?car|nascar|supercars?|formula
 function seasonBlocked(kind, answer, entries, ctx) {
     const guard = competitionOf(kind, answer);
     if (!guard || !ctx.index) return false;
-    // Codex round 4 (medium): ONE rule for what is left out as not begun, for recordings and due linked schedules alike:
-    // sportDue.upcoming's affirmative evidence (its start ahead, by its item here or the catalogue, and no play the
-    // catalogue confirmed), never a shown `scheduled` alone
+    // Codex round 5: the one competition-wide guard C-Z's banners use too (sportDue.competitionBlocked): what is left out
+    // as not begun by sportDue.upcoming alone, and the catalogue's names of every team, whatever period is returned
     const status = new Map(entries.filter(x => x.card).map(x => [x.card, { status: started(x.status) ? 'begun' : 'scheduled', start: x.item?.start }]));
-    const { upcoming } = require('./sportDue');
-    const ahead = (id) => upcoming(id, ctx.now, status.get(id), ctx.catalog);
-    const byGame = new Map([...ctx.index.byGame].filter(([id]) => !ahead(id)));
-    const unnamed = guard.exclude ? ctx.index.unnamed.filter(r => !guard.exclude.test(String(r.title || ''))) : ctx.index.unnamed;
-    // a due linked schedule of the competition's game with no recording, whatever period is returned (Codex round 7 on main)
-    if ([...ctx.due.keys()].some(id => guard.prefixes.some(p => String(id).startsWith(p)) && !ahead(id))) return true;
-    return require('./sportFrontBanners').competitionUnwatched({ ...ctx.index, byGame, unnamed }, guard);
+    return require('./sportDue').competitionBlocked(ctx.index, guard, { due: ctx.due, now: ctx.now, known: (id) => status.get(id),
+        catalog: ctx.catalog, catalogWords: ctx.catalogWords });
 }
 
 /**

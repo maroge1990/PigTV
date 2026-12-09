@@ -139,7 +139,51 @@ function enriched(target, namesOf = catalogNames) {
     return extra.length ? { ...target, names: [...new Set([...(target.names || []), ...extra])] } : target;
 }
 
+/**
+ * Codex round 5 (high): the names the score collector's catalogue knows every team of a competition by (`prefixes`: its
+ * card id prefixes): each competitor's name and aliases of 4+ characters (never a bare code), for the competition-wide
+ * guard, whatever games a page or banner returns.
+ */
+function catalogWords(prefixes) {
+    try {
+        const db = require('../db/sqlite').getDb();
+        const stmt = db.prepare("SELECT data FROM sports_dashboard_catalog WHERE id LIKE ? ESCAPE '\\'");
+        const out = new Set();
+        for (const p of prefixes || []) {
+            for (const row of stmt.all(`${String(p).replace(/[\\%_]/g, '\\$&')}%`)) {
+                let data = null;
+                try { data = JSON.parse(row.data); } catch { data = null; }
+                for (const c of Array.isArray(data?.competitors) ? data.competitors : []) {
+                    for (const n of [c?.name, ...(Array.isArray(c?.aliases) ? c.aliases : [])]) if (typeof n === 'string' && n.trim().length >= 4) out.add(n.trim());
+                }
+            }
+        }
+        return [...out];
+    } catch { return []; }
+}
+
+/**
+ * Codex round 5: THE competition-wide guard, one function for C-AA's sport pages and C-Z's banners (ladder, F1 season):
+ * whether this login has, of the competition (`guard`: { prefixes, words, since, exclude }), a recording not fully
+ * watched (sportFrontBanners.competitionUnwatched, its words with the catalogue's names of every team: catalogWords) or a
+ * due linked schedule with no recording, leaving out only a game known not to have begun (upcoming: `known(id)` the shown
+ * item { status, start }, else the catalogue), for recordings and schedules alike.
+ */
+function competitionBlocked(index, guard, { schedules = [], due: dueMap = null, now, known = () => undefined, catalog = null, catalogWords: wordsOf = null } = {}) {
+    if (!index || !guard) return false;
+    const prefixes = guard.prefixes || [];
+    const ahead = (id) => upcoming(id, now, known(id), catalog);
+    const byGame = new Map([...index.byGame].filter(([id]) => !ahead(id)));
+    const unnamed = guard.exclude ? index.unnamed.filter(r => !guard.exclude.test(String(r.title || ''))) : index.unnamed;
+    const pending = dueMap || dueLinked(schedules, index, now);
+    if ([...pending.keys()].some(id => prefixes.some(p => String(id).startsWith(p)) && !ahead(id))) return true;
+    let extra = [];
+    try { extra = typeof wordsOf === 'function' ? wordsOf(prefixes) || [] : []; } catch { extra = []; }
+    const words = [...new Set([...(guard.words || []), ...extra])];
+    return require('./sportFrontBanners').competitionUnwatched({ ...index, byGame, unnamed }, { ...guard, words });
+}
+
 /** The account's active schedules (recordingsDb). Throws when they cannot be read: callers fail closed. */
 function readSchedules() { return require('../db/recordingsDb').scheduled.listUpcoming(); }
 
-module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, catalogNames, enriched, readSchedules, gameOf };
+module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, catalogNames, catalogWords, enriched, competitionBlocked, readSchedules, gameOf };

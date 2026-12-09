@@ -389,3 +389,15 @@ test('rec: a recording naming a side only by a catalogue alias blocks the item',
     assert.deepEqual([out.rounds[0].games[0].home.score, out.rounds[0].games[0].away.score], [null, null]);
     assert.equal(apply('league', leaguePage(), { spoilerFree: false, rows: [spurs], schedules: [], rules: [], catalogNames: () => [] }, NOW).rounds[0].games[0].rec, null);
 });
+
+// Codex round 5 on r50-mainfix (high): the competition-wide guard reads the catalogue's names of every team, whatever
+// period is returned: an unwatched "Spurs Replay" hides the table on a period without that match.
+test('spoilers: an alias-only recording ("Spurs") hides the table on ?period= to a round without its match', () => {
+    const spurs = row(53, null, { title: 'Spurs Replay', source_id: 9, channel_item_id: 'q', program_start: NOW - 40 * H, program_end: NOW - 38 * H,
+        started_at: NOW - 40 * H, ended_at: NOW - 38 * H });
+    const words = (prefixes) => (prefixes.some(p => p.startsWith('espn:soccer/eng.1')) ? ['Tottenham Hotspur', 'Spurs'] : []);
+    const out = apply('league', leaguePage(), { spoilerFree: false, rows: [spurs], schedules: [], rules: [], catalogWords: words }, NOW);
+    assert.deepEqual(out.spoiler, { hidden: true, reason: 'unwatched' });
+    assert.equal(out.standings.hidden, true);
+    assert.equal('spoiler' in apply('league', leaguePage(), { spoilerFree: false, rows: [spurs], schedules: [], rules: [], catalogWords: () => [] }, NOW), false);
+});

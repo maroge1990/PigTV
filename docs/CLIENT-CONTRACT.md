@@ -1380,7 +1380,10 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   linked schedule with no recording of any game of the competition not known to be upcoming (since 0953 on
   affirmative evidence only, as C-AA). Since 0956 an event is matched by the same target as C-R's cards and C-AA's items,
   the score collector's aliases of its sides included ("Spurs"), so a finished card's schedule winner is not sent while
-  such a recording is not fully watched. Recordings or (since 0951)
+  such a recording is not fully watched. Since 0957 the ladder's (and F1's season) competition guard is C-AA's own:
+  a recording of a game known not to have begun (its start ahead, no play confirmed) is left out as its rowless schedule
+  is, and a guide recording naming any team of the competition by the score collector's names counts, whatever events
+  are listed. Recordings or (since 0951)
   schedules that cannot be read: every `result`, `score` and `ladder` null and every `watch` `none`.
 - `featured`: the live event; else the oldest finished event that is `unwatched` or `partial`; else the next scheduled;
   else the last finished; else null.
@@ -1506,7 +1509,9 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   counts for nothing here (nor on C-Z's banners). Since 0956 an item is matched by the same target as C-Z's events and
   C-R's cards (its sides' names with the score collector's aliases: "Spurs"), and one rule decides what is left out as
   not begun, for recordings and due linked schedules alike: affirmative evidence only, as above (a recording of a game
-  shown `scheduled` that the catalogue says is played counts). Such a schedule
+  shown `scheduled` that the catalogue says is played counts). Since 0957 the competition-wide guard is one rule with
+  C-Z's: a guide recording counts when its title names any team of the competition by the score collector's names too
+  (4+ characters: "Spurs"), whatever period is returned. Such a schedule
   makes its begun game `unwatched` too, whatever channels it shows, where before it was `will`; since 0950 so does every
   active schedule C-R's channel and airing rules match to its card, each judged on its own, while it has no recording
   here or one not fully watched; since 0953 a schedule past its effective stop never marks a card nor counts);

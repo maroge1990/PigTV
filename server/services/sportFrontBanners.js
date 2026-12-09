@@ -98,6 +98,7 @@ function defaultSources({ userId, now, events, ended }) {
         schedules: () => require('./sportDue').readSchedules(),
         catalog: (id) => require('./sportDue').catalogRow(id),
         catalogNames: (id) => require('./sportDue').catalogNames(id),
+        catalogWords: (prefixes) => require('./sportDue').catalogWords(prefixes),
         schedule: (leagues, name) => (fixturesOn() ? teamSchedule(leagues, name, now) : null),
         leaguePage: (league) => (fixturesOn() ? require('./sportPageLeague').page(league, now, { registerImage, coldWaitMs: WAIT_MS }) : null),
         nflPage: () => (fixturesOn() ? require('./sportPageNFL').page(now, { registerImage, coldWaitMs: WAIT_MS }) : null),
@@ -561,7 +562,7 @@ function competitionUnwatched(index, { prefixes = [], words = [], since = null }
  * history is incomplete, any event or session that is live or finished is unwatched or partial, or any recording of
  * the competition in its season is not fully watched.
  */
-function finish(rawFollow, { events, ladder, guard = null, color = null }, { spoilerFree, watches, now, schedules = [], catalog = null, catalogNames = null }) {
+function finish(rawFollow, { events, ladder, guard = null, color = null }, { spoilerFree, watches, now, schedules = [], catalog = null, catalogNames = null, catalogWords = null }) {
     const follow = color ? { ...rawFollow, color } : rawFollow;
     const failed = watches === null;
     // Codex on r50-mainfix (high): the DVR's side, as on the sport pages (sportDue): every active schedule of a begun
@@ -576,11 +577,13 @@ function finish(rawFollow, { events, ladder, guard = null, color = null }, { spo
         return state === w.state ? w : { ...w, state };
     };
     const known = new Map(events.flatMap(e => [e.match, ...(e.sessions || []).map(x => x.match)]).filter(m => m && m.id).map(m => [m.id, { status: m.status, start: m.start }]));
-    const dueOfCompetition = !failed && Boolean(guard?.prefixes?.length) && [...D.dueLinked(schedules, watches, now).keys()]
-        .some(id => guard.prefixes.some(p => String(id).startsWith(p)) && !D.upcoming(id, now, known.get(id), catalog));
+    // Codex round 5: the one competition-wide guard the sport pages use too (sportDue.competitionBlocked: rows and due
+    // schedules left out only by sportDue.upcoming, the catalogue's names of every team), whatever events are listed
+    const competition = !failed && Boolean(guard) && D.competitionBlocked(watches, guard, { schedules, now, known: (id) => known.get(id),
+        catalog, catalogWords: catalogWords || D.catalogWords });
     // Codex sign-off rounds 4 to 8 (high): an F1 recording's weekend cannot always be told (replays, rollover, titles), so
     // any F1 recording of the season not fully watched hides every F1 result too, as it hides the drivers' table
-    const seasonBlocked = !failed && Boolean(guard?.results) && (dueOfCompetition || competitionUnwatched(watches, guard));
+    const seasonBlocked = !failed && Boolean(guard?.results) && competition;
     const out = events.map(({ match, sessions, ...e }) => {
         const watch = failed ? { ...NO_WATCH } : watchFor(match);
         const withWatch = (sessions || []).map(({ match: m, ...s }) => ({ ...s, watch: failed ? { ...NO_WATCH } : watchFor(m || s.id) }));
@@ -590,7 +593,7 @@ function finish(rawFollow, { events, ladder, guard = null, color = null }, { spo
         return { event: { ...e, result: spoilerFree || blocked ? null : e.result, score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, ladderBlocked };
     });
     const hideLadder = !ladder || spoilerFree || failed || !guard || !guard.complete || out.some(o => o.ladderBlocked)
-        || dueOfCompetition || competitionUnwatched(watches, guard);
+        || competition;
     const list = pick(out.map(o => o.event));
     let featured = list.findIndex(e => e.status === 'live');
     if (featured < 0) featured = list.findIndex(e => e.status === 'finished' && BLOCKING.has(e.watch.state));
@@ -630,7 +633,7 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
         console.warn('[Sports] banners: recordings or schedules unreadable, results withheld:', err.message);
         watches = null;
     }
-    const out = built.map(({ follow, parts }) => finish(follow, parts, { spoilerFree, watches, now, schedules, catalog: src.catalog, catalogNames: src.catalogNames }));
+    const out = built.map(({ follow, parts }) => finish(follow, parts, { spoilerFree, watches, now, schedules, catalog: src.catalog, catalogNames: src.catalogNames, catalogWords: src.catalogWords }));
     return { now, spoilerFree, scores: front?.scores || 'unavailable', banners: out };
 }
 

@@ -198,9 +198,11 @@ test('fail closed: recordings unreadable, no result, score or ladder anywhere', 
 });
 
 test('an F1 driver: the last race with the driver\'s place, the weekend with its sessions; the drivers\' table around the driver', async () => {
-    const out = (await banners({ recordings: [rec(21, 'espn:racing/f1:q22', { status: 'recording' })] })).banners[0];
+    // 0957 (Codex round 5 on r50-mainfix): a recording of a session known not to have begun (this weekend's qualifying,
+    // two days ahead) no longer counts competition-wide, so the season's recording here is last weekend's sprint
+    const out = (await banners({ recordings: [rec(21, 'espn:racing/f1:s21', { status: 'recording' })] })).banners[0];
     assert.equal(out.follow.kind, 'driver');
-    // sign-off round 8: an F1 recording of the season not fully watched (here qualifying, recording) hides every F1 result
+    // sign-off round 8: an F1 recording of the season not fully watched (here a sprint, recording) hides every F1 result
     assert.deepEqual(out.events.map(e => [e.id, e.name, e.short, e.status, e.result]), [
         ['espn:racing/f1:r21', 'Qatar Grand Prix', 'Qatar', 'finished', null],
         ['espn:racing/f1:r22', 'Abu Dhabi Grand Prix', 'Abu Dhabi', 'scheduled', null]]);
@@ -208,7 +210,7 @@ test('an F1 driver: the last race with the driver\'s place, the weekend with its
     assert.equal(weekend.logo, '/api/logo/yas?size=3840');
     assert.equal(weekend.venue, 'Yas Marina Circuit');
     assert.deepEqual(weekend.sessions.map(s => [s.id, s.name, s.status, s.watch.state]), [
-        ['espn:racing/f1:q22', 'Qualifying', 'scheduled', 'unwatched'], ['espn:racing/f1:r22', 'Race', 'scheduled', 'none']]);
+        ['espn:racing/f1:q22', 'Qualifying', 'scheduled', 'none'], ['espn:racing/f1:r22', 'Race', 'scheduled', 'none']]);
     assert.equal(out.featured, 1, 'the next weekend');
     assert.equal(out.ladder, null, 'Codex round 1: an F1 recording not fully watched (any session) holds the table back');
     const clear = (await banners()).banners[0];
@@ -887,4 +889,36 @@ test('spoilers: a recording naming a side only by a catalogue alias hides the ba
     assert.equal(e.score, null);
     // without the catalogue's alias: nothing matched, as before
     assert.equal(arsenal(await banners({ recordings: [replay], catalogNames: () => [] })).events.find(x => x.id === id(3)).result, 'L');
+});
+
+// Codex round 5 on r50-mainfix (high): the banner ladder reads the catalogue's names of every team of the competition,
+// whatever events it lists: an alias-only recording of a match not listed hides it.
+test('spoilers: an alias-only recording of an unlisted match ("Spurs") hides the ladder', async () => {
+    const replay = { id: 54, gameId: null, scheduled_id: null, status: 'completed', title: 'Spurs Replay', position_sec: 0, watched: false, duration_sec: 7200,
+        part: null, source_id: 9, channel_item_id: 'q', started_at: NOW - 60 * DAY, ended_at: NOW - 60 * DAY + 2 * H };
+    assert.ok(arsenal(await banners({ recordings: [replay], catalogWords: () => [] })).ladder, 'no alias: the ladder shows');
+    assert.equal(arsenal(await banners({ recordings: [replay], catalogWords: () => ['Tottenham Hotspur', 'Spurs'] })).ladder, null);
+});
+
+// Codex round 5 on r50-mainfix (medium): the banner guard leaves out a game known not to have begun for its recording
+// rows as for its rowless schedules: the first pre-roll row of an upcoming game keeps the ladder; a stale scheduled game
+// the catalogue says is played does not.
+test('spoilers: schedule then first row of an upcoming game keeps the ladder; of a played stale scheduled game hides it', async () => {
+    const gid = 'espn:soccer/eng.1:c77';
+    const sched = dueReplay(gid, { id: 72, status: 'recording', program_start: NOW + 5 * 60e3 });
+    const first = rec(55, gid, { scheduled_id: 72, status: 'recording' });
+    const ahead = () => ({ start: NOW + 5 * 60e3, finished_at: null, played: false });
+    assert.ok(arsenal(await banners({ schedules: () => [sched], catalog: ahead })).ladder, 'schedule only');
+    assert.ok(arsenal(await banners({ schedules: () => [sched], recordings: [first], catalog: ahead })).ladder, 'its first row');
+    const played = () => ({ start: NOW - H, finished_at: null, played: true });
+    assert.equal(arsenal(await banners({ schedules: () => [sched], catalog: played })).ladder, null, 'played: schedule only');
+    assert.equal(arsenal(await banners({ schedules: () => [sched], recordings: [first], catalog: played })).ladder, null, 'played: its first row');
+});
+
+// Codex round 5 on r50-mainfix (medium): a recording of a session known not to have begun (qualifying two days ahead)
+// is left out of the F1 season guard as its rowless schedule would be.
+test('F1: a recording of a session two days ahead hides no result and no table', async () => {
+    const out = (await banners({ recordings: [rec(23, 'espn:racing/f1:q22', { status: 'recording' })] })).banners[0];
+    assert.equal(out.events[0].result, '2');
+    assert.ok(out.ladder);
 });
