@@ -1934,6 +1934,19 @@ const SportView = (() => {
         const gridTitle = results ? (results.kind === 'grid' ? 'Starting grid' : results.title || 'Results') : 'Results';
         const top = (rows, list, text) => ({ head: 'Driver', cols: rows[0] && rows[0].values.length ? ['Pts'] : [], rows: rows.slice(0, 10), more: rows.length > 10 ? { list, text } : null });
         const main = [];
+        // the weekend's sessions as rows (each its `f1s:` game: live plays, upcoming records, finished plays its recording);
+        // the selected session first, the rest in running order
+        const sessionItem = (s) => {
+            const g = sessionGame(s, w, now), live = g.status === 'live', done = g.status === 'finished';
+            const ch = (s.channels || [])[0];
+            return { id: g.id, key: s.id, start: s.start, state: live ? 'live' : done ? 'finished' : 'upcoming', rec: recOf(s, front && cardOf(s) ? game(front, cardOf(s)) : null),
+                sides: [{ name: s.name, badge: leagueBadge('F1') }], s1: live ? 'Live' : done ? 'Finished' : rowTime(s.start, now),
+                s2: ch ? ch.name : done ? weekday(s.start) : 'Not in guide yet', more: !done, title: g.title };
+        };
+        if (sessions.length) {
+            const ordered = sel ? [sel, ...sessions.filter(s => s !== sel)] : sessions;
+            main.push({ title: 'Sessions', sub: sel ? `${sel.name} first` : '', body: rowCols(ordered.map(sessionItem).map(xrow), shape === 'phone' ? 1 : 2) });
+        }
         const mainPair = [];
         if (results) mainPair.push({ title: gridTitle, sub: results.kind === 'grid' ? 'from qualifying' : '', body: hiddenAll ? hiddenCard() : tableHtml(top(grid, 'grid', 'Full grid')) });
         if (st) mainPair.push({ title: 'Drivers', sub: after, body: hiddenAll ? hiddenCard() : tableHtml(top(drivers, 'drivers', `All ${drivers.length} drivers`)) });
