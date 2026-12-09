@@ -131,20 +131,13 @@ const KINDS = {
 };
 
 /**
- * An event without its results (as sportPageEvents' delayed view): sets, winners, positions, scores to par, bout results.
- * Codex review of round 50 (high, H2): a tennis match after its draw's first round names who won the round before, so
- * its players are nameless there (as a match still to be decided).
+ * An event without its results: sportPageEvents' delayed view (withoutResults), so both withheld paths agree: sets,
+ * winners, positions, scores to par, bout results; a tennis match outside an opening round nameless (#377, Codex high:
+ * never "the draw's first round present", which may be a later one); `followed` only names still shown; and
+ * `resultsWithheld: true`.
  */
 function clearEvent(e) {
-    const out = { ...e };
-    const first = new Map((Array.isArray(e.draws) ? e.draws : []).map(d => [d?.name, d?.rounds?.[0]?.name]));
-    const later = (m) => first.has(m.draw) && m.round !== first.get(m.draw);
-    if (Array.isArray(e.matches)) out.matches = e.matches.map(m => ({ ...m, sets: null, players: (m.players || []).map(p => (later(m)
-        ? { ...p, name: null, country: null, seed: null, winner: null } : { ...p, winner: null })) }));
-    if (Array.isArray(e.leaderboard)) out.leaderboard = e.leaderboard.map(r => ({ ...r, pos: null, toPar: null, rounds: (r.rounds || []).map(() => null), status: null }))
-        .sort((a, b) => (a.name === null) - (b.name === null) || String(a.name || '').localeCompare(String(b.name || '')));
-    if (Array.isArray(e.bouts)) out.bouts = e.bouts.map(b => ({ ...b, result: null, fighters: (b.fighters || []).map(f => ({ ...f, winner: null })) }));
-    return out;
+    return require('./sportPageEvents').withoutResults(e);
 }
 
 /** Puts each item back where it came from (items are replaced by identity). */

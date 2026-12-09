@@ -129,6 +129,7 @@
       ],
       "name": "Rolex Paris Masters",
       "rec": null,
+      "resultsWithheld": true,
       "start": 1793419200000,
       "status": "break",
       "venue": {

@@ -345,15 +345,34 @@ async function withState(league, value, now, state, delayed = null) {
 }
 
 /**
+ * #377 (Codex, high): a round every one of whose players is known before any match of the draw is played: ESPN's main
+ * draw "Round 1" (round id 1), a qualifying draw's first round ("Qualifying 1st Round", id 11) or a round robin. Only the
+ * round's own name says so, never its place in the answer: ESPN's week may list a draw from its second round on (the
+ * WTA's Guangzhou, 1 Nov 2026: Round 2, Quarterfinal, Semifinal, Final), and a client's "first round present" is then
+ * a later one.
+ */
+const OPENING_ROUND = /^(?:qualifying\s+)?(?:round\s+1|1st\s+round|first\s+round)$|^round[\s-]+robin$/i;
+const openingRound = (round) => typeof round === 'string' && OPENING_ROUND.test(round.trim());
+
+/**
  * #297 (Opus review, medium): an event the page's read has further on than the account's delayed view (over in the read,
  * still on for the account) shows nothing of its results from that read: no tennis `sets` or `winner`, no golf `pos`,
  * `toPar`, `rounds` or `status`, and the field by name rather than ESPN's finishing order; no UFC `winner` or `result`
  * (the race's `lastWinner` is held back by overlay()). The draws, the card and each match's or bout's own status and start
  * stay: matches go by start, bouts by the card's running order, neither by result.
+ * #377 (Codex, high): a tennis match after its draw's opening round names who won the round before, so while results are
+ * withheld only a match affirmatively in an opening round (openingRound) keeps its players; every other match's are
+ * unnamed (`name`, `seed`, `country` null: TBD), and `followed` (and the internal `players` it comes from) keeps only the
+ * names still shown. Every event withheld here carries `resultsWithheld: true` (sportPageRec's hidden events too).
  */
 function withoutResults(e) {
-    const out = { ...e };
-    if (Array.isArray(e.matches)) out.matches = e.matches.map(m => ({ ...m, sets: null, players: (m.players || []).map(p => ({ ...p, winner: null })) }));
+    const out = { ...e, resultsWithheld: true };
+    if (Array.isArray(e.matches)) {
+        out.matches = e.matches.map(m => ({ ...m, sets: null, players: (m.players || []).map(p => (openingRound(m.round)
+            ? { ...p, winner: null } : { ...p, name: null, seed: null, country: null, winner: null })) }));
+        const shown = new Set(out.matches.flatMap(m => m.players.flatMap(p => (p.name ? p.name.split(' / ') : []))).map(personKey).filter(Boolean));
+        for (const k of ['players', 'followed']) if (Array.isArray(e[k])) out[k] = e[k].filter(n => shown.has(personKey(n)));
+    }
     // Codex sign-off (high): ESPN's order is the finishing order, so the field goes by name (a copy: the cached one stays)
     if (Array.isArray(e.leaderboard)) out.leaderboard = e.leaderboard.map(r => ({ ...r, pos: null, toPar: null, rounds: (r.rounds || []).map(() => null), status: null }))
         .sort((a, b) => (a.name === null) - (b.name === null) || String(a.name || '').localeCompare(String(b.name || '')));
@@ -380,7 +399,8 @@ function overlay(value, state, delayed = null, league = value.league) {
     const held = (e, theirs = null) => {
         const old = delayed ? delayed(e.id) : null;
         const ahead = old && theirs !== null && (rank(old.status) ?? 0) > theirs; // a kept read over, the account's view on
-        if (old && !ahead) return { ...e, ...Object.fromEntries(DETAIL.filter(k => k in old).map(k => [k, old[k]])) };
+        // #377: `followed` from that read's names too, never a newer read's (who has played since)
+        if (old && !ahead) return { ...e, ...Object.fromEntries(DETAIL.filter(k => k in old).map(k => [k, old[k]])), ...(Array.isArray(old.players) ? { players: old.players } : {}) };
         return delayed ? beforeAnyRead(e) : withoutResults(e);
     };
     const events = value.events.map(e => {
@@ -417,4 +437,4 @@ function overlay(value, state, delayed = null, league = value.league) {
 /** Tests: forget everything. */
 function reset() { caches.reset(); reads.clear(); readGeneration++; }
 
-module.exports = { LEAGUES, leagueOf, page, build, reset, fetcher, tuning, TUNING, READS_KEPT, READS_MS, _reads: reads };
+module.exports = { LEAGUES, leagueOf, page, build, reset, fetcher, tuning, TUNING, READS_KEPT, READS_MS, _reads: reads, withoutResults, openingRound };

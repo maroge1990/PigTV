@@ -294,3 +294,109 @@ test('route: GET /api/sports/pages/events: the flag, signed in only, 400 outside
         assert.equal((await call('/api/sports/pages/events?league=UFC')).status, 404);
     } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
 });
+
+// #377 (Codex, high): while results are withheld (an account's score delay, or a page with spoilers hidden) a tennis
+// match after its draw's opening round named who had won the round before: the delayed view cleared sets and winners
+// only, and the spoiler view took "the draw's first round present" as the opening one, so a week listed from Round 2 on
+// named who reached it. Now only a match in an opening round by its name keeps its players, `followed` only names still
+// shown, and every withheld event carries `resultsWithheld: true`. A 32 draw in its quarter-finals: Round 1 and Round 2
+// over, a quarter-final on; `laterOnly` lists the same draw from its quarter-finals on.
+const ESPN_STATUS = {
+    pre: { type: { id: '1', name: 'STATUS_SCHEDULED', state: 'pre', completed: false, description: 'Scheduled', detail: 'Scheduled', shortDetail: 'Scheduled' } },
+    in: { period: 2, type: { id: '2', name: 'STATUS_IN_PROGRESS', state: 'in', completed: false, description: 'In Progress', detail: 'In Progress', shortDetail: 'In Progress' } },
+    post: { period: 3, type: { id: '3', name: 'STATUS_FINAL', state: 'post', completed: true, description: 'Final', detail: 'Final', shortDetail: 'Final' } }
+};
+const T0 = Date.parse('2026-12-10T10:00:00Z');
+function drawWeek({ laterOnly = false, over = false } = {}) {
+    const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const match = (id, roundId, round, hoursAgo, state, [a, b], seeds = []) => ({ id, date: iso(T0 - hoursAgo * H), round: { id: roundId, displayName: round },
+        status: ESPN_STATUS[state], venue: { court: 'Court 1' },
+        competitors: [a, b].map((name, i) => ({ order: i + 1, winner: state === 'post' && i === 0, athlete: { displayName: name, flag: { alt: 'Italy' } },
+            ...(seeds[i] ? { curatedRank: { current: seeds[i] } } : {}), linescores: state === 'pre' ? [] : [{ value: i === 0 ? 6 : 3 }] })) });
+    const r1 = [['Ann Ash', 'Bea Bell'], ['Cat Cole', 'Dee Dunn'], ['Eva Eve', 'Fay Fox'], ['Gia Gold', 'Hal Hart']]
+        .map((pair, i) => match(`77100${i}`, 1, 'Round 1', 50, 'post', pair, i === 0 ? [1] : []));
+    const r2 = [match('771010', 2, 'Round 2', 26, 'post', ['Ann Ash', 'Cat Cole'], [1]), match('771011', 2, 'Round 2', 26, 'post', ['Eva Eve', 'Gia Gold'])];
+    const qf = [match('771020', 5, 'Quarterfinal', 0, over ? 'post' : 'in', ['Ann Ash', 'Eva Eve'], [1]), match('771021', 6, 'Semifinal', -24, over ? 'post' : 'pre', over ? ['Ann Ash', 'Gia Gold'] : ['TBD', 'TBD'])]; // `over`: the event over
+    return { leagues: [{ id: '850', calendar: [] }], events: [{ id: '771', name: 'Scripted Indoors', date: iso(T0 - 72 * H), endDate: iso(T0 + 48 * H), major: false,
+        groupings: [{ grouping: { displayName: "Men's Singles" }, competitions: laterOnly ? qf : [...r1, ...r2, ...qf] }] }] };
+}
+const named = (e) => e.matches.map(m => [m.round, ...m.players.map(p => p.name)]);
+const R1_NAMES = [['Round 1', 'Ann Ash', 'Bea Bell'], ['Round 1', 'Cat Cole', 'Dee Dunn'], ['Round 1', 'Eva Eve', 'Fay Fox'], ['Round 1', 'Gia Gold', 'Hal Hart']];
+const UNNAMED = [['Round 2', null, null], ['Round 2', null, null], ['Quarterfinal', null, null], ['Semifinal', null, null]];
+const onForThem = () => ({ snapshot: { state: 'live' } }); // the collector's delayed view: the event on
+
+test('#377: a cold delayed read of a tennis event in its quarter-finals names only the opening round\'s players, and is flagged', async () => {
+    stub({ 'tennis/atp/scoreboard$': { ok: true, json: drawWeek() } });
+    const e = (await pe.page('ATP Tour', T0, { names: ['Eva Eve', 'Hal Hart'], event: onForThem, delay: 90 })).events[0];
+    assert.equal(e.resultsWithheld, true);
+    assert.deepEqual(named(e), [...R1_NAMES, ...UNNAMED]);
+    const qf = e.matches.find(m => m.round === 'Quarterfinal');
+    assert.deepEqual(qf.players[0], { name: null, seed: null, country: null, winner: null }, 'no seed or country to tell who either');
+    assert.deepEqual(e.matches.filter(m => m.round === 'Round 1').map(m => [m.players[0].seed, m.players[0].country]), [[1, 'Italy'], [null, 'Italy'], [null, 'Italy'], [null, 'Italy']],
+        'the opening round keeps its seeds and countries');
+    assert.ok(e.matches.every(m => m.sets === null && m.players.every(p => p.winner === null)));
+    assert.deepEqual(e.followed, ['Eva Eve', 'Hal Hart'], 'both are in the opening round');
+    // the cached read is untouched, and the account with no delay sees it whole and unflagged
+    const own = (await pe.page('ATP Tour', T0, { names: [] })).events[0];
+    assert.equal('resultsWithheld' in own, false);
+    assert.deepEqual(named(own).slice(4, 7), [['Round 2', 'Ann Ash', 'Cat Cole'], ['Round 2', 'Eva Eve', 'Gia Gold'], ['Quarterfinal', 'Ann Ash', 'Eva Eve']]);
+});
+
+test('#377: a payload holding only later rounds names nobody while results are withheld, and follows none of them', async () => {
+    stub({ 'tennis/atp/scoreboard$': { ok: true, json: drawWeek({ laterOnly: true }) } });
+    const e = (await pe.page('ATP Tour', T0, { names: ['Ann Ash'], event: onForThem, delay: 90 })).events[0];
+    assert.equal(e.resultsWithheld, true);
+    assert.deepEqual(named(e), [['Quarterfinal', null, null], ['Semifinal', null, null]]);
+    assert.deepEqual(e.followed, [], 'Ann Ash in the quarter-final says she won twice');
+    const own = (await pe.page('ATP Tour', T0, { names: ['Ann Ash'] })).events[0];
+    assert.deepEqual([own.followed, 'resultsWithheld' in own], [['Ann Ash'], false]);
+});
+
+test('#377: a delayed read with an old enough read shows that read (unflagged); one the read has over shows none of it', async () => {
+    let over = false;
+    stub({ 'tennis/atp/scoreboard$': () => ({ ok: true, json: drawWeek({ over }) }) });
+    await pe.page('ATP Tour', T0); // the read at T0 is kept: the event is on
+    const later = T0 + 100000;
+    const e = (await pe.page('ATP Tour', later, { names: ['Ann Ash'], event: onForThem, delay: 90 })).events[0];
+    assert.equal('resultsWithheld' in e, false, 'the account sees the event as it was 90 s ago, results and all');
+    assert.deepEqual(named(e).slice(6, 7), [['Quarterfinal', 'Ann Ash', 'Eva Eve']]);
+    assert.deepEqual(e.followed, ['Ann Ash']);
+    // the page's read now has the event over; the account's view still on, so that read is ahead of it
+    over = true;
+    const t = T0 + 11 * MIN;
+    await pe.page('ATP Tour', t); // a stale answer, renewed
+    for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+    const held = (await pe.page('ATP Tour', t + 100000, { names: ['Ann Ash'], event: onForThem, delay: 90 })).events[0];
+    assert.equal(held.status, 'live');
+    assert.equal(held.resultsWithheld, true);
+    assert.deepEqual(named(held), [...R1_NAMES, ...UNNAMED]);
+});
+
+test('#377: a page with spoilers hidden names only opening-round players and flags the event; nothing hidden, no flag', async () => {
+    const { apply } = require('../server/services/sportPageRec');
+    stub({ 'tennis/atp/scoreboard$': { ok: true, json: drawWeek({ laterOnly: true }) } });
+    const page = await pe.page('ATP Tour', T0, { names: ['Ann Ash'] });
+    assert.deepEqual(page.events[0].draws[0].rounds.map(r => r.name), ['Quarterfinal', 'Semifinal'], 'the first round present is the quarter-final');
+    const free = apply('events', page, { spoilerFree: true, rows: [], schedules: [], rules: [] }, T0);
+    assert.deepEqual(free.spoiler, { hidden: true, reason: 'spoilerFree' });
+    const e = free.events[0];
+    assert.deepEqual([e.hidden, e.resultsWithheld, e.followed], [true, true, []]);
+    assert.deepEqual(named(e), [['Quarterfinal', null, null], ['Semifinal', null, null]]);
+    assert.ok(!JSON.stringify(free).includes('Ann Ash'));
+    // the whole week: Round 1 named, every later round not
+    pe.reset(); stub({ 'tennis/atp/scoreboard$': { ok: true, json: drawWeek() } });
+    const whole = apply('events', await pe.page('ATP Tour', T0), { spoilerFree: true, rows: [], schedules: [], rules: [] }, T0);
+    assert.deepEqual(named(whole.events[0]), [...R1_NAMES, ...UNNAMED]);
+    const shown = apply('events', await pe.page('ATP Tour', T0), { spoilerFree: false, rows: [], schedules: [], rules: [] }, T0);
+    assert.equal(shown.spoiler, undefined);
+    assert.equal('resultsWithheld' in shown.events[0], false);
+});
+
+test('#377: the opening round is by name only; golf and UFC withheld events carry the flag too, their names unchanged', () => {
+    for (const yes of ['Round 1', 'round 1', 'Qualifying 1st Round', '1st Round', 'Round Robin']) assert.equal(pe.openingRound(yes), true, yes);
+    for (const no of ['Round 2', 'Round 16', 'Quarterfinal', 'Qualifying Final', 'Qualifying 2nd Round', 'Final', '', null, undefined]) assert.equal(pe.openingRound(no), false, String(no));
+    const golf = pe.withoutResults({ id: 'g', leaderboard: [{ pos: '1', name: 'Zed Young', toPar: '-9', rounds: [66, null, null, null], status: null }, { pos: '2', name: 'Abe Ames', toPar: '-3', rounds: [70, null, null, null], status: null }] });
+    assert.deepEqual([golf.resultsWithheld, golf.leaderboard.map(r => r.name)], [true, ['Abe Ames', 'Zed Young']]);
+    const ufc = pe.withoutResults({ id: 'u', bouts: [{ id: 'b', result: { round: 1 }, fighters: [{ name: 'Eve Ford', winner: true }, { name: 'Gil Hart', winner: false }] }] });
+    assert.deepEqual([ufc.resultsWithheld, ufc.bouts[0].result, ufc.bouts[0].fighters], [true, null, [{ name: 'Eve Ford', winner: null }, { name: 'Gil Hart', winner: null }]]);
+});

@@ -1266,6 +1266,13 @@ on whenever ESPN fixtures are, as the other pages.
   no delay, the current read as before. `updatedAt` stays the current read's. Also where the collector holds no fresh
   snapshot for the event: its `status`, `breakLabel` and detail are still that delay old (an event over before the
   server first read it: as read).
+- Since 0997 (#377, additive): `events[].resultsWithheld: true` on every event shown without its results, the delayed-view
+  blanks above and the spoiler-hidden events below (C-AA `hidden: true`) alike; absent otherwise (an event shown from an
+  old enough read is not withheld). In such an event a tennis match keeps its players only when its `round` is an
+  opening round by its name ("Round 1", "1st Round", "Qualifying 1st Round", "Round Robin"): every other match's
+  players are `{ name: null, seed: null, country: null, winner: null }` (as TBD), since they say who won before, and
+  `followed` holds only the names still shown. Never take the first round present as the opening one: ESPN's week may
+  list a draw from Round 2 on. Golf's field and UFC's fighters keep their names (by name, without results, as above).
 - A server before 0428 answers 404 to `/api/sports/pages/events`: ask only with this flag.
 
 ### C-W. Live pause. Flag: `livePause` (0468, #37)
@@ -1511,8 +1518,10 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
 - `spoiler` (rule 12, round 50's form): `unwatched` when a finished or live item here is `unwatched` or `partial`; then
   those items' results are null (C-T/C-Q scores and C-Q `situation`; C-P `top`; C-S `innings` emptied, `summary`,
   `crease`, a match's `result`, `others[].scores` and `line`; C-V tennis `sets` and `winner`, and the players of a
-  match after its draw's first round nameless (`name`, `country`, `seed` null: they say who won before), golf `pos`,
+  match outside an opening round nameless (`name`, `country`, `seed` null: they say who won before; since 0997 the
+  opening round by its name, never the draw's first round present, and `followed` only the names shown), golf `pos`,
   `toPar`, `rounds` and `status` with the field by name, UFC `result` and `winner`; such an event carries
+  `resultsWithheld: true` (since 0997, C-V) and
   `events[].hidden: true`). Since 0946 `unwatched` also when the side data's competition has a recording of this login
   not fully watched, whatever period is returned (`?period=`): C-T, C-Q and C-P, as C-Z's ladder guard judges it (a
   recording naming a game under the league's ESPN paths, or naming none whose title names one of its teams or, F1, F1 itself (F1, Formula 1:

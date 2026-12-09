@@ -133,6 +133,7 @@
       ],
       "name": "Guangzhou Open",
       "rec": null,
+      "resultsWithheld": true,
       "start": 1792728000000,
       "status": "live",
       "venue": {
@@ -310,6 +311,7 @@
       ],
       "name": "Chennai Open",
       "rec": null,
+      "resultsWithheld": true,
       "start": 1793419200000,
       "status": "live",
       "venue": {
