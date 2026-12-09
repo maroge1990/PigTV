@@ -113,8 +113,8 @@ test('S1: one red live dot; Search draws live as a dot and red "Live", no rose L
 test('S1: Go to live at the edge is the state, red dot and red "Live", never dimmed; behind, "Go to live" with no dot', () => {
     const at = body('main', '#btn-go-live.at-live');
     assert.doesNotMatch(at, /opacity/, 'not dimmed at the edge');
-    assert.deepEqual(decl(at, 'color'), ['var(--color-error-text)']);
-    assert.deepEqual(decl(body('main', '#btn-go-live.at-live .live-dot'), 'background'), ['var(--color-error)']);
+    assert.deepEqual(decl(at, 'color'), ['var(--media-live-text)']);
+    assert.deepEqual(decl(body('main', '#btn-go-live.at-live .live-dot'), 'background'), ['var(--media-live)']);
     assert.deepEqual(decl(body('main', '#btn-go-live'), 'color'), ['var(--media-text)'], 'behind: white');
     const hidden = SHEETS.main.filter(r => /display:\s*none/.test(r.body)).flatMap(r => r.selectors);
     assert.ok(hidden.includes('#btn-go-live .live-dot'), 'behind: no dot');
@@ -218,4 +218,52 @@ test('D-85 (Q8 A): a game whose channel is unavailable says so with a grey dot a
 test('Codex 2: the now line and its Now pill let taps through to the programme under them', () => {
     assert.deepEqual(decl(body('main', '.epg-now-line'), 'pointer-events'), ['none']);
     assert.deepEqual(decl(body('main', '.epg-now-line::before'), 'pointer-events'), [], 'the pill inherits it');
+});
+
+// WCAG relative luminance and contrast of #rrggbb colours (alpha composited first where given)
+const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const rgb = (hex) => [0, 2, 4].map(i => parseInt(hex.replace('#', '').slice(i, i + 2), 16));
+const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const over = (fg, alpha, bg) => fg.map((c, i) => Math.round(c * alpha + bg[i] * (1 - alpha)));
+
+test('Codex 4: the player Live words use a media live colour that is >= 4.5:1 on the player scrim in both appearances', () => {
+    const css = read('css/main.css');
+    const root = css.slice(css.indexOf('\n:root {'), css.indexOf('\n}', css.indexOf('\n:root {')));
+    const light = css.slice(css.indexOf('\n[data-theme="light"] {'), css.indexOf('\n}', css.indexOf('\n[data-theme="light"] {')));
+    const text = (root.match(/--media-live-text: (#[0-9A-Fa-f]{6});/) || [])[1];
+    assert.ok(text, 'a --media-live-text token');
+    assert.doesNotMatch(light, /--media-live/, 'not changed by the light appearance: the player is dark in both');
+    assert.deepEqual(decl(body('main', '#btn-go-live.at-live'), 'color'), ['var(--media-live-text)']);
+    // the bottom of the scrim is rgba(0,0,0,0.8): worst case over a white frame, best over a black one
+    for (const frame of [[255, 255, 255], [0, 0, 0]]) {
+        const scrim = over([0, 0, 0], 0.8, frame);
+        assert.ok(contrast(rgb(text), scrim) >= 4.5, `${text} on ${scrim}: ${contrast(rgb(text), scrim).toFixed(2)}`);
+    }
+    assert.ok(contrast(rgb('#A42E25'), over([0, 0, 0], 0.8, [255, 255, 255])) < 4.5, 'the old light colour failed');
+});
+
+test('Codex 3: Go to live words, accessible name and style come from one state; unknown latency is neutral', () => {
+    const vm = require('node:vm');
+    const { createDocument } = require('./helpers/fakeDom');
+    const document = createDocument();
+    const btn = document.createElement('button'); btn.id = 'btn-go-live'; document.body.appendChild(btn);
+    document.getElementById = (id) => (id === 'btn-go-live' ? btn : null);
+    const context = vm.createContext({ document, console: { log() {}, warn() {}, error() {} }, navigator: { userAgent: '' },
+        localStorage: { getItem: () => null, setItem() {} }, setTimeout: () => 0, clearTimeout() {}, addEventListener() {} });
+    context.window = context;
+    vm.runInContext(read('js/components/VideoPlayer.js'), context);
+    const player = Object.create(vm.runInContext('VideoPlayer', context).prototype);
+    const show = (latency) => {
+        player.getLiveLatency = () => latency; player.updateLiveButton();
+        return { live: btn.classList.contains('at-live'), name: btn.getAttribute('aria-label'), state: btn.getAttribute('data-live-state'), title: btn.title };
+    };
+    assert.deepEqual(show(3), { live: true, name: 'Live', state: 'live', title: 'Live: at the live edge' }, 'at the edge: "Live" seen and heard');
+    assert.deepEqual(show(42.4), { live: false, name: 'Go to live', state: 'behind', title: 'Go to live (42s behind)' }, 'behind');
+    assert.deepEqual(show(null), { live: false, name: 'Go to live', state: 'unknown', title: 'Go to live' }, 'unknown: neutral, not live');
+    assert.deepEqual(show(NaN).state, 'unknown');
+    // the visible word for each state is the accessible name: CSS shows .live-label only with .at-live
+    const html = read('index.html');
+    const b = html.slice(html.indexOf('id="btn-go-live"'), html.indexOf('</button>', html.indexOf('id="btn-go-live"')));
+    assert.match(b, /aria-label="Go to live"/, 'the first paint (no state yet) shows and says "Go to live"');
 });

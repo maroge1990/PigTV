@@ -72,6 +72,10 @@
   --media-text: #F5F1F4;
   --media-text-secondary: #A79FAE;
   --media-accent: #EF7AAE;
+  /* live on the player (Go to live at the edge): the same in both appearances, over the dark player scrim; the text
+     is >= 4.5:1 on the scrim (#FF8A80 on rgba(0,0,0,0.8) over a white frame is about 5.5:1) */
+  --media-live: #FF5449;
+  --media-live-text: #FF8A80;
   --media-accent-dim: rgba(239, 122, 174, 0.14);
   --media-fill-secondary: rgba(255, 255, 255, 0.10);
   --media-fill-secondary-hover: rgba(255, 255, 255, 0.16);
@@ -4081,7 +4085,7 @@ body.ui-dialog-open {
 }
 
 #btn-go-live.at-live {
-  color: var(--color-error-text);
+  color: var(--media-live-text);
 }
 
 #btn-go-live.at-live .live-dot {
@@ -4089,7 +4093,7 @@ body.ui-dialog-open {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--color-error);
+  background: var(--media-live);
 }
 
 #btn-go-live.at-live .live-label {

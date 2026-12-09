@@ -1013,15 +1013,27 @@ class VideoPlayer {
         return null;
     }
 
+    /**
+     * D-85 (S1): where playback is against the live edge: 'live' (within ~10s; HLS segments are 4s, so a tighter
+     * threshold would flicker on every segment boundary), 'behind', or 'unknown' when the latency is not known yet.
+     */
+    static liveEdgeState(latency) {
+        if (typeof latency !== 'number' || !Number.isFinite(latency)) return 'unknown';
+        return latency < 10 ? 'live' : 'behind';
+    }
+
+    /** The Go to live button: its words, its accessible name and its style all come from the one state. Unknown is
+     *  neutral: the action ("Go to live", white, no dot), never a claim that it is live. */
     updateLiveButton() {
         const btn = document.getElementById('btn-go-live');
         if (!btn) return;
         const latency = this.getLiveLatency();
-        // Within ~10s of the edge counts as live; HLS segments are 4s, so a
-        // tighter threshold would flicker on every segment boundary.
-        const atLive = latency === null ? true : latency < 10;
-        btn.classList.toggle('at-live', atLive);
-        btn.title = atLive ? 'At live edge' : `Go to live (${Math.round(latency)}s behind)`;
+        const state = VideoPlayer.liveEdgeState(latency);
+        const name = state === 'live' ? 'Live' : 'Go to live';
+        btn.classList.toggle('at-live', state === 'live');
+        btn.setAttribute('data-live-state', state);
+        btn.setAttribute('aria-label', name);
+        btn.title = state === 'live' ? 'Live: at the live edge' : state === 'behind' ? `Go to live (${Math.round(latency)}s behind)` : name;
     }
 
     /**
