@@ -186,7 +186,7 @@ function f1Fits(r, f1, a, start, end) {
     const title = ` ${norm(r.title)} `;
     if (!F1_GUIDE_WORDS.some(k => title.includes(` ${k} `))) return false;
     // Codex round 7 (medium): never a title naming a rival series ("MotoGP: ... Grand Prix"), as the season guard
-    if (require('./sportDue').F1_SEASON.exclude.test(String(r.title || ''))) return false;
+    if (require('./sportDue').rivalSeries(r.title)) return false; // round 10: the one shared predicate
     const overlaps = (s, e) => a.start < e && a.end > s - F1_GRACE_MS;
     if (overlaps(start, end)) return true;
     if ((f1.spans || []).some(([s, e]) => s !== start && overlaps(s, e))) return false;

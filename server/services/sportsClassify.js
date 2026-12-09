@@ -740,11 +740,13 @@ function placeGroups(words) {
     const said = ` ${words.join(' ')} `;
     return new Set(F1_PLACES.flatMap((names, i) => names.some(n => said.includes(` ${n} `)) ? [i] : []));
 }
+/** #377: an F1 location as samePlace compares it: folded, sponsors dropped ("qatar airways" alone is no place). */
+const f1PlaceWords = (location) => unsponsored(placeWords(location));
 function samePlace(league, a, b) {
     let fa = placeWords(a), fb = placeWords(b);
     if (league === 'F1') {
         // 0497 (0496 Codex round 1 and its check, high): sponsors dropped for both the weekend and the words.
-        fa = unsponsored(fa); fb = unsponsored(fb);
+        fa = f1PlaceWords(a); fb = f1PlaceWords(b);
         // Both name a known weekend: those decide, so a shared stray word never joins two Grands Prix.
         const ga = placeGroups(fa), gb = placeGroups(fb);
         if (ga.size && gb.size) return [...ga].some(g => gb.has(g));
@@ -1032,5 +1034,6 @@ module.exports = {
     sessionMatch, locationMatch, fixtureVerdict, espnWhen,
     foldText, // 0491: the dashboard compares places without accents
     samePlace, // 0496 (#259): one F1 place rule for the card's join and ESPN's live check (#377: and the F1 season guard's)
+    f1PlaceWords, // #377: samePlace's own sponsor cleanup, so the season guard's "names a place" is samePlace's
     replayOrHighlights
 };

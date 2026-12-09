@@ -1386,7 +1386,8 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   are listed. Since 0958 F1's season guard (the drivers' table and every F1 result) counts an untagged title only when
   it names F1 itself, never another series ("MotoGP: Qatar Grand Prix - Race"), as C-AA's F1 page; since 0959 also a
   bare Grand Prix title naming a race of the season's calendar, as C-AA (since 0960 the F1 page's own calendar, and
-  races named exactly as the guide join names them, since 0961 by its parsed location too). "Grand Prix" or "GP" alone still matches an
+  races named exactly as the guide join names them, since 0961 by its parsed location too); since 0962 the session and
+  season guards share one rival-series rule on the normalised title ("Moto-GP", "Formula-2"). "Grand Prix" or "GP" alone still matches an
   individual session's replay by its time, since 0959 never for a title naming a rival series. Recordings or (since 0951)
   schedules that cannot be read: every `result`, `score` and `ladder` null and every `watch` `none`.
 - `featured`: the live event; else the oldest finished event that is `unwatched` or `partial`; else the next scheduled;
@@ -1523,7 +1524,9 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   results and standings are sent (a refresh that fails after reading a new season's calendar changes nothing), and a
   race is named by the guide join's place rule ("Brazil GP" is the São Paulo Grand Prix). Since 0961 exactly as the
   guide joins it (its parsed location and place rule: "Barcelona GP" is the Barcelona-Catalunya Grand Prix); a title
-  naming no place ("Grand Prix Highlights") names no race once the calendar is read. Such a schedule
+  naming no place ("Grand Prix Highlights") names no race once the calendar is read; since 0962 a sponsor alone is no
+  place ("Qatar Airways Grand Prix Highlights"), and a rival series is recognised however it is punctuated ("Moto-GP",
+  "Formula-2", "Indy-Car"). Such a schedule
   makes its begun game `unwatched` too, whatever channels it shows, where before it was `will`; since 0950 so does every
   active schedule C-R's channel and airing rules match to its card, each judged on its own, while it has no recording
   here or one not fully watched; since 0953 a schedule past its effective stop never marks a card nor counts);

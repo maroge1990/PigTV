@@ -173,9 +173,13 @@ function catalogWords(prefixes) {
  * counts only when it names F1 itself ("Grand Prix" or "GP" alone is every series': "MotoGP: Qatar Grand Prix - Race"),
  * never when it names another series. The banners' broader replay matching stays for individual sessions only.
  */
+// Codex round 10 (medium): THE rival-series predicate, on the title as the guide's place parser normalises it
+// (sportsClassify.normText: "Moto-GP", "Formula-2", "Indy-Car" are "moto gp", "formula 2", "indy car"); the season
+// guard (competitionBlocked, f1TitleFits) and the session guard (sportFrontBanners.f1Fits) alike.
+const RIVAL_RE = / (?:moto ?gp|moto ?[23]|indy ?car|nascar|supercars?|formula ?e|formula ?(?:2|3|two|three)|f[234]|wec|world endurance|le mans|imsa|btcc|dtm|w ?series|f1 academy|extreme e|wrc|rally) /;
+function rivalSeries(title) { return RIVAL_RE.test(` ${require('./sportsClassify').normText(title)} `); }
 const F1_SEASON = Object.freeze({ words: ['formula 1', 'formula one', 'f1', 'formula1', 'formule 1', 'formule1'], calendarTitles: true,
-    exclude: /\b(moto ?gp|moto ?[23]|indy ?car|nascar|supercars?|formula ?e|formula (?:2|3|two|three)|f[234]|wec|world endurance|le mans|imsa|btcc|dtm|w ?series|f1 academy|extreme e|wrc|rally)\b/i,
-    catalogAliases: false });
+    exclude: rivalSeries, catalogAliases: false });
 
 const normTitle = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const DAY = 86400000;
@@ -190,17 +194,20 @@ const DAY = 86400000;
  * naming no place ("Grand Prix Highlights") names no race.
  */
 function f1TitleFits(calendar) {
-    const { parseTitle, samePlace } = require('./sportsClassify');
+    const { parseTitle, samePlace, f1PlaceWords } = require('./sportsClassify');
+    // Codex round 10 (medium): a place is one after samePlace's own sponsor cleanup ("Qatar Airways Grand Prix
+    // Highlights" names none), on both sides
+    const placed = (location) => f1PlaceWords(location).length > 0;
     const read = Array.isArray(calendar) && calendar.length > 0;
     const races = (read ? calendar : []).map(c => ({ location: parseTitle(String(c?.name || '')).location, start: c?.start }))
-        .filter(c => c.location.length);
+        .filter(c => placed(c.location));
     return (r) => {
-        if (F1_SEASON.exclude.test(String(r?.title || ''))) return false;
+        if (rivalSeries(r?.title)) return false;
         const title = ` ${normTitle(r?.title)} `;
         if (!/ (grand prix|gp) /.test(title)) return false;
         if (!read) return true;
         const location = parseTitle(String(r?.title || '')).location;
-        if (!location.length) return false;
+        if (!placed(location)) return false;
         const named = (c) => samePlace('F1', c.location, location);
         const t = Number.isFinite(r.started_at) ? r.started_at : r.program_start;
         return races.some(c => named(c) && (!Number.isFinite(t) || !Number.isFinite(c.start) || t >= c.start - 3 * DAY));
@@ -219,7 +226,7 @@ function competitionBlocked(index, guard, { schedules = [], due: dueMap = null, 
     const prefixes = guard.prefixes || [];
     const ahead = (id) => upcoming(id, now, known(id), catalog);
     const byGame = new Map([...index.byGame].filter(([id]) => !ahead(id)));
-    const unnamed = guard.exclude ? index.unnamed.filter(r => !guard.exclude.test(String(r.title || ''))) : index.unnamed;
+    const unnamed = guard.exclude ? index.unnamed.filter(r => !guard.exclude(String(r.title || ''))) : index.unnamed;
     const pending = dueMap || dueLinked(schedules, index, now);
     if ([...pending.keys()].some(id => prefixes.some(p => String(id).startsWith(p)) && !ahead(id))) return true;
     let extra = [];
@@ -233,4 +240,4 @@ function competitionBlocked(index, guard, { schedules = [], due: dueMap = null, 
 /** The account's active schedules (recordingsDb). Throws when they cannot be read: callers fail closed. */
 function readSchedules() { return require('../db/recordingsDb').scheduled.listUpcoming(); }
 
-module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, catalogNames, catalogWords, enriched, competitionBlocked, F1_SEASON, f1TitleFits, readSchedules, gameOf };
+module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, catalogNames, catalogWords, enriched, competitionBlocked, F1_SEASON, rivalSeries, f1TitleFits, readSchedules, gameOf };

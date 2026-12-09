@@ -201,13 +201,15 @@ test('the season guard never drifts from the guide join: every fixture calendar 
     const calendar = answers['/scoreboard'].leagues[0].calendar.map(c => ({ name: c.label, start: Date.parse(c.startDate) }));
     const titles = [...calendar.flatMap(c => [c.name, `${C.parseTitle(c.name).location.join(' ')} GP`]),
         'Brazil Grand Prix', 'Interlagos GP', 'Barcelona GP', 'Catalunya Grand Prix', 'Melbourne GP', 'Silverstone Grand Prix',
-        'Monza GP', 'Austin Grand Prix', 'Vegas GP', 'Spa Grand Prix', 'Suzuka GP', 'Grand Prix Highlights', 'Mexico GP Replay'];
+        'Monza GP', 'Austin Grand Prix', 'Vegas GP', 'Spa Grand Prix', 'Suzuka GP', 'Grand Prix Highlights', 'Mexico GP Replay',
+        'Qatar Airways Grand Prix Highlights', 'Heineken Grand Prix Replay', 'MSC Cruises GP'];
     let joined = 0;
     for (const race of calendar) {
         const fits = f1TitleFits([race]);
         for (const title of titles) {
             const a = C.parseTitle(race.name).location, b = C.parseTitle(title).location;
-            const guide = a.length > 0 && b.length > 0 && C.samePlace('F1', a, b);
+            // round 10: a place is one after samePlace's own sponsor cleanup (f1PlaceWords)
+            const guide = C.f1PlaceWords(a).length > 0 && C.f1PlaceWords(b).length > 0 && C.samePlace('F1', a, b);
             joined += guide ? 1 : 0;
             assert.equal(fits({ title, started_at: race.start + 86400e3 }), guide, `${title} ~ ${race.name}`);
         }

@@ -226,6 +226,16 @@ test('spoilers: an untagged MotoGP Grand Prix recording does not hide F1; one na
     assert.deepEqual(apply('f1', dated(), untagged('Barcelona GP'), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'Barcelona: the Barcelona-Catalunya GP');
     assert.equal('spoiler' in apply('f1', dated(), untagged('Grand Prix Highlights'), NOW), false, 'no place: no calendar race');
     assert.deepEqual(apply('f1', f1Page(), untagged('Grand Prix Highlights'), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'calendar not read: cautious');
+    // 0962 (round 10): a sponsor alone is no place (samePlace's own cleanup); Barcelona and São Paulo still named
+    for (const t of ['Qatar Airways Grand Prix Highlights', 'MSC Cruises GP']) assert.equal('spoiler' in apply('f1', dated(), untagged(t), NOW), false, t);
+    for (const t of ['Qatar Airways Barcelona GP', 'Qatar Airways Brazil Grand Prix']) {
+        assert.deepEqual(apply('f1', dated(), untagged(t), NOW).spoiler, { hidden: true, reason: 'unwatched' }, t);
+    }
+    // round 10: the one rival-series predicate, on the normalised title (calendar not read, so any other GP title counts)
+    for (const t of ['Moto-GP: Qatar Grand Prix', 'MotoGP Qatar GP', 'Moto GP: Qatar Grand Prix', 'Formula-2 Monaco Grand Prix', 'F2 Monaco GP',
+        'Formula 3 Monaco Grand Prix', 'IndyCar Grand Prix of Long Beach', 'Indy-Car: Long Beach Grand Prix']) {
+        assert.equal('spoiler' in apply('f1', f1Page(), untagged(t), NOW), false, t);
+    }
     assert.equal('spoiler' in apply('f1', dated(), untagged('Qatar Grand Prix'), NOW), false, 'a race not on the calendar: not F1');
     assert.deepEqual(apply('f1', dated(), untagged('Australian GP'), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'a calendar race');
     assert.deepEqual(apply('f1', dated(), untagged('Brazil Grand Prix'), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'Brazil: the São Paulo GP');

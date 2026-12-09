@@ -635,6 +635,11 @@ test('F1: a MotoGP Grand Prix replay inside the session window protects nothing;
     const moto = (await banners({ f1Page: async () => p(), recordings: [replay(98, 'MotoGP: São Paulo Grand Prix Replay')] })).banners[0];
     assert.equal(moto.events.find(e => e.id === last.card).watch.state, 'none');
     assert.equal(moto.events.find(e => e.id === last.card).result, '2');
+    // 0962 (round 10): the shared predicate on the normalised title: hyphenated and spaced names alike
+    for (const [rid, t] of [[100, 'Moto-GP: São Paulo Grand Prix Replay'], [101, 'Formula-2 São Paulo Grand Prix Replay'], [102, 'Moto GP São Paulo GP Replay']]) {
+        const out = (await banners({ f1Page: async () => p(), recordings: [replay(rid, t)] })).banners[0];
+        assert.equal(out.events.find(e => e.id === last.card).watch.state, 'none', t);
+    }
     const f1 = (await banners({ f1Page: async () => p(), recordings: [replay(99, 'São Paulo Grand Prix Replay')] })).banners[0];
     assert.equal(f1.events.find(e => e.id === last.card).watch.state, 'unwatched');
     assert.equal(f1.events.find(e => e.id === last.card).result, null);
