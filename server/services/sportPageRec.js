@@ -29,11 +29,11 @@ function sourcesFor(userId) {
     // Codex round 7 on main (medium): schedules that cannot be read are an unknown watch state, never none
     try { schedules = require('./sportDue').readSchedules(); } catch (err) { console.warn('[Sports] page schedules unreadable, results withheld:', err.message); schedules = null; }
     try { rules = require('./recordingRules').list(); } catch { rules = []; }
-    return { spoilerFree, rows, schedules, rules, catalog: require('./sportDue').catalogRow };
+    return { spoilerFree, rows, schedules, rules, catalog: require('./sportDue').catalogRow, catalogNames: require('./sportDue').catalogNames };
 }
 
 /** The context the item and period states come from. */
-function contextOf({ rows, schedules = [], rules = [], catalog = null }, now) {
+function contextOf({ rows, schedules = [], rules = [], catalog = null, catalogNames = null }, now) {
     const banners = require('./sportFrontBanners');
     const index = rows ? banners.watchIndex(rows) : null;
     const will = new Map(); // card id -> [program_start]
@@ -48,7 +48,7 @@ function contextOf({ rows, schedules = [], rules = [], catalog = null }, now) {
     // Codex round 7 on main: the games with a due schedule linked by game id and no recording of it (sportDue, shared
     // with the front page's banners and cards)
     const due = require('./sportDue').dueLinked(schedules, index, now);
-    return { index, will, due, now, banners, schedules: schedules || [], catalog };
+    return { index, will, due, now, banners, schedules: schedules || [], catalog, catalogNames };
 }
 
 const HOUR_MS = 3600 * 1000;
@@ -71,7 +71,9 @@ function targetOf(x, ctx) {
         require('./sportFront').annotateRecordings([pseudo], live.map(r => ({ ...r, gameId: r.gameId ?? r.sport_game_id ?? null })));
         if (pseudo.recording) card.recording = pseudo.recording;
     }
-    return { id: x.card, card, start, end, status: x.status || null, names: x.names || [], ...(x.f1 ? { f1: x.f1 } : {}) };
+    // Codex round 4: through the one target enrichment C-Z's banners and C-R's cards use (the catalogue's side names)
+    return require('./sportDue').enriched({ id: x.card, card, start, end, status: x.status || null, names: x.names || [], ...(x.f1 ? { f1: x.f1 } : {}) },
+        ctx.catalogNames || (() => []));
 }
 
 /** An item's state (`x`: a KINDS entry): this login's recordings of it, matched as the banners match them. */
@@ -226,14 +228,16 @@ const OTHER_SERIES = /\b(moto ?gp|moto ?[23]|indy ?car|nascar|supercars?|formula
 function seasonBlocked(kind, answer, entries, ctx) {
     const guard = competitionOf(kind, answer);
     if (!guard || !ctx.index) return false;
-    const ahead = new Set(entries.filter(x => x.card && !started(x.status)).map(x => x.card));
-    const byGame = new Map([...ctx.index.byGame].filter(([id]) => !ahead.has(id)));
-    const unnamed = guard.exclude ? ctx.index.unnamed.filter(r => !guard.exclude.test(String(r.title || ''))) : ctx.index.unnamed;
-    // a due linked schedule of the competition's game with no recording, whatever period is returned; only a game known
-    // not to have begun (its item here, else the catalogue) is left out (Codex round 7 on main, medium)
+    // Codex round 4 (medium): ONE rule for what is left out as not begun, for recordings and due linked schedules alike:
+    // sportDue.upcoming's affirmative evidence (its start ahead, by its item here or the catalogue, and no play the
+    // catalogue confirmed), never a shown `scheduled` alone
     const status = new Map(entries.filter(x => x.card).map(x => [x.card, { status: started(x.status) ? 'begun' : 'scheduled', start: x.item?.start }]));
     const { upcoming } = require('./sportDue');
-    if ([...ctx.due.keys()].some(id => guard.prefixes.some(p => String(id).startsWith(p)) && !upcoming(id, ctx.now, status.get(id), ctx.catalog))) return true;
+    const ahead = (id) => upcoming(id, ctx.now, status.get(id), ctx.catalog);
+    const byGame = new Map([...ctx.index.byGame].filter(([id]) => !ahead(id)));
+    const unnamed = guard.exclude ? ctx.index.unnamed.filter(r => !guard.exclude.test(String(r.title || ''))) : ctx.index.unnamed;
+    // a due linked schedule of the competition's game with no recording, whatever period is returned (Codex round 7 on main)
+    if ([...ctx.due.keys()].some(id => guard.prefixes.some(p => String(id).startsWith(p)) && !ahead(id))) return true;
     return require('./sportFrontBanners').competitionUnwatched({ ...ctx.index, byGame, unnamed }, guard);
 }
 

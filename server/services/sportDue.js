@@ -128,7 +128,18 @@ function catalogNames(id) {
     } catch { return []; }
 }
 
+/**
+ * Codex round 4 (high): THE watch target for a game, shared by C-Z's banners and C-R's cards: `target` (the banners' match,
+ * sportFrontBanners.cardTarget for a card) with the catalogue's names of its sides added (`namesOf`: catalogNames).
+ */
+function enriched(target, namesOf = catalogNames) {
+    if (!target || typeof target !== 'object' || !target.id) return target;
+    let extra = [];
+    try { extra = (typeof namesOf === 'function' ? namesOf(target.id) : []) || []; } catch { extra = []; }
+    return extra.length ? { ...target, names: [...new Set([...(target.names || []), ...extra])] } : target;
+}
+
 /** The account's active schedules (recordingsDb). Throws when they cannot be read: callers fail closed. */
 function readSchedules() { return require('../db/recordingsDb').scheduled.listUpcoming(); }
 
-module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, catalogNames, readSchedules, gameOf };
+module.exports = { active, stopOfRow, due, dueLinked, stateOf, cardSchedules, upcoming, catalogRow, catalogNames, enriched, readSchedules, gameOf };

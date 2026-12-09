@@ -362,3 +362,30 @@ test('spoilers: a raw linked schedule being cancelled (cancelling: 1) protects n
     assert.equal('spoiler' in out, false);
     assert.equal(apply('nfl', page, { spoilerFree: false, rows: [], schedules: [{ ...raw, cancelling: 0 }], rules: [] }, NOW).weeks[0].games[0].rec, 'unwatched');
 });
+
+// Codex round 4 on r50-mainfix (medium): the same stale `scheduled` item (catalogue: played), before and after the DVR's
+// first unwatched recording row: protected both times (one upcoming rule for schedules and recordings).
+test('spoilers: a stale scheduled item the catalogue says is played stays protected once its first recording row exists', () => {
+    const stale = nflGame('S', 'scheduled', NOW - H, [null, null]);
+    const sched = linked('espn:football/nfl:S', NOW - 30 * 60e3);
+    const played = () => ({ start: NOW - H, finished_at: null, played: true });
+    const src = (rows) => ({ spoilerFree: false, rows, rules: [], schedules: [sched], catalog: played });
+    assert.deepEqual(apply('nfl', nflPage([stale]), src([]), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'no row yet');
+    const first = row(40, 'espn:football/nfl:S', { scheduled_id: sched.id, status: 'recording', started_at: NOW - 30 * 60e3, ended_at: null,
+        program_start: NOW - 30 * 60e3, program_end: NOW + 3 * H });
+    assert.deepEqual(apply('nfl', nflPage([stale]), src([first]), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'its first row');
+    // affirmative evidence (start ahead, nothing played): the same row protects nothing
+    const ahead = nflGame('S', 'scheduled', NOW + 5 * 60e3, [null, null]);
+    assert.equal('spoiler' in apply('nfl', nflPage([ahead]), { ...src([first]), catalog: () => ({ start: NOW + 5 * 60e3, finished_at: null, played: false }) }, NOW), false);
+});
+
+// Codex round 4 on r50-mainfix: the sport pages judge an item by the same catalogue-enriched target as the banners and
+// C-R's cards: a recording naming a side only by a catalogue alias ("Spurs") blocks it.
+test('rec: a recording naming a side only by a catalogue alias blocks the item', () => {
+    const spurs = row(52, null, { title: 'Spurs Replay', source_id: 9, channel_item_id: 'q' });
+    const names = (gid) => (gid === 'espn:soccer/eng.1:1' ? ['Tottenham Hotspur', 'Spurs'] : []);
+    const out = apply('league', leaguePage(), { spoilerFree: false, rows: [spurs], schedules: [], rules: [], catalogNames: names }, NOW);
+    assert.equal(out.rounds[0].games[0].rec, 'unwatched');
+    assert.deepEqual([out.rounds[0].games[0].home.score, out.rounds[0].games[0].away.score], [null, null]);
+    assert.equal(apply('league', leaguePage(), { spoilerFree: false, rows: [spurs], schedules: [], rules: [], catalogNames: () => [] }, NOW).rounds[0].games[0].rec, null);
+});

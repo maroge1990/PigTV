@@ -97,6 +97,7 @@ function defaultSources({ userId, now, events, ended }) {
         // the DVR's active schedules (sportDue; a failure throws: fail closed) and the score collector's catalogue
         schedules: () => require('./sportDue').readSchedules(),
         catalog: (id) => require('./sportDue').catalogRow(id),
+        catalogNames: (id) => require('./sportDue').catalogNames(id),
         schedule: (leagues, name) => (fixturesOn() ? teamSchedule(leagues, name, now) : null),
         leaguePage: (league) => (fixturesOn() ? require('./sportPageLeague').page(league, now, { registerImage, coldWaitMs: WAIT_MS }) : null),
         nflPage: () => (fixturesOn() ? require('./sportPageNFL').page(now, { registerImage, coldWaitMs: WAIT_MS }) : null),
@@ -560,14 +561,16 @@ function competitionUnwatched(index, { prefixes = [], words = [], since = null }
  * history is incomplete, any event or session that is live or finished is unwatched or partial, or any recording of
  * the competition in its season is not fully watched.
  */
-function finish(rawFollow, { events, ladder, guard = null, color = null }, { spoilerFree, watches, now, schedules = [], catalog = null }) {
+function finish(rawFollow, { events, ladder, guard = null, color = null }, { spoilerFree, watches, now, schedules = [], catalog = null, catalogNames = null }) {
     const follow = color ? { ...rawFollow, color } : rawFollow;
     const failed = watches === null;
     // Codex on r50-mainfix (high): the DVR's side, as on the sport pages (sportDue): every active schedule of a begun
     // event (each due one linked by game id, each one matched to its card on its own, never only C-R's pick), and a due
     // linked schedule with no recording of any game of the competition not known to be upcoming
     const D = require('./sportDue');
-    const watchFor = (target) => {
+    // Codex round 4 (high): the same target C-R's cards are judged by (sportDue.enriched: the catalogue's aliases too)
+    const watchFor = (raw) => {
+        const target = D.enriched(raw, catalogNames || D.catalogNames);
         const w = watchOf(watches, target, now);
         const state = D.stateOf(w.state, target, { schedules, index: watches, now });
         return state === w.state ? w : { ...w, state };
@@ -627,7 +630,7 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
         console.warn('[Sports] banners: recordings or schedules unreadable, results withheld:', err.message);
         watches = null;
     }
-    const out = built.map(({ follow, parts }) => finish(follow, parts, { spoilerFree, watches, now, schedules, catalog: src.catalog }));
+    const out = built.map(({ follow, parts }) => finish(follow, parts, { spoilerFree, watches, now, schedules, catalog: src.catalog, catalogNames: src.catalogNames }));
     return { now, spoilerFree, scores: front?.scores || 'unavailable', banners: out };
 }
 

@@ -274,9 +274,8 @@ function dueOnCards(games, schedules, userId, now) {
         if (linked.length && !g.recording) g.recording = { scheduleId: linked[0].id, status: linked[0].status, ruleId: linked[0].rule_id ?? null };
         // the banners' own target for a card (sportFrontBanners.cardTarget): its sides' names and aliases too, so a guide
         // recording whose title names a side counts on a card without channels (a final), as on the banners
-        const base = B.cardTarget(g, now) || { id: g.id, card: g, start: g.start, end: g.end, status: g.status, names: [] };
-        // Codex round 3 (high): and the catalogue's own aliases of its sides ("Spurs"), as the banners merge the schedule's
-        const target = { ...base, names: [...new Set([...(base.names || []), ...D.catalogNames(g.id)])] };
+        // the one target builder the banners use too (cardTarget, then sportDue.enriched: the catalogue's aliases, "Spurs")
+        const target = D.enriched(B.cardTarget(g, now) || { id: g.id, card: g, start: g.start, end: g.end, status: g.status, names: [] });
         const state = D.stateOf(B.watchOf(index, target, now).state, target, { schedules, index, now });
         if (state === 'unwatched' || state === 'partial') withheld(g);
     }

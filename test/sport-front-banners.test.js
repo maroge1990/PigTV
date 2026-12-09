@@ -873,3 +873,18 @@ test('spoilers: a raw linked schedule being cancelled hides no result and no lad
     const live = arsenal(await banners({ schedules: () => [{ ...raw, cancelling: 0 }] }));
     assert.equal(live.events.find(x => x.id === id(3)).result, null);
 });
+
+// Codex round 4 on r50-mainfix (high): the banners judge a game by the same catalogue-enriched target as C-R's cards: an
+// unwatched recording naming a side only by a catalogue alias hides the banner's result and score.
+test('spoilers: a recording naming a side only by a catalogue alias hides the banner result and score', async () => {
+    const replay = { id: 51, gameId: null, scheduled_id: null, status: 'completed', title: 'Spurs Replay', position_sec: 0, watched: false, duration_sec: 7200,
+        part: null, source_id: 9, channel_item_id: 'q', started_at: NOW - 20 * DAY, ended_at: NOW - 20 * DAY + 2 * H };
+    const names = (gid) => (gid === id(3) ? ['Opponent 3', 'Spurs'] : []);
+    const out = arsenal(await banners({ recordings: [replay], catalogNames: names }));
+    const e = out.events.find(x => x.id === id(3));
+    assert.equal(e.watch.state, 'unwatched');
+    assert.equal(e.result, null);
+    assert.equal(e.score, null);
+    // without the catalogue's alias: nothing matched, as before
+    assert.equal(arsenal(await banners({ recordings: [replay], catalogNames: () => [] })).events.find(x => x.id === id(3)).result, 'L');
+});
