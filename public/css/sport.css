@@ -749,10 +749,13 @@
 /* the period strip: equal chips; the selected one rose-tinted; status Finished grey, ● N live red, a date or time white */
 .sp .xstrip { position: relative; display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); gap: 12px; }
 .sp .xchip { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: var(--chip); padding: 0 16px;
-  border: 0; border-radius: 14px; background: var(--raised); text-align: left; min-width: 0; }
+  border: 0; border-radius: 14px; background: var(--raised); text-align: left; min-width: 0; container-type: inline-size; }
 .sp .xchip:hover { background: var(--color-hover-raised); }
 .sp .xchip.on { background: var(--sel-tint); }
-.sp .xcl { font-size: 20px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 22px; }
+/* rules 32, 42: a chip's label never truncates: it is short (chipLabel); a narrow chip takes it one size down, then it wraps */
+.sp .xcl { font-size: 20px; font-weight: 800; line-height: 1.15; overflow-wrap: break-word; }
+.sp .xchip:has(.rdot) .xcl { padding-right: 18px; }
+@container (max-width: 120px) { .sp .xcl { font-size: 17px; } }
 .sp .xcs { display: flex; align-items: center; gap: 7px; font-size: 17px; color: var(--color-text-primary); white-space: nowrap; overflow: hidden; }
 .sp .xcs.fin { color: var(--color-text-secondary); }
 .sp .xcs.live { color: var(--live-text); }

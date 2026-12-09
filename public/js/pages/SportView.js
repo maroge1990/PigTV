@@ -1795,10 +1795,35 @@ const SportView = (() => {
         const live = items.filter(x => x.state === 'live').length;
         const left = items.filter(x => x.state === 'upcoming').map(x => x.start).filter(Number.isFinite);
         const state = live ? 'live' : items.length && items.every(x => x.state === 'finished' || x.state === 'off') ? 'finished' : 'upcoming';
-        return { key: r.key, label: r.label, state, live, start: left.length ? Math.min(...left) : null, rec: strongestRec(items.map(x => x.rec)), selected };
+        return { key: r.key, label: chipLabel(r.label, r.key), state, live, start: left.length ? Math.min(...left) : null, rec: strongestRec(items.map(x => x.rec)), selected };
     }
     /** The server's periods as chips (C-X r50), the selected one marked. */
-    const serverChips = (periods, selectedKey) => periods.slice(0, 5).map(p => ({ key: String(p.key), label: p.label || String(p.key), state: p.state,
+    /**
+     * Rules 32, 42: a chip's label is short and never truncated: a local day "Sun 25 Oct" (worked out from its YYYY-MM-DD key when
+     * the server's label is longer), a long round name its short form ("Qualifying & Elimination Finals" → "Qualifying",
+     * "Preliminary Finals" → "Prelims"); the full name heads the main column.
+     */
+    function chipLabel(label, key) {
+        const text = String(label || key || '').trim();
+        const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ''));
+        if (day) {
+            if (/^(Today|Tomorrow|Yesterday)$/.test(text) || text.length <= 10) return text;
+            const d = new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]), 12);
+            return String(UI.date(d.getTime())).replace(/\s\d{4}$/, '');
+        }
+        if (text.length <= 11) return text;
+        const s = lower(text), n = (/(\d+)/.exec(s) || [])[1];
+        if (/^wild ?card/.test(s)) return 'Wildcard';
+        if (/qualif/.test(s)) return n ? `Qualifying ${n}` : 'Qualifying';
+        if (/elimination/.test(s)) return 'Elimination';
+        if (/preliminary/.test(s)) return 'Prelims';
+        if (/quarter/.test(s)) return 'Quarters';
+        if (/semi/.test(s)) return 'Semis';
+        if (/grand final/.test(s)) return 'Grand Final';
+        if (/^(round|week|matchday|game ?week)\s*\d+/.test(s)) return text.replace(/^(\w+)\s*(\d+).*$/, '$1 $2');
+        return text.replace(/\s+finals?$/i, '').split(/\s+/).slice(0, 2).join(' ');
+    }
+    const serverChips = (periods, selectedKey) => periods.slice(0, 5).map(p => ({ key: String(p.key), label: chipLabel(p.label, p.key), state: p.state,
         live: p.live || 0, start: p.start, sub: p.sub || null, rec: REC_RANK[p.rec] ? p.rec : null, selected: selectedKey != null ? String(p.key) === selectedKey : !!p.selected }));
     /** Three table columns from a league's own (P · GD · Pts, W · L · PCT, …): every column when there are three or fewer. */
     function pickColumns(cols) {
@@ -2295,7 +2320,7 @@ const SportView = (() => {
         qualityOf, baseName, channelGroups, qualityBadge, copyBadge,
         prioritySections, moreSports, nothingOn, NOTHING_ON, frontSection, moreTiles,
         // round 50
-        SLOTS, shapeOf, recDot, recOf, rowTime, countsLine, pickRows, xrow, allRow, rowCols, tableHtml, stripHtml, titleRow, skeleton, fullList,
+        SLOTS, chipLabel, shapeOf, recDot, recOf, rowTime, countsLine, pickRows, xrow, allRow, rowCols, tableHtml, stripHtml, titleRow, skeleton, fullList,
         skeletonLoading, cantReach, offSeasonLine, fixtureItem, fixtureModel, f1Model, cricketModel, eventsModel, cardItem, gamesModel, pageModel, sportSkeleton, NO_SCORES
     };
 })();

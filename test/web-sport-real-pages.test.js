@@ -143,3 +143,20 @@ test('a hidden event (`events[].hidden`, spoiler reason "unknown"): no draw or l
     for (const e of golf.events) e.hidden = true;
     assert.doesNotMatch(V.sportSkeleton('Golf', 'PGA Tour', 'events', { answer: golf }, ctx(EV_NOW)), /data-list="players"/);
 });
+
+test("rules 32, 42: strip labels are short and never truncate (AFL finals, EPL days); the full round name heads the main column", async () => {
+    const { rulesFor } = require("./helpers/sportCss");
+    assert.doesNotMatch(rulesFor(".sp .xcl"), /text-overflow|nowrap/, "no ellipsis on a chip label");
+    const { V } = browser();
+    const labels = (html) => [...html.matchAll(/<span class="xcl">([^<]*)<\/span>/g)].map(m => m[1]);
+    const afl = V.sportSkeleton("Australian football", "AFL", "league", { answer: await lp.page("AFL", NOW, {}) }, ctx(NOW));
+    assert.deepEqual(labels(afl), ["Wildcard", "Qualifying", "Semi Finals", "Prelims", "Grand Final"]);
+    assert.match(afl, /<h3 class="xh"><b>Grand Final<\/b>/);
+    const prelim = V.sportSkeleton("Australian football", "AFL", "league", { answer: await lp.page("AFL", NOW, {}) }, ctx(NOW, { round: "3:4" }));
+    assert.match(prelim, /<h3 class="xh"><b>Preliminary Finals<\/b>/, "the full name in the heading");
+    const epl = V.sportSkeleton("Football", "EPL", "league", { answer: await lp.page("EPL", NOW, {}) }, ctx(NOW));
+    assert.deepEqual(labels(epl), ["Sun 25 Oct", "Mon 26 Oct", "Today", "Tomorrow", "Mon 2 Nov"]);
+    for (const l of [...labels(afl), ...labels(epl)]) assert.ok(l.length <= 11, l);
+    assert.equal(V.chipLabel("Sunday 25 October 2026", "2026-10-25"), "Sun 25 Oct", "a long day label from its key");
+    assert.equal(V.chipLabel("Qualifying & Elimination Finals", "3:2"), "Qualifying");
+});
