@@ -19,6 +19,7 @@ function list({ front = answer(), prefs = { known: true, spoilerFree: false } } 
     vm.runInContext(js('components/ChannelList.js'), b.context);
     const ChannelList = vm.runInContext('ChannelList', b.context);
     const cl = Object.create(ChannelList.prototype);
+    const sw = b.document.createElement('div'); sw.id = 'channel-mode-switch'; sw.hidden = true; b.document.body.appendChild(sw);
     cl.container = b.document.createElement('div');
     b.document.body.appendChild(cl.container);
     Object.assign(cl, { channels: [{ sourceId: 1, stableId: 's1', id: 'p1', name: 'Stan Sport 1' }, { sourceId: 1, stableId: 's9', id: 'p9', name: 'Other' }],
@@ -31,10 +32,11 @@ const rows = (html) => [...html.matchAll(/data-game-id="([^"]+)"/g)].map(m => m[
 const stop = (cl) => cl.endGames(false);
 
 test('games mode replaces the channel list with the live games, followed first, the game playing said, not selected', () => {
-    const { cl } = list();
+    const { cl, b } = list();
     const html = cl.container.innerHTML;
     assert.match(html, /class="channel-list-content live-games"/);
-    assert.match(html, /<div class="gr-tabs" role="group" aria-label="Show"><button type="button" class="gr-tab" id="gr-tab-channels" data-gr-tab="channels" aria-pressed="false">Channels<\/button><button type="button" class="gr-tab is-selected" id="gr-tab-games" data-gr-tab="games" aria-pressed="true">Live games<\/button><\/div>/, 'the pills');
+    assert.doesNotMatch(html, /gr-tabs/, 'the switch is outside the list (Codex 3)');
+    assert.match(b.document.getElementById('channel-mode-switch').innerHTML, /<div class="gr-tabs" role="group" aria-label="Show"><button type="button" class="gr-tab" id="gr-tab-channels" data-gr-tab="channels" aria-pressed="false">Channels<\/button><button type="button" class="gr-tab is-selected" id="gr-tab-games" data-gr-tab="games" aria-pressed="true">Live games<\/button><\/div>/, 'the pills');
     assert.match(html, /<h2 class="live-games-head"><b>Live games<\/b><span> · <span class="pig-amount">4<\/span> live<\/span><\/h2>/, 'the heading counts the live games');
     assert.doesNotMatch(html, /data-channel-id=/, 'no channel rows');
     assert.deepEqual(rows(html), ['ars', 'pen', 'nfl', 'cri'], 'live games only (no result, no upcoming game), the followed one first');
@@ -46,11 +48,11 @@ test('games mode replaces the channel list with the live games, followed first, 
 });
 
 test('the Channels pill shows the channel list; the games session goes on (Codex 5)', () => {
-    const { cl } = list();
+    const { cl, b } = list();
     let drawn = 0;
     cl.render = () => { drawn++; };
     const tab = { getAttribute: (k) => (k === 'data-gr-tab' ? 'channels' : null) };
-    cl.container.listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-gr-tab]' ? tab : null) } }));
+    b.document.getElementById('channel-mode-switch').listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-gr-tab]' ? tab : null) } }));
     assert.ok(cl.games, 'the session stays');
     assert.equal(cl.games.view, 'channels');
     assert.equal(drawn, 1);
@@ -226,15 +228,16 @@ test('Codex 5: the switch stays in both views; keyboard focus follows the tab an
     const { cl, b } = list();
     vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
     const doc = b.document;
-    const click = (el) => cl.container.listeners.click.forEach(fn => fn({ target: el }));
-    const tab = (v) => cl.container.querySelector(`[data-gr-tab="${v}"]`);
+    const sw = doc.getElementById('channel-mode-switch');
+    const click = (el) => sw.listeners.click.forEach(fn => fn({ target: el }));
+    const tab = (v) => sw.querySelector(`[data-gr-tab="${v}"]`);
     tab('channels').focus();
     click(tab('channels'));
     assert.ok(cl.games, 'the games session goes on');
     assert.equal(cl.games.view, 'channels');
-    assert.ok(cl.container.querySelector('.gr-switch'), 'the channels view keeps the switch');
+    assert.ok(!sw.hidden, 'the channels view keeps the switch');
     assert.ok(tab('channels').classList.contains('is-selected') && !tab('games').classList.contains('is-selected'), 'Channels shown');
-    assert.match(cl.container.querySelector('.gr-switch').innerHTML, /data-gr-tab="channels" aria-pressed="true">Channels<\/button><button [^>]*data-gr-tab="games" aria-pressed="false">Live games/);
+    assert.deepEqual([tab('channels').getAttribute('aria-pressed'), tab('games').getAttribute('aria-pressed')], ['true', 'false']);
     assert.equal(doc.activeElement, tab('channels'), 'focus stays on the Channels pill after the redraw');
     tab('games').focus();
     click(tab('games'));
@@ -300,5 +303,61 @@ test('Codex 8: the games follow the answer\'s sportOrder when it differs from th
     front.sportOrder = ['Cricket', 'American football', 'Football', 'Motorsport'];
     const { cl } = list({ front });
     assert.deepEqual(rows(cl.container.innerHTML), ['ars', 'cri', 'nfl', 'pen'], 'sportOrder, not sports[] (Football, NFL, Cricket)');
+    stop(cl);
+});
+
+test('Codex 3 (sign-off): the switch is outside the list, so the empty and error states keep it and the keyboard goes back', async () => {
+    const { cl, b } = list();
+    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
+    const doc = b.document, sw = doc.getElementById('channel-mode-switch');
+    const click = (el) => sw.listeners.click.forEach(fn => fn({ target: el }));
+    const tab = (v) => sw.querySelector(`[data-gr-tab="${v}"]`);
+    // empty: no channels to show
+    cl.channels = [];
+    tab('channels').focus(); click(tab('channels'));
+    assert.match(cl.container.innerHTML, /state-empty|No channels/);
+    assert.ok(!sw.hidden && tab('games'), 'the switch stays over the empty state');
+    tab('games').focus(); click(tab('games'));
+    assert.equal(cl.games.view, 'games');
+    assert.equal(doc.activeElement, tab('games'), 'focus stays on the pill');
+    assert.ok(cl.container.querySelector('[data-gr-game="ars"]'), 'the games again');
+    // error: the channel list could not be loaded
+    tab('channels').focus(); click(tab('channels'));
+    Object.assign(cl, { sourceSelect: { value: '' }, loadFavorites: async () => {} });
+    b.context.API.library = { categories: async () => { throw new Error('down'); }, allChannels: async () => [] };
+    await cl.loadChannels();
+    assert.match(cl.container.innerHTML, /could not be loaded/);
+    assert.ok(!sw.hidden && tab('games'), 'the switch stays over the error state');
+    tab('games').focus(); click(tab('games'));
+    assert.equal(cl.games.view, 'games');
+    assert.equal(doc.activeElement, tab('games'));
+    stop(cl);
+    assert.ok(sw.hidden, 'games mode over: the switch goes');
+});
+
+test('Codex 4 (sign-off): rows redraw at a known airing start with the feed down, and a click checks the airing at that moment', async () => {
+    const front = answer();
+    // live, its channel airing a minute from now
+    Object.assign(front.games.find(g => g.id === 'cri'), { channels: [{ sourceId: 1, stableId: 's1', id: '101', name: 'Stan Sport 1', start: NOW + 60000, end: NOW + 7200000 }] });
+    const { cl, b, played } = list({ front });
+    b.context.API.request = async () => { throw new Error('feed unavailable'); };
+    const timers = [];
+    b.context.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+    const row = (id) => { const h = cl.container.innerHTML, at = h.indexOf(`data-game-id="${id}"`), n = h.indexOf('data-game-id=', at + 1); return h.slice(at, n < 0 ? undefined : n); };
+    cl.renderGames();
+    assert.doesNotMatch(row('cri'), /live-dot/);
+    assert.match(row('cri'), /aria-disabled="true"/);
+    const boundary = timers.filter(t => t.ms > 1000 && t.ms < 120000).pop();
+    assert.ok(boundary && Math.abs(boundary.ms - 60050) < 2000, `a redraw at the start: ${boundary && boundary.ms}`);
+    // a click on the row as drawn (aria-disabled), after the airing began: it plays
+    cl.games.received -= 61000;
+    const btn = { getAttribute: (k) => (k === 'aria-disabled' ? 'true' : null) }, r = { getAttribute: () => 'cri' };
+    cl.container.listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-game-id]' ? r : sel === '.gr-b' ? btn : null) } }));
+    await new Promise(res => setImmediate(res));
+    assert.deepEqual(played, ['p1'], 'the airing is checked when chosen, not taken from the drawn row');
+    // and the boundary redraw, with no new feed, shows it live
+    boundary.fn();
+    assert.match(row('cri'), /live-dot/);
+    assert.doesNotMatch(row('cri'), /aria-disabled/);
     stop(cl);
 });

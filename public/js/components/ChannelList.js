@@ -114,6 +114,8 @@ class ChannelList {
             }
         });
 
+        this.markPlayingRow();
+
         // Update toggle button
         if (this.toggleGroupsBtn) {
             this.toggleGroupsBtn.innerHTML = Icons.collapseAll;
@@ -131,6 +133,7 @@ class ChannelList {
             h.classList.add('collapsed');
         });
         this.saveCollapsedState();
+        this.markPlayingRow();
 
         // Update toggle button
         if (this.toggleGroupsBtn) {
@@ -343,6 +346,7 @@ class ChannelList {
      * Render channel list
      */
     render() {
+        this.syncGamesSwitch();
         if (this.games && this.games.view !== 'channels') { this.renderGames(); return; }
         const searchTerm = this.searchInput.value.toLowerCase();
         // W2 (0239): the list is rebuilt; keyboard focus returns to the same channel (or group header).
@@ -352,13 +356,6 @@ class ChannelList {
         this.currentBatch = 0;
         this.batchSize = 100; // Number of groups to render per batch
         this.container.innerHTML = ''; // Clear container
-        // Codex 5: a games session shown as its channels keeps the Channels / Live games switch on top, so it can go back
-        if (this.games) {
-            const sw = document.createElement('div');
-            sw.className = 'live-games gr-switch';
-            sw.innerHTML = this.gamesTabsHtml('channels');
-            this.container.appendChild(sw);
-        }
         this.firstRun?.stop(); // #63: the first-run checklist only redraws itself while the empty state below asks it to
 
         const groupedChannels = {};
@@ -637,8 +634,12 @@ class ChannelList {
     /** The one row marked as playing: the row chosen, if it is the playing channel's; else that channel's first row. */
     playingRenderId() {
         if (!this.playingChannel) return null;
-        const list = this.renderedChannels || [];
-        const row = (this.currentRenderId && list.find(c => c._renderId === this.currentRenderId && this.isPlaying(c))) || list.find(c => this.isPlaying(c));
+        const rows = (this.renderedChannels || []).filter(c => this.isPlaying(c));
+        // Codex 5 (sign-off): a row that shows (its group open), the selected one or the selected group's first
+        const open = rows.filter(c => !(this.collapsedGroups && this.collapsedGroups.has(c._renderGroup)));
+        const row = open.find(c => this.currentRenderId && c._renderId === this.currentRenderId)
+            || open.find(c => this.currentRenderGroup && c._renderGroup === this.currentRenderGroup)
+            || open[0] || rows.find(c => c._renderId === this.currentRenderId) || rows[0];
         return row ? row._renderId : null;
     }
 
@@ -696,6 +697,7 @@ class ChannelList {
                         this.renderGroupChannels(groupName, channelsContainer);
                     }
                 }
+                this.markPlayingRow(); // the playing mark moves to a row that shows
             });
             header.addEventListener('contextmenu', (e) => this.showContextMenu(e, 'group', header.dataset));
         }
@@ -1034,6 +1036,7 @@ class ChannelList {
                     });
                 }
                 this.saveCollapsedState();
+                this.markPlayingRow(); // after the groups opened and closed: a row that shows
 
                 // 3. Scroll Group to Top
                 setTimeout(() => {
@@ -1212,7 +1215,9 @@ class ChannelList {
     endGames(draw = true) {
         if (!this.games) return;
         clearTimeout(this.games.timer);
+        clearTimeout(this.games.boundary);
         this.games = null;
+        this.syncGamesSwitch();
         if (draw) this.render();
     }
 
@@ -1329,19 +1334,62 @@ class ChannelList {
             const all = this.container.querySelectorAll('[data-gr-game]');
             if (all.length) target = all[Math.min(Math.max(f.index, 0), all.length - 1)];
         }
-        if (!target) target = this.container.querySelector('.gr-tab.is-selected');
+        if (!target) target = (document.getElementById('channel-mode-switch') || this.container).querySelector('.gr-tab.is-selected');
         if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+    }
+
+    /**
+     * Codex 5/3: the Channels / Live games switch, outside the list (#channel-mode-switch above #channel-list), so the
+     * list's empty, loading and error states never take it away. Its tabs are updated in place, so focus stays on them.
+     */
+    syncGamesSwitch() {
+        const el = typeof document !== 'undefined' ? document.getElementById('channel-mode-switch') : null;
+        if (!el) return;
+        if (!this.games) { el.hidden = true; el.innerHTML = ''; return; }
+        const view = this.games.view === 'channels' ? 'channels' : 'games';
+        const tabs = el.querySelectorAll('[data-gr-tab]');
+        if (!tabs.length) el.innerHTML = this.gamesTabsHtml(view);
+        for (const tab of tabs) {
+            const on = tab.getAttribute('data-gr-tab') === view;
+            tab.classList.toggle('is-selected', on);
+            tab.setAttribute('aria-pressed', String(on));
+        }
+        el.hidden = false;
+        if (!this._switchWired && el.addEventListener) {
+            this._switchWired = true;
+            el.addEventListener('click', (ev) => {
+                const tab = ev.target && ev.target.closest ? ev.target.closest('[data-gr-tab]') : null;
+                if (tab) this.showGamesView(tab.getAttribute('data-gr-tab'));
+            });
+        }
+    }
+
+    /** Codex 4: redraw the games at the next airing start or end the last answer knows, with or without a new feed. */
+    scheduleGamesBoundary() {
+        const g = this.games;
+        if (!g) return;
+        clearTimeout(g.boundary);
+        g.boundary = null;
+        const now = this.gamesNow();
+        let next = Infinity;
+        for (const x of g.front.games || []) {
+            const ev = x && SportView.event(x);
+            if (ev) for (const t of [ev.start, ev.end]) if (Number.isFinite(t) && t > now && t < next) next = t;
+        }
+        if (next === Infinity) return;
+        g.boundary = setTimeout(() => { if (this.games === g) { g.boundary = null; this.renderGames(); } }, Math.min(next - now + 50, 2147483647));
     }
 
     renderGames() {
         if (!this.games || !this.container) return;
+        this.syncGamesSwitch();
+        this.scheduleGamesBoundary();
         if (this.games.view === 'channels') return; // the channels are shown: the next switch back draws the games
         const games = this.liveGames(), hide = this.gamesHide(), front = this.games.front, now = this.gamesNow();
         const focus = this.gamesFocus();
         this.firstRun?.stop?.();
         const live = games.filter(g => SportView.showsLive(g) && this.gameAiring(g, now)).length;
         let html = '<div class="channel-list-content live-games">'
-            + this.gamesTabsHtml('games')
             + `<h2 class="live-games-head"><b>Live games</b>${live ? `<span> · <span class="pig-amount">${live}</span> live</span>` : ''}</h2>`;
         if (!games.length) html += '<p class="live-games-empty">No games are live right now.</p>';
         for (const g of games) html += this.gameItemHtml(g, { active: g.id === this.games.gameId, hide, front, now });
@@ -1352,14 +1400,13 @@ class ChannelList {
             this._gamesWired = true;
             this.container.addEventListener('click', (ev) => {
                 if (!this.games || !ev.target || !ev.target.closest) return;
-                const tab = ev.target.closest('[data-gr-tab]');
-                if (tab) { this.showGamesView(tab.getAttribute('data-gr-tab')); return; }
                 const row = ev.target.closest('[data-game-id]');
                 if (!row) return;
-                const btn = ev.target.closest('.gr-b');
-                if (btn && btn.getAttribute && btn.getAttribute('aria-disabled') === 'true') {
-                    const g = this.games.front.games.find(x => x && x.id === row.getAttribute('data-game-id'));
-                    UI.toast(`${g ? g.title : 'This game'} isn’t on air on your channels now.`);
+                // Codex 4: the row may be drawn before an airing began or ended: check it now, not its drawn state
+                const g = this.games.front.games.find(x => x && x.id === row.getAttribute('data-game-id'));
+                if (g && g.id !== this.games.gameId && !this.gameAiring(g)) {
+                    UI.toast(`${g.title} isn’t on air on your channels now.`);
+                    this.renderGames();
                     return;
                 }
                 this.playGame(row.getAttribute('data-game-id'));

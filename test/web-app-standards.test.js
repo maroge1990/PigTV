@@ -320,3 +320,38 @@ test('Codex 11: the flex name row is Live TV\'s channel buttons only; Providers\
     assert.ok(SHEETS.main.every(r => !r.selectors.some(s => /(^|\s)\.channel-item \.channel-name$/.test(s)) || !/display:\s*flex/.test(r.body)),
         'not .channel-item either: Providers\' rows are .checkbox-label.channel-item');
 });
+
+test('Codex 9 (sign-off): the playing mark goes on a row that shows: Favourites collapsed, the provider group; expanded, reconciled', () => {
+    const vm = require('node:vm');
+    const { browser, js } = require('./helpers/sportWeb');
+    const b = browser({ request: async () => ({}) });
+    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
+    vm.runInContext(js('components/ChannelList.js'), b.context);
+    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
+    cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
+    const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
+    Object.assign(cl, { channels: [seven], favoriteKeys: new Set(['1:s7']), favoriteRows: [{ sourceId: 1, stableId: 's7', id: '7' }], renderedChannels: [],
+        categories: [], collapsedGroups: new Set(['Favorites']), _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }],
+        searchInput: { value: '' }, observer: { observe() {} }, logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {} });
+    cl.favKey = (c) => `${c.sourceId}:${c.stableId || c.id}`;
+    const drawn = {};
+    const rowsHtml = cl.groupChannelsHtml.bind(cl);
+    cl.groupChannelsHtml = (g) => { const h = rowsHtml(g); drawn[g] = h; return h; };
+    cl.setPlaying(seven);
+    cl.render();
+    const group = (rid) => cl.renderedChannels.find(c => c._renderId === rid)._renderGroup;
+    assert.equal(group(cl.playingRenderId()), 'News', 'Favourites collapsed: the row in News, which shows');
+    assert.match(drawn.News, / is-playing"/);
+    assert.equal(drawn.Favorites, undefined, 'the collapsed group draws no rows');
+    // Favourites expanded by its header: the mark is reconciled on the rows on screen
+    let marked = 0; const mark = cl.markPlayingRow.bind(cl); cl.markPlayingRow = () => { marked++; mark(); };
+    const groupEl = b.document.createElement('div'), header = b.document.createElement('div');
+    header.className = 'group-header collapsed'; header.dataset = { group: 'Favorites' }; groupEl.appendChild(header);
+    cl.attachGroupListeners(groupEl);
+    header.listeners.click.forEach(fn => fn({}));
+    assert.ok(!cl.collapsedGroups.has('Favorites'));
+    assert.equal(marked, 1, 'expanding reconciles the mark');
+    assert.equal(group(cl.playingRenderId()), 'Favorites', 'both show: the first, with no group selected');
+    cl.currentRenderGroup = 'News';
+    assert.equal(group(cl.playingRenderId()), 'News', 'the selected group preferred');
+});
