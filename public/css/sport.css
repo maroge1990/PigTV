@@ -827,6 +827,9 @@
 .sp .x1 { display: flex; align-items: center; gap: 7px; font-size: 19px; font-weight: 700; white-space: nowrap; }
 .sp .x1.live { color: var(--live-text); }
 .sp .x1.fin { color: var(--color-text-secondary); }
+/* D-85 (Q8 A): "Channel unavailable" is a grey dot and the words; red means live only. */
+.sp .unav { display: inline-flex; align-items: center; gap: 6px; color: var(--color-text-secondary); }
+.sp .adot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-text-secondary); }
 .sp .x2 { font-size: 16px; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* rule 34: the status column never truncates (the names give way first); room for the recording dot beside it */
 .sp .xrow:has(.rdot) .xst { padding-right: 18px; }

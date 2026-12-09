@@ -189,8 +189,11 @@ const SportView = (() => {
     function channelLine(g) {
         if (isNextRound(g)) return '';
         const best = g.channels && g.channels[0];
-        return best ? best.name : terminal(g) ? '' : 'No TV listing found';
+        return best ? best.name : terminal(g) ? '' : g.availability === 'unavailable' ? UNAVAILABLE : 'No TV listing found';
     }
+    /** D-85 (Q8 A): a known channel that is blocked or unavailable: a grey dot and the words (red is live only). */
+    const UNAVAILABLE = 'Channel unavailable';
+    const channelHtml = (text) => (text === UNAVAILABLE ? `<span class="unav"><span class="adot" aria-hidden="true"></span>${e(text)}</span>` : e(text));
 
     /** A live card's short clock: "Q4 0:17", "2nd half 67'", "Top 5"; on air: "On air · starts 3:10 pm" (or "On air"). */
     function cardClock(g, front, hide, startShown = false) {
@@ -512,7 +515,7 @@ const SportView = (() => {
         if (live) bot += `${dot()}<span class="clk pig-amount">${e(cardClock(g, front, hide, !twoSided(g)))}</span>`;
         else if (terminal(g)) bot += `<span class="res">${e(statusWord(g))}</span>`;
         else if (twoSided(g)) bot += `<span class="when pig-amount">${e(startLine(g, now))}</span>`;
-        if (twoSided(g)) bot += `<span class="ch">${e(channelLine(g))}</span>`;
+        if (twoSided(g)) bot += `<span class="ch">${channelHtml(channelLine(g))}</span>`;
         else bot += `<span class="act">${e(actionLabel(g, now))}</span>`;
         const more = terminal(g) ? '' : moreButton(g.id, g.title);
         return `<div class="gitem${more ? ' has-more' : ''}" data-game="${e(g.id)}"><button type="button" class="${cls}" data-act="game" data-id="${e(g.id)}" data-key="card:${e(g.id)}">${body}<span class="cbot">${bot}</span>${mark}</button>${more}</div>`;
@@ -1645,7 +1648,7 @@ const SportView = (() => {
                 + `${sc.length ? `<span class="xsc pig-amount">${sc.map(v => `<span>${e(v)}</span>`).join('')}</span>` : ''}</span>`;
         }).join('');
         const st = `<span class="xst"><span class="x1${live ? ' live' : it.state === 'finished' ? ' fin' : ''} pig-amount">${live ? dot() : ''}${e(it.s1 || '')}</span>`
-            + `<span class="x2">${e(it.s2 || '')}</span></span>`;
+            + `<span class="x2">${channelHtml(it.s2 || '')}</span></span>`;
         const inner = `<span class="xl">${it.kicker ? `<span class="xk">${e(it.kicker)}</span>` : ''}${sides}</span>${st}`;
         const body = it.id ? `<button type="button" class="xb" data-act="game" data-id="${e(it.id)}" data-key="x:${e(it.key || it.id)}">${inner}</button>` : `<div class="xb">${inner}</div>`;
         const more = it.id && it.more ? moreButton(it.id, it.title || (it.sides || []).map(s => s.name).join(' v ')) : '';

@@ -201,3 +201,16 @@ test('Q5 C: the TV Guide programme on now is not rose-tinted; a rose "now" pill 
     assert.match(decl(pill, 'border-radius').join(), /--radius-full/);
     assert.deepEqual(decl(pill, 'position'), ['sticky'], 'kept in view under the time header');
 });
+
+test('D-85 (Q8 A): a game whose channel is unavailable says so with a grey dot and the words, never red', () => {
+    const { V: SV } = require('./helpers/sportWeb').browser();
+    const g = { id: 'u1', league: 'EPL', title: 'A v B', status: 'scheduled', start: Date.now() + 3600000, availability: 'unavailable', channels: [] };
+    assert.equal(SV.channelLine(g), 'Channel unavailable');
+    const html = SV.xrow({ id: 'u1', state: 'upcoming', sides: [{ name: 'A' }, { name: 'B' }], s1: '7:30 pm', s2: SV.channelLine(g) });
+    assert.match(html, /<span class="x2"><span class="unav"><span class="adot" aria-hidden="true"><\/span>Channel unavailable<\/span><\/span>/);
+    assert.equal(SV.channelLine({ ...g, availability: 'unmatched' }), 'No TV listing found', 'only the unavailable state changes');
+    const css = fs.readFileSync(path.join(__dirname, '../public/css/sport.css'), 'utf8');
+    const adot = (css.match(/\.sp \.adot \{([^}]*)\}/) || [])[1] || '';
+    assert.match(adot, /background: var\(--color-text-secondary\)/);
+    assert.doesNotMatch(adot + ((css.match(/\.sp \.unav \{([^}]*)\}/) || [])[1] || ''), /--color-error/);
+});
