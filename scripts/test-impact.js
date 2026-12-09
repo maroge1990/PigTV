@@ -90,9 +90,11 @@ function plan(changed, map, opts = {}) {
     // A test file the map has never seen (new since the map was made) runs if it was changed; it is picked above.
     if (!pick.size) return { mode: 'none', reason: 'no test reads any changed file', run: [], why: {} };
     const run = allTests.filter((t) => pick.has(t));
-    // The gate passes the list through the shell, split on spaces: a name with a space would be lost (#375).
-    const spaced = run.find((t) => /\s/.test(t));
-    if (spaced) return full(`${spaced} has a space in its name`);
+    // The gate passes the list through the shell unquoted: split on spaces and expanded as globs. A name outside plain
+    // letters, digits, dot, dash and underscore could be lost or become another file (#375; Codex: test/a[1].test.js
+    // would run test/a1.test.js), so it runs the full suite.
+    const unsafe = run.find((t) => !/^test\/[A-Za-z0-9._-]+\.test\.js$/.test(t));
+    if (unsafe) return full(`${unsafe}: a test file name the gate cannot pass as it is`);
     return { mode: 'selected', reason: `${run.length} of ${allTests.length} test files read a changed file`, run, why: Object.fromEntries(pick) };
 }
 

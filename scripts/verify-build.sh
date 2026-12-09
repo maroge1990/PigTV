@@ -1127,6 +1127,7 @@ check_absent server/services/playbackStrategy.js "ac3: true, eac3: true, flac: f
 
 echo "=== 0156: schedule observability and recent problems ==="
 check_absent server/services/recordingEngine.js "scheduledDb.setStatus(schedule.id, 'missed'" "the missed paths go through it too, not straight to the db"
+check_absent server/services/recordingStartup.js "scheduledDb.setStatus(" "the start-up's missed and failed paths go through it too (split out of the engine)"
 
 echo "=== 0162: stale/out-of-window ESPN data must never manufacture a replay (C-I) ==="
 check_absent server/services/sportsFixtures.js "function mergeFixtures(" "cricket is a full replace too, so a postponed game does not linger"

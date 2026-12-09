@@ -326,6 +326,14 @@ test('a selected test file with a space in its name runs the full suite rather t
     assert.equal(plan(['server/db.js'], map, opts({ allTests: all })).mode, 'selected', 'unaffected when it is not picked');
 });
 
+test('a selected test file whose name the shell would expand (a glob) runs the full suite, never its look-alike (#375, Codex)', () => {
+    for (const odd of ['test/a[1].test.js', 'test/a*.test.js', 'test/a?.test.js', "test/a'b.test.js", 'test/a$b.test.js']) {
+        const all = [...ALL, odd, 'test/a1.test.js'];
+        const map = { ...MAP, tests: { ...MAP.tests, [odd]: ['server/services/x.js'] } };
+        assert.equal(plan(['server/services/x.js'], map, opts({ allTests: all })).mode, 'full', odd);
+    }
+});
+
 test('the tracer: a child given a copy of the environment with its own NODE_OPTIONS is still traced, and a promisified execFile keeps its shape (#375)', () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-impact-'));
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-impact-out-'));
