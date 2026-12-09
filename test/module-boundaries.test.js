@@ -75,3 +75,17 @@ test('services never require a router', () => {
         assert.deepEqual(routers, [], `${rel(f)} requires ${routers.join(', ')}`);
     }
 });
+
+// Audit (Dec 2026): the recording engine is split into parts that never load the engine back, so a change to the
+// engine's scheduling is not a change to how a capture is watched, which provider it uses, or what a restart does.
+test('the recording engine\'s parts never load the engine', () => {
+    const g = graph();
+    const engine = path.join(SERVER, 'services', 'recordingEngine.js');
+    for (const part of ['recordingRoute', 'recordingCapture', 'recordingStartup', 'recordingClash', 'recordingRows', 'recordingFolderHealth']) {
+        const f = path.join(SERVER, 'services', `${part}.js`);
+        assert.ok(g.has(f), `${part}.js exists`);
+        assert.equal(reach(g, f).has(engine), false, `${part}.js reaches recordingEngine.js`);
+    }
+    const lines = fs.readFileSync(engine, 'utf8').split('\n').length;
+    assert.ok(lines < 1800, `recordingEngine.js is ${lines} lines: split it rather than grow it back`);
+});

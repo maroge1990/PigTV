@@ -1,0 +1,187 @@
+/**
+ * What a restart does to recordings (R3, 0177, 0192, #347): a recording the restart cut short is resumed in the same
+ * recording, or finished, or failed; due schedules missed while the server was down are marked; jobs it interrupted go
+ * back in their queues. Split out of recordingEngine.js (audit, Dec 2026). The engine's own steps (a schedule's status,
+ * finishing a segmented capture, a game's end, the stop time, the continuation it resumes from) are handed in by
+ * wire(), at the engine's load: this module never requires the engine.
+ */
+const fs = require('fs');
+const path = require('path');
+const { scheduled: scheduledDb, recordings: recordingsDb } = require('../db/recordingsDb');
+const { getDb } = require('../db/sqlite');
+const shareFs = require('./shareFs');
+const media = require('./recordingMedia');
+const segments = require('./recordingSegments');
+const owners = require('./recordingOwners');
+const { failoverTuning } = require('./recordingCapture');
+const { compressionTargetPath, nativePlaybackTargetPath, verifiedNativeFiles } = media;
+
+let engine = null;
+/** The engine's steps: { setScheduleStatus, endSegmentCapture, followEvent, stopTimeOf, continuations }. */
+function wire(steps) { engine = steps; }
+const setScheduleStatus = (...a) => engine.setScheduleStatus(...a);
+const endSegmentCapture = (...a) => engine.endSegmentCapture(...a);
+const followEvent = (...a) => engine.followEvent(...a);
+const stopTimeOf = (...a) => engine.stopTimeOf(...a);
+
+/**
+ * Called once at startup. Any schedule left in status 'recording' means the
+ * server process that owned its ffmpeg child is gone (container restarted,
+ * crashed, etc). We can't resume the child process, so mark it interrupted -
+ * the partial file (if any) is left on disk for the user to keep or delete.
+ * #141: its size is read through shareFs; resolves once those parts are finished.
+ */
+function reconcileOnStartup() {
+    const finishing = [];
+    // #347 (Codex, high): a cancel the restart interrupted (still marked) is finished first, before anything resumes: the
+    // person asked for it (and may have recorded the programme again meanwhile). What it recorded is kept; then every mark
+    // is cleared.
+    for (const schedule of scheduledDb.listCancelling()) {
+        if (schedule.status === 'recording') {
+            const rec = schedule.recording_id ? recordingsDb.getById(schedule.recording_id) : null;
+            if (rec && rec.work_dir && rec.segment_state === 'capturing') endSegmentCapture(schedule.id, rec.id);
+            else if (rec && rec.status === 'recording') finishing.push(finishInterruptedPart(rec));
+        }
+        if (['scheduled', 'waiting', 'recording'].includes(schedule.status)) {
+            setScheduleStatus(schedule.id, 'cancelled');
+            console.warn(`[Recordings] Schedule #${schedule.id} was being cancelled when the server stopped; cancelled`);
+        }
+    }
+    scheduledDb.clearCancelling();
+    const orphans = scheduledDb.findOrphanedRecording();
+    for (const schedule of orphans) {
+        if (resumeSegmentedOnStartup(schedule)) continue;
+        console.warn(`[Recordings] Schedule #${schedule.id} was mid-recording when the server last stopped; marking as failed (partial file, if any, was left on disk).`);
+        if (schedule.recording_id && recordingsDb.getById(schedule.recording_id)?.status === 'recording') {
+            // 0177: only a part still marked as recording. One between parts (its
+            // provider died and the next had not started) is already finished, and so
+            // is every earlier part: they are kept as they are.
+            finishing.push(finishInterruptedPart(recordingsDb.getById(schedule.recording_id)));
+        }
+        setScheduleStatus(schedule.id, 'failed', { error: 'Server restarted while this recording was in progress.' });
+    }
+
+    const missed = scheduledDb.findMissed(Date.now());
+    for (const schedule of missed) {
+        setScheduleStatus(schedule.id, 'missed', { error: 'Server was not running when this recording was due.' });
+    }
+
+    // A break-detection run did not survive the restart. A completed recording goes back to the
+    // queue; one that never completed has nothing to analyse.
+    try {
+        getDb().prepare(`UPDATE recordings SET ad_detect_status = CASE WHEN status = 'completed' THEN 'pending' ELSE NULL END,
+            ad_detect_error = NULL WHERE ad_detect_status = 'running'`).run();
+    } catch (e) { /* columns may be missing on a very old database */ }
+    return Promise.all(finishing);
+}
+
+/** A part the restart left marked as recording: kept when it has a file (or the share did not answer), else failed. */
+function finishInterruptedPart(rec) {
+    const endedAt = Date.now();
+    return (async () => {
+        // 0 when the file is missing; null when the share did not answer (#143: unknown is not
+        // "nothing recorded", so the part is kept as it would be with its file there).
+        const fileSize = rec?.file_path ? await shareFs.sizeOf(rec.file_path) : 0;
+        recordingsDb.finish(rec.id, {
+            status: (fileSize === null || fileSize > 1024) ? 'completed' : 'failed',
+            ended_at: endedAt,
+            file_size_bytes: fileSize,
+            duration_sec: null,
+            error: 'Server restarted while this recording was in progress.'
+        });
+        // reconcileJobsOnStartup's backfill ran before this answered.
+        if (media.isPrepareQueueOn()) recordingsDb.queueNativeBackfill();
+    })().catch(err => console.warn(`[Recordings] #${rec.id}: could not finish it after the restart:`, err.message));
+}
+
+/**
+ * R3: a segmented recording survives a restart. Its epochs are sealed (their ffmpeg is gone);
+ * while its window is still open it continues in a new epoch of the same recording as soon as a
+ * provider connection is free (a restart has ended every viewer's session, so usually at the
+ * first tick), with the gap noted; after its window it is finished into its MP4. True when the
+ * schedule was one of these.
+ */
+function resumeSegmentedOnStartup(schedule) {
+    const rec = schedule.recording_id ? recordingsDb.getById(schedule.recording_id) : null;
+    if (!rec || !rec.work_dir || rec.segment_state !== 'capturing') return false;
+    // #302 (Opus L2): where the gap starts, read before sealing (a seal appends to the playlist, moving its mtime). The
+    // newest epoch: its playlist's last write (its last growth); one that wrote nothing (a try refused during an
+    // outage, whose gap up to its start is already noted) from its folder's time, its start, and the same outage.
+    let lostAt = null;
+    let newGap = true;
+    try {
+        const last = segments.epochs(rec.work_dir).pop();
+        if (last && segments.epochSegmentCount(last.dir) > 0) lostAt = fs.statSync(path.join(last.dir, 'archive.m3u8')).mtimeMs;
+        else if (last) { lostAt = fs.statSync(last.dir).mtimeMs; newGap = false; }
+    } catch (e) { lostAt = null; newGap = true; /* the restart time, then */ }
+    // #288 (Opus L4): an outage the restart fell in goes on from the last growth before it (the back-off's clock).
+    let outageSince = null;
+    if (!newGap) {
+        try {
+            const grown = segments.epochs(rec.work_dir).filter(e => segments.epochSegmentCount(e.dir) > 0).pop();
+            outageSince = grown ? fs.statSync(path.join(grown.dir, 'archive.m3u8')).mtimeMs : lostAt;
+        } catch (e) { outageSince = lostAt; }
+    }
+    segments.sealAll(rec.work_dir);
+    const now = Date.now();
+    // #217 (0440 Codex round 1, high): its game is checked before its stored stop decides whether it resumes.
+    if (followEvent(schedule.id, now)) schedule = scheduledDb.getById(schedule.id) || schedule;
+    if (now < stopTimeOf(schedule) - failoverTuning.endGraceMs) {
+        console.warn(`[Recordings] Schedule #${schedule.id} was recording when the server stopped; it continues in the same recording (#${rec.id})`);
+        engine.continuations.set(schedule.id, {
+            schedule, nextPart: 1, lostAt: Math.min(now, lostAt ?? now), starting: false, waitingLogged: false, newGap,
+            outageSince: outageSince === null ? null : Math.min(now, outageSince),
+            resume: { recordingId: rec.id, workDir: rec.work_dir, resumes: 0, why: 'the server restarted' }
+        });
+        return true;
+    }
+    console.warn(`[Recordings] Schedule #${schedule.id} was recording when the server stopped and its time is over; making the MP4 of what it recorded`);
+    endSegmentCapture(schedule.id, rec.id, { why: 'the server restarted' });
+    return true;
+}
+
+/**
+ * 0192: jobs cut short by the last stop go back in their queues. An interrupted
+ * encode's output is removed (older versions wrote it in place, so the final name
+ * may hold a truncated file), and the library recorded before preparation existed
+ * is queued for it.
+ * #141: those removals go through shareFs, and the queues wait for them as for the sweep (whenSwept).
+ */
+function reconcileJobsOnStartup() {
+    const interrupted = recordingsDb.requeueInterrupted();
+    const oldPrepared = recordingsDb.findOldPreparedWithOriginal();
+    const removals = (async () => {
+        for (const rec of interrupted) {
+            if (!rec.file_path) continue;
+            const target = compressionTargetPath(rec.file_path);
+            for (const file of [target, `${target}.partial`]) {
+                try {
+                    if (await shareFs.unlink(file)) console.warn(`[Recordings] Removed ${path.basename(file)}, left by an interrupted compression`);
+                } catch (err) {
+                    if (err.code === 'SHARE_UNRESPONSIVE') console.warn(`[Recordings] Could not remove ${path.basename(file)}, left by an interrupted compression: the recordings folder is not responding`);
+                }
+            }
+        }
+        // 0203: an MP4 made the old way (audio copied, never decode-checked) beside an .mkv that
+        // still exists is made again; one whose .mkv is already gone can only be left as it is.
+        for (const rec of oldPrepared) {
+            const native = nativePlaybackTargetPath(rec.file_path);
+            try { await shareFs.unlink(native); } catch (err) {
+                // Not answering: it stays as it is, and is found again at the next start.
+                if (err.code === 'SHARE_UNRESPONSIVE') continue;
+            }
+            verifiedNativeFiles.delete(native);
+            recordingsDb.setNativeStatus(rec.id, 'pending');
+            console.log(`[Recordings] #${rec.id} will be prepared again (its audio is re-encoded since 0203)`);
+        }
+    })();
+    // 0270: files writers of deleted recordings left when a deletion stopped waiting for them.
+    owners.sweepCleanup(removals).catch(err => console.warn('[Recordings] Could not remove what deleted recordings left:', err.message));
+    if (media.isPrepareQueueOn()) {
+        const queued = recordingsDb.queueNativeBackfill();
+        if (queued) console.log(`[Recordings] ${queued} earlier recording(s) queued to be prepared for the Apple client`);
+    }
+    return removals;
+}
+
+module.exports = { wire, reconcileOnStartup, reconcileJobsOnStartup };

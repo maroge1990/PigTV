@@ -8,7 +8,9 @@ C-M and C-N in [`../CLIENT-CONTRACT.md`](../CLIENT-CONTRACT.md). What a user not
 
 ## Recordings
 
-**Recordings** (`recordingEngine.js`: capture, scheduling, failover; `recordingMedia.js`: probes, MP4 remux, native playback,
+**Recordings** (`recordingEngine.js`: scheduling, starting parts and what their exit means; `recordingRoute.js`: which provider and
+connection a recording uses; `recordingCapture.js`: a running part's stall watch, fast-read check and stop; `recordingStartup.js`:
+what a restart does, wired by the engine, never requiring it; `recordingMedia.js`: probes, MP4 remux, native playback,
 preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js`: which recording each job is on)
 - `scheduled → waiting → recording → …`, where `waiting` = due but held back, by a viewer on the provider's stream or (0324,
   #12) by the recording slot (`error` "Another recording is using the recording slot."; missed with its own text) (listed,

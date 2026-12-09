@@ -11,7 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { sources: sourcesDb, getUserAgent } = require('../db');
+const { getUserAgent } = require('../db');
 const { scheduled: scheduledDb, recordings: recordingsDb } = require('../db/recordingsDb');
 const { getDb } = require('../db/sqlite');
 const coordinator = require('./streamCoordinator');
@@ -34,62 +34,29 @@ const { recordingSlots, clashOutcome } = require('./recordingClash'); // #12, D-
 const { programmeImage, channelLogo, withChannelLogo, withImage, withEndView } = require('./recordingRows'); // R6, #217: rows as the API lists them
 const folderHealth = require('./recordingFolderHealth'); // 0157
 const ingest = require('./ingest'); // Wave 5: shared ingest (docs/SHARED-INGEST.md)
-const { createStallWatchdog } = require('./stallWatchdog');
+// Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
+// (capture), and what a restart does (startup).
+const route = require('./recordingRoute');
+const capture = require('./recordingCapture');
+const startup = require('./recordingStartup');
+const { channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
+    announceProviderFor, finiteAnswers } = route;
+const { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
+    checkFastRead, closeCapture, exitHandled } = capture;
+const { reconcileOnStartup, reconcileJobsOnStartup } = startup;
 const { getFreeSpaceGB, compressionTargetPath, nativePlaybackTargetPath, verifiedNativeFiles } = media;
 const { processCompressionQueue, processAdDetectionQueue } = post;
 
 const TICK_INTERVAL_MS = 15 * 1000;
 const STDERR_TAIL_LINES = 40;
 
-// Provider failover for recordings (0177, multi-provider brief 2.7). Tunable so a test need
-// not wait them out.
-const failoverTuning = {
-    // An ffmpeg that ends early continues the same recording (onSegmentExit); not within this
-    // long of the stop time, though - that is simply the end.
-    endGraceMs: 10 * 1000,
-    // A recording file that has not grown for this long has stalled (the provider went
-    // silent without closing the connection; ffmpeg's -reconnect can wait on it for
-    // ever). #274 (D-10): each part has its own watchdog (watchForStall), sampling every
-    // min(stallCheckMs, stallMs), so noticed within stallMs + 5 s (the tick's check took up to + 15 s).
-    stallMs: 30 * 1000,
-    // The size read is a few stats in the part's epoch folder in appdata (never the share; captureGrowth),
-    // whatever the recording's length.
-    stallCheckMs: 5 * 1000,
-    // #260 (0499): an epoch that ran at least this long before it ended is continued at once, a shorter one on
-    // the next tick (#288: however many times, until the stop time).
-    resumeAtOnceAfterMs: 60 * 1000,
-    // #288 (Mark, 14 Nov; Opus L4): an outage (nothing grown since the recording last grew) is retried as usual for
-    // backoffAfterMs, then at most once per backoffEveryMs, until its stop time or a part grows again.
-    backoffAfterMs: 10 * 60 * 1000,
-    backoffEveryMs: 60 * 1000
-};
-
-// #333: a direct capture (not the shared ingest) that reads media this many times faster than real time is reading a
-// file, not the live channel (the provider's 10-minute placeholder read at 216x). A live stream is never ahead of real
-// time by more than its connect burst, so the floor of media read (minMediaSec; minMediaSecFinite once the shared ingest
-// saw an answer with a length on this candidate) keeps a burst out. Codex #333 high: a buffered live start can still
-// run ahead (60 s in 10 s), so a fast read is a file only at a blank picture's rate (the part's own rate under the
-// placeholder rule's lower threshold, feedPlaceholder.destructiveKbps: never above 250 kbps; the slate file is 71 kbps) or when it runs aheadSec beyond real time,
-// which no live buffer does. Checked while the part runs, from checkAfterMs to checkUntilMs of it, and once more over
-// the whole part when it ends. A fast read only ends the part as an outage: what is deleted is decided per segment
-// (trailingLowRate in onSegmentExit).
-const fastReadTuning = { ratio: 3, minMediaSec: 60, minMediaSecFinite: 12, aheadSec: 300, checkAfterMs: 10 * 1000, checkUntilMs: 60 * 1000 };
-// #333: candidates the shared ingest refused as a file with a length (feedFor), read once by the direct capture's spawn.
-const finiteAnswers = new WeakSet();
-
 let tickTimer = null;
 let tickRunning = false;
-// scheduledId -> { proc, recordingId, hardStopTimer, stderrTail: [] }
-// (0177: also the schedule, its provider route, which candidate this is, and whether a
-// stop was asked for - see spawnPart.)
-const active = new Map();
 jobs.capturing = () => active.size; // capture outranks every recording job
 // 0177: schedules whose provider died mid-recording and whose next part is waiting
 // for a free connection. Still `recording`; retried every tick until the stop time.
 // scheduledId -> { schedule, nextPart, lostAt, starting, waitingLogged } (lostAt: when the recording last grew, #302)
 const continuations = new Map();
-// #274 (D-10): the live stall watchdogs, one per running part (a count for tests: _stallWatchCount).
-const stallWatchdogs = new Set();
 
 // The settings the last tick read, for callers that cannot wait for them (#12's clash list).
 let knownSettings = null;
@@ -146,208 +113,6 @@ function hasFreeSpace(dir, minGB, factor = 1) {
     const freeGB = getFreeSpaceGB(dir);
     if (freeGB === null) return { ok: true, freeGB: null };
     return { ok: freeGB >= (minGB * factor), freeGB };
-}
-
-/**
- * The identity (stable_id) of the channel a caller named, accepting the composite id the web app sends and the
- * bare one the native client does. Null when the channel is not in the playlist or has no identity, and on any
- * error: never the reason a recording cannot be scheduled. The lookup is providerRouting's (D-6, #274).
- */
-function channelIdentity(sourceId, channelItemId) {
-    return providerRouting.channelIdentity(sourceId, channelItemId)?.stableId || null;
-}
-
-/**
- * A schedule's stream address: providerRouting.streamUrlFor (D-6, #274), the same resolve a play makes, with
- * the schedule's identity (DVR-2: on M3U, that identity only) and `buildUnlistedXtream` - a recording scheduled
- * earlier is still attempted on Xtream when a sync has dropped its stream id from the list.
- * Throws plain Errors with the texts a failed schedule has always shown (its `error`).
- */
-async function resolveStreamUrl(sourceId, channelItemId, stableId = null) {
-    try {
-        return await providerRouting.streamUrlFor({ sourceId, channelId: channelItemId, stableId, buildUnlistedXtream: true });
-    } catch (err) {
-        if (err && err.unresolved === providerRouting.UNRESOLVED.source) throw new Error(`Source ${sourceId} not found`);
-        if (err && err.unresolved === providerRouting.UNRESOLVED.channel) throw new Error(`Channel ${channelItemId} not found for source ${sourceId}`);
-        if (err && err.unresolved === providerRouting.UNRESOLVED.url) throw new Error(`No stream URL available for channel ${channelItemId}`);
-        throw err;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Which provider a recording uses (0177, multi-provider brief 2.7; default path)
-//
-// The same ordered candidates a play gets (providerRouting.plan: the primary, its
-// own "(Backup)" sibling unless the primary is down, then the backups in their
-// Settings → Providers order). The primary candidate's stream is still found the way
-// it always was (resolveStreamUrl: the schedule's channel identity first), and plan
-// is asked about the playlist row that identity names now, so both agree on the
-// channel. With no backup configured the route is the primary alone and every
-// decision below is exactly the one made before. #288: one difference - with every candidate held back (quarantined
-// or down), a recording gets all of them, the one that failed longest ago first, where a play gets the primary alone.
-// ---------------------------------------------------------------------------
-
-/**
- * The item_id the schedule's channel has now (by its identity, as resolveStreamUrl finds it), or
- * null when the identity is no longer in the playlist (DVR-2: never its old, possibly reused, position).
- */
-function currentItemId(source, schedule) {
-    if (!source || source.type === 'xtream' || !schedule.channel_stable_id) return schedule.channel_item_id;
-    const row = providerRouting.channelRow(schedule.source_id, null, schedule.channel_stable_id);
-    return row ? row.item_id : null;
-}
-
-/**
- * { candidates: [{ providerId, providerName, role, via, url, channelKey }], primaryKey, multi }.
- * Throws what resolveStreamUrl throws (the schedule then fails, as before).
- */
-async function routeFor(schedule) {
-    const primaryUrl = await resolveStreamUrl(schedule.source_id, schedule.channel_item_id, schedule.channel_stable_id || null);
-    const single = {
-        candidates: [{ providerId: schedule.source_id, providerName: null, role: 'primary', via: 'primary', url: primaryUrl, channelKey: null }],
-        primaryKey: null,
-        multi: false
-    };
-    let plan;
-    let itemId = null;
-    try {
-        const source = await sourcesDb.getById(schedule.source_id);
-        itemId = currentItemId(source, schedule);
-        if (itemId === null) return single; // its channel has gone: resolveStreamUrl has refused it already
-        // #288: with every candidate held back, all of them in turn (the one that failed longest ago first), not the primary alone.
-        plan = await providerRouting.plan(schedule.source_id, itemId, Date.now(), { keepTrying: true });
-    } catch (e) {
-        return single; // nothing to fail over to that plan can name: as before
-    }
-    // #332: a channel with a same-provider copy is no longer single-candidate, backups or not.
-    if (!plan || (!plan.backupsConfigured && !plan.hasCopy)) return single;
-    return {
-        // #324: the channel each candidate plays, so a looping shared feed can look for another provider of it.
-        candidates: plan.candidates.map(c => ({ ...c, ...(c.via === 'primary' ? { url: primaryUrl } : {}), channelRef: { sourceId: schedule.source_id, channelId: itemId } })),
-        primaryKey: plan.primaryKey,
-        multi: true,
-        // #304 (Opus M1): backups exist, but this channel has none of its own (no link to another provider).
-        oneProvider: plan.channelProviders <= 1
-    };
-}
-
-/** The first candidate after `from` with a free connection (canRecordFreely), or -1. */
-function freeCandidate(route, settings, from = 0) {
-    for (let i = from; i < route.candidates.length; i++) {
-        // Wave 5: a stream already being read by a shared ingest costs no connection to join.
-        if (ingest.enabled(settings) && liveIngestFor(route.candidates[i])) return i;
-        if (coordinator.canRecordFreely(route.candidates[i].providerId, settings)) return i;
-    }
-    return -1;
-}
-
-function ingestKeyOf(candidate) {
-    try { return ingest.keyOf(coordinator.poolOf(candidate.providerId), candidate.url); } catch (e) { return null; }
-}
-
-function liveIngestFor(candidate) {
-    try { return ingest.liveFor(coordinator.poolOf(candidate.providerId), candidate.url); } catch (e) { return null; }
-}
-
-/**
- * #324: would this recording, on `route`, move to `c` if its feed ended now? Only a candidate of its own multi-provider
- * route (the same provider and channel), with a free connection for a recording or a live shared feed to join
- * (freeCandidate's rule).
- */
-function recordingWouldUse(route, c, settings) {
-    if (!route || !route.multi || !c) return false;
-    const mine = route.candidates.find(x => x.providerId === c.providerId && String(x.channelKey) === String(c.channelKey));
-    if (!mine) return false;
-    if (ingest.enabled(settings) && liveIngestFor(mine)) return true;
-    return coordinator.canRecordFreely(mine.providerId, settings);
-}
-
-/**
- * Wave 5 (phase 5a, behind `sharedIngestEnabled`): a subscription to the shared ingest of this
- * candidate's stream, or null for today's path (the switch is off, or the ingest was refused:
- * not MPEG-TS, or the first connection failed - the usual path then meets the same answer).
- */
-async function feedFor(settings, candidate, route = null) {
-    if (!ingest.enabled(settings) || !candidate || !/^https?:/i.test(String(candidate.url || ''))) return null;
-    try {
-        const feed = await ingest.subscribe({ pool: coordinator.poolOf(candidate.providerId), url: candidate.url, channelKey: candidate.channelKey ?? null,
-            userAgent: getUserAgent(settings), providerId: candidate.providerId ?? null, purpose: 'recording',
-            channel: candidate.channelName ?? null, providerName: candidate.providerName ?? null, channelRef: candidate.channelRef ?? null });
-        // #324 (Codex high): a looping feed is ended for this recording only when it would move to that candidate.
-        feed.loopFilter = (c) => recordingWouldUse(route, c, settings);
-        return feed;
-    } catch (err) {
-        console.warn(`[Recordings] Shared ingest not used for this recording: ${stripUrls(err.message, [candidate.url])}`);
-        if (err.finite === true) finiteAnswers.add(candidate); // #333: the direct capture's answer is likely a file too
-        return null;
-    }
-}
-
-/** End a capture gracefully: "q" on stdin, or (on a shared feed, where stdin is the data) end of input. */
-function askToStop(entry) {
-    if (entry.feed) {
-        try { entry.feed.unpipe(entry.proc.stdin); } catch (e) { /* already */ }
-        try { entry.proc.stdin?.end(); } catch (e) { /* gone */ }
-        entry.feed.leave();
-        return;
-    }
-    // The capture may have exited already (an EPIPE comes back through the 'error' listener attached at spawn).
-    const stdin = entry.proc.stdin;
-    if (stdin && stdin.writable && !stdin.destroyed) stdin.write('q');
-}
-
-/**
- * The provider a due recording starts on, and the coordinator's verdict for it:
- * the first candidate with a free connection, without asking anybody; when none is
- * free, today's prompt flow on the first candidate (the 0158 timeout included).
- * With no backup configured, today's requestForRecording on the schedule's source.
- */
-async function chooseProvider(schedule, settings, joinKey = null) {
-    let route;
-    try {
-        route = await routeFor(schedule);
-    } catch (err) {
-        // The channel cannot be resolved: as before, the coordinator is asked first and
-        // the recording then fails in startRecording, where the resolve is tried again.
-        return { route: null, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, schedule.source_id) };
-    }
-    // Wave 5: a channel already being read by a shared ingest (somebody is watching it, or it
-    // is recording already) is recorded from it: no connection, so nobody is asked anything.
-    if (ingest.enabled(settings)) {
-        // #137: a recording that may only join a running recording's ingest gets that candidate, not the first live one.
-        const promised = joinKey ? route.candidates.findIndex(c => liveIngestFor(c) && ingestKeyOf(c) === joinKey) : -1;
-        const joinAt = promised >= 0 ? promised : route.candidates.findIndex(c => liveIngestFor(c));
-        if (joinAt >= 0) return { route, index: joinAt, verdict: { allowed: true, reason: 'It joins a shared connection already open', lease: null } };
-    }
-    if (!route.multi) {
-        return { route, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, schedule.source_id) };
-    }
-    const index = freeCandidate(route, settings);
-    if (index < 0) {
-        return { route, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, route.candidates[0].providerId) };
-    }
-    // Free: requestForRecording is still called, for its reclaim of abandoned streams in
-    // that pool. It can only say no when the pool is one live viewer plus abandoned
-    // streams at a limit above 1 - there is a free connection (canRecordFreely), so the
-    // recording goes ahead without a prompt either way.
-    const verdict = await coordinator.requestForRecording(schedule, settings, route.candidates[index].providerId);
-    if (!verdict.allowed) coordinator.clearPrompt(schedule.id);
-    if (index > 0) {
-        console.log(`[Recordings] Schedule #${schedule.id} records on ${route.candidates[index].providerName}: ` +
-            `${route.candidates[0].providerName} has no free connection`);
-    }
-    // R11: the lease on the connection (requestForRecording took it when it allowed; when it
-    // said no, a connection is free all the same - canRecordFreely - so take one now).
-    const lease = verdict.lease || coordinator.takeLease(route.candidates[index].providerId, 'recording', { schedule });
-    return { route, index, verdict: { allowed: true, reason: verdict.allowed ? verdict.reason : 'A provider connection is free', lease } };
-}
-
-/** The provider an upcoming recording's viewer warning is about; undefined when none is needed. */
-async function announceProviderFor(schedule, settings) {
-    let route;
-    try { route = await routeFor(schedule); } catch (e) { return schedule.source_id; }
-    if (!route.multi) return schedule.source_id;
-    return freeCandidate(route, settings) >= 0 ? undefined : route.candidates[0].providerId;
 }
 
 async function scheduleFromProgram({
@@ -1060,16 +825,6 @@ function spawnSegment(schedule, settings, { recordingId, workDir, route, index, 
     });
 }
 
-/**
- * How much a capture has written: its current epoch's segments (R3), in appdata (#8: local). Asked every stallCheckMs
- * of every part, so through captureGrowth (a few stats, whatever the epoch's length; 0576 review M2), not the
- * readdir + stat of every segment captureBytes does. entry.growth is its memory of the epoch's final segments.
- */
-async function captureSize(entry) {
-    if (!entry.growth) entry.growth = {};
-    return segments.captureGrowth(entry.outputPath, entry.growth);
-}
-
 /** Run ffmpeg for one part on its candidate. Its exit decides what happens next (onPartExit). */
 function spawnPart(schedule, settings, { recordingId, outputPath, route, index, lease = null, segmented = null, feed = null }) {
     const candidate = route.candidates[index];
@@ -1459,161 +1214,6 @@ function finishSchedule(scheduleId, why = null) {
         : { error: why ? `Recording failed: ${why}` : 'Recording failed: no part recorded anything' });
 }
 
-/**
- * 0177, #274 (D-10): a recording whose file has stopped growing has stalled - its provider went silent without closing
- * the connection. Every running part is watched (stallWatchdog, one per part, from its start to its exit); what follows
- * depends on the route, not whether it is noticed. It is stopped the way a stop is, but marked stalled and not asked
- * for, so onSegmentExit continues it: with a backup (route multi) on the next provider, as since 0177; with one
- * provider in a new epoch on the same one, through 0499's early-end continuation (until its stop time, the gap noted),
- * without counting toward that provider's breaker (#304). The sampling is also where a part that is recording counts as
- * a success for its provider's breaker (a half-open provider is up again).
- */
-function watchForStall(entry) {
-    stopStallWatch(entry);
-    entry.stallWatchdog = createStallWatchdog({
-        label: `Recordings #${entry.recordingId}`,
-        getLastActivity: () => captureActivity(entry),
-        onStall: (quietMs) => onCaptureStall(entry, quietMs),
-        stallMs: failoverTuning.stallMs,
-        startupMs: failoverTuning.stallMs, // as before: before any growth, measured from the part's start
-        checkIntervalMs: Math.min(failoverTuning.stallCheckMs, failoverTuning.stallMs)
-    });
-    stallWatchdogs.add(entry.stallWatchdog);
-}
-
-/**
- * #333: is this direct capture reading a file rather than the live channel? Its epoch's listed media against the wall
- * time since its spawn: { mediaSec, wallSec, finiteAnswer } when it ran at least fastReadTuning.ratio times real time
- * over at least the floor of media, else null (also when nothing could be measured: fail closed). A shared feed is the
- * ingest's to judge (#332).
- */
-function fastReadOf(entry, now = Date.now()) {
-    if (entry.feed) return null;
-    const mediaSec = segments.epochSeconds(entry.outputPath);
-    const wallSec = (now - entry.spawnedAt) / 1000;
-    if (!Number.isFinite(mediaSec) || !(wallSec > 0)) return null;
-    const floor = entry.finiteAnswer ? fastReadTuning.minMediaSecFinite : fastReadTuning.minMediaSec;
-    if (mediaSec < floor || mediaSec < fastReadTuning.ratio * wallSec) return null;
-    const kbps = segments.epochKbps(entry.outputPath);
-    const blankRate = Number.isFinite(kbps) && kbps < require('./feedPlaceholder').destructiveKbps();
-    if (!blankRate && mediaSec - wallSec < fastReadTuning.aheadSec) return null; // a live buffer at a programme's rate
-    return { mediaSec: Math.round(mediaSec), wallSec: Math.round(wallSec * 10) / 10, finiteAnswer: entry.finiteAnswer === true };
-}
-
-/** #333: the watchdog's sample, early in a direct capture: one reading a file is ended at once (onSegmentExit drops it). */
-function checkFastRead(entry, now) {
-    if (entry.fastRead || entry.feed || entry.stopRequested) return;
-    const ran = now - entry.spawnedAt;
-    if (ran < fastReadTuning.checkAfterMs || ran > fastReadTuning.checkUntilMs) return;
-    const fast = fastReadOf(entry, now);
-    if (!fast) return;
-    entry.fastRead = fast;
-    console.warn(`[Recordings] #${entry.recordingId}: part ${entry.segmented?.epoch} is reading a file, not the live channel ` +
-        `(${fast.mediaSec} s of media in ${fast.wallSec} s); ending it`);
-    askToStop(entry);
-}
-
-/** The part has ended, or a stop was asked for: its watchdog goes (it never outlives its part). */
-function stopStallWatch(entry) {
-    if (!entry.stallWatchdog) return;
-    entry.stallWatchdog.stop();
-    stallWatchdogs.delete(entry.stallWatchdog);
-    entry.stallWatchdog = null;
-}
-
-/**
- * The watchdog's sample: when the capture last grew (null before it has), and the breaker's success once it has
- * written more than 1 KB. A single-provider capture on a shared feed that has handed it nothing at all since the
- * capture last grew (or since the part started) is excused for now: a silent feed is the ingest's to judge (it
- * reconnects, or ends the feed, which ends this part once). Acting on it here too would end this part and then, after
- * the resume joins the same dying ingest, the next one as well: two resumes for one silence. The excuse is judged over
- * the whole quiet spell, not per sample (0576 review, Codex high): once the feed has handed over any bytes since the
- * last growth, it is over until the capture grows again, and the limit runs from the last moment it held. So a feed
- * that delivers in bursts cannot keep alive an ffmpeg that reads but writes nothing (caught within the gap before the
- * first burst + stallMs), and the excused spell itself lasts only while the ingest lets a feed be silent (its lag limit,
- * at most 28 s, then reconnectMs, 10 s, before it ends the feed, which ends the excuse). A feed that has ended is this
- * watchdog's. Multi-provider routes are not excused (their resume goes to another provider's ingest).
- */
-async function captureActivity(entry) {
-    const now = Date.now();
-    checkFastRead(entry, now); // #333
-    // Read before the size: bytes handed over while it is read count as after the growth (never an excuse).
-    const fedBefore = entry.feed ? entry.feed.bytesOut : null;
-    const size = await captureSize(entry);
-    if (size > entry.lastSize) {
-        entry.lastSize = size;
-        entry.lastGrowthAt = now;
-        entry.feedBytesAtGrowth = fedBefore;
-        if (!entry.played && size > 1024) {
-            entry.played = true;
-            providerRouting.noteSuccess(entry.route.candidates[entry.index]);
-        }
-    }
-    if (feedSilentSinceGrowth(entry)) entry.feedExcusedAt = now;
-    const grew = entry.lastSize > 0 ? entry.lastGrowthAt : null;
-    return entry.feedExcusedAt ? Math.max(grew ?? 0, entry.feedExcusedAt) : grew;
-}
-
-/** A single-provider capture's live shared feed has handed it nothing since the capture last grew (see captureActivity). */
-function feedSilentSinceGrowth(entry) {
-    const feed = entry.feed;
-    if (!feed || entry.route.multi || feed.endReason || feed.destroyed || feed.ingest?.closed) return false;
-    return feed.bytesOut === entry.feedBytesAtGrowth;
-}
-
-function onCaptureStall(entry, quietMs) {
-    stopStallWatch(entry);
-    if (entry.stopRequested || entry.stalled || active.get(entry.schedule.id) !== entry) return;
-    entry.stalled = true;
-    // The provider is named only when there is more than one to choose from.
-    const from = entry.route.multi ? ` from ${entry.route.candidates[entry.index].providerName}` : '';
-    console.warn(`[Recordings] #${entry.recordingId} has had no data for ${Math.round(quietMs / 1000)}s${from}; ending this part`);
-    try { askToStop(entry); } catch (e) { /* killed below */ }
-    const proc = entry.proc;
-    // A stalled ffmpeg may be blocked reading the input and never see the "q".
-    setTimeout(() => { if (proc.exitCode === null && proc.signalCode === null) { try { proc.kill('SIGKILL'); } catch (e) { /* gone */ } } }, 5000).unref?.();
-}
-
-// Asking a capture to stop (stopRecording): "q" (or the feed's end), SIGKILL after killAfterMs if it has not closed,
-// and never waiting past giveUpAfterMs. Audit (Dec 2026): both timers are cleared once it closes, so a stopped capture
-// holds the process open for nothing (each stop used to keep it up to 9 s).
-const stopTuning = { killAfterMs: 8000, giveUpAfterMs: 9000 };
-
-/** Resolves when the capture has closed, or at giveUpAfterMs. */
-function closeCapture(entry) {
-    return new Promise((resolve) => {
-        let resolved = false;
-        let killTimer = null, safetyTimer = null;
-        const done = () => { if (!resolved) { resolved = true; clearTimeout(killTimer); clearTimeout(safetyTimer); resolve(); } };
-
-        entry.proc.once('close', done);
-
-        try {
-            // Graceful stop: ffmpeg treats "q" on stdin as a request to finish
-            // the output file cleanly (flushes the last packets; an older .mkv got its trailer).
-            askToStop(entry);
-        } catch (e) {
-            try { entry.proc.kill('SIGINT'); } catch (e2) { /* ignore */ }
-        }
-        if (resolved) return; // closed while being asked to stop
-
-        killTimer = setTimeout(() => {
-            if (!resolved) {
-                try { entry.proc.kill('SIGKILL'); } catch (e) { /* ignore */ }
-            }
-        }, stopTuning.killAfterMs);
-        safetyTimer = setTimeout(done, stopTuning.giveUpAfterMs); // safety net so callers never hang forever
-    });
-}
-
-/** #146: wait for the capture's exit handling (onPartExit; bounded), so the cancel after it is the last word. */
-async function exitHandled(entry) {
-    if (!entry.exited) return;
-    let bound = null;
-    await Promise.race([entry.exited, new Promise(r => { bound = setTimeout(r, shareFs.tuning.timeoutMs + 1000); })]);
-    clearTimeout(bound);
-}
-
 async function stopRecording(scheduledId, reasonStatus = 'completed') {
     const entry = active.get(scheduledId);
     if (!entry) return;
@@ -1634,166 +1234,6 @@ async function stopRecording(scheduledId, reasonStatus = 'completed') {
     if (reasonStatus === 'cancelled') {
         setScheduleStatus(scheduledId, 'cancelled');
     }
-}
-
-/**
- * Called once at startup. Any schedule left in status 'recording' means the
- * server process that owned its ffmpeg child is gone (container restarted,
- * crashed, etc). We can't resume the child process, so mark it interrupted -
- * the partial file (if any) is left on disk for the user to keep or delete.
- * #141: its size is read through shareFs; resolves once those parts are finished.
- */
-function reconcileOnStartup() {
-    const finishing = [];
-    // #347 (Codex, high): a cancel the restart interrupted (still marked) is finished first, before anything resumes: the
-    // person asked for it (and may have recorded the programme again meanwhile). What it recorded is kept; then every mark
-    // is cleared.
-    for (const schedule of scheduledDb.listCancelling()) {
-        if (schedule.status === 'recording') {
-            const rec = schedule.recording_id ? recordingsDb.getById(schedule.recording_id) : null;
-            if (rec && rec.work_dir && rec.segment_state === 'capturing') endSegmentCapture(schedule.id, rec.id);
-            else if (rec && rec.status === 'recording') finishing.push(finishInterruptedPart(rec));
-        }
-        if (['scheduled', 'waiting', 'recording'].includes(schedule.status)) {
-            setScheduleStatus(schedule.id, 'cancelled');
-            console.warn(`[Recordings] Schedule #${schedule.id} was being cancelled when the server stopped; cancelled`);
-        }
-    }
-    scheduledDb.clearCancelling();
-    const orphans = scheduledDb.findOrphanedRecording();
-    for (const schedule of orphans) {
-        if (resumeSegmentedOnStartup(schedule)) continue;
-        console.warn(`[Recordings] Schedule #${schedule.id} was mid-recording when the server last stopped; marking as failed (partial file, if any, was left on disk).`);
-        if (schedule.recording_id && recordingsDb.getById(schedule.recording_id)?.status === 'recording') {
-            // 0177: only a part still marked as recording. One between parts (its
-            // provider died and the next had not started) is already finished, and so
-            // is every earlier part: they are kept as they are.
-            finishing.push(finishInterruptedPart(recordingsDb.getById(schedule.recording_id)));
-        }
-        setScheduleStatus(schedule.id, 'failed', { error: 'Server restarted while this recording was in progress.' });
-    }
-
-    const missed = scheduledDb.findMissed(Date.now());
-    for (const schedule of missed) {
-        setScheduleStatus(schedule.id, 'missed', { error: 'Server was not running when this recording was due.' });
-    }
-
-    // A break-detection run did not survive the restart. A completed recording goes back to the
-    // queue; one that never completed has nothing to analyse.
-    try {
-        getDb().prepare(`UPDATE recordings SET ad_detect_status = CASE WHEN status = 'completed' THEN 'pending' ELSE NULL END,
-            ad_detect_error = NULL WHERE ad_detect_status = 'running'`).run();
-    } catch (e) { /* columns may be missing on a very old database */ }
-    return Promise.all(finishing);
-}
-
-/** A part the restart left marked as recording: kept when it has a file (or the share did not answer), else failed. */
-function finishInterruptedPart(rec) {
-    const endedAt = Date.now();
-    return (async () => {
-        // 0 when the file is missing; null when the share did not answer (#143: unknown is not
-        // "nothing recorded", so the part is kept as it would be with its file there).
-        const fileSize = rec?.file_path ? await shareFs.sizeOf(rec.file_path) : 0;
-        recordingsDb.finish(rec.id, {
-            status: (fileSize === null || fileSize > 1024) ? 'completed' : 'failed',
-            ended_at: endedAt,
-            file_size_bytes: fileSize,
-            duration_sec: null,
-            error: 'Server restarted while this recording was in progress.'
-        });
-        // reconcileJobsOnStartup's backfill ran before this answered.
-        if (media.isPrepareQueueOn()) recordingsDb.queueNativeBackfill();
-    })().catch(err => console.warn(`[Recordings] #${rec.id}: could not finish it after the restart:`, err.message));
-}
-
-/**
- * R3: a segmented recording survives a restart. Its epochs are sealed (their ffmpeg is gone);
- * while its window is still open it continues in a new epoch of the same recording as soon as a
- * provider connection is free (a restart has ended every viewer's session, so usually at the
- * first tick), with the gap noted; after its window it is finished into its MP4. True when the
- * schedule was one of these.
- */
-function resumeSegmentedOnStartup(schedule) {
-    const rec = schedule.recording_id ? recordingsDb.getById(schedule.recording_id) : null;
-    if (!rec || !rec.work_dir || rec.segment_state !== 'capturing') return false;
-    // #302 (Opus L2): where the gap starts, read before sealing (a seal appends to the playlist, moving its mtime). The
-    // newest epoch: its playlist's last write (its last growth); one that wrote nothing (a try refused during an
-    // outage, whose gap up to its start is already noted) from its folder's time, its start, and the same outage.
-    let lostAt = null;
-    let newGap = true;
-    try {
-        const last = segments.epochs(rec.work_dir).pop();
-        if (last && segments.epochSegmentCount(last.dir) > 0) lostAt = fs.statSync(path.join(last.dir, 'archive.m3u8')).mtimeMs;
-        else if (last) { lostAt = fs.statSync(last.dir).mtimeMs; newGap = false; }
-    } catch (e) { lostAt = null; newGap = true; /* the restart time, then */ }
-    // #288 (Opus L4): an outage the restart fell in goes on from the last growth before it (the back-off's clock).
-    let outageSince = null;
-    if (!newGap) {
-        try {
-            const grown = segments.epochs(rec.work_dir).filter(e => segments.epochSegmentCount(e.dir) > 0).pop();
-            outageSince = grown ? fs.statSync(path.join(grown.dir, 'archive.m3u8')).mtimeMs : lostAt;
-        } catch (e) { outageSince = lostAt; }
-    }
-    segments.sealAll(rec.work_dir);
-    const now = Date.now();
-    // #217 (0440 Codex round 1, high): its game is checked before its stored stop decides whether it resumes.
-    if (followEvent(schedule.id, now)) schedule = scheduledDb.getById(schedule.id) || schedule;
-    if (now < stopTimeOf(schedule) - failoverTuning.endGraceMs) {
-        console.warn(`[Recordings] Schedule #${schedule.id} was recording when the server stopped; it continues in the same recording (#${rec.id})`);
-        continuations.set(schedule.id, {
-            schedule, nextPart: 1, lostAt: Math.min(now, lostAt ?? now), starting: false, waitingLogged: false, newGap,
-            outageSince: outageSince === null ? null : Math.min(now, outageSince),
-            resume: { recordingId: rec.id, workDir: rec.work_dir, resumes: 0, why: 'the server restarted' }
-        });
-        return true;
-    }
-    console.warn(`[Recordings] Schedule #${schedule.id} was recording when the server stopped and its time is over; making the MP4 of what it recorded`);
-    endSegmentCapture(schedule.id, rec.id, { why: 'the server restarted' });
-    return true;
-}
-
-/**
- * 0192: jobs cut short by the last stop go back in their queues. An interrupted
- * encode's output is removed (older versions wrote it in place, so the final name
- * may hold a truncated file), and the library recorded before preparation existed
- * is queued for it.
- * #141: those removals go through shareFs, and the queues wait for them as for the sweep (whenSwept).
- */
-function reconcileJobsOnStartup() {
-    const interrupted = recordingsDb.requeueInterrupted();
-    const oldPrepared = recordingsDb.findOldPreparedWithOriginal();
-    const removals = (async () => {
-        for (const rec of interrupted) {
-            if (!rec.file_path) continue;
-            const target = compressionTargetPath(rec.file_path);
-            for (const file of [target, `${target}.partial`]) {
-                try {
-                    if (await shareFs.unlink(file)) console.warn(`[Recordings] Removed ${path.basename(file)}, left by an interrupted compression`);
-                } catch (err) {
-                    if (err.code === 'SHARE_UNRESPONSIVE') console.warn(`[Recordings] Could not remove ${path.basename(file)}, left by an interrupted compression: the recordings folder is not responding`);
-                }
-            }
-        }
-        // 0203: an MP4 made the old way (audio copied, never decode-checked) beside an .mkv that
-        // still exists is made again; one whose .mkv is already gone can only be left as it is.
-        for (const rec of oldPrepared) {
-            const native = nativePlaybackTargetPath(rec.file_path);
-            try { await shareFs.unlink(native); } catch (err) {
-                // Not answering: it stays as it is, and is found again at the next start.
-                if (err.code === 'SHARE_UNRESPONSIVE') continue;
-            }
-            verifiedNativeFiles.delete(native);
-            recordingsDb.setNativeStatus(rec.id, 'pending');
-            console.log(`[Recordings] #${rec.id} will be prepared again (its audio is re-encoded since 0203)`);
-        }
-    })();
-    // 0270: files writers of deleted recordings left when a deletion stopped waiting for them.
-    owners.sweepCleanup(removals).catch(err => console.warn('[Recordings] Could not remove what deleted recordings left:', err.message));
-    if (media.isPrepareQueueOn()) {
-        const queued = recordingsDb.queueNativeBackfill();
-        if (queued) console.log(`[Recordings] ${queued} earlier recording(s) queued to be prepared for the Apple client`);
-    }
-    return removals;
 }
 
 /**
@@ -2191,6 +1631,9 @@ module.exports = {
     _routeFor: routeFor, // #332: a recording's candidates (a channel with a same-provider copy is not single)
     segments
 };
+
+// What a restart does (recordingStartup.js) runs the engine's own steps.
+startup.wire({ setScheduleStatus, endSegmentCapture, followEvent, stopTimeOf, continuations });
 
 // C-2: the coordinator counts the running recordings from this one source, read at each decision.
 coordinator.setRecordingsSource(listActive);
