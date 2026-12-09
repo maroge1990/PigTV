@@ -168,7 +168,7 @@ const SportView = (() => {
     /** "5:30 pm" today, else "Sat 5:30 pm" (the viewer's zone). */
     function when(ms, now) {
         if (!Number.isFinite(ms)) return '';
-        return sameDay(ms, now) ? UI.clock(ms) : `${weekday(ms)} ${UI.clock(ms)}`;
+        return sameDay(ms, now) ? lowClock(ms) : `${weekday(ms)} ${lowClock(ms)}`;
     }
     /** "Saturday 14 November": the page header's date. */
     function headerDate(now) {
@@ -179,7 +179,7 @@ const SportView = (() => {
         } catch { return UI.date(now); }
     }
     /** "On air · starts 3:10 pm". */
-    const onAirLine = (g) => `On air · starts ${UI.clock(g.start)}`;
+    const onAirLine = (g) => `On air · starts ${lowClock(g.start)}`;
     /** When it starts: "5:30 pm", "Sat 5:30 pm", or a next round's "Next round · Sat 22 Nov". */
     function startLine(g, now) {
         if (isNextRound(g)) return `Next round · ${UI.date(g.start)}`;
@@ -435,7 +435,7 @@ const SportView = (() => {
     }
     const scoresNote = () => `<p class="sp-note" role="status">${ICON.info}<span>The scores feed isn’t available right now. The guide’s channels and times are shown.</span></p>`;
     function staleNote(since) {
-        const text = since ? `Couldn’t update. Showing what you had at ${UI.clock(since)}.` : 'Couldn’t update. Showing what you had before.';
+        const text = since ? `Couldn’t update. Showing what you had at ${lowClock(since)}.` : 'Couldn’t update. Showing what you had before.';
         return `<div class="sp-note sp-stale" role="status">${ICON.warn}<span>${e(text)}</span><button type="button" class="btn btn-secondary btn-sm" data-act="retry">Try again</button></div>`;
     }
 
@@ -1176,7 +1176,7 @@ const SportView = (() => {
     const shortGp = (name) => String(name || '').replace('Grand Prix', 'GP').trim();
     const surname = (name) => String(name || '').split(' ').pop();
     /** "Fri 20 Nov · 1:30 pm". */
-    const dayClock = (ms) => `${UI.date(ms)} · ${UI.clock(ms)}`;
+    const dayClock = (ms) => `${UI.date(ms)} · ${lowClock(ms)}`;
     /** "in 35 min", "in 14 h", "in 2 days". */
     function countdown(to, now) {
         const minutes = Math.max(1, Math.ceil((to - now) / 60000));
@@ -1191,7 +1191,7 @@ const SportView = (() => {
     /** A session's state: live, on air, next, done (the top driver, or "Finished" with scores hidden), or later. */
     function sessionPill(s, w, now, hide) {
         if (f1Live(s, now)) return { state: 'live', line: 'On now' };
-        if (f1OnAir(s, now)) return { state: 'onair', line: `On air · starts ${UI.clock(s.start)}` };
+        if (f1OnAir(s, now)) return { state: 'onair', line: `On air · starts ${lowClock(s.start)}` };
         if (s.status === 'done' || s.end <= now) {
             if (hide || !s.top || !s.top.driver) return { state: 'done', line: 'Finished' };
             return { state: 'done', line: `${({ pole: 'Pole', winner: 'Winner', fastest: 'Fastest' })[s.top.kind] || 'Top'} · ${surname(s.top.driver)}` };
@@ -1210,7 +1210,7 @@ const SportView = (() => {
         const w = page.weekend, s = focusSession(w, now);
         const kicker = [!s ? 'Weekend finished' : f1Live(s, now) ? 'Live' : f1OnAir(s, now) ? 'On air' : 'Next', 'Motorsport', 'Formula 1'];
         if (following.length) kicker.push('Your driver');
-        const line = s ? [s.name, f1OnAir(s, now) ? `On air · starts ${UI.clock(s.start)}` : when(s.start, now), (s.channels || [])[0] ? s.channels[0].name : 'Not in guide yet'] : [`Round ${w.round || ''}`.trim(), w.circuit].filter(Boolean);
+        const line = s ? [s.name, f1OnAir(s, now) ? `On air · starts ${lowClock(s.start)}` : when(s.start, now), (s.channels || [])[0] ? s.channels[0].name : 'Not in guide yet'] : [`Round ${w.round || ''}`.trim(), w.circuit].filter(Boolean);
         return { hero: { kicker: kicker.join(' · '), live: !!s && (f1Live(s, now) || f1OnAir(s, now)), title: w.name, line: line.filter(Boolean).join(' · ') }, session: s };
     }
     function f1Tiles(page, now, hide) {
@@ -1583,7 +1583,7 @@ const SportView = (() => {
 
     /** Rule 17: "7:15 pm" today, "Sat 11:30 pm" in the coming week, "Sat 20 Dec" beyond it or before today. */
     /** Rule 17: a clock in lower case, "7:15 pm" (UI.clock gives the locale's "7:15 PM"). */
-    const lowClock = (ms) => String(UI.clock(ms)).replace(/[  ]/g, ' ').replace(/\b([AaPp])\.?\s?[Mm]\.?/g, (_, x) => `${x.toLowerCase()}m`);
+    function lowClock(ms) { return String(UI.clock(ms)).replace(/[  ]/g, ' ').replace(/\b([AaPp])\.?\s?[Mm]\.?/g, (_, x) => `${x.toLowerCase()}m`); }
     function rowTime(ms, now) {
         if (!Number.isFinite(ms)) return '';
         if (sameDay(ms, now)) return lowClock(ms);

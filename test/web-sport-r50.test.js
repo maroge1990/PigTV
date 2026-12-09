@@ -202,3 +202,12 @@ test("rule 17: row, strip and full-list times are lower case: \"7:15 pm\", \"Sat
         assert.doesNotMatch(html.replace(/<[^>]*>/g, " "), /\d\s?(AM|PM)\b/);
     }
 });
+
+test("rule 17 on the front page too: the hero line and the follow cards read \"Sat 11:30 pm\"", () => {
+    const { V } = browser();
+    for (const shape of ["wide", "phone"]) {
+        const html = V.front(c(shape, { heroId: "ars-bre", followIndex: 0, links: true })).replace(/<[^>]*>/g, " ");
+        assert.match(html, /\d:\d{2} [ap]m/, shape);
+        assert.doesNotMatch(html, /\d\s?(AM|PM)\b/, shape);
+    }
+});

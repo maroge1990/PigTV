@@ -79,8 +79,11 @@ test('the Sport pages\' times are the app\'s one format: "5:30 pm" today, "Sat 5
     const V = c.window.SportView;
     const UI = vm.runInContext('UI', c);
     const at = Date.UTC(2026, 10, 6, 16, 50);
-    assert.equal(V.when(at, at), UI.clock(at), 'today: the time alone');
-    assert.equal(V.when(at, at + 3 * 86400000), `${UI.date(at).split(' ')[0]} ${UI.clock(at)}`, 'another day: its weekday and the time');
+    // rule 17 (round 50): Sport's times are UI.clock in lower case, "5:30 pm", with a plain space
+    const low = (ms) => UI.clock(ms).replace(/[  ]/g, ' ').replace(/\b([AaPp])\.?\s?[Mm]\.?/g, (_, x) => `${x.toLowerCase()}m`);
+    assert.equal(V.when(at, at), low(at), 'today: the time alone');
+    assert.match(V.when(at, at), /^\d{1,2}:\d{2} [ap]m$/, 'lower case');
+    assert.equal(V.when(at, at + 3 * 86400000), `${UI.date(at).split(' ')[0]} ${low(at)}`, 'another day: its weekday and the time');
     assert.equal(V.when(NaN, at), '', 'no time, never a wrong one');
     assert.equal(V.when(undefined, at), '');
     for (const f of ['SportsPage.js', 'SportView.js']) assert.doesNotMatch(read(`public/js/pages/${f}`), /toLocale(Date|Time)?String/);
