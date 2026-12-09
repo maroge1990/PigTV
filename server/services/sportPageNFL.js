@@ -284,6 +284,8 @@ async function page(now = Date.now(), deps = {}) {
         }
         value = deps.state ? withState(answer, deps.state) : answer;
         value = { ...value, ...weekStrip(value, strip, now, wanted) };
+        // #377 (0936): a week asked for: only the weeks on the strip, so each game is on one chip
+        if (wanted) { const shown = new Set(value.periods.map(p => p.key)); value = { ...value, weeks: value.weeks.filter(w => shown.has(w.key)) }; }
     }
     if (!value.available || !deps.channelsFor) return value;
     const games = value.weeks.flatMap(w => w.games);

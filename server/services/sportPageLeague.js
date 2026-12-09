@@ -366,6 +366,40 @@ async function fetchPath(path, ctx) {
     return { ok: true, mode: 'days', season, parsed, days: gameDaysOf(sb.json), path };
 }
 
+/** #377 (0936): a local date (YYYY-MM-DD) moved by `n` days. */
+function addDays(key, n) {
+    return new Date(Date.parse(`${key}T12:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** #377 (0936): the ESPN (US-Eastern) days, YYYYMMDD, that overlap local date `key` in `zone` (one or two). */
+function espnDaysOf(key, zone) {
+    const out = [];
+    const base = Date.parse(`${key}T00:00:00Z`);
+    for (let t = base - 15 * HOUR_MS; t <= base + 39 * HOUR_MS; t += 15 * 60 * 1000) {
+        if (dayIn(t, zone) !== key) continue;
+        const e = dayIn(t, 'America/New_York').replace(/-/g, '');
+        if (!out.includes(e)) out.push(e);
+    }
+    return out;
+}
+
+/**
+ * #377 (0936): how many days a game's local date is from its ESPN day, for placing ESPN's calendar days (game days the
+ * page has not fetched) on local dates: the most common among the fetched games (a league keeps to its hours), else
+ * the local date at noon US-Eastern.
+ */
+function shiftOf(parsed, zone) {
+    const tally = new Map();
+    const noonOf = (day) => Date.parse(`${day}T12:00:00Z`);
+    for (const p of parsed || []) {
+        const d = Math.round((noonOf(dayIn(p.game.start, zone)) - noonOf(dayIn(p.game.start, 'America/New_York'))) / DAY_MS);
+        tally.set(d, (tally.get(d) || 0) + 1);
+    }
+    if (tally.size) return [...tally.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+    const noonEastern = Date.parse('2026-01-15T17:00:00Z');
+    return Math.round((noonOf(dayIn(noonEastern, zone)) - noonOf('2026-01-15')) / DAY_MS);
+}
+
 /** #377: each calendar round's ESPN dates, by `type:week`: { start, end } (ms or null). */
 function roundDatesOf(json) {
     const out = new Map();
@@ -466,8 +500,26 @@ async function build(league, now, { registerImage = (u) => u, zone, prior = null
     try { isCovered = Boolean(covered && covered(league)); } catch { /* not covered */ }
     // #377: the season's periods beyond the page's own (a single-path league only: a merged one has no one calendar)
     const one = ok.length === 1 && paths.length === 1 ? ok[0] : null;
-    const strip = !one ? null : one.mode === 'rounds' ? { mode: 'rounds', path: one.path, year: one.year, calendar: one.calendar }
-        : { mode: 'days', path: one.path, days: one.days || [] };
+    let strip = null;
+    if (one?.mode === 'rounds') strip = { mode: 'rounds', path: one.path, year: one.year, calendar: one.calendar };
+    else if (one) {
+        // #377 (0936): a day league: the fetched local days the page does not show (each a period, no request to select it)
+        const held = new Set(rounds.map(r => r.key));
+        const byDay = new Map(), seen = new Set();
+        for (const p of one.parsed) {
+            if (seen.has(p.game.id)) continue;
+            seen.add(p.game.id);
+            const d = dayIn(p.game.start, zone);
+            if (held.has(d)) continue;
+            if (!byDay.has(d)) byDay.set(d, []);
+            byDay.get(d).push(p);
+        }
+        const extra = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, list]) => {
+            list.sort((a, b) => a.game.start - b.game.start || String(a.game.id).localeCompare(String(b.game.id)));
+            return { key, games: list.map(p => p.game), join: list.map(p => ({ ...p.join, status: p.game.status })) };
+        });
+        strip = { mode: 'days', path: one.path, zone, days: one.days || [], extra, shift: shiftOf(one.parsed, zone) };
+    }
     return { value, join, standings, covered: isCovered, strip };
 }
 
@@ -542,7 +594,9 @@ async function page(league, now = Date.now(), deps = {}) {
     let join = entry.join;
     // #377: `deps.period` (the request's ?period=) selects another period; a round the page does not hold is fetched alone
     const all = allPeriods(value, entry.strip, now);
-    const wanted = typeof deps.period === 'string' && all.some(p => p.key === deps.period) ? deps.period : null;
+    // a day league's key is the local date: YYYY-MM-DD, or YYYYMMDD
+    const asked = typeof deps.period === 'string' ? deps.period.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3') : null;
+    const wanted = asked && all.some(p => p.key === asked) ? asked : typeof deps.period === 'string' && all.some(p => p.key === deps.period) ? deps.period : null;
     if (wanted && !value.rounds.some(r => r.key === wanted)) {
         const extra = await periodRound(league, entry.strip, all.find(p => p.key === wanted), now, deps);
         if (extra) {
@@ -558,6 +612,13 @@ async function page(league, now = Date.now(), deps = {}) {
     value = { ...value, following, rounds: narrowRounds(league, value, names) };
     if (deps.state) ({ value, join } = withState(league, value, join, deps.state));
     value = { ...value, ...stripOf(value, entry.strip, now, wanted) };
+    // #377 (0936): a period asked for: only the rounds on the strip, so each game is on one chip
+    if (wanted) {
+        const shown = new Set(value.periods.map(p => p.key));
+        value = { ...value, rounds: value.rounds.filter(r => shown.has(r.key)) };
+        const kept = new Set(value.rounds.flatMap(r => r.games.map(g => g.id)));
+        join = join.filter(j => kept.has(j.id));
+    }
     if (!deps.channelsFor) return value;
     let channels = new Map();
     try { channels = (await deps.channelsFor(join, value.updatedAt)) || new Map(); } catch (err) { console.warn('[Sport] league page channels:', err.message); }
@@ -582,17 +643,24 @@ function allPeriods(value, strip, now) {
         return strip.calendar.map(c => ({ key: c.key, label: c.label, start: c.start, end: c.end,
             fetch: { url: `${SITE}/${strip.path}/scoreboard?seasontype=${c.type}&week=${c.week}${strip.year !== null ? `&dates=${strip.year}` : ''}`, type: c.type, week: c.week } }));
     }
-    if (strip?.mode === 'days' && strip.days.length) {
-        const games = value.rounds.flatMap(r => r.games);
-        const espnDay = (t) => dayIn(t, 'America/New_York').replace(/-/g, '');
-        const first = games.length ? espnDay(Math.min(...games.map(g => g.start))) : null;
-        const last = games.length ? espnDay(Math.max(...games.map(g => g.start))) : null;
-        const today = espnDay(now);
-        const day = (d) => ({ key: d.key, label: dayLabel(`${d.key.slice(0, 4)}-${d.key.slice(4, 6)}-${d.key.slice(6)}`, {}), start: d.start, end: Number.isFinite(d.start) ? d.start + DAY_MS : null,
-            fetch: { url: `${SITE}/${strip.path}/scoreboard?dates=${d.key}&limit=100`, day: d.key } });
-        const before = strip.days.filter(d => d.key < (first ?? today)).map(day);
-        const after = strip.days.filter(d => d.key > (last ?? today)).map(day);
-        return [...before, ...held, ...after];
+    if (strip?.mode === 'days') {
+        // #377 (0936): every period a local date of the account's zone (the front page's), keyed YYYY-MM-DD as rounds[].key
+        const zone = strip.zone, win = windowOf(now, zone);
+        const own = new Set(held.map(h => h.key));
+        const extra = (strip.extra || []).filter(x => !own.has(x.key)).map(x => ({ key: x.key, label: dayLabel(x.key, win),
+            start: Math.min(...x.games.map(g => g.start)), end: Math.max(...x.games.map(g => g.start)) + GAME_MS, local: x }));
+        const known = [...held.map(h => ({ ...h, label: dayLabel(h.key, win) })), ...extra].sort((a, b) => a.key.localeCompare(b.key));
+        const first = known[0]?.key ?? dayIn(now, zone), last = known[known.length - 1]?.key ?? dayIn(now, zone);
+        const cal = [];
+        for (const d of strip.days) {
+            const key = addDays(`${d.key.slice(0, 4)}-${d.key.slice(4, 6)}-${d.key.slice(6)}`, strip.shift);
+            if ((key < first || key > last) && !cal.some(c => c.key === key)) {
+                const start = Number.isFinite(d.start) ? d.start : null;
+                cal.push({ key, label: dayLabel(key, win), start, end: start === null ? null : start + DAY_MS,
+                    fetch: { day: key, urls: espnDaysOf(key, zone).map(e => `${SITE}/${strip.path}/scoreboard?dates=${e}&limit=100`) } });
+            }
+        }
+        return [...known, ...cal].sort((a, b) => a.key.localeCompare(b.key));
     }
     return held;
 }
@@ -602,15 +670,19 @@ const periodCache = createPageCache({ label: 'league period', coldWaitMs: COLD_W
     ttlOf: (built, now) => ttlOf({ rounds: [built.round] }, now) });
 
 async function periodRound(league, strip, p, now, deps) {
+    if (p?.local) return { round: { key: p.key, label: p.label, current: false, games: p.local.games }, join: p.local.join, teams: {} };
     if (!p?.fetch) return null;
     const family = familyOf(league);
     const entry = await periodCache.get(`${league}|${p.key}`, now, async () => {
-        const answer = await fetcher.get(p.fetch.url);
-        if (!answer?.ok || !Array.isArray(answer.json?.events)) return null;
-        const teams = new Map();
-        const parsed = answer.json.events.map(e => gameOf(e, { family, competition: COMPETITIONS[strip.path] || null, league, path: strip.path, teams,
+        // a local date may span two ESPN (US-Eastern) days: both are asked for, and only that date's games kept
+        const answers = await Promise.all((p.fetch.urls || [p.fetch.url]).map(u => fetcher.get(u)));
+        if (!answers.some(a => a?.ok && Array.isArray(a.json?.events))) return null;
+        const teams = new Map(), seen = new Set();
+        const parsed = answers.flatMap(a => (a?.ok && Array.isArray(a.json?.events) ? a.json.events : [])).map(e => gameOf(e, { family, competition: COMPETITIONS[strip.path] || null, league, path: strip.path, teams,
             registerImage: deps.registerImage || ((u) => u) })).filter(Boolean)
             .filter(x => p.fetch.week === undefined || ((x.week === null || x.week === p.fetch.week) && (x.seasonType === null || x.seasonType === p.fetch.type)))
+            .filter(x => p.fetch.day === undefined || dayIn(x.game.start, strip.zone) === p.fetch.day)
+            .filter(x => !seen.has(x.game.id) && seen.add(x.game.id))
             .sort((a, b) => a.game.start - b.game.start || String(a.game.id).localeCompare(String(b.game.id)));
         return { round: { key: p.key, label: p.label, current: false, games: parsed.map(x => x.game) },
             join: parsed.map(x => ({ ...x.join, status: x.game.status })), teams: Object.fromEntries(teams) };
@@ -622,7 +694,7 @@ async function periodRound(league, strip, p, now, deps) {
 function stripOf(value, strip, now, wanted) {
     const byKey = new Map(value.rounds.map(r => [r.key, r]));
     const all = allPeriods(value, strip, now).map(p => {
-        const games = byKey.get(p.key)?.games || [];
+        const games = byKey.get(p.key)?.games || p.local?.games || []; // a fetched day not shown: its own games
         return periodOf({ key: p.key, label: p.label, state: periodState(games, isOnNow, isOver, { start: p.start, end: p.end, now }),
             live: games.filter(isOnNow).length, start: p.start, end: p.end });
     });

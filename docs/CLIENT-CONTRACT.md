@@ -1413,22 +1413,27 @@ offSeason: { startsAt|null, label|null } | null
   has them). `sub` is null today (ESPN's calendars carry no subtitle); clients format the status line from
   `state`/`live`/`start`.
 - Team leagues (C-T): a league whose scoreboard has rounds (AFL, NRL) lists the season's every round, `key` `"<season
-  type>:<round>"` (as `rounds[].key`), `label` as the round's. A day league (football, NBA...) lists ESPN's game days: the
-  days the page holds (`key` the local day `YYYY-MM-DD`, as `rounds[].key`) between the calendar's game days before and
-  after them (`key` ESPN's day `YYYYMMDD`, `label` "Sat 7 Nov"). A merged league (the International groups) lists only
-  the rounds it holds. Selected: the round marked `current`.
+  type>:<round>"` (as `rounds[].key`), `label` as the round's. A day league (football, NBA...) lists game days as dates
+  in the server's time zone (the front page's, C-R `timezone`; since 0936), `key` `YYYY-MM-DD` (as `rounds[].key`),
+  `label` "Today", "Tomorrow", "Yesterday" or "Sun 1 Nov": every local date of the games the page read (a game is on the
+  chip of its local date: Saturday 3 pm London is Sunday's in Melbourne), and before and after them ESPN's calendar game
+  days moved to local dates by the league's usual offset. A merged league (the International groups) lists only the
+  rounds it holds. Selected: the round marked `current`.
 - NFL (C-Q): the season type's weeks, `key` `"<season type>:<week>"`; each `weeks[]` entry gains the same `key`.
   Selected: the current week.
 - `?period=<key>` (C-T and C-Q): selects another of the page's periods. One the page does not hold is fetched alone
   (one ESPN request, kept like the page) and added to `rounds` (in calendar order) or `weeks` (in week order), so the
-  answer's item list for it is the entry with that `key`. An unknown key is ignored (the default selection).
+  answer's item list for it is the entry with that `key`. An unknown key is ignored (the default selection). A day
+  league takes `YYYY-MM-DD` or `YYYYMMDD` (a local date): a date the page read needs no request; another asks for the
+  ESPN (US-Eastern) days covering it (one or two requests) and keeps only that date's games. With `?period=` the answer's
+  `rounds`/`weeks` are only those on the strip (since 0936), so every game is on exactly one chip.
 - F1 (C-P): the weekend's sessions, `key` the session id, `label` FP1, FP2, FP3, Sprint Qualifying, Sprint, Qualifying,
   Race. Cricket (C-S): the lead Test's days (`key` `dayN`, `label` "Day N") when it has more than one, else the lead's
   series' matches (`key` the match id, `label` its label; the `current` one selected unless another is live). Counts
   for these count the period itself as its one item.
 - Events (C-V): the strip is one event's, `periodEvent` its id (the first event on now, else the first with a followed
-  name, else the first; null when there is none). Tennis: the main draw's rounds (qualifying left out), `key` the round
-  name, `label` shortened ("Quarters", "Semis"). Golf: `r1`…`r4` ("R1"…"R4"); `counts` the field in that round (missed
+  name, else the first; null when there is none). Tennis: the draws' rounds, qualifying first (since 0936, so every match
+  is on one chip; a match with no round on a last "Other" chip), `key` the round name, `label` shortened ("Quarters", "Semis"). Golf: `r1`…`r4` ("R1"…"R4"); `counts` the field in that round (missed
   cuts left out once the round is past them). UFC: the card's parts, `key` `early` | `prelims` | `main` ("Early
   prelims", "Prelims", "Main card"); each bout gains `part`, the same word (`early` only when the night has three or
   more start times: the first of them; `card` keeps its two words). IndyCar and NASCAR: `periods: []`.

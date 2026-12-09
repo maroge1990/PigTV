@@ -106,6 +106,7 @@ const ON = new Set(['live', 'break']);
 const OVER = new Set(['finished', 'postponed', 'cancelled']);
 const shortRound = (name) => (/^quarter/i.test(name) ? 'Quarters' : /^semi/i.test(name) ? 'Semis' : name);
 const PARTS = [['early', 'Early prelims'], ['prelims', 'Prelims'], ['main', 'Main card']];
+const OTHER = 'Other';
 
 /** The event the strip is for: the first on now, else the first with a followed name, else the first. */
 function leadEvent(events) {
@@ -117,17 +118,31 @@ function eventsStrip(value) {
     const e = leadEvent(events);
     const none = { periodEvent: null, periods: [], counts: { ...NO_COUNTS }, offSeason: events.length ? null : { startsAt: value?.next?.start ?? null, label: value?.next?.name ?? null } };
     if (!e) return none;
+    const found = eventPeriods(e);
+    if (found) return { periodEvent: e.id, ...finish(found.all, found.countsFor) };
+    return { ...none, periodEvent: e.id, offSeason: null };
+}
+
+/**
+ * One event's every period (before the window): `{ all, itemsOf(key), countsFor(period) }`, or null for an event with
+ * no periods (a race). Tennis: each match on one round's chip; UFC: each bout on its part's; golf: R1-R4, the field in each.
+ */
+function eventPeriods(e) {
     const on = (x) => ON.has(x.status), over = (x) => OVER.has(x.status);
     if (Array.isArray(e.matches)) {
+        // #377 (0936): every match on one chip: the draws' rounds in order, qualifying first (as C-V's draws), and a
+        // match with no round on its own last chip ("Other")
         const names = [];
-        for (const d of e.draws || []) for (const r of d.rounds || []) if (r.name && !/qualif/i.test(r.name) && !names.includes(r.name)) names.push(r.name);
-        const items = (name) => e.matches.filter(m => m.round === name && !/qualif/i.test(m.draw || ''));
+        for (const d of e.draws || []) for (const r of d.rounds || []) if (r.name && !names.includes(r.name)) names.push(r.name);
+        for (const m of e.matches) if (m.round && !names.includes(m.round)) names.push(m.round);
+        if (e.matches.some(m => !m.round)) names.push(OTHER);
+        const itemsOf = (name) => e.matches.filter(m => (m.round || OTHER) === name);
         const all = names.map(name => {
-            const list = items(name), starts = list.map(m => m.start).filter(Number.isFinite);
+            const list = itemsOf(name), starts = list.map(m => m.start).filter(Number.isFinite);
             return period({ key: name, label: shortRound(name), state: stateOf(list, on, over), live: list.filter(on).length,
                 start: starts.length ? Math.min(...starts) : null });
         });
-        return { periodEvent: e.id, ...finish(all, p => countsOf(items(p.key), on, over)) };
+        return { all, itemsOf, countsFor: (p) => countsOf(itemsOf(p.key), on, over) };
     }
     if (Array.isArray(e.leaderboard)) {
         const round = Number.isInteger(e.round) ? e.round : null;
@@ -136,22 +151,23 @@ function eventsStrip(value) {
                 : n === round ? (ON.has(e.status) ? 'live' : e.leaderboard.some(r => r.rounds?.[n - 1] === null && !r.status) ? 'upcoming' : 'finished') : 'upcoming';
             return period({ key: `r${n}`, label: `R${n}`, state, live: state === 'live' ? 1 : 0, start: n === 1 ? e.start : null, end: n === 4 ? e.end : null });
         });
-        const golfCounts = (p) => {
+        const countsFor = (p) => {
             const n = Number(p.key.slice(1)), rows = e.leaderboard.filter(r => !r.status || r.rounds?.[n - 1] !== null);
             const finished = rows.filter(r => r.rounds?.[n - 1] !== null && r.rounds?.[n - 1] !== undefined).length;
             const live = p.state === 'live' ? rows.length - finished : 0;
             return { live, finished, toCome: rows.length - finished - live };
         };
-        return { periodEvent: e.id, ...finish(all, golfCounts) };
+        return { all, itemsOf: () => e.leaderboard, countsFor };
     }
     if (Array.isArray(e.bouts)) {
+        const itemsOf = (key) => e.bouts.filter(b => b.part === key);
         const all = PARTS.filter(([key]) => e.bouts.some(b => b.part === key)).map(([key, label]) => {
-            const list = e.bouts.filter(b => b.part === key), starts = list.map(b => b.start).filter(Number.isFinite);
+            const list = itemsOf(key), starts = list.map(b => b.start).filter(Number.isFinite);
             return period({ key, label, state: stateOf(list, on, over), live: list.filter(on).length, start: starts.length ? Math.min(...starts) : null });
         });
-        return { periodEvent: e.id, ...finish(all, p => countsOf(e.bouts.filter(b => b.part === p.key), on, over)) };
+        return { all, itemsOf, countsFor: (p) => countsOf(itemsOf(p.key), on, over) };
     }
-    return { ...none, periodEvent: e.id, offSeason: null };
+    return null;
 }
 
-module.exports = { period, stateOf, countsOf, strip, defaultKey, WINDOW, NO_COUNTS, f1Strip, cricketStrip, eventsStrip, leadEvent };
+module.exports = { eventPeriods, period, stateOf, countsOf, strip, defaultKey, WINDOW, NO_COUNTS, f1Strip, cricketStrip, eventsStrip, leadEvent };

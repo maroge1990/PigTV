@@ -16,10 +16,12 @@ let asked;
 
 const ROUTES = [
     [/afl\/scoreboard$/, () => league('afl-scoreboard')], [/afl\/scoreboard\?seasontype=3&week=4&dates=2026$/, () => league('afl-week4')],
-    [/afl\/scoreboard\?seasontype=3&week=2&dates=2026$/, () => { const j = league('afl-week4'); for (const e of j.events) e.week = { number: 2 }; return j; }],
+    [/afl\/scoreboard\?seasontype=3&week=2&dates=2026$/, () => { const j = league('afl-week4'); for (const e of j.events) { e.week = { number: 2 }; e.id = `2${e.id}`; e.competitions[0].id = `2${e.competitions[0].id}`; } return j; }],
     [/afl\/standings$/, () => league('afl-standings')],
     [/eng\.1\/scoreboard$/, () => league('epl-scoreboard')], [/eng\.1\/scoreboard\?dates=(20261029|20261030|20261101)&limit=100$/, (m) => league(`epl-${m[1]}`)],
     [/eng\.1\/scoreboard\?dates=20261107&limit=100$/, () => league('epl-20261101')], [/eng\.1\/standings$/, () => league('epl-standings')],
+    [/nba\/scoreboard$/, () => league('nba-scoreboard')], [/nba\/scoreboard\?dates=(20261029|20261031|20261101)&limit=100$/, (m) => league(`nba-${m[1]}`)],
+    [/nba\/standings$/, () => league('nba-standings')],
     [/nfl\/standings/, () => nflFixture('standings')], [/nfl\/scoreboard\?seasontype=2&week=7&dates=2026$/, () => nflFixture('scoreboard-week7')],
     [/nfl\/scoreboard\?seasontype=2&week=10&dates=2026$/, () => nflFixture('scoreboard-week7')], [/nfl\/scoreboard$/, () => nflFixture('scoreboard-week8')]
 ];
@@ -63,7 +65,7 @@ test('league ?period=: a round the page does not hold is fetched alone, once, an
     const round = p.rounds.find(r => r.key === '3:2');
     assert.equal(round.games.length, 2);
     assert.deepEqual(p.counts, { live: 0, finished: 2, toCome: 0 });
-    assert.deepEqual(p.rounds.map(r => r.key), ['3:2', '3:4', '3:5'], 'in calendar order');
+    assert.deepEqual(p.rounds.map(r => r.key), ['3:2', '3:4'], 'in calendar order; only the rounds on the strip (0936)');
     await lp.page('AFL', NOW + 1000, { period: '3:2' });
     assert.equal(asked.filter(u => /week=2&/.test(u)).length, 1, 'kept: not fetched again');
     const n = asked.length;
@@ -77,18 +79,57 @@ test('league ?period=: a round the page does not hold is fetched alone, once, an
     assert.deepEqual(held.counts, { live: 0, finished: 2, toCome: 0 });
 });
 
-test('league (EPL, days): today between ESPN\'s calendar game days; ?period= of a later day is one request', async () => {
+const MELBOURNE = 'Australia/Melbourne';
+const localDay = (t) => new Intl.DateTimeFormat('en-CA', { timeZone: MELBOURNE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
+
+test('league (EPL, days): every chip a Melbourne date; Saturday 3 pm London is on the Sunday chip, selected without a request', async () => {
     const p = await lp.page('EPL', NOW, {});
-    assert.deepEqual(p.periods.map(x => [x.key, x.label, x.state, x.selected]), [['20261024', 'Sat 24 Oct', 'finished', false],
-        ['20261025', 'Sun 25 Oct', 'finished', false], ['2026-10-31', 'Today', 'upcoming', true],
-        ['20261101', 'Sun 1 Nov', 'upcoming', false], ['20261102', 'Mon 2 Nov', 'upcoming', false]]);
+    assert.deepEqual(p.periods.map(x => [x.key, x.label, x.state, x.selected]), [['2026-10-25', 'Sun 25 Oct', 'finished', false],
+        ['2026-10-26', 'Mon 26 Oct', 'finished', false], ['2026-10-31', 'Today', 'upcoming', true],
+        ['2026-11-01', 'Tomorrow', 'upcoming', false], ['2026-11-02', 'Mon 2 Nov', 'upcoming', false]]);
     assert.deepEqual(p.counts, { live: 0, finished: 0, toCome: 1 });
     assert.equal(p.offSeason, null);
+    // the 15:00 London kick-offs of Saturday 31 Oct are 02:00 Sunday 1 Nov in Melbourne: the Sunday chip's
     const n = asked.length;
-    const later = await lp.page('EPL', NOW, { period: '20261107' });
-    assert.deepEqual(asked.slice(n).map(u => /dates=(\d+)/.exec(u)?.[1]), ['20261107']);
-    assert.equal(later.periods.find(x => x.selected).key, '20261107');
-    assert.ok(later.rounds.find(r => r.key === '20261107').games.length > 0);
+    for (const key of ['2026-11-01', '20261101']) {
+        const sunday = await lp.page('EPL', NOW, { period: key });
+        assert.equal(asked.length, n, 'already fetched with the page: no request');
+        assert.equal(sunday.periods.find(x => x.selected).key, '2026-11-01');
+        const games = sunday.rounds.find(r => r.key === '2026-11-01').games;
+        assert.ok(games.some(g => g.start === Date.parse('2026-10-31T15:00:00Z')), 'a 3 pm London kick-off');
+        assert.ok(games.every(g => localDay(g.start) === '2026-11-01'));
+        assert.deepEqual(sunday.counts, { live: 0, finished: 0, toCome: games.length });
+    }
+});
+
+test('league (days) ?period= of a Melbourne date not fetched asks for the ESPN (US) days covering it, and keeps only its games', async () => {
+    await lp.page('EPL', NOW, {});
+    const n = asked.length;
+    const p = await lp.page('EPL', NOW, { period: '2026-11-08' });
+    assert.deepEqual(asked.slice(n).map(u => /dates=(\d+)/.exec(u)?.[1]), ['20261107', '20261108'],
+        'Melbourne\'s Sunday 8 Nov runs from 08:00 Saturday to 08:00 Sunday in New York');
+    assert.equal(p.periods.find(x => x.selected).key, '2026-11-08');
+    assert.ok(p.rounds.find(r => r.key === '2026-11-08').games.every(g => localDay(g.start) === '2026-11-08'));
+});
+
+test('every game in a league or NFL answer is on exactly one chip of its strip (default and ?period=)', async () => {
+    const answers = [await lp.page('AFL', NOW, {}), await lp.page('AFL', NOW, { period: '3:2' }), await lp.page('EPL', NOW, {}),
+        await lp.page('EPL', NOW, { period: '2026-11-01' }), await lp.page('EPL', NOW, { period: '2026-11-08' }),
+        await lp.page('NBA', NOW, {}), await lp.page('NBA', NOW, { period: '2026-11-01' })];
+    for (const a of answers) {
+        const keys = a.periods.map(p => p.key);
+        assert.equal(new Set(keys).size, keys.length);
+        for (const r of a.rounds) {
+            assert.equal(keys.filter(k => k === r.key).length, 1, `${a.league} ${r.key} on the strip once`);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(r.key)) for (const g of r.games) assert.equal(localDay(g.start), r.key, `${a.league} ${g.id} on its Melbourne date`);
+        }
+        const ids = a.rounds.flatMap(r => r.games.map(g => g.id));
+        assert.equal(new Set(ids).size, ids.length, 'no game twice');
+    }
+    for (const w of [await nfl.page(NFL_NOW, {}), await nfl.page(NFL_NOW, { period: '2:10' })]) {
+        const keys = w.periods.map(p => p.key);
+        for (const week of w.weeks) assert.equal(keys.filter(k => k === week.key).length, 1, `NFL ${week.key}`);
+    }
 });
 
 test('NFL: weeks 6-10 around week 8 with its counts; ?period= fetches that week alone', async () => {
@@ -103,7 +144,7 @@ test('NFL: weeks 6-10 around week 8 with its counts; ?period= fetches that week 
     const n = asked.length;
     const w10 = await nfl.page(NFL_NOW, { period: '2:10' });
     assert.deepEqual(asked.slice(n), ['https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=2&week=10&dates=2026']);
-    assert.deepEqual(w10.weeks.map(w => w.key), ['2:7', '2:8', '2:10']);
+    assert.deepEqual(w10.weeks.map(w => w.key), ['2:8', '2:10'], 'only the weeks on the strip (0936)');
     assert.equal(w10.periods.find(x => x.selected).key, '2:10');
     assert.deepEqual(w10.periods.map(x => x.label), ['Week 8', 'Week 9', 'Week 10', 'Week 11', 'Week 12']);
 });
@@ -126,7 +167,7 @@ test('F1 sessions, cricket Test days, tennis rounds, golf R1-R4 and UFC card par
         match('1', 'Round 1', 'finished'), match('2', 'Quarterfinal', 'finished'), match('3', 'Semifinal', 'live'), match('4', 'Semifinal', 'scheduled'), match('5', 'Final', 'scheduled')],
     draws: [{ name: "Men's Singles", rounds: [{ name: 'Qualifying 1' }, { name: 'Round 1' }, { name: 'Quarterfinal' }, { name: 'Semifinal' }, { name: 'Final' }] }] }] });
     assert.equal(tennis.periodEvent, 'e1');
-    assert.deepEqual(tennis.periods.map(p => `${p.label}${p.selected ? '*' : ''}:${p.state}:${p.live}`), ['Round 1:finished:0', 'Quarters:finished:0', 'Semis*:live:1', 'Final:upcoming:0']);
+    assert.deepEqual(tennis.periods.map(p => `${p.label}${p.selected ? '*' : ''}:${p.state}:${p.live}`), ['Qualifying 1:finished:0', 'Round 1:finished:0', 'Quarters:finished:0', 'Semis*:live:1', 'Final:upcoming:0']);
     assert.deepEqual(tennis.counts, { live: 1, finished: 0, toCome: 1 });
 
     const row = (r) => ({ name: 'x', rounds: r, status: null });
@@ -140,4 +181,34 @@ test('F1 sessions, cricket Test days, tennis rounds, golf R1-R4 and UFC card par
         bout('prelims', 'live'), bout('main', 'scheduled'), bout('main', 'scheduled')] }] });
     assert.deepEqual(ufc.periods.map(p => `${p.label}${p.selected ? '*' : ''}:${p.state}`), ['Early prelims:finished', 'Prelims*:live', 'Main card:upcoming']);
     assert.deepEqual(ufc.counts, { live: 1, finished: 1, toCome: 0 });
+});
+
+test('every match and bout of an events page is on exactly one period, and every F1 session and series match is its own', async () => {
+    const fs = require('node:fs');
+    const pe = require('../server/services/sportPageEvents');
+    const fx = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'espn-events', name + '.json'), 'utf8'));
+    const routes = [[/tennis\/wta\/scoreboard$/, 'tennis-wta-2026-11-01'], [/tennis\/atp\/scoreboard$/, 'tennis-atp-2026-11-01'],
+        [/golf\/pga\/scoreboard$/, 'golf-pga-scoreboard-2026-11-01'], [/golf\/leaderboard\?league=pga$/, 'golf-pga-leaderboard-2026-11-01'],
+        [/mma\/ufc\/scoreboard\?dates=20261029-20261108$/, 'ufc-2026-10-29-2026-11-08']];
+    pe.reset();
+    pe.fetcher.get = async (url) => { for (const [re, name] of routes) if (re.test(url)) return { ok: true, json: fx(name) }; return { ok: false, error: 'HTTP 400' }; };
+    const at = Date.parse('2026-11-01T09:30:00Z');
+    let checked = 0;
+    for (const league of ['WTA Tour', 'ATP Tour', 'UFC', 'PGA Tour']) {
+        const page = await pe.page(league, at, { names: [] });
+        for (const e of page.events) {
+            const found = periods.eventPeriods(e);
+            if (!found) continue;
+            const items = e.matches || e.bouts;
+            if (!items) { assert.deepEqual(found.all.map(p => p.key), ['r1', 'r2', 'r3', 'r4']); continue; }
+            const placed = found.all.flatMap(p => found.itemsOf(p.key));
+            assert.equal(placed.length, items.length, league + ' ' + e.id + ': every item placed once');
+            assert.deepEqual(new Set(placed), new Set(items));
+            checked += items.length;
+        }
+        assert.ok(page.periods.length <= 5);
+    }
+    assert.ok(checked > 10, 'the fixtures have matches and bouts');
+    const f1 = periods.f1Strip({ weekend: { sessions: ['practice 1', 'sprint qualifying', 'sprint', 'qualifying', 'race'].map(id => ({ id, status: 'scheduled' })) } });
+    assert.deepEqual(f1.periods.map(p => p.key), ['practice 1', 'sprint qualifying', 'sprint', 'qualifying', 'race']);
 });
