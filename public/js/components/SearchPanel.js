@@ -169,12 +169,17 @@ class SearchPanel {
         }
         const status = item.status === 'recording' ? 'Recording now' : (item.started_at ? `Recorded ${UI.date(item.started_at)}` : 'Recorded');
         return row(logo(item.image || item.channel_logo), item.title, `${e(status)}${item.channel_name ? ` · ${e(item.channel_name)}` : ''}`,
-            item.status === 'recording' ? SearchPanel.badge('rec') : '', button('play', 'Play'));
+            item.status === 'recording' ? SearchPanel.recMark() : '', button('play', 'Play'));
     }
 
     static badge(kind) {
-        const text = { new: 'NEW', rec: 'REC' }[kind];
+        const text = { new: 'NEW' }[kind];
         return `<span class="search-badge search-badge-${kind}">${text}</span> `;
+    }
+
+    /** D-85 (rule 14): recording now is the rose dot and "Recording", never a REC badge (red is live only). */
+    static recMark() {
+        return '<span class="search-rec"><span class="rec-dot" aria-hidden="true"></span>Recording</span> ';
     }
 
     /** D-85 (S1): live is a red dot and the red word "Live", never a badge; not yet on air (N7) the word is grey, no dot. */

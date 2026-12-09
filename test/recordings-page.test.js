@@ -653,3 +653,16 @@ test('#347: a cancelling schedule reads "Cancelling…", with no Cancel, Stop or
     assert.doesNotMatch(chips[0], /data-action="(cancel|choose)"/);
     assert.match(chips[1], /data-action="cancel" data-id="6"/);
 });
+
+test('D-85 (rules 13, 14, 41): a recording in progress is tagged with the rose mark, never red, in Recorded and Coming up', () => {
+    const elements = makeElements();
+    const { context } = makeContext(elements, () => jsonResponse([]));
+    const page = new context.RecordingsPage({});
+    page.renderRecordings([REC({ id: 1, title: 'Now', status: 'recording', started_at: 5 })]);
+    page.renderScheduled([{ id: 6, title: 'Now', status: 'recording', program_start: 1, program_end: 2 }]);
+    for (const id of ['recordings-list', 'scheduled-recordings-list']) {
+        const html = elements[id].innerHTML;
+        assert.match(html, /<span class="rec-tag is-recording">Recording<\/span>/, id);
+        assert.doesNotMatch(html, /is-live/, id);
+    }
+});

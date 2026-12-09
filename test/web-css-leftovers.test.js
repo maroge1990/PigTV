@@ -108,7 +108,7 @@ test('#295: the status text tokens carry the brand 1.9.1 values, light and dark'
 
 test('#295: status tags and words are coloured with the text shades, never the bright colour', () => {
     const textOf = (sel) => find(sel).map(r => (r.body.match(/(?<![-\w])color:\s*[^;]+/g) || []).join(';')).join(';');
-    const want = { '.rec-tag.is-ok': 'success', '.rec-tag.is-warn': 'warning', '.rec-tag.is-bad': 'error', '.rec-tag.is-live': 'error',
+    const want = { '.rec-tag.is-ok': 'success', '.rec-tag.is-warn': 'warning', '.rec-tag.is-bad': 'error', '.rec-tag.is-recording': 'accent',
         '.rec-err': 'error', '.provider-soon': 'warning', '.provider-busy': 'warning', '.link-badge.warn': 'warning', '.link-badge.bad': 'error',
         '.status-failure': 'error', '.lineup-status.error': 'error', '.field-error': 'error' };
     for (const [sel, kind] of Object.entries(want)) {

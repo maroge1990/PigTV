@@ -360,7 +360,7 @@ class RecordingsPage {
         const tags = [];
         if (item.status === 'completed') tags.push(tag('Completed', 'ok'));
         else if (item.status === 'failed') tags.push(tag('Failed', 'bad'));
-        else if (item.status === 'recording') tags.push(tag('Recording', 'live'));
+        else if (item.status === 'recording') tags.push(tag('Recording', 'recording'));
         else tags.push(tag(this.statusLabel(item.status)));
         if (item.is_partial) tags.push(tag('Partial', 'warn'));
         if (item.status === 'completed' && item.watched) tags.push(tag('Watched'));
@@ -463,7 +463,7 @@ class RecordingsPage {
         };
         const tag = (item) => {
             const t = (text, tone) => `<span class="rec-tag is-${tone}">${e(text)}</span>`;
-            if (item.status === 'recording') return t('Recording', 'live');
+            if (item.status === 'recording') return t('Recording', 'recording');
             if (item.status === 'cancelling') return t(this.statusLabel('cancelling'), 'muted'); // #347: its cancel is under way
             if (item.status === 'waiting') return t(item.error ? 'Waiting' : this.statusLabel('waiting'), 'warn');
             if (beaten(item)) return t('Clash: will not record', 'warn');

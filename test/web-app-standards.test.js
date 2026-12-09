@@ -131,3 +131,22 @@ test('S1 (Q6 A): Settings › Sport preview marks a live event with the red dot 
     assert.match(src, /<span class="status-event status-live"><span class="live-dot" aria-hidden="true"><\/span>Live<\/span>/);
     assert.deepEqual(decl(body('main', '.status-live'), 'color'), ['var(--color-error-text)']);
 });
+
+test('rules 13, 14, 41: recording marks are rose: tags, the top banner, Search, Status and the Guide (ring = will record)', () => {
+    assert.match(body('main', '.rec-tag.is-recording::before'), /background:\s*var\(--color-accent\)/);
+    assert.equal(SHEETS.main.filter(r => r.selectors.some(s => s.startsWith('.rec-tag.is-live'))).length, 0, 'no red recording tag left');
+    assert.deepEqual(decl(body('main', '.recording-banner-dot'), 'background'), ['var(--color-accent)']);
+    assert.equal(decl(body('main', '.provider-reminder-dot'), 'background').at(-1), 'var(--color-warning)', 'the provider reminder is not a recording');
+    const html = read('index.html');
+    const reminder = html.slice(html.indexOf('id="provider-reminder-banner"'), html.indexOf('id="provider-reminder-text"'));
+    assert.match(reminder, /provider-reminder-dot/);
+    assert.doesNotMatch(reminder, /recording-banner-dot/);
+    assert.deepEqual(decl(body('main', '.rec-dot'), 'background'), ['var(--color-accent)']);
+    assert.deepEqual(decl(body('main', '.search-rec'), 'color'), ['var(--color-accent-text)']);
+    const status = body('main', '.status-use-recording') + body('main', '.status-use-recording::before');
+    assert.doesNotMatch(status, /--color-error/);
+    assert.match(body('main', '.status-use-recording::before'), /background:\s*var\(--color-accent\)/);
+    assert.match(body('main', '.epg-rec-mark'), /border:\s*2px solid var\(--color-accent\)/, 'scheduled: a ring');
+    assert.match(body('main', '.epg-rec-mark'), /background:\s*transparent/);
+    assert.match(body('main', '.epg-rec-mark.recording-now'), /background:\s*var\(--color-accent\)/, 'recording now: filled');
+});
