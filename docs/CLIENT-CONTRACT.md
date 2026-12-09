@@ -1330,7 +1330,7 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   team's ESPN schedule, `channel` the first C-R channel's name. An F1 driver: the last race (finished) and the current or
   next weekend (`id` its race's card, `logo` the circuit map, `venue` the circuit, `sessions` the weekend's sessions),
   then (since 0928) the season's later weekends by ESPN's calendar: `id` `f1:weekend:<ESPN event id>` (no card yet),
-  `start` the calendar's approximate weekend start (it orders them), `logo` null, `sessions: []`, `scheduled`, `watch.state` always `none` (since 0929).
+  `start` the calendar's approximate weekend start (it orders them), `logo` null, `sessions: []`, `scheduled`, `watch.state` always `none` (since 0930).
   `status` is the card's (delayed) when the game is a card, else the schedule's.
 - `result` (finished only): a team `"W"`, `"L"`, `"D"` (ESPN's winner flag first, so a shoot-out loss is `"L"`); a driver
   their finishing place `"1"`… from ESPN's order. `score` (finished or live) `"2–1"` in `name`'s order, a C-R card's
