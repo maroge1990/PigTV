@@ -191,3 +191,14 @@ test('a phone strip that scrolls shows its chosen chip', () => {
     p.showChosenChips();
     assert.equal(strip.scrollLeft, 300, 'the chosen chip is the last whole chip in view');
 });
+
+test("rule 17: row, strip and full-list times are lower case: \"7:15 pm\", \"Sat 11:30 pm\"", () => {
+    const { V } = browser();
+    const hours = (h) => R.NOW + h * 3600000;
+    assert.match(V.rowTime(hours(1), R.NOW), /^\d{1,2}:\d{2} [ap]m$/, "today");
+    assert.match(V.rowTime(hours(50), R.NOW), /^[A-Z][a-z]{2} \d{1,2}:\d{2} [ap]m$/, "this week");
+    for (const html of [V.sportSkeleton("American football", "NFL", "nfl", { answer: R.nfl() }, c(), "games"),
+        V.sportSkeleton("Football", "EPL", "league", { answer: R.league() }, c()), V.front(c("wide", { links: true }))]) {
+        assert.doesNotMatch(html.replace(/<[^>]*>/g, " "), /\d\s?(AM|PM)\b/);
+    }
+});

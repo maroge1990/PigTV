@@ -1582,10 +1582,12 @@ const SportView = (() => {
     const recDot = (rec) => (REC_RANK[rec] ? `<span class="rdot ${rec}" role="img" aria-label="${e(REC_WORDS[rec])}"></span>` : '');
 
     /** Rule 17: "7:15 pm" today, "Sat 11:30 pm" in the coming week, "Sat 20 Dec" beyond it or before today. */
+    /** Rule 17: a clock in lower case, "7:15 pm" (UI.clock gives the locale's "7:15 PM"). */
+    const lowClock = (ms) => String(UI.clock(ms)).replace(/[  ]/g, ' ').replace(/\b([AaPp])\.?\s?[Mm]\.?/g, (_, x) => `${x.toLowerCase()}m`);
     function rowTime(ms, now) {
         if (!Number.isFinite(ms)) return '';
-        if (sameDay(ms, now)) return UI.clock(ms);
-        if (ms > now && ms - now < 6 * 86400000) return `${weekday(ms)} ${UI.clock(ms)}`;
+        if (sameDay(ms, now)) return lowClock(ms);
+        if (ms > now && ms - now < 6 * 86400000) return `${weekday(ms)} ${lowClock(ms)}`;
         return UI.date(ms);
     }
     /** "1 live · 3 finished · 6 to come". */
