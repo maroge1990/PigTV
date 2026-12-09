@@ -214,3 +214,8 @@ test('D-85 (Q8 A): a game whose channel is unavailable says so with a grey dot a
     assert.match(adot, /background: var\(--color-text-secondary\)/);
     assert.doesNotMatch(adot + ((css.match(/\.sp \.unav \{([^}]*)\}/) || [])[1] || ''), /--color-error/);
 });
+
+test('Codex 2: the now line and its Now pill let taps through to the programme under them', () => {
+    assert.deepEqual(decl(body('main', '.epg-now-line'), 'pointer-events'), ['none']);
+    assert.deepEqual(decl(body('main', '.epg-now-line::before'), 'pointer-events'), [], 'the pill inherits it');
+});

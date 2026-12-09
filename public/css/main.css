@@ -1271,6 +1271,7 @@ video::cue {
   width: 2px;
   background: var(--color-error);
   z-index: 2;
+  pointer-events: none; /* the line and its "Now" pill never take a tap meant for the programme under them */
 }
 
 /* D-85 (Q5 C): the rose "now" pill at the head of the now-line, kept in view under the sticky time header. */
