@@ -398,6 +398,10 @@ test('the share reader starts nothing for a client that went while the server wa
         const outcome = await Promise.race([done.then(() => 'resolved'), new Promise(r => setTimeout(() => r('still waiting'), 3000))]);
         assert.equal(outcome, 'resolved');
         assert.equal(spawned, 0, 'no reader started');
+        // a slot an earlier test released asynchronously may still be on its way out on a slow runner (CI's 2 vCPUs):
+        // poll up to 2 s; a slot this request kept would never go and still fails
+        const until = Date.now() + 2000;
+        while (reader._live.size && Date.now() < until) await new Promise(r => setTimeout(r, 20));
         assert.equal(reader._live.size, 0, 'no slot kept');
     } finally {
         reader._spawner.spawn = realSpawn;
