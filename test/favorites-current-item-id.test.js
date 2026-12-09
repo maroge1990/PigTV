@@ -152,3 +152,43 @@ test('a favourite whose channel has vanished never lands on the channel that reu
     assert.equal(removed.status, 200);
     assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) n FROM favorites').get().n, 0);
 });
+
+async function write(method, body) {
+    const response = await fetch(`${base}/api/favorites`, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+}
+const stars = () => sqlite.getDb().prepare('SELECT stable_id FROM favorites ORDER BY stable_id').all().map(r => r.stable_id);
+
+test('Codex r7: a favourite write with the channel identity goes to the channel that has it now, never the one at its old position', async () => {
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    // A was at pos_1; a reorder moved it to pos_2, and B now sits at pos_1. Both are favourites.
+    channel('pos_2', 'A', 'http://provider.invalid/a.ts', 'sA', source.id);
+    channel('pos_1', 'B', 'http://provider.invalid/b.ts', 'sB', source.id);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_2' })).status, 200);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1' })).status, 200);
+    assert.deepEqual(stars(), ['sA', 'sB']);
+    // a client still holding A at pos_1 unfavourites A: with the identity, B stays
+    assert.equal((await write('DELETE', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel', stableId: 'sA' })).status, 200);
+    assert.deepEqual(stars(), ['sB'], 'A removed, B kept');
+    // and favourites A again from the old position: A, not B (already starred) is written
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel', stableId: 'sA' })).status, 200);
+    assert.deepEqual(stars(), ['sA', 'sB']);
+    assert.equal(sqlite.getDb().prepare("SELECT item_id FROM favorites WHERE stable_id = 'sA'").get().item_id, 'pos_2', 'under its current id');
+    // an identity no longer in the lineup: refused, nothing written
+    const gone = await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel', stableId: 'sGone' });
+    assert.equal(gone.status, 409);
+    assert.equal(gone.body.code, 'channel-identity-gone');
+    assert.match(gone.body.error, /no longer in your channel list/);
+    assert.deepEqual(stars(), ['sA', 'sB']);
+});
+
+test('Codex r7: the Apple apps send the bare id only, and it works unchanged', async () => {
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    channel('pos_1', 'B', 'http://provider.invalid/b.ts', 'sB', source.id);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 200);
+    assert.deepEqual(stars(), ['sB']);
+    assert.equal((await write('DELETE', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 200);
+    assert.deepEqual(stars(), []);
+});

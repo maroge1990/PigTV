@@ -95,6 +95,11 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   downloads fetch `media.mp4` in a background URLSession with the Bearer header and resume with these; the server answers `media.mp4` itself and never redirects it (a background transfer follows a redirect without asking the app, so a proxy in front must not redirect it either; the app checks with a one-byte request that refuses redirects before it starts). `media.mp4`,
   `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
+  Since #377 (Codex r7) the body may also carry the channel's `stableId` (optional, additive). With it the server writes
+  the channel that has that identity **now** (a reorder recycles bare M3U position ids, so the bare id a client holds may
+  name another channel): `POST` favourites that channel under its current id, or answers **409**
+  `{error, code: "channel-identity-gone"}` when the identity is no longer in the lineup; `DELETE` removes the favourite
+  with that identity. Without `stableId` (the Apple apps today) the bare id is used exactly as before.
 - `POST /api/playback/resolve` → `strategy` `"direct"` | `"transcode"`. `playbackURL` is under exactly one of
   `/api/proxy/stream` (`?h=<opaque handle>`, never a provider URL), `/api/transcode/…` or `/api/recordings/…`; the token is
   attached as `?token=`; bearer on `DELETE /api/playback/{id}`.

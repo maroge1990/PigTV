@@ -114,7 +114,7 @@ test('favourites come from /api/library/favourites, one per channel identity', a
     assert.deepEqual(plain(favs.map(c => c.id)), ['pos_3']);
 });
 
-test('a star is saved with the bare id through POST and DELETE /api/favorites', async () => {
+test('a star is saved with the bare id (and, Codex r7, the channel identity) through POST and DELETE /api/favorites', async () => {
     const { list, requests } = channelList();
     await list.loadChannels();
     requests.length = 0;
@@ -124,8 +124,8 @@ test('a star is saved with the bare id through POST and DELETE /api/favorites', 
 
     const writes = requests.filter(r => r.url === '/api/favorites');
     assert.deepEqual(JSON.parse(JSON.stringify(writes)), [
-        { url: '/api/favorites', method: 'POST', body: { sourceId: 1, itemId: 'pos_5', itemType: 'channel' } },
-        { url: '/api/favorites', method: 'DELETE', body: { sourceId: 1, itemId: 'pos_3', itemType: 'channel' } }
+        { url: '/api/favorites', method: 'POST', body: { sourceId: 1, itemId: 'pos_5', itemType: 'channel', stableId: 's5' } },
+        { url: '/api/favorites', method: 'DELETE', body: { sourceId: 1, itemId: 'pos_3', itemType: 'channel', stableId: 's3' } }
     ]);
     assert.equal(list.isFavorite(1, 'pos_5'), true);
     assert.equal(list.isFavorite(1, 'pos_3'), false);
@@ -242,7 +242,7 @@ test('Codex r6: a fresh Guide (Live TV never loaded) unfavourites a favourite: t
     assert.ok(guide.favorites.has('1:s2'));
     requests.length = 0;
     await guide.toggleFavorite(1, 'pos_2');
-    assert.deepEqual(plain(requests.filter(r => r.url === '/api/favorites')), [{ url: '/api/favorites', method: 'DELETE', body: { sourceId: 1, itemId: 'pos_2', itemType: 'channel' } }]);
+    assert.deepEqual(plain(requests.filter(r => r.url === '/api/favorites')), [{ url: '/api/favorites', method: 'DELETE', body: { sourceId: 1, itemId: 'pos_2', itemType: 'channel', stableId: 's2' } }]);
     assert.equal(guide.favorites.has('1:s2'), false);
     assert.equal(list.isFavorite(1, 'pos_2', { sourceId: 1, stableId: 's2', id: 'pos_2' }), false, 'Live TV reads the same store');
 });
@@ -259,10 +259,9 @@ test('Codex r6: a favourites reload between the optimistic change and its answer
     await list.loadFavorites(); // a source reload: asked and answered before the add's answer (the server has not got it)
     assert.ok(list.favoriteKeys.has('1:s5'), 'the pending add stands');
     assert.equal(list.isFavorite(1, 'pos_5'), true);
-    answerAdd({ success: true }); await adding;
     const asked = context.FavouriteStore.shared().beginFetch(); // a reload asked for before the add was confirmed...
-    favourites = [];
-    context.FavouriteStore.shared().applySnapshot([], asked - 1); // ...and answered after it: older than the confirmation
+    answerAdd({ success: true }); await adding;
+    context.FavouriteStore.shared().applySnapshot([], asked); // ...and answered after it, without the add
     assert.equal(list.isFavorite(1, 'pos_5'), true, 'the confirmed add stands');
     favourites = [CHANNELS[4]];
     await list.loadFavorites(); // a reload asked for after: the server's answer is taken
@@ -270,4 +269,27 @@ test('Codex r6: a favourites reload between the optimistic change and its answer
     favourites = [];
     await list.loadFavorites();
     assert.equal(list.isFavorite(1, 'pos_5'), false, 'a later answer without it (removed elsewhere) is taken');
+});
+
+test('Codex r7: a delayed Guide favourites answer that lands after a newer Live TV refresh is dropped', async () => {
+    const answers = [];
+    const routes = { ...libraryRoutes, 'GET /api/library/categories': () => CATEGORIES,
+        'GET /api/library/guide': () => ({ channels: [{ ...row(5, 'pos_5', 'Channel 5', 'News'), programmes: [] }], nextCursor: null }) };
+    const { list, context } = channelList(routes, {});
+    vm.runInContext(js('components/EpgGuide.js'), context);
+    await list.loadChannels();
+    // the server's favourites answered when the test says, in the order asked
+    context.API.library.favourites = () => new Promise(res => answers.push(res));
+    const guide = Object.create(context.EpgGuide.prototype);
+    Object.assign(guide, { timeOffset: 0, rows: [], favorites: new Set() });
+    const guideLoad = guide.fetchEpgData(); // asked first (before the favourite was made elsewhere)...
+    await new Promise(r => setImmediate(r));
+    const refresh = list.loadFavorites(); // ...then Live TV refreshes
+    await new Promise(r => setImmediate(r));
+    assert.equal(answers.length, 2);
+    answers[1]([CHANNELS[4]]); await refresh; // the newer answer: pos_5 is a favourite
+    assert.equal(list.isFavorite(1, 'pos_5'), true);
+    answers[0]([]); await guideLoad; // the older answer lands late
+    assert.equal(list.isFavorite(1, 'pos_5'), true, 'the older answer does not undo the newer one');
+    assert.equal(guide.favorites.has('1:s5'), true, 'and the Guide shows the newer state');
 });

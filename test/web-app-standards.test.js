@@ -690,3 +690,20 @@ test('Codex r6: the player heart after a playlist reorder writes the channel\'s 
     assert.equal(notices.pop(), 'Could not update favourites.');
     assert.equal(store.has({ sourceId: 1, stableId: 's7' }), true, 'unchanged');
 });
+
+test('Codex r7: Try again plays the channel with the saved identity now, not whatever took its old position; gone: unavailable', () => {
+    const played = [], errors = [];
+    const seven = { sourceId: 1, stableId: 's7', id: 'pos_7', name: 'Seven' };
+    let library = [{ sourceId: 1, stableId: 's9', id: 'pos_7', name: 'Nine' }, { sourceId: 1, stableId: 's7', id: 'pos_8', name: 'Seven' }];
+    const list = { currentListing: (c) => { const src = library.filter(x => x.sourceId === c.sourceId); return src.find(x => x.stableId === c.stableId) || (src.length ? null : undefined); } };
+    const app = { currentPage: 'live', channelList: list };
+    const { player } = playerHarness(app);
+    Object.assign(player, { currentChannel: { ...seven }, play: (ch) => played.push(ch.id), showError: (m) => errors.push(m) });
+    player.retry();
+    assert.deepEqual(played, ['pos_8'], 'Seven, at its new position (Nine took pos_7)');
+    library = [{ sourceId: 1, stableId: 's9', id: 'pos_7', name: 'Nine' }];
+    player.currentChannel = { ...seven };
+    player.retry();
+    assert.deepEqual(played, ['pos_8'], 'gone: nothing played (never Nine at pos_7)');
+    assert.deepEqual(errors, ['This channel is no longer available.']);
+});

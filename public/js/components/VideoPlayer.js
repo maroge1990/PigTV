@@ -1256,8 +1256,17 @@ class VideoPlayer {
 
     /** Try again: the same channel as a fresh selection (a whole new reconnect budget). */
     retry() {
-        const channel = this.currentChannel;
+        let channel = this.currentChannel;
         if (!channel) return;
+        // Codex r7: the saved bare id may since name another channel (a reorder recycles positions): the channel with
+        // this identity now, and none at all if it has gone (never what sits at its old position)
+        const listing = window.app?.channelList?.currentListing?.(channel);
+        if (listing === null) {
+            this._retryGame = null;
+            this.showError('This channel is no longer available.');
+            return;
+        }
+        if (listing) channel = this.currentChannel = listing;
         // Codex r5: a failed game is asked for again (pending; Watching only once it plays)
         const ended = this._retryGame;
         this._retryGame = null;

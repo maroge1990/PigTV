@@ -45,6 +45,18 @@ class ChannelList {
         return `${channel.sourceId}:${channel.stableId || channel.id}`;
     }
 
+    /**
+     * Codex r7: the channel with this identity in the library now (by source + stableId; the bare id may have been
+     * recycled by a reorder). Null: its source is listed and the identity is not (gone). Undefined: nothing to tell.
+     */
+    currentListing(channel) {
+        if (!channel || !channel.stableId) return undefined;
+        const library = this.libraryChannels || this.channels || [];
+        const source = library.filter(c => String(c.sourceId) === String(channel.sourceId));
+        if (!source.length) return undefined;
+        return source.find(c => c.stableId === channel.stableId) || null;
+    }
+
     /** Codex r5: a channel in the source filter's view, else anywhere in the enabled library; or null. */
     findLibraryChannel(sourceId, channelId) {
         return this.findChannel(sourceId, channelId) || (this.libraryChannels || []).find(c =>
@@ -918,11 +930,12 @@ class ChannelList {
     async loadFavorites() {
         try {
             const store = this.favStore();
-            const asOf = store ? store.beginFetch() : 0;
+            const asked = store ? store.beginFetch() : null;
             const rows = await API.library.favourites();
             if (store) {
-                // Codex r6: the shared store, reconciled with writes made since this was asked for
-                store.applySnapshot(Array.isArray(rows) ? rows : [], asOf);
+                // Codex r6/r7: the shared store, reconciled with writes made since this was asked for (an answer older
+                // than one already applied is dropped)
+                store.applySnapshot(Array.isArray(rows) ? rows : [], asked);
                 this.favoriteRows = store.list();
                 this.favoriteKeys = store.keys();
                 return;

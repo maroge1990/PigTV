@@ -309,7 +309,7 @@ class EpgGuide {
     }
 
     async loadGuideWindow(start, end, generation) {
-        const asOf = this.favStore()?.beginFetch() ?? 0;
+        const asked = this.favStore()?.beginFetch() ?? null;
         const [categories, favourites] = await Promise.all([
             API.library.categories(),
             API.library.favourites()
@@ -347,7 +347,7 @@ class EpgGuide {
         const store = this.favStore();
         if (store) {
             // Codex r6: the shared store, reconciled with writes made since this was asked for (asOf)
-            store.applySnapshot(favourites || [], asOf);
+            store.applySnapshot(favourites || [], asked); // Codex r7: dropped if a newer answer is already in
             this.favorites = store.keys();
         } else {
             this.favorites = new Set((favourites || []).map(f => this.favKey(f)));

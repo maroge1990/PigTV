@@ -222,10 +222,11 @@ const API = {
 
     // Favorites
     favorites: {
-        add: (sourceId, itemId, itemType = 'channel') =>
-            API.request('POST', '/favorites', { sourceId, itemId, itemType }),
-        remove: (sourceId, itemId, itemType = 'channel') =>
-            API.request('DELETE', '/favorites', { sourceId, itemId, itemType })
+        // Codex r7: the channel's identity (stableId), when it has one, so the server writes THAT channel
+        add: (sourceId, itemId, itemType = 'channel', stableId = null) =>
+            API.request('POST', '/favorites', { sourceId, itemId, itemType, ...(stableId ? { stableId } : {}) }),
+        remove: (sourceId, itemId, itemType = 'channel', stableId = null) =>
+            API.request('DELETE', '/favorites', { sourceId, itemId, itemType, ...(stableId ? { stableId } : {}) })
     },
 
     // Settings

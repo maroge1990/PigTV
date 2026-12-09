@@ -39,11 +39,22 @@ class FavouriteStore {
     keys() { return new Set(this.rows.keys()); }
     list() { return [...this.rows.values()].map(r => ({ ...r })); }
 
-    /** Call before asking the server for the favourites: the answer is as of this point (pass it to applySnapshot). */
-    beginFetch() { return this.revision; }
+    /** Call before asking the server for the favourites; pass what it returns to applySnapshot with the answer. */
+    beginFetch() {
+        this.requests = (this.requests || 0) + 1;
+        return { seq: this.requests, asOf: this.revision };
+    }
 
-    /** The server's favourites, as asked for at `asOf`. Changes made or confirmed here since then are kept. */
-    applySnapshot(rows, asOf = -Infinity) {
+    /**
+     * The server's favourites, from the request `fetch` (beginFetch). Changes made or confirmed here since it was asked
+     * for are kept; Codex r7: an answer to a request older than one already applied is dropped (false).
+     */
+    applySnapshot(rows, fetch = null) {
+        const asOf = fetch ? fetch.asOf : -Infinity;
+        if (fetch) {
+            if (fetch.seq < (this.appliedSeq || 0)) return false;
+            this.appliedSeq = fetch.seq;
+        }
         const next = new Map();
         for (const r of rows || []) if (r) next.set(FavouriteStore.key(r), { sourceId: r.sourceId, stableId: r.stableId || null, id: r.id });
         const keepLocal = (key) => this.writes.has(key) || (this.changedAt.has(key) && this.changedAt.get(key) > asOf);
@@ -58,6 +69,7 @@ class FavouriteStore {
         this.loaded = true;
         for (const c of changes) this.emit(c);
         this.emit({ snapshot: true });
+        return true;
     }
 
     /**
@@ -116,8 +128,9 @@ class FavouriteStore {
                 try {
                     if (now === null) throw new Error('This channel is no longer in the lineup.');
                     const id = (now || w.row).id; // the bare id at write time
-                    if (target) await API.favorites.add(w.row.sourceId, id, 'channel');
-                    else await API.favorites.remove(w.row.sourceId, id, 'channel');
+                    // Codex r7: with the identity: the server writes the channel that has it now (or refuses)
+                    if (target) await API.favorites.add(w.row.sourceId, id, 'channel', w.row.stableId);
+                    else await API.favorites.remove(w.row.sourceId, id, 'channel', w.row.stableId);
                     w.confirmed = target;
                     this.changedAt.set(key, ++this.revision);
                 } catch (err) {
