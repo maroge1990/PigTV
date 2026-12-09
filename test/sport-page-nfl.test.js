@@ -177,3 +177,20 @@ test('#343: a final the collector holds with no score keeps the score ESPN\'s pa
     const collected = await nfl.page(NOW, { state: () => snap('finished', ['30', '10']) });
     assert.deepEqual([collected.weeks[1].games[0].home.score, collected.weeks[1].games[0].away.score], [30, 10], 'a collected score still wins');
 });
+
+test('#377: each conference by playoff seed, 1 to 16, with records and win percentage; the followed team marked and its conference the focus', async () => {
+    const p = await nfl.page(NOW, {});
+    const [afc, nfc] = p.standings.conferences;
+    assert.deepEqual([afc.name, nfc.name], ['AFC', 'NFC']);
+    assert.deepEqual(afc.teams.map(t => t.seed), Array.from({ length: 16 }, (_, i) => i + 1));
+    assert.deepEqual(nfc.teams.map(t => t.seed), Array.from({ length: 16 }, (_, i) => i + 1));
+    const buf = afc.teams.find(t => t.abbr === 'BUF');
+    assert.deepEqual(buf, { abbr: 'BUF', name: 'Bills', wins: 5, losses: 1, ties: 0, pct: 0.833, seed: 2, followed: false });
+    assert.equal(p.standings.focus, 'NFC', 'no followed team: NFC');
+    assert.equal(p.standings.divisions.length, 8, 'the divisions are still sent');
+    const mine = nfl.withFocus(p, ['buffalo bills']);
+    assert.equal(mine.standings.focus, 'AFC');
+    assert.deepEqual(mine.standings.conferences.flatMap(c => c.teams.filter(t => t.followed).map(t => t.abbr)), ['BUF']);
+    assert.equal(nfl.withFocus(p, ['GB']).standings.focus, 'NFC');
+    assert.equal(p.standings.conferences[0].teams.find(t => t.abbr === 'BUF').followed, false, 'the shared page is not changed');
+});

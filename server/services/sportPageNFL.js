@@ -211,7 +211,7 @@ async function build(now, { registerImage = (u) => u, covered = null } = {}) {
         season: { year, type: seasonType === 1 ? 'preseason' : seasonType === 3 ? 'postseason' : 'regular' },
         weeks: out,
         teams: Object.fromEntries([...teams.entries()].sort(([a], [b]) => a.localeCompare(b))),
-        standings: divisions ? { divisions } : null,
+        standings: divisions ? { divisions, conferences: conferencesOf(divisions, teams), focus: 'NFC' } : null,
         covered: (() => { try { return Boolean(covered && covered('NFL')); } catch { return false; } })(),
         // #377: the season type's weeks for the strip (page() takes it out of the answer)
         strip: { seasonType, year, weeks }
@@ -220,6 +220,41 @@ async function build(now, { registerImage = (u) => u, covered = null } = {}) {
 
 function byesOf(json) {
     return (json?.week?.teamsOnBye || []).map(abbrOf).filter(Boolean);
+}
+
+/**
+ * #377 (round 50): each conference's teams by playoff seed (1-16, then any without one by record), for the side column:
+ * [{ name: "AFC"|"NFC", teams: [{ abbr, name, wins, losses, ties, pct, seed, followed }] }]. `followed` is the account's
+ * (withFocus, at the route); here false.
+ */
+function conferencesOf(divisions, teams) {
+    const out = [];
+    for (const name of ['AFC', 'NFC']) {
+        const rows = divisions.filter(d => d.conference === name).flatMap(d => d.teams);
+        if (!rows.length) continue;
+        const pctOf = (t) => {
+            const games = (t.wins ?? 0) + (t.losses ?? 0) + (t.ties ?? 0);
+            return games ? Math.round((((t.wins ?? 0) + (t.ties ?? 0) / 2) / games) * 1000) / 1000 : null;
+        };
+        const list = rows.map(t => ({ abbr: t.abbr, name: teams.get(t.abbr)?.name ?? null, wins: t.wins, losses: t.losses, ties: t.ties,
+            pct: pctOf(t), seed: Number.isFinite(t.seed) ? t.seed : null, followed: false }));
+        list.sort((a, b) => (a.seed === null) - (b.seed === null) || (a.seed ?? 0) - (b.seed ?? 0) || (b.pct ?? -1) - (a.pct ?? -1) || a.abbr.localeCompare(b.abbr));
+        out.push({ name, teams: list });
+    }
+    return out;
+}
+
+/**
+ * #377: the account's followed team (`names`: its NFL names, any of full name, nickname or abbreviation, any case) in
+ * the conference standings, and `focus` its conference (else NFC). Per account: the route's, never kept with the page.
+ */
+function withFocus(value, names) {
+    if (!value?.available || !value.standings?.conferences) return value;
+    const wanted = new Set((Array.isArray(names) ? names : []).filter(n => typeof n === 'string').map(n => n.trim().toLowerCase()).filter(Boolean));
+    const isFollowed = (abbr) => { const t = value.teams?.[abbr]; return [abbr, t?.name, t?.full].some(v => typeof v === 'string' && wanted.has(v.toLowerCase())); };
+    const conferences = value.standings.conferences.map(c => ({ ...c, teams: c.teams.map(t => ({ ...t, followed: isFollowed(t.abbr) })) }));
+    const focus = conferences.find(c => c.teams.some(t => t.followed))?.name || 'NFC';
+    return { ...value, standings: { ...value.standings, conferences, focus } };
 }
 
 /** How long a page built at `now` stays fresh: short while a game is on, longer on a game day, an hour otherwise. */
@@ -343,4 +378,4 @@ function reset() { cache.reset(); periodCache.reset(); }
 /** The span of `games` with a margin, for asking C-I for the events around them. */
 const spanOf = (games) => ({ from: Math.min(...games.map(g => g.start)) - HOUR_MS, to: Math.max(...games.map(g => g.start)) + GAME_MS + HOUR_MS });
 
-module.exports = { page, build, reset, fetcher, gameOf, weeksOf, standingsOf, channelsForGames, ttlOf, spanOf, GAME_MS };
+module.exports = { page, build, reset, fetcher, gameOf, weeksOf, standingsOf, conferencesOf, withFocus, channelsForGames, ttlOf, spanOf, GAME_MS };

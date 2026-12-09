@@ -1464,3 +1464,14 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
   `hidden: true` and is still sent: C-T and C-Q `standings`, C-P `standings` and `results`, C-S `series`, a C-V event
   (`events[].hidden`: its draw, leaderboard and bouts). Clients show "–" for a hidden score and "Hidden until you've
   watched" for hidden side data. A freeze at the last fully watched point is not done yet.
+
+**NFL conferences and golf's field** (since 0935).
+
+- C-Q `standings` (when present) gains `conferences: [{ name: "AFC"|"NFC", teams: [{ abbr, name, wins, losses, ties, pct,
+  seed, followed }] }]`, each conference's teams by playoff seed (1–16, then any without a seed by `pct`), `pct` the win
+  share to three places (ties count half; null before a game), `name` the team's short name ("Bills"); and `focus`, the
+  conference of the account's followed NFL team (its C-U NFL names or C-Q `following.NFL`: full name, nickname or
+  abbreviation, any case), else `"NFC"`. `followed` and `focus` are the account's, set by the route. `divisions` stays.
+- C-V golf events gain `fieldCount`, the whole field's size; `leaderboard` stays complete (the client trims to 9 and
+  "All N players ›").
+- `offSeason` is as above (C-T, C-Q, C-P, C-S, C-V where derivable, else null).

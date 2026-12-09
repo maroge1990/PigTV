@@ -35,6 +35,58 @@
     "year": 2026
   },
   "standings": {
+    "conferences": [
+      {
+        "name": "AFC",
+        "teams": [
+          {
+            "abbr": "KC",
+            "followed": false,
+            "losses": 1,
+            "name": "Chiefs",
+            "pct": 0.833,
+            "seed": 1,
+            "ties": 0,
+            "wins": 5
+          },
+          {
+            "abbr": "BUF",
+            "followed": false,
+            "losses": 1,
+            "name": "Bills",
+            "pct": 0.833,
+            "seed": 2,
+            "ties": 0,
+            "wins": 5
+          }
+        ]
+      },
+      {
+        "name": "NFC",
+        "teams": [
+          {
+            "abbr": "MIN",
+            "followed": false,
+            "losses": 0,
+            "name": "Vikings",
+            "pct": 1,
+            "seed": 1,
+            "ties": 0,
+            "wins": 6
+          },
+          {
+            "abbr": "SF",
+            "followed": false,
+            "losses": 1,
+            "name": "49ers",
+            "pct": 0.857,
+            "seed": 2,
+            "ties": 0,
+            "wins": 6
+          }
+        ]
+      }
+    ],
     "divisions": [
       {
         "conference": "AFC",
@@ -92,7 +144,8 @@
           }
         ]
       }
-    ]
+    ],
+    "focus": "NFC"
   },
   "teams": {
     "ARI": {

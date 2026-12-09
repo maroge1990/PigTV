@@ -199,7 +199,10 @@ router.get('/pages/f1', pageRoute({ name: 'F1', error: 'Could not build the Form
 router.get('/pages/nfl', pageRoute({ name: 'NFL', error: 'Could not build the NFL page', rec: 'nfl' }, async (req) => {
     const nfl = require('../services/sportPageNFL');
     const now = Date.now();
-    return nfl.page(now, {
+    // #377: the account's followed team, marked in the conference standings (its conference the `focus`)
+    let names = [];
+    try { const prefs = require('../services/sportPagePrefs').get(req.user.id); names = [...(prefs.teams?.NFL || []), prefs.following?.NFL].filter(Boolean); } catch { names = []; }
+    return nfl.withFocus(await nfl.page(now, {
         // #377: ?period= selects another week (fetched alone)
         period: typeof req.query.period === 'string' ? req.query.period : undefined,
         // #272 (batch D): each game's state from the score collector's store, with this account's score delay
@@ -209,7 +212,7 @@ router.get('/pages/nfl', pageRoute({ name: 'NFL', error: 'Could not build the NF
         channelsFor: async (games, teams, observedAt) => !games.length ? new Map() : nfl.channelsForGames(games,
             await sportsEvents.leagueEvents({ league: 'NFL', ...nfl.spanOf(games), userId: req.user.id, now, decorateChannels, ended: true }),
             new Map(Object.entries(teams || {})), { now, observedAt })
-    });
+    }), names);
 }));
 
 // #21 (0383, C-S): the Cricket page, as the NFL page: on whenever ESPN fixtures are. The lead follows the household's

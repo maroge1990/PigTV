@@ -195,7 +195,8 @@ function roundsOf(x) {
 function golfPart(event, positions) {
     const c = list(event?.competitions)[0];
     const field = list(c?.competitors).slice().sort(byOrder).slice(0, MAX_FIELD);
-    return { round: int(c?.status?.period) && c.status.period > 0 ? c.status.period : null,
+    // #377: `fieldCount` the whole field ("All 78 players"); the leaderboard stays complete
+    return { round: int(c?.status?.period) && c.status.period > 0 ? c.status.period : null, fieldCount: list(c?.competitors).length,
         leaderboard: field.map(x => {
             const known = positions?.get(String(x?.id));
             return { pos: known?.pos ?? null, name: text(x?.athlete?.displayName, 80) || null, country: country(x?.athlete),

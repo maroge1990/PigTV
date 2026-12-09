@@ -107,6 +107,7 @@ test('golf: the whole field in position order, positions and cuts from the leade
     const [mx] = p.events;
     assert.deepEqual([mx.id, mx.name, mx.status, mx.breakLabel, mx.round], ['espn:golf/pga:401850978', 'VidantaWorld Mexico Open', 'break', 'Round 3 complete', 3]);
     for (const k of [...KEYS, 'round', 'leaderboard']) assert.ok(k in mx, k);
+    assert.equal(mx.fieldCount, mx.leaderboard.length, '#377: the whole field, for "All N players"');
     assert.deepEqual(mx.leaderboard.slice(0, 4), [
         { pos: '1', name: 'Andrew Novak', country: 'USA', toPar: '-23', rounds: [67, 61, 62, null], status: null },
         { pos: '2', name: 'Matthieu Pavon', country: 'France', toPar: '-17', rounds: [65, 66, 65, null], status: null },
