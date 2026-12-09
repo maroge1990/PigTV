@@ -296,8 +296,8 @@ class ChannelList {
             <img class="channel-logo" src="${UI.escape(this.logoUrl(channel.tvgLogo))}"
                  alt="" onerror="this.onerror=null;this.src='/img/placeholder.png'">
             <div class="channel-info" role="button" tabindex="0" data-key-activate
-                 aria-label="Play ${UI.escape(channel.name)}">
-              <div class="channel-name">${UI.escape(channel.name)}</div>
+                 aria-label="Play ${UI.escape(channel.name)}"${isActive ? ' aria-current="true"' : ''}>
+              <div class="channel-name"><span class="channel-name-text">${UI.escape(channel.name)}</span></div>
               <div class="channel-program">${UI.escape(this.getProgramInfo(channel) || '')}</div>
             </div>
             <button class="favorite-btn ${isFavorite ? 'active' : ''}" title="${isFavorite ? 'Remove from favourites' : 'Add to favourites'}"
@@ -929,6 +929,7 @@ class ChannelList {
         this.container.querySelectorAll('.channel-item.active').forEach(el => {
             el.classList.remove('active');
             el.classList.remove('nav-active');
+            el.querySelector('.channel-info')?.removeAttribute('aria-current'); // D-85: the playing row, said not tinted
         });
 
         // Try to find specific render instance first
@@ -961,6 +962,7 @@ class ChannelList {
         if (activeItem) {
             activeItem.classList.add('active');
             activeItem.classList.add('nav-active'); // Add specific class for navigation tracking
+            activeItem.querySelector('.channel-info')?.setAttribute('aria-current', 'true');
 
             // Handle Group Expansion & Scrolling (Focus Mode)
             const groupHeader = activeItem.closest('.channel-group')?.querySelector('.group-header');

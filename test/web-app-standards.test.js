@@ -150,3 +150,43 @@ test('rules 13, 14, 41: recording marks are rose: tags, the top banner, Search, 
     assert.match(body('main', '.epg-rec-mark'), /background:\s*transparent/);
     assert.match(body('main', '.epg-rec-mark.recording-now'), /background:\s*var\(--color-accent\)/, 'recording now: filled');
 });
+
+test('rule 26: no selected rows: the channel playing is not tinted and a picked tile is neutral', () => {
+    const tinted = (sel) => SHEETS.main.filter(r => r.media === '' && r.selectors.includes(sel) && /background[^;]*--color-accent/.test(r.body));
+    assert.deepEqual(tinted('.channel-item.active'), [], 'the playing channel row');
+    assert.deepEqual(tinted('.rec-tile.is-picked'), [], 'a picked recording tile');
+    const glyph = body('main', '.channel-item.active .channel-name::before');
+    assert.match(glyph, /background:\s*var\(--color-accent-text\)/, 'the playing row has the rose play glyph');
+    assert.match(glyph, /clip-path:\s*polygon/);
+});
+
+test('S4 (Q1 A): a favourite channel has the follow tint and a star right after its name, in Live TV and the Guide; Your sport too', () => {
+    const dark = body('main', ':root');
+    assert.match(decl(dark, '--color-follow-tint').join(), /color-mix\(in srgb, var\(--color-accent\) 10%/);
+    assert.deepEqual(decl(body('main', '.channel-item:has(> .favorite-btn.active)'), 'background'), ['var(--color-follow-tint)']);
+    assert.deepEqual(decl(body('main', '.epg-channel-info:has(> .favorite-btn.active)'), 'background'), ['var(--color-follow-tint)']);
+    const star = body('main', '.channel-item:has(> .favorite-btn.active) .channel-name::after');
+    assert.match(star, /content:\s*"\\2605"/);
+    assert.match(star, /color:\s*var\(--color-accent-text\)/);
+    assert.match(body('main', '.epg-channel-info:has(> .favorite-btn.active)::after'), /content:\s*"\\2605"/);
+    assert.doesNotMatch(star + body('main', '.channel-item:has(> .favorite-btn.active)'), /border|outline/, 'no outline');
+    assert.deepEqual(decl(body('main', '.sport-follow-row:has([data-act="name-remove"])'), 'background'), ['var(--color-follow-tint)']);
+    assert.match(body('main', '.sport-follow-row:has([data-act="name-remove"]) > span:first-child::after'), /\\2605/);
+});
+
+test('rule 26: Live TV says which channel plays with aria-current (no tint); the name sits in its own span so the star stays visible', () => {
+    const vm = require('node:vm');
+    const { browser, js } = require('./helpers/sportWeb');
+    const b = browser({ request: async () => ({}) });
+    b.context.Icons = { favorite: '', favoriteOutline: '' };
+    vm.runInContext(js('components/ChannelList.js'), b.context);
+    const ChannelList = vm.runInContext('ChannelList', b.context);
+    const cl = Object.create(ChannelList.prototype);
+    Object.assign(cl, { favoriteKeys: new Set(), channels: [] });
+    cl.favKey = (c) => `${c.sourceId}:${c.id}`; cl.logoUrl = () => ''; cl.getProgramInfo = () => 'News';
+    const ch = { id: '7', sourceId: 1, name: 'Seven <HD>' };
+    const playing = cl.channelItemHtml(ch, { isActive: true });
+    assert.match(playing, /class="channel-info"[^>]*aria-current="true"/);
+    assert.match(playing, /<div class="channel-name"><span class="channel-name-text">Seven &lt;HD&gt;<\/span><\/div>/);
+    assert.doesNotMatch(cl.channelItemHtml(ch), /aria-current/);
+});
