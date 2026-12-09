@@ -1819,7 +1819,10 @@ body.ui-dialog-open {
 }
 
 /* D-85 (rule 26, Q5 C): the programme on now is not rose-tinted (rose is follow and selection); the "now" pill on
-   the now-line marks now. */
+   the now-line marks now, and the part already gone (--elapsed, set by EpgGuide) is shaded darker. */
+.epg-program.current {
+  background: linear-gradient(to right, color-mix(in srgb, var(--color-bg-primary) 70%, var(--color-bg-tertiary)) var(--elapsed, 0%), var(--color-bg-tertiary) var(--elapsed, 0%));
+}
 
 .epg-program-time {
   font-size: var(--text-xs);

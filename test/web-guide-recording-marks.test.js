@@ -86,3 +86,17 @@ test('syncRecordingMarks puts the mark on, and takes it off, a cell already on s
     assert.equal(title.innerHTML, 'Der&lt;by');
     assert.doesNotMatch(cell.getAttribute('aria-label'), /recording/);
 });
+
+test('D-85 (Q5 C): the programme on now carries how much of it has gone (--elapsed) and the CSS shades that part darker', () => {
+    const { guide } = browser([]);
+    const now = Date.now(), start = now - 15 * 60000; // a quarter of an hour into an hour
+    const html = guide.renderProgrammes([prog('Now', start), prog('Next', start + HOUR)], new Date(start - HOUR), new Date(start + 3 * HOUR), channel);
+    const [on, next] = cells(html);
+    const pct = Number((on.match(/--elapsed: ([\d.]+)%/) || [])[1]);
+    assert.ok(pct >= 24 && pct <= 26, `about 25 % gone: ${pct}`);
+    assert.doesNotMatch(next, /--elapsed/, 'a later programme has none');
+    const css = fs.readFileSync(path.join(__dirname, '../public/css/main.css'), 'utf8');
+    const rule = (css.match(/\n\.epg-program\.current \{([^}]*)\}/) || [])[1] || '';
+    assert.match(rule, /background: linear-gradient\(to right, color-mix\(.*\) var\(--elapsed, 0%\), var\(--color-bg-tertiary\) var\(--elapsed, 0%\)\);/, 'darker up to --elapsed, the usual cell after');
+    assert.doesNotMatch(rule, /--color-accent/);
+});

@@ -912,6 +912,8 @@ class EpgGuide {
 
             const width = (progEnd - progStart) / 60000 * this.pixelsPerMinute;
             const isCurrent = prog.startMs <= now && prog.stopMs > now;
+            // D-85 (Q5 C): the part of the programme on now that has gone is shaded darker, up to now within this cell
+            const elapsed = isCurrent ? Math.min(100, Math.max(0, Math.round((now - progStart) / Math.max(1, progEnd - progStart) * 1000) / 10)) : null;
             const isRecordable = canRecord && prog.stopMs > now; // can't record something already over
             const schedule = canRecord ? this.scheduleFor(channel.sourceId, channel.id, prog.startMs) : null;
 
@@ -919,7 +921,7 @@ class EpgGuide {
         <div class="epg-program ${isCurrent ? 'current' : ''}"
              role="button" tabindex="0" data-key-activate
              aria-label="${UI.escape(prog.title || 'Unknown')}, ${UI.time(prog.startMs)}${schedule ? `, ${EpgGuide.recordingText(schedule).toLowerCase()}` : ''}: details"
-             style="width: ${width}px;"
+             style="width: ${width}px;${elapsed !== null ? ` --elapsed: ${elapsed}%;` : ''}"
              data-title="${UI.escape(prog.title || '')}"
              data-description="${UI.escape(prog.description || '')}"
              data-start="${prog.start}"
