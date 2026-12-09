@@ -89,15 +89,17 @@ function playersOf(competitions) {
  *    when there is no id ("Round 1", "1st Round", "First Round", "Qualifying 1st Round", "Round Robin"); an id and a
  *    name that disagree (an opening id with a later round's name, or the reverse) are not an opening round (fail closed);
  *  - every slot of qualifying's opening round is known before (its entrants);
- *  - (0999, Codex round 2 on 0998, H2) a main-draw opening slot is known before only with affirmative evidence of a
- *    direct entry once the draw is known to have qualifying. Qualifying evidence: a round with a qualifying id (11-15)
- *    OR a qualifying name (either, even when they disagree), or a Q / LL marker (an entry, seed or name "(Q)"/"(LL)");
- *    the draw's qualifying players are remembered across reads (`draws`, memory, bounded), so a qualifying final that
- *    drops out of a later read still counts. Direct-entry evidence: ESPN's seed (qualifiers are never seeded), an entry
- *    of DA / WC / SE / PR, or the player in a Round 1 slot of a read in which the draw's qualifying was listed and none
- *    of it had begun (nobody had qualified yet), remembered likewise. A slot is shown only when it is not marked, its
- *    player is in no qualifying evidence, and it has direct-entry evidence; a draw never seen with qualifying (in this
- *    read or a remembered one) keeps its unmarked Round 1 names (no evidence either way: ESPN may no longer list it);
+ *  - (0999, Codex round 2 on 0998, H2; 1000, fix validation) a main-draw opening slot is known before only with
+ *    affirmative evidence of a direct entry. Qualifying evidence: a round with a qualifying id (11-15) OR a qualifying
+ *    name (either, even when they disagree), or a Q / LL marker (an entry, seed or name "(Q)"/"(LL)"); the draw's
+ *    qualifying players are remembered across reads (`draws`, memory, bounded), so a qualifying final that drops out of
+ *    a later read still counts, and so is whether its qualifying has begun (any qualifying match ever read live or
+ *    over: a finished one may drop out of the feed). Direct-entry evidence: ESPN's seed (qualifiers are never seeded),
+ *    an entry of DA / WC / SE / PR, or the player in a Round 1 slot of a read in which the draw's qualifying was listed
+ *    and had never been read begun (nobody had qualified yet), remembered likewise. A slot is shown only when it is not
+ *    marked, its player is in no qualifying evidence, and it has direct-entry evidence. ESPN's data gives no reliable
+ *    proof that a draw has no qualifying, so without that evidence an unmarked Round 1 name is withheld (fail closed:
+ *    after a restart a withheld draw loses its unseeded Round 1 names until one of those proofs is read);
  *  - every later round's slots are not.
  */
 const OPENING_NAME = /^(?:qualifying\s+)?(?:round\s+1|1st\s+round|first\s+round)$|^round[\s-]+robin$/i;
@@ -137,7 +139,7 @@ const draws = new Map();
 function drawOf(key) {
     let d = draws.get(key);
     if (d) { draws.delete(key); draws.set(key, d); return d; }
-    d = { qualifying: false, qual: new Set(), direct: new Set() };
+    d = { qualifying: false, begun: false, qual: new Set(), direct: new Set() };
     draws.set(key, d);
     while (draws.size > MAX_DRAWS) draws.delete(draws.keys().next().value);
     return d;
@@ -156,15 +158,17 @@ function knownBefore(event) {
         if (qual.length || flagged.length) memory.qualifying = true;
         addAll(memory.qual, [...qual.flatMap(competitorsOf), ...flagged].flatMap(slotKeys));
         const mainOpening = comps.filter(c => classes.get(c).opening && !classes.get(c).qualifying);
-        // the draw's qualifying listed and none of it begun: nobody has qualified, so every named Round 1 player is direct
-        if (qual.length && qual.every(c => stateOf(c.status) === 'scheduled')) {
+        // 1000: qualifying begun, ever (a match read live or over, or a Q / LL marker: someone has qualified)
+        if (flagged.length || qual.some(c => stateOf(c.status) !== 'scheduled')) memory.begun = true;
+        // the draw's qualifying listed and never read begun: nobody has qualified, so every named Round 1 player is direct
+        if (qual.length && !memory.begun) {
             addAll(memory.direct, mainOpening.flatMap(competitorsOf).filter(x => !slotKeys(x).some(k => memory.qual.has(k))).flatMap(slotKeys));
         }
         const direct = (x) => directMarked(x) || slotKeys(x).some(k => memory.direct.has(k));
         for (const c of comps) {
             const { opening, qualifying } = classes.get(c);
             out.set(c, competitorsOf(c).map(x => opening && (qualifying
-                || (!marked(x) && !slotKeys(x).some(k => memory.qual.has(k)) && (!memory.qualifying || direct(x))))));
+                || (!marked(x) && !slotKeys(x).some(k => memory.qual.has(k)) && direct(x)))));
         }
     }
     return out;

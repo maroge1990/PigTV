@@ -447,7 +447,10 @@ function overlay(value, state, delayed = null, league = value.league) {
             const shown = delayed(e.id);
             const status = theirs !== null ? word : shown?.status ?? e.status;
             const label = theirs !== null ? (word === 'break' && typeof seen.snapshot.breakLabel === 'string' ? seen.snapshot.breakLabel : null) : shown?.breakLabel ?? null;
-            return { ...(shown ? held(own) : withoutResults(own)), status, ...(label ? { breakLabel: label } : {}) };
+            // 1000: the collector's view not over yet (live, a break, scheduled) and no kept read: each match's and bout's
+            // status masked too (beforeAnyRead), so the final match never reads `finished` early
+            const masked = theirs !== null && theirs < 2 ? beforeAnyRead(own) : withoutResults(own);
+            return { ...(shown ? held(own) : masked), status, ...(label ? { breakLabel: label } : {}) };
         }
         if (theirs === null) {
             // #328 (lead's call): no fresh snapshot for the event: its status and detail still the delay old while it is

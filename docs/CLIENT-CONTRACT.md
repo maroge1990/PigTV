@@ -1282,10 +1282,13 @@ on whenever ESPN fixtures are, as the other pages.
   "Round Robin", only without an id; an id and name that disagree are not); in the main draw's opening round only a
   slot with no qualifier or lucky-loser marker (`Q` / `LL`), whose player plays in no qualifying round of the draw.
   Since 0999 qualifying is a round with a qualifying id or a qualifying name (either), or a Q / LL marker, and the
-  server remembers each draw's qualifying players across its reads; once a draw is known to have qualifying, a Round 1
-  slot also needs direct-entry evidence: ESPN's seed, an entry of DA / WC / SE / PR, or the player drawn in Round 1 in a
-  read where the draw's qualifying was listed and none of it had begun. A draw never seen with qualifying keeps its
-  unmarked Round 1 names. Never take the first round present as the opening one:
+  server remembers each draw's qualifying players across its reads. Since 1000 every Round 1 slot needs direct-entry
+  evidence: ESPN's seed, an entry of DA / WC / SE / PR, or the player drawn in Round 1 in a read where the draw's
+  qualifying was listed and had never been read begun (a match once read live or over counts as begun after it drops
+  out). ESPN gives no proof that a draw has no qualifying, so an unseeded Round 1 player without such evidence is
+  unnamed (after a restart, until one is read). Since 1000 an event withheld for a final read too recently, while the
+  collector's delayed view is not over, also reads each match's and bout's `status` as `scheduled`. Never take the
+  first round present as the opening one:
   ESPN's week may list a draw from Round 2 on. Golf's field and UFC's fighters keep their names (by name, without
   results, as above). With spoilers hidden, `periodEvent` and `periods` are chosen from the events as hidden (since
   0998). The front page (C-R) marks a tennis card `followed` by the same names only, for an account with spoilers hidden
