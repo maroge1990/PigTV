@@ -192,6 +192,29 @@ test('rollover: the next season\'s calendar read, its weekend failed: an unwatch
     assert.deepEqual(out.standings.drivers, [], 'the standings hidden');
 });
 
+// #377 (Codex round 9 on r50-mainfix, high): the season guard names a race exactly as the guide join does
+// (sportsClassify.parseTitle's location, samePlace): over the fixture's whole calendar and guide-style titles for it,
+// a title the guide joins to a race counts for that race, and one it does not join does not.
+test('the season guard never drifts from the guide join: every fixture calendar race against guide titles', () => {
+    const C = require('../server/services/sportsClassify');
+    const { f1TitleFits } = require('../server/services/sportDue');
+    const calendar = answers['/scoreboard'].leagues[0].calendar.map(c => ({ name: c.label, start: Date.parse(c.startDate) }));
+    const titles = [...calendar.flatMap(c => [c.name, `${C.parseTitle(c.name).location.join(' ')} GP`]),
+        'Brazil Grand Prix', 'Interlagos GP', 'Barcelona GP', 'Catalunya Grand Prix', 'Melbourne GP', 'Silverstone Grand Prix',
+        'Monza GP', 'Austin Grand Prix', 'Vegas GP', 'Spa Grand Prix', 'Suzuka GP', 'Grand Prix Highlights', 'Mexico GP Replay'];
+    let joined = 0;
+    for (const race of calendar) {
+        const fits = f1TitleFits([race]);
+        for (const title of titles) {
+            const a = C.parseTitle(race.name).location, b = C.parseTitle(title).location;
+            const guide = a.length > 0 && b.length > 0 && C.samePlace('F1', a, b);
+            joined += guide ? 1 : 0;
+            assert.equal(fits({ title, started_at: race.start + 86400e3 }), guide, `${title} ~ ${race.name}`);
+        }
+    }
+    assert.ok(joined >= calendar.length * 2, `the guide joins every race to its own titles (${joined})`);
+});
+
 // #202: the Follow a driver list held only the top ten (standings and results); the page now sends the whole grid.
 test('#202: the whole grid of 22, with teams, in a neutral order (team, then name), from a 10-row standings sample', async () => {
     const grid = structuredClone(answers);

@@ -597,7 +597,8 @@ test('Codex sign-off round 3 high: an unwatched March guide recording titled "Au
     // 0960 (round 8): the calendar is the page's own, the one that supplies its results (sportPageF1.facts)
     const calendar = [{ name: 'Australian Grand Prix', start: Date.UTC(2026, 2, 6), end: Date.UTC(2026, 2, 8, 6) },
         { name: 'São Paulo Grand Prix', start: Date.UTC(2026, 10, 6), end: Date.UTC(2026, 10, 8, 20) },
-        { name: 'Qatar Grand Prix', start: NOW - 9 * DAY, end: NOW - 7 * DAY + 2 * H }];
+        { name: 'Qatar Grand Prix', start: NOW - 9 * DAY, end: NOW - 7 * DAY + 2 * H },
+        { name: 'Barcelona-Catalunya Grand Prix', start: Date.UTC(2026, 5, 12), end: Date.UTC(2026, 5, 14, 15) }];
     const f1Dated = async () => { const x = f1Page(); x.facts.calendar = calendar; return x; };
     const at = (opts) => banners({ f1Page: f1Dated, ...opts });
     const guide = rec(93, null, { scheduled_id: null, title: 'Australian GP', started_at: Date.UTC(2026, 2, 8, 4), ended_at: Date.UTC(2026, 2, 8, 6) });
@@ -614,6 +615,14 @@ test('Codex sign-off round 3 high: an unwatched March guide recording titled "Au
     const pageOf = (row) => R.apply('f1', F.withFacts(f1Page().value, { calendar }), { spoilerFree: false, rows: [row], schedules: [], rules: [] }, NOW);
     assert.deepEqual(pageOf(guide).spoiler, { hidden: true, reason: 'unwatched' }, 'the F1 page alike');
     assert.deepEqual(pageOf(brazil).spoiler, { hidden: true, reason: 'unwatched' }, 'the F1 page: Brazil too');
+    // 0961 (round 9): the guide's own location and place rule: "Barcelona GP" is the Barcelona-Catalunya Grand Prix; a title
+    // naming no place ("Grand Prix Highlights") names no calendar race
+    const june = { ...guide, started_at: Date.UTC(2026, 5, 14, 13), ended_at: Date.UTC(2026, 5, 14, 15) };
+    const barcelona = { ...june, title: 'Barcelona GP' }, generic = { ...june, title: 'Grand Prix Highlights' };
+    assert.equal((await at({ recordings: [barcelona] })).banners[0].ladder, null, 'Barcelona GP: hidden');
+    assert.ok((await at({ recordings: [generic] })).banners[0].ladder, 'no place: shown');
+    assert.deepEqual(pageOf(barcelona).spoiler, { hidden: true, reason: 'unwatched' }, 'the F1 page: Barcelona too');
+    assert.equal('spoiler' in pageOf(generic), false, 'the F1 page: no place, shown');
 });
 
 // Codex round 7 on r50-mainfix (medium): a session's title fallback (f1Fits) never takes a rival series' Grand Prix; an

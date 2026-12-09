@@ -220,7 +220,12 @@ test('spoilers: an untagged MotoGP Grand Prix recording does not hide F1; one na
     // 0960 (round 8): the calendar is the page's own (sportPageF1.facts), and a race is named by the guide join's place rule
     const f1Mod = require('../server/services/sportPageF1');
     const dated = () => f1Mod.withFacts(f1Page(), { calendar: [{ name: 'Australian Grand Prix', start: NOW - 270 * 24 * H, end: NOW - 268 * 24 * H },
-        { name: 'São Paulo Grand Prix', start: NOW - 40 * 24 * H, end: NOW - 38 * 24 * H }] });
+        { name: 'São Paulo Grand Prix', start: NOW - 40 * 24 * H, end: NOW - 38 * 24 * H },
+        { name: 'Barcelona-Catalunya Grand Prix', start: NOW - 180 * 24 * H, end: NOW - 178 * 24 * H }] });
+    // 0961 (round 9): the guide's own location and place rule; a title naming no place names no race
+    assert.deepEqual(apply('f1', dated(), untagged('Barcelona GP'), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'Barcelona: the Barcelona-Catalunya GP');
+    assert.equal('spoiler' in apply('f1', dated(), untagged('Grand Prix Highlights'), NOW), false, 'no place: no calendar race');
+    assert.deepEqual(apply('f1', f1Page(), untagged('Grand Prix Highlights'), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'calendar not read: cautious');
     assert.equal('spoiler' in apply('f1', dated(), untagged('Qatar Grand Prix'), NOW), false, 'a race not on the calendar: not F1');
     assert.deepEqual(apply('f1', dated(), untagged('Australian GP'), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'a calendar race');
     assert.deepEqual(apply('f1', dated(), untagged('Brazil Grand Prix'), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'Brazil: the São Paulo GP');
