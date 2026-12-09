@@ -3,6 +3,10 @@
 // in the channel list's rows, scores hidden as the Sport page hides them and while the game records, a row plays its
 // game's preferred channel (channels[0]) with no picker, prev/next steps through the games, and a channel chosen
 // elsewhere (the guide) ends it. The real ChannelList, SportView and SportsPage in a vm with the fake DOM.
+// D-85 (Q7 C, rule 47): the rows are the Sport row design, no longer the channel list's look: Channels / Live games
+// pills, a "Live games · N live" heading, 92 px rows (sides with badges, names, stars and scores; a status column with the
+// red dot and clock, then "League · channel"), the follow tint, rose recording marks and no selected row. Rule 48: each
+// part (followed, then the rest) follows the account's sport order.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -26,29 +30,49 @@ function list({ front = answer(), prefs = { known: true, spoilerFree: false } } 
 const rows = (html) => [...html.matchAll(/data-game-id="([^"]+)"/g)].map(m => m[1]);
 const stop = (cl) => cl.endGames(false);
 
-test('games mode replaces the channel list with the live games, followed first, the game playing marked', () => {
+test('games mode replaces the channel list with the live games, followed first, the game playing said, not selected', () => {
     const { cl } = list();
     const html = cl.container.innerHTML;
     assert.match(html, /class="channel-list-content live-games"/);
-    assert.match(html, />Live games</);
+    assert.match(html, /<div class="gr-tabs" role="group" aria-label="Show"><button type="button" class="gr-tab" data-gr-tab="channels">Channels<\/button><button type="button" class="gr-tab is-selected" aria-pressed="true">Live games<\/button><\/div>/, 'the pills');
+    assert.match(html, /<h2 class="live-games-head"><b>Live games<\/b><span> · <span class="pig-amount">4<\/span> live<\/span><\/h2>/, 'the heading counts the live games');
     assert.doesNotMatch(html, /data-channel-id=/, 'no channel rows');
     assert.deepEqual(rows(html), ['ars', 'pen', 'nfl', 'cri'], 'live games only (no result, no upcoming game), the followed one first');
-    assert.match(html, /class="channel-item game-item active" data-game-id="ars"/, 'the current game has the active channel\'s style');
-    assert.match(html, /class="channel-item game-item" data-game-id="pen"/);
+    assert.match(html, /class="gr-row fol" data-game-id="ars"><button type="button" class="gr-b" aria-label="[^"]*" aria-current="true">/, 'the game playing: aria-current, no selected style');
+    assert.doesNotMatch(html, /\bactive\b/, 'rule 26: no selected row');
+    assert.match(html, /class="gr-row" data-game-id="pen"/);
+    assert.match(html.slice(html.indexOf('data-game-id="ars"'), html.indexOf('data-game-id="pen"')), /<span class="gr-2">EPL · Watching<\/span>/);
     stop(cl);
 });
 
-test('a row: badge, code (abbreviation, else three letters) and score per team in the bug, then league and clock', () => {
+test('the Channels pill goes back to the channel list', () => {
+    const { cl } = list();
+    let drawn = 0;
+    cl.render = () => { drawn++; };
+    cl.container.listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-gr-tab="channels"]' ? {} : null) } }));
+    assert.equal(cl.games, null);
+    assert.equal(drawn, 1);
+});
+
+test('rule 48: followed games first, then the rest, each in the account\'s sport order, then the feed\'s', () => {
     const front = answer();
-    front.games.find(g => g.id === 'nfl').competitors[0].abbreviation = 'GB';
+    front.sports = [{ league: 'Cricket', sport: 'Cricket' }, { league: 'NFL', sport: 'American football' }, { league: 'EPL', sport: 'Football' }];
     const { cl } = list({ front });
+    assert.deepEqual(rows(cl.container.innerHTML), ['ars', 'cri', 'nfl', 'pen'], 'Arsenal (followed), then Cricket, NFL, Football');
+    stop(cl);
+});
+
+test('a row: both names in full with their badge and score, then the red dot and clock, then league and channel', () => {
+    const { cl } = list();
     const html = cl.container.innerHTML;
     const nfl = html.slice(html.indexOf('data-game-id="nfl"'), html.indexOf('data-game-id="cri"'));
-    assert.match(nfl, /<span class="gi-code">GB<\/span><span class="gi-score">71<\/span>/);
-    assert.match(nfl, /<span class="gi-code">BEA<\/span><span class="gi-score">72<\/span>/, 'no abbreviation: the name\'s first three letters');
-    assert.match(nfl, /<div class="channel-name">NFL<\/div><div class="channel-program">Q2 5:00<\/div>/, 'league, then where the game is up to (cardClock)');
-    assert.equal((nfl.match(/class="gi-team"/g) || []).length, 2);
-    assert.match(html, /class="gi-code">ARS<\/span><span class="gi-score">47</);
+    assert.match(nfl, /<span class="gr-n">Packers<\/span><span class="gr-sc pig-amount">71<\/span>/);
+    assert.match(nfl, /<span class="gr-n">Bears<\/span><span class="gr-sc pig-amount">72<\/span>/);
+    assert.equal((nfl.match(/class="gr-s"/g) || []).length, 2);
+    assert.match(nfl, /<span class="gr-st"><span class="gr-1 live"><span class="live-dot" aria-hidden="true"><\/span>Q2 5:00<\/span><span class="gr-2">NFL · [^<]+<\/span><\/span>/, 'S1: the red dot and clock, then league and channel');
+    const ars = html.slice(html.indexOf('data-game-id="ars"'), html.indexOf('data-game-id="pen"'));
+    assert.match(ars, /<span class="gr-n">Arsenal<\/span><span class="star" aria-hidden="true">★<\/span><span class="visually-hidden">Your team, <\/span><span class="gr-sc pig-amount">47</, 'S4: a star right after the followed name');
+    assert.doesNotMatch(ars.slice(ars.indexOf('gr-n">Chelsea')), /class="star"/, 'not after the other side');
     stop(cl);
 });
 
@@ -69,10 +93,10 @@ test('scores hidden: the account\'s choice unknown or hidden, the answer spoiler
     const html = cl.container.innerHTML;
     const ars = html.slice(html.indexOf('data-game-id="ars"'), html.indexOf('data-game-id="pen"'));
     assert.doesNotMatch(ars, />47<|>31</, 'a recording game shows no score');
-    assert.match(ars, /<div class="channel-name">EPL<span class="gi-rec"> · Recording<\/span><\/div>/, 'Recording on the league line');
+    assert.match(ars, /<\/button><span class="gr-rec on" role="img" aria-label="Recording"><\/span><\/div>/, 'rule 14: the rose recording mark, top-right');
     const pen = html.slice(html.indexOf('data-game-id="pen"'), html.indexOf('data-game-id="nfl"'));
-    assert.match(pen, /<span class="gi-score"><\/span>/, 'no score from the server: an empty score column');
-    assert.doesNotMatch(pen, /gi-rec/);
+    assert.match(pen, /<span class="gr-sc pig-amount"><\/span>/, 'no score from the server: an empty score column');
+    assert.doesNotMatch(pen, /gr-rec/);
     stop(cl);
 });
 
@@ -83,9 +107,9 @@ test('a game without two competitors (F1) shows its title and clock, no score', 
     const html = cl.container.innerHTML;
     const at = html.indexOf('data-game-id="f1"'), f1 = html.slice(at, html.indexOf('data-game-id=', at + 1));
     assert.deepEqual(rows(html).slice(0, 2), ['ars', 'f1'], 'both followed: first, in the feed\'s order');
-    assert.match(f1, /<span class="gi-title">Las Vegas Grand Prix · Race<\/span>/);
-    assert.doesNotMatch(f1, /gi-score/);
-    assert.match(f1, /<div class="channel-program">Live<\/div>/);
+    assert.match(f1, /<span class="gr-n">Las Vegas Grand Prix · Race<\/span>/);
+    assert.doesNotMatch(f1, /gr-sc/);
+    assert.match(f1, /<span class="gr-1 live"><span class="live-dot" aria-hidden="true"><\/span>Live<\/span>/);
     stop(cl);
 });
 
@@ -99,8 +123,8 @@ test('a row clicked plays its game\'s channels[0] with no picker; the list stays
     assert.deepEqual(played, ['p9'], 'the game\'s first (preferred) channel, found again by its identity');
     assert.ok(cl.games, 'still in games mode');
     assert.equal(cl.games.gameId, 'nfl');
-    assert.match(cl.container.innerHTML, /class="channel-item game-item active" data-game-id="nfl"/);
-    assert.doesNotMatch(cl.container.innerHTML, /game-item active" data-game-id="ars"/);
+    assert.match(cl.container.innerHTML, /data-game-id="nfl"><button type="button" class="gr-b" aria-label="[^"]*" aria-current="true">/);
+    assert.doesNotMatch(cl.container.innerHTML, /data-game-id="ars"><button type="button" class="gr-b" aria-label="[^"]*" aria-current/);
     stop(cl);
 });
 
@@ -144,38 +168,38 @@ test('a long score keeps to its column: cricket\'s overs and AFL\'s goals.behind
     const { cl } = list({ front });
     const html = cl.container.innerHTML;
     const cri = html.slice(html.indexOf('data-game-id="cri"'));
-    assert.match(cri, /class="gi-score">245\/6<\/span>/);
-    assert.match(cri, /class="gi-score">180\/3<\/span>/);
-    assert.match(html, /class="gi-score">60<\/span>/);
-    assert.match(html, /class="gi-score">50<\/span>/);
-    assert.doesNotMatch(html, /class="gi-score">[^<]*\(/, 'no bracketed detail in the score column');
+    assert.match(cri, /class="gr-sc pig-amount">245\/6<\/span>/);
+    assert.match(cri, /class="gr-sc pig-amount">180\/3<\/span>/);
+    assert.match(html, /class="gr-sc pig-amount">60<\/span>/);
+    assert.match(html, /class="gr-sc pig-amount">50<\/span>/);
+    assert.doesNotMatch(html, /class="gr-sc pig-amount">[^<]*\(/, 'no bracketed detail in the score column');
     assert.match(cri, /aria-label="Play Australia v South Africa, 245\/6 \(45\.2\) to 180\/3 \(31\.4 ov\)/, 'a screen reader hears the whole score');
     stop(cl);
 });
 
-test('every row is the same height: two lines on the right, a one-line title, a fixed row height (Mark, D-67)', () => {
+test('rule 47: every row is 92 px, a two-line status column, a one-line name; a followed row tinted, never outlined', () => {
     const front = answer();
     Object.assign(front.games.find(g => g.id === 'f1'), { status: 'live', start: Date.now() - 600000 });
-    front.games.find(g => g.id === 'nfl').recording = { scheduleId: 9, status: 'recording', ruleId: null };
+    front.games.find(g => g.id === 'pen').recording = { scheduleId: 9, status: 'scheduled', ruleId: null };
     const { cl } = list({ front });
     const html = cl.container.innerHTML;
     for (const id of rows(html)) {
         const at = html.indexOf(`data-game-id="${id}"`), next = html.indexOf('data-game-id=', at + 1);
         const row = html.slice(at, next < 0 ? undefined : next);
-        const info = row.slice(row.indexOf('gi-info'));
-        assert.equal((info.match(/<div class="channel-(name|program)">/g) || []).length, 2, `${id}: league line and clock line only`);
-        assert.doesNotMatch(info, /<\/div><span class="gi-rec"/, `${id}: no third line`);
+        assert.equal((row.match(/<span class="gr-(1|2)[ "]/g) || []).length, 2, `${id}: the clock line and the league line`);
     }
+    assert.match(html, /data-game-id="pen">[\s\S]*?<span class="gr-rec" role="img" aria-label="Set to record"><\/span>/, 'set to record: the rose ring');
     const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public/css/sport.css'), 'utf8');
-    const rule = (sel) => { const m = css.match(new RegExp(`\\.live-games \\.${sel} \\{([^}]*)\\}`)); return m ? m[1] : ''; };
-    assert.match(rule('gi-title'), /white-space: nowrap/, 'the title keeps to one line');
-    assert.match(rule('gi-title'), /text-overflow: ellipsis/);
-    assert.doesNotMatch(rule('gi-title'), /line-clamp/);
-    // the row's padding is the channel row's (it changes with the screen); its content is one fixed height for every game
-    const h = rule('gi-bug').match(/(?:^|;|\s)height: (\d+px)/);
-    assert.ok(h, 'the score bug has a fixed height');
-    assert.match(rule('gi-info'), new RegExp(`(^|;|\\s)height: ${h[1]}`), 'the right block has the same height');
-    assert.match(rule('gi-info'), /overflow: hidden/);
+    const rule = (sel) => { const m = css.match(new RegExp(`\\.live-games ${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`)); return m ? m[1] : ''; };
+    assert.match(rule('.gr-row'), /height: 92px/);
+    assert.match(rule('.gr-n'), /white-space: nowrap/);
+    assert.match(rule('.gr-n'), /text-overflow: ellipsis/);
+    assert.match(rule('.gr-row.fol'), /background: var\(--color-follow-tint\)/);
+    assert.doesNotMatch(rule('.gr-row.fol'), /border|outline/);
+    assert.match(rule('.gr-1.live'), /color: var\(--color-error-text\)/);
+    assert.match(rule('.gr-rec::after'), /border: 2\.5px solid var\(--color-accent\)/, 'a ring');
+    assert.match(rule('.gr-rec.on::after'), /background: var\(--color-accent\)/, 'filled while recording');
+    assert.match(rule('.gr-tab.is-selected'), /background: var\(--color-accent-dim\)/, 'the selected pill is the rose tint');
     stop(cl);
 });
 

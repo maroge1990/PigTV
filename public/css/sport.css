@@ -679,24 +679,48 @@
 .sp-win .rmove { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; font-size: 14px; color: var(--color-text-secondary); }
 .sp-win .rmove p { margin: 0; }
 
-/* #334 (D-67): Live TV's sidebar in games mode (ChannelList.renderGames), a game played from Sport. The rows are the
-   channel list's own (.channel-item: colours, height, the active style); only the content differs: a score bug in fixed
-   columns (badge, code, score) for both teams, then a divider at the same x on every row, then league and clock. Every
-   row is the same height (Mark): two lines on the right (Recording joins the league line), a one-line title. */
+/* #334, D-85 (Q7 C, rule 47): Live TV's sidebar in games mode (ChannelList.renderGames), a game played from Sport, in the
+   Sport row design: Channels / Live games pills, a "Live games · N live" heading, then 92 px game rows: both sides (badge
+   or disc, the name, a star after a followed one, the score), and a status column (a red dot and the clock while live;
+   "League · channel", or "League · Watching"). A followed game is tinted (S4), never outlined; a recording is the rose
+   mark in the top-right corner (ring: set to record; filled: recording). No row is selected (rule 26). */
 .live-games { --disc: #5A5466;
   --lg-nfl: #013369; --lg-f1: #E10600; --lg-nba: #C9082A; --lg-afl: #0B3D91; --lg-cricket: #1F7A3A; --lg-epl: #3D195B;
   --lg-mlb: #041E42; --lg-nrl: #00843F; --lg-other: var(--disc); }
-.live-games .live-games-head { cursor: default; }
+.live-games .gr-tabs { display: flex; gap: var(--space-xs); padding: var(--space-sm) var(--space-sm) 0; }
+.live-games .gr-tab { min-height: 36px; padding: 0 var(--space-md); border: 0; border-radius: var(--radius-full); font: inherit;
+  font-size: var(--text-sm); font-weight: 600; color: var(--color-text-secondary); background: var(--color-fill-secondary); cursor: pointer; }
+.live-games .gr-tab:hover { background: var(--color-fill-secondary-hover); }
+.live-games .gr-tab.is-selected { color: var(--color-accent-text); background: var(--color-accent-dim); cursor: default; }
+.live-games .gr-tab:focus-visible, .live-games .gr-b:focus-visible { outline: var(--focus-ring); outline-offset: -3px; }
+.live-games .live-games-head { margin: var(--space-md) var(--space-md) var(--space-xs); font-size: var(--text-md); font-weight: 400;
+  color: var(--color-text-secondary); }
+.live-games .live-games-head b { font-weight: 700; color: var(--color-text-primary); }
 .live-games .live-games-empty { padding: var(--space-sm) var(--space-md); color: var(--color-text-secondary); }
-.live-games .gi-bug { flex: 0 0 128px; width: 128px; height: 50px; display: grid; grid-template-rows: 1fr 1fr; align-items: center; gap: 2px; }
-.live-games .gi-team { display: grid; grid-template-columns: 20px 3.4em 1fr; align-items: center; column-gap: 6px; }
-.live-games .gi-code { font-weight: 700; font-size: var(--text-sm, 14px); }
-.live-games .gi-score { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
-.live-games .gi-title { grid-row: 1 / -1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.live-games .gi-info { border-left: 1px solid var(--color-border); padding-left: var(--space-sm); height: 50px; overflow: hidden; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
-.live-games .gi-rec { color: var(--color-error-text); font-weight: 700; }
-.live-games .badge { display: block; object-fit: contain; }
-.live-games .disc { display: grid; place-items: center; border-radius: 50%; background: var(--disc); color: #fff; font-weight: 800; line-height: 1; }
+.live-games .gr-row { position: relative; height: 92px; }
+.live-games .gr-row + .gr-row { border-top: 1px solid color-mix(in srgb, var(--color-text-primary) 7%, transparent); }
+.live-games .gr-row.fol { background: var(--color-follow-tint); }
+.live-games .gr-b { display: grid; grid-template-columns: minmax(0, 1fr) 100px; align-items: center; width: 100%; height: 100%;
+  padding: 0 var(--space-sm) 0 var(--space-md); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.live-games .gr-b:hover { background: color-mix(in srgb, var(--color-text-primary) 4%, transparent); }
+.live-games .gr-sides { display: flex; flex-direction: column; justify-content: center; gap: 8px; min-width: 0; padding-right: 10px; }
+.live-games .gr-s { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--text-md); font-weight: 600; }
+.live-games .gr-n { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-games .gr-s .star { flex: none; color: var(--color-accent-text); font-size: var(--text-sm); }
+.live-games .gr-sc { flex: none; margin-left: auto; padding-left: 6px; font-size: 17px; font-weight: 800; }
+.live-games .gr-st { display: flex; flex-direction: column; justify-content: center; gap: 4px; align-self: stretch; min-width: 0; padding-left: 10px;
+  border-left: 1px solid color-mix(in srgb, var(--color-text-primary) 7%, transparent); }
+.live-games .gr-1 { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-games .gr-1.live { color: var(--color-error-text); }
+.live-games .gr-2 { font-size: var(--text-xs); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-games .gr-rec { position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; border-radius: 50%; background: #17121C; pointer-events: none; }
+.live-games .gr-rec::after { content: ""; position: absolute; inset: 5px; box-sizing: border-box; border-radius: 50%; border: 2.5px solid var(--color-accent); }
+.live-games .gr-rec.on::after { background: var(--color-accent); }
+.live-games .gr-row:has(.gr-rec) .gr-st { padding-right: 18px; }
+.live-games .badge { display: block; flex: none; object-fit: contain; }
+.live-games .disc { display: grid; flex: none; place-items: center; border-radius: 50%; background: var(--disc); color: #fff; font-weight: 800; line-height: 1; }
+.live-games .lbadge { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: var(--disc); color: #fff;
+  font-size: 9px; font-weight: 800; }
 .live-games .lg-nfl { background: var(--lg-nfl); } .live-games .lg-f1 { background: var(--lg-f1); } .live-games .lg-nba { background: var(--lg-nba); }
 .live-games .lg-afl { background: var(--lg-afl); } .live-games .lg-cricket { background: var(--lg-cricket); } .live-games .lg-epl { background: var(--lg-epl); }
 .live-games .lg-mlb { background: var(--lg-mlb); } .live-games .lg-nrl { background: var(--lg-nrl); } .live-games .lg-other { background: var(--lg-other); }

@@ -1176,50 +1176,70 @@ class ChannelList {
         return !g || SportView.hidden({ known: g.prefs.known, preference: g.prefs.spoilerFree, answer: g.front.spoilerFree === true });
     }
 
-    /** The live games (live, a break, suspended, or on air), followed ones first, each part in the feed's order; the game playing stays listed. */
+    /**
+     * The live games (live, a break, suspended, or on air), followed ones first; each part in the account's sport order
+     * (rule 48: the order of the sports it follows), then the feed's order; the game playing stays listed.
+     */
     liveGames() {
         if (!this.games) return [];
-        const all = this.games.front.games.filter(g => g && !this.games.dropped.has(g.id) && (SportView.showsLive(g) || g.id === this.games.gameId));
-        return [...all.filter(g => g.followed === true), ...all.filter(g => g.followed !== true)];
+        const front = this.games.front;
+        const all = front.games.filter(g => g && !this.games.dropped.has(g.id) && (SportView.showsLive(g) || g.id === this.games.gameId));
+        // the followed sports in the answer's order (sports[], then any only a rail names), as the Sport page reads it
+        const order = [];
+        for (const s of [...(front.sports || []).map(x => x.sport || x.league), ...(front.rails || []).map(r => r.sport || r.league)]) if (s && !order.includes(s)) order.push(s);
+        const rank = (g) => { const i = order.indexOf(g.sport || SportView.sportOf(g.league, null, front)); return i < 0 ? order.length : i; };
+        const byOrder = (list) => list.map((g, i) => ({ g, i })).sort((a, b) => rank(a.g) - rank(b.g) || a.i - b.i).map(x => x.g);
+        return [...byOrder(all.filter(g => g.followed === true)), ...byOrder(all.filter(g => g.followed !== true))];
     }
 
-    /** A team's code in the score bug: the server's abbreviation, else the name's first three letters. */
-    static teamCode(c) {
-        if (c && typeof c.abbreviation === 'string' && c.abbreviation.trim()) return c.abbreviation.trim().toUpperCase();
-        return String((c && c.name) || '').replace(/[^\p{L}\p{N}]/gu, '').slice(0, 3).toUpperCase();
-    }
-
-    /** One game's row: the score bug (badge, code, score per team, fixed columns), the divider, league and clock. A long
-     *  score shows its short part (SportView.splitScore: cricket's runs/wickets, AFL's points); the label has it whole. */
+    /**
+     * One game's row (D-85, Q7 C: the Sport row design, rule 47): both sides (badge or disc, the name, a star right after a
+     * followed one, the score), then the status column: a red dot and the clock while live, and "League · channel" (or
+     * "League · Watching" for the game playing). A followed game is tinted (S4); a recording is the rose mark in the
+     * top-right corner (ring: set to record, filled: recording, rule 14). No row is selected (rule 26): the game playing
+     * says so in words and aria-current. A long score shows its short part (SportView.splitScore); the label has it whole.
+     */
     gameItemHtml(g, { active = false, hide = true, front = null } = {}) {
         const e = UI.escape, V = SportView;
-        const recording = !!(g.recording && g.recording.status);
+        const rec = g.recording && g.recording.status ? g.recording : null;
+        const recording = !!rec;
         const sc = recording ? null : V.scores(g, front, hide);
-        let bug;
         const two = Array.isArray(g.competitors) && g.competitors.length === 2;
+        const names = ((front && front.follows) || []).map(f => f.name);
+        const starred = g.followed === true ? V.followedSides(g, names) : [];
+        let sides;
         if (two) {
-            bug = g.competitors.map((c, i) => `<span class="gi-team">${V.badge(c.name, c.logo, 20, g.league)}`
-                + `<span class="gi-code">${e(ChannelList.teamCode(c))}</span><span class="gi-score">${sc ? e(V.splitScore(sc[i]).main) : ''}</span></span>`).join('');
+            sides = g.competitors.map((c, i) => `<span class="gr-s">${V.badge(c.name, c.logo, 24, g.league)}<span class="gr-n">${e(c.name)}</span>`
+                + `${starred.includes(i) ? V.star() : ''}<span class="gr-sc pig-amount">${sc ? e(V.splitScore(sc[i]).main) : ''}</span></span>`).join('');
         } else {
-            bug = `<span class="gi-title">${e(g.session ? `${g.title} · ${g.session}` : g.title)}</span>`;
+            sides = `<span class="gr-s one">${V.leagueBadge(g.league || '')}<span class="gr-n">${e(g.session ? `${g.title} · ${g.session}` : g.title)}</span>`
+                + `${g.followed === true ? V.star() : ''}</span>`;
         }
+        const live = V.showsLive(g);
         const clock = V.cardClock(g, front, hide, !two);
-        const label = [g.title, recording ? 'Recording' : (sc ? sc.join(' to ') : ''), clock].filter(Boolean).join(', ');
-        return `<div class="channel-item game-item${active ? ' active' : ''}" data-game-id="${e(g.id)}">`
-            + `<div class="gi-bug">${bug}</div>`
-            + `<div class="channel-info gi-info" role="button" tabindex="0" data-key-activate aria-label="${e(`Play ${label}`)}"${active ? ' aria-current="true"' : ''}>`
-            // every row two lines here, the same height (Mark): Recording joins the league line
-            + `<div class="channel-name">${e(g.league || '')}${recording ? '<span class="gi-rec"> · Recording</span>' : ''}</div>`
-            + `<div class="channel-program">${e(clock)}</div>`
-            + '</div></div>';
+        const where = active ? 'Watching' : (g.channels && g.channels[0] && g.channels[0].name) || '';
+        const detail = [g.league, where].filter(Boolean).join(' · ');
+        const recWords = rec ? (rec.status === 'recording' ? 'Recording' : 'Set to record') : '';
+        const label = [g.title, recording ? recWords : (sc ? sc.join(' to ') : ''), clock].filter(Boolean).join(', ');
+        const mark = rec ? `<span class="gr-rec${rec.status === 'recording' ? ' on' : ''}" role="img" aria-label="${e(recWords)}"></span>` : '';
+        return `<div class="gr-row${g.followed === true ? ' fol' : ''}" data-game-id="${e(g.id)}">`
+            + `<button type="button" class="gr-b" aria-label="${e(`Play ${label}`)}"${active ? ' aria-current="true"' : ''}>`
+            + `<span class="gr-sides">${sides}</span>`
+            + `<span class="gr-st"><span class="gr-1${live ? ' live' : ''}">${live ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${e(clock)}</span>`
+            + `<span class="gr-2">${e(detail)}</span></span>`
+            + `</button>${mark}</div>`;
     }
 
-    /** Draw the live games in the channel list's place. */
+    /** Draw the live games in the channel list's place: the Channels / Live games pills, the heading, the rows. */
     renderGames() {
         if (!this.games || !this.container) return;
         const games = this.liveGames(), hide = this.gamesHide(), front = this.games.front;
         this.firstRun?.stop?.();
-        let html = '<div class="channel-list-content live-games"><div class="group-header live-games-head" role="heading" aria-level="2"><span class="group-name">Live games</span></div>';
+        const live = games.filter(g => SportView.showsLive(g)).length;
+        let html = '<div class="channel-list-content live-games">'
+            + '<div class="gr-tabs" role="group" aria-label="Show"><button type="button" class="gr-tab" data-gr-tab="channels">Channels</button>'
+            + '<button type="button" class="gr-tab is-selected" aria-pressed="true">Live games</button></div>'
+            + `<h2 class="live-games-head"><b>Live games</b>${live ? `<span> · <span class="pig-amount">${live}</span> live</span>` : ''}</h2>`;
         if (!games.length) html += '<p class="live-games-empty">No games are live right now.</p>';
         for (const g of games) html += this.gameItemHtml(g, { active: g.id === this.games.gameId, hide, front });
         html += '</div>';
@@ -1227,7 +1247,9 @@ class ChannelList {
         if (!this._gamesWired && this.container.addEventListener) {
             this._gamesWired = true;
             this.container.addEventListener('click', (ev) => {
-                const row = this.games && ev.target && ev.target.closest ? ev.target.closest('[data-game-id]') : null;
+                if (!this.games || !ev.target || !ev.target.closest) return;
+                if (ev.target.closest('[data-gr-tab="channels"]')) { this.endGames(); return; }
+                const row = ev.target.closest('[data-game-id]');
                 if (row) this.playGame(row.getAttribute('data-game-id'));
             });
             // a badge whose logo does not load becomes its monogram disc, as on the Sport page
