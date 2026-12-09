@@ -5,12 +5,15 @@ Current state, then what comes next by issue. Open work lives in [GitHub Issues]
 
 ## Current state
 
-*Overwritten at the end of every session. 24 Nov 2026, speed and efficiency programme: every batch that can be built
-without a device readout or real plays is built and pushed; `tf/411` is tagged for the one TestFlight build.*
+*Overwritten at the end of every session. 8 Dec 2026, the Sport front page redesign (#21, D-84) built and sent to
+TestFlight; the rest below is as of 24 Nov.*
 
-- **Running:** production runs **0886**; server main is **0909** (in `:latest`, reaches production at Mark's next Force
-  Update). `:release` stays **v0579**. Apple main **411**, tagged `tf/411` on 24 Nov (Xcode Cloud numbers it itself;
-  confirm the upload with Mark). Next builds: server **0910**, Apple **412**.
+- **Running:** server main is **0927** (in `:latest`, reaches production at Mark's next Force Update). Apple main **421**,
+  tagged `tf/421` (Xcode Cloud numbers it itself). Next builds: server **0928**, Apple **422**.
+- **Sport front page (#21, D-84, server 0927 + Apple 421):** banner cards per follow from C-Z with server-side spoilers,
+  the live row by competition and sport chips; iPad and iPhone layouts; B2 sport pages. Twelve Codex sign-off rounds on
+  the server's spoiler matching; the cautious rules chosen (F1 results hidden while any F1 recording of the season is
+  unwatched; guide recordings matched by time and every team name) and the last round's leftovers are on #21.
 - **The Guide on Mark's Apple TV:** the "quarter-second press-to-focus gap" in his 382 readout was the readout's own
   fault (each move was timed from the previous press); Apple 402 pairs a move with its own press. On the simulator a
   press reaches focus in about 30 ms. The hang he sees on the device is still unexplained: **ask him for the Guide
