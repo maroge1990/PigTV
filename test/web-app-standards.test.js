@@ -355,3 +355,37 @@ test('Codex 9 (sign-off): the playing mark goes on a row that shows: Favourites 
     cl.currentRenderGroup = 'News';
     assert.equal(group(cl.playingRenderId()), 'News', 'the selected group preferred');
 });
+
+test('Codex 3 (sign-off): Live needs an established live edge: hls.js startup (latency 0, no sync position) is unknown; a new stream resets it', () => {
+    const vm = require('node:vm');
+    const { createDocument } = require('./helpers/fakeDom');
+    const document = createDocument();
+    const btn = document.createElement('button'); btn.id = 'btn-go-live'; document.body.appendChild(btn);
+    document.getElementById = (id) => (id === 'btn-go-live' ? btn : null);
+    const context = vm.createContext({ document, console: { log() {}, warn() {}, error() {} }, navigator: { userAgent: '' },
+        localStorage: { getItem: () => null, setItem() {} }, setTimeout: () => 0, clearTimeout() {}, addEventListener() {} });
+    context.window = context;
+    vm.runInContext(read('js/components/VideoPlayer.js'), context);
+    const player = Object.create(vm.runInContext('VideoPlayer', context).prototype);
+    const range = (end) => (end === null ? { length: 0, end() { throw new Error('empty'); } } : { length: 1, end: () => end });
+    const state = (hls, end, currentTime = 0) => { player.hls = hls; player.video = { seekable: range(end), currentTime }; player.updateLiveButton(); return btn.getAttribute('data-live-state'); };
+    // hls.js as it starts: latency reads 0, liveSyncPosition null, nothing seekable yet
+    assert.equal(state({ latency: 0, liveSyncPosition: null }, null), 'unknown', 'startup is not Live');
+    assert.ok(!btn.classList.contains('at-live'));
+    assert.equal(btn.getAttribute('aria-label'), 'Go to live');
+    // the playlist loaded but the media not yet buffered: still no seekable range
+    assert.equal(state({ latency: 0, liveSyncPosition: 0 }, null), 'unknown');
+    assert.equal(state({ latency: 0, liveSyncPosition: null }, 24), 'unknown', 'a seekable range with no sync position');
+    // established: a sync position and a seekable range
+    assert.equal(state({ latency: 4.1, liveSyncPosition: 117.3 }, 121.3, 117.2), 'live');
+    assert.equal(btn.getAttribute('aria-label'), 'Live');
+    assert.equal(state({ latency: 42, liveSyncPosition: 117.3 }, 121.3, 79), 'behind');
+    // native HLS (no hls.js): an empty or zero-length range is unknown
+    assert.equal(state(null, 0), 'unknown');
+    assert.equal(state(null, 60, 58), 'live');
+    // a stream switch: back to unknown until the new stream shows its edge
+    player.resetLiveEdge();
+    assert.equal(btn.getAttribute('data-live-state'), 'unknown');
+    assert.ok(!btn.classList.contains('at-live'));
+    assert.match(read('js/components/VideoPlayer.js'), /this\.currentStreamUrl = streamUrl;\s*this\.resetLiveEdge\(\);/, 'play() resets it as it starts');
+});

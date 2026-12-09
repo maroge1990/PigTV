@@ -1004,14 +1004,17 @@ class VideoPlayer {
      * How far behind the live edge we are, in seconds. Null when unknown.
      */
     getLiveLatency() {
-        if (this.hls && typeof this.hls.latency === 'number') return this.hls.latency;
-
+        // Codex 3 (sign-off): only an established live edge counts. hls.js reports latency 0 before it has a live
+        // playlist (liveSyncPosition null, nothing seekable), which is not "at the edge": that is unknown.
         const seekable = this.video.seekable;
-        if (seekable && seekable.length > 0) {
-            const end = seekable.end(seekable.length - 1);
-            if (isFinite(end)) return Math.max(0, end - this.video.currentTime);
+        const end = seekable && seekable.length > 0 ? seekable.end(seekable.length - 1) : NaN;
+        const edge = Number.isFinite(end) && end > 0;
+        if (this.hls) {
+            const sync = this.hls.liveSyncPosition;
+            if (!edge || typeof sync !== 'number' || !Number.isFinite(sync) || sync <= 0) return null;
+            return typeof this.hls.latency === 'number' && Number.isFinite(this.hls.latency) ? this.hls.latency : null;
         }
-        return null;
+        return edge ? Math.max(0, end - this.video.currentTime) : null;
     }
 
     /**
@@ -1021,6 +1024,16 @@ class VideoPlayer {
     static liveEdgeState(latency) {
         if (typeof latency !== 'number' || !Number.isFinite(latency)) return 'unknown';
         return latency < 10 ? 'live' : 'behind';
+    }
+
+    /** The Go to live button back to unknown (a stream switch), until the new stream shows its live edge. */
+    resetLiveEdge() {
+        const btn = document.getElementById('btn-go-live');
+        if (!btn) return;
+        btn.classList.remove('at-live');
+        btn.setAttribute('data-live-state', 'unknown');
+        btn.setAttribute('aria-label', 'Go to live');
+        btn.title = 'Go to live';
     }
 
     /** The Go to live button: its words, its accessible name and its style all come from the one state. Unknown is
@@ -1067,6 +1080,7 @@ class VideoPlayer {
         }
         this.currentChannel = channel;
         this.currentStreamUrl = streamUrl;
+        this.resetLiveEdge(); // a new stream: where its live edge is, is unknown until it says
         // A fresh selection gets its own single audio-re-encode retry; the retry
         // itself does not (that is what stops it looping).
         if (!options.isRetry) {
