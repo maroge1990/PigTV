@@ -230,3 +230,41 @@ test('N7 (D-85): a provider\'s live flag on a programme not yet on air is grey "
     assert.doesNotMatch(html.slice(html.indexOf('Programmes')), /live-dot/);
     assert.match(html, /<span class="search-live"><span class="live-dot" aria-hidden="true"><\/span>Live<\/span> On Now Game/);
 });
+
+test('Codex 10: an open Search redraws at the next airing boundary (focus kept) and checks again before tuning', async () => {
+    const { panel, context, document, played } = browser();
+    let clock = Date.UTC(2026, 11, 10, 9, 0);
+    context.SearchPanel.now = () => clock;
+    const timers = [];
+    context.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+    context.clearTimeout = () => {};
+    const toasts = []; context.UI.toast = (m) => toasts.push(m);
+    const M = 60000;
+    panel.query = 'news';
+    panel.answer = { q: 'news', programmes: [
+        { channel, title: 'Ending', start: clock - 30 * M, end: clock + 2 * M },
+        { channel, title: 'Starting', start: clock + M, end: clock + 31 * M }] };
+    panel.open(null);
+    const results = () => document.getElementById('global-search-results');
+    const watch = (i) => results().querySelector(`[data-action="watch"][data-kind="programme"][data-index="${i}"]`);
+    assert.ok(watch(0), 'Ending is on now: Watch');
+    assert.equal(watch(1), null, 'Starting is not yet');
+    const next = () => timers.filter(t => t.ms > 1000).pop();
+    assert.equal(next().ms, M + 50, 'the next boundary: Starting begins in a minute');
+    // it starts: Watch appears, without a new search
+    clock += M + 50; next().fn();
+    assert.ok(watch(1), 'Starting: Watch at its start');
+    assert.equal(next().ms, M, 'then Ending ends');
+    // Ending ends while its Watch has focus: the row redraws, focus goes to its Record
+    watch(0).focus();
+    clock += M; next().fn();
+    assert.equal(watch(0), null, 'Ending: no Watch after its end');
+    assert.equal(document.activeElement.getAttribute('data-action'), 'record');
+    assert.equal(document.activeElement.getAttribute('data-index'), '0');
+    // drawn before the end and chosen after: nothing tunes
+    panel.answer.programmes[1].end = clock - 1;
+    await panel.act('watch', 'programme', 1);
+    assert.deepEqual(played, []);
+    assert.match(toasts[0], /Starting isn’t on now\./);
+    panel.close();
+});

@@ -41,7 +41,7 @@ class SearchPanel {
 
     open(opener) {
         if (this.dialog && this.dialog.isOpen()) { this.input?.focus(); return this.dialog; }
-        const dialog = UI.dialog.create({ title: 'Search', className: 'search-window', onClose: () => { this.dialog = null; } });
+        const dialog = UI.dialog.create({ title: 'Search', className: 'search-window', onClose: () => { this.dialog = null; clearTimeout(this._boundary); this._boundary = null; } });
         this.dialog = dialog;
         dialog.body.innerHTML = `
       <div class="search-layout">
@@ -102,6 +102,45 @@ class SearchPanel {
     render() {
         if (this.recentEl) this.recentEl.innerHTML = this.query.trim().length >= SearchPanel.MIN_CHARS ? '' : this.recentHtml(SearchPanel.recent());
         if (this.resultsEl) this.resultsEl.innerHTML = this.resultsHtml();
+        this.scheduleBoundary();
+    }
+
+    /** The clock the rows are drawn by (a test sets it). */
+    static now() { return Date.now(); }
+
+    /** Codex 10: the next time a row's on-air state changes (an airing starts or ends) after `now`, or null. */
+    nextBoundary(now) {
+        const a = this.answer;
+        if (!a) return null;
+        const times = [];
+        for (const ev of a.events || []) { const ch = (ev.channels || [])[0]; times.push(ch?.start ?? ev.start, ch?.end ?? ev.end); }
+        for (const p of a.programmes || []) times.push(p.start, p.end);
+        const next = times.filter((t) => Number.isFinite(t) && t > now);
+        return next.length ? Math.min(...next) : null;
+    }
+
+    /** While the window is open, redraw the rows at the next boundary, so Live and Watch never go stale. */
+    scheduleBoundary() {
+        clearTimeout(this._boundary);
+        this._boundary = null;
+        if (!this.dialog || !this.answer) return;
+        const now = SearchPanel.now(), at = this.nextBoundary(now);
+        if (at === null) return;
+        this._boundary = setTimeout(() => this.refreshAtBoundary(), Math.min(at - now + 50, 2147483647));
+    }
+
+    /** The boundary: redraw, keeping keyboard focus on the same button (its row's other action if it went; else the box). */
+    refreshAtBoundary() {
+        this._boundary = null;
+        if (!this.dialog) return;
+        const el = typeof document !== 'undefined' ? document.activeElement : null;
+        const key = el && this.resultsEl && this.resultsEl.contains(el) && el.getAttribute && el.getAttribute('data-action')
+            ? { action: el.getAttribute('data-action'), kind: el.getAttribute('data-kind'), index: el.getAttribute('data-index') } : null;
+        this.render();
+        if (!key) return;
+        const at = `[data-kind="${key.kind}"][data-index="${key.index}"]`;
+        const target = this.resultsEl.querySelector(`[data-action="${key.action}"]${at}`) || this.resultsEl.querySelector(`[data-action]${at}`) || this.input;
+        if (target && typeof target.focus === 'function') target.focus();
     }
 
     recentHtml(list) {
@@ -133,10 +172,10 @@ class SearchPanel {
     }
 
     hitHtml(kind, item, i) {
-        const now = Date.now();
+        const now = SearchPanel.now();
         const e = UI.escape;
         // D-85 (S5): a per-row action is always secondary, so a page of results shows no rose button
-        const button = (action, label) => `<button type="button" class="btn btn-secondary btn-sm" data-action="${action}" data-kind="${kind}" data-index="${i}">${label}</button>`;
+        const button = (action, label) => `<button type="button" class="btn btn-secondary btn-sm" id="search-${action}-${kind}-${i}" data-action="${action}" data-kind="${kind}" data-index="${i}">${label}</button>`;
         const logo = (src) => (src ? `<img class="search-hit-logo" src="${e(src)}" alt="" loading="lazy">` : '<span class="search-hit-logo" aria-hidden="true"></span>');
         const when = (start, end) => (start <= now && end > now ? `On now · until ${UI.clock(end)}` : UI.dateRange(start, end));
         const row = (image, title, meta, badges, actions) => `${image}<div class="search-hit-text"><p class="search-hit-title">${badges}${e(title)}</p>`
@@ -215,6 +254,13 @@ class SearchPanel {
         if (action === 'watch') {
             const ch = kind === 'channel' ? item : kind === 'event' ? (item.channels || [])[0] : item.channel;
             if (!ch) return;
+            // Codex 10: the row may have been drawn before its airing ended: still on now, or nothing tunes
+            if (kind !== 'channel') {
+                const now = SearchPanel.now();
+                const start = kind === 'event' ? (ch.start ?? item.start) : item.start;
+                const end = kind === 'event' ? (ch.end ?? item.end) : item.end;
+                if (!(start <= now && end > now)) { UI.toast(`${item.title} isn’t on now.`); this.render(); return; }
+            }
             this.close();
             return this.app?.epgGuide?.playChannel(ch.name, ch.id, ch.sourceId);
         }
@@ -237,7 +283,7 @@ class SearchPanel {
         await guide.loadSchedules();
         return guide.showProgramDetails({
             title: item.title || '', description: kind === 'programme' ? [item.episode, item.subtitle].filter(Boolean).join(' · ') : '',
-            start: new Date(start).toISOString(), stop: new Date(end).toISOString(), recordable: String(end > Date.now()),
+            start: new Date(start).toISOString(), stop: new Date(end).toISOString(), recordable: String(end > SearchPanel.now()),
             sourceId: String(ch.sourceId), channelId: String(ch.id), channelName: ch.name || '', channelLogo: ch.logo || ''
         });
     }
