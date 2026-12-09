@@ -91,6 +91,9 @@ test('the groups in order (Teams, Games, Programmes, Channels, Recordings), badg
     assert.match(html, /data-action="watch" data-kind="channel" data-index="0"/);
     assert.match(html, /data-action="play" data-kind="recording" data-index="1"/);
     assert.match(html, /search-badge-rec">REC/);
+    // D-85 (S5): a page of results has no rose button; every row action is secondary
+    assert.doesNotMatch(html, /btn-primary/);
+    assert.equal((html.match(/class="btn btn-secondary btn-sm"/g) || []).length, (html.match(/data-action=/g) || []).length);
 });
 
 test('empty states: a hint before typing, recent searches beside it, and "Nothing found for …"', () => {

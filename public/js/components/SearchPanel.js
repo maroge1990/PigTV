@@ -135,14 +135,15 @@ class SearchPanel {
     hitHtml(kind, item, i) {
         const now = Date.now();
         const e = UI.escape;
-        const button = (action, label, primary) => `<button type="button" class="btn ${primary ? 'btn-primary' : 'btn-secondary'} btn-sm" data-action="${action}" data-kind="${kind}" data-index="${i}">${label}</button>`;
+        // D-85 (S5): a per-row action is always secondary, so a page of results shows no rose button
+        const button = (action, label) => `<button type="button" class="btn btn-secondary btn-sm" data-action="${action}" data-kind="${kind}" data-index="${i}">${label}</button>`;
         const logo = (src) => (src ? `<img class="search-hit-logo" src="${e(src)}" alt="" loading="lazy">` : '<span class="search-hit-logo" aria-hidden="true"></span>');
         const when = (start, end) => (start <= now && end > now ? `On now · until ${UI.clock(end)}` : UI.dateRange(start, end));
         const row = (image, title, meta, badges, actions) => `${image}<div class="search-hit-text"><p class="search-hit-title">${badges}${e(title)}</p>`
             + `${meta ? `<p class="search-hit-meta">${meta}</p>` : ''}</div><div class="search-hit-actions">${actions}</div>`;
         if (kind === 'team') {
             return row(logo(item.logo), item.name, e(item.league), '',
-                item.followed ? '<span class="search-hit-note">Following</span>' : button('follow', 'Follow', true));
+                item.followed ? '<span class="search-hit-note">Following</span>' : button('follow', 'Follow'));
         }
         if (kind === 'event') {
             const ch = (item.channels || [])[0];
@@ -150,7 +151,7 @@ class SearchPanel {
             const onNow = start <= now && end > now;
             const meta = `${e(item.league || 'Sport')} · ${e(when(start, end))}${ch ? ` · ${e(ch.name)}` : ''}`;
             return row(logo(ch?.logo), item.title, meta, onNow ? SearchPanel.badge('live') : '',
-                (onNow && ch ? button('watch', 'Watch', true) : '') + (ch ? button('record', 'Record', !onNow) : ''));
+                (onNow && ch ? button('watch', 'Watch') : '') + (ch ? button('record', 'Record') : ''));
         }
         if (kind === 'programme') {
             const ch = item.channel || {};
@@ -159,15 +160,15 @@ class SearchPanel {
             const episode = [item.episode, item.subtitle].filter(Boolean).map(e).join(' · ');
             const meta = [episode, e(when(item.start, item.end)), e(ch.name || '')].filter(Boolean).join(' · ');
             return row(logo(item.image || ch.logo), item.title, meta, badges,
-                (onNow ? button('watch', 'Watch', true) : '') + button('record', 'Record', !onNow));
+                (onNow ? button('watch', 'Watch') : '') + button('record', 'Record'));
         }
         if (kind === 'channel') {
             const meta = item.number !== null && item.number !== undefined ? `Channel ${e(item.number)}` : '';
-            return row(logo(item.logo), item.name, meta, '', button('watch', 'Watch', true));
+            return row(logo(item.logo), item.name, meta, '', button('watch', 'Watch'));
         }
         const status = item.status === 'recording' ? 'Recording now' : (item.started_at ? `Recorded ${UI.date(item.started_at)}` : 'Recorded');
         return row(logo(item.image || item.channel_logo), item.title, `${e(status)}${item.channel_name ? ` · ${e(item.channel_name)}` : ''}`,
-            item.status === 'recording' ? SearchPanel.badge('rec') : '', button('play', 'Play', true));
+            item.status === 'recording' ? SearchPanel.badge('rec') : '', button('play', 'Play'));
     }
 
     static badge(kind) {

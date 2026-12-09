@@ -43,6 +43,9 @@
   --color-accent-rgb: 239, 122, 174;
   --color-accent-hover: #F6B7D4;
   --color-accent-dim: rgba(239, 122, 174, 0.14);
+  /* D-85 (rule 33, Q4 A): a secondary control is a translucent fill, never outlined: 10 % white on dark. */
+  --color-fill-secondary: rgba(255, 255, 255, 0.10);
+  --color-fill-secondary-hover: rgba(255, 255, 255, 0.16);
 
   --color-success: #10b981;
   --color-warning: #f59e0b;
@@ -66,6 +69,8 @@
   --media-text-secondary: #A79FAE;
   --media-accent: #EF7AAE;
   --media-accent-dim: rgba(239, 122, 174, 0.14);
+  --media-fill-secondary: rgba(255, 255, 255, 0.10);
+  --media-fill-secondary-hover: rgba(255, 255, 255, 0.16);
   --media-raised: #251E2E;
   --media-boundary: #7E7589;
   --media-panel: rgba(30, 25, 37, 0.88);
@@ -158,6 +163,9 @@
   --color-control-border: #857B8D;
   --color-accent-hover: #B02356;
   --color-accent-dim: rgba(214, 51, 108, 0.14);
+  /* D-85 (Q4 A): 6 % black on light. */
+  --color-fill-secondary: rgba(28, 22, 32, 0.06);
+  --color-fill-secondary-hover: rgba(28, 22, 32, 0.10);
 
   --color-success: #0F8A5F;
   --color-warning: #B4690E;
@@ -457,10 +465,9 @@ h4 {
   gap: var(--space-sm);
 }
 
+/* D-85 (S5): not the screen's primary, so hover is a neutral step, never rose. */
 .channel-toggle-btn:hover {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  box-shadow: var(--shadow-glow);
+  background: var(--color-hover-raised);
 }
 
 .channel-toggle-btn .icon {
@@ -967,9 +974,13 @@ video::cue {
 }
 
 .player-prompt .btn-secondary {
-  background: transparent;
+  background: var(--media-fill-secondary);
   color: var(--media-text);
-  border: 1px solid var(--media-boundary);
+  border-color: transparent;
+}
+
+.player-prompt .btn-secondary:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--media-fill-secondary-hover);
 }
 
 /* Fullscreen mode for video container */
@@ -1461,14 +1472,15 @@ kbd {
   box-shadow: var(--shadow-glow);
 }
 
+/* D-85 (rule 33): a translucent fill, no outline (the transparent border keeps its size). */
 .btn-secondary {
-  background: var(--color-bg-tertiary);
+  background: var(--color-fill-secondary);
   color: var(--color-text-primary);
-  border: 1px solid var(--color-border);
+  border: 1px solid transparent;
 }
 
 .btn-secondary:hover:not(:disabled, [aria-disabled="true"]) {
-  background: var(--color-hover-raised);
+  background: var(--color-fill-secondary-hover);
 }
 
 .btn-ghost {
@@ -1991,8 +2003,9 @@ body.ui-dialog-open {
   color: var(--color-text-muted);
 }
 
+/* D-85 (S7): the error is a tint and its words, never a red outline. */
 .state-error {
-  border-color: var(--color-error);
+  background: color-mix(in srgb, var(--color-error) 10%, var(--color-bg-secondary));
 }
 
 .state-block-action {
@@ -2052,7 +2065,8 @@ body.ui-dialog-open {
 }
 
 .first-run-step.is-current .first-run-mark {
-  border-color: var(--color-accent);
+  background: var(--color-accent-dim);
+  border-color: transparent;
   color: var(--color-accent-text);
 }
 
@@ -3265,16 +3279,16 @@ body.ui-dialog-open {
   align-items: center;
   justify-content: center;
   background: rgba(0, 0, 0, 0.6);
-  border: 2px solid rgba(255, 255, 255, 0.3);
+  border: none;
   border-radius: var(--radius-full);
   color: var(--media-white);
   cursor: pointer;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+  transition: background-color var(--transition-fast), transform var(--transition-fast);
 }
 
+/* D-85 (rule 35): hover changes the fill, never a ring. */
 .watch-center-play:hover {
   background: rgba(0, 0, 0, 0.8);
-  border-color: rgba(255, 255, 255, 0.5);
   transform: translate(-50%, -50%) scale(1.1);
 }
 
@@ -3581,13 +3595,6 @@ body.ui-dialog-open {
   display: none;
 }
 
-/* D-67: a measured 4K channel's badge is the accent (D-65) */
-.quality-badge.top {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: var(--color-on-accent);
-}
-
 /* Watch Header Bar (Title + Transcode Status) */
 /* Moved to original definition around line 3311 */
 
@@ -3681,7 +3688,7 @@ body.ui-dialog-open {
 .rec-tags .rec-meta { margin-top: 0; }
 .rec-tag { display: inline-flex; align-items: center; gap: var(--space-xs); padding: var(--space-2xs) var(--space-sm); font-size: var(--text-xs);
   font-weight: 600; line-height: 1.4; white-space: nowrap; color: var(--color-text-secondary); background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border); border-radius: var(--radius-full); }
+  border: 1px solid transparent; border-radius: var(--radius-full); }
 .rec-tag.is-ok { color: var(--color-success-text); background: color-mix(in srgb, var(--color-success) 12%, transparent); border-color: transparent; }
 .rec-tag.is-ok::before { content: "\2713" / ""; }
 .rec-tag.is-live { color: var(--color-error-text); background: color-mix(in srgb, var(--color-error) 14%, transparent); border-color: transparent; }
@@ -4634,6 +4641,8 @@ input[aria-invalid] { border-color: var(--color-error); }
     --media-panel: var(--media-raised);
     --media-panel-strong: var(--media-raised);
     --color-accent-dim: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg-secondary));
+    --color-fill-secondary: color-mix(in srgb, var(--color-text-primary) 10%, var(--color-bg-secondary));
+    --color-fill-secondary-hover: color-mix(in srgb, var(--color-text-primary) 16%, var(--color-bg-secondary));
   }
 
   .ui-dialog::backdrop,

@@ -1,0 +1,102 @@
+'use strict';
+// D-85 (#377): the app-wide standards on the web, outside Sport. One rose button at rest and secondary controls a
+// translucent fill with no outline (S5, rule 33); only focus draws a ring (S7, rule 35); quality badges neutral.
+// The CSS is read rule by rule (selectors and their declarations), comments removed.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const PUBLIC = path.join(__dirname, '..', 'public');
+const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
+const noComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+
+/** Every rule of a stylesheet as { media, selectors, body } (nested @media/@supports walked, other at-rules skipped). */
+function rules(file) {
+    const css = noComments(read(file));
+    const out = [];
+    let i = 0;
+    const walk = (media, end) => {
+        while (i < end) {
+            const open = css.indexOf('{', i);
+            if (open < 0 || open >= end) { i = end; return; }
+            const head = css.slice(i, open).trim();
+            if (head.startsWith('@media') || head.startsWith('@supports')) {
+                i = open + 1;
+                let depth = 1, j = i;
+                while (depth && j < css.length) { if (css[j] === '{') depth++; else if (css[j] === '}') depth--; j++; }
+                walk(head.startsWith('@media') ? head : media, j - 1);
+                i = j;
+            } else if (head.startsWith('@')) {
+                let depth = 1, j = open + 1;
+                while (depth && j < css.length) { if (css[j] === '{') depth++; else if (css[j] === '}') depth--; j++; }
+                i = j;
+            } else {
+                const close = css.indexOf('}', open);
+                out.push({ media, selectors: head.split(/,(?![^(]*\))/).map(s => s.replace(/\s+/g, ' ').trim()), body: css.slice(open + 1, close) });
+                i = close + 1;
+            }
+        }
+    };
+    walk('', css.length);
+    return out;
+}
+const SHEETS = { main: rules('css/main.css'), player: rules('css/player.css'), sport: rules('css/sport.css') };
+/** The declarations of every rule naming `selector` exactly (outside @media unless `media` is given). */
+const body = (sheet, selector, media = '') => SHEETS[sheet].filter(r => r.selectors.includes(selector) && (media === null || r.media === media)).map(r => r.body).join(';');
+const decl = (b, prop) => [...b.matchAll(new RegExp(`(?:^|[;{\\s])${prop}\\s*:\\s*([^;]+)`, 'g'))].map(m => m[1].trim());
+
+test('P4 (Q4 A): the translucent secondary fill is a token: 10 % white on dark, 6 % black on light, with a hover step', () => {
+    const dark = body('main', ':root'), light = body('main', '[data-theme="light"]');
+    assert.deepEqual(decl(dark, '--color-fill-secondary'), ['rgba(255, 255, 255, 0.10)']);
+    assert.deepEqual(decl(light, '--color-fill-secondary'), ['rgba(28, 22, 32, 0.06)']);
+    assert.equal(decl(dark, '--color-fill-secondary-hover').length, 1);
+    assert.equal(decl(light, '--color-fill-secondary-hover').length, 1);
+    assert.equal(decl(dark, '--media-fill-secondary').length, 1, 'and one for controls over video, the same in both themes');
+});
+
+test('rule 33: a secondary button is the translucent fill with no visible outline; hover steps the fill', () => {
+    const b = body('main', '.btn-secondary');
+    assert.deepEqual(decl(b, 'background'), ['var(--color-fill-secondary)']);
+    assert.match(decl(b, 'border').join(), /transparent/, 'the border is kept for size but not drawn');
+    const hover = body('main', '.btn-secondary:hover:not(:disabled, [aria-disabled="true"])');
+    assert.deepEqual(decl(hover, 'background'), ['var(--color-fill-secondary-hover)']);
+    const prompt = body('main', '.player-prompt .btn-secondary');
+    assert.deepEqual(decl(prompt, 'background'), ['var(--media-fill-secondary)'], 'over video too');
+    assert.doesNotMatch(prompt, /border:\s*1px solid var/);
+});
+
+test('S5: the mobile channel toggle is not a primary, so its hover is neutral, never rose or glowing', () => {
+    const b = body('main', '.channel-toggle-btn:hover');
+    assert.doesNotMatch(b, /--color-accent|--shadow-glow/);
+    assert.deepEqual(decl(b, 'background'), ['var(--color-hover-raised)']);
+});
+
+test('S7 / rule 35: the big play button has no border, and its hover changes the fill only', () => {
+    assert.deepEqual(decl(body('main', '.watch-center-play'), 'border'), ['none']);
+    const hover = body('main', '.watch-center-play:hover');
+    assert.doesNotMatch(hover, /border|outline|box-shadow/);
+});
+
+test('S7: state is fill and words, not an outline: tags, the first-run step, error blocks and notices', () => {
+    assert.match(decl(body('main', '.rec-tag'), 'border').join(), /transparent/, 'a neutral tag has no drawn border');
+    const current = body('main', '.first-run-step.is-current .first-run-mark');
+    assert.doesNotMatch(current, /border-color:\s*var\(--color-accent/);
+    assert.deepEqual(decl(current, 'background'), ['var(--color-accent-dim)']);
+    const error = body('main', '.state-error');
+    assert.doesNotMatch(error, /border/);
+    assert.match(error, /background:[^;]*--color-error/);
+    const notice = body('player', '.player-notice-error');
+    assert.doesNotMatch(notice, /border/);
+    assert.match(notice, /background:[^;]*--color-error/);
+});
+
+test('UHD and SD quality badges are neutral: a measured 4K badge is no longer rose', () => {
+    const all = Object.values(SHEETS).flat().filter(r => r.selectors.some(s => /\.quality-badge/.test(s)));
+    for (const r of all) assert.doesNotMatch(r.body, /--color-accent/, r.selectors.join());
+});
+
+test('S5: no search result row carries a rose button: every row action is secondary', () => {
+    const src = read('js/components/SearchPanel.js');
+    assert.doesNotMatch(src, /btn-primary/);
+});

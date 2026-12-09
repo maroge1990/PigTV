@@ -77,8 +77,9 @@
   display: none;
 }
 
+/* D-85 (S7): an error notice is a red tint and its words, no red outline. */
 .player-notice-error {
-  border-color: var(--color-error);
+  background: color-mix(in srgb, var(--color-error) 24%, var(--media-panel-strong));
 }
 
 /* A favourite channel's heart is pink, as in the channel list. */
