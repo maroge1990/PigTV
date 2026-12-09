@@ -344,7 +344,8 @@ function gameEvent(game, { competition, team }) {
 function pick(list) {
     const byStart = (a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id));
     const allFinished = list.filter(e => e.status === 'finished').sort(byStart);
-    const live = list.filter(e => e.status === 'live').sort(byStart);
+    // Codex round 47 (low): never more than MAX_EVENTS, live ones included
+    const live = list.filter(e => e.status === 'live').sort(byStart).slice(0, MAX_EVENTS);
     const allAhead = list.filter(e => e.status === 'scheduled').sort(byStart);
     const room = Math.max(0, MAX_EVENTS - live.length);
     const aheadWanted = Math.max(room - Math.min(MAX_FINISHED, allFinished.length), 0);
@@ -418,7 +419,8 @@ async function teamLadder(follow, { src }, sportLeagues) {
             const year = Number(page.season?.year);
             return slice ? { ladder: { rows: slice }, prefixes: ['espn:football/nfl:'], color: page.teams[abbr]?.color || null,
                 since: Number.isInteger(year) ? Date.UTC(year, 6, 1) : undefined,
-                names: Object.values(page.teams || {}).flatMap(nflAliases) } : null;
+                // Codex round 47 (high): a title that names the league ("NFL: GB at SF") counts, whatever its codes
+                names: ['NFL', 'National Football League', ...Object.values(page.teams || {}).flatMap(nflAliases)] } : null;
         }
         const leaguePage = require('./sportPageLeague');
         const candidates = [...new Set([follow.league, ...sportLeagues])].filter(l => leaguePage.leagueOf(l) === l).slice(0, 2);
@@ -484,7 +486,10 @@ async function f1Banner(follow, ctx) {
     const listed = new Set(events.map(e => norm(e.name)));
     for (const next of f1?.facts?.ahead || []) {
         if (!Number.isFinite(next.start) || next.start <= now || listed.has(norm(next.name))) continue;
-        events.push(raceEvent({ id: `f1:weekend:${next.eventId}`, name: next.name, start: next.start, status: 'scheduled', result: null, sessions: [] }));
+        // Codex round 47 (medium): no card and no sessions yet, so nothing to match a recording to: an empty watch state
+        // (the broad F1 matcher gave a São Paulo tile the Mexico City replay's dot)
+        const row = raceEvent({ id: `f1:weekend:${next.eventId}`, name: next.name, start: next.start, status: 'scheduled', result: null, sessions: [] });
+        events.push({ ...row, match: row.id });
     }
     let ladder = null;
     // Codex round 1 (medium): a points session (race, sprint) whose C-R card (the account's delayed view) is behind the
@@ -604,4 +609,4 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
 /** Tests: forget the cached schedules. */
 function reset() { schedules.reset(); }
 
-module.exports = { banners, finish, watchIndex, watchOf, fromSchedule, around, reset, fetcher, WAIT_MS };
+module.exports = { banners, finish, watchIndex, watchOf, fromSchedule, around, pick, reset, fetcher, WAIT_MS };

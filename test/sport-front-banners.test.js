@@ -786,7 +786,30 @@ test('Mark 9 Dec: an NFL follow\'s table, its colour, and a guard that a place n
     // the NFL: a team's nickname, full name or code in a title; a game of this season
     for (const r of [rec(124, null, { title: 'Dolphins at Bills', started_at: recent }), rec(125, null, { title: 'New England Patriots v Jets', started_at: recent }),
         rec(126, null, { title: 'NFL: MIA v BUF', started_at: recent }), rec(127, 'espn:football/nfl:401800', { started_at: Date.UTC(2026, 8, 20) }),
-        rec(128, null, { title: 'Dolphins at Bills', started_at: null })]) {
+        rec(128, null, { title: 'Dolphins at Bills', started_at: null }),
+        // Codex round 47 (high): the league named, whatever the codes
+        rec(129, null, { title: 'NFL: NO at SF', started_at: recent }), rec(130, null, { title: 'National Football League: Week 14', started_at: recent })]) {
         assert.equal((await run([r])).ladder, null, r.title || r.gameId);
     }
+});
+
+test('Codex round 47 (medium): a coming F1 weekend from the calendar has no watch state, whatever F1 recording is near it', async () => {
+    const page = () => { const p = f1Page(); p.facts.ahead = [{ eventId: '601', name: 'Australian Grand Prix', start: NOW + 90 * DAY }]; return p; };
+    const near = NOW + 90 * DAY - 4 * DAY;
+    const recordings = [rec(140, null, { title: 'Formula 1: Grand Prix replay', started_at: near, program_start: near, channel_name: 'Kayo' }),
+        rec(141, null, { title: 'Formula 1: Grand Prix', started_at: NOW + 90 * DAY, program_start: NOW + 90 * DAY })];
+    const out = (await banners({ f1Page: async () => page(), recordings })).banners[0];
+    const next = out.events.find(e => e.id === 'f1:weekend:601');
+    assert.ok(next);
+    assert.equal(next.watch.state, 'none');
+    assert.equal(next.watch.recordingId ?? null, null);
+});
+
+test('Codex round 47 (low): ten live events still make a bar of nine', () => {
+    const { pick } = load('services/sportFrontBanners');
+    const live = Array.from({ length: 10 }, (_, i) => ({ id: `l${i}`, start: NOW - i * 60_000, status: 'live' }));
+    const finished = [1, 2].map(n => ({ id: `f${n}`, start: NOW - n * DAY, status: 'finished' }));
+    const out = pick([...finished, ...live, { id: 'a', start: NOW + DAY, status: 'scheduled' }]);
+    assert.equal(out.length, 9);
+    assert.ok(out.every(e => e.status === 'live'), 'live first');
 });
