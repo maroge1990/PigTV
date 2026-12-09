@@ -40,11 +40,12 @@ async function harness({ phone = false, api = {} } = {}) {
 }
 const items = (html) => [...html.matchAll(/data-act="([\w-]+)" data-id="[^"]*"[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span><b>([^<]+)<\/b>/g)].map(m => [m[1], m[2]]);
 
-test('every card still to come has its "⋯" beside it (after it in keyboard order); a finished game has none', () => {
+test('every row still to come has its "⋯" beside it (after it in keyboard order); a finished game has none', () => {
     const { V } = browser();
-    const html = V.front(ctx(V, front(), { links: true }));
-    assert.match(html, /<div class="gitem has-more" data-game="nxt"><button type="button" class="gcard[^"]*" data-act="game"[\s\S]*?<\/button><button type="button" class="more-btn" data-act="more" data-id="nxt" data-key="more:nxt" aria-haspopup="menu" aria-expanded="false" aria-label="More options for Newcastle v Tottenham"><span aria-hidden="true">⋯<\/span><\/button><\/div>/);
-    assert.match(html, /<div class="gitem" data-game="avl">/, 'a result: no menu');
+    const f = front(), c = ctx(V, f, { links: true });
+    const html = V.front(c);
+    assert.match(html, /<div class="xrow[^"]*"><button type="button" class="xb" data-act="game" data-id="nxt"[\s\S]*?<\/button><button type="button" class="more-btn" data-act="more" data-id="nxt" data-key="more:nxt" aria-haspopup="menu" aria-expanded="false" aria-label="More options for Newcastle v Tottenham"><span aria-hidden="true">⋯<\/span><\/button><\/div>/);
+    assert.doesNotMatch(V.xrow(V.cardItem(f.games.find(g => g.id === 'avl'), c, { code: true })), /more-btn/, 'a result: no menu');
     assert.match(html, /data-act="record-menu" aria-haspopup="menu" data-id="ars" data-key="hero:record">/, 'the hero\'s Record opens the menu');
 });
 

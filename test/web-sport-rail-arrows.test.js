@@ -7,13 +7,14 @@ const assert = require('node:assert/strict');
 const { browser, answer, ctx, page } = require('./helpers/sportWeb');
 const { rulesFor } = require('./helpers/sportCss');
 
-test('a wide front page draws ‹ › around each league rail, hidden until the page measures it; a phone draws none', () => {
+test('round 50 (rule 48): the front page\'s sections are rows, not rails, so it draws no ‹ ›; a league rail still has them', () => {
     const { V } = browser();
-    const html = V.front(ctx(V, answer()));
+    assert.doesNotMatch(V.front(ctx(V, answer())), /rail-arrow|class="rail"/);
+    assert.doesNotMatch(V.front(ctx(V, answer(), { phone: true })), /rail-arrow/);
+    const a = answer();
+    const html = V.railHtml("EPL", "Premier League", "", ctx(V, a));
     assert.match(html, /<div class="rail-wrap"><button type="button" class="rail-arrow prev" data-act="rail-prev" data-key="rail-prev:EPL" aria-label="Earlier games, Premier League" hidden><svg[\s\S]*?<\/button><div class="rail" data-rail="EPL">/);
     assert.match(html, /<button type="button" class="rail-arrow next" data-act="rail-next" data-key="rail-next:EPL" aria-label="More games, Premier League" hidden>/);
-    const phone = V.front(ctx(V, answer(), { phone: true }));
-    assert.doesNotMatch(phone, /rail-arrow/);
 });
 
 test('the tennis page\'s rails have them too', () => {

@@ -37,7 +37,8 @@ test('the banner\'s buttons, the stale notice, "Also in your sports", rounded fi
     assert.match(pill, /color:\s*var\(--color-text-secondary\)/);
     assert.match(pill, /font-size:\s*15px/);
     assert.match(rulesFor('.sp .pill.primary'), /inset 0 1px 0 rgba\(255, 255, 255, \.25\)/);
-    assert.match(rulesFor('.sp .sp-stale'), /inset 0 0 0 1px var\(--color-warning\)/);
+    assert.match(rulesFor('.sp .sp-stale'), /background:\s*color-mix\(in srgb, var\(--color-warning\) 12%/, 'S7: a tint, no inset ring');
+    assert.doesNotMatch(rulesFor('.sp .sp-stale'), /inset/);
     assert.match(rulesFor('.sp:not(.is-phone) .also button.b'), /background:\s*none[^]*color:\s*var\(--color-accent-text\)/);
     assert.match(rulesFor('.sp .sc'), /font-family:\s*ui-rounded/);
     assert.match(rulesFor('.sp .hero .htitle'), /font-size:\s*28px/);

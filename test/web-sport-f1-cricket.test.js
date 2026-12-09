@@ -57,7 +57,7 @@ test('Formula 1\'s session plays, waits and records as a game on its channel\'s 
     const p = page(b, { setLocation() {} });
     await p.show('Motorsport/F1');
     await new Promise(setImmediate); await new Promise(setImmediate);
-    assert.match(p.root.innerHTML, /<h2 class="visually-hidden">F1<\/h2>/, 'on a computer the banner holds the back button');
+    assert.match(p.root.innerHTML, /<h2 class="xtitle">Motorsport<\/h2>[\s\S]*?<button type="button" class="xpill on" data-act="pill" data-league="F1"/, 'round 50: the sport\'s title, F1\'s pill chosen');
     const race = p.game('f1s:race');
     assert.equal(race.title, 'Mexico City GP · Race');
     await p.record('f1s:race');

@@ -59,7 +59,7 @@ const SportView = (() => {
         return typeof path === 'string' && /^\/api\/logo\/[A-Za-z0-9_.-]+$/.test(path) && !path.includes('..') ? path : null;
     }
 
-    /** #326: the status as iOS words it (`statusLabel`), in capitals: "FINAL", "LIVE", "CANCELLED", "STATUS UNAVAILABLE". */
+    /** #326: the status as iOS words it (`statusLabel`), in capitals: "FINAL", "CANCELLED", "STATUS UNAVAILABLE"; live is "Live" (S1: no LIVE badge). */
     function statusWord(g) {
         switch (g.status) {
             case 'finished': return 'FINAL';
@@ -69,7 +69,7 @@ const SportView = (() => {
             case 'break': return g.breakLabel || 'BREAK';
             case 'scheduled': return isOnAir(g) ? 'ON AIR' : 'UPCOMING';
             default:
-                if (g.status === 'live' && g.freshness === 'fresh') return 'LIVE';
+                if (g.status === 'live' && g.freshness === 'fresh') return 'Live';
                 return g.broadcastStatus === 'on-tv' ? 'ON TV NOW' : g.freshness === 'buffering' ? 'BUFFERING' : 'STATUS UNAVAILABLE';
         }
     }
@@ -310,7 +310,7 @@ const SportView = (() => {
         const mine = followedSide(g, [follow.name]);
         return mine == null ? null : g.competitors[1 - mine].name;
     }
-    /** A follow row's right-hand words: "LIVE · v Man City", "Race · Mon 7:00 am", "Mon 5:00 am", "Nothing in 3 days". */
+    /** A follow row's right-hand words: "Live · v Man City", "Race · Mon 7:00 am", "Mon 5:00 am", "Nothing in 3 days". */
     function followTrailing(follow, front, now) {
         const g = game(front, follow.gameId);
         if (follow.state === 'live') {
@@ -491,7 +491,7 @@ const SportView = (() => {
         let body;
         if (twoSided(g)) {
             const sc = scores(g, front, hide), stars = cardStars(g, names);
-            body = g.competitors.map((c, i) => `<span class="trow${mark ? ' reserve' : ''}">${badge(c.name, c.logo, 26, g.league)}${stars.includes(i) ? star() : ''}<span class="n">${e(c.name)}</span>${sc ? `<span class="sc pig-amount">${e(sc[i])}</span>` : ''}</span>`).join('');
+            body = g.competitors.map((c, i) => `<span class="trow${mark ? ' reserve' : ''}">${badge(c.name, c.logo, 26, g.league)}<span class="n">${e(c.name)}${stars.includes(i) ? star() : ''}</span>${sc ? `<span class="sc pig-amount">${e(sc[i])}</span>` : ''}</span>`).join('');
         } else {
             const line = [g.status === 'scheduled' ? startLine(g, now) : '', isNextRound(g) ? '' : (g.channels && g.channels[0] ? g.channels[0].name : '')].filter(Boolean).join(' · ');
             body = `<span class="sk${mark ? ' reserve' : ''}">${e(g.session || kickerWord(g))}</span>`
@@ -606,7 +606,65 @@ const SportView = (() => {
         const html = banner({ hero: words, items: followItems(front, now),
             listTitle: '<span class="up">Following</span> · your order, playing now on top', selected: followIndex,
             art: backdrop(g, front, followIndex, map), actions: heroButtons(g, now, links ? sport : null) });
-        return html + sections(front).map(s => section(s, ctx, { link: links })).join('') + also(front, now, { link: links });
+        // round 50 (rule 48): four sport sections side by side, three rows each; the rest are More sports tiles
+        const secs = nothingOn(front, now) ? `<p class="xnote fquiet" role="status">${e(NOTHING_ON)}</p>`
+            : `<div class="fsecs">${prioritySections(front).map(s => frontSection(s, ctx, { link: links })).join('')}</div>`;
+        return html + secs + moreTiles(front, now, { link: links });
+    }
+
+    // ---------- round 50: the front page's sections by priority (rule 48) and More sports (rule 40) ----------
+
+    /**
+     * Rule 48: four sport sections. The server's `sections` (C-X r50: the account's priority order, a sport qualifying with a
+     * game live or starting in 12 hours, the rest filled by priority); without them, the first four sports in the order
+     * their rails come.
+     */
+    function prioritySections(front) {
+        const all = sections(front), by = new Map(all.map(s => [s.sport, s]));
+        if (Array.isArray(front.sections) && front.sections.length) {
+            return front.sections.filter(s => s && typeof s.sport === 'string').slice(0, 4).map(s => by.get(s.sport) || { sport: s.sport, rails: [] });
+        }
+        return all.slice(0, 4);
+    }
+    const sportLive = (front, sport) => (front.sports || []).filter(s => (s.sport || s.league) === sport).reduce((n, s) => n + (s.live || 0), 0);
+    /** Rule 40: every other sport as a tile, live first: the server's `more`, else the followed sports not in a section. */
+    function moreSports(front) {
+        const shown = prioritySections(front).map(s => s.sport);
+        if (Array.isArray(front.more)) return front.more.filter(m => m && typeof m.sport === 'string' && !shown.includes(m.sport)).map(m => ({ sport: m.sport, live: m.live || 0 }));
+        const rest = allSports(front).filter(s => !shown.includes(s)).map(sport => ({ sport, live: sportLive(front, sport) }));
+        return [...rest.filter(x => x.live > 0), ...rest.filter(x => !(x.live > 0))];
+    }
+    const NOTHING_ON = 'No games live or starting in the next 12 hours';
+    /** Nothing on: no game live, and none starting in the next 12 hours. */
+    const nothingOn = (front, now) => !(front.games || []).some(g => showsLive(g) || (g.status === 'scheduled' && g.start >= now - 60000 && g.start - now <= 12 * 3600000));
+    /** A section's games: live first, then the next to start, then the latest finished. */
+    function sectionGames(sec, front) {
+        const games = unique(sec.rails.flatMap(r => railGames(front, r)));
+        const rank = (g) => (showsLive(g) ? 0 : !terminal(g) ? 1 : 2);
+        return games.sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? b.start - a.start : a.start - b.start));
+    }
+    const SPORT_TONE = { Football: 'epl', Cricket: 'cricket', Basketball: 'nba', 'American football': 'nfl', Motorsport: 'f1', 'Rugby league': 'nrl', 'Australian football': 'afl', Baseball: 'mlb' };
+    function frontSection(sec, ctx, { link = false } = {}) {
+        const { front, now } = ctx;
+        const live = sportLive(front, sec.sport);
+        const note = live > 0 ? `<span class="lv">${dot()}${e(`${live} live`)}</span>` : '';
+        const head = link ? `<button type="button" class="fsec-h" data-act="open-sport" data-sport="${e(sec.sport)}" data-key="sec:${e(sec.sport)}"><span class="s">${e(sec.sport)}</span><span class="chev" aria-hidden="true">›</span>${note}</button>`
+            : `<span class="fsec-h"><span class="s">${e(sec.sport)}</span>${note}</span>`;
+        const rows = sectionGames(sec, front).slice(0, ROWS_PER_SPORT).map(g => xrow(cardItem(g, ctx, { code: true })));
+        const next = nextStart(sec.sport, front);
+        return `<section class="fsec" aria-label="${e(sec.sport)}"><h3 class="sec-title">${head}</h3>`
+            + (rows.length ? `<div class="xcard">${rows.join('')}</div>` : emptyLine(next != null ? `Next: ${rowTime(next, now)}` : 'Nothing in the next three days')) + '</section>';
+    }
+    /** More sports: a tile per sport in its brand colour (S3), "● N live" on a live one. */
+    function moreTiles(front, now, { link = false } = {}) {
+        const list = moreSports(front);
+        if (!list.length) return '';
+        const tile = (m) => {
+            const inner = `<span class="s">${e(m.sport)}</span>${m.live > 0 ? `<span class="lv">${dot()}${e(`${m.live} live`)}</span>` : ''}`;
+            const cls = `xtile lg-${SPORT_TONE[m.sport] || 'other'}`;
+            return link ? `<button type="button" class="${cls}" data-act="open-sport" data-sport="${e(m.sport)}" data-key="tile:${e(m.sport)}">${inner}</button>` : `<span class="${cls}">${inner}</span>`;
+        };
+        return `<section class="xmore" aria-label="More sports"><h3 class="sec-title">More sports</h3><div class="xtiles">${list.map(tile).join('')}</div></section>`;
     }
 
     // ---------- markup: the phone front page (SportFrontPhonePage, SportPhoneModels) ----------
@@ -619,8 +677,8 @@ const SportView = (() => {
         const sc = two ? scores(g, front, hide) : null;
         const ongoing = showsLive(g);
         const clock = ongoing ? cardClock(g, front, hide) : null;
-        // iPhone: "LIVE 2nd half 67'" (after a red dot), a result "Final"
-        const live = isOnAir(g) ? clock : ongoing ? ['LIVE', clock === statusWord(g) ? null : clock].filter(Boolean).join(' ') : null;
+        // S1: the red dot and the clock ("2nd half 67'"), or "Live": no LIVE badge; a result "Final"
+        const live = isOnAir(g) ? clock : ongoing ? clock || 'Live' : null;
         const channel = channelLine(g);
         const sub = ongoing ? channel : terminal(g) ? capitalized(statusWord(g)) : [startLine(g, now), channel].filter(Boolean).join(' · ');
         const short = sc ? shortScore(sc) : null;
@@ -630,7 +688,7 @@ const SportView = (() => {
         const r = row(g, ctx);
         let l1;
         if (r.two) {
-            const title = g.competitors.map((c, i) => `${r.stars.includes(i) ? star() : ''}${e(c.name)}`).join(' v ');
+            const title = g.competitors.map((c, i) => `${e(c.name)}${r.stars.includes(i) ? star() : ''}`).join(' v ');
             l1 = `${badge(g.competitors[0].name, g.competitors[0].logo, 22, g.league)}<span class="t">${title}</span>${badge(g.competitors[1].name, g.competitors[1].logo, 22, g.league)}`;
         } else {
             // iOS: a session's row is titled by the session ("Race"); its event is read after it
@@ -664,7 +722,7 @@ const SportView = (() => {
         let kicker = live ? `${isOnAir(g) ? 'On air' : 'Live'} · ${leagueWord}` : terminal(g) ? `${statusWord(g)} · ${leagueWord}` : `${leagueWord} · ${startLine(g, now)}`;
         const line = [];
         if (isOnAir(g)) line.push(onAirLine(g));
-        else if (live) { const c = r.live.replace(/^LIVE\s*/, ''); if (c) line.push(c); }
+        else if (live) { if (r.live !== 'Live') line.push(r.live); }
         else if (!terminal(g)) line.push(startLine(g, now));
         else line.push(capitalized(statusWord(g)));
         const ch = channelLine(g);
@@ -708,15 +766,16 @@ const SportView = (() => {
         if (follows.length) {
             html += `<div class="carousel" data-carousel="follows" aria-label="Your follows">${follows.map((_, i) => phoneCard(i, ctx)).join('')}</div>${dots(follows.length)}`;
         }
-        for (const sec of sections(front)) {
-            const games = sec.rails.flatMap(r => railGames(front, r)).slice(0, ROWS_PER_SPORT);
+        if (nothingOn(front, now)) html += `<p class="xnote fquiet" role="status">${e(NOTHING_ON)}</p>`;
+        else for (const sec of prioritySections(front)) {
+            const games = sectionGames(sec, front).slice(0, ROWS_PER_SPORT);
             const note = headerLine(sec, front, now, labels);
             const head = links
                 ? `<button type="button" class="grp-h" data-act="open-sport" data-sport="${e(sec.sport)}" data-key="grp:${e(sec.sport)}"><span class="s">${e(sec.sport)}</span><span class="chev" aria-hidden="true">›</span><span class="note">${e(note)}</span></button>`
                 : `<div class="grp-h"><span class="s">${e(sec.sport)}</span><span class="note">${e(note)}</span></div>`;
             html += `<section class="grp" aria-label="${e(sec.sport)}"><h3 class="sec-title">${head}</h3><div class="rows">${games.map(g => rowHtml(g, ctx)).join('')}</div></section>`;
         }
-        return html + also(front, now, { link: links });
+        return html + moreTiles(front, now, { link: links });
     }
 
     /** The front page's whole content below the header, for either layout; or the state block's place when empty. */
@@ -901,7 +960,7 @@ const SportView = (() => {
             note: (w.byes || []).length ? `Bye: ${w.byes.map(a => nflName(a, page)).join(', ')}` : null,
             games: (w.games || []).map(g => ({ id: g.id, start: g.start, status: g.status, detail: fixtureDetail(g.detail, g.status, hide),
                 situation: hide || g.status !== 'live' || !g.situation ? null : g.situation.downDistance || null,
-                home: side(g.home, g), away: side(g.away, g), channels: g.channels || [], card: g.card || null })) }));
+                home: side(g.home, g), away: side(g.away, g), channels: g.channels || [], card: g.card || null, rec: g.rec || null })) }));
         const divisions = (page.standings && page.standings.divisions) || [];
         const mine = divisions.flatMap(d => d.teams || []).find(r => followed(r.abbr));
         const row = (rank, r) => ({ id: r.abbr, rank, abbr: r.abbr, name: nflName(r.abbr, page), logo: logo(page.teams && page.teams[r.abbr] && page.teams[r.abbr].logo),
@@ -938,7 +997,7 @@ const SportView = (() => {
         };
         const rounds = (page.rounds || []).map(r => ({ key: r.key, label: r.label, current: !!r.current, note: null,
             games: (r.games || []).map(g => ({ id: g.id, start: g.start, status: g.status, detail: fixtureDetail(g.detail, g.status, hide), situation: null,
-                home: side(g.home, g), away: side(g.away, g), channels: g.channels || [], card: g.card || null })) }));
+                home: side(g.home, g), away: side(g.away, g), channels: g.channels || [], card: g.card || null, rec: g.rec || null })) }));
         const tables = ((page.standings && page.standings.groups) || []).map(gr => ({ title: gr.name || null, columns: (gr.columns || []).map(c => c.label),
             rows: (gr.rows || []).map(r => { const t = teams[r.id] || {};
                 return { id: r.id || r.abbr, rank: r.rank, abbr: r.abbr || t.abbr, color: t.color || null, name: t.name || t.full || r.abbr, logo: logo(t.logo),
@@ -1000,7 +1059,7 @@ const SportView = (() => {
         const id = card ? card.id : `fx:${fx.league}:${g.id}`;
         const sides = fx.awayFirst ? [g.away, g.home] : [g.home, g.away];
         const followed = g.home.followed || g.away.followed, ongoing = g.status === 'live' || g.status === 'break';
-        const rows = sides.map(s => `<span class="trow">${badge(s.name, s.logo, 22, fx.league, s)}${s.followed ? star() : ''}<span class="n">${e(s.name)}</span>${s.record ? `<span class="rec">${e(s.record)}</span>` : ''}${s.score != null ? `<span class="sc pig-amount">${e(s.score)}</span>` : ''}</span>`).join('');
+        const rows = sides.map(s => `<span class="trow">${badge(s.name, s.logo, 22, fx.league, s)}<span class="n">${e(s.name)}${s.followed ? star() : ''}</span>${s.record ? `<span class="rec">${e(s.record)}</span>` : ''}${s.score != null ? `<span class="sc pig-amount">${e(s.score)}</span>` : ''}</span>`).join('');
         let bot;
         if (ongoing) bot = `${dot()}<span class="clk pig-amount">${e(g.detail || 'Live')}</span>`;
         else if (g.detail) bot = `<span class="res">${e(g.detail)} · ${e(UI.date(g.start))}</span>`;
@@ -1413,7 +1472,7 @@ const SportView = (() => {
         const results = all.filter(x => EV_DONE.includes(x.m.status) && sameDay(x.m.start, now)).sort((a, b) => b.m.start - a.m.start);
         const matchCard = ({ ev, m }) => {
             const ongoing = EV_ONGOING.includes(m.status);
-            const state = ongoing ? 'LIVE' : m.status === 'scheduled' ? when(m.start, now) : hide ? 'Finished' : 'Final';
+            const state = ongoing ? 'Live' : m.status === 'scheduled' ? when(m.start, now) : hide ? 'Finished' : 'Final';
             const followed = (m.players || []).some(p => evFollowed(p.name, ev));
             const card = ctx.front ? game(ctx.front, ev.id) : null;
             const rows = (m.players || []).map((p, i) => {
@@ -1492,6 +1551,640 @@ const SportView = (() => {
         return html;
     }
 
+    // ---------- round 50: one skeleton on every sport page (rules 1–12, 29, 47, 51, 52; S1, S4, S7) ----------
+
+    /*
+     * Every sport page is the sport's title and league pills, the period strip (up to 5 equal chips), the main area (two
+     * columns of equal rows) and the side column: beside the main area on a wide window (≥ 1100 px), below it in two
+     * columns on a tall one (768–1099), everything in one column on a phone (< 768). One function per kind turns the
+     * server's answer into a page model ({ strip, main, side, lists, note }); `skeleton` and `fullList` draw every model
+     * with the same parts. The round-50 fields (C-X: periods, counts, rec, spoiler, conferences, fieldCount, offSeason)
+     * are optional: without them the strip, counts and marks are worked out from the answer's own rounds and items.
+     */
+    const SHAPES = ['wide', 'tall', 'phone'];
+    const shapeOf = (ctx) => (SHAPES.includes(ctx.shape) ? ctx.shape : ctx.phone ? 'phone' : 'wide');
+    /** The rows the main area holds on one screen (2 columns × 5); a longer list shows 9 and an "All N ›" row (rule 47). */
+    const SLOTS = 10;
+    const REC_WORDS = { will: 'Set to record', unwatched: 'Recorded, not watched', partial: 'Partly watched' };
+    const REC_RANK = { unwatched: 3, partial: 2, will: 1 };
+    /** The strongest recording state among a list's (unwatched > partial > will), or null. */
+    const strongestRec = (list) => list.filter(r => REC_RANK[r]).sort((a, b) => REC_RANK[b] - REC_RANK[a])[0] || null;
+    /** A front card's recording as a round-50 state: set to record, or records when listed, is "will". */
+    function recOfCard(card) {
+        if (!card) return null;
+        const r = card.recording;
+        if (r && r.scheduleId != null && r.status) return 'will';
+        return card.recordWhenListed ? 'will' : null;
+    }
+    /** An item's recording state: the server's `rec`, else its front card's. */
+    const recOf = (item, card = null) => (item && REC_RANK[item.rec] ? item.rec : recOfCard(card));
+    /** Rules 14, 41: the rose dot on a dark disc, inside the top-right corner (ring: will record; filled: recorded, not watched; half: partly watched). */
+    const recDot = (rec) => (REC_RANK[rec] ? `<span class="rdot ${rec}" role="img" aria-label="${e(REC_WORDS[rec])}"></span>` : '');
+
+    /** Rule 17: "7:15 pm" today, "Sat 11:30 pm" in the coming week, "Sat 20 Dec" beyond it or before today. */
+    function rowTime(ms, now) {
+        if (!Number.isFinite(ms)) return '';
+        if (sameDay(ms, now)) return UI.clock(ms);
+        if (ms > now && ms - now < 6 * 86400000) return `${weekday(ms)} ${UI.clock(ms)}`;
+        return UI.date(ms);
+    }
+    /** "1 live · 3 finished · 6 to come". */
+    function countsLine(c) {
+        if (!c) return '';
+        return [c.live > 0 ? `${c.live} live` : null, c.finished > 0 ? `${c.finished} finished` : null, c.toCome > 0 ? `${c.toCome} to come` : null].filter(Boolean).join(' · ');
+    }
+    const countOf = (items) => ({ live: items.filter(x => x.state === 'live').length, finished: items.filter(x => x.state === 'finished').length,
+        toCome: items.filter(x => x.state === 'upcoming').length });
+
+    /**
+     * Rule 47: a list longer than its slots keeps `slots - 1` items (followed first, then live, then the next to start, then
+     * the most recently finished), shown in kick-off order, and an "All N ›" row. Answers { shown, all } (all: 0 = no row).
+     */
+    function pickRows(items, slots) {
+        if (items.length <= slots) return { shown: items, all: 0 };
+        const rank = (x) => (x.followed ? 0 : x.state === 'live' ? 1 : x.state === 'upcoming' ? 2 : 3);
+        const order = [...items].sort((a, b) => rank(a) - rank(b) || (rank(a) === 3 ? (b.start || 0) - (a.start || 0) : (a.start || 0) - (b.start || 0)));
+        const keep = new Set(order.slice(0, slots - 1));
+        return { shown: items.filter(x => keep.has(x)), all: items.length };
+    }
+    const asNumber = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+    /** A finished two-sided result's loser (dimmed, rule 5), or null: a draw, or no scores. */
+    function loserOf(pair) {
+        if (!pair || pair.length !== 2) return null;
+        const [a, b] = pair.map(asNumber);
+        if (a == null || b == null || a === b) return null;
+        return a < b ? 0 : 1;
+    }
+
+    // ---------- round 50: parts ----------
+
+    /**
+     * One row (rules 3, 5, 7, 52): two sides (badge, name, the star right after a followed name, the score), then the status
+     * column's two lines. Live: a red dot and red status, both names white. Finished: "Finished" grey, the loser dimmed. A
+     * followed row is tinted (S4), never outlined; the recording dot sits inside its top-right corner.
+     * it: { id, key, state, followed, rec, kicker, sides: [{ name, badge, followed, score, dim, won }], s1, s2, more, title, word }
+     */
+    function xrow(it) {
+        const live = it.state === 'live';
+        const sides = (it.sides || []).map(s => {
+            const sc = Array.isArray(s.score) ? s.score : s.score != null ? [s.score] : [];
+            return `<span class="xs${s.dim ? ' dim' : ''}${s.won ? ' won' : ''}">${s.won ? '<span class="tick" aria-hidden="true">✓</span>' : ''}${s.badge || ''}`
+                + `<span class="xn">${e(s.name)}</span>${s.followed ? star(it.word || 'Your team') : ''}`
+                + `${sc.length ? `<span class="xsc pig-amount">${sc.map(v => `<span>${e(v)}</span>`).join('')}</span>` : ''}</span>`;
+        }).join('');
+        const st = `<span class="xst"><span class="x1${live ? ' live' : it.state === 'finished' ? ' fin' : ''} pig-amount">${live ? dot() : ''}${e(it.s1 || '')}</span>`
+            + `<span class="x2">${e(it.s2 || '')}</span></span>`;
+        const inner = `<span class="xl">${it.kicker ? `<span class="xk">${e(it.kicker)}</span>` : ''}${sides}</span>${st}`;
+        const body = it.id ? `<button type="button" class="xb" data-act="game" data-id="${e(it.id)}" data-key="x:${e(it.key || it.id)}">${inner}</button>` : `<div class="xb">${inner}</div>`;
+        const more = it.id && it.more ? moreButton(it.id, it.title || (it.sides || []).map(s => s.name).join(' v ')) : '';
+        return `<div class="xrow${it.followed ? ' fol' : ''}${live ? ' live' : ''}">${body}${recDot(it.rec)}${more}</div>`;
+    }
+    /** The "All N games ›" row: one row slot (rule 8); it opens the full-list screen (rule 51). */
+    const allRow = (list, text) => `<div class="xrow xall"><button type="button" class="xb" data-act="all" data-list="${e(list)}" data-key="all:${e(list)}"><span class="xn">${e(text)}</span><span class="chev" aria-hidden="true">›</span></button></div>`;
+    /** Rows in `cols` cards of equal rows, filled down then across (the main area's two columns; one on a phone). */
+    function rowCols(rows, cols) {
+        if (!rows.length) return '';
+        const per = Math.max(1, Math.ceil(rows.length / cols)), out = [];
+        for (let i = 0; i < rows.length; i += per) out.push(rows.slice(i, i + per));
+        return `<div class="xcols c${cols}">${out.map(c => `<div class="xcard">${c.join('')}</div>`).join('')}</div>`;
+    }
+    /** A heading line: the bold title, then its grey detail ("Week 15  1 live · 3 finished · 6 to come"). */
+    const xh = (title, sub, cls = '') => `<h3 class="xh${cls ? ` ${cls}` : ''}"><b>${e(title || '')}</b>${sub ? `<span>${e(sub)}</span>` : ''}</h3>`;
+    const sectionHtml = (s) => `<section class="xsec${s.cls ? ` ${s.cls}` : ''}"${s.title ? ` aria-label="${e(s.title)}"` : ''}>${s.title ? xh(s.title, s.sub) : ''}${s.body}</section>`;
+    const hiddenCard = (text = 'Hidden until you’ve watched') => `<div class="xcard xhidden">${ICON.eyeOff}<span>${e(text)}</span></div>`;
+    const emptyLine = (text) => `<p class="xempty">${e(text)}</p>`;
+
+    /**
+     * A table card (rule 10): position right-aligned, the name (a badge or a team-colour bar before it, the star after a
+     * followed one), the values in tabular figures; a followed row tinted. A table over 44 px rows is display only (rule 27).
+     * t: { head, cols: [label], rows: [{ pos, name, lead, aside, values, followed, word }], more: { act, list, conf, text } }
+     */
+    function tableHtml(t) {
+        const head = `<div class="xtr xth" role="row"><span class="xp" role="columnheader">#</span><span class="xtn" role="columnheader">${e(t.head || 'Team')}</span>${t.cols.map(c => `<span class="xv" role="columnheader">${e(c)}</span>`).join('')}</div>`;
+        const rows = t.rows.map(r => `<div class="xtr${r.followed ? ' fol' : ''}" role="row"><span class="xp pig-amount" role="cell">${e(r.pos ?? '')}</span>`
+            + `<span class="xtn" role="cell">${r.lead || ''}<span class="xn">${e(r.name)}</span>${r.followed ? star(r.word || 'Your team') : ''}${r.aside ? `<span class="xa">${e(r.aside)}</span>` : ''}</span>`
+            + r.values.map((v, j) => `<span class="xv pig-amount${j === (t.bold ?? r.values.length - 1) ? ' last' : ''}" role="cell">${e(v ?? '')}</span>`).join('') + '</div>').join('');
+        const m = t.more;
+        const more = m ? `<button type="button" class="xtr xtmore" data-act="${e(m.act || 'all')}"${m.list ? ` data-list="${e(m.list)}"` : ''}${m.conf ? ` data-conf="${e(m.conf)}"` : ''} data-key="${e(`${m.act || 'all'}:${m.list || m.conf || ''}`)}"><span>${e(m.text)}</span><span class="chev" aria-hidden="true">›</span></button>` : '';
+        return `<div class="xcard xtable${t.cols.length ? "" : " nov"}" role="table" style="--vc:${Math.max(1, t.cols.length)}">${head}${rows}${more}</div>`;
+    }
+    /** A table split into `cols` cards side by side (the side column below the main area on a tall window). */
+    function tableCols(t, cols) {
+        if (cols <= 1 || t.rows.length < 8) return tableHtml(t);
+        const per = Math.ceil(t.rows.length / cols), parts = [];
+        for (let i = 0; i < t.rows.length; i += per) parts.push({ ...t, rows: t.rows.slice(i, i + per), more: i + per >= t.rows.length ? t.more : null });
+        return `<div class="xcols c${cols}">${parts.map(tableHtml).join('')}</div>`;
+    }
+    /** The side column's table: whole beside the main area, in two halves below it on a tall window. */
+    const sideTable = (t, ctx) => tableCols(t, shapeOf(ctx) === 'tall' ? 2 : 1);
+
+    /** A strip chip's status line: "● N live" red, "Finished" grey, else its own subtitle or its day and time (white). */
+    function chipStatus(c, now) {
+        if (c.state === 'live') return { cls: 'live', text: c.live > 0 ? `${c.live} live` : 'Live' };
+        if (c.state === 'finished') return { cls: 'fin', text: 'Finished' };
+        return { cls: '', text: c.sub || rowTime(c.start, now) };
+    }
+    /** Rule 1–2: the strip's heading (event or league, then its detail) and its chips; the selected chip rose-tinted. */
+    function stripHtml(strip, ctx) {
+        if (!strip || !(strip.chips || []).length) return strip && strip.title ? xh(strip.title, strip.sub, 'xsh') : '';
+        const chips = strip.chips.map(c => {
+            const st = chipStatus(c, ctx.now);
+            return `<button type="button" class="xchip${c.selected ? ' on' : ''}" data-act="period" data-period="${e(c.key)}" aria-pressed="${c.selected ? 'true' : 'false'}" data-key="period:${e(c.key)}">`
+                + `<span class="xcl">${e(c.label)}</span><span class="xcs${st.cls ? ` ${st.cls}` : ''} pig-amount">${st.cls === 'live' ? dot() : ''}${e(st.text)}</span>${recDot(c.rec)}</button>`;
+        }).join('');
+        return xh(strip.title, strip.sub, 'xsh') + `<div class="xstrip" role="group" aria-label="${e(strip.title || 'Periods')}" style="--n:${strip.chips.length}">${chips}</div>`;
+    }
+    /** The five chips around the selected one (two before, two after; shifted at the season's ends). */
+    function windowOf(list, selected, n = 5) {
+        const i = Math.max(0, list.indexOf(selected));
+        const from = Math.max(0, Math.min(i - 2, list.length - n));
+        return list.slice(from, from + n);
+    }
+
+    /** Rule 18: the sport's title and its league pills; a pill with something live carries a red dot. */
+    function titleRow(sport, league, ctx, { back = false } = {}) {
+        const leagues = ctx.front ? sportLeagues(sport, ctx.front) : [];
+        const pills = leagues.map(x => {
+            const live = x.live > 0 || x.line === 'live';
+            return `<button type="button" class="xpill${x.league === league ? ' on' : ''}" data-act="pill" data-league="${e(x.league)}" aria-pressed="${x.league === league ? 'true' : 'false'}" data-key="pill:${e(x.league)}">`
+                + `${live ? `${dot()}<span class="visually-hidden">Live: </span>` : ''}${e(label(x.league, ctx.labels))}</button>`;
+        }).join('');
+        // rule 51: on the full-list screen the title is the back control, a rose chevron in the margin before it
+        const title = back ? `<button type="button" class="xback" data-act="back" data-key="xback"><span class="chev" aria-hidden="true">${ICON.back}</span><span class="visually-hidden">Back to </span>${e(sport)}</button>` : e(sport);
+        return `<div class="xtop"><h2 class="xtitle">${title}</h2>${pills ? `<div class="xpills" role="group" aria-label="${e(`${sport} leagues`)}">${pills}</div>` : ''}</div>`;
+    }
+
+    /** The page: title and pills, then the strip and main area, the side column beside or below them. */
+    function skeleton(sport, league, model, ctx) {
+        const shape = shapeOf(ctx);
+        const main = (model.main || []).map(m => (Array.isArray(m) ? `<div class="xpair">${m.map(sectionHtml).join('')}</div>` : sectionHtml(m))).join('');
+        const side = (model.side || []).map(sectionHtml).join('');
+        const note = model.note ? `<p class="xnote" role="status">${e(model.note)}</p>` : '';
+        return `<div class="xpage shape-${shape}" data-shape="${shape}">${titleRow(sport, league, ctx)}${ctx.stale ? staleNote(ctx.staleSince) : ''}${model.pre || ''}`
+            + `<div class="xgrid${side ? '' : ' noside'}"><div class="xmain">${stripHtml(model.strip, ctx)}${note}${main}</div>`
+            + `${side ? `<aside class="xside" aria-label="${e(model.sideLabel || 'Tables')}">${side}</aside>` : ''}</div></div>`;
+    }
+    /**
+     * Rule 51: the one full-list screen every "All N ›" row opens: the same title and pills (the title goes back), the heading
+     * "Week 14 · 9 live · 1 finished · 6 to come · all 16 games", and the whole list in kick-off or rank order filling the
+     * page's columns (three on a wide window, two on a tall one, one on a phone). Without the list, the page itself.
+     */
+    function fullList(sport, league, model, listKey, ctx) {
+        const list = model.lists && model.lists[listKey];
+        if (!list) return skeleton(sport, league, model, ctx);
+        const shape = shapeOf(ctx), cols = shape === 'wide' ? 3 : shape === 'tall' ? 2 : 1;
+        const body = list.table ? tableCols(list.table, cols) : rowCols(list.rows, cols);
+        return `<div class="xpage xfull shape-${shape}" data-shape="${shape}" data-list="${e(listKey)}">${titleRow(sport, league, ctx, { back: true })}${xh(list.title, list.sub, 'xsh')}${body}</div>`;
+    }
+
+    // ---------- round 50: page states (in the skeleton) ----------
+
+    /** Loading: the title and pills real, the strip, rows and side as pulsing blocks of their final sizes; no spinner. */
+    function skeletonLoading(sport, league, ctx) {
+        const shape = shapeOf(ctx), cols = shape === 'phone' ? 1 : 2;
+        const row = '<div class="xrow ph-x"><i class="ph-disc"></i><span>' + bar('58%') + bar('46%') + '</span></div>';
+        const rows = `<div class="xcols c${cols}">${Array.from({ length: cols }, () => `<div class="xcard">${row.repeat(5)}</div>`).join('')}</div>`;
+        const strip = `<div class="xstrip" style="--n:5">${'<i class="ph-block xchip ph-chip"></i>'.repeat(5)}</div>`;
+        const side = `<div class="xcard ph-side">${`<div class="xtr">${bar('70%')}</div>`.repeat(10)}</div>`;
+        return `<div class="xpage sp-ph shape-${shape}" data-shape="${shape}" data-ph="sport" aria-busy="true">${titleRow(sport, league, ctx)}${ctx.stale ? staleNote(ctx.staleSince) : ''}<span class="visually-hidden" role="status">Loading…</span>`
+            + `<div class="xgrid" aria-hidden="true"><div class="xmain"><div class="xh xsh">${bar('260px', 'lg')}</div>${strip}<div class="xh">${bar('200px', 'lg')}</div>${rows}</div>`
+            + `<aside class="xside"><div class="xh">${bar('120px', 'lg')}</div>${side}</aside></div></div>`;
+    }
+    /** Can't reach the server: the title kept; in the main area the pig in its retry ring, one line, one Try again. */
+    function cantReach(sport, league, ctx, act = 'retry-all') {
+        return `<div class="xpage shape-${shapeOf(ctx)}">${sport ? titleRow(sport, league, ctx) : ''}<div class="xerr" role="alert">`
+            + '<span class="xring" aria-hidden="true"><img src="/img/brand/web-small-dark.svg" alt="" width="56" height="56"></span>'
+            + '<p class="xerr-t">Can’t reach PigTV</p><p class="xerr-d">Live games, recordings and the guide all come from your PigTV server. Check it’s on and connected, then try again.</p>'
+            + `<button type="button" class="pill primary" data-act="${e(act)}" data-key="${e(act)}">Try again</button></div></div>`;
+    }
+    const NO_SCORES = 'No scores right now. Games still play and record.';
+    /** "Season starts Thu 12 Mar" (the server's label when it sends one). */
+    function offSeasonLine(off) {
+        if (!off) return '';
+        if (off.label) return String(off.label);
+        return Number.isFinite(off.startsAt) ? `Season starts ${UI.date(off.startsAt)}` : 'Season not started';
+    }
+
+    // ---------- round 50: football, NFL and every fixture league (C-T, C-Q) ----------
+
+    /** A fixture as a row. */
+    function fixtureItem(g, fx, a, ctx) {
+        const card = fixtureCard(g, fx.league, ctx.front);
+        const id = card ? card.id : `fx:${fx.league}:${g.id}`;
+        const sides = fx.awayFirst ? [g.away, g.home] : [g.home, g.away];
+        const live = g.status === 'live' || g.status === 'break', done = g.status === 'done' || g.status === 'finished';
+        const state = live ? 'live' : done ? 'finished' : g.status === 'scheduled' ? 'upcoming' : 'off';
+        const rec = recOf(g, card);
+        // "–" only where a score is hidden (rule 6): the account hides scores, or this result waits for its recording
+        const dash = (ctx.hide && (live || done)) || (done && !!(a && a.spoiler && a.spoiler.hidden) && (rec === 'unwatched' || rec === 'partial') && sides.every(s => s.score == null));
+        const scoresShown = sides.map(s => (dash ? '–' : ctx.scoresOff ? null : s.score));
+        const loser = done && !dash ? loserOf(scoresShown) : null;
+        const ch = (card && card.channels && card.channels[0] && card.channels[0].name) || (g.channels && g.channels[0] && g.channels[0].name) || '';
+        return { id, key: g.id, start: g.start, state, rec, followed: sides.some(s => s.followed),
+            sides: sides.map((s, i) => ({ name: s.name, badge: badge(s.name, s.logo, 24, fx.league, s), followed: s.followed, score: scoresShown[i], dim: loser === i })),
+            s1: live ? (g.detail || 'Live') : done ? 'Finished' : g.status === 'postponed' ? 'Postponed' : g.status === 'cancelled' ? 'Cancelled' : rowTime(g.start, ctx.now),
+            s2: done ? weekday(g.start) : ch, more: !done, title: sides.map(s => s.name).join(fx.awayFirst ? ' at ' : ' v ') };
+    }
+    /** A round's chip worked out from its games (no server `periods`). */
+    function roundChip(r, items, selected) {
+        const live = items.filter(x => x.state === 'live').length;
+        const left = items.filter(x => x.state === 'upcoming').map(x => x.start).filter(Number.isFinite);
+        const state = live ? 'live' : items.length && items.every(x => x.state === 'finished' || x.state === 'off') ? 'finished' : 'upcoming';
+        return { key: r.key, label: r.label, state, live, start: left.length ? Math.min(...left) : null, rec: strongestRec(items.map(x => x.rec)), selected };
+    }
+    /** The server's periods as chips (C-X r50), the selected one marked. */
+    const serverChips = (periods, selectedKey) => periods.slice(0, 5).map(p => ({ key: String(p.key), label: p.label || String(p.key), state: p.state,
+        live: p.live || 0, start: p.start, sub: p.sub || null, rec: REC_RANK[p.rec] ? p.rec : null, selected: selectedKey != null ? String(p.key) === selectedKey : !!p.selected }));
+    /** Three table columns from a league's own (P · GD · Pts, W · L · PCT, …): every column when there are three or fewer. */
+    function pickColumns(cols) {
+        if (cols.length <= 3) return cols.map((_, i) => i);
+        const at = (names) => cols.findIndex(c => names.includes(c));
+        const wlp = [at(['W']), at(['L']), at(['PCT', 'Pct', '%'])];
+        if (wlp.every(i => i >= 0) && at(['P', 'GP']) < 0) return wlp;
+        const want = [at(['P', 'GP']), at(['GD', 'Diff', '%']), at(['Pts', 'PTS'])];
+        if (want.every(i => i >= 0)) return want;
+        return [cols.length - 3, cols.length - 2, cols.length - 1];
+    }
+    /** "after week 14": the last round whose games have all finished. */
+    function afterLine(fx) {
+        const done = fx.rounds.filter(r => r.games.length && r.games.every(g => g.status === 'done' || g.status === 'finished'));
+        return done.length ? `after ${done[done.length - 1].label.toLowerCase()}` : '';
+    }
+    /** NFL conferences by seed (C-X r50 `standings.conferences`, else worked out from the divisions). */
+    function nflConferences(a, following) {
+        const teamOf = (abbr) => (a.teams && a.teams[abbr]) || {};
+        const followed = (abbr) => followsTeam(following, teamOf(abbr).name, teamOf(abbr).full, abbr);
+        const sent = a.standings && Array.isArray(a.standings.conferences) ? a.standings.conferences : null;
+        const confs = sent ? sent.map(c => ({ name: c.name, teams: (c.teams || []).map(t => ({ ...t, followed: t.followed === true || followed(t.abbr) })) }))
+            : [...new Set(((a.standings && a.standings.divisions) || []).map(d => d.conference).filter(Boolean))].sort().map(name => ({ name,
+                teams: a.standings.divisions.filter(d => d.conference === name).flatMap(d => d.teams || [])
+                    .sort((x, y) => (x.seed ?? 99) - (y.seed ?? 99) || String(x.abbr).localeCompare(String(y.abbr))).map(t => ({ ...t, followed: followed(t.abbr) })) }));
+        const mine = confs.find(c => c.teams.some(t => t.followed));
+        return { confs, focus: (a.standings && a.standings.focus) || (mine && mine.name) || (confs.find(c => c.name === 'NFC') ? 'NFC' : confs[0] && confs[0].name) };
+    }
+    function nflSide(a, fx, ctx) {
+        const { confs, focus } = nflConferences(a, ctx.following || []);
+        if (!confs.length) return [];
+        const shown = confs.find(c => c.name === ctx.conference) || confs.find(c => c.name === focus) || confs[0];
+        const other = confs.find(c => c !== shown);
+        const winPct = (t) => (t.pct != null ? String(t.pct) : (() => { const w = t.wins || 0, l = t.losses || 0, d = t.ties || 0; return w + l + d ? (Math.round(((w + d / 2) / (w + l + d)) * 1000) / 1000).toFixed(3).replace(/^0/, '') : ''; })());
+        const rows = shown.teams.map((t, i) => {
+            const team = (a.teams && a.teams[t.abbr]) || {};
+            const name = team.name || t.name || t.abbr;
+            return { pos: t.seed ?? i + 1, name, lead: badge(name, logo(team.logo), 20, 'NFL', { abbr: t.abbr, color: team.color }), values: [t.wins ?? '', t.losses ?? '', winPct(t)], followed: t.followed };
+        });
+        const hidden = ctx.hide || (a.spoiler && a.spoiler.hidden) || (a.standings && a.standings.hidden);
+        const body = hidden ? hiddenCard() : sideTable({ cols: ['W', 'L', 'Pct'], rows, more: other ? { act: 'conference', conf: other.name, text: other.name } : null }, ctx);
+        return [{ title: shown.name, sub: afterLine(fx), body, cls: 'wide2' }];
+    }
+    function leagueSide(a, fx, ctx) {
+        const view = fx.views[0];
+        if (!view || !view.tables.length) return [];
+        const hidden = ctx.hide || (a.spoiler && a.spoiler.hidden) || (a.standings && a.standings.hidden);
+        const sub = afterLine(fx);
+        return orderTables(view).map((t, i) => {
+            const pick = pickColumns(t.columns);
+            const rows = t.rows.map(r => ({ pos: r.rank, name: r.name, lead: badge(r.name, r.logo, 20, null, r), values: pick.map(j => r.values[j]), followed: r.followed }));
+            return { title: view.tables.length > 1 ? t.title || 'Table' : 'Table', sub: i === 0 ? sub : '', cls: 'wide2',
+                body: hidden ? hiddenCard() : sideTable({ cols: pick.map(j => t.columns[j]), rows }, ctx) };
+        });
+    }
+    /** A fixture league's page model: its rounds as the strip, the round's games in two columns, the table beside. */
+    function fixtureModel(a, fx, ctx) {
+        const shape = shapeOf(ctx), word = label(fx.league, ctx.labels);
+        const periods = Array.isArray(a.periods) && a.periods.length ? a.periods : null;
+        const serverSel = periods ? periods.find(p => p.selected) : null;
+        const chosen = ctx.round || null;
+        const round = (chosen && fx.rounds.find(r => r.key === chosen)) || (!chosen && serverSel && fx.rounds.find(r => r.key === String(serverSel.key))) || roundOf(fx, chosen);
+        const itemsOf = (r) => r.games.slice().sort((x, y) => (x.start || 0) - (y.start || 0)).map(g => fixtureItem(g, fx, a, ctx));
+        const items = round ? itemsOf(round) : [];
+        const selKey = chosen || (round ? round.key : null);
+        const chips = periods ? serverChips(periods, selKey) : windowOf(fx.rounds, round).map(r => roundChip(r, itemsOf(r), r === round));
+        const season = a.season && (a.season.label || a.season.year) ? String(a.season.label || a.season.year).replace('/', '–') : '';
+        const strip = { title: fx.league === 'NFL' ? (a.season && a.season.typeLabel) || 'Regular season' : word, sub: [season, round ? round.label.toLowerCase() : null].filter(Boolean).join(' · '), chips };
+        const counts = a.counts && serverSel && round && String(serverSel.key) === round.key ? { live: a.counts.live || 0, finished: a.counts.finished || 0, toCome: a.counts.toCome || 0 } : countOf(items);
+        const note = a.offSeason ? offSeasonLine(a.offSeason) : ctx.scoresOff ? NO_SCORES : '';
+        const pick = shape === 'phone' ? { shown: items, all: 0 } : pickRows(items, SLOTS);
+        const rows = pick.shown.map(xrow).concat(pick.all ? [allRow('games', `All ${pick.all} games`)] : []);
+        const main = a.offSeason ? [] : [{ title: round ? round.label : word, sub: countsLine(counts), body: rows.length ? rowCols(rows, shape === 'phone' ? 1 : 2) : emptyLine(round ? 'No games in this round.' : 'No games listed.') }];
+        const side = ctx.scoresOff ? [] : fx.league === 'NFL' ? nflSide(a, fx, ctx) : leagueSide(a, fx, ctx);
+        const lists = { games: { title: round ? round.label : word, sub: [countsLine(counts), `all ${items.length} ${items.length === 1 ? 'game' : 'games'}`].filter(Boolean).join(' · '), rows: items.map(xrow) } };
+        return { strip, main, side, lists, note, sideLabel: 'Standings' };
+    }
+
+    // ---------- round 50: Formula 1 (C-P) ----------
+
+    function f1Model(page, ctx) {
+        const { now, hide } = ctx, w = page.weekend, shape = shapeOf(ctx), following = (ctx.following || []).map(lower);
+        const sessions = w.sessions || [];
+        const live = sessions.find(s => f1Live(s, now)), next = sessions.find(s => s.status !== 'done' && s.start > now);
+        const sel = sessions.find(s => String(s.id) === ctx.round) || live || [...sessions].reverse().find(s => s.status === 'done' || s.end <= now) || next || sessions[0];
+        const front = ctx.front;
+        const chips = Array.isArray(page.periods) && page.periods.length ? serverChips(page.periods, sel ? String(sel.id) : null)
+            : windowOf(sessions, sel).map(s => ({ key: String(s.id), label: s.name, state: f1Live(s, now) ? 'live' : s.status === 'done' || s.end <= now ? 'finished' : 'upcoming',
+                start: s.start, rec: recOf(s, front && cardOf(s) ? game(front, cardOf(s)) : null), selected: s === sel }));
+        const strip = { title: w.name || 'Formula 1', sub: [w.circuit, w.round ? `round ${w.round}${w.rounds ? ` of ${w.rounds}` : ''}` : null].filter(Boolean).join(' · '), chips };
+        const bar_ = (c) => `<span class="bar" style="background:${hex(c) || 'var(--disc)'}"></span>`;
+        const hiddenAll = hide || (page.spoiler && page.spoiler.hidden);
+        const results = page.results, st = page.standings;
+        const grid = results ? (results.rows || []).map(r => ({ pos: r.pos, name: surname(r.driver), lead: bar_(r.teamColor), aside: r.team, values: [], followed: following.includes(lower(r.driver)), word: 'Your driver' })) : [];
+        const drivers = st ? (st.drivers || []).map(r => ({ pos: r.pos, name: surname(r.name), lead: bar_(r.teamColor), values: [f1Points(r.points)], followed: following.includes(lower(r.name)), word: 'Your driver' })) : [];
+        const teams = st ? (st.constructors || []).map(r => ({ pos: r.pos, name: r.name, lead: bar_(r.teamColor), values: [f1Points(r.points)], followed: false })) : [];
+        const after = st && st.afterRound != null ? `after round ${st.afterRound}` : st && st.after ? `after ${st.after}` : '';
+        const gridTitle = results ? (results.kind === 'grid' ? 'Starting grid' : results.title || 'Results') : 'Results';
+        const top = (rows, list, text) => ({ head: 'Driver', cols: rows[0] && rows[0].values.length ? ['Pts'] : [], rows: rows.slice(0, 10), more: rows.length > 10 ? { list, text } : null });
+        const main = [];
+        const mainPair = [];
+        if (results) mainPair.push({ title: gridTitle, sub: results.kind === 'grid' ? 'from qualifying' : '', body: hiddenAll ? hiddenCard() : tableHtml(top(grid, 'grid', 'Full grid')) });
+        if (st) mainPair.push({ title: 'Drivers', sub: after, body: hiddenAll ? hiddenCard() : tableHtml(top(drivers, 'drivers', `All ${drivers.length} drivers`)) });
+        if (mainPair.length) main.push(shape === 'phone' ? mainPair[0] : mainPair);
+        if (shape === 'phone' && mainPair[1]) main.push(mainPair[1]);
+        const info = w.info || {};
+        const map = mapPath(ctx.dark && info.mapDark ? info.mapDark : info.map);
+        const facts = [['Lap', info.length], ['Laps', info.laps], ['Record', info.lapRecord]].filter(x => x[1] != null);
+        const side = [];
+        if (facts.length || map) side.push({ title: 'Circuit', body: `<div class="xcard xfacts">${map ? `<img src="${e(map)}" alt="" aria-hidden="true" loading="lazy">` : ''}${facts.map(([k, v]) => `<span class="xf"><small>${e(k)}</small><b class="pig-amount">${e(v)}</b></span>`).join('')}</div>` });
+        if (st) side.push({ title: 'Constructors', sub: after, body: hiddenAll ? hiddenCard() : tableHtml({ head: 'Team', cols: ['Pts'], rows: teams }) });
+        const lists = {
+            grid: { title: gridTitle, sub: `${grid.length} drivers`, table: { head: 'Driver', cols: [], rows: hiddenAll ? [] : grid } },
+            drivers: { title: 'Drivers', sub: [after, `all ${drivers.length} drivers`].filter(Boolean).join(' · '), table: { head: 'Driver', cols: ['Pts'], rows: hiddenAll ? [] : drivers } }
+        };
+        return { strip, main, side, lists, note: ctx.scoresOff ? NO_SCORES : '', sideLabel: 'Circuit and constructors' };
+    }
+
+    // ---------- round 50: cricket (C-S) ----------
+
+    function cricketModel(page, league, ctx) {
+        const { hide, now } = ctx, shape = shapeOf(ctx);
+        const scope = { leagues: ctx.leagues || [league], labels: ctx.labels || {} };
+        const mine = (m) => cricketLeagueOf(m.id, m.league, m.competition, scope) === league;
+        const lead = page.lead && mine(page.lead) ? page.lead : null;
+        const others = (page.others || []).filter(mine);
+        const fol = (t) => followsTeam(ctx.following || [], t && t.name);
+        const front = ctx.front;
+        let strip = { title: label(league, ctx.labels), sub: '', chips: [] };
+        const main = [];
+        if (lead) {
+            const days = (lead.days || []).slice(0, 5);
+            const selDay = days.find(d => String(d.number) === ctx.round) || days.find(d => d.state === 'live') || days.find(d => d.state === 'next') || days[days.length - 1];
+            strip = { title: [lead.label, cricketTitle(lead.teams)].filter(Boolean).join(' · '), sub: lead.venue || '',
+                chips: Array.isArray(page.periods) && page.periods.length ? serverChips(page.periods, selDay ? String(selDay.number) : null)
+                    : days.map(d => ({ key: String(d.number), label: `Day ${d.number}`, state: d.state === 'live' ? 'live' : d.state === 'done' ? 'finished' : 'upcoming',
+                        start: d.state === 'next' && lead.nextStart != null ? lead.nextStart : d.date, rec: REC_RANK[d.rec] ? d.rec : null, selected: d === selDay })) };
+            const teams = lead.teams || [];
+            const box = (t, ti, inn, ii) => {
+                const runs = innings([inn]);
+                const current = !!inn.current && lead.status === 'live';
+                return `<div class="xinn"><span class="xin">${badge(t.name, t.logo, 20, 'Cricket')}<b>${e(t.name)}</b>${fol(t) ? star() : ''}</span><span class="xir"><b class="pig-amount">${e(hide || ctx.scoresOff ? '' : runs || '')}</b><small class="${current ? 'live' : ''}">${current ? dot() : ''}${e(['1st', '2nd', '3rd', '4th'][ii] || '')} inns</small></span></div>`;
+            };
+            let boxes = [];
+            const order = [];
+            teams.forEach((t, ti) => ((lead.innings || [])[ti] || []).forEach((inn, ii) => order.push({ t, ti, inn, ii, at: inn.order ?? ii * 2 + ti })));
+            order.sort((x, y) => x.at - y.at);
+            boxes = order.map(o => box(o.t, o.ti, o.inn, o.ii));
+            if (!boxes.length) boxes = teams.map(t => `<div class="xinn"><span class="xin">${badge(t.name, t.logo, 20, 'Cricket')}<b>${e(t.name)}</b>${fol(t) ? star() : ''}</span><span class="xir"><small>${e(lead.status === 'scheduled' ? rowTime(lead.start, now) : '')}</small></span></div>`);
+            const crease = !hide && lead.crease && lead.crease.length ? `<div class="xcrease">${lead.crease.map(c => `<span><b>${e(surname(c.name))}</b> ${e(c.runs != null ? `${c.runs}*${c.balls != null ? ` (${c.balls})` : ''}` : '')}</span>`).join('')}</div>` : '';
+            const g = cricketGame(lead);
+            const dayWord = selDay ? `Day ${selDay.number}` : (lead.label || 'Match');
+            main.push({ title: dayWord, sub: hide ? '' : lead.summary || '', body: `<div class="xcard xboard"><button type="button" class="xbb" data-act="game" data-id="${e(g.id)}" data-key="lead:${e(lead.id)}"><span class="xinns">${boxes.join('')}</span>${crease}</button>${recDot(recOf(lead, front && cardOf(lead) ? game(front, cardOf(lead)) : null))}</div>` });
+        }
+        const items = others.map(o => {
+            const live = o.status === 'live' || o.status === 'break', done = o.status === 'done';
+            const sc = hide && (live || done) ? ['–', '–'] : ctx.scoresOff ? [] : (o.scores || []);
+            return { id: `ck:${o.id}`, key: o.id, start: o.nextStart ?? o.start, state: live ? 'live' : done ? 'finished' : 'upcoming', rec: recOf(o, front && cardOf(o) ? game(front, cardOf(o)) : null),
+                followed: (o.teams || []).some(fol), sides: (o.teams || []).map((t, i) => ({ name: t.name, badge: badge(t.name, t.logo, 24, 'Cricket'), followed: fol(t), score: sc[i] ?? null })),
+                s1: live ? (!hide && o.line ? o.line : o.status === 'break' ? 'Break' : 'Live') : done ? 'Finished' : rowTime(o.nextStart ?? o.start, now), s2: o.competition || '', more: !done, title: cricketTitle(o.teams) };
+        }).sort((x, y) => (x.start || 0) - (y.start || 0));
+        if (items.length) {
+            const pick = shape === 'phone' ? { shown: items, all: 0 } : pickRows(items, 6);
+            const rows = pick.shown.map(xrow).concat(pick.all ? [allRow('matches', `All ${pick.all} matches`)] : []);
+            const comps = [...new Set(others.map(o => o.competition).filter(Boolean))].join(' · ');
+            main.push({ title: lead ? 'Also today' : label(league, ctx.labels), sub: comps, body: rowCols(rows, shape === 'phone' ? 1 : 2) });
+        }
+        if (!lead && !items.length) main.push({ title: '', body: emptyLine('No cricket today or tomorrow.') });
+        const side = [];
+        const series = page.series;
+        if (series && (series.matches || []).length) {
+            const rows = series.matches.map(m => {
+                const cur = lead && (m.current || m.id === lead.id);
+                const live = cur && lead.status === 'live';
+                const right = live ? 'Live' : m.status === 'done' ? (hide ? 'Finished' : m.result || 'Finished') : m.start != null ? UI.date(m.start) : '';
+                const inner = `<b>${e(m.label || '')}</b><span class="xv1">${e(m.venue || '')}</span><span class="xv2${live ? ' live' : ''}">${live ? dot() : ''}${e(right)}</span>`;
+                // a match of the tour that has played (or is playing) opens it: its recording once finished
+                return m.id != null && (cur || m.status === 'done')
+                    ? `<button type="button" class="xsl${cur ? ' cur' : ''}" data-act="game" data-id="${e(cur ? cricketGame(lead).id : `ck:${m.id}`)}" data-key="sm:${e(m.id)}">${inner}</button>`
+                    : `<div class="xsl${cur ? ' cur' : ''}">${inner}</div>`;
+            }).join('');
+            side.push({ title: series.name || 'Series', sub: series.summary || (series.season ? String(series.season).replace('/', '–') : ''), body: `<div class="xcard xslist">${rows}</div>` });
+        }
+        const lists = { matches: { title: 'Also today', sub: `all ${items.length} matches`, rows: items.map(xrow) } };
+        return { strip, main, side, lists, note: ctx.scoresOff ? NO_SCORES : '', sideLabel: 'Series' };
+    }
+
+    // ---------- round 50: golf, tennis, UFC, IndyCar and NASCAR (C-V) ----------
+
+    const ROUND_SHORT = { quarterfinals: 'Quarters', 'quarter-finals': 'Quarters', quarterfinal: 'Quarters', semifinals: 'Semis', 'semi-finals': 'Semis', semifinal: 'Semis' };
+    const shortRound = (r) => ROUND_SHORT[lower(r)] || r;
+    /** An event's state as a chip's. */
+    const evState = (s) => (EV_ONGOING.includes(s) ? 'live' : EV_DONE.includes(s) ? 'finished' : 'upcoming');
+
+    function golfModel(evs, focus, ctx) {
+        const { hide, now } = ctx, shape = shapeOf(ctx);
+        const lb = focus.leaderboard || [];
+        const doneEv = EV_DONE.includes(focus.status);
+        const sel = String(ctx.round || focus.round || (doneEv ? 4 : 1));
+        const chips = [1, 2, 3, 4].map(n => {
+            const cur = Number(focus.round) || 0;
+            const state = doneEv || n < cur ? 'finished' : n === cur && EV_ONGOING.includes(focus.status) ? 'live' : 'upcoming';
+            return { key: String(n), label: `Round ${n}`, state, sub: state === 'upcoming' ? (n === cur + 1 && focus.nextStart ? rowTime(focus.nextStart, now) : '') : null, selected: String(n) === sel };
+        });
+        const venue = focus.venue && focus.venue.name ? focus.venue.name : '';
+        const strip = { title: focus.name, sub: [venue, doneEv ? `finished ${UI.date(focus.end || focus.start)}` : null].filter(Boolean).join(' · '), chips };
+        const phone = shape === 'phone';
+        const rows = lb.map(r => ({ pos: r.pos ?? (r.status ? String(r.status).toUpperCase() : ''), name: r.name, followed: evFollowed(r.name, focus), word: 'Your player',
+            values: [r.toPar ?? '', ...(phone ? [] : [0, 1, 2, 3].map(i => (r.rounds || [])[i] ?? ''))] }));
+        const count = Number.isFinite(focus.fieldCount) ? focus.fieldCount : rows.length;
+        const hidden = hide || (focus.hidden === true) || ctx.scoresOff;
+        const cols = ['To par', ...(phone ? [] : ['R1', 'R2', 'R3', 'R4'])];
+        const board = hidden ? (ctx.scoresOff ? '' : hiddenCard()) : tableHtml({ head: "Player", cols, bold: 0, rows: rows.slice(0, 9), more: rows.length > 9 ? { list: 'players', text: `All ${count} players` } : null });
+        const main = board ? [{ title: 'Leaderboard', sub: doneEv ? 'final' : focus.round ? `round ${focus.round}` : '', body: `<div class="xgolf">${board}</div>`, cls: 'xwide' }] : [];
+        const others = evs.filter(x => x !== focus);
+        const evLine = (x) => {
+            if (EV_ONGOING.includes(x.status)) return x.round ? `Round ${x.round} in play` : 'In play';
+            if (x.status === 'scheduled') return rowTime(x.start, now);
+            return 'Finished';
+        };
+        const side = others.length ? [{ title: 'This week', body: `<div class="xcard xslist">${others.map(x => `<div class="xev"><b>${e(x.name)}</b><span class="${EV_ONGOING.includes(x.status) ? 'live' : ''}">${EV_ONGOING.includes(x.status) ? dot() : ''}${e([x.tour || null, evLine(x)].filter(Boolean).join(' · '))}</span></div>`).join('')}</div>` }] : [];
+        const lists = { players: { title: "Leaderboard", sub: `${doneEv ? "final · " : ""}all ${count} players`, table: { head: "Player", cols, bold: 0, rows: hidden ? [] : rows } } };
+        return { strip, main, side, lists, note: ctx.scoresOff ? NO_SCORES : '', sideLabel: 'Events' };
+    }
+
+    function tennisModel(evs, focus, ctx) {
+        const { hide, now } = ctx, shape = shapeOf(ctx);
+        const matches = (focus.matches || []).slice().sort((a, b) => (a.start || 0) - (b.start || 0));
+        const rounds = [];
+        for (const m of matches) if (m.round && !rounds.includes(m.round)) rounds.push(m.round);
+        const of = (r) => matches.filter(m => m.round === r);
+        const front = ctx.front;
+        const item = (m) => {
+            const live = EV_ONGOING.includes(m.status), done = EV_DONE.includes(m.status);
+            const card = front ? game(front, m.card || focus.id) : null;
+            return { id: card ? card.id : null, key: m.id, start: m.start, state: live ? 'live' : done ? 'finished' : 'upcoming', rec: recOf(m, null),
+                followed: (m.players || []).some(p => evFollowed(p.name, focus)), word: 'Your player',
+                sides: (m.players || []).map((p, i) => {
+                    const sets = hide && (live || done) ? ['–'] : ctx.scoresOff || !m.sets ? [] : m.sets.map(s => s[i]).filter(v => v != null);
+                    return { name: p.name ? (p.seed ? `${p.name} [${p.seed}]` : p.name) : 'TBD', followed: evFollowed(p.name, focus), score: sets, dim: done && !hide && p.winner === false };
+                }),
+                s1: live ? (!hide && m.detail ? m.detail : 'Live') : done ? 'Finished' : rowTime(m.start, now), s2: done ? weekday(m.start) : m.court || '', more: false };
+        };
+        const selRound = rounds.find(r => r === ctx.round) || rounds.find(r => of(r).some(m => EV_ONGOING.includes(m.status))) || rounds.find(r => of(r).some(m => m.status === 'scheduled')) || rounds[rounds.length - 1];
+        const chipOf = (r) => {
+            const list = of(r).map(item);
+            const live = list.filter(x => x.state === 'live').length;
+            const left = list.filter(x => x.state === 'upcoming').map(x => x.start).filter(Number.isFinite);
+            return { key: r, label: shortRound(r), state: live ? 'live' : list.every(x => x.state === 'finished') ? 'finished' : 'upcoming', live, start: left.length ? Math.min(...left) : null,
+                rec: strongestRec(list.map(x => x.rec)), selected: r === selRound };
+        };
+        const chips = Array.isArray(focus.periods) && focus.periods.length ? serverChips(focus.periods, selRound || null) : windowOf(rounds, selRound).map(chipOf);
+        const strip = { title: focus.name, sub: [focus.venue && focus.venue.name, focus.surface].filter(Boolean).join(' · '), chips };
+        const block = (r, list) => {
+            const items = list.map(item);
+            const pick = shape === 'phone' ? { shown: items, all: 0 } : pickRows(items, 5);
+            const rows = pick.shown.map(xrow).concat(pick.all ? [allRow(`round:${r}`, `All ${pick.all} ${shortRound(r)} matches`)] : []);
+            return { title: shortRound(r), sub: countsLine(countOf(items)), body: rowCols(rows, 1) };
+        };
+        const i = rounds.indexOf(selRound);
+        const main = [];
+        if (selRound) {
+            const pair = [block(selRound, of(selRound))];
+            if (i > 0) pair.push(block(rounds[i - 1], of(rounds[i - 1])));
+            main.push(shape === 'phone' ? pair[0] : pair);
+            if (shape === 'phone' && pair[1]) main.push(pair[1]);
+        } else main.push({ title: '', body: emptyLine('No matches listed yet.') });
+        // the draw from the selected round on: one column per round, a box per match (names only: the draw never spoils)
+        const drawRounds = rounds.slice(Math.max(0, i));
+        const side = drawRounds.length && of(drawRounds[0]).length <= 8 ? [{ title: 'Draw', sub: `from the ${lower(drawRounds[0])}`, body: `<div class="xcard xdraw" style="--r:${drawRounds.length}">${drawRounds.map(r => `<div class="xdc">${of(r).map(m => `<div class="xdm${(m.players || []).some(p => evFollowed(p.name, focus)) ? ' fol' : ''}">${(m.players || []).map(p => `<span>${e(p.name || "")}${evFollowed(p.name, focus) ? star('Your player') : ''}</span>`).join('')}</div>`).join('')}</div>`).join('')}</div>` }] : [];
+        const lists = {};
+        for (const r of rounds) lists[`round:${r}`] = { title: shortRound(r), sub: [countsLine(countOf(of(r).map(item))), `all ${of(r).length} matches`].filter(Boolean).join(' · '), rows: of(r).map(item).map(xrow) };
+        return { strip, main, side, lists, note: ctx.scoresOff ? NO_SCORES : '', sideLabel: 'Draw' };
+    }
+
+    const CARD_PART = (c) => (/early/i.test(String(c || '')) ? 'early' : c === 'prelims' ? 'prelims' : 'main');
+    const PART_WORD = { early: 'Early prelims', prelims: 'Prelims', main: 'Main card' };
+    function fightModel(focus, ctx) {
+        const { hide, now } = ctx, shape = shapeOf(ctx);
+        const bouts = focus.bouts || [];
+        const parts = ['early', 'prelims', 'main'].filter(p => bouts.some(b => CARD_PART(b.card) === p));
+        const of = (p) => bouts.filter(b => CARD_PART(b.card) === p);
+        const mainList = of('main'), mainEvent = mainList[mainList.length - 1];
+        const item = (b) => {
+            const live = EV_ONGOING.includes(b.status), done = EV_DONE.includes(b.status);
+            const rec = recOf(b, null);
+            const hiddenResult = done && (hide || ((rec === 'unwatched' || rec === 'partial') && !(b.fighters || []).some(f => f.winner === true)));
+            const result = b.result ? [b.result.round ? `R${b.result.round}` : null, b.result.clock].filter(Boolean).join(' ') : '';
+            return { id: null, key: b.id, start: b.start, state: live ? 'live' : done ? 'finished' : 'upcoming', rec, kicker: b === mainEvent ? 'Main event' : b.weightClass || '',
+                followed: (b.fighters || []).some(f => evFollowed(f.name, focus)), word: 'Your fighter',
+                sides: (b.fighters || []).map(f => ({ name: f.name, followed: evFollowed(f.name, focus), won: done && !hiddenResult && f.winner === true })),
+                s1: live ? (b.detail || 'Live') : hiddenResult ? '–' : done ? 'Finished' : b.start ? rowTime(b.start, now) : '', s2: done && !hiddenResult ? result : '' };
+        };
+        const partState = (p) => { const l = of(p).map(item); const live = l.filter(x => x.state === 'live').length; return { live, state: live ? 'live' : l.every(x => x.state === 'finished') ? 'finished' : 'upcoming', start: Math.min(...l.map(x => x.start).filter(Number.isFinite)) }; };
+        const sel = parts.find(p => p === ctx.round) || parts.find(p => partState(p).state === 'live') || parts.find(p => partState(p).state === 'upcoming') || parts[parts.length - 1];
+        const chips = parts.map(p => { const s = partState(p); return { key: p, label: PART_WORD[p], state: s.state, live: s.live, start: Number.isFinite(s.start) ? s.start : null, rec: strongestRec(of(p).map(b => recOf(b, null))), selected: p === sel }; });
+        const strip = { title: focus.name, sub: [focus.venue && focus.venue.name, `${bouts.length} bouts`].filter(Boolean).join(' · '), chips };
+        const block = (p) => { const items = of(p).map(item); return { title: PART_WORD[p], sub: countsLine(countOf(items)), body: rowCols(items.map(xrow), 1) }; };
+        const ordered = ['main', 'prelims', 'early'].filter(p => parts.includes(p));
+        const main = [];
+        const pair = ordered.slice(0, 2).map(block);
+        if (pair.length) { main.push(shape === 'phone' ? pair[0] : pair); if (shape === 'phone' && pair[1]) main.push(pair[1]); }
+        const facts = [['Bouts', bouts.length], ['Main event', mainEvent && mainEvent.rounds ? `${mainEvent.rounds} rounds` : null], [focus.status === 'scheduled' ? 'Starts' : 'Started', Number.isFinite(focus.start) ? rowTime(focus.start, now) : null]].filter(x => x[1] != null);
+        const side = [{ title: 'Event', body: `<div class="xcard xfacts">${facts.map(([k, v]) => `<span class="xf"><small>${e(k)}</small><b class="pig-amount">${e(v)}</b></span>`).join('')}</div>` }];
+        if (ordered[2]) side.push(block(ordered[2]));
+        return { strip, main, side, lists: {}, note: '', sideLabel: 'Event' };
+    }
+
+    function raceModel(page, focus, ctx) {
+        const entries = ((focus && focus.entryList) || []).map(x => x.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
+        const rows = entries.map(n => ({ pos: '', name: n, values: [], followed: focus && evFollowed(n, focus), word: 'Your driver' }));
+        const side = [];
+        if (page.lastWinner && page.lastWinner.name) side.push({ title: 'Last winner', body: `<div class="xcard xslist"><div class="xev"><b>${e(ctx.hide ? 'Hidden until you’ve watched' : page.lastWinner.name)}</b><span>${e(page.lastWinner.race || '')}</span></div></div>` });
+        if (page.next && page.next.start != null) side.push({ title: 'Next race', body: `<div class="xcard xslist"><div class="xev"><b>${e(page.next.name || '')}</b><span>${e(rowTime(page.next.start, ctx.now))}</span></div></div>` });
+        return { strip: { title: focus ? focus.name : 'Next race', sub: focus && focus.venue && focus.venue.name ? focus.venue.name : '', chips: [] },
+            main: [{ title: 'Entry list', sub: entries.length ? `${entries.length} drivers · alphabetical` : '', body: entries.length ? tableHtml({ head: 'Driver', cols: [], rows }) : emptyLine('The entry list shows here once it is published.') }],
+            side, lists: {}, note: '', sideLabel: 'Races' };
+    }
+
+    function eventsModel(page, ctx) {
+        const evs = page.events || [];
+        if (!evs.length) return { strip: null, main: [{ title: '', body: emptyLine('Nothing this week. Its next events show here once the scores feed lists them.') }], side: [], lists: {} };
+        // rule 45: between events, the last finished event stays until the next one's first session starts
+        const focus = evs.find(x => EV_ONGOING.includes(x.status)) || evs.filter(x => EV_DONE.includes(x.status)).sort((a, b) => b.start - a.start)[0] || evFocus(evs);
+        if (page.kind === 'golf') return golfModel(evs, focus, ctx);
+        if (page.kind === 'tennis') return tennisModel(evs, focus, ctx);
+        if (page.kind === 'fight') return fightModel(focus, ctx);
+        return raceModel(page, focus, ctx);
+    }
+
+    // ---------- round 50: a league without its own page (its front-page games) ----------
+
+    /** A front card (C-R) as a row; `code`: the competition code in the second line (front-page rows, rule 30). */
+    function cardItem(g, ctx, { code = false } = {}) {
+        const { front, hide, now } = ctx;
+        const names = ((front && front.follows) || []).map(f => f.name);
+        const live = showsLive(g), done = terminal(g), two = twoSided(g);
+        const sc = two ? scores(g, front || {}, hide) : null;
+        const dash = two && hide && (live || g.status === 'finished');
+        const stars = two && g.followed === true ? followedSides(g, names) : [];
+        const loser = g.status === 'finished' && sc ? loserOf(sc.map(s => splitScore(s).main)) : null;
+        const sides = two ? g.competitors.map((c, i) => ({ name: c.name, badge: badge(c.name, c.logo, 24, g.league), followed: stars.includes(i), score: dash ? '–' : sc ? splitScore(sc[i]).main : null, dim: loser === i }))
+            : [{ name: g.session || g.title, badge: leagueBadge(g.league), followed: g.followed === true }];
+        const s1 = live ? cardClock(g, front, hide, !two) : done ? (g.status === 'finished' ? 'Finished' : capitalized(statusWord(g))) : rowTime(g.start, now);
+        const s2 = code ? g.league : done ? weekday(g.start) : channelLine(g);
+        return { id: g.id, key: g.id, start: g.start, state: live ? 'live' : g.status === 'finished' ? 'finished' : done ? 'off' : 'upcoming', rec: recOfCard(g), followed: g.followed === true,
+            kicker: !two && g.session ? g.title : null, sides, s1, s2, more: !done, title: g.title };
+    }
+    /** A league's front-page games by day: the days are the strip, the selected day's games the rows. */
+    function gamesModel(league, ctx) {
+        const shape = shapeOf(ctx), games = leagueGames(league, ctx.front || {}).slice().sort((a, b) => a.start - b.start);
+        const days = [];
+        for (const g of games) { const d = UI.date(g.start); if (!days.includes(d)) days.push(d); }
+        const itemsOn = (d) => games.filter(g => UI.date(g.start) === d).map(g => cardItem(g, ctx));
+        const sel = days.find(d => d === ctx.round) || days.find(d => itemsOn(d).some(x => x.state === 'live')) || days.find(d => itemsOn(d).some(x => x.state === 'upcoming')) || days[days.length - 1];
+        const chips = windowOf(days, sel).map(d => roundChip({ key: d, label: sameDay(games.find(g => UI.date(g.start) === d).start, ctx.now) ? 'Today' : d }, itemsOn(d), d === sel));
+        const items = sel ? itemsOn(sel) : [];
+        const pick = shape === 'phone' ? { shown: items, all: 0 } : pickRows(items, SLOTS);
+        const rows = pick.shown.map(xrow).concat(pick.all ? [allRow('games', `All ${pick.all} games`)] : []);
+        return { strip: { title: label(league, ctx.labels), sub: '', chips },
+            main: [{ title: sel ? (chips.find(c => c.selected) || {}).label || sel : label(league, ctx.labels), sub: countsLine(countOf(items)), body: rows.length ? rowCols(rows, shape === 'phone' ? 1 : 2) : emptyLine('Nothing in the next three days.') }],
+            side: [], lists: { games: { title: sel || '', sub: `all ${items.length} games`, rows: items.map(xrow) } }, note: ctx.scoresOff ? NO_SCORES : '' };
+    }
+
+    /**
+     * A sport page's model for its shown league. `kind`: leagueContent(); `lp`: the league page's state ({ answer, failed });
+     * null while it loads (the caller draws skeletonLoading), or { error: true } when it could not be read.
+     */
+    function pageModel(sport, league, kind, lp, ctx) {
+        const scoresOff = (ctx.front && ctx.front.scores === 'unavailable') || !!(lp && lp.answer && lp.answer.scores === 'unavailable');
+        const c = { ...ctx, scoresOff };
+        if (kind === 'games' || !league) return gamesModel(league, c);
+        const a = lp && lp.answer;
+        if (!a) return lp && lp.failed ? (leagueGames(league, ctx.front || {}).length ? gamesModel(league, c) : { error: true }) : null;
+        if (a.available === false) return leagueGames(league, ctx.front || {}).length ? gamesModel(league, c) : { strip: null, main: [{ title: '', body: emptyLine(`${label(league, ctx.labels)} isn’t available right now.`) }], side: [], lists: {} };
+        if (kind === 'f1') return a.weekend ? f1Model(a, c) : { strip: null, main: [{ title: '', body: emptyLine('No race scheduled. The next race weekend shows here once the scores feed lists it.') }], side: [], lists: {} };
+        if (kind === 'cricket') return cricketModel(a, league, c);
+        if (kind === 'events') return eventsModel(a, c);
+        const fx = kind === 'nfl' ? nflFixture(a, ctx.following || [], ctx.hide) : leagueFixture(a, league, ctx.following || [], ctx.hide);
+        if (!fx.rounds.length && !a.offSeason) return leagueGames(league, ctx.front || {}).length ? gamesModel(league, c) : { strip: null, main: [{ title: '', body: emptyLine(`No ${label(league, ctx.labels)} games listed.`) }], side: [], lists: {} };
+        return fixtureModel(a, fx, c);
+    }
+    /** The sport page (or, with `list`, its full-list screen) for the shown league, in its state. */
+    function sportSkeleton(sport, league, kind, lp, ctx, list = null) {
+        const model = pageModel(sport, league, kind, lp, ctx);
+        if (!model) return skeletonLoading(sport, league, ctx);
+        if (model.error) return cantReach(sport, league, ctx, 'retry-league');
+        const stale = lp && lp.stale ? staleNote(lp.updatedAt) : ctx.stale ? staleNote(ctx.staleSince) : '';
+        return list ? fullList(sport, league, model, list, ctx) : skeleton(sport, league, { ...model, pre: stale }, ctx);
+    }
+
     // ---------- D-65: channel pickers, one row per channel name, one chip per quality ----------
 
     // best first: measured 4K, 1080, 720, SD; a name's HD (unmeasured, 720 or 1080) between 1080 and 720; unknown last
@@ -1558,7 +2251,11 @@ const SportView = (() => {
         tableGroups, fixtureCard, fixtureGame, fixtureCardHtml, standingsHtml, fixturePage, leaguePage, gamesGrid, leagueWords,
         mapPath, countdown, focusSession, sessionPill, sessionGame, f1Hero, f1Page, cricketLeagueOf, innings, scoreboard, cricketPill,
         seriesResult, cricketGame, cricketPage, evFollowed, evFocus, golfHtml, tennisHtml, fightHtml, raceHtml, eventsPage,
-        qualityOf, baseName, channelGroups, qualityBadge, copyBadge
+        qualityOf, baseName, channelGroups, qualityBadge, copyBadge,
+        prioritySections, moreSports, nothingOn, NOTHING_ON, frontSection, moreTiles,
+        // round 50
+        SLOTS, shapeOf, recDot, recOf, rowTime, countsLine, pickRows, xrow, allRow, rowCols, tableHtml, stripHtml, titleRow, skeleton, fullList,
+        skeletonLoading, cantReach, offSeasonLine, fixtureItem, fixtureModel, f1Model, cricketModel, eventsModel, cardItem, gamesModel, pageModel, sportSkeleton, NO_SCORES
     };
 })();
 

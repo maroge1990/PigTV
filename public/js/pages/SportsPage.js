@@ -33,8 +33,11 @@ class SportsPage {
         this.fixtureChoice = {}; // its chosen round, standings view and table group, by key
         this.prefsAnswer = null; // the preferences as read (the followed names per league)
         this.cancels = new Map(); // Opus review of #327: recordings cancelled while their Undo is open, by schedule id
-        this.phoneQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 768px)') : null;
+        // round 50 (rule 29): three shapes: wide (>= 1100 px), tall (768-1099), phone (< 768)
+        this.phoneQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 767.98px)') : null;
+        this.tallQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 1099.98px)') : null;
         this.phoneQuery?.addEventListener?.('change', () => { this.render(); if (this.active && this.shownLeague()) this.loadLeague(); });
+        this.tallQuery?.addEventListener?.('change', () => this.render());
         if (typeof document !== 'undefined' && document.addEventListener) {
             document.addEventListener('visibilitychange', () => {
                 if (!this.active) return;
@@ -59,9 +62,11 @@ class SportsPage {
     /** "Football/EPL" -> { sport: 'Football', league: 'EPL' }; each part URL-encoded in the address. */
     static parse(path) {
         const parts = String(path || '').split('/').filter(Boolean).map(p => { try { return decodeURIComponent(p); } catch { return p; } });
-        return { sport: parts[0] || null, league: parts[1] || null };
+        // round 50 (rule 51): "Football/EPL/all/games" is the league's full-list screen for one of its lists
+        const list = parts[2] === 'all' && parts[1] ? parts[3] || 'games' : null;
+        return { sport: parts[0] || null, league: parts[1] || null, list };
     }
-    static path(sport, league) { return [sport, league].filter(Boolean).map(encodeURIComponent).join('/'); }
+    static path(sport, league, list = null) { return [sport, league, ...(league && list ? ['all', list] : [])].filter(Boolean).map(encodeURIComponent).join('/'); }
     get route() { return SportsPage.parse(this.path); }
 
     async show(sub) {
@@ -103,8 +108,8 @@ class SportsPage {
     go(path) { this.openPath(path, 'push'); }
     /** The page's own back button: Back through history when this visit came from there, else up one place. */
     back() {
-        const { sport, league } = this.route;
-        const up = league ? SportsPage.path(sport) : '';
+        const { sport, league, list } = this.route;
+        const up = list ? SportsPage.path(sport, league) : league ? SportsPage.path(sport) : '';
         if (this.stack.length && this.stack[this.stack.length - 1] === up && typeof history !== 'undefined') history.back();
         else this.openPath(up, 'replace');
     }
@@ -112,6 +117,8 @@ class SportsPage {
     // ---------- data ----------
 
     get phone() { return !!this.phoneQuery?.matches; }
+    /** Rule 29's shape: wide (side beside main), tall (side below in two columns), phone (one column). */
+    get shape() { return this.phone ? 'phone' : this.tallQuery?.matches ? 'tall' : 'wide'; }
     get hidden() { return !this.mayShow || SportView.hidden({ known: this.prefs.known, preference: this.prefs.spoilerFree, answer: this.front?.spoilerFree === true }); }
     /** The server's now, moved on by the time since its answer came. */
     now() { return this.front ? this.front.now + Math.max(0, Date.now() - this.received) : Date.now(); }
@@ -209,7 +216,7 @@ class SportsPage {
     shownLeague() {
         const { sport, league } = this.route;
         if (league) return league;
-        if (!sport || this.phone || !this.front) return null;
+        if (!sport || !this.front) return null;
         return SportView.openingLeague(sport, this.front, this.chosen[sport] || null);
     }
     /** What the shown league's page is: 'league', 'nfl', … ('games': its C-R games only). */
@@ -235,8 +242,11 @@ class SportsPage {
         return lp.asking;
     }
     async askLeague(key, league, lp) {
-        const url = ['nfl', 'f1', 'cricket'].includes(key) ? `/sports/pages/${key}`
+        let url = ['nfl', 'f1', 'cricket'].includes(key) ? `/sports/pages/${key}`
             : key.startsWith('events:') ? `/sports/pages/events?league=${encodeURIComponent(league)}` : `/sports/pages/league/${encodeURIComponent(league)}`;
+        // round 50 (C-X): a period chosen on the strip is asked for by key, once the server has shown it sends periods
+        const period = SportsPage.periodToAsk(key, lp, this.fixtureChoice[key]);
+        if (period) url += `${url.includes('?') ? '&' : '?'}period=${encodeURIComponent(period)}`;
         try {
             const answer = await API.request('GET', url);
             if (!answer || typeof answer !== 'object') throw new Error('Invalid league answer');
@@ -317,12 +327,12 @@ class SportsPage {
     // ---------- drawing ----------
 
     context() {
-        return { front: this.front, hide: this.hidden, now: this.now(), labels: this.labels, phone: this.phone,
+        return { front: this.front, hide: this.hidden, now: this.now(), labels: this.labels, phone: this.phone, shape: this.shape,
             heroId: this.heroId, followIndex: this.followIndex, map: this.f1Map, stale: this.stale, staleSince: this.updatedAt,
             links: true, features: this.features || {}, pages: SportsPage.PAGES, chosen: this.chosen[this.route.sport] || null,
             following: this.shownLeague() ? this.followingIn(this.shownLeague()) : [], dark: this.isDark(),
             leaguePage: this.leaguePages[this.leagueKey()] || null, featuresLoaded: !!this.featuresLoaded,
-            leagues: this.route.sport && this.front ? SportView.sportLeagues(this.route.sport, this.front).map(x => x.league) : [], ...(this.fixtureChoice[this.leagueKey()] || {}) };
+            leagues: this.route.sport && this.front ? SportView.sportLeagues(this.route.sport, this.front).map(x => x.league) : [], ...(this.fixtureChoice[this.choiceKey()] || {}) };
     }
 
     /** Dark pages draw the dark circuit map. */
@@ -345,6 +355,7 @@ class SportsPage {
             if (scrolls[k]) el.scrollLeft = scrolls[k];
         }
         this.updateRails();
+        this.showChosenChips();
         if (focusKey) [...(this.root.querySelectorAll?.('[data-key]') || [])].find(n => n.getAttribute('data-key') === focusKey)?.focus?.({ preventScroll: true });
         if (this.menu) { const a = this.anchorFor(this.menu); if (a) { this.menu.anchor = a; a.setAttribute?.('aria-expanded', 'true'); } }
     }
@@ -354,29 +365,20 @@ class SportsPage {
         const V = SportView, now = this.now(), hide = this.hidden, { sport } = this.route;
         const loading = !this.loaded && !this.front, failed = this.failed && !this.front;
         let head, body;
-        if (sport && this.route.league) {
-            // a league's own page: "‹ Football" and its name, then its rounds, games and standings
-            const league = this.route.league, kind = this.leagueKind();
-            // Formula 1 on a computer keeps the banner (mock 07): its back button is there, the h2 unseen
-            head = (kind === 'f1' || kind === 'events') && !this.phone && !loading && !failed && this.featuresLoaded ? `<h2 class="visually-hidden">${V.e(V.label(league, this.labels))}</h2>`
-                : V.header({ title: V.label(league, this.labels), now, hide, back: sport });
-            if (loading || !this.featuresLoaded) body = V.placeholder(['f1', 'cricket', 'events'].includes(kind) ? kind : 'league', this.phone);
-            else if (failed) body = '<div class="sp-state" id="sp-state" data-state="error"></div>';
-            else body = V.leaguePage(sport, league, kind, this.leaguePages[this.leagueKey()], this.context());
-        } else if (sport) {
-            // a sport's page: on a phone the "‹ Sport" header; on a computer the banner holds the back button (its h2 unseen)
-            head = this.phone || loading || failed ? V.header({ title: sport, now, hide, back: 'Sport' })
-                : `<h2 class="visually-hidden">${V.e(sport)}</h2>`;
-            if (loading) body = V.placeholder('sport', this.phone);
-            else if (failed) body = '<div class="sp-state" id="sp-state" data-state="error"></div>';
-            else body = V.sportPage(sport, this.context());
-        } else {
-            head = V.header({ title: 'Sport', now, hide });
-            if (loading) body = V.placeholder('front', this.phone);
-            else if (failed) body = '<div class="sp-state" id="sp-state" data-state="error"></div>';
-            else if (V.isEmpty(this.front)) body = (this.front.scores === 'unavailable' ? V.scoresNote() : '') + '<div class="sp-state" id="sp-state" data-state="empty"></div>';
-            else body = V.front(this.context());
+        if (sport) {
+            // round 50 (rules 1-12, 29, 51): every sport page is the one skeleton; the title and pills are the page's heading
+            const league = this.shownLeague(), kind = this.leagueKind(), ctx = this.context();
+            let page;
+            if (loading || (league && !this.featuresLoaded)) page = V.skeletonLoading(sport, league, ctx);
+            else if (failed) page = V.cantReach(sport, null, ctx);
+            else page = V.sportSkeleton(sport, league, kind, this.leaguePages[this.leagueKey()] || null, ctx, this.route.list);
+            return `<div class="sp sp50${this.phone ? ' is-phone' : ''}">${page}</div>`;
         }
+        head = V.header({ title: 'Sport', now, hide });
+        if (loading) body = V.placeholder('front', this.phone);
+        else if (failed) body = '<div class="sp-state" id="sp-state" data-state="error"></div>';
+        else if (V.isEmpty(this.front)) body = (this.front.scores === 'unavailable' ? V.scoresNote() : '') + '<div class="sp-state" id="sp-state" data-state="empty"></div>';
+        else body = V.front(this.context());
         return `<div class="sp${this.phone ? ' is-phone' : ''}">${head}${body}</div>`;
     }
 
@@ -405,6 +407,16 @@ class SportsPage {
 
     // ---------- a rail's ‹ › (#327: wide windows; a phone swipes) ----------
 
+    /** Rules 32, 42: a strip that scrolls (a phone) shows its selected chip, as the last whole chip; the first chip rests on the margin. */
+    showChosenChips() {
+        for (const strip of this.root?.querySelectorAll?.('.xstrip') || []) {
+            const on = strip.querySelector?.('.xchip.on');
+            const over = (strip.scrollWidth || 0) - (strip.clientWidth || 0);
+            if (!on || over <= 1) continue;
+            const right = (on.offsetLeft || 0) + (on.offsetWidth || 0) + 16 - (strip.clientWidth || 0);
+            strip.scrollLeft = Math.max(0, Math.min(over, right));
+        }
+    }
     /** Every rail's buttons, after a redraw or a resize. */
     updateRails() {
         if (!this.root?.querySelectorAll) return;
@@ -519,6 +531,19 @@ class SportsPage {
             case 'round': return this.chooseFixture({ round: el.getAttribute('data-round') });
             case 'standings-view': return this.chooseFixture({ standingsView: el.getAttribute('data-view'), tableGroup: null });
             case 'table-group': return this.chooseFixture({ tableGroup: el.getAttribute('data-group') });
+            // round 50: the skeleton's pills, strip, "All N ›" rows, NFL conference and Try again
+            case 'pill': {
+                // a league pill: the league's own address in place, and the sport remembers it
+                const { sport } = this.route, league = el.getAttribute('data-league');
+                if (!sport || !league) return undefined;
+                this.chosen[sport] = league;
+                return this.openPath(SportsPage.path(sport, league), 'replace');
+            }
+            case 'period': return this.choosePeriod(el.getAttribute('data-period'));
+            case 'all': { const { sport } = this.route, league = this.shownLeague(); return sport && league ? this.go(SportsPage.path(sport, league, el.getAttribute('data-list') || 'games')) : undefined; }
+            case 'conference': return this.chooseFixture({ conference: el.getAttribute('data-conf') });
+            case 'retry-all': this.failed = false; this.loaded = false; this.render(); return this.refresh();
+            case 'retry-league': { const lp = this.leaguePages[this.leagueKey()]; if (lp) lp.failed = false; this.render(); return this.loadLeague(); }
             default: return undefined;
         }
     }
@@ -576,12 +601,33 @@ class SportsPage {
         const sm = ((a.series && a.series.matches) || []).find(x => x && `ck:${x.id}` === id);
         return sm ? SportView.cricketGame({ teams: a.lead && a.lead.teams, ...sm, channels: [] }) : null;
     }
+    /** Where a page's choices (round, standings view, conference) are kept: its page key, else its league's games. */
+    choiceKey() {
+        const league = this.shownLeague();
+        return this.leagueKey() || (league ? `games:${league}` : null);
+    }
     /** A round, a standings view or a table group chosen on a league page. */
     chooseFixture(choice) {
-        const key = this.leagueKey();
+        const key = this.choiceKey();
         if (!key) return;
         this.fixtureChoice[key] = { ...(this.fixtureChoice[key] || {}), ...choice };
         this.render();
+    }
+    /**
+     * Round 50: a strip chip pressed: that period's games show; a league or NFL period the answer does not hold yet is
+     * asked for (`?period=`, C-X) when the server sends periods.
+     */
+    choosePeriod(key) {
+        this.chooseFixture({ round: key });
+        const lk = this.leagueKey(), lp = lk && this.leaguePages[lk];
+        if (lp && SportsPage.periodToAsk(lk, lp, this.fixtureChoice[lk])) this.loadLeague();
+    }
+    /** The period a league or NFL page asks for: the chosen one its answer does not hold, when the answer has periods. */
+    static periodToAsk(key, lp, choice) {
+        const a = lp && lp.answer, round = choice && choice.round;
+        if (!round || !a || !Array.isArray(a.periods) || !(key === 'nfl' || String(key).startsWith('league:'))) return null;
+        const held = [...(a.rounds || []).map(r => String(r.key)), ...(a.weeks || []).map(w => String(w.number))];
+        return held.includes(String(round)) ? null : String(round);
     }
     /** A league chosen on a sport page (the banner's list, or a chip on a phone): its games show below. */
     chooseLeague(el) {

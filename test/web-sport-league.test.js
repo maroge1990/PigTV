@@ -94,7 +94,7 @@ test('the league page\'s states: loading, the failure with Try again, not availa
     assert.match(V.leaguePage('Football', 'EPL', 'games', null, c), /<div class="cardgrid"><div class="gitem[^"]*" data-game="ars">/, 'a league without a page: its cards');
 });
 
-test('#sports/Football/EPL asks for the league\'s page, draws it under "‹ Football", and its round chips switch', async () => {
+test('#sports/Football/EPL asks for the league\'s page, draws it under the sport\'s title with its pill chosen, and its period chips switch (round 50)', async () => {
     const asked = [];
     const front = answer();
     const b = browser({ request: async (m, url) => {
@@ -109,14 +109,14 @@ test('#sports/Football/EPL asks for the league\'s page, draws it under "‹ Foot
     await p.show('Football/EPL');
     await new Promise(setImmediate); await new Promise(setImmediate);
     assert.ok(asked.includes('/sports/pages/league/EPL'));
-    assert.match(p.root.innerHTML, /<button type="button" class="back-link" data-act="back">[\s\S]*?<span>Football<\/span><\/button><h2>Premier League<\/h2>/);
-    assert.match(p.root.innerHTML, /data-round="3:5" aria-pressed="true"/);
-    p.act('round', { getAttribute: (k) => ({ 'data-round': '3:4' })[k] });
-    assert.match(p.root.innerHTML, /data-round="3:4" aria-pressed="true"/);
-    // #326: on a computer the sport page embeds the league's page under its banner (iPad's SportLeagueContent)
+    assert.match(p.root.innerHTML, /<div class="xtop"><h2 class="xtitle">Football<\/h2><div class="xpills"[^>]*><button type="button" class="xpill on" data-act="pill" data-league="EPL"/);
+    assert.match(p.root.innerHTML, /data-act="period" data-period="3:5" aria-pressed="true"/);
+    p.act('period', { getAttribute: (k) => ({ 'data-period': '3:4' })[k] });
+    assert.match(p.root.innerHTML, /data-act="period" data-period="3:4" aria-pressed="true"/);
+    // the sport's own address draws the same skeleton for its first league
     p.openPath('Football', 'none');
-    assert.match(p.root.innerHTML, /<\/section><div class="sp-embed" data-league="EPL"><div class="league">[\s\S]*?data-act="round"/);
-    assert.doesNotMatch(p.root.innerHTML, /class="more-row"/);
+    assert.match(p.root.innerHTML, /class="xpill on" data-act="pill" data-league="EPL"[\s\S]*?data-act="period"/);
+    assert.doesNotMatch(p.root.innerHTML, /class="more-row"|class="banner/);
 });
 
 test('a fixture with no front-page card plays and records on its own channels, with its C-T `card` as the game id (#347)', async () => {

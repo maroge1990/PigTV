@@ -22,9 +22,12 @@ test('the banner has no border; the back button is raised, radius 16, no border'
     assert.doesNotMatch(back, /border:\s*1px/);
 });
 
-test('the outlines: followed 3 px accent, live 2 px danger (cards, fixtures, live F1 tiles)', () => {
-    for (const sel of ['.sp .gcard.fol', '.sp .fx.fol']) assert.match(rulesFor(sel), /inset 0 0 0 3px var\(--color-accent\)/, sel);
-    for (const sel of ['.sp .gcard.live', '.sp .fx.live', '.sp .tile.live']) assert.match(rulesFor(sel), /inset 0 0 0 2px color-mix\(in srgb, var\(--live\) 80%/, sel);
+test('S4, S7 (round 50): a follow is a pink tint, never an outline; live draws no ring (cards, fixtures, live F1 tiles)', () => {
+    for (const sel of ['.sp .gcard.fol', '.sp .fx.fol', '.sp .pcard']) {
+        assert.match(rulesFor(sel), /background:\s*color-mix\(in srgb, var\(--color-accent\) 16%/, sel);
+        assert.doesNotMatch(rulesFor(sel), /inset/, sel);
+    }
+    for (const sel of ['.sp .gcard.live', '.sp .fx.live', '.sp .tile.live', '.sp .ocard.live']) assert.doesNotMatch(rulesFor(sel), /box-shadow/, sel);
     assert.match(rulesFor('.sp .tile.live .ln'), /color:\s*var\(--live-text\)/, 'a live tile\'s line is red');
 });
 

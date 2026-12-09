@@ -30,7 +30,7 @@ test('tennis: iOS\'s match card, the state beside the kicker, the followed outli
     front.games.push({ ...front.games[0], id: p.events[0].id, followed: false });
     const html = V.leaguePage('Tennis', 'ATP Tour', 'events', { answer: p }, ctx(V, front));
     assert.match(html, new RegExp(`<div class="gitem titem"><button type="button" class="gcard tcard fol" data-act="game" data-id="${p.events[0].id.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}"`));
-    assert.match(html, /<span class="tk"><span class="sk">[^<]*<\/span><span class="tst live pig-amount">LIVE<\/span><\/span>/);
+    assert.match(html, /<span class="tk"><span class="sk">[^<]*<\/span><span class="tst live pig-amount">Live<\/span><\/span>/, 'S1: red words, no LIVE badge');
     const rails = html.slice(html.indexOf('aria-label="Your players"'));
     assert.doesNotMatch(rails, /class="dot"|gcard tcard[^"]*live/);
     assert.match(rulesFor('.sp .titem'), /flex:\s*0 0 300px/);

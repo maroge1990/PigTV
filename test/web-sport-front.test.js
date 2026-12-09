@@ -27,8 +27,8 @@ test('scores shown: the cards, the hero line and the phone rows carry them', () 
     const { V } = browser();
     const front = answer();
     const desk = V.front(ctx(V, front));
-    assert.match(desk, /<span class="sc pig-amount">47<\/span>/);
-    assert.match(desk, /<span class="sc pig-amount">31<\/span>/);
+    assert.match(desk, /<span class="xsc pig-amount"><span>47<\/span><\/span>/);
+    assert.match(desk, /<span class="xsc pig-amount"><span>31<\/span><\/span>/);
     assert.match(desk, /<div class="line pig-amount">47–31 · Second half · 67&#39; · Stan Sport 1<\/div>/);
     assert.match(V.front(ctx(V, front, { heroId: 'nfl' })), /71–72 · Quarter 2 · 5:00 · Down 3 · 8 yards · Yard line 33/, 'the NFL hero\'s situation, shown');
     const phone = V.front(ctx(V, front, { phone: true }));
@@ -41,8 +41,8 @@ for (const phone of [false, true]) {
         const { V } = browser();
         const html = V.front(ctx(V, answer(), { hide: true, phone }));
         assertNoScores(html, phone ? 'phone' : 'computer');
-        assert.match(html, phone ? /<span class="fscore v pig-amount">v<\/span>/ : /<span class="n">Arsenal<\/span><\/span>/, 'the score space is blank');
-        assert.match(html, phone ? />Final</ : />FINAL</, 'a finished game reads FINAL (a row: Final), as iOS');
+        // rule 52: a hidden score is "–", never a figure
+        assert.match(html, phone ? /<span class="fscore v pig-amount">v<\/span>/ : /<span class="xn">Arsenal<\/span>[\s\S]*?<span class="xsc pig-amount"><span>–<\/span><\/span>/, 'the score space is blank');
         // the hero follows a different follow, and the NFL hero: still nothing
         for (const heroId of ['nfl', 'pen', 'cri']) assertNoScores(V.front(ctx(V, answer(), { hide: true, phone, heroId })), `hero ${heroId}`);
     });
@@ -80,7 +80,7 @@ test('a failed or unread preference read keeps the scores out; a read that says 
     assertNoScores(page.root.innerHTML, 'shown again before the read answers');
 });
 
-test('the front page as drawn: the banner (hero, follows list), a section per sport, league rails, "Also in your sports"', () => {
+test('the front page as drawn: the banner (hero, follows list), four sport sections of rows, "More sports" tiles (rule 48)', () => {
     const { V } = browser();
     const html = V.front(ctx(V, answer()));
     assert.match(html, /<section class="banner" aria-label="Arsenal v Chelsea">/);
@@ -90,15 +90,16 @@ test('the front page as drawn: the banner (hero, follows list), a section per sp
     assert.match(html, /<span class="up">Following<\/span> · your order, playing now on top/);
     assert.match(html, /class="brow sel" data-act="follow" data-index="0"[^>]*aria-current="true">[\s\S]*?<span class="t">Arsenal<\/span><span class="tr live">Live · v Chelsea<\/span>/);
     assert.match(html, /<span class="t">Collingwood<\/span><span class="tr">Nothing in 3 days<\/span>/);
-    assert.match(html, /<section class="sec" aria-label="Football">[\s\S]*?<span class="s">Football<\/span><span class="note">Premier League · 2 live<\/span>/);
-    assert.match(html, /<div class="rail" data-rail="EPL">/);
-    assert.match(html, /class="gcard fol" data-act="game" data-id="ars"/, 'your team: the rose outline');
-    assert.match(html, /class="gcard live" data-act="game" data-id="pen"/, 'another live game: the live outline');
-    assert.match(html, /<span class="star" aria-hidden="true">★<\/span><span class="visually-hidden">Your team, <\/span><span class="n">Arsenal<\/span>/);
+    assert.match(html, /<div class="fsecs"><section class="fsec" aria-label="Football"><h3 class="sec-title"><span class="fsec-h"><span class="s">Football<\/span><span class="lv"><span class="dot" aria-hidden="true"><\/span>2 live<\/span>/);
+    assert.equal((html.match(/<section class="fsec" /g) || []).length, 4, 'four sections');
+    assert.match(html, /<div class="xrow fol live"><button type="button" class="xb" data-act="game" data-id="ars"/, 'your team: the pink tint (S4)');
+    assert.match(html, /<div class="xrow live"><button type="button" class="xb" data-act="game" data-id="pen"/);
+    assert.match(html, /<span class="xn">Arsenal<\/span><span class="star" aria-hidden="true">★<\/span><span class="visually-hidden">Your team, <\/span>/, 'S4: the star after the name');
     assert.match(html, /<img class="badge" src="\/api\/logo\/ars" alt=""/);
-    assert.match(html, /<span class="rmark" role="img" aria-label="Set to record"><\/span>/, '#310: the record mark, with its words');
-    assert.match(html, /<span class="sk">Race<\/span><span class="stitle"><span class="star"/, 'a session card: its session, title, star');
-    assert.match(html, /<div class="also"><span class="also-t">Also in your sports<\/span><span class="b">Australian football<\/span><\/div>/);
+    assert.match(html, /<span class="rdot will" role="img" aria-label="Set to record"><\/span>/, '#310: the record mark, with its words');
+    assert.match(html, /<span class="xk">Las Vegas Grand Prix<\/span><span class="xs"><span class="lbadge lg-f1" aria-hidden="true">F1<\/span><span class="xn">Race<\/span><span class="star"/, 'a session row: its event, session, star');
+    assert.match(html, /<section class="xmore" aria-label="More sports"><h3 class="sec-title">More sports<\/h3><div class="xtiles"><span class="xtile lg-afl"><span class="s">Australian football<\/span><\/span><\/div><\/section>/);
+    assert.doesNotMatch(html, /Also in your sports|data-rail=/);
 });
 
 test('the phone front page: the follows carousel with its dots, then a card of rows per sport', () => {
@@ -109,7 +110,7 @@ test('the phone front page: the follows carousel with its dots, then a card of r
     assert.match(html, /<div class="fline">Nothing in the next three days<\/div>/, 'a follow with nothing on');
     assert.match(html, /<div class="dots" aria-hidden="true"><i class="on"><\/i><i><\/i><i><\/i><span>1 of 3 follows<\/span><\/div>/);
     assert.match(html, /<section class="grp" aria-label="Football">[\s\S]*?<div class="rows"><button type="button" class="row" data-act="game" data-id="ars"/);
-    assert.match(html, /<span class="lv"><span class="dot" aria-hidden="true"><\/span>LIVE 2nd half 67&#39;<\/span>/);
+    assert.match(html, /<span class="lv"><span class="dot" aria-hidden="true"><\/span>2nd half 67&#39;<\/span>/, 'S1: the dot and the clock, no LIVE');
     assert.doesNotMatch(html, /class="banner"/);
 });
 

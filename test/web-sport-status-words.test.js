@@ -13,7 +13,7 @@ test('statusWord is iOS\'s statusLabel, capitals, no "FT"', () => {
     assert.equal(V.statusWord(g({ league: 'NBA' })), 'FINAL');
     assert.equal(V.statusWord(g({ status: 'cancelled' })), 'CANCELLED');
     assert.equal(V.statusWord(g({ status: 'postponed' })), 'POSTPONED');
-    assert.equal(V.statusWord(g({ status: 'live' })), 'LIVE');
+    assert.equal(V.statusWord(g({ status: 'live' })), 'Live', 'S1 (round 50): live is red words, never a LIVE badge');
     assert.equal(V.statusWord(g({ status: 'live', freshness: 'stale', broadcastStatus: null })), 'STATUS UNAVAILABLE');
     assert.equal(V.capitalized('STATUS UNAVAILABLE'), 'Status Unavailable');
     assert.equal(V.capitalized('FINAL'), 'Final');
@@ -24,7 +24,7 @@ test('a card\'s result reads FINAL; a row\'s live words LIVE and its result Fina
     const front = answer(), c = ctx(V, front);
     assert.match(V.card(front.games.find(x => x.id === 'avl'), c), /<span class="res">FINAL<\/span>/);
     const rows = V.front(ctx(V, front, { phone: true }));
-    assert.match(rows, /<span class="lv"><span class="dot" aria-hidden="true"><\/span>LIVE 2nd half 67&#39;<\/span>/);
+    assert.match(rows, /<span class="lv"><span class="dot" aria-hidden="true"><\/span>2nd half 67&#39;<\/span>/);
     assert.match(V.rowHtml(front.games.find(x => x.id === 'avl'), c), /<span class="l2 pig-amount"><span>Final<\/span><\/span>/);
     const done = V.gameCard(front.games.find(x => x.id === 'avl'), c, { key: 'k', leagueWord: 'Premier League' });
     assert.match(done, /<span>FINAL · Premier League<\/span>/);

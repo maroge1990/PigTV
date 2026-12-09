@@ -134,9 +134,9 @@ test('cricket: a finished lead\'s Play recording and a finished tour match\'s ro
         done(23, 'espn:cricket/24203:1525661', { duration_sec: 26000, started_at: 3 })];
     const h = await harness('Cricket/Cricket', '/sports/pages/cricket', p, { sportPageCricket: true }, rows);
     const html = h.p.root.innerHTML;
-    const lead = h.p.root.querySelector('[data-key="lead:recording"]');
-    assert.ok(lead, 'the finished lead has Play recording');
-    assert.match(html, /data-act="game" data-id="ck:1525661" data-key="lead:recording">[\s\S]*?Play recording<\/button>/);
+    const lead = h.p.root.querySelector('[data-key="lead:1525661"]');
+    assert.ok(lead, 'the finished lead\'s scoreboard is pressable (round 50)');
+    assert.match(html, /<button type="button" class="xbb" data-act="game" data-id="ck:1525661" data-key="lead:1525661">/);
     lead.click();
     await settle();
     assert.deepEqual(h.played, [23], 'the lead\'s recording: its longest whole day');

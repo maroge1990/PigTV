@@ -67,8 +67,8 @@ test('the address: #sports/Football is the sport\'s page, Back and the page\'s b
     const app = { setLocation: (pg, sub, mode) => located.push([pg, sub, mode]), titleFor: (pg, sub) => `Sport${sub ? ` · ${sub}` : ''}` };
     const p = page(b, app);
     await p.show('American%20football');
-    eq(p.route, { sport: 'American football', league: null });
-    assert.match(p.root.innerHTML, /<h2 class="visually-hidden">American football<\/h2>/);
+    eq(p.route, { sport: 'American football', league: null, list: null });
+    assert.match(p.root.innerHTML, /<h2 class="xtitle">American football<\/h2>/);
     eq(p.titleParts('Football/EPL'), ['Football', 'EPL']);
     p.labels = { EPL: 'Premier League' };
     eq(p.titleParts('Football/EPL'), ['Football', 'Premier League']);
@@ -89,26 +89,29 @@ test('the address: #sports/Football is the sport\'s page, Back and the page\'s b
     assert.equal(backs, 1);
 });
 
-test('choosing a league in the banner\'s list or a chip shows its games, and is kept per sport', async () => {
+test('choosing a league by its pill shows its games at its own address, and is kept per sport (round 50)', async () => {
     const front = answer({ sports: [...answer().sports, { league: 'A-League', sport: 'Football', live: 0, next: null, line: 'quiet' }],
         rails: [...answer().rails, { league: 'A-League', sport: 'Football', gameIds: ['nxt'] }] });
     const b = browser({ request: async (m, url) => (url === '/sports/front' ? front : url === '/sports/pages/preferences' ? { spoilerFree: false } : { features: {} }) });
     const p = page(b, { setLocation() {} });
     await p.show('Football');
-    p.act('league', { getAttribute: (k) => ({ 'data-index': '1' })[k] ?? null });
+    p.act('pill', { getAttribute: (k) => ({ 'data-league': 'A-League' })[k] ?? null });
     assert.equal(p.chosen.Football, 'A-League');
-    assert.match(p.root.innerHTML, /class="brow sel" data-act="league" data-index="1"/);
-    assert.doesNotMatch(p.root.innerHTML, /aria-label="Live"/, 'the A-League has nothing live');
-    p.act('league', { getAttribute: (k) => ({ 'data-league': 'EPL' })[k] ?? null });
+    assert.equal(p.path, 'Football/A-League');
+    assert.match(p.root.innerHTML, /class="xpill on" data-act="pill" data-league="A-League"/);
+    assert.doesNotMatch(p.root.innerHTML, /class="x1 live/, 'the A-League has nothing live');
+    p.openPath('Football', 'none');
+    assert.match(p.root.innerHTML, /class="xpill on" data-act="pill" data-league="A-League"/, 'the sport remembers it');
+    p.act('pill', { getAttribute: (k) => ({ 'data-league': 'EPL' })[k] ?? null });
     assert.equal(p.chosen.Football, 'EPL');
 });
 
-test('the front page links each sport\'s page: its section header, the hero\'s "Open Football", "Also in your sports"', () => {
+test('the front page links each sport\'s page: its section header, the hero\'s "Open Football", the More sports tiles', () => {
     const { V } = browser();
     const html = V.front(ctx(V, answer(), { links: true }));
-    assert.match(html, /<button type="button" class="sec-h" data-act="open-sport" data-sport="Football" data-key="sec:Football"><span class="s">Football<\/span><span class="chev" aria-hidden="true">›<\/span>/);
+    assert.match(html, /<button type="button" class="fsec-h" data-act="open-sport" data-sport="Football" data-key="sec:Football"><span class="s">Football<\/span><span class="chev" aria-hidden="true">›<\/span>/);
     assert.match(html, /data-act="open-sport" data-sport="Football" data-key="hero:open">Open Football/);
-    assert.match(html, /<button type="button" class="b" data-act="open-sport" data-sport="Australian football"/);
+    assert.match(html, /<button type="button" class="xtile lg-afl" data-act="open-sport" data-sport="Australian football" data-key="tile:Australian football">/);
     const phone = V.front(ctx(V, answer(), { links: true, phone: true }));
     assert.match(phone, /<button type="button" class="grp-h" data-act="open-sport" data-sport="Football"/);
     assert.match(phone, /<button type="button" class="fbody fsolo" data-act="open-sport" data-sport="Australian football"/, 'a follow with nothing on opens its sport');

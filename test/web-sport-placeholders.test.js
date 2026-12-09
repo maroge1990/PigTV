@@ -25,10 +25,12 @@ test('the page draws them while the front page, a sport page or a league page fi
     p.show('');
     assert.match(p.root.innerHTML, /data-ph="front"/);
     assert.doesNotMatch(p.root.innerHTML, /state-loading/);
+    // round 50: a sport or league page loads as its skeleton: the title real, the strip, rows and side as pulsing blocks
     p.openPath('Football', 'none');
-    assert.match(p.root.innerHTML, /data-ph="sport"/);
+    assert.match(p.root.innerHTML, /data-ph="sport"[\s\S]*?<h2 class="xtitle">Football<\/h2>/);
     p.openPath('Football/EPL', 'none');
-    assert.match(p.root.innerHTML, /data-ph="league"/);
+    assert.match(p.root.innerHTML, /data-ph="sport"[\s\S]*?<h2 class="xtitle">Football<\/h2>/);
+    assert.doesNotMatch(p.root.innerHTML, /spinner|state-loading/);
 });
 
 test('the placeholders pulse to 45 % (not with Reduce Motion)', () => {

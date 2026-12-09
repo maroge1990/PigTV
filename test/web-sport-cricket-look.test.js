@@ -30,13 +30,15 @@ test('a followed team has its star and the tint; hidden, "Scores hidden" is said
     assert.match(draw(V, golden(), { hide: true }), /<div class="bhidden"><svg[^]*?<\/svg><span>Scores hidden<\/span><\/div>/);
 });
 
-test('the pill: live red, done grey, else outlined accent; the series season and current-match pill', () => {
+test('the pill: live red words (S1: never filled), done grey, else an accent tint; the series season and current-match pill', () => {
     const { V } = browser();
     assert.match(draw(V, live()), /<span class="lpill live">Live<\/span>/);
     const done = golden(); done.lead.status = 'done';
     assert.match(draw(V, done), /<span class="lpill done">Finished<\/span>/);
     assert.match(draw(V, golden()), /<span class="lpill">[^<]+<\/span>/);
-    assert.match(rulesFor('.sp .lpill'), /box-shadow:\s*inset 0 0 0 2px var\(--color-accent\)/);
+    assert.match(rulesFor('.sp .lpill'), /background:\s*var\(--color-accent-dim\)/);
+    assert.doesNotMatch(rulesFor('.sp .lpill'), /inset/, 'S7: no outline');
+    assert.match(rulesFor('.sp .lpill.live'), /background:\s*none[^]*color:\s*var\(--live-text\)/, 'S1: no filled live pill');
     const html = draw(V, golden());
     assert.match(html, /<span>2026–27<\/span>/);
     assert.match(html, /<div class="sm cur">[^]*?<span class="res lpill">Stumps · day 4<\/span>/);
@@ -51,6 +53,6 @@ test('the other matches: no badges, iOS\'s state colours, no live dot', () => {
     assert.doesNotMatch(other, /class="(badge|disc)/);
     assert.doesNotMatch(other, /class="dot"/);
     assert.match(other, /<button type="button" class="gcard ocard live"[^]*?<span class="clk pig-amount">Live<\/span>/);
-    assert.match(rulesFor('.sp .ocard.live'), /35%/);
+    assert.doesNotMatch(rulesFor('.sp .ocard.live'), /box-shadow/, 'S7: live draws no ring');
     assert.match(rulesFor('.sp .ocard .cbot .soon'), /color:\s*var\(--color-accent-text\)/);
 });

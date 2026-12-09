@@ -85,7 +85,7 @@ test('a game without two competitors (F1) shows its title and clock, no score', 
     assert.deepEqual(rows(html).slice(0, 2), ['ars', 'f1'], 'both followed: first, in the feed\'s order');
     assert.match(f1, /<span class="gi-title">Las Vegas Grand Prix · Race<\/span>/);
     assert.doesNotMatch(f1, /gi-score/);
-    assert.match(f1, /<div class="channel-program">LIVE<\/div>/);
+    assert.match(f1, /<div class="channel-program">Live<\/div>/);
     stop(cl);
 });
 
