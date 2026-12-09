@@ -439,3 +439,43 @@ test('Codex r2: the collapsed desktop sidebar hides the Channels / Live games sw
     const hidden = SHEETS.main.filter(r => r.selectors.includes('.channel-sidebar.collapsed #channel-mode-switch'));
     assert.ok(hidden.length && hidden.every(r => /visibility:\s*hidden/.test(r.body)));
 });
+
+test('Codex r3: unfavouriting (and the rollback) while playing keeps the render index in step; the mark is on a row on screen', async () => {
+    const vm = require('node:vm');
+    const { browser, js } = require('./helpers/sportWeb');
+    const b = browser({ request: async () => ({}) });
+    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
+    vm.runInContext(js('components/ChannelList.js'), b.context);
+    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
+    cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
+    const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
+    Object.assign(cl, { channels: [seven], favoriteKeys: new Set(['1:s7']), favoriteRows: [{ sourceId: 1, stableId: 's7', id: '7' }], renderedChannels: [],
+        categories: [], collapsedGroups: new Set(), _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }],
+        searchInput: { value: '' }, observer: { observe() {} }, logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {}, setFavoriteButtons() {} });
+    cl.favKey = (c) => `${c.sourceId}:${c.stableId || c.id}`;
+    cl.setPlaying(seven);
+    cl.render();
+    const rid = (group) => (cl.renderedChannels.find(c => c._renderGroup === group) || {})._renderId;
+    assert.ok(rid('Favorites') && rid('News'));
+    // the rows on screen: the fake DOM cannot parse the list, so the two rows are put in by hand
+    const rowEl = (r) => { const el = b.document.createElement('div'); el.className = 'channel-item'; el.setAttribute('data-render-id', r); el.dataset = { renderId: r };
+        const info = b.document.createElement('div'); info.className = 'channel-info'; el.appendChild(info); cl.container.appendChild(el); return el; };
+    const favEl = rowEl(rid('Favorites')), newsEl = rowEl(rid('News'));
+    cl.markPlayingRow();
+    assert.ok(favEl.classList.contains('is-playing'), 'Favourites first');
+    // unfavourite: the Favourites row goes from the screen and from the index; the mark moves to News
+    let fail = false;
+    b.context.API.favorites = { remove: async () => { if (fail) throw new Error('offline'); }, add: async () => { if (fail) throw new Error('offline'); } };
+    cl.findChannel = () => seven;
+    const updates = cl.updateFavoritesGroup.bind(cl);
+    cl.updateFavoritesGroup = (ch, added) => { if (!added) favEl.remove(); updates(ch, added); };
+    await cl.toggleFavorite(1, '7');
+    assert.equal(rid('Favorites'), undefined, 'the index has no Favourites row for it');
+    assert.ok(newsEl.classList.contains('is-playing'), 'the mark is on the News row on screen');
+    // add it back, the server refuses, and it is taken out again (the rollback): the index follows each step
+    fail = true;
+    await cl.toggleFavorite(1, '7');
+    assert.equal(rid('Favorites'), undefined, 'rolled back: no Favourites row');
+    assert.ok(newsEl.classList.contains('is-playing'));
+    assert.equal(cl.playingRenderId(), rid('News'));
+});

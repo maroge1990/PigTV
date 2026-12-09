@@ -625,6 +625,41 @@ class ChannelList {
         // Codex r2: the stable identity too: a playlist refresh may give the position ids (pos_N) to other channels
         this.playingChannel = channel && channel.id !== undefined ? { sourceId: channel.sourceId, stableId: channel.stableId || null, id: channel.id } : null;
         this.markPlayingRow();
+        this.syncWatching();
+    }
+
+    /** Codex r3: the player gave up (a declined takeover, a failure): no game is requested or watched any more. */
+    playEnded() {
+        if (this.games) this.games.requested = null;
+        this.setPlaying(null);
+    }
+
+    /**
+     * Codex r3: games mode's "Watching" follows what plays. The requested game becomes the one watched when its channel
+     * plays (a snapshot of it is kept, so a feed that leaves it out still lists it); nothing playing, or another channel,
+     * and no game is watched.
+     */
+    syncWatching() {
+        const g = this.games;
+        if (!g) return;
+        const before = g.gameId;
+        if (g.requested && this.isPlaying(g.requested.channel)) {
+            const game = (g.front.games || []).find(x => x && x.id === g.requested.id);
+            g.gameId = g.requested.id;
+            g.watching = { channel: g.requested.channel, game: game ? ChannelList.gameSnapshot(game) : (g.watching && g.watching.game) || null };
+            g.requested = null;
+        } else if (g.gameId && !(g.watching && this.isPlaying(g.watching.channel))) {
+            g.gameId = null;
+            g.watching = null;
+        }
+        if (g.gameId !== before) this.renderGames();
+    }
+
+    /** What is kept of the game watched: who and what, never its scores, status or clock. */
+    static gameSnapshot(game) {
+        return { id: game.id, title: game.title, league: game.league, sport: game.sport, session: game.session || null,
+            followed: game.followed === true, competitors: (game.competitors || []).map(c => ({ name: c.name, logo: c.logo || null })),
+            channels: (game.channels || []).map(c => ({ ...c })) };
     }
 
     isPlaying(channel) {
@@ -636,14 +671,20 @@ class ChannelList {
 
     /** The one row marked as playing: the row chosen, if it is the playing channel's; else that channel's first row. */
     playingRenderId() {
-        if (!this.playingChannel) return null;
+        return this.playingRenderIds()[0] || null;
+    }
+
+    /** The playing channel's rows in the order they are wanted for the mark (see playingRenderId). */
+    playingRenderIds() {
+        if (!this.playingChannel) return [];
         const rows = (this.renderedChannels || []).filter(c => this.isPlaying(c));
         // Codex 5 (sign-off): a row that shows (its group open), the selected one or the selected group's first
         const open = rows.filter(c => !(this.collapsedGroups && this.collapsedGroups.has(c._renderGroup)));
-        const row = open.find(c => this.currentRenderId && c._renderId === this.currentRenderId)
-            || open.find(c => this.currentRenderGroup && c._renderGroup === this.currentRenderGroup)
-            || open[0] || rows.find(c => c._renderId === this.currentRenderId) || rows[0];
-        return row ? row._renderId : null;
+        const order = [
+            ...open.filter(c => this.currentRenderId && c._renderId === this.currentRenderId),
+            ...open.filter(c => this.currentRenderGroup && c._renderGroup === this.currentRenderGroup),
+            ...open, ...rows.filter(c => c._renderId === this.currentRenderId), ...rows];
+        return [...new Set(order.map(c => c._renderId))];
     }
 
     /** Put the playing glyph and aria-current on that one row in place (no redraw); none while nothing plays. */
@@ -653,8 +694,12 @@ class ChannelList {
             el.classList.remove('is-playing');
             el.querySelector('.channel-info')?.removeAttribute('aria-current');
         }
-        const rid = this.playingRenderId();
-        const el = rid ? this.container.querySelector(`.channel-item[data-render-id="${rid}"]`) : null;
+        // Codex r3: reconciled against the rows on screen: the first wanted row that is drawn
+        let el = null;
+        for (const rid of this.playingRenderIds()) {
+            el = this.container.querySelector(`.channel-item[data-render-id="${rid}"]`);
+            if (el) break;
+        }
         if (el) {
             el.classList.add('is-playing');
             el.querySelector('.channel-info')?.setAttribute('aria-current', 'true');
@@ -819,9 +864,11 @@ class ChannelList {
             this.categories = (categories || []).filter(c => wanted(c.sourceId));
             const categoryNames = new Map((categories || []).map(c => [`${c.sourceId}:${c.id}`, c.name]));
             const sourceTypes = new Map(this.sources.map(s => [Number(s.id), s.type]));
-            this.channels = (rows || [])
-                .filter(r => wanted(r.sourceId))
+            // Codex r3: every enabled channel (Live games plays from these), and the ones the source filter shows
+            this.libraryChannels = (rows || [])
+                .filter(r => enabled.size === 0 || enabled.has(String(r.sourceId)))
                 .map(r => this.fromLibraryRow(r, categoryNames, sourceTypes));
+            this.channels = this.libraryChannels.filter(c => wanted(c.sourceId));
 
             this.render();
         } catch (err) {
@@ -914,6 +961,19 @@ class ChannelList {
         const favArray = this.getFavoriteChannels();
         this.groupedChannels['Favorites'] = favArray;
 
+        // Codex r3: the render index follows the Favourites group, so the playing mark (and up/down) never points at
+        // a row that is gone
+        this.renderedChannels = (this.renderedChannels || []).filter(c => !(c._renderGroup === 'Favorites' && this.favKey(c) === key));
+        this._renderedByKey?.delete(`Favorites\u0000${channel.sourceId}:${channel.id}`);
+        let rendered = null;
+        if (isAdded) {
+            rendered = { ...channel, _renderId: `rid_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`, _renderGroup: 'Favorites' };
+            const lastFav = this.renderedChannels.reduce((at, c, i) => (c._renderGroup === 'Favorites' ? i : at), -1);
+            this.renderedChannels.splice(lastFav + 1, 0, rendered);
+            this._renderedByKey?.set(`Favorites\u0000${channel.sourceId}:${channel.id}`, rendered);
+        }
+        this.markPlayingRow(); // the Favourites row may be gone: the mark goes on a row still on screen
+
         // 2. Update DOM
         const groupHeader = this.listContainer?.querySelector('.group-header[data-group="Favorites"]');
 
@@ -931,10 +991,11 @@ class ChannelList {
         const existingEl = groupChannels.querySelector(`.channel-item[data-fav-key="${safe}"]`);
 
         if (isAdded) {
-            if (!existingEl) groupChannels.appendChild(this.createChannelElement(channel));
+            if (!existingEl) groupChannels.appendChild(this.createChannelElement(channel, rendered && rendered._renderId));
         } else if (existingEl) {
             existingEl.remove();
         }
+        this.markPlayingRow(); // reconciled with the rows now on screen
 
         // Update count
         if (countSpan) countSpan.textContent = favArray.length;
@@ -948,9 +1009,9 @@ class ChannelList {
         }
     }
 
-    createChannelElement(channel) {
+    createChannelElement(channel, renderId = '') {
         const temp = document.createElement('div');
-        temp.innerHTML = this.channelItemHtml(channel, { isActive: this.isCurrent(channel), renderGroup: 'Favorites' });
+        temp.innerHTML = this.channelItemHtml(channel, { isActive: this.isCurrent(channel), renderGroup: 'Favorites', renderId });
         const div = temp.firstElementChild;
         this.attachChannelListeners(div);
         return div;
@@ -959,15 +1020,17 @@ class ChannelList {
     /**
      * Select and play a channel (`play: false` only selects it and scrolls it into view: the Resume offer)
      */
-    async selectChannel(dataset, { play = true, game = null } = {}) {
-        const channel = this.findChannel(dataset.sourceId, dataset.channelId);
+    async selectChannel(dataset, { play = true, game = null, channel: given = null } = {}) {
+        // a game's channel may be outside the Channels view's source filter (Codex r3): the game passes it in
+        const channel = this.findChannel(dataset.sourceId, dataset.channelId) || given;
         if (!channel) return;
         // #334: a channel chosen anywhere but the games list (the guide, search, the last channel) ends games mode
         if (this.games && play && !game) this.endGames();
         else if (this.games && game) {
-            // the games list stays; its row for this game is marked as the active channel's would be
+            // the games list stays. Codex r3: this game is requested; it is "Watching" only once the player says its
+            // channel plays (setPlaying), not before, and not after a decline, a failure or Stop
             this.currentChannel = channel; this.currentRenderId = null; this.currentRenderGroup = null;
-            this.games.gameId = game;
+            this.games.requested = { id: game, channel: { sourceId: channel.sourceId, stableId: channel.stableId || null, id: channel.id } };
             this.renderGames();
             if (play && window.app?.player) window.app.player.play(channel, null);
             return;
@@ -1208,10 +1271,15 @@ class ChannelList {
      */
     startGames({ gameId, front, prefs, received }) {
         if (!front || !Array.isArray(front.games)) return;
-        this.games = { gameId, front, prefs: { known: !!(prefs && prefs.known), spoilerFree: !(prefs && prefs.spoilerFree === false) },
+        // Codex r3: the game asked for is requested; it is watched (gameId) once the player says its channel plays
+        const asked = gameId ? front.games.find(x => x && x.id === gameId) : null;
+        const ch = asked ? this.gameChannel(asked) : null;
+        this.games = { gameId: null, requested: gameId ? { id: gameId, channel: ch ? { sourceId: ch.sourceId, stableId: ch.stableId || null, id: ch.id } : null } : null, watching: null, front,
+            prefs: { known: !!(prefs && prefs.known), spoilerFree: !(prefs && prefs.spoilerFree === false) },
             received: Number.isFinite(received) ? received : Date.now(), dropped: new Set(), view: 'games' };
         this.scheduleGamesRefresh();
         this.render();
+        this.syncWatching(); // already playing (a channel chosen before games mode began): watched at once
     }
 
     /** Back to the channels (`draw` false: the caller draws). */
@@ -1239,8 +1307,12 @@ class ChannelList {
         const front = this.games.front;
         // Codex r2: one airing snapshot (`now`): a game a channel airs now is listed even if its cached status is not
         // live yet; a competition under way is listed (saying why it cannot play); the game playing stays listed
+        const keep = (id) => id === this.games.gameId || id === (this.games.requested && this.games.requested.id);
         const all = front.games.filter(g => g && !this.games.dropped.has(g.id)
-            && (this.gameAiring(g, now) || SportView.showsLive(g) || g.id === this.games.gameId));
+            && (this.gameAiring(g, now) || SportView.showsLive(g) || keep(g.id)));
+        // Codex r3: the feed left out the game still playing: its snapshot, disabled, no scores and no live marker
+        const w = this.games.watching;
+        if (this.games.gameId && w && w.game && !all.some(g => g.id === this.games.gameId)) all.push({ ...w.game, snapshot: true, status: 'unknown' });
         // Codex 8: the account's sport priority as the server sends it (sportOrder, rule 48); an answer without one falls
         // back to the followed sports in the answer's order (sports[], then any only a rail names)
         const order = [];
@@ -1265,7 +1337,8 @@ class ChannelList {
         const recording = !!rec;
         // Codex 7: a Record rule waiting for the guide to list the game (C-R recordWhenListed) is the rose ring too
         const waiting = !rec && !!(g.recordWhenListed && g.recordWhenListed.ruleId != null);
-        const sc = recording ? null : V.scores(g, front, hide);
+        const snap = g.snapshot === true; // Codex r3: the game watched, left out by the feed: what is kept, no more
+        const sc = recording || snap ? null : V.scores(g, front, hide);
         const two = Array.isArray(g.competitors) && g.competitors.length === 2;
         const names = ((front && front.follows) || []).map(f => f.name);
         const starred = g.followed === true ? V.followedSides(g, names) : [];
@@ -1279,12 +1352,13 @@ class ChannelList {
         }
         // Codex 6: the red dot and Play only when a channel airs it now (the click's check, on the server's clock); a
         // competition under way with no airing says why instead
-        const airing = this.gameAiring(g, now);
+        const airing = !snap && this.gameAiring(g, now);
         const live = airing;
-        const clock = V.cardClock(g, front, hide, !two);
+        const clock = snap ? '' : V.cardClock(g, front, hide, !two);
         const best = g.channels && g.channels[0];
-        const ev = best ? V.event(g) : null;
-        const why = airing ? best.name
+        const ev = best && !snap ? V.event(g) : null;
+        const why = snap ? 'Not in the latest scores' : airing ? best.name
+            : ev && ev.start <= now && now < ev.end && !this.gameChannel(g) ? 'Not in your channel list'
             : ev && ev.start > now ? `${best.name} at ${UI.time(ev.start)}`
                 : ev && ev.end <= now ? 'Ended on your channels'
                     : g.availability === 'unavailable' ? 'Channel unavailable' : 'Not on your channels';
@@ -1308,7 +1382,17 @@ class ChannelList {
     /** Draw the live games in the channel list's place: the Channels / Live games pills, the heading, the rows. */
     /** A game a channel airs now (the Sport page's Watch check on the server's clock, as playGame's). */
     gameAiring(g, now = this.gamesNow()) {
-        return !!g && SportView.action(g, now) === 'watch';
+        // Codex r3: airs now and its channel is in the enabled library (not only the Channels view's source filter);
+        // the draw and the click both ask this
+        return !!g && g.snapshot !== true && SportView.action(g, now) === 'watch' && !!this.gameChannel(g);
+    }
+
+    /** A game's preferred channel (channels[0]) in the whole enabled library, by source and stable identity; or null. */
+    gameChannel(g) {
+        const best = g && Array.isArray(g.channels) ? g.channels[0] : null;
+        if (!best) return null;
+        const key = (c) => `${c.sourceId}:${c.stableId || c.id}`;
+        return (this.libraryChannels || this.channels || []).find(c => key(c) === key(best)) || null;
     }
 
     /** Codex 5: the Channels / Live games switch, in both views of a games session; `view` is the one shown. */
@@ -1446,11 +1530,10 @@ class ChannelList {
             if (g.id !== this.games.gameId) { this.games.dropped.add(g.id); this.renderGames(); }
             return false;
         }
-        const key = (c) => `${c.sourceId}:${c.stableId || c.id}`;
-        const match = this.channels.find(c => key(c) === key(best));
+        const match = this.gameChannel(g);
         if (!match) { UI.toast('That channel isn’t in your channel list. Refresh the library and try again.'); return false; }
         this.closeDrawer(); // Codex r2: accepted: the phone drawer and its scrim close, as for a channel (app.js)
-        await this.selectChannel({ sourceId: match.sourceId, channelId: match.id }, { game: g.id });
+        await this.selectChannel({ sourceId: match.sourceId, channelId: match.id }, { game: g.id, channel: match });
         return true;
     }
 
@@ -1471,7 +1554,8 @@ class ChannelList {
     stepGame(delta) {
         const games = this.liveGames();
         if (!games.length) return;
-        const at = games.findIndex(g => g.id === this.games.gameId);
+        const current = this.games.gameId || (this.games.requested && this.games.requested.id);
+        const at = games.findIndex(g => g.id === current);
         const next = games[((at < 0 ? (delta > 0 ? -1 : 0) : at) + delta + games.length) % games.length];
         if (next) this.playGame(next.id);
     }

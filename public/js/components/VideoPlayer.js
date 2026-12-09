@@ -1851,6 +1851,7 @@ class VideoPlayer {
      * a cancelled selection never reports a play-start or counts towards the trial.
      */
     abandonPlay() {
+        window.app?.channelList?.playEnded?.(); // Codex r3: declined or cancelled: no game is requested or watched
         this._playT0 = null;
         this._playMeta = null;
         this.currentUrl = null;
@@ -2314,6 +2315,7 @@ class VideoPlayer {
      * Show error overlay
      */
     showError(message, { retry = false } = {}) {
+        window.app?.channelList?.playEnded?.(); // Codex r3: a terminal failure: no game is requested or watched
         // #321: on another page the player (and its error) is out of sight: the notice says it there.
         if (this._away && typeof UI !== 'undefined' && UI.toast) UI.toast(String(message ?? ''), { kind: 'error' });
         this.overlay.classList.remove('hidden');

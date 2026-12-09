@@ -12,13 +12,15 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { browser, answer, page, js, assertNoScores, NOW } = require('./helpers/sportWeb');
 
-function list({ front = answer(), prefs = { known: true, spoilerFree: false } } = {}) {
+function list({ front = answer(), prefs = { known: true, spoilerFree: false }, playing = true } = {}) {
     const b = browser({ request: async () => front });
     const played = [];
-    b.context.app = { player: { play: (ch) => played.push(ch.id) } };
+    let cl;
+    // the player: it plays what it is given and says so (the lifecycle ChannelList.setPlaying follows)
+    b.context.app = { player: { play: (ch) => { played.push(ch.id); cl.setPlaying(ch); } } };
     vm.runInContext(js('components/ChannelList.js'), b.context);
     const ChannelList = vm.runInContext('ChannelList', b.context);
-    const cl = Object.create(ChannelList.prototype);
+    cl = Object.create(ChannelList.prototype);
     const sw = b.document.createElement('div'); sw.id = 'channel-mode-switch'; sw.hidden = true; b.document.body.appendChild(sw);
     cl.container = b.document.createElement('div');
     b.document.body.appendChild(cl.container);
@@ -26,6 +28,7 @@ function list({ front = answer(), prefs = { known: true, spoilerFree: false } } 
         favoriteKeys: new Set(), favoriteRows: [], renderedChannels: [], categories: [], collapsedGroups: new Set(), sources: [{ id: 1 }],
         searchInput: { value: '' }, observer: { observe() {} } });
     cl.startGames({ gameId: 'ars', front, prefs });
+    if (playing) cl.setPlaying(cl.channels[0]); // Sport's Watch: the player plays the game's channel
     return { b, cl, front, played, ChannelList };
 }
 const rows = (html) => [...html.matchAll(/data-game-id="([^"]+)"/g)].map(m => m[1]);
@@ -412,5 +415,86 @@ test('Codex r2: an accepted game choice closes the phone drawer and its scrim; a
     await new Promise(r => setImmediate(r));
     assert.equal(played.length, 1);
     assert.ok(!sidebar.classList.contains('active') && !scrim.classList.contains('active'), 'accepted: drawer and scrim closed');
+    stop(cl);
+});
+
+const rowOf = (cl, id) => { const h = cl.container.innerHTML, at = h.indexOf(`data-game-id="${id}"`); if (at < 0) return null; const n = h.indexOf('data-game-id=', at + 1); return h.slice(at, n < 0 ? undefined : n); };
+
+test('Codex r3: Watching follows the player: not on request, set when the channel plays, cleared on failure, decline and Stop', async () => {
+    const { cl, b, played } = list({ playing: false });
+    assert.doesNotMatch(rowOf(cl, 'ars'), /aria-current|Watching/, 'Sport asked for it; nothing plays yet');
+    cl.setPlaying(cl.channels[0]);
+    assert.match(rowOf(cl, 'ars'), /aria-current="true"/);
+    assert.match(rowOf(cl, 'ars'), /EPL · Watching/);
+    cl.playEnded(); // a terminal failure
+    assert.doesNotMatch(rowOf(cl, 'ars'), /aria-current|Watching/, 'failed: not watched');
+    // a game chosen, its takeover declined: the player never plays it
+    b.context.app.player.play = (ch) => played.push(ch.id);
+    cl.container.listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-game-id]' ? { getAttribute: () => 'nfl' } : null) } }));
+    await new Promise(r => setImmediate(r));
+    assert.equal(played.length, 1);
+    assert.doesNotMatch(rowOf(cl, 'nfl'), /aria-current|Watching/, 'requested is not watching');
+    cl.playEnded(); // declined
+    assert.equal(cl.games.requested, null);
+    cl.setPlaying(cl.channels[0]);
+    assert.doesNotMatch(cl.container.innerHTML, /aria-current/, 'a channel playing after the decline is not that game');
+    // played, then Stop
+    cl.games.requested = { id: 'nfl', channel: { sourceId: 1, stableId: 's1', id: 'p1' } };
+    cl.setPlaying(cl.channels[0]);
+    assert.match(rowOf(cl, 'nfl'), /aria-current="true"/);
+    cl.setPlaying(null);
+    assert.doesNotMatch(cl.container.innerHTML, /aria-current|Watching/, 'stopped');
+    const player = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public/js/components/VideoPlayer.js'), 'utf8');
+    assert.match(player, /abandonPlay\(\) \{\s*window\.app\?\.channelList\?\.playEnded\?\.\(\);/, 'a decline or cancel tells the list');
+    assert.match(player, /showError\(message, \{ retry = false \} = \{\}\) \{\s*window\.app\?\.channelList\?\.playEnded\?\.\(\);/, 'a terminal failure too');
+    stop(cl);
+});
+
+test('Codex r3: a refreshed feed that leaves out the game still playing keeps its row: disabled, no scores, no live marker', () => {
+    const { cl } = list();
+    assert.match(rowOf(cl, 'ars'), /aria-current="true"/);
+    const next = answer(); next.games = next.games.filter(g => g.id !== 'ars');
+    cl.games.front = next; cl.renderGames();
+    const ars = rowOf(cl, 'ars');
+    assert.ok(ars, 'still listed');
+    assert.match(ars, /aria-current="true"/);
+    assert.match(ars, /aria-disabled="true"/);
+    assert.match(ars, /<span class="gr-n">Arsenal<\/span>/);
+    assert.doesNotMatch(ars, /gr-sc pig-amount">\d/, 'no cached scores');
+    assert.doesNotMatch(ars, /live-dot|gr-1 live/, 'no live marker');
+    assert.match(ars, /Watching · Not in the latest scores/);
+    cl.setPlaying(null);
+    assert.equal(rowOf(cl, 'ars'), null, 'playback changed: the snapshot goes');
+    stop(cl);
+});
+
+test('Codex r3: a Channels source filter does not strand Live games: channels resolve in the whole enabled library; draw and click agree', async () => {
+    const front = answer();
+    front.games.find(g => g.id === 'pen').channels = [{ sourceId: 3, stableId: 'z1', id: '301', name: 'Elsewhere', start: NOW - 3600000, end: NOW + 3600000 }];
+    const { cl, played, b } = list({ front });
+    const toasts = []; b.context.UI.toast = (m) => toasts.push(m);
+    // the Channels view filtered to another source: only "Other" shows; the library has both
+    cl.libraryChannels = cl.channels.slice();
+    cl.channels = cl.channels.filter(c => c.id === 'p9');
+    cl.renderGames();
+    assert.match(rowOf(cl, 'nfl'), /aria-label="Play /, 'its channel is in the library');
+    cl.container.listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-game-id]' ? { getAttribute: () => 'nfl' } : null) } }));
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(played.slice(-1), ['p1'], 'and it plays');
+    // a channel in no enabled source: drawn disabled, and the click agrees
+    assert.match(rowOf(cl, 'pen'), /aria-disabled="true"/);
+    assert.match(rowOf(cl, 'pen'), /EPL · Not in your channel list/);
+    const before = played.length;
+    cl.container.listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-game-id]' ? { getAttribute: () => 'pen' } : null) } }));
+    await new Promise(r => setImmediate(r));
+    assert.equal(played.length, before);
+    assert.match(toasts.pop(), /isn’t on air on your channels now/);
+    // loadChannels keeps the whole enabled library beside the filtered list
+    Object.assign(cl, { sourceSelect: { value: 'src:2' }, sources: [{ id: 1, enabled: true, type: 'xtream' }, { id: 2, enabled: true, type: 'm3u' }], loadFavorites: async () => {} });
+    b.context.API.library = { categories: async () => [], allChannels: async () => [{ id: 'a', sourceId: 1, stableId: 's1', name: 'A', category: 'x' }, { id: 'b', sourceId: 2, stableId: 's2', name: 'B', category: 'y' }] };
+    cl.render = () => {};
+    await cl.loadChannels();
+    assert.deepEqual(cl.channels.map(c => c.id), ['b']);
+    assert.deepEqual(cl.libraryChannels.map(c => c.id), ['a', 'b']);
     stop(cl);
 });
