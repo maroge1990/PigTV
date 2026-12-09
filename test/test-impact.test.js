@@ -370,6 +370,6 @@ test('the tracer: a child given a copy of the environment with its own NODE_OPTI
 test('every test file has a plain name: node --test and the gate read their arguments as globs (#375, Codex sign-off)', () => {
     // npm test, the gate's full run (record) and its --changed list all hand file names to node --test, which treats
     // them as glob patterns: test/a[1].test.js would run test/a1.test.js instead. So no such name may exist.
-    const odd = fs.readdirSync(path.join(__dirname)).filter((f) => f.endsWith('.test.js') && !/^[A-Za-z0-9._-]+\.test\.js$/.test(f));
+    const odd = fs.readdirSync(path.join(__dirname)).filter((f) => f.endsWith('.test.js') && !/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.test\.js$/.test(f));
     assert.deepEqual(odd, [], `rename: ${odd.join(', ')}`);
 });
