@@ -367,16 +367,19 @@ class EpgGuide {
         if (!channel) return [];
         // Codex r8 fix: a channel with an identity takes guide data ONLY from rows with that identity (source + stableId):
         // never by position (recycled by reorders), tvg-id or name. Of its rows (a channel can be cross-listed): the one
-        // at its position, else the one with its tvg-id, else the only one with programmes; ambiguous or empty: nothing
+        // at its position, else any with its tvg-id, else the populated ones if they share one tvg-id; rows with different
+        // tvg-ids are ambiguous, and with none populated there is nothing
         // (the caller falls back to the channel's own now).
         if (channel.stableId) {
             const rows = (this.byIdentity && this.byIdentity.get(`${channel.sourceId}:${channel.stableId}`)) || [];
             const filled = rows.filter(r => r.programmes && r.programmes.length);
             const exact = filled.find(r => String(r.id) === String(channel.id));
             if (exact) return exact.programmes;
-            const byTvg = channel.tvgId ? filled.filter(r => r.tvgId === channel.tvgId) : [];
-            if (byTvg.length === 1) return byTvg[0].programmes;
-            if (filled.length === 1) return filled[0].programmes;
+            // rows with the channel's tvg-id share its schedule (the guide supplies programmes by tvg-id): any of them
+            const byTvg = channel.tvgId ? filled.find(r => r.tvgId === channel.tvgId) : null;
+            if (byTvg) return byTvg.programmes;
+            // otherwise one schedule only: the populated rows all carry the same tvg-id (different ones are ambiguous)
+            if (filled.length && filled.every(r => r.tvgId === filled[0].tvgId)) return filled[0].programmes;
             return [];
         }
         return this.byChannel.get(`${channel.sourceId}:${channel.id}`)

@@ -298,3 +298,20 @@ test('Codex r8 fix: a cross-listed channel (two rows, different tvg-ids, one emp
     assert.equal(h.scheduled[0].title, 'Football');
     assert.equal(h.scheduled[0].channelItemId, '8');
 });
+
+test('Codex r8 fix: a moved channel listed twice with the same tvg-id (one schedule) and an expired now: Record this takes that schedule', async () => {
+    let position = '7';
+    const h = await harness({ resolve: (n, body) => ({ status: 200, body: { strategy: 'transcode', container: 'hls', videoMode: 'copy',
+        url: `/api/transcode/s${n}/master.m3u8`, sessionId: `s${n}`, ...(body.stableId ? { channelId: position } : {}) } }) });
+    await withGuide(h, [gRow(1, '7', 'sF', 'Sport', 'sport.tv', prog('Football', 5400000)), gRow(1, '12', 'sF', 'Sport', 'sport.tv', prog('Football', 5400000))]);
+    const expired = { title: 'Earlier', description: '', startTime: Date.now() - 7200000, endTime: Date.now() - 3600000 };
+    await h.player.play({ sourceId: 1, id: '7', stableId: 'sF', name: 'Sport', tvgId: 'sport.tv', now: expired }, null);
+    position = '8'; // moved: no guide row at 8
+    h.player.retry();
+    await h.clock.flush();
+    h.$('btn-record').click();
+    await h.clock.flush();
+    assert.equal(h.scheduled.length, 1, h.notice() && h.notice().textContent);
+    assert.equal(h.scheduled[0].title, 'Football');
+    assert.equal(h.scheduled[0].channelItemId, '8');
+});
