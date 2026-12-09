@@ -192,3 +192,38 @@ test('Codex r7: the Apple apps send the bare id only, and it works unchanged', a
     assert.equal((await write('DELETE', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 200);
     assert.deepEqual(stars(), []);
 });
+
+test('Codex r8: B takes A\'s old position: favouriting B keeps A (re-pointed to its current position) and B is really saved', async () => {
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    channel('pos_1', 'A', 'http://provider.invalid/a.ts', 'sA', source.id);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel', stableId: 'sA' })).status, 200);
+    // the reorder: A moves to pos_2, B takes pos_1 (A's favourite row still says pos_1)
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    channel('pos_2', 'A', 'http://provider.invalid/a.ts', 'sA', source.id);
+    channel('pos_1', 'B', 'http://provider.invalid/b.ts', 'sB', source.id);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel', stableId: 'sB' })).status, 200);
+    assert.deepEqual(stars(), ['sA', 'sB'], 'both starred');
+    const rows = sqlite.getDb().prepare('SELECT stable_id, item_id FROM favorites ORDER BY stable_id').all().map(r => `${r.stable_id}@${r.item_id}`);
+    assert.deepEqual(rows, ['sA@pos_2', 'sB@pos_1'], 'A re-pointed to where it is now');
+    assert.deepEqual((await get('/api/library/favourites')).map(c => c.id).sort(), ['pos_1', 'pos_2']);
+    // A's identity gone from the lineup, B moved back over its old place: A's stale row goes, C is saved
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    channel('pos_2', 'C', 'http://provider.invalid/c.ts', 'sC', source.id);
+    channel('pos_1', 'B', 'http://provider.invalid/b.ts', 'sB', source.id);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_2', itemType: 'channel', stableId: 'sC' })).status, 200);
+    assert.deepEqual(stars(), ['sB', 'sC']);
+});
+
+test('Codex r8: an identified unfavourite removes a bare favourite made before the source first synced, at the position the server resolves', async () => {
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    // starred before the first sync: no playlist row, so no identity is stored
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_3', itemType: 'channel' })).status, 200);
+    assert.equal(sqlite.getDb().prepare('SELECT stable_id FROM favorites').get().stable_id, null);
+    channel('pos_3', 'C', 'http://provider.invalid/c.ts', 'sC', source.id); // the sync
+    channel('pos_9', 'D', 'http://provider.invalid/d.ts', 'sD', source.id);
+    // the caller's position is stale (pos_9): the server's own position for sC is what counts
+    assert.equal((await write('DELETE', { sourceId: source.id, itemId: 'pos_9', itemType: 'channel', stableId: 'sC' })).status, 200);
+    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM favorites').get().n, 0, 'the legacy row is gone');
+});

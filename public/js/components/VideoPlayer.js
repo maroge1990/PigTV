@@ -786,6 +786,9 @@ class VideoPlayer {
         if (channel && channel.sourceId !== undefined && channel.id !== undefined) {
             body.sourceId = channel.sourceId;
             body.channelId = channel.id;
+            // Codex r8: the identity too, so the server plays the channel that has it now (its own lineup, never a
+            // position the browser holds from before a reorder) or says it is gone
+            if (channel.stableId) body.stableId = channel.stableId;
         } else {
             body.url = streamUrl;
         }
@@ -1256,17 +1259,10 @@ class VideoPlayer {
 
     /** Try again: the same channel as a fresh selection (a whole new reconnect budget). */
     retry() {
-        let channel = this.currentChannel;
+        const channel = this.currentChannel;
         if (!channel) return;
-        // Codex r7: the saved bare id may since name another channel (a reorder recycles positions): the channel with
-        // this identity now, and none at all if it has gone (never what sits at its old position)
-        const listing = window.app?.channelList?.currentListing?.(channel);
-        if (listing === null) {
-            this._retryGame = null;
-            this.showError('This channel is no longer available.');
-            return;
-        }
-        if (listing) channel = this.currentChannel = listing;
+        // Codex r7/r8: the saved channel goes to resolve with its stableId: the server plays the channel with that
+        // identity in its own lineup now, or answers that it is not available (never what took its old position)
         // Codex r5: a failed game is asked for again (pending; Watching only once it plays)
         const ended = this._retryGame;
         this._retryGame = null;

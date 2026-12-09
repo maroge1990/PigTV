@@ -76,7 +76,7 @@ const providerRouting = require('../services/providerRouting');
 router.post('/resolve', requireToken, async (req, res) => {
     // 0124: for the status page's recent plays (a name, never a URL)
     const eventOwner = require('../services/streamCoordinator').ownerKey(req.user);
-    const eventChannel = channelNameFor(req.body?.sourceId, req.body?.channelId);
+    let eventChannel = channelNameFor(req.body?.sourceId, req.body?.channelId);
     // 0174: the provider of the last candidate tried, for a failure's event and health row.
     let lastTried = null;
     // #348 (Codex): the requested channel as planned (source + stable identity), for its health row and the game fallback.
@@ -85,7 +85,19 @@ router.post('/resolve', requireToken, async (req, res) => {
     // or left untried), and the candidate that sent it: only then is its health row the channel-wide 'placeholder'.
     let requestedVerdict = null;
     try {
-        const { sourceId, channelId, url: directUrl, capabilities, upscale, force, audioEncode } = req.body || {};
+        const { sourceId, url: directUrl, capabilities, upscale, force, audioEncode, stableId } = req.body || {};
+        let { channelId } = req.body || {};
+        // Codex r8 (#377): a channel named with its identity (stableId, optional and additive) plays the channel that has
+        // that identity in the server's lineup now (a reorder recycles bare M3U position ids; the client's list may be
+        // stale), and is not available when it has gone. Without stableId (the Apple apps) the bare id, unchanged.
+        if (!directUrl && stableId && sourceId !== undefined && channelId !== undefined) {
+            const current = require('../db/sqlite').favorites.currentItemId(parseInt(sourceId), stableId);
+            if (!current) {
+                return res.status(404).json({ error: 'This channel is not available. It is no longer in your channel list.', code: 'channel-identity-gone' });
+            }
+            if (current !== channelId) eventChannel = channelNameFor(sourceId, current);
+            channelId = current;
+        }
 
         let url = directUrl;
         // 0174: a channel play has an ordered list of providers to try (primary,

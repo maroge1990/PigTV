@@ -188,3 +188,26 @@ test('whatever else reaches the route, a URL in it is removed', () => {
     assert.ok(!out.includes('://'), out);
     assert.match(out, /^Something failed for/);
 });
+
+test('Codex r8: resolve with a stableId plays the channel with that identity in the server\'s lineup now; gone: not available; no stableId: unchanged', async () => {
+    const sqlite = load('db/sqlite');
+    const routing = load('services/providerRouting');
+    const put = (pos, stableId) => sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, stream_url, data, sort_order, stable_id)
+        VALUES (?, ?, ?, 'live', ?, 'Sport', NULL, ?, 1, ?)`).run(`${source.id}:${pos}`, source.id, pos, pos, JSON.stringify({ url: STREAM }), stableId);
+    put('pos_7', 'sNine'); // Nine took Seven's old position...
+    put('pos_8', 'sSeven'); // ...and Seven is at pos_8 now; the browser still says pos_7
+    const realPlan = routing.plan;
+    const planned = [];
+    routing.plan = async (sourceId, channelId) => { planned.push(channelId); throw Object.assign(new Error('This channel is not available. (planned)'), { status: 404 }); };
+    try {
+        await resolve({ sourceId: source.id, channelId: 'pos_7', stableId: 'sSeven' });
+        assert.deepEqual(planned, ['pos_8'], 'Seven, where it is now');
+        const gone = await resolve({ sourceId: source.id, channelId: 'pos_7', stableId: 'sGone' });
+        assert.equal(gone.status, 404);
+        assert.equal(gone.body.code, 'channel-identity-gone');
+        assertShowable(gone.body.error, 'gone');
+        assert.deepEqual(planned, ['pos_8'], 'nothing planned for a channel that has gone (never Nine at pos_7)');
+        await resolve({ sourceId: source.id, channelId: 'pos_7' }); // the Apple apps: the bare id only
+        assert.deepEqual(planned, ['pos_8', 'pos_7'], 'unchanged');
+    } finally { routing.plan = realPlan; }
+});

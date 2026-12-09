@@ -860,6 +860,68 @@ const favorites = {
         return result.changes > 0;
     },
 
+    /** Codex r7/r8 (#377): where the channel with this identity sits in the lineup now (its bare id), or null. */
+    currentItemId(sourceId, stableId) {
+        const row = getDb().prepare('SELECT item_id FROM playlist_items WHERE source_id = ? AND stable_id = ? LIMIT 1').get(sourceId, String(stableId));
+        return row ? row.item_id : null;
+    },
+
+    /**
+     * Codex r8 (#377): an identified favourite: the channel with `stableId`, at `itemId` (its current position, which the
+     * route resolved). A reorder recycles positions, so another identified row of this user and source may still hold
+     * that position: it is re-pointed to its own identity's current position first (deleted when that identity has
+     * gone). A legacy row at the position with no identity is the same favourite and takes the identity. Existing
+     * columns only: no schema change. Returns whether the favourite exists afterwards.
+     */
+    addIdentified(userId, sourceId, stableId, itemId, itemType = 'channel') {
+        const db = getDb();
+        stableId = String(stableId);
+        const rowsAt = (pos) => db.prepare('SELECT id, stable_id FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND item_id = ?')
+            .all(userId, sourceId, itemType, pos);
+        const has = (sid, except = -1) => !!db.prepare('SELECT 1 FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id = ? AND id <> ?')
+            .get(userId, sourceId, itemType, sid, except);
+        const drop = (id) => db.prepare('DELETE FROM favorites WHERE id = ?').run(id);
+        // Make `pos` free for the identity `owner`: rows there under another identity move to where theirs is now.
+        const free = (pos, owner, depth) => {
+            for (const row of rowsAt(pos)) {
+                if (row.stable_id === owner) continue;
+                if (row.stable_id === null || row.stable_id === undefined) {
+                    if (depth > 0) drop(row.id); // the same channel as `owner` now (a position favourite): one row for it
+                    continue;
+                }
+                const moved = favorites.currentItemId(sourceId, row.stable_id);
+                if (!moved || moved === pos || depth > 50 || has(row.stable_id, row.id)) { drop(row.id); continue; }
+                free(moved, row.stable_id, depth + 1);
+                db.prepare('UPDATE favorites SET item_id = ? WHERE id = ?').run(moved, row.id);
+            }
+        };
+        db.transaction(() => {
+            if (has(stableId)) return;
+            free(itemId, stableId, 0);
+            const legacy = rowsAt(itemId).find(r => r.stable_id === null || r.stable_id === undefined);
+            if (legacy) db.prepare('UPDATE favorites SET stable_id = ? WHERE id = ?').run(stableId, legacy.id);
+            else db.prepare('INSERT OR IGNORE INTO favorites (user_id, source_id, item_id, item_type, stable_id) VALUES (?, ?, ?, ?, ?)')
+                .run(userId, sourceId, itemId, itemType, stableId);
+        })();
+        return has(stableId);
+    },
+
+    /**
+     * Codex r8 (#377): an identified unfavourite: the rows with that identity, and a legacy row with no identity at the
+     * position the SERVER resolves for it now (never the caller's position).
+     */
+    removeIdentified(userId, sourceId, stableId, itemType = 'channel') {
+        const db = getDb();
+        let changes = db.prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id = ?')
+            .run(userId, sourceId, itemType, String(stableId)).changes;
+        const at = favorites.currentItemId(sourceId, stableId);
+        if (at) {
+            changes += db.prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id IS NULL AND item_id = ?')
+                .run(userId, sourceId, itemType, at).changes;
+        }
+        return changes > 0;
+    },
+
     /** A favourite by the identity it was starred with (its channel may have no current row). */
     removeByIdentity(userId, sourceId, stableId, itemType = 'channel') {
         return getDb().prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id = ?')

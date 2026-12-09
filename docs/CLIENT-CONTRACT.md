@@ -99,7 +99,15 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   the channel that has that identity **now** (a reorder recycles bare M3U position ids, so the bare id a client holds may
   name another channel): `POST` favourites that channel under its current id, or answers **409**
   `{error, code: "channel-identity-gone"}` when the identity is no longer in the lineup; `DELETE` removes the favourite
-  with that identity. Without `stableId` (the Apple apps today) the bare id is used exactly as before.
+  with that identity (and, since Codex r8, a favourite saved before the source's first sync, with no identity, at the
+  position the server resolves for it). A `POST` answers 200 only once the favourite exists; another favourite still
+  recorded at that position from before a reorder is moved to where its own channel is now. Without `stableId` (the
+  Apple apps today) the bare id is used exactly as before.
+- `POST /api/playback/resolve` may also carry the channel's `stableId` (Codex r8, #377; optional, additive) next to
+  `sourceId` + `channelId`. With it the server plays the channel that has that identity in its own lineup **now** (the
+  client's `channelId` may be a position from before a reorder), or answers **404**
+  `{error: "This channel is not available. …", code: "channel-identity-gone"}` when the identity is no longer in the
+  lineup. Without `stableId` (the Apple apps today) the bare id is resolved exactly as before.
 - `POST /api/playback/resolve` → `strategy` `"direct"` | `"transcode"`. `playbackURL` is under exactly one of
   `/api/proxy/stream` (`?h=<opaque handle>`, never a provider URL), `/api/transcode/…` or `/api/recordings/…`; the token is
   attached as `?token=`; bearer on `DELETE /api/playback/{id}`.

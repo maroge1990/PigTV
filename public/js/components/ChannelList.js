@@ -45,18 +45,6 @@ class ChannelList {
         return `${channel.sourceId}:${channel.stableId || channel.id}`;
     }
 
-    /**
-     * Codex r7: the channel with this identity in the library now (by source + stableId; the bare id may have been
-     * recycled by a reorder). Null: its source is listed and the identity is not (gone). Undefined: nothing to tell.
-     */
-    currentListing(channel) {
-        if (!channel || !channel.stableId) return undefined;
-        const library = this.libraryChannels || this.channels || [];
-        const source = library.filter(c => String(c.sourceId) === String(channel.sourceId));
-        if (!source.length) return undefined;
-        return source.find(c => c.stableId === channel.stableId) || null;
-    }
-
     /** Codex r5: a channel in the source filter's view, else anywhere in the enabled library; or null. */
     findLibraryChannel(sourceId, channelId) {
         return this.findChannel(sourceId, channelId) || (this.libraryChannels || []).find(c =>
@@ -348,9 +336,11 @@ class ChannelList {
         for (const row of this.favoriteRows) {
             const key = `${row.sourceId}:${row.stableId || row.id}`;
             if (seen.has(key)) continue;
-            // The listing the channel list has, or any listing of the same channel.
-            const channel = this.findChannel(row.sourceId, row.id)
-                || this.channels.find(c => this.favKey(c) === key);
+            // Codex r8: a row with an identity matches only by source + stableId (its stored position may name another
+            // channel since a reorder); a row without one by its position.
+            const channel = row.stableId
+                ? this.channels.find(c => String(c.sourceId) === String(row.sourceId) && c.stableId === row.stableId)
+                : this.findChannel(row.sourceId, row.id);
             if (channel) {
                 seen.add(key);
                 out.push(channel);

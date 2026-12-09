@@ -125,3 +125,12 @@ test('the memory is bounded, tolerant of damaged storage, and can be switched of
     assert.equal(player.needsAudioEncode(CHANNEL), false);
     assert.equal(player.needsAudioEncode(null), false, 'no channel, no key, no request');
 });
+
+test('Codex r8: a channel with an identity is resolved with its stableId (the server plays the channel that has it now); without one, the bare id only', async () => {
+    const { player, fetched } = makePlayer();
+    await player.resolvePlayback({ sourceId: 1, stableId: 's7', id: 'pos_7' }, 'x');
+    assert.equal(fetched[0].body.channelId, 'pos_7');
+    assert.equal(fetched[0].body.stableId, 's7');
+    await player.resolvePlayback({ sourceId: 1, id: 'pos_7' }, 'x');
+    assert.equal('stableId' in fetched[1].body, false, 'no identity: the request is as before');
+});

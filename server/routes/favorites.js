@@ -1,33 +1,33 @@
 const express = require('express');
 const router = express.Router();
-const { favorites, getDb } = require('../db/sqlite');
+const { favorites } = require('../db/sqlite');
 const { requireAuth } = require('../auth');
 
 // All favorites routes require authentication
 router.use(requireAuth);
 
-// Codex r7 (#377): a bare M3U position id is recycled when the playlist is reordered. A client that knows the channel's
-// identity sends it as `stableId` (optional, additive): the write goes to the channel that has that identity NOW, whatever
-// bare id came with it. An identity no longer in the lineup is refused (409). Without `stableId` (the Apple apps, older
-// web builds) the bare id is used, unchanged.
+// Codex r7/r8 (#377): a bare M3U position id is recycled when the playlist is reordered. A client that knows the
+// channel's identity sends it as `stableId` (optional, additive): the write goes to the channel that has that identity
+// NOW, whatever bare id came with it (favorites.addIdentified / removeIdentified, over the existing columns). An
+// identity no longer in the lineup is refused (409). Without `stableId` (the Apple apps, older web builds) the bare id is
+// used, unchanged.
 const GONE = 'That channel is no longer in your channel list. Refresh the list and try again.';
-function currentItemId(sourceId, stableId) {
-    const row = getDb().prepare('SELECT item_id FROM playlist_items WHERE source_id = ? AND stable_id = ? LIMIT 1').get(sourceId, String(stableId));
-    return row ? row.item_id : null;
-}
 
 // Add favorite for current user
 router.post('/', async (req, res) => {
     try {
-        const { sourceId, itemType = 'channel', stableId } = req.body;
-        let { itemId } = req.body;
+        const { sourceId, itemId, itemType = 'channel', stableId } = req.body;
         if (!sourceId || !itemId) {
             return res.status(400).json({ error: 'Source ID and Item ID are required' });
         }
         if (stableId && itemType === 'channel') {
-            const current = currentItemId(sourceId, stableId);
+            const current = favorites.currentItemId(sourceId, stableId);
             if (!current) return res.status(409).json({ error: GONE, code: 'channel-identity-gone' });
-            itemId = current;
+            // Codex r8: 200 only when the favourite now exists
+            if (!favorites.addIdentified(req.user.id, sourceId, stableId, current, itemType)) {
+                return res.status(500).json({ error: 'The favourite could not be saved. Try again.' });
+            }
+            return res.json({ success: true });
         }
 
         favorites.add(req.user.id, sourceId, itemId, itemType);
@@ -50,9 +50,10 @@ router.delete('/', async (req, res) => {
         if (!sourceId || !itemId) {
             return res.status(400).json({ error: 'Source ID and Item ID are required' });
         }
-        // Codex r7: with the identity, the favourite of THAT channel is removed (never the one now at its old position)
+        // Codex r7/r8: with the identity, the favourite of THAT channel is removed (never the one now at its old
+        // position), a legacy row with no identity included at the position the server resolves for it
         if (stableId && itemType === 'channel') {
-            favorites.removeByIdentity(req.user.id, sourceId, String(stableId), itemType);
+            favorites.removeIdentified(req.user.id, sourceId, stableId, itemType);
             return res.json({ success: true });
         }
 

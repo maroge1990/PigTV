@@ -691,19 +691,24 @@ test('Codex r6: the player heart after a playlist reorder writes the channel\'s 
     assert.equal(store.has({ sourceId: 1, stableId: 's7' }), true, 'unchanged');
 });
 
-test('Codex r7: Try again plays the channel with the saved identity now, not whatever took its old position; gone: unavailable', () => {
-    const played = [], errors = [];
-    const seven = { sourceId: 1, stableId: 's7', id: 'pos_7', name: 'Seven' };
-    let library = [{ sourceId: 1, stableId: 's9', id: 'pos_7', name: 'Nine' }, { sourceId: 1, stableId: 's7', id: 'pos_8', name: 'Seven' }];
-    const list = { currentListing: (c) => { const src = library.filter(x => x.sourceId === c.sourceId); return src.find(x => x.stableId === c.stableId) || (src.length ? null : undefined); } };
-    const app = { currentPage: 'live', channelList: list };
-    const { player } = playerHarness(app);
-    Object.assign(player, { currentChannel: { ...seven }, play: (ch) => played.push(ch.id), showError: (m) => errors.push(m) });
+test('Codex r8: Try again asks resolve for the saved channel with its stableId (the server decides; the browser list may be stale)', () => {
+    const played = [];
+    const { player } = playerHarness({ currentPage: 'live', channelList: {} });
+    Object.assign(player, { currentChannel: { sourceId: 1, stableId: 's7', id: 'pos_7', name: 'Seven' }, play: (ch) => played.push(ch) });
     player.retry();
-    assert.deepEqual(played, ['pos_8'], 'Seven, at its new position (Nine took pos_7)');
-    library = [{ sourceId: 1, stableId: 's9', id: 'pos_7', name: 'Nine' }];
-    player.currentChannel = { ...seven };
-    player.retry();
-    assert.deepEqual(played, ['pos_8'], 'gone: nothing played (never Nine at pos_7)');
-    assert.deepEqual(errors, ['This channel is no longer available.']);
+    assert.equal(played.length, 1);
+    assert.equal(played[0].stableId, 's7', 'the identity goes with it (resolvePlayback sends it)');
+});
+
+test('Codex r8: the Favourites group matches a row with an identity only by it (a stale snapshot against a reordered lineup)', () => {
+    const vm = require('node:vm');
+    const { browser, js } = require('./helpers/sportWeb');
+    const b = browser({ request: async () => ({}) });
+    vm.runInContext(js('components/ChannelList.js'), b.context);
+    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
+    // the favourites snapshot says A at pos_1; the lineup now has B at pos_1 and A at pos_2; L (no identity) at pos_5
+    cl.channels = [{ sourceId: 1, stableId: 'sB', id: 'pos_1', name: 'B', number: 1 }, { sourceId: 1, stableId: 'sA', id: 'pos_2', name: 'A', number: 2 },
+        { sourceId: 1, id: 'pos_5', name: 'L', number: 5 }];
+    cl.favoriteRows = [{ sourceId: 1, stableId: 'sA', id: 'pos_1' }, { sourceId: 1, stableId: null, id: 'pos_5' }, { sourceId: 1, stableId: 'sGone', id: 'pos_2' }];
+    assert.equal(cl.getFavoriteChannels().map(c => c.name).join(), 'A,L', 'A by identity (not B at its old position), L by position, a gone identity nowhere');
 });
