@@ -76,6 +76,10 @@
      is >= 4.5:1 on the scrim (#FF8A80 on rgba(0,0,0,0.8) over a white frame is about 5.5:1) */
   --media-live: #FF5449;
   --media-live-text: #FF8A80;
+  /* Codex 4 (sign-off): the backing of a player control that carries words (Go to live), so its text keeps its
+     contrast over any frame: solid, never the see-through scrim; hover a step lighter, still >= 4.5:1 for both texts */
+  --media-control-backing: #1E1925;
+  --media-control-backing-hover: #3A3245;
   --media-accent-dim: rgba(239, 122, 174, 0.14);
   --media-fill-secondary: rgba(255, 255, 255, 0.10);
   --media-fill-secondary-hover: rgba(255, 255, 255, 0.16);
@@ -4082,6 +4086,12 @@ body.ui-dialog-open {
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--media-text);
+  background: var(--media-control-backing);
+  border-radius: var(--radius-full);
+}
+
+#btn-go-live:hover {
+  background: var(--media-control-backing-hover);
 }
 
 #btn-go-live .live-dot,

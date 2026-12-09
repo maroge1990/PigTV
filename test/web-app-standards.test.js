@@ -389,3 +389,18 @@ test('Codex 3 (sign-off): Live needs an established live edge: hls.js startup (l
     assert.ok(!btn.classList.contains('at-live'));
     assert.match(read('js/components/VideoPlayer.js'), /this\.currentStreamUrl = streamUrl;\s*this\.resetLiveEdge\(\);/, 'play() resets it as it starts');
 });
+
+test('Codex 4 (sign-off): the Go to live words sit on a solid dark backing (and hover), >= 4.5:1 whatever the frame', () => {
+    const css = read('css/main.css');
+    const root = css.slice(css.indexOf('\n:root {'), css.indexOf('\n}', css.indexOf('\n:root {')));
+    const tok = (n) => (root.match(new RegExp(`--${n}: (#[0-9A-Fa-f]{6});`)) || [])[1];
+    assert.deepEqual(decl(body('main', '#btn-go-live'), 'background'), ['var(--media-control-backing)']);
+    assert.deepEqual(decl(body('main', '#btn-go-live:hover'), 'background'), ['var(--media-control-backing-hover)']);
+    for (const back of ['media-control-backing', 'media-control-backing-hover']) {
+        assert.ok(tok(back), `${back} is a solid colour: no frame shows through`);
+        for (const text of ['media-live-text', 'media-text']) {
+            const c = contrast(rgb(tok(text)), rgb(tok(back)));
+            assert.ok(c >= 4.5, `${text} on ${back}: ${c.toFixed(2)}`);
+        }
+    }
+});
