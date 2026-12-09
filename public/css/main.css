@@ -735,7 +735,7 @@ h4 {
   flex: none;
   width: 8px;
   height: 10px;
-  margin-right: 6px;
+  margin-right: var(--space-xs);
   background: var(--color-accent-text);
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
@@ -754,13 +754,13 @@ h4 {
 .epg-channel-info:has(> .favorite-btn.active)::after {
   content: "\2605" / "";
   flex: none;
-  margin-left: 4px;
+  margin-left: var(--space-xs);
   color: var(--color-accent-text);
 }
 
 /* the guide's cell is a flex row with a gap: the star sits right after the name, which gives way to it */
 .epg-channel-info:has(> .favorite-btn.active)::after {
-  margin-left: calc(4px - var(--space-sm));
+  margin-left: calc(var(--space-xs) - var(--space-sm));
 }
 
 .epg-channel-info .epg-channel-name {
@@ -4959,9 +4959,9 @@ input[aria-invalid] { border-color: var(--color-error); }
   letter-spacing: 0.04em;
   vertical-align: 0.1em;
 }
-.search-rec { display: inline-flex; align-items: center; gap: 6px; margin-right: var(--space-2xs); color: var(--color-accent-text); font-weight: 600; }
+.search-rec { display: inline-flex; align-items: center; gap: var(--space-xs); margin-right: var(--space-2xs); color: var(--color-accent-text); font-weight: 600; }
 .rec-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent); }
-.search-live { display: inline-flex; align-items: center; gap: 6px; margin-right: var(--space-2xs); color: var(--color-error-text); font-weight: 600; }
+.search-live { display: inline-flex; align-items: center; gap: var(--space-xs); margin-right: var(--space-2xs); color: var(--color-error-text); font-weight: 600; }
 .search-live.is-upcoming { color: var(--color-text-secondary); }
 .search-badge-new { color: var(--color-accent-text); background: var(--color-accent-dim); }
 .search-state { margin: var(--space-xl) auto; }
