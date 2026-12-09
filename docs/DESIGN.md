@@ -20,8 +20,15 @@ app's `public/css/`.
 
 ## Apple TV and iOS patterns
 
-- **Design rules:** page background `PigPageBackground` (tab roots use `.pigPageBackdrop()`, build 32) (set explicitly on every page — Guide, Recordings and Settings gained it in build 28; without it tvOS shows its blurred grey system backdrop in dark mode); surfaces `Color.guideCell` + `PigSurfaceButtonStyle` (pink accent outline on focus); selection chips `GuideFilterStyle` (now internal, in `TVActionStyle.swift`); tvOS type scale in `GuideTypography` (guide) and `DetailType` (detail pages); player overlays force dark scheme and provide an opaque fallback for Reduce Transparency. **Pink is `Color.pigAccent`** (the asset colour), never `Color.accentColor`: on tvOS `accentColor` resolved to white outside a NavigationStack, which is why the unreachable screen's Try again was a blank white capsule (fixed in build 28). `PigPrimaryButtonStyle` is 26 pt semibold on tvOS (was `.headline`, 38 pt, which dwarfed the capsules beside it). New screens reuse these rather than defining new styles.
+- **Design rules:** page background `PigPageBackground` (tab roots use `.pigPageBackdrop()`, build 32) (set explicitly on every page — Guide, Recordings and Settings gained it in build 28; without it tvOS shows its blurred grey system backdrop in dark mode); surfaces `Color.guideCell` + `PigSurfaceButtonStyle` (pink accent outline on focus); selection chips `GuideFilterStyle` (now internal, in `TVActionStyle.swift`); tvOS type scale in `GuideTypography` (guide) and `DetailType` (detail pages); player overlays force dark scheme and provide an opaque fallback for Reduce Transparency. **Pink is `Color.pigAccent`** (the asset colour), never `Color.accentColor`: on tvOS `accentColor` resolved to white outside a NavigationStack, which is why the unreachable screen's Try again was a blank white capsule (fixed in build 28). `PigPrimaryButtonStyle` is 26 pt semibold on tvOS (was `.headline`, 38 pt, which dwarfed the capsules beside it); on tvOS it rests translucent white and turns rose only when focused (S5, D-85); on touch it stays rose. New screens reuse these rather than defining new styles.
 
+- **App-wide standards (D-85):** live = red dot + red status text, no LIVE badges (a programme not yet on air shows a
+  provider's live flag as grey text, no dot); off-screen hints about 28 px at 45%; brand colours stay on sport chips and
+  team banners; follow = pink tint + star after the name (favourite channels too); Apple TV buttons white at rest, rose
+  focused, 26 pt semibold and at least 56 pt high, with no Cancel or Back button (Menu goes back); text on a coloured
+  banner or over video is solid white; only focus draws a ring; spare height goes to even gaps between sections.
+  Recording marks are rose; red is live only. Quality badges (UHD, SD) are neutral. Admin screens take only the live and
+  recording marks; their layouts stay.
 - tvOS: prefer an in-page choice (`confirmationDialog`, or the page switching its own state) over another full-screen
   cover layer; stacked covers can strand focus (W6, the client's `docs/ARCHITECTURE.md` › Known limitations).
 - tvOS text is read from ten feet: check sizes on the TV, not only in the simulator (#116).
@@ -50,7 +57,12 @@ app's `public/css/`.
   **Sign in** / **Sign out** (never "Log in" or "Logout"), **favourite** (never "favorite"), **Hide scores** (never "spoiler-free" or "spoilers"; a page says "Scores hidden" when it is on). Sentence case ("Save recording
   settings"); proper names keep capitals. No "!" and no emoji or glyph in a label. "Loading…" with the one ellipsis
   character. A button names the thing and the action ("Save recording settings", never "Save", "OK" or "Confirm").
-- One rose button (`btn-primary`) per screen or Settings tab; a per-row action is always secondary; a dialog is its own screen.
+- One rose button (`btn-primary`) per screen or Settings tab, at rest (web and touch; Apple TV buttons are white until focused, D-85); a per-row action is always secondary, a translucent white fill with no outline; a dialog is its own screen.
+- Secondary buttons are a translucent white fill (`--color-fill-secondary`: 10% white on dark, 6% black on light), never
+  outlined; the keyboard ring is drawn on `:focus-visible` only and hover never draws one (D-85).
+- No selected rows (D-85, rule 26): the channel playing in Live TV is marked by a rose play glyph, a favourite channel by
+  the follow tint and a star after its name; the TV Guide marks now with the rose "now" pill and shades the part of an
+  on-now programme already gone. Selection is a tint on pills and chips only.
 - A failed action says what could not be done, in plain words, and adds the server's sentence only when the server worded
   it for people (a 4xx answer); anything else is a fixed sentence and the detail goes to the console (`UI.errorText`).
 - Every date or time goes through `UI.time` / `UI.clock` / `UI.date` / `UI.dateTime` / `UI.dateRange`, never seconds; a
@@ -99,7 +111,7 @@ PigTV uses its own product pig (a pig-shaped TV screen), never the generic famil
 
 - Glass is for the floating control layer only. Never on cards, lists or content, and never on the player. Playback keeps its protected dark surfaces (`.watch-*`, captions and overflow menus). The mobile dropdown is an opaque Surface, because it is nested inside the glass navbar and cannot blur the page behind it.
 - Radiance is never behind forms or reading content. The sign-in halo sits only behind the pig of the lockup. With `prefers-reduced-transparency` the halo and bloom are removed and glass becomes a solid surface.
-- Only one primary action per screen is full-strength accent (`.btn-primary`).
+- Only one primary action per screen is full-strength accent (`.btn-primary`) on web and touch. On Apple TV every button is translucent white at rest and rose only when focused (D-85).
 - Playback surfaces, channel artwork and programme artwork keep their own colours.
 
 #### Guide 1.8 product review (10 Nov 2026)
@@ -144,13 +156,15 @@ Replaces the D-43 banner on the front page (sport pages keep it for now). Built 
 
 - **Banner cards, one per follow,** in a peek carousel: the featured game (title, one rose action, session tiles for an F1
   weekend or a Test's days), then a bar with a ladder slice (the follow's row and its neighbours, no heading) and the
-  last five games plus the next as logo tiles. A tile shows a result chip bottom-left ("–" when hidden), a full pink dot
-  for unwatched and a half one for partly watched; the focused tile widens to its name and competition (or date). A
+  last five games plus the next as logo tiles. A tile shows a result chip bottom-left ("–" when hidden) and a recording mark:
+  a 22 px dark disc with a rose ring (will record), dot (recorded, not watched) or half dot (partly watched), 10 px in
+  from the top-right (rule 41); the focused tile widens to its name and competition (or date). A
   future game opens the long-press menu (D-44); every tile and card keeps it.
 - **Focus on the cards:** lift and rose ring, no pink fill (D-84's exception); selection is a rose tint, never a bar.
-  A live game shows a red LIVE badge, never a red card border.
+  Only focus draws a ring (D-85). A live game shows a red dot and its status in red text ("Q3 4:12", "Day 3", "62'"):
+  no LIVE badge, never a red card border (D-85).
 - **Below:** live and starting-soon games in one row grouped by competition (mini scoreboards; follows marked with the
-  pink outline and star; the focused one widens), then equal sport chips with "N live". Apple TV fits one screen.
+  pink tint and a star right after the name, no outline (D-85); the focused one widens), then equal sport chips with "N live". Apple TV fits one screen.
 - **Missing logos** show nothing; empty, loading and error use the shared state components (#280).
 - **iPhone:** stacked follow cards that swipe (featured game, then the last five as equal boxes to pick from), then one
   section per sport with three games each and a More sports grid. **iPad:** landscape is the TV layout at touch size,
@@ -176,7 +190,7 @@ TV first; the iPad and iPhone mock-ups (D-42 point 6) follow
 - **Front page:** no sport tiles. Each rail's header ("Football ›") opens its sport page; sports with nothing in the
   next 72 hours, and so no rail, sit as small buttons on the last line ("Also in your sports"). A follow in the banner
   opens its sport too.
-- **Your team or player:** a pink tint and a star on rows, a pink outline on cards, on every page.
+- **Your team or player:** a pink tint and a star right after the name on rows, tiles, cards, tables and draws, on every page; never an outline (D-85).
 - **Under the banner, per sport:**
   - *Motorsport:* the sessions as five tiles plus a circuit-stats tile, then the starting grid (or last race), drivers
     and constructors side by side, ten each. IndyCar and NASCAR, whose feed has the race only: the entry list
@@ -215,13 +229,13 @@ focus; only the Sport pages and the long-press menu on a Sport card use the bann
 - **Destructive actions** happen at once with a 10-second Undo; only Sign out confirms, inside its row.
 - **Settings:** a menu beside the page; Sport holds Hide scores, Score delay and your sports. Sign in: server, then two
   big tiles (Pair with browser, Username and password). Offline: the pig in a retry ring.
-- **iPad and iPhone:** the iPad is the Apple TV layout at touch size (top tabs, pink outline for the selection, split
-  view in Settings). The iPhone is one column with bottom tabs; Recordings is a swipeable card stack with Coming up in a
+- **iPad and iPhone:** the iPad is the Apple TV layout at touch size (top tabs, a rose tint for the selection on pills and
+  chips only, never on rows (D-85), split view in Settings). The iPhone is one column with bottom tabs; Recordings is a swipeable card stack with Coming up in a
   pull-up sheet; the guide lists what is on now when upright and becomes the scrollable grid when turned sideways.
   The tabs are the system TabView on both (Liquid Glass on iOS 26); never replace them with a custom bar.
 - **Brand (D-44 point 14):** the Sport pages follow the same rules as everything else: brand tokens, the corner bloom,
   the pink focus ring on Apple TV (the white focus fill in the D-43 mock-ups is not built), one rose primary action per
-  screen, the PigTV mark on tab pages, rounded tabular figures, no ticks for app-owned state.
+  screen on touch and web, and on Apple TV buttons white at rest and rose when focused (D-85), the PigTV mark on tab pages, rounded tabular figures, no ticks for app-owned state.
 
 ## Sport: Live now cards
 
@@ -263,8 +277,9 @@ Proposed availability markers reuse existing visual vocabulary but need explicit
 - No dot: a confident currently usable broadcast match exists. The label still names the preferred channel.
 - Yellow dot + "No channel found": no confident match, or ambiguous candidate set. Details remain accessible;
   watch/record are disabled until a real match exists. Never silently pick a generic sports slot.
-- Red dot + "Channel unavailable": a known match is blocked/unavailable according to existing channel state.
-- Recording retains its existing red recording indicator **with a recording label/icon**. Color alone cannot distinguish
+- Grey dot + "Channel unavailable": a known match is blocked/unavailable according to existing channel state (red means
+  live only, D-85).
+- Recording uses the rose recording mark (ring = will record, dot = recorded or recording, half = partly watched) **with a recording label/icon**. Color alone cannot distinguish
   recording from an unavailable feed. Do not probe/tune channels just to populate these markers.
 
 On iPhone/iPad: touch-and-hold opens the card's menu; web (#326): a 44 × 44 "⋯" button in the card's corner ("More

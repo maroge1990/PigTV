@@ -980,3 +980,77 @@ reviews.
 - **Consequence:** D-43's front-page banner is replaced; its sport pages stay until they are redesigned (a sport page is
   about the sport, the front page covers follows). [`DESIGN.md`](DESIGN.md) › Sport front page;
   [`CLIENT-CONTRACT.md`](CLIENT-CONTRACT.md) › C-Z.
+
+### D-85. App-wide visual standards, sport lists and the full-list screen (9–10 Dec 2026; Mark)
+
+- **Context:** the round 48–54 Sport boards (design canvas) settled rules that are not Sport's alone. Mark picked them on
+  9 Dec (round 49 boards 1B 2B 3A 4B 5B 6B 7B 8B; round 51 choices 1B, 2, 3A, 4A; full-list screen A) and asked that
+  they hold for the whole app; on 9 Dec 15:42Z he agreed every recommended approach of the rollout plan, and his answers
+  to its eight questions and the twelve N rules were relayed on 10 Dec. The round 50 Sport build's eleven questions
+  were answered on 10 Dec, 11:12–11:19Z.
+- **Choice, the standards:**
+  1. **S1 Live** is a red dot and red status text (`--color-error-text`, #F37171 dark); the time or state is the label.
+     No LIVE badges anywhere, and "Live", never "LIVE" (N2: sentence case). Red only while a programme is on air (N7):
+     a provider's live flag on a programme that has not started is grey text with no dot. Replaces D-84's red LIVE badge.
+  2. **S2 Off-screen hints** are narrow and dimmed (about 28 px at 45%; faded tiles at row ends).
+  3. **S3 Brand colours** stay on sport chips and team banners; red means live only in text and dots. "Channel
+     unavailable" is a grey dot and words.
+  4. **S4 Follow** is a pink fill or tint and a star right after the followed name, on tiles, rows, tables and draws,
+     Settings › Sport's follow lists, and favourite channels in the Guide's channel column and the Live TV list (the web
+     heart stays the toggle). No outline (replaces the outline in D-43's and D-84's DESIGN.md notes).
+  5. **S5 Buttons on Apple TV** are translucent white at rest and rose only when focused, 26 pt semibold and at least
+     56 pt high (N10); the player bar's focused pill is rose too (D-67 is narrowed to the players' layout). No Cancel or
+     Back button is drawn on TV: Menu goes back (N5). Touch and web keep one rose primary button per screen at rest.
+     Secondary buttons are a translucent white fill on every platform, never outlined (rule 33): 10% white on dark, 6%
+     black on light. A per-row action is secondary.
+  6. **S6 Text on a coloured banner** (and over video) is solid white; hierarchy comes from size and weight.
+  7. **S7 Only focus draws a ring.** Future, live, followed, recorded and selected are shown by fill, dots, stars or
+     text. On touch and web there are no selected rows: selection is a tint on pills, strip chips and the banner bar's
+     featured tile only (rule 26); a Settings menu row keeps its tint (navigation), a chosen option gets a checkmark.
+     The web TV Guide marks now with the rose "now" pill and shades the elapsed part of an on-now programme. Web draws
+     the ring on `:focus-visible` only (rule 35). UHD and SD quality badges are neutral, not rose.
+  8. **S8 Spare height** goes to even gaps between sections before any block grows.
+  9. **Recording marks are rose** everywhere: ring = will record, dot = recorded not watched (or recording now), half =
+     partly watched, on a 22 px dark disc on tiles (rules 14, 41), top-right (N9). Status pills for the recording state
+     are removed. Failures, errors and destructive actions keep red.
+  10. **Admin screens** (Status, EPG matching, Providers) take only the live and recording marks; their layouts stay.
+- **Choice, lists and pages:**
+  1. **Rule 47 List rows:** iPad and web game rows are 92 pt (104 px in the web mocks), TV 116. A list longer than its
+     slots shows 9 items and an "All N ›" row (followed team's game first, then live, then starting next, then most
+     recently finished, shown in kick-off order); the iPhone scrolls the whole list. The player's Live games list (TV,
+     touch and the web Live TV sidebar) takes this design, replacing D-67's channel-list look: pill tabs, a "Live games ·
+     N live" heading, game rows with a status column (red dot and clock; "League · channel"), team discs and both names,
+     the score, the follow tint and star and rose recording marks, and no selected row.
+  2. **Rule 48 Sport priority:** any surface that lists sports or games follows the user's sport order. The front page has
+     4 sections: a sport qualifies with something live or starting within 12 hours, in that order; a lower sport only
+     when 3 or fewer higher ones qualify; fewer than 4 are filled with the next sports, even with nothing on (they show
+     their next game or last result). Every other sport is a More sports tile, live first, with "● N live". The TV chips
+     use the same order.
+  3. **Rule 51 Full-list screen:** every "All N ›" row opens one shared screen with the page's header, title and pills;
+     the heading line becomes "Week 14 · counts · all N games"; one list in kick-off or rank order across the page's
+     columns (TV 6+6+4, tall shapes 8+8); it scrolls only when it can never fit. TV: Menu goes back; touch and web: a rose
+     chevron in the margin, the title is the back control.
+  4. **N rules as adopted:** N1 content between x 80 and 1840 (sport pages keep the header line at y 140); N2 sentence
+     case; N3 64 and 84 rows only for focusable rows (display-only tables keep 36 and 52), 116 the TV game row; N4
+     arrival focus on the live row, then the followed team's next game, then the first row, never a chip; N5 nothing
+     drawn for Back on TV; N6 at most one hero per page (Sport pages none; the front keeps its banner bar); N7 red only
+     while on air; N8 one route per action (a front chip and its section heading never both open the same page); N9
+     recording marks top-right, the follow star after the name; N10 TV buttons 26 semibold, 56 high; N11 Sport's state
+     card in the main area, one shape; N12 a sport page's heading may repeat the selected strip chip. The pig-led tvOS
+     header (pig, title, pills, Search pill; tab roots only) is kept for the rollout; its layout is still to be chosen.
+- **Choice, the round 50 Sport build:**
+  1. A table while a recording is unwatched shows the newest snapshot taken before that game's kick-off, labelled "after
+     <period>"; until one exists it is hidden.
+  2. A sport with one league is titled by that league (NFL, NHL, MLB); no "College football" pill.
+  3. The web header stays as it is (icon tabs and search; no wordmark or clock), and so does the tvOS tab bar in the
+     Sport build.
+  4. A strip chip shows the rose recording dot whenever something in its period records or is recorded.
+  5. The web row "⋯" shows on hover or focus with a mouse, always on touch.
+  6. "Live", not "LIVE", in the shared web status word, Live TV's games list included.
+  7. Leagues with weeks or rounds in the data (NFL, AFL, NRL) show them; football and basketball show day chips.
+  8. "Finished" is grey; Apple TV sport rows use the house sizes (26/23 pt).
+- **Consequence:** `rules/app-standards.md` and `rules/consistency-rules.md` (build folder) are the detailed source;
+  [`DESIGN.md`](DESIGN.md) › Apple TV and iOS patterns, Web patterns and Sport front page are updated; `BrandRulesTests`
+  gains source checks for LIVE words, red recording marks and outlined controls; the rollout outside Sport is
+  `APP-STANDARDS-ROLLOUT.md`. D-84's LIVE badge, D-67's channel-list look for the games list and the outline wording in
+  DESIGN.md are superseded.
