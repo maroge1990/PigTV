@@ -404,3 +404,38 @@ test('Codex 4 (sign-off): the Go to live words sit on a solid dark backing (and 
         }
     }
 });
+
+test('Codex r2: the playing mark follows the stable identity when a refresh gives the position ids to other channels', () => {
+    const vm = require('node:vm');
+    const { browser, js } = require('./helpers/sportWeb');
+    const b = browser({ request: async () => ({}) });
+    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
+    vm.runInContext(js('components/ChannelList.js'), b.context);
+    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
+    cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
+    Object.assign(cl, { favoriteKeys: new Set(), favoriteRows: [], renderedChannels: [], categories: [], collapsedGroups: new Set(),
+        _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }], searchInput: { value: '' }, observer: { observe() {} },
+        logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {} });
+    cl.favKey = (c) => `${c.sourceId}:${c.stableId || c.id}`;
+    let drawn = '';
+    const rowsHtml = cl.groupChannelsHtml.bind(cl);
+    cl.groupChannelsHtml = (g) => { const h = rowsHtml(g); drawn += h; return h; };
+    const playingRow = () => { const at = drawn.indexOf(' is-playing"'); return at < 0 ? null : (drawn.slice(at).match(/data-channel-id="([^"]+)"/) || [])[1]; };
+    cl.channels = [{ sourceId: 1, stableId: 's7', id: 'pos_1', name: 'Seven', groupTitle: 'News' }, { sourceId: 1, stableId: 's9', id: 'pos_2', name: 'Nine', groupTitle: 'News' }];
+    cl.setPlaying(cl.channels[0]);
+    drawn = ''; cl.render();
+    assert.equal(playingRow(), 'pos_1');
+    // a playlist refresh while Seven plays: the positions are given out again
+    cl.channels = [{ sourceId: 1, stableId: 's9', id: 'pos_1', name: 'Nine', groupTitle: 'News' }, { sourceId: 1, stableId: 's7', id: 'pos_2', name: 'Seven', groupTitle: 'News' }];
+    drawn = ''; cl.render();
+    assert.equal(playingRow(), 'pos_2', 'still Seven, now at pos_2, not Nine at pos_1');
+    // no stable identity: the bare id
+    cl.setPlaying({ sourceId: 1, id: 'pos_1' });
+    drawn = ''; cl.render();
+    assert.equal(playingRow(), 'pos_1');
+});
+
+test('Codex r2: the collapsed desktop sidebar hides the Channels / Live games switch too (its pills are not tabbable)', () => {
+    const hidden = SHEETS.main.filter(r => r.selectors.includes('.channel-sidebar.collapsed #channel-mode-switch'));
+    assert.ok(hidden.length && hidden.every(r => /visibility:\s*hidden/.test(r.body)));
+});

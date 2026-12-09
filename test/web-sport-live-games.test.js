@@ -361,3 +361,56 @@ test('Codex 4 (sign-off): rows redraw at a known airing start with the feed down
     assert.doesNotMatch(row('cri'), /aria-disabled/);
     stop(cl);
 });
+
+test('Codex r2: one airing snapshot: a game whose airing starts is listed and playable; the game playing whose airing ended says so, not Play (Sport unavailable)', () => {
+    const front = answer();
+    // scheduled, not flagged on air: its channel starts airing it in a minute
+    Object.assign(front.games.find(g => g.id === 'nxt'), { start: NOW + 60000, recording: null,
+        channels: [{ sourceId: 1, stableId: 's9', id: '109', name: 'Other', start: NOW + 60000, end: NOW + 7200000 }] });
+    // the game playing: its airing ends in two minutes
+    front.games.find(g => g.id === 'ars').channels = [{ sourceId: 1, stableId: 's1', id: '101', name: 'Stan Sport 1', start: NOW - 3600000, end: NOW + 120000 }];
+    const { cl, b } = list({ front });
+    b.context.API.request = async () => { throw new Error('Sport unavailable'); };
+    const timers = [];
+    b.context.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+    const html = () => cl.container.innerHTML;
+    const row = (id) => { const h = html(), at = h.indexOf(`data-game-id="${id}"`); if (at < 0) return null; const n = h.indexOf('data-game-id=', at + 1); return h.slice(at, n < 0 ? undefined : n); };
+    const fire = () => { const t = timers.filter(x => x.ms > 1000 && x.ms < 600000).pop(); timers.length = 0; cl.games.received -= t.ms; t.fn(); };
+    cl.renderGames();
+    assert.equal(row('nxt'), null, 'not airing yet: not listed');
+    assert.match(html(), /<span class="pig-amount">4<\/span> live/);
+    fire(); // its start
+    assert.ok(row('nxt'), 'airing now: listed although its cached status is still scheduled');
+    assert.match(row('nxt'), /live-dot/);
+    assert.match(row('nxt'), /aria-label="Play /);
+    assert.match(html(), /<span class="pig-amount">5<\/span> live/, 'and counted');
+    fire(); // the game playing's airing ends
+    assert.ok(row('ars'), 'the game playing stays listed');
+    assert.match(row('ars'), /aria-current="true"/, 'still said to be the one watched');
+    assert.match(row('ars'), /<span class="gr-2">EPL · Watching · Ended on your channels<\/span>/);
+    assert.match(row('ars'), /aria-disabled="true"/);
+    assert.doesNotMatch(row('ars'), /aria-label="Play /, 'not offered as Play');
+    assert.doesNotMatch(row('ars'), /live-dot/);
+    assert.match(html(), /<span class="pig-amount">4<\/span> live/, 'not counted');
+    stop(cl);
+});
+
+test('Codex r2: an accepted game choice closes the phone drawer and its scrim; a refused one leaves them open', async () => {
+    const front = answer();
+    front.games.find(g => g.id === 'pen').channels = [];
+    const { cl, b, played } = list({ front });
+    const sidebar = b.document.createElement('aside'); sidebar.id = 'channel-sidebar'; sidebar.className = 'channel-sidebar active';
+    const scrim = b.document.createElement('div'); scrim.id = 'channel-sidebar-overlay'; scrim.className = 'active';
+    b.document.body.appendChild(sidebar); b.document.body.appendChild(scrim);
+    b.context.UI.toast = () => {};
+    const click = (id) => cl.container.listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-game-id]' ? { getAttribute: () => id } : null) } }));
+    click('pen');
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(played, []);
+    assert.ok(sidebar.classList.contains('active') && scrim.classList.contains('active'), 'refused: the drawer stays open');
+    click('nfl');
+    await new Promise(r => setImmediate(r));
+    assert.equal(played.length, 1);
+    assert.ok(!sidebar.classList.contains('active') && !scrim.classList.contains('active'), 'accepted: drawer and scrim closed');
+    stop(cl);
+});

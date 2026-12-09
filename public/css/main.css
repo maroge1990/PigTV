@@ -535,7 +535,8 @@ h4 {
 }
 
 .channel-sidebar.collapsed .sidebar-header,
-.channel-sidebar.collapsed .channel-list {
+.channel-sidebar.collapsed .channel-list,
+.channel-sidebar.collapsed #channel-mode-switch { /* Codex r2: its pills are not tabbable while collapsed */
   opacity: 0;
   visibility: hidden;
 }

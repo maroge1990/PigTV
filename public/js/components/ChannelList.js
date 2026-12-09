@@ -622,13 +622,16 @@ class ChannelList {
 
     /** Codex 9: the player's lifecycle says what plays (a channel) or that nothing does (null: idle, stopped, Resume). */
     setPlaying(channel) {
-        this.playingChannel = channel && channel.id !== undefined ? { sourceId: channel.sourceId, id: channel.id } : null;
+        // Codex r2: the stable identity too: a playlist refresh may give the position ids (pos_N) to other channels
+        this.playingChannel = channel && channel.id !== undefined ? { sourceId: channel.sourceId, stableId: channel.stableId || null, id: channel.id } : null;
         this.markPlayingRow();
     }
 
     isPlaying(channel) {
         const p = this.playingChannel;
-        return !!p && !!channel && String(p.id) === String(channel.id) && String(p.sourceId) === String(channel.sourceId);
+        if (!p || !channel || String(p.sourceId) !== String(channel.sourceId)) return false;
+        if (p.stableId && channel.stableId) return String(p.stableId) === String(channel.stableId);
+        return String(p.id) === String(channel.id); // no stable identity on one side: the bare id
     }
 
     /** The one row marked as playing: the row chosen, if it is the playing channel's; else that channel's first row. */
@@ -1231,10 +1234,13 @@ class ChannelList {
      * The live games (live, a break, suspended, or on air), followed ones first; each part in the account's sport order
      * (rule 48: the order of the sports it follows), then the feed's order; the game playing stays listed.
      */
-    liveGames() {
+    liveGames(now = this.gamesNow()) {
         if (!this.games) return [];
         const front = this.games.front;
-        const all = front.games.filter(g => g && !this.games.dropped.has(g.id) && (SportView.showsLive(g) || g.id === this.games.gameId));
+        // Codex r2: one airing snapshot (`now`): a game a channel airs now is listed even if its cached status is not
+        // live yet; a competition under way is listed (saying why it cannot play); the game playing stays listed
+        const all = front.games.filter(g => g && !this.games.dropped.has(g.id)
+            && (this.gameAiring(g, now) || SportView.showsLive(g) || g.id === this.games.gameId));
         // Codex 8: the account's sport priority as the server sends it (sportOrder, rule 48); an answer without one falls
         // back to the followed sports in the answer's order (sports[], then any only a rail names)
         const order = [];
@@ -1274,19 +1280,22 @@ class ChannelList {
         // Codex 6: the red dot and Play only when a channel airs it now (the click's check, on the server's clock); a
         // competition under way with no airing says why instead
         const airing = this.gameAiring(g, now);
-        const live = airing && V.showsLive(g);
+        const live = airing;
         const clock = V.cardClock(g, front, hide, !two);
         const best = g.channels && g.channels[0];
         const ev = best ? V.event(g) : null;
-        const where = active ? 'Watching' : airing ? best.name
+        const why = airing ? best.name
             : ev && ev.start > now ? `${best.name} at ${UI.time(ev.start)}`
-                : g.availability === 'unavailable' ? 'Channel unavailable' : 'Not on your channels';
+                : ev && ev.end <= now ? 'Ended on your channels'
+                    : g.availability === 'unavailable' ? 'Channel unavailable' : 'Not on your channels';
+        // the game playing says Watching (aria-current); whether it can be chosen is the airing alone
+        const where = active ? (airing ? 'Watching' : `Watching · ${why}`) : why;
         const detail = [g.league, where].filter(Boolean).join(' · ');
         const recWords = rec ? (rec.status === 'recording' ? 'Recording' : 'Set to record') : waiting ? 'Records when it’s listed' : '';
         const label = [g.title, recording ? recWords : (sc ? sc.join(' to ') : ''), waiting ? recWords : '', clock].filter(Boolean).join(', ');
         const mark = rec ? `<span class="gr-rec${rec.status === 'recording' ? ' on' : ''}" role="img" aria-label="${e(recWords)}"></span>`
             : waiting ? `<span class="gr-rec wait" role="img" aria-label="${e(recWords)}"></span>` : '';
-        const playable = airing || active;
+        const playable = airing;
         return `<div class="gr-row${g.followed === true ? ' fol' : ''}" data-game-id="${e(g.id)}">`
             + `<button type="button" class="gr-b" id="gr-game-${e(g.id)}" data-gr-game="${e(g.id)}" aria-label="${e(playable ? `Play ${label}` : `${label}, ${where}`)}"`
             + `${playable ? '' : ' aria-disabled="true"'}${active ? ' aria-current="true"' : ''}>`
@@ -1385,10 +1394,10 @@ class ChannelList {
         this.syncGamesSwitch();
         this.scheduleGamesBoundary();
         if (this.games.view === 'channels') return; // the channels are shown: the next switch back draws the games
-        const games = this.liveGames(), hide = this.gamesHide(), front = this.games.front, now = this.gamesNow();
+        const now = this.gamesNow(), games = this.liveGames(now), hide = this.gamesHide(), front = this.games.front;
         const focus = this.gamesFocus();
         this.firstRun?.stop?.();
-        const live = games.filter(g => SportView.showsLive(g) && this.gameAiring(g, now)).length;
+        const live = games.filter(g => this.gameAiring(g, now)).length;
         let html = '<div class="channel-list-content live-games">'
             + `<h2 class="live-games-head"><b>Live games</b>${live ? `<span> · <span class="pig-amount">${live}</span> live</span>` : ''}</h2>`;
         if (!games.length) html += '<p class="live-games-empty">No games are live right now.</p>';
@@ -1404,7 +1413,7 @@ class ChannelList {
                 if (!row) return;
                 // Codex 4: the row may be drawn before an airing began or ended: check it now, not its drawn state
                 const g = this.games.front.games.find(x => x && x.id === row.getAttribute('data-game-id'));
-                if (g && g.id !== this.games.gameId && !this.gameAiring(g)) {
+                if (g && !this.gameAiring(g)) {
                     UI.toast(`${g.title} isn’t on air on your channels now.`);
                     this.renderGames();
                     return;
@@ -1440,8 +1449,16 @@ class ChannelList {
         const key = (c) => `${c.sourceId}:${c.stableId || c.id}`;
         const match = this.channels.find(c => key(c) === key(best));
         if (!match) { UI.toast('That channel isn’t in your channel list. Refresh the library and try again.'); return false; }
+        this.closeDrawer(); // Codex r2: accepted: the phone drawer and its scrim close, as for a channel (app.js)
         await this.selectChannel({ sourceId: match.sourceId, channelId: match.id }, { game: g.id });
         return true;
+    }
+
+    /** The phone channel drawer and its scrim, closed (a refused choice leaves them open). */
+    closeDrawer() {
+        if (typeof document === 'undefined' || !document.getElementById) return;
+        document.getElementById('channel-sidebar')?.classList.remove('active');
+        document.getElementById('channel-sidebar-overlay')?.classList.remove('active');
     }
 
     /** The server's now, moved on by the time since its answer came (as the Sport page's). */
