@@ -312,3 +312,11 @@ test('Codex 9: the playing glyph and aria-current follow the player, on one row:
     assert.match(player, /this\._playing = true;[\s\S]{0,120}channelList\?\.setPlaying\?\.\(channel\)/);
     assert.match(player, /this\._playing = false;\s*window\.app\?\.channelList\?\.setPlaying\?\.\(null\)/);
 });
+
+test('Codex 11: the flex name row is Live TV\'s channel buttons only; Providers\' .channel-name keeps its ellipsis', () => {
+    assert.deepEqual(decl(body('main', '.channel-name'), 'display'), [], 'the global rule is not a flex box');
+    assert.deepEqual(decl(body('main', '.channel-name'), 'text-overflow'), ['ellipsis']);
+    assert.deepEqual(decl(body('main', '.channel-info > .channel-name'), 'display'), ['flex']);
+    assert.ok(SHEETS.main.every(r => !r.selectors.some(s => /(^|\s)\.channel-item \.channel-name$/.test(s)) || !/display:\s*flex/.test(r.body)),
+        'not .channel-item either: Providers\' rows are .checkbox-label.channel-item');
+});

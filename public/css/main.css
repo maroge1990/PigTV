@@ -805,13 +805,18 @@ h4 {
 }
 
 .channel-name {
-  display: flex;
-  align-items: center;
-  min-width: 0;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Live TV's channel buttons: the name in its own span, the play glyph before it and the favourite star after it.
+   Codex 11: scoped, so a plain .channel-name (Providers' numbered names) still truncates with an ellipsis. */
+.channel-info > .channel-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
 .channel-name-text {
