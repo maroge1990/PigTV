@@ -190,3 +190,14 @@ test('rule 26: Live TV says which channel plays with aria-current (no tint); the
     assert.match(playing, /<div class="channel-name"><span class="channel-name-text">Seven &lt;HD&gt;<\/span><\/div>/);
     assert.doesNotMatch(cl.channelItemHtml(ch), /aria-current/);
 });
+
+test('Q5 C: the TV Guide programme on now is not rose-tinted; a rose "now" pill heads the now-line', () => {
+    const tint = SHEETS.main.filter(r => r.selectors.includes('.epg-program.current') && /background[^;]*--color-accent/.test(r.body));
+    assert.deepEqual(tint, [], 'no rose tint on the programme on now');
+    const pill = body('main', '.epg-now-line::before');
+    assert.match(pill, /content:\s*"Now"/);
+    assert.deepEqual(decl(pill, 'background'), ['var(--color-accent)']);
+    assert.deepEqual(decl(pill, 'color'), ['var(--color-on-accent)']);
+    assert.match(decl(pill, 'border-radius').join(), /--radius-full/);
+    assert.deepEqual(decl(pill, 'position'), ['sticky'], 'kept in view under the time header');
+});
