@@ -1397,3 +1397,45 @@ more:       [ { sport, live: n, leagues: [league] } ]                // every ot
   until there are 4 (`reason` `live` or `soon`); when fewer qualify, the highest-priority sports not taken fill the rest
   (`fill`). `sections` are listed in priority order, not qualifying order.
 - `more[].live` is the sport's live-game count. The TV chips use `sections` then `more`, in that order.
+
+**Sport pages: the period strip** (since 0933). C-P, C-Q, C-S, C-T and C-V answers (when `available`) gain:
+
+```
+periods:   [ { key, label, sub|null, state: "finished"|"live"|"upcoming", live: n, start|null, end|null, selected } ]  // at most 5
+counts:    { live, finished, toCome }        // the selected period's items
+offSeason: { startsAt|null, label|null } | null
+```
+
+- `periods` is the window of the page's periods around the selected one: two before, the selected, two after, shifted
+  at the season's ends so there are 5 whenever the page has 5. `state` is `live` while one of the period's items is on
+  (`live` counts them), `finished` when it has items and all are over, else `upcoming`; a period the page holds no items
+  for is `finished` once its dates are past, else `upcoming`. `start`/`end` are ms (ESPN's calendar dates where the page
+  has them). `sub` is null today (ESPN's calendars carry no subtitle); clients format the status line from
+  `state`/`live`/`start`.
+- Team leagues (C-T): a league whose scoreboard has rounds (AFL, NRL) lists the season's every round, `key` `"<season
+  type>:<round>"` (as `rounds[].key`), `label` as the round's. A day league (football, NBA...) lists ESPN's game days: the
+  days the page holds (`key` the local day `YYYY-MM-DD`, as `rounds[].key`) between the calendar's game days before and
+  after them (`key` ESPN's day `YYYYMMDD`, `label` "Sat 7 Nov"). A merged league (the International groups) lists only
+  the rounds it holds. Selected: the round marked `current`.
+- NFL (C-Q): the season type's weeks, `key` `"<season type>:<week>"`; each `weeks[]` entry gains the same `key`.
+  Selected: the current week.
+- `?period=<key>` (C-T and C-Q): selects another of the page's periods. One the page does not hold is fetched alone
+  (one ESPN request, kept like the page) and added to `rounds` (in calendar order) or `weeks` (in week order), so the
+  answer's item list for it is the entry with that `key`. An unknown key is ignored (the default selection).
+- F1 (C-P): the weekend's sessions, `key` the session id, `label` FP1, FP2, FP3, Sprint Qualifying, Sprint, Qualifying,
+  Race. Cricket (C-S): the lead Test's days (`key` `dayN`, `label` "Day N") when it has more than one, else the lead's
+  series' matches (`key` the match id, `label` its label; the `current` one selected unless another is live). Counts
+  for these count the period itself as its one item.
+- Events (C-V): the strip is one event's, `periodEvent` its id (the first event on now, else the first with a followed
+  name, else the first; null when there is none). Tennis: the main draw's rounds (qualifying left out), `key` the round
+  name, `label` shortened ("Quarters", "Semis"). Golf: `r1`…`r4` ("R1"…"R4"); `counts` the field in that round (missed
+  cuts left out once the round is past them). UFC: the card's parts, `key` `early` | `prelims` | `main` ("Early
+  prelims", "Prelims", "Main card"); each bout gains `part`, the same word (`early` only when the night has three or
+  more start times: the first of them; `card` keeps its two words). IndyCar and NASCAR: `periods: []`.
+- Selected by default: the first `live` period, else the first not `finished`, else the last (league and NFL: the
+  current round or week).
+- `offSeason`: a round league whose calendar is all past `{ startsAt: null, label: null }` (next season not known yet), or
+  not begun (`startsAt` its first round's start, `label` its label); a day league likewise from its game days; NFL in
+  ESPN's off season (season type 4) nulls; F1 with no weekend, cricket with no lead or series, events with no event (`next`
+  where known): nulls or what is known. Else null.
+- Every item list stays complete (clients trim to 9 + "All N ›").

@@ -44,7 +44,7 @@ test('leagues: the five sports\' catalogue leagues, any case; anything else is n
 
 test('tennis: every match flat with its draw, round, court, players in order (seed, country, winner) and set scores; draws by round', async () => {
     const p = await pe.page('WTA Tour', NOW, { names: ['Harriet Dart', 'peangtarn plipuech'] });
-    assert.deepEqual(Object.keys(p), ['available', 'league', 'sport', 'kind', 'updatedAt', 'events']);
+    assert.deepEqual(Object.keys(p), ['available', 'league', 'sport', 'kind', 'updatedAt', 'events', 'periodEvent', 'periods', 'counts', 'offSeason']);
     assert.deepEqual([p.available, p.league, p.sport, p.kind, p.updatedAt], [true, 'WTA Tour', 'Tennis', 'tennis', NOW]);
     assert.deepEqual(p.events.map(e => [e.id, e.name, e.status]), [['espn:tennis/wta:232-2026', 'Guangzhou Open', 'live'], ['espn:tennis/wta:889-2026', 'Chennai Open', 'live']],
         'the C-R cards\' ids and states');
@@ -138,7 +138,7 @@ test('UFC: the bouts in the feed\'s order, the main card the ones that start las
     for (const k of [...KEYS, 'bouts']) assert.ok(k in night, k);
     assert.deepEqual(night.venue, { name: 'Meta APEX', city: 'Las Vegas', country: 'USA' });
     assert.deepEqual(night.bouts.map(b => [b.weightClass, b.card]), [['W Flyweight', 'prelims'], ['W Strawweight', 'prelims'], ['Welterweight', 'main'], ['Lightweight', 'main']]);
-    assert.deepEqual(night.bouts[3], { id: '401921310', start: Date.parse('2026-11-01T00:00Z'), status: 'finished', weightClass: 'Lightweight', card: 'main',
+    assert.deepEqual(night.bouts[3], { id: '401921310', start: Date.parse('2026-11-01T00:00Z'), status: 'finished', weightClass: 'Lightweight', card: 'main', part: 'main',
         fighters: [{ name: 'Renato Moicano', winner: false }, { name: 'Tom Nolan', winner: true }], result: { round: 3, clock: '1:28' } });
     assert.deepEqual(night.followed, ['Lucia Szabová', 'Tom Nolan'], 'as the card spells them');
     assert.deepEqual(next.bouts.map(b => [b.card, b.status, b.result, b.fighters.map(f => f.winner)]),
@@ -155,7 +155,7 @@ test('UFC: the bouts in the feed\'s order, the main card the ones that start las
 test('NASCAR: the entry list alphabetical, the last winner from the calendar\'s race by its day, the next race with its own time', async () => {
     const p = await pe.page('NASCAR', NOW, { names: ['Kyle Larson'] });
     assert.deepEqual([p.sport, p.kind], ['Motorsport', 'race']);
-    assert.deepEqual(Object.keys(p), ['available', 'league', 'sport', 'kind', 'updatedAt', 'events', 'lastWinner', 'next']);
+    assert.deepEqual(Object.keys(p), ['available', 'league', 'sport', 'kind', 'updatedAt', 'events', 'lastWinner', 'next', 'periodEvent', 'periods', 'counts', 'offSeason']);
     const [mart] = p.events;
     assert.deepEqual([mart.id, mart.status, mart.start], ['espn:racing/nascar-premier:202611010020', 'scheduled', Date.parse('2026-11-01T19:00Z')]);
     assert.deepEqual(mart.entryList, [{ name: 'Austin Cindric' }, { name: 'Denny Hamlin' }, { name: 'Joey Logano' }, { name: 'Kyle Larson' }, { name: 'Ty Gibbs' }]);

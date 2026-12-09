@@ -1,5 +1,10 @@
 {
   "available": true,
+  "counts": {
+    "finished": 0,
+    "live": 0,
+    "toCome": 2
+  },
   "events": [
     {
       "breakLabel": "Between matches",
@@ -134,6 +139,30 @@
   ],
   "kind": "tennis",
   "league": "ATP Tour",
+  "offSeason": null,
+  "periodEvent": "espn:tennis/atp:13-2026",
+  "periods": [
+    {
+      "end": null,
+      "key": "Round 1",
+      "label": "Round 1",
+      "live": 0,
+      "selected": true,
+      "start": 1793595600000,
+      "state": "upcoming",
+      "sub": null
+    },
+    {
+      "end": null,
+      "key": "Round 2",
+      "label": "Round 2",
+      "live": 0,
+      "selected": false,
+      "start": 1793768400000,
+      "state": "upcoming",
+      "sub": null
+    }
+  ],
   "sport": "Tennis",
   "updatedAt": 1793525400000
 }

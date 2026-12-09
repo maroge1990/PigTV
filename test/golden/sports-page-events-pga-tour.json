@@ -1,5 +1,10 @@
 {
   "available": true,
+  "counts": {
+    "finished": 0,
+    "live": 0,
+    "toCome": 8
+  },
   "events": [
     {
       "breakLabel": "Round 3 complete",
@@ -53,6 +58,40 @@
   ],
   "kind": "golf",
   "league": "PGA Tour",
+  "offSeason": null,
+  "periodEvent": "espn:golf/pga:401850978",
+  "periods": [
+    {
+      "end": null,
+      "key": "r1",
+      "label": "R1",
+      "live": 0,
+      "selected": true,
+      "start": 1793246400000,
+      "state": "upcoming",
+      "sub": null
+    },
+    {
+      "end": null,
+      "key": "r2",
+      "label": "R2",
+      "live": 0,
+      "selected": false,
+      "start": null,
+      "state": "upcoming",
+      "sub": null
+    },
+    {
+      "end": 1793592000000,
+      "key": "r4",
+      "label": "R4",
+      "live": 0,
+      "selected": false,
+      "start": null,
+      "state": "upcoming",
+      "sub": null
+    }
+  ],
   "sport": "Golf",
   "updatedAt": 1793525400000
 }

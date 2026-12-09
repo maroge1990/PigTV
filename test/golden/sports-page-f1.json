@@ -1,5 +1,10 @@
 {
   "available": true,
+  "counts": {
+    "finished": 0,
+    "live": 0,
+    "toCome": 1
+  },
   "drivers": [
     {
       "name": "Pierre Gasly",
@@ -10,6 +15,29 @@
       "name": "Nico Hülkenberg",
       "team": "Audi",
       "teamColor": "FF2D00"
+    }
+  ],
+  "offSeason": null,
+  "periods": [
+    {
+      "end": 1793388600000,
+      "key": "practice 1",
+      "label": "FP1",
+      "live": 0,
+      "selected": true,
+      "start": 1793385000000,
+      "state": "upcoming",
+      "sub": null
+    },
+    {
+      "end": 1793401200000,
+      "key": "practice 2",
+      "label": "FP2",
+      "live": 0,
+      "selected": false,
+      "start": 1793397600000,
+      "state": "upcoming",
+      "sub": null
     }
   ],
   "results": {

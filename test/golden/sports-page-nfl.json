@@ -1,5 +1,33 @@
 {
   "available": true,
+  "counts": {
+    "finished": 1,
+    "live": 0,
+    "toCome": 13
+  },
+  "offSeason": null,
+  "periods": [
+    {
+      "end": 1792565940000,
+      "key": "2:6",
+      "label": "Week 6",
+      "live": 0,
+      "selected": false,
+      "start": 1791961200000,
+      "state": "finished",
+      "sub": null
+    },
+    {
+      "end": 1793170740000,
+      "key": "2:7",
+      "label": "Week 7",
+      "live": 0,
+      "selected": false,
+      "start": 1792566000000,
+      "state": "finished",
+      "sub": null
+    }
+  ],
   "season": {
     "type": "regular",
     "year": 2026
@@ -376,6 +404,7 @@
           "status": "done"
         }
       ],
+      "key": "2:7",
       "label": "Week 7",
       "number": 7
     },
@@ -431,6 +460,7 @@
           "status": "scheduled"
         }
       ],
+      "key": "2:8",
       "label": "Week 8",
       "number": 8
     }

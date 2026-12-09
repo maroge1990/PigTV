@@ -1,5 +1,10 @@
 {
   "available": true,
+  "counts": {
+    "finished": 2,
+    "live": 0,
+    "toCome": 0
+  },
   "events": [
     {
       "bouts": [
@@ -16,6 +21,7 @@
             }
           ],
           "id": "401914105",
+          "part": "prelims",
           "result": {
             "clock": "3:20",
             "round": 3
@@ -37,6 +43,7 @@
             }
           ],
           "id": "401928105",
+          "part": "prelims",
           "result": {
             "clock": "5:00",
             "round": 3
@@ -73,6 +80,7 @@
             }
           ],
           "id": "401928118",
+          "part": "prelims",
           "result": null,
           "start": 1794088800000,
           "status": "scheduled",
@@ -91,6 +99,7 @@
             }
           ],
           "id": "401932715",
+          "part": "main",
           "result": null,
           "start": 1794099600000,
           "status": "scheduled",
@@ -112,6 +121,30 @@
   ],
   "kind": "fight",
   "league": "UFC",
+  "offSeason": null,
+  "periodEvent": "espn:mma/ufc:600061420",
+  "periods": [
+    {
+      "end": null,
+      "key": "prelims",
+      "label": "Prelims",
+      "live": 0,
+      "selected": false,
+      "start": 1793480400000,
+      "state": "finished",
+      "sub": null
+    },
+    {
+      "end": null,
+      "key": "main",
+      "label": "Main card",
+      "live": 0,
+      "selected": true,
+      "start": 1793491200000,
+      "state": "finished",
+      "sub": null
+    }
+  ],
   "sport": "Combat",
   "updatedAt": 1793525400000
 }

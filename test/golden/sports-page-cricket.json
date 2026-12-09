@@ -1,5 +1,10 @@
 {
   "available": true,
+  "counts": {
+    "finished": 0,
+    "live": 0,
+    "toCome": 1
+  },
   "lead": {
     "breakLabel": "Stumps",
     "card": "espn:cricket/24203:1525661",
@@ -73,6 +78,7 @@
     ],
     "venue": "Newlands, Cape Town"
   },
+  "offSeason": null,
   "others": [
     {
       "card": "espn:cricket/24756:1553295",
@@ -129,6 +135,28 @@
           "name": "India"
         }
       ]
+    }
+  ],
+  "periods": [
+    {
+      "end": null,
+      "key": "day1",
+      "label": "Day 1",
+      "live": 0,
+      "selected": false,
+      "start": 1793059200000,
+      "state": "finished",
+      "sub": null
+    },
+    {
+      "end": null,
+      "key": "day2",
+      "label": "Day 2",
+      "live": 0,
+      "selected": false,
+      "start": 1793145600000,
+      "state": "finished",
+      "sub": null
     }
   ],
   "series": {

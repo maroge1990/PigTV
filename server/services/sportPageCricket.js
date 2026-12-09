@@ -470,6 +470,14 @@ function channelsForMatches(airings, events, { now, observedAt } = {}) {
  * fetched. The channels are this request's (`deps.channelsFor(airings)`: the current guide, this user's order).
  */
 async function page(now = Date.now(), deps = {}) {
+    const value = await pageOf(now, deps);
+    if (!value.available) return value;
+    const out = { ...value, ...require('./sportPeriods').cricketStrip(value) }; // #377: the period strip
+    for (const map of [META, AIRINGS]) if (map.has(value)) map.set(out, map.get(value)); // keyed by the answer
+    return out;
+}
+
+async function pageOf(now = Date.now(), deps = {}) {
     let value = await espnPart(now, deps);
     if (value.available && deps.state) value = await withState(value, now, deps);
     if (!value.available || !deps.channelsFor) return value;

@@ -350,7 +350,11 @@ async function fetchPath(path, ctx) {
         if (prev && prevAnswer?.ok) rounds.push({ key: `${prev.type}:${prev.week}`, label: roundLabel(prev, prev.week, family), current: false, parsed: only(parse(prevAnswer.json), prev) });
         rounds.push({ key: `${type}:${week}`, label: roundLabel(cal[i], week, family), current: true, parsed: currentGames });
         if (next && nextAnswer?.ok) rounds.push({ key: `${next.type}:${next.week}`, label: roundLabel(next, next.week, family), current: false, parsed: only(parse(nextAnswer.json), next) });
-        return { ok: true, mode: 'rounds', season, rounds };
+        // #377: the season's every round (the strip), with ESPN's dates; another round is fetched only when asked for
+        const dates = roundDatesOf(sb.json);
+        const calendar = cal.map(r => ({ key: `${r.type}:${r.week}`, label: roundLabel(r, r.week, family), type: r.type, week: r.week,
+            ...(dates.get(`${r.type}:${r.week}`) || { start: null, end: null }) }));
+        return { ok: true, mode: 'rounds', season, rounds, calendar, year, path };
     }
     // A day league: ESPN's own day (the default scoreboard) and each US-Eastern day around the server's local three.
     const { espnDays } = windowOf(now, zone);
@@ -359,7 +363,27 @@ async function fetchPath(path, ctx) {
     const answers = await Promise.all(ask.map(d => fetcher.get(`${SITE}/${path}/scoreboard?dates=${d}&limit=100`)));
     const parsed = parse(sb.json);
     for (const a of answers) if (a?.ok) parsed.push(...parse(a.json));
-    return { ok: true, mode: 'days', season, parsed };
+    return { ok: true, mode: 'days', season, parsed, days: gameDaysOf(sb.json), path };
+}
+
+/** #377: each calendar round's ESPN dates, by `type:week`: { start, end } (ms or null). */
+function roundDatesOf(json) {
+    const out = new Map();
+    for (const cal of json?.leagues?.[0]?.calendar || []) {
+        if (!cal || typeof cal !== 'object') continue;
+        for (const e of cal.entries || []) out.set(`${num(cal.value)}:${num(e?.value)}`, { start: ms(e?.startDate), end: ms(e?.endDate) });
+    }
+    return out;
+}
+
+/** #377: a day league's game days from its scoreboard calendar (ESPN days, a list of dates): [{ key: YYYYMMDD, start }]. */
+function gameDaysOf(json) {
+    const out = [];
+    for (const d of json?.leagues?.[0]?.calendar || []) {
+        const m = typeof d === 'string' ? /^(\d{4})-(\d{2})-(\d{2})/.exec(d) : null;
+        if (m) out.push({ key: `${m[1]}${m[2]}${m[3]}`, start: ms(d) });
+    }
+    return out.sort((a, b) => a.key.localeCompare(b.key));
 }
 
 /** Day-league games grouped by local day: the day before the current one, the current one, and the next once it is over. */
@@ -440,7 +464,11 @@ async function build(league, now, { registerImage = (u) => u, zone, prior = null
     };
     let isCovered = false;
     try { isCovered = Boolean(covered && covered(league)); } catch { /* not covered */ }
-    return { value, join, standings, covered: isCovered };
+    // #377: the season's periods beyond the page's own (a single-path league only: a merged one has no one calendar)
+    const one = ok.length === 1 && paths.length === 1 ? ok[0] : null;
+    const strip = !one ? null : one.mode === 'rounds' ? { mode: 'rounds', path: one.path, year: one.year, calendar: one.calendar }
+        : { mode: 'days', path: one.path, days: one.days || [] };
+    return { value, join, standings, covered: isCovered, strip };
 }
 
 /** How long a page built at `now` stays fresh: short while a game is on, longer on a game day, an hour otherwise. */
@@ -511,16 +539,109 @@ async function page(league, now = Date.now(), deps = {}) {
     const entry = await espnPart(league, now, deps);
     if (!entry) return { available: false };
     let value = entry.value;
+    let join = entry.join;
+    // #377: `deps.period` (the request's ?period=) selects another period; a round the page does not hold is fetched alone
+    const all = allPeriods(value, entry.strip, now);
+    const wanted = typeof deps.period === 'string' && all.some(p => p.key === deps.period) ? deps.period : null;
+    if (wanted && !value.rounds.some(r => r.key === wanted)) {
+        const extra = await periodRound(league, entry.strip, all.find(p => p.key === wanted), now, deps);
+        if (extra) {
+            const order = new Map(all.map((p, i) => [p.key, i]));
+            const rounds = [...value.rounds, extra.round].sort((a, b) => (order.get(a.key) ?? -1) - (order.get(b.key) ?? -1));
+            value = { ...value, rounds, teams: { ...extra.teams, ...value.teams } };
+            join = [...join, ...extra.join];
+        }
+    }
     let following = null;
     let names = [];
     try { names = deps.followed ? deps.followed() : []; following = followingOf(value.teams, names); } catch (err) { console.warn('[Sport] league page following:', err.message); }
     value = { ...value, following, rounds: narrowRounds(league, value, names) };
-    let join = entry.join;
     if (deps.state) ({ value, join } = withState(league, value, join, deps.state));
+    value = { ...value, ...stripOf(value, entry.strip, now, wanted) };
     if (!deps.channelsFor) return value;
     let channels = new Map();
     try { channels = (await deps.channelsFor(join, value.updatedAt)) || new Map(); } catch (err) { console.warn('[Sport] league page channels:', err.message); }
     return { ...value, rounds: value.rounds.map(r => ({ ...r, games: r.games.map(g => ({ ...g, channels: channels.get(g.id) || [] })) })) };
+}
+
+// ---- #377: the period strip ---------------------------------------------------------------------------------------
+
+const isOnNow = (g) => ongoing(g.status);
+const isOver = (g) => TERMINAL.has(g.status);
+const { period: periodOf, stateOf: periodState, countsOf, strip: stripWindow, NO_COUNTS } = require('./sportPeriods');
+
+/**
+ * Every period of the page in order, before the window: a round league's whole calendar; a day league's game days, its
+ * own local days (the rounds it holds) with ESPN's calendar days before and after them; else the rounds it holds.
+ * `{ key, label, start, end, fetch? }`, `fetch` what periodRound() asks ESPN for a period the page does not hold.
+ */
+function allPeriods(value, strip, now) {
+    const held = value.rounds.map(r => ({ key: r.key, label: r.label, start: r.games.length ? Math.min(...r.games.map(g => g.start)) : null,
+        end: r.games.length ? Math.max(...r.games.map(g => g.start)) + GAME_MS : null }));
+    if (strip?.mode === 'rounds' && strip.calendar.length) {
+        return strip.calendar.map(c => ({ key: c.key, label: c.label, start: c.start, end: c.end,
+            fetch: { url: `${SITE}/${strip.path}/scoreboard?seasontype=${c.type}&week=${c.week}${strip.year !== null ? `&dates=${strip.year}` : ''}`, type: c.type, week: c.week } }));
+    }
+    if (strip?.mode === 'days' && strip.days.length) {
+        const games = value.rounds.flatMap(r => r.games);
+        const espnDay = (t) => dayIn(t, 'America/New_York').replace(/-/g, '');
+        const first = games.length ? espnDay(Math.min(...games.map(g => g.start))) : null;
+        const last = games.length ? espnDay(Math.max(...games.map(g => g.start))) : null;
+        const today = espnDay(now);
+        const day = (d) => ({ key: d.key, label: dayLabel(`${d.key.slice(0, 4)}-${d.key.slice(4, 6)}-${d.key.slice(6)}`, {}), start: d.start, end: Number.isFinite(d.start) ? d.start + DAY_MS : null,
+            fetch: { url: `${SITE}/${strip.path}/scoreboard?dates=${d.key}&limit=100`, day: d.key } });
+        const before = strip.days.filter(d => d.key < (first ?? today)).map(day);
+        const after = strip.days.filter(d => d.key > (last ?? today)).map(day);
+        return [...before, ...held, ...after];
+    }
+    return held;
+}
+
+// A period the page does not hold, fetched alone (one ESPN request) and kept per league and period.
+const periodCache = createPageCache({ label: 'league period', coldWaitMs: COLD_WAIT_MS, maxEntries: 64,
+    ttlOf: (built, now) => ttlOf({ rounds: [built.round] }, now) });
+
+async function periodRound(league, strip, p, now, deps) {
+    if (!p?.fetch) return null;
+    const family = familyOf(league);
+    const entry = await periodCache.get(`${league}|${p.key}`, now, async () => {
+        const answer = await fetcher.get(p.fetch.url);
+        if (!answer?.ok || !Array.isArray(answer.json?.events)) return null;
+        const teams = new Map();
+        const parsed = answer.json.events.map(e => gameOf(e, { family, competition: COMPETITIONS[strip.path] || null, league, path: strip.path, teams,
+            registerImage: deps.registerImage || ((u) => u) })).filter(Boolean)
+            .filter(x => p.fetch.week === undefined || ((x.week === null || x.week === p.fetch.week) && (x.seasonType === null || x.seasonType === p.fetch.type)))
+            .sort((a, b) => a.game.start - b.game.start || String(a.game.id).localeCompare(String(b.game.id)));
+        return { round: { key: p.key, label: p.label, current: false, games: parsed.map(x => x.game) },
+            join: parsed.map(x => ({ ...x.join, status: x.game.status })), teams: Object.fromEntries(teams) };
+    }, { waitMs: deps.coldWaitMs });
+    return entry ? entry.value : null;
+}
+
+/** `{ periods, counts, offSeason }` for the answer: the window around the selected period (`wanted`, else the current round). */
+function stripOf(value, strip, now, wanted) {
+    const byKey = new Map(value.rounds.map(r => [r.key, r]));
+    const all = allPeriods(value, strip, now).map(p => {
+        const games = byKey.get(p.key)?.games || [];
+        return periodOf({ key: p.key, label: p.label, state: periodState(games, isOnNow, isOver, { start: p.start, end: p.end, now }),
+            live: games.filter(isOnNow).length, start: p.start, end: p.end });
+    });
+    const selected = wanted || value.rounds.find(r => r.current)?.key || null;
+    const periods = stripWindow(all, selected);
+    const chosen = byKey.get(periods.find(p => p.selected)?.key);
+    const counts = chosen ? countsOf(chosen.games, isOnNow, isOver) : { ...NO_COUNTS };
+    return { periods, counts, offSeason: offSeasonOf(strip, now) };
+}
+
+/** Between seasons: the calendar wholly past (next season unknown: nulls) or not begun (its first period). Else null. */
+function offSeasonOf(strip, now) {
+    const list = strip?.mode === 'rounds' ? strip.calendar.filter(c => Number.isFinite(c.start))
+        : strip?.mode === 'days' ? strip.days.filter(d => Number.isFinite(d.start)).map(d => ({ ...d, end: d.start + DAY_MS, label: null })) : [];
+    if (!list.length) return null;
+    const first = list[0], last = list[list.length - 1];
+    if (first.start > now) return { startsAt: first.start, label: first.label ?? null };
+    if (Number.isFinite(last.end) && last.end < now) return { startsAt: null, label: null };
+    return null;
 }
 
 /**
@@ -556,7 +677,7 @@ async function espnPart(league, now, deps) {
 }
 
 /** Tests: forget everything. */
-function reset() { cache.reset(); }
+function reset() { cache.reset(); periodCache.reset(); }
 
 /** The span of the join's games with a margin, for asking C-I for the events around them. */
 const spanOf = (games) => ({ from: Math.min(...games.map(g => g.start)) - 2 * HOUR_MS, to: Math.max(...games.map(g => g.start)) + GAME_MS + HOUR_MS });

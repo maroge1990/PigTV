@@ -209,10 +209,13 @@ function fightPart(event) {
     const bouts = list(event?.competitions).slice(0, MAX_BOUTS);
     const starts = bouts.map(b => time(b?.date)).filter(t => t !== null);
     const main = starts.length ? Math.max(...starts) : null;
+    // #377: with three or more start times the night's first is the early prelims (`part`; `card` keeps its two words)
+    const early = new Set(starts).size >= 3 ? Math.min(...starts) : null;
     return { bouts: bouts.map(b => {
         const status = stateOf(b?.status), start = time(b?.date);
+        const card = start === null || start === main ? 'main' : 'prelims';
         return { id: String(b?.id ?? ''), start, status, weightClass: text(b?.type?.abbreviation, 40) || null,
-            card: start === null || start === main ? 'main' : 'prelims',
+            card, part: card === 'prelims' && start === early ? 'early' : card,
             fighters: list(b?.competitors).slice().sort(byOrder).map(x => ({ name: text(x?.athlete?.displayName, 80) || null, winner: winnerOf(x, status) })),
             result: status === 'finished' && int(b?.status?.period) ? { round: b.status.period, clock: text(b?.status?.displayClock, 8) || null } : null };
     }) };
@@ -305,7 +308,12 @@ async function cached(league, now) {
  * C-V's answer for `league` at `now`, for an account following `names` (its sport's followed names, C-U): the cached
  * ESPN part with each event's `followed` (the event's own spellings of those names), or `{ available: false }`.
  */
-async function page(league, now = Date.now(), { names = [], event: eventState = null, delay = 0 } = {}) {
+async function page(league, now = Date.now(), deps = {}) {
+    const value = await pageOf(league, now, deps);
+    return value.available ? { ...value, ...require('./sportPeriods').eventsStrip(value) } : value; // #377: the period strip
+}
+
+async function pageOf(league, now = Date.now(), { names = [], event: eventState = null, delay = 0 } = {}) {
     let value = await cached(league, now);
     if (!value) return { available: false };
     const delayed = Number.isFinite(delay) && delay > 0 ? (id) => readAsOf(league, id, now - delay * 1000) : null;

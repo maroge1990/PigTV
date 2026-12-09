@@ -1,8 +1,19 @@
 {
   "available": true,
+  "counts": {
+    "finished": 0,
+    "live": 0,
+    "toCome": 0
+  },
   "events": [],
   "kind": "golf",
   "league": "Majors",
+  "offSeason": {
+    "label": null,
+    "startsAt": null
+  },
+  "periodEvent": null,
+  "periods": [],
   "sport": "Golf",
   "updatedAt": 1793525400000
 }

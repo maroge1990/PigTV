@@ -328,6 +328,15 @@ async function build(now, { registerImage = (u) => u } = {}) {
  * (`deps.channelsFor`: the current guide, this user's order), never kept with the page.
  */
 async function page(now = Date.now(), deps = {}) {
+    const value = await pageOf(now, deps);
+    if (!value.available) return value;
+    const out = { ...value, ...require('./sportPeriods').f1Strip(value) }; // #377: the period strip
+    const meta = META.get(value);
+    if (meta) META.set(out, meta); // facts() of the answer are its read's
+    return out;
+}
+
+async function pageOf(now = Date.now(), deps = {}) {
     let value = await espnPart(now, deps);
     if (value.available && deps.state) value = await withState(value, now, deps);
     if (!value.available || !deps.channelsFor) return value;

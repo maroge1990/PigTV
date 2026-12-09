@@ -1,5 +1,10 @@
 {
   "available": true,
+  "counts": {
+    "finished": 0,
+    "live": 0,
+    "toCome": 1
+  },
   "events": [
     {
       "draws": [
@@ -314,6 +319,30 @@
   ],
   "kind": "tennis",
   "league": "WTA Tour",
+  "offSeason": null,
+  "periodEvent": "espn:tennis/wta:232-2026",
+  "periods": [
+    {
+      "end": null,
+      "key": "Round 2",
+      "label": "Round 2",
+      "live": 0,
+      "selected": true,
+      "start": 1793250000000,
+      "state": "upcoming",
+      "sub": null
+    },
+    {
+      "end": null,
+      "key": "Quarterfinal",
+      "label": "Quarters",
+      "live": 0,
+      "selected": false,
+      "start": 1793175900000,
+      "state": "upcoming",
+      "sub": null
+    }
+  ],
   "sport": "Tennis",
   "updatedAt": 1793525400000
 }

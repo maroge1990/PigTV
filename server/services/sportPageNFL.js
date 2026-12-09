@@ -212,7 +212,9 @@ async function build(now, { registerImage = (u) => u, covered = null } = {}) {
         weeks: out,
         teams: Object.fromEntries([...teams.entries()].sort(([a], [b]) => a.localeCompare(b))),
         standings: divisions ? { divisions } : null,
-        covered: (() => { try { return Boolean(covered && covered('NFL')); } catch { return false; } })()
+        covered: (() => { try { return Boolean(covered && covered('NFL')); } catch { return false; } })(),
+        // #377: the season type's weeks for the strip (page() takes it out of the answer)
+        strip: { seasonType, year, weeks }
     };
 }
 
@@ -236,8 +238,17 @@ function ttlOf(value, now) {
 async function page(now = Date.now(), deps = {}) {
     let value = await espnPart(now, deps);
     if (value.available) {
-        const { covered, ...answer } = value; // the cache's own note, never in the answer
+        const { covered, strip, ...rest } = value; // the cache's own notes, never in the answer
+        let answer = { ...rest, weeks: rest.weeks.map(w => ({ key: weekKey(strip, w.number), ...w })) };
+        // #377: `deps.period` (?period=) selects another week; one the page does not hold is fetched alone
+        const all = weekPeriods(strip, answer);
+        const wanted = typeof deps.period === 'string' && all.some(p => p.key === deps.period) ? deps.period : null;
+        if (wanted && !answer.weeks.some(w => w.key === wanted)) {
+            const extra = await periodWeek(strip, all.find(p => p.key === wanted), now, deps);
+            if (extra) answer = { ...answer, weeks: [...answer.weeks, extra.week].sort((a, b) => a.number - b.number), teams: { ...extra.teams, ...answer.teams } };
+        }
         value = deps.state ? withState(answer, deps.state) : answer;
+        value = { ...value, ...weekStrip(value, strip, now, wanted) };
     }
     if (!value.available || !deps.channelsFor) return value;
     const games = value.weeks.flatMap(w => w.games);
@@ -282,8 +293,52 @@ async function espnPart(now, deps) {
     return entry ? entry.value : { available: false };
 }
 
+// ---- #377: the week strip -----------------------------------------------------------------------------------------
+
+const weekKey = (strip, number) => `${strip?.seasonType ?? 2}:${number}`;
+const { period: periodOf, stateOf: periodState, countsOf, strip: stripWindow, NO_COUNTS } = require('./sportPeriods');
+const isOnNow = (g) => g.status === 'live';
+const isOver = (g) => g.status === 'done';
+
+/** Every week of the season type in order (`{ key, label, number, start, end }`); the page's own weeks when there is no calendar. */
+function weekPeriods(strip, value) {
+    if (strip?.weeks?.length) return strip.weeks.map(w => ({ key: weekKey(strip, w.number), label: w.label, number: w.number, start: w.start, end: w.end }));
+    return value.weeks.map(w => ({ key: w.key, label: w.label, number: w.number, start: null, end: null }));
+}
+
+// A week the page does not hold, fetched alone (one ESPN request) and kept per week.
+const periodCache = createPageCache({ label: 'NFL week', coldWaitMs: COLD_WAIT_MS, maxEntries: 32,
+    ttlOf: (built, now) => ttlOf({ weeks: [built.week] }, now) });
+
+async function periodWeek(strip, p, now, deps) {
+    if (!p || !strip) return null;
+    const entry = await periodCache.get(p.key, now, async () => {
+        const answer = await fetcher.get(`${SITE}/scoreboard?seasontype=${strip.seasonType}&week=${p.number}&dates=${strip.year}`);
+        if (!answer?.ok || !Array.isArray(answer.json?.events)) return null;
+        const teams = new Map();
+        const games = answer.json.events.map(e => gameOf(e, teams, deps.registerImage || ((u) => u))).filter(Boolean).sort((a, b) => a.start - b.start);
+        return { week: { key: p.key, number: p.number, label: p.label, current: false, byes: byesOf(answer.json), games }, teams: Object.fromEntries(teams) };
+    }, { waitMs: deps.coldWaitMs });
+    return entry ? entry.value : null;
+}
+
+/** `{ periods, counts, offSeason }`: the window around the selected week (`wanted`, else the current one). */
+function weekStrip(value, strip, now, wanted) {
+    const byKey = new Map(value.weeks.map(w => [w.key, w]));
+    const all = weekPeriods(strip, value).map(p => {
+        const games = byKey.get(p.key)?.games || [];
+        return periodOf({ key: p.key, label: p.label, state: periodState(games, isOnNow, isOver, { start: p.start, end: p.end, now }),
+            live: games.filter(isOnNow).length, start: p.start, end: p.end });
+    });
+    const periods = stripWindow(all, wanted || value.weeks.find(w => w.current)?.key);
+    const chosen = byKey.get(periods.find(p => p.selected)?.key);
+    // ESPN's season type 4 is the off season; the next season's first week is not known then
+    const offSeason = strip?.seasonType === 4 ? { startsAt: null, label: null } : null;
+    return { periods, counts: chosen ? countsOf(chosen.games, isOnNow, isOver) : { ...NO_COUNTS }, offSeason };
+}
+
 /** Tests: forget everything. */
-function reset() { cache.reset(); }
+function reset() { cache.reset(); periodCache.reset(); }
 
 /** The span of `games` with a margin, for asking C-I for the events around them. */
 const spanOf = (games) => ({ from: Math.min(...games.map(g => g.start)) - HOUR_MS, to: Math.max(...games.map(g => g.start)) + GAME_MS + HOUR_MS });

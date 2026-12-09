@@ -1,7 +1,38 @@
 {
   "available": true,
+  "counts": {
+    "finished": 1,
+    "live": 0,
+    "toCome": 0
+  },
   "following": "17",
   "league": "AFL",
+  "offSeason": {
+    "label": null,
+    "startsAt": null
+  },
+  "periods": [
+    {
+      "end": 1788332340000,
+      "key": "3:1",
+      "label": "Wildcard Finals",
+      "live": 0,
+      "selected": false,
+      "start": 1787727600000,
+      "state": "finished",
+      "sub": null
+    },
+    {
+      "end": 1788937140000,
+      "key": "3:2",
+      "label": "Qualifying & Elimination Finals",
+      "live": 0,
+      "selected": false,
+      "start": 1788332400000,
+      "state": "finished",
+      "sub": null
+    }
+  ],
   "rounds": [
     {
       "current": false,

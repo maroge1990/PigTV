@@ -255,7 +255,7 @@ test('GET /api/sports/pages/cricket: 401 signed out, the page signed in, /api/in
     assert.equal((await call('/api/sports/pages/preferences', { body: { sports: ['Cricket'], teams: { Cricket: ['Australia'] } } })).status, 200);
     const r = await call('/api/sports/pages/cricket');
     assert.equal(r.status, 200);
-    assert.deepEqual(Object.keys(r.body).sort(), ['available', 'lead', 'others', 'series', 'updatedAt']);
+    assert.deepEqual(Object.keys(r.body).sort(), ['available', 'counts', 'lead', 'offSeason', 'others', 'periods', 'series', 'updatedAt']);
     assert.equal(r.body.lead.id, '1525661', 'the household\'s followed team, from the stored preferences');
     for (const k of ['id', 'seriesId', 'competition', 'league', 'label', 'format', 'venue', 'city', 'start', 'end', 'status', 'breakLabel', 'day', 'session',
         'teams', 'innings', 'summary', 'crease', 'seriesLine', 'days', 'nextStart', 'channels']) assert.ok(k in r.body.lead, k);

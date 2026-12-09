@@ -198,6 +198,8 @@ router.get('/pages/nfl', pageRoute({ name: 'NFL', error: 'Could not build the NF
     const nfl = require('../services/sportPageNFL');
     const now = Date.now();
     return nfl.page(now, {
+        // #377: ?period= selects another week (fetched alone)
+        period: typeof req.query.period === 'string' ? req.query.period : undefined,
         // #272 (batch D): each game's state from the score collector's store, with this account's score delay
         ...require('../services/sportPageState').deps(req.user.id, now),
         registerImage: require('../services/logoCache').registerLogo,
@@ -239,6 +241,8 @@ router.get('/pages/league/:league', pageRoute({ name: 'league', error: 'Could no
     const leaguePage = require('../services/sportPageLeague');
     const now = Date.now();
     return leaguePage.page(league, now, {
+        // #377: ?period= selects another round or day (fetched alone)
+        period: typeof req.query.period === 'string' ? req.query.period : undefined,
         // #272 (batch D): each game's state from the score collector's store, with this account's score delay
         ...require('../services/sportPageState').deps(req.user.id, now),
         registerImage: require('../services/logoCache').registerLogo,
