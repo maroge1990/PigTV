@@ -116,10 +116,13 @@ test('banners follow C-R\'s follows order, each with its follow\'s kind; the ans
     assert.equal(cricket.featured, null);
 });
 
-test('a team: the last 5 finals oldest first with result and score, then up to 2 ahead; the next game featured; a 3-row ladder', async () => {
+test('a team: finals oldest first with result and score, then the games ahead, nine in all (Mark, 9 Dec: fill the bar); the next game featured; a 3-row ladder', async () => {
     const next = card(id(7), NOW + 10 * DAY, 'scheduled', { recording: { scheduleId: 4, status: 'scheduled', ruleId: null } });
-    const out = arsenal(await banners({ games: [next], matches: { [next.id]: [{ name: 'Arsenal', competitor: 0 }] } }));
-    assert.deepEqual(out.events.map(e => e.id), [id(2), id(3), id(4), id(5, 'uefa.champions'), id(6), id(7)]);
+    const all = arsenal(await banners({ games: [next], matches: { [next.id]: [{ name: 'Arsenal', competitor: 0 }] } }));
+    // one game ahead: the sixth final fills the room it leaves
+    assert.deepEqual(all.events.map(e => e.id), [id(1), id(2), id(3), id(4), id(5, 'uefa.champions'), id(6), id(7)]);
+    assert.equal(all.featured, 6);
+    const out = { ...all, events: all.events.slice(1), featured: all.featured - 1 };
     assert.deepEqual(out.events.map(e => e.result), ['W', 'L', 'D', 'L', 'W', null], 'a draw on the score that the other side won (pens) is L');
     assert.deepEqual(out.events.map(e => e.score), ['2–1', '0–1', '1–1', '1–1', '4–2', null]);
     assert.deepEqual(out.events.map(e => e.competition), ['EPL', 'EPL', 'EPL', 'Champions League', 'EPL', 'EPL']);
@@ -191,7 +194,7 @@ test('fail closed: recordings unreadable, no result, score or ladder anywhere', 
         assert.equal(b.ladder, null, b.follow.name);
         for (const e of b.events) { assert.equal(e.result, null); assert.equal(e.score, null); }
     }
-    assert.equal(arsenal(out).events.length, 6);
+    assert.equal(arsenal(out).events.length, 7);
 });
 
 test('an F1 driver: the last race with the driver\'s place, the weekend with its sessions; the drivers\' table around the driver', async () => {
@@ -387,7 +390,7 @@ test('Codex medium: a follow whose first league\'s roster lacks the team keeps i
         s.follows = () => ({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['Champions League', 'EPL'], teams: ['Arsenal'] }] });
         const out = (await mod.banners({ userId: 1, now: NOW, sources: s })).banners[0];
         assert.deepEqual(asked, ['https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/teams/359/schedule']);
-        assert.equal(out.events.filter(e => e.status === 'finished').length, 5);
+        assert.equal(out.events.filter(e => e.status === 'finished').length, 6, 'nothing ahead: every final (fewer than nine)');
     } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
 });
 
@@ -397,8 +400,10 @@ test('Codex high: the ladder is judged over the competition, not the five listed
     // the team's schedule unread (timed out, cold): its results are not all known
     const unread = { ...sources(), schedule: async () => null };
     assert.equal(arsenal(await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: unread })).ladder, null, 'schedule unread');
-    // the sixth-newest final (not listed) recorded and unwatched: still in the table
-    let out = arsenal(await banners({ recordings: [rec(41, id(1), { started_at: NOW - 40 * DAY })] }));
+    // the sixth-newest final (not listed: four games ahead leave room for five finals) recorded and unwatched: still in the table
+    const aheadCards = [7, 8, 9, 10].map(n => card(id(n), NOW + n * DAY, 'scheduled'));
+    let out = arsenal(await banners({ games: aheadCards, matches: Object.fromEntries(aheadCards.map(g => [g.id, [{ name: 'Arsenal', competitor: 0 }]])),
+        recordings: [rec(41, id(1), { started_at: NOW - 40 * DAY })] }));
     assert.equal(out.events.some(e => e.id === id(1)), false, 'not listed');
     assert.equal(out.ladder, null, 'a dropped final');
     // another EPL game, not the team's, recorded and unwatched
@@ -717,4 +722,71 @@ test('Codex sign-off round 12 high: with a C-R card for the final, a recording t
     assert.equal(e.watch.state, 'partial');
     assert.equal(e.result, null);
     assert.equal(e.score, null);
+});
+
+// ---- Mark, 9 Dec (on Apple 423) -----------------------------------------------------------------------------------------
+
+test('Mark 9 Dec: games ahead fill the bar to nine, five finals at most while there are games ahead', async () => {
+    const aheadCards = [7, 8, 9, 10, 11].map(n => card(id(n), NOW + n * DAY, 'scheduled'));
+    const out = arsenal(await banners({ games: aheadCards, matches: Object.fromEntries(aheadCards.map(g => [g.id, [{ name: 'Arsenal', competitor: 0 }]])) }));
+    assert.deepEqual(out.events.map(e => e.id), [id(2), id(3), id(4), id(5, 'uefa.champions'), id(6), id(7), id(8), id(9), id(10)]);
+    assert.equal(out.featured, 5, 'the next game');
+});
+
+test('Mark 9 Dec: an F1 driver\'s bar lists the coming weekends by the calendar; the banner takes the driver\'s team colour', async () => {
+    const page = () => {
+        const p = f1Page();
+        p.value.standings.drivers[1].teamColor = 'ff8000';
+        p.facts.ahead = [
+            { eventId: '600', name: 'Abu Dhabi Grand Prix', start: NOW + 2 * DAY }, // the weekend already listed
+            { eventId: '601', name: 'Australian Grand Prix', start: NOW + 90 * DAY },
+            { eventId: '602', name: 'Chinese Grand Prix', start: NOW + 104 * DAY },
+            { eventId: '599', name: 'Old Grand Prix', start: NOW - DAY }];
+        return p;
+    };
+    const out = (await banners({ f1Page: async () => page() })).banners[0];
+    assert.deepEqual(out.events.map(e => e.id), ['espn:racing/f1:r21', 'espn:racing/f1:r22', 'f1:weekend:601', 'f1:weekend:602']);
+    const next = out.events[2];
+    assert.equal(next.status, 'scheduled');
+    assert.equal(next.short, 'Australian');
+    assert.deepEqual(next.sessions, []);
+    assert.equal(out.featured, 1, 'still the current weekend');
+    assert.equal(out.follow.color, 'FF8000');
+    assert.equal('color' in (await banners()).banners[0].follow, false, 'no colour known: none sent');
+});
+
+test('Mark 9 Dec: an NFL follow\'s table, its colour, and a guard that a place name or an earlier season does not trip', async () => {
+    const mod = load('services/sportFrontBanners');
+    const nfl = { available: true, season: { year: 2026, type: 'regular' }, teams: {
+        GB: { abbr: 'GB', name: 'Packers', full: 'Green Bay Packers', location: 'Green Bay', color: '203731' },
+        CHI: { abbr: 'CHI', name: 'Bears', full: 'Chicago Bears', location: 'Chicago', color: '0B162A' },
+        DET: { abbr: 'DET', name: 'Lions', full: 'Detroit Lions', location: 'Detroit', color: '0076B6' },
+        NE: { abbr: 'NE', name: 'Patriots', full: 'New England Patriots', location: 'New England', color: '002244' },
+        MIA: { abbr: 'MIA', name: 'Dolphins', full: 'Miami Dolphins', location: 'Miami', color: '008E97' } },
+        standings: { divisions: [{ name: 'NFC North', conference: 'NFC', teams: [
+            { abbr: 'CHI', record: '9-4' }, { abbr: 'GB', record: '8-5' }, { abbr: 'DET', record: '7-6' }] }] } };
+    const run = async (recordings) => {
+        const s = sources({ follows: [{ name: 'Green Bay Packers', league: 'NFL', sport: 'American Football', logo: null }], recordings,
+            nflPage: async () => nfl });
+        s.schedule = async () => ({ json: { events: [] }, path: 'football/nfl', teamId: '9', league: 'NFL' });
+        s.follows = () => ({ spoilerFree: false, sports: [{ sport: 'American Football', leagues: ['NFL'], teams: ['Green Bay Packers'] }] });
+        return (await mod.banners({ userId: 1, now: NOW, sources: s })).banners[0];
+    };
+    const shown = await run([]);
+    assert.deepEqual(shown.ladder, { rows: [
+        { pos: 1, name: 'Bears', value: '9-4', followed: false }, { pos: 2, name: 'Packers', value: '8-5', followed: true },
+        { pos: 3, name: 'Lions', value: '7-6', followed: false }] });
+    assert.equal(shown.follow.color, '203731', 'the NFL page\'s colour for the team');
+    const recent = NOW - 10 * DAY;
+    // not the NFL: a place a team is named for, a two-letter code, a game of an earlier season
+    for (const r of [rec(120, null, { title: 'Australia v England', started_at: recent }), rec(121, null, { title: 'Miami Grand Prix', started_at: recent }),
+        rec(122, null, { title: 'No Way Home', started_at: recent }), rec(123, 'espn:football/nfl:401700', { started_at: Date.UTC(2026, 0, 20) })]) {
+        assert.ok((await run([r])).ladder, r.title || r.gameId);
+    }
+    // the NFL: a team's nickname, full name or code in a title; a game of this season
+    for (const r of [rec(124, null, { title: 'Dolphins at Bills', started_at: recent }), rec(125, null, { title: 'New England Patriots v Jets', started_at: recent }),
+        rec(126, null, { title: 'NFL: MIA v BUF', started_at: recent }), rec(127, 'espn:football/nfl:401800', { started_at: Date.UTC(2026, 8, 20) }),
+        rec(128, null, { title: 'Dolphins at Bills', started_at: null })]) {
+        assert.equal((await run([r])).ladder, null, r.title || r.gameId);
+    }
 });

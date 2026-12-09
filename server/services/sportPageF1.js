@@ -314,7 +314,10 @@ async function build(now, { registerImage = (u) => u } = {}) {
         // #21 (front page banners, never sent on C-P): the last finished race, its card id and every driver's finishing place
         lastRace: lastRace ? { card: cardOf(lastRace.session), name: raceName(lastRace.event?.name) || raceName(lastRace.event?.shortName),
             start: lastRace.session.start, end: lastRace.session.end,
-            order: lastRace.session.order.map(x => str(x?.athlete?.displayName)) } : null
+            order: lastRace.session.order.map(x => str(x?.athlete?.displayName)) } : null,
+        // Mark (9 Dec, on Apple 423): the banner's bar lists the coming weekends too: the calendar's later rounds, by name
+        // and the calendar's (approximate) start, which only orders them
+        ahead: calendar.slice(index + 1).map(c => ({ eventId: c.eventId, name: raceName(c.label), start: c.start })).filter(c => c.name)
     });
     return value;
 }
@@ -394,7 +397,7 @@ async function espnPart(now, deps) {
 }
 
 /** #21 (front page banners): what a built page knows beside its answer (the last race), or null. Never sent on C-P. */
-function facts(value) { const meta = META.get(value); return meta ? { lastRace: meta.lastRace || null } : null; }
+function facts(value) { const meta = META.get(value); return meta ? { lastRace: meta.lastRace || null, ahead: meta.ahead || [] } : null; }
 
 /** Tests: forget everything. */
 function reset() { cache.reset(); teamsByCompetition.clear(); }

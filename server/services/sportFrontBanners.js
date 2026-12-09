@@ -26,7 +26,10 @@ const HOUR_MS = 3600000;
 const SCHEDULE_TTL_MS = HOUR_MS;
 const WAIT_MS = 2000; // how long a cold page or schedule read is waited on; it carries on for the next request
 const TIMEOUT_MS = 10000;
-const MAX_FINISHED = 5, MAX_AHEAD = 2;
+// Mark (9 Dec, on Apple 423): two games ahead left most of the bar empty: the list is filled to MAX_EVENTS (about the
+// bar's width on Apple TV with one tile open), up to MAX_FINISHED results and the rest ahead; short of games ahead, more
+// results; short of results, more ahead
+const MAX_FINISHED = 5, MAX_EVENTS = 9;
 const F1_TITLE_WORDS = ['formula 1', 'formula one', 'f1', 'grand prix'];
 const F1_POINTS = new Set(['race', 'sprint']); // sportPageF1's POINTS: the sessions that score championship points
 const ONGOING = new Set(['live', 'break', 'suspended']);
@@ -39,6 +42,8 @@ const fetcher = { get: (url) => require('./sportsFixturesEspn').getJson(url, TIM
 const schedules = createPageCache({ label: 'team schedule', ttlOf: () => SCHEDULE_TTL_MS, coldWaitMs: WAIT_MS, maxEntries: 128 });
 
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+/** ESPN's hex colour ("EF0107"), upper case, or null (sportPageLeague's `colour`). */
+const colour = (v) => (/^[0-9a-f]{6}$/i.test(String(v || '').replace(/^#/, '')) ? String(v).replace(/^#/, '').toUpperCase() : null);
 const norm = (v) => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const pathsOf = (league) => [].concat(require('./sportsFixtures').ESPN_LEAGUE_PATHS[league] || []);
 /** A league whose games are two teams with an ESPN team schedule: one ESPN path of a team family (not F1, cricket, groups). */
@@ -267,6 +272,7 @@ function fromSchedule(answer, now, registerImage) {
             let logo = null;
             try { logo = logoUrl(t) ? registerImage(logoUrl(t)) : null; } catch { logo = null; }
             return { name: str(t.team.displayName) || str(t.team.name), abbr: str(t.team.abbreviation), logo, aliases: teamAliases(t.team),
+                color: colour(t.team.color),
                 score: status === 'finished' && s !== undefined && s !== null && /^\d{1,4}$/.test(String(s).trim()) ? String(s).trim() : null,
                 winner: typeof t.winner === 'boolean' ? t.winner : null };
         });
@@ -285,6 +291,13 @@ const ALIAS_SKIP = new Set(['club', 'football', 'soccer', 'team', 'the', 'and', 
 function teamAliases(team) {
     const names = ['displayName', 'shortDisplayName', 'name', 'location', 'nickname', 'abbreviation'].map(k => str(team?.[k])).filter(Boolean);
     const words = names.flatMap(n => norm(n).split(' ')).filter(w => w.length >= 4 && !ALIAS_SKIP.has(w));
+    return [...new Set([...names, ...words])];
+}
+
+/** An NFL team's names for the ladder's guard (`teamLadder`): full name, nickname, its words and a 3+ letter code. */
+function nflAliases(t) {
+    const names = [t.full, t.name, t.abbr && t.abbr.length >= 3 ? t.abbr : null].map(str).filter(Boolean);
+    const words = norm(t.name).split(' ').filter(w => w.length >= 4 && !ALIAS_SKIP.has(w));
     return [...new Set([...names, ...words])];
 }
 
@@ -327,12 +340,16 @@ function gameEvent(game, { competition, team }) {
     };
 }
 
-/** Up to 5 finished (oldest first), what is live, then up to 2 ahead. */
+/** What is live, then finished (oldest first) and ahead around it, MAX_EVENTS in all (`MAX_EVENTS` above). */
 function pick(list) {
     const byStart = (a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id));
-    const finished = list.filter(e => e.status === 'finished').sort(byStart).slice(-MAX_FINISHED);
+    const allFinished = list.filter(e => e.status === 'finished').sort(byStart);
     const live = list.filter(e => e.status === 'live').sort(byStart);
-    const ahead = list.filter(e => e.status === 'scheduled').sort(byStart).slice(0, MAX_AHEAD);
+    const allAhead = list.filter(e => e.status === 'scheduled').sort(byStart);
+    const room = Math.max(0, MAX_EVENTS - live.length);
+    const aheadWanted = Math.max(room - Math.min(MAX_FINISHED, allFinished.length), 0);
+    const ahead = allAhead.slice(0, aheadWanted);
+    const finished = allFinished.slice(Math.max(0, allFinished.length - (room - ahead.length)));
     return [...finished, ...live, ...ahead];
 }
 
@@ -371,11 +388,16 @@ async function teamBanner(follow, ctx, sportLeagues) {
     const competition = sportLeagues.length > 1;
     const events = [...games.values()].map(g => gameEvent(g, { competition, team: team && teamLeague(g.league || follow.league) }));
     const table = team ? await teamLadder(follow, ctx, sportLeagues) : null;
+    // Mark (9 Dec, on Apple 423): the banner takes the team's colour (the schedule's team, else its games' side, else the ladder's page)
+    const color = colour(answer?.json?.team?.color)
+        || [...games.values()].map(g => (g.sides && g.side !== null && g.side !== undefined ? g.sides[g.side]?.color : null)).find(Boolean)
+        || table?.color || null;
     // Codex sign-off round 3 (high): the followed team's first game is not the league's (an opener played earlier, a
     // postponed game), and no verified season start is read here, so every recording of the competition counts, at any age
     const since = null;
     // the schedule unread (cold, timed out, team not in a roster): the follow's own results are not all known
-    return { events, ladder: table?.ladder || null, guard: table ? { complete: Boolean(answer), prefixes: table.prefixes, words: table.names, since } : null };
+    return { events, ladder: table?.ladder || null, color,
+        guard: table ? { complete: Boolean(answer), prefixes: table.prefixes, words: table.names, since: table.since ?? since } : null };
 }
 
 async function teamLadder(follow, { src }, sportLeagues) {
@@ -389,8 +411,14 @@ async function teamLadder(follow, { src }, sportLeagues) {
             const rows = div.teams.map((t, i) => ({ pos: i + 1, name: page.teams[t.abbr]?.name || t.abbr,
                 value: t.record || (t.wins !== null && t.losses !== null ? `${t.wins}–${t.losses}` : null), followed: t.abbr === abbr }));
             const slice = around(rows, rows.findIndex(r => r.followed));
-            return slice ? { ladder: { rows: slice }, prefixes: ['espn:football/nfl:'],
-                names: Object.values(page.teams || {}).flatMap(t => teamAliases({ ...t, displayName: t.full, shortDisplayName: t.name, abbreviation: t.abbr })) } : null;
+            // Mark (9 Dec, on Apple 423: the NFL table never showed): the season is the page's (ESPN's season year, from
+            // 1 July: preseason opens in August), and a guide recording counts when its title names a team by its full
+            // name, nickname or a 3+ letter code, never by a place alone ("England", "Miami", "New York": a cricket Test or
+            // a Grand Prix hid the table) or a two-letter code ("NO", "NE")
+            const year = Number(page.season?.year);
+            return slice ? { ladder: { rows: slice }, prefixes: ['espn:football/nfl:'], color: page.teams[abbr]?.color || null,
+                since: Number.isInteger(year) ? Date.UTC(year, 6, 1) : undefined,
+                names: Object.values(page.teams || {}).flatMap(nflAliases) } : null;
         }
         const leaguePage = require('./sportPageLeague');
         const candidates = [...new Set([follow.league, ...sportLeagues])].filter(l => leaguePage.leagueOf(l) === l).slice(0, 2);
@@ -406,7 +434,7 @@ async function teamLadder(follow, { src }, sportLeagues) {
                     value: v.points ?? (v.wins != null && v.losses != null ? `${v.wins}–${v.losses}` : null) };
             });
             const slice = around(rows, rows.findIndex(r => r.followed));
-            if (slice) return { ladder: { rows: slice }, prefixes: pathsOf(league).map(p => `espn:${p}:`),
+            if (slice) return { ladder: { rows: slice }, prefixes: pathsOf(league).map(p => `espn:${p}:`), color: page.teams[id]?.color || null,
                 names: Object.values(page.teams || {}).flatMap(t => teamAliases({ ...t, displayName: t.name, shortDisplayName: t.full, abbreviation: t.abbr })) };
         }
     } catch (err) { console.warn('[Sports] banners: ladder:', err.message); }
@@ -452,6 +480,12 @@ async function f1Banner(follow, ctx) {
         events.push(raceEvent({ id: race.card, name: weekend.name, start: race.start, end: race.end, status, logo: weekend.info?.map,
             venue: weekend.circuit, result: status === 'finished' && last?.card === race.card ? placeIn(last.order) : null, sessions, spans }));
     }
+    // Mark (9 Dec, on Apple 423): the coming weekends after this one, by the calendar (no sessions, no card yet)
+    const listed = new Set(events.map(e => norm(e.name)));
+    for (const next of f1?.facts?.ahead || []) {
+        if (!Number.isFinite(next.start) || next.start <= now || listed.has(norm(next.name))) continue;
+        events.push(raceEvent({ id: `f1:weekend:${next.eventId}`, name: next.name, start: next.start, status: 'scheduled', result: null, sessions: [] }));
+    }
     let ladder = null;
     // Codex round 1 (medium): a points session (race, sprint) whose C-R card (the account's delayed view) is behind the
     // page's read: its points may be in the table, held back as C-P holds it back
@@ -462,10 +496,12 @@ async function f1Banner(follow, ctx) {
     const i = drivers.findIndex(d => norm(d.name) === key);
     const slice = around(drivers.map((d, j) => ({ pos: d.pos, name: d.name, value: d.points === null || d.points === undefined ? null : String(d.points), followed: j === i })), i);
     if (slice) ladder = { rows: slice };
+    // the driver's team colour (the table's, else the latest grid's)
+    const color = colour(drivers[i]?.teamColor) || colour((f1?.value?.drivers || []).find(d => norm(d.name) === key)?.teamColor) || null;
     // Codex sign-off (high): the drivers' table is the season of the last race, a calendar year (UTC 1 January)
     const since = Number.isFinite(last?.start) ? Date.UTC(new Date(last.start).getUTCFullYear(), 0, 1) : null;
     // no last race known: the season's results are not all known here
-    return { events, ladder, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_GUIDE_WORDS, since, results: true } };
+    return { events, ladder, color, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_GUIDE_WORDS, since, results: true } };
 }
 
 async function cardsBanner(follow, ctx, sportLeagues) {
@@ -506,7 +542,8 @@ function competitionUnwatched(index, { prefixes = [], words = [], since = null }
  * history is incomplete, any event or session that is live or finished is unwatched or partial, or any recording of
  * the competition in its season is not fully watched.
  */
-function finish(follow, { events, ladder, guard = null }, { spoilerFree, watches, now }) {
+function finish(rawFollow, { events, ladder, guard = null, color = null }, { spoilerFree, watches, now }) {
+    const follow = color ? { ...rawFollow, color } : rawFollow;
     const failed = watches === null;
     // Codex sign-off rounds 4 to 8 (high): an F1 recording's weekend cannot always be told (replays, rollover, titles), so
     // any F1 recording of the season not fully watched hides every F1 result too, as it hides the drivers' table
