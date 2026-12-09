@@ -1268,7 +1268,11 @@ on whenever ESPN fixtures are, as the other pages.
   over in the read whose final the server first read less than that delay ago (first seen over, as after a restart:
   every final is then held one delay) is withheld (below), and `lastWinner` is null while its race's final is that
   new; once the first read of the final is the delay old, the event as read (before 0998: an event over before the
-  server first read it was shown as read at once).
+  server first read it was shown as read at once). Since 0999 this holds whatever the collector holds for the event
+  (its own delayed `finished` too); a kept read the delay old, if any, is shown as it was instead. Since 0999 an event
+  whose status is `unknown` (finished matches beside a postponed one) with no fresh snapshot takes its detail from the
+  kept read the delay old, else is withheld like the blanks above. Since 0999 `scoreDelaySeconds` applies here with
+  the collector off too (`PIGTV_SPORTS_DASHBOARD=0`).
 - Since 0997 (#377, additive): `events[].resultsWithheld: true` on every event shown without its results, the delayed-view
   blanks above and the spoiler-hidden events below (C-AA `hidden: true`) alike; absent otherwise (an event shown from an
   old enough read is not withheld). In such an event a tennis player keeps its name only when it was known before any
@@ -1276,12 +1280,18 @@ on whenever ESPN fixtures are, as the other pages.
   before, and `followed` holds only the names still shown. Since 0998 "known before" is: a slot of an opening round by
   ESPN's round id (1 the main draw's, 11 qualifying's; by its name, "Round 1", "1st Round", "Qualifying 1st Round",
   "Round Robin", only without an id; an id and name that disagree are not); in the main draw's opening round only a
-  slot with no qualifier or lucky-loser marker (`Q` / `LL`), whose player plays in no qualifying round of the draw, and
-  only once no qualifying match of the draw is still to finish. Never take the first round present as the opening one:
+  slot with no qualifier or lucky-loser marker (`Q` / `LL`), whose player plays in no qualifying round of the draw.
+  Since 0999 qualifying is a round with a qualifying id or a qualifying name (either), or a Q / LL marker, and the
+  server remembers each draw's qualifying players across its reads; once a draw is known to have qualifying, a Round 1
+  slot also needs direct-entry evidence: ESPN's seed, an entry of DA / WC / SE / PR, or the player drawn in Round 1 in a
+  read where the draw's qualifying was listed and none of it had begun. A draw never seen with qualifying keeps its
+  unmarked Round 1 names. Never take the first round present as the opening one:
   ESPN's week may list a draw from Round 2 on. Golf's field and UFC's fighters keep their names (by name, without
   results, as above). With spoilers hidden, `periodEvent` and `periods` are chosen from the events as hidden (since
   0998). The front page (C-R) marks a tennis card `followed` by the same names only, for an account with spoilers hidden
-  or a score delay (since 0998).
+  or a score delay (since 0998), and since 0999 also for a card whose result the front page withholds for this login's
+  recordings (unwatched or partial, or unreadable), the follow's card and the banners likewise. Since 0999 `GET
+  /api/sports/names` adds a tennis card's names by the same rule for an account with spoilers hidden or a score delay.
 - A server before 0428 answers 404 to `/api/sports/pages/events`: ask only with this flag.
 
 ### C-W. Live pause. Flag: `livePause` (0468, #37)

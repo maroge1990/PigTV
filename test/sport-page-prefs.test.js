@@ -136,7 +136,8 @@ test('#199: GET /api/sports/names lists a league\'s teams or people for followin
         { id: 'aflw:1', league: 'AFLW', start: T, end: null, title: 'Carlton v Richmond', session: null, circuit: null, format: null,
             competitors: [side('Richmond'), side('Carlton')], snapshot },
         { id: 'espn:tennis/atp:1', league: 'ATP Tour', start: T, end: T + 86400000, title: 'Paris Masters', session: null, circuit: null, format: null,
-            competitors: [], players: ['Jannik Sinner', 'Alex de Minaur', 'TBD'], snapshot }], Date.now());
+            competitors: [], players: ['Jannik Sinner', 'Alex de Minaur', 'TBD'],
+            safePlayers: ['Alex de Minaur', 'Jannik Sinner'], snapshot }], Date.now()); // 0999: the viewer's delay withholds: the names known before
     assert.deepEqual((await call('/api/sports/names?league=AFLW')).body, { league: 'AFLW', kind: 'team', names: ['Carlton', 'Richmond'] });
     assert.deepEqual((await call('/api/sports/names?league=ATP%20Tour')).body, { league: 'ATP Tour', kind: 'person', names: ['Alex de Minaur', 'Jannik Sinner'] });
     assert.equal((await call('/api/sports/names?league=Quidditch')).status, 400);
@@ -173,4 +174,29 @@ test('0420: a league\'s roster is asked once at a time, and an empty answer is n
         assert.equal((await call('/api/sports/names?league=NBA')).status, 200);
         assert.equal(asked, 1, 'an empty answer is kept a while');
     } finally { fixtures.rosterFor = real; }
+});
+
+// 0999 (Codex round 2 on 0998, M2): the names route listed every name in a tennis card's current draw whatever the
+// account's spoiler switch or delay, so a tournament listed from its quarter-finals said who had reached them.
+test('0999: GET /api/sports/names, results withheld (a delay or spoilers hidden): a tennis card adds only names known before any result', async () => {
+    const individual = load('services/sportIndividual');
+    const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const T = Date.now();
+    const status = { type: { id: '1', name: 'STATUS_SCHEDULED', state: 'pre', completed: false, description: 'Scheduled', detail: 'Scheduled', shortDetail: 'Scheduled' } };
+    const side = (name, order) => ({ id: name.replace(/\W/g, ''), order, athlete: { displayName: name } });
+    // one tournament, listed from its quarter-finals on
+    const [card] = individual.normalize({ events: [{ id: '990', name: 'Scripted Open', date: iso(T - 86400000), endDate: iso(T + 86400000), major: false,
+        groupings: [{ grouping: { displayName: "Women's Singles" }, competitions: [{ id: '9901', date: iso(T + 3600000), round: { id: '5', displayName: 'Quarterfinal' }, status,
+            competitors: [side('Iga Swiatek', 1), side('Coco Gauff', 2)] }] }] }] }, 'WTA Tour', 'tennis/wta');
+    assert.deepEqual([card.players, card.safePlayers], [['Coco Gauff', 'Iga Swiatek'], []]);
+    load('services/sportsDashboard').store().ingest([card], T);
+    const user = await db.users.create({ username: 'names-0999', role: 'viewer' });
+    const as = auth.generateToken(user);
+    const names = async () => (await call('/api/sports/names?league=WTA%20Tour', as)).body.names;
+    assert.deepEqual(await names(), [], 'the default 90 s delay: no name from the draw');
+    const store = load('services/sportsDashboard').store();
+    store.updatePreferences(user.id, { revision: store.preferences(user.id).revision, scoreDelaySeconds: 0 });
+    assert.deepEqual(await names(), ['Coco Gauff', 'Iga Swiatek'], 'no delay, spoilers shown: every name');
+    assert.equal((await call('/api/sports/follows', as, { spoilerFree: true })).status, 200);
+    assert.deepEqual(await names(), [], 'spoilers hidden: none');
 });

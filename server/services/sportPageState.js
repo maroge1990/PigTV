@@ -14,7 +14,7 @@
  *   the pages always send them and the client hides them by that same switch (C-P, C-Q, C-T), unchanged.
  *
  * deps(userId, now) -> { state(cardId) -> { snapshot } | null, event(cardId) -> { snapshot } | null, covered(league) -> boolean,
- * delay } or {} with the collector off. `delay`: the account's score delay in seconds (#328: the Events page shows its own
+ * delay } or { delay } with the collector off (0999). `delay`: the account's score delay in seconds (#328: the Events page shows its own
  * read from at least that long ago while the event is on). `event`: a tennis, golf, UFC or racing card (#297), whose snapshot has no page facts (its
  * state is already the Events page's word, C-V), fresh by the front's rule for those leagues (a break, polled every
  * BREAK_POLL, stays fresh that much longer).
@@ -24,13 +24,25 @@
 const FRESH_ALLOWANCE_MS = 120000; // sportsDashboard.buildDashboard's
 const COVERED_MS = 30 * 60000;
 
+/**
+ * 0999 (Codex round 2 on 0998, M3): the account's saved score delay in seconds (C-O `scoreDelaySeconds`), read whether
+ * or not the collector runs (its preferences are the dashboard store's tables, there either way); 90, the default,
+ * when they cannot be read.
+ */
+function delayOf(userId) {
+    try {
+        const d = require('./sportsDashboard').store().preferences(userId).scoreDelaySeconds;
+        return Number.isFinite(d) && d >= 0 ? d : 90;
+    } catch { return 90; }
+}
+
 function deps(userId, now = Date.now()) {
     const dashboard = require('./sportsDashboard');
-    if (!dashboard.collectorEnabled()) return {};
+    // M3: with the collector off there is no state to take, but the Events page still shows its own read the delay old
+    if (!dashboard.collectorEnabled()) return { delay: delayOf(userId) };
     let store;
-    try { store = dashboard.store(); } catch { return {}; }
-    let delay = 90;
-    try { delay = store.preferences(userId).scoreDelaySeconds; } catch { /* the default */ }
+    try { store = dashboard.store(); } catch { return { delay: 90 }; }
+    const delay = delayOf(userId);
     const state = (cardId) => {
         if (!cardId) return null;
         let seen;
@@ -82,4 +94,4 @@ function competitionOf(snapshot) {
 const RANK = { scheduled: 0, live: 1, break: 1, suspended: 1, done: 2, finished: 2, postponed: 2, cancelled: 2 };
 const rank = (word) => (Object.hasOwn(RANK, word) ? RANK[word] : null);
 
-module.exports = { deps, scoreOf, competitionOf, rank, FRESH_ALLOWANCE_MS, COVERED_MS };
+module.exports = { deps, delayOf, scoreOf, competitionOf, rank, FRESH_ALLOWANCE_MS, COVERED_MS };

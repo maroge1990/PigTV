@@ -828,3 +828,36 @@ test("durable aliases: upgrade, a rollback build's ingest, re-upgrade: the catal
     assert.ok(aliases.includes("Spurs") && aliases.includes("Tottenham Hotspur") && aliases.includes("Arsenal"), JSON.stringify(aliases));
     clearGames();
 });
+
+// 0999 (Codex round 2 on 0998, H3): with spoilers shown and no delay, an unwatched recording withheld a tennis card's
+// scores but its `followed`, the follow's card and the banners' matches still tied a followed player to the tournament
+// by every name in its current draw. Such a card is followed only by the names known before any result.
+test('front: 0999: a tennis card withheld by an unwatched recording (spoilers shown, no delay) is followed only by names known before', async () => {
+    clearGames();
+    const now = Date.now(), gid = 'espn:tennis/atp:7701';
+    const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
+    const prefs = dashboard.store().preferences(ownerId);
+    dashboard.store().updatePreferences(ownerId, { revision: prefs.revision, scoreDelaySeconds: 0 });
+    assert.equal((await call('/api/sports/follows', { spoilerFree: false, sports: [{ sport: 'Tennis', leagues: ['ATP Tour'], teams: ['Zoe Zed'] }] })).status, 200);
+    // Zoe Zed is in the draw's semi-final only: a name that says she has won through
+    dashboard.store().ingest([game(gid, 'ATP Tour', now - 2 * H, [], { state: 'live', progress: {}, scores: null, situation: null },
+        { title: 'Scripted Masters', end: now + 48 * H, players: ['Ann Ash', 'Zoe Zed'], safePlayers: ['Ann Ash'] })], now - 60000);
+    const zoe = (f) => [f.games.find(g => g.id === gid)?.followed, f.follows.find(x => x.name === 'Zoe Zed')?.gameId ?? null];
+    assert.deepEqual(zoe(await front()), [true, gid], 'nothing recorded: results shown, every name in the draw');
+    const rdb = load('db/recordingsDb');
+    const made = rdb.scheduled.create({ title: 'ATP Tennis: Scripted Masters', description: null, source_id: 77, channel_item_id: 'replay', channel_name: 'Replay',
+        channel_logo: null, program_start: now + 5 * MIN, program_end: now + 3 * H, pre_buffer_min: 10, post_buffer_min: 0, created_by: null, created_at: now });
+    sql().prepare("UPDATE scheduled_recordings SET sport_game_id = ?, status = 'waiting' WHERE id = ?").run(gid, made.id);
+    try {
+        const f = await front();
+        assert.equal(f.games.find(g => g.id === gid)?.recording?.scheduleId, made.id, 'the recording withholds the card');
+        assert.deepEqual(zoe(f), [false, null], 'not tied to the tournament by a later round\'s name');
+        const banners = await call('/api/sports/front/banners');
+        assert.equal(banners.status, 200);
+        assert.ok(!JSON.stringify(banners.body).includes(gid), 'nor on the banners');
+    } finally {
+        sql().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(made.id);
+        assert.equal((await call('/api/sports/follows', { sports: [] })).status, 200);
+        clearGames();
+    }
+});

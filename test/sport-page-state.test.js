@@ -89,7 +89,8 @@ test('where the collector has nothing usable the page answers exactly as before'
     // the collector off (PIGTV_SPORTS_DASHBOARD=0): no state at all
     collected(K + 4 * MIN + 30000);
     process.env.PIGTV_SPORTS_DASHBOARD = '0';
-    assert.deepEqual(pageState.deps(2, now), {});
+    // 0999 (Codex round 2, M3): no state, but the account's saved delay still (the Events page uses it)
+    assert.deepEqual(pageState.deps(2, now), { delay: pageState.delayOf(2) });
     assert.equal(brief(the(await lp.page('EPL', now, { zone: 'UTC', ...pageState.deps(2, now) }))), own, 'collector off');
     delete process.env.PIGTV_SPORTS_DASHBOARD;
     // a game (or league) the collector does not hold
@@ -174,4 +175,27 @@ test('#297: an Events card\'s state for the page, fresh by the front\'s rule: a 
     process.env.PIGTV_SPORTS_DASHBOARD = '0';
     assert.equal(pageState.deps(2, K).event, undefined, 'collector off');
     delete process.env.PIGTV_SPORTS_DASHBOARD;
+});
+
+// 0999 (Codex round 2 on 0998, M3): with the collector off (PIGTV_SPORTS_DASHBOARD=0) deps() returned before reading the
+// account's saved delay, so the Events page showed its newest read: a delayed account saw who had won through.
+test('0999: with the collector off the account\'s saved delay still reaches the Events page, which shows its read the delay old', async () => {
+    const ev = load('services/sportPageEvents');
+    ev.reset();
+    const now = K + 20 * 24 * 60 * MIN;
+    const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const on = { period: 1, type: { id: '2', name: 'STATUS_IN_PROGRESS', state: 'in', completed: false, description: 'In Progress', detail: 'In Progress', shortDetail: 'In Progress' } };
+    const side = (name, order) => ({ id: name.replace(/\W/g, ''), order, athlete: { displayName: name }, linescores: [{ value: 3 }] });
+    ev.fetcher.get = async url => (url.includes('tennis/atp/scoreboard') ? { ok: true, json: { events: [{ id: '995', name: 'Scripted Indoors', date: iso(now - 86400000),
+        endDate: iso(now + 86400000), major: false, groupings: [{ grouping: { displayName: "Men's Singles" }, competitions: [{ id: '9951', date: iso(now - 3600000),
+            round: { id: '5', displayName: 'Quarterfinal' }, status: on, competitors: [side('Ann Ash', 1), side('Eva Eve', 2)] }] }] }] } } : { ok: false, error: 'HTTP 404' });
+    process.env.PIGTV_SPORTS_DASHBOARD = '0';
+    try {
+        const deps = pageState.deps(1, now);
+        assert.equal(deps.delay, 90, 'account 1: the default 90 s');
+        const e = (await ev.page('ATP Tour', now, { names: [], event: deps.event, delay: deps.delay })).events[0];
+        assert.equal(e.resultsWithheld, true, 'no read 90 s old yet: withheld');
+        assert.deepEqual(e.matches[0].players.map(p => p.name), [null, null], 'the quarter-finalists not named');
+        assert.equal(pageState.deps(2, now).delay, 0, 'account 2: no delay');
+    } finally { delete process.env.PIGTV_SPORTS_DASHBOARD; ev.reset(); }
 });

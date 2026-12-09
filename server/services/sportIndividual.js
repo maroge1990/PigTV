@@ -89,10 +89,15 @@ function playersOf(competitions) {
  *    when there is no id ("Round 1", "1st Round", "First Round", "Qualifying 1st Round", "Round Robin"); an id and a
  *    name that disagree (an opening id with a later round's name, or the reverse) are not an opening round (fail closed);
  *  - every slot of qualifying's opening round is known before (its entrants);
- *  - a main-draw opening slot is known before only if it carries no qualifier or lucky-loser marker (an entry, seed or
- *    name "Q" / "LL"), its player appears in no qualifying round of the same draw (a qualifier or a lucky loser), and
- *    no qualifying match of that draw is still to finish (provenance not yet known: fail closed). A draw whose
- *    qualifying ESPN no longer lists keeps its unmarked Round 1 names (no evidence either way);
+ *  - (0999, Codex round 2 on 0998, H2) a main-draw opening slot is known before only with affirmative evidence of a
+ *    direct entry once the draw is known to have qualifying. Qualifying evidence: a round with a qualifying id (11-15)
+ *    OR a qualifying name (either, even when they disagree), or a Q / LL marker (an entry, seed or name "(Q)"/"(LL)");
+ *    the draw's qualifying players are remembered across reads (`draws`, memory, bounded), so a qualifying final that
+ *    drops out of a later read still counts. Direct-entry evidence: ESPN's seed (qualifiers are never seeded), an entry
+ *    of DA / WC / SE / PR, or the player in a Round 1 slot of a read in which the draw's qualifying was listed and none
+ *    of it had begun (nobody had qualified yet), remembered likewise. A slot is shown only when it is not marked, its
+ *    player is in no qualifying evidence, and it has direct-entry evidence; a draw never seen with qualifying (in this
+ *    read or a remembered one) keeps its unmarked Round 1 names (no evidence either way: ESPN may no longer list it);
  *  - every later round's slots are not.
  */
 const OPENING_NAME = /^(?:qualifying\s+)?(?:round\s+1|1st\s+round|first\s+round)$|^round[\s-]+robin$/i;
@@ -106,8 +111,9 @@ function roundClass(round) {
     const nameOpen = OPENING_NAME.test(name) ? true : LATER_NAME.test(name) ? false : null;
     const idQual = idKnown ? QUALIFYING_IDS.has(n) : null, nameQual = name ? /qualif/i.test(name) : null;
     const conflict = (idOpen !== null && nameOpen !== null && idOpen !== nameOpen)
-        || (idQual !== null && nameOpen !== null && nameQual !== null && idQual !== nameQual);
-    const qualifying = Boolean(idQual ?? nameQual);
+        || (idQual !== null && nameQual !== null && idQual !== nameQual);
+    // 0999 (H2): either a qualifying id or a qualifying name is qualifying evidence
+    const qualifying = idQual === true || nameQual === true;
     return { opening: !conflict && (idOpen ?? nameOpen ?? false), qualifying };
 }
 const ENTRY_MARK = /^\(?(?:q|ll|qualifier|lucky[\s-]*loser)\)?$/i;
@@ -121,23 +127,50 @@ function marked(x) {
 // a competitor's identities: ESPN's id (never a TBD's negative one) and each name
 const slotKeys = (x) => [...(x?.id !== undefined && x?.id !== null && !String(x.id).startsWith('-') ? [`id:${x.id}`] : []),
     ...namesOf(x).map(n => `name:${personKey(n)}`)];
+const DIRECT_ENTRY = /^\(?(?:da|wc|se|pr|direct(?:\s+acceptance)?|wild\s*card|special\s+exempt|protected\s+ranking)\)?$/i;
+const directMarked = (x) => Number.isInteger(x?.curatedRank?.current)
+    || [x?.entry, x?.entryStatus, x?.athlete?.entry].some(v => typeof v === 'string' && DIRECT_ENTRY.test(v.trim()));
+// 0999 (H2): each draw's evidence across reads, `${event id}|${draw}` -> { qualifying: bool, qual: Set, direct: Set }
+// (slotKeys), at most MAX_DRAWS draws (the oldest forgotten first) and MAX_PLAYERS keys a set.
+const MAX_DRAWS = 64;
+const draws = new Map();
+function drawOf(key) {
+    let d = draws.get(key);
+    if (d) { draws.delete(key); draws.set(key, d); return d; }
+    d = { qualifying: false, qual: new Set(), direct: new Set() };
+    draws.set(key, d);
+    while (draws.size > MAX_DRAWS) draws.delete(draws.keys().next().value);
+    return d;
+}
+const addAll = (set, keys) => { for (const k of keys) if (set.size < MAX_PLAYERS * 2) set.add(k); };
+const competitorsOf = (c) => (Array.isArray(c?.competitors) ? c.competitors : []);
 /** #377: each competition of a tennis event (by object) -> one boolean per competitor in ESPN's array: known before. */
 function knownBefore(event) {
     const out = new Map();
     for (const g of Array.isArray(event?.groupings) ? event.groupings : []) {
         const comps = (Array.isArray(g?.competitions) ? g.competitions : []).filter(c => c && typeof c === 'object');
         const classes = new Map(comps.map(c => [c, roundClass(c.round)]));
+        const memory = drawOf(`${String(event?.id ?? '')}|${text(g?.grouping?.displayName, 80)}`);
         const qual = comps.filter(c => classes.get(c).qualifying);
-        const inQual = new Set(qual.flatMap(c => (Array.isArray(c.competitors) ? c.competitors : []).flatMap(slotKeys)));
-        const qualOpen = qual.some(c => !['finished', 'cancelled', 'postponed'].includes(stateOf(c.status)));
+        const flagged = comps.flatMap(competitorsOf).filter(marked);
+        if (qual.length || flagged.length) memory.qualifying = true;
+        addAll(memory.qual, [...qual.flatMap(competitorsOf), ...flagged].flatMap(slotKeys));
+        const mainOpening = comps.filter(c => classes.get(c).opening && !classes.get(c).qualifying);
+        // the draw's qualifying listed and none of it begun: nobody has qualified, so every named Round 1 player is direct
+        if (qual.length && qual.every(c => stateOf(c.status) === 'scheduled')) {
+            addAll(memory.direct, mainOpening.flatMap(competitorsOf).filter(x => !slotKeys(x).some(k => memory.qual.has(k))).flatMap(slotKeys));
+        }
+        const direct = (x) => directMarked(x) || slotKeys(x).some(k => memory.direct.has(k));
         for (const c of comps) {
             const { opening, qualifying } = classes.get(c);
-            out.set(c, (Array.isArray(c.competitors) ? c.competitors : []).map(x => opening && (qualifying
-                || (!qualOpen && !marked(x) && !slotKeys(x).some(k => inQual.has(k))))));
+            out.set(c, competitorsOf(c).map(x => opening && (qualifying
+                || (!marked(x) && !slotKeys(x).some(k => memory.qual.has(k)) && (!memory.qualifying || direct(x))))));
         }
     }
     return out;
 }
+/** Tests (sportPageEvents.reset): forget every draw's evidence. */
+function forgetDraws() { draws.clear(); }
 /** #377: a tennis event's names known before any result (knownBefore), sorted as `players`. */
 function safePlayersOf(event) {
     const out = new Set();
@@ -197,4 +230,4 @@ function normalize(json, league, source) {
 
 // 0428 (C-V): the events page (sportPageEvents.js) reads the same events with the same helpers, so its ids, dates and
 // states are the cards'.
-module.exports = { LEAGUES, MAX_BYTES, has, normalize, personKey, stateOf, place, text, time, roundClass, knownBefore, safePlayersOf };
+module.exports = { LEAGUES, MAX_BYTES, has, normalize, personKey, stateOf, place, text, time, roundClass, knownBefore, safePlayersOf, forgetDraws };

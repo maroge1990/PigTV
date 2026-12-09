@@ -244,6 +244,7 @@ async function front({ userId, events, ended = null, now = Date.now(), matches =
         league: null, leagues, follow: null, broadLeagues: new Set(),
         keepFinishedToday: true, teams: store.view(prefs).teams, spoilerFree: prefs.spoilerFree, channelTimes: true, upcomingHours: 72, endedEvents, guideCards: false } });
     await withRecordings(response.games, { userId, now });
+    safeFollows(response, store.view(prefs).teams);
     if (matches) Object.assign(matches, response.followMatches || {});
     return arrange(response, prefs, { logoFor: followLogos(dashboard.store()) });
 }
@@ -252,9 +253,35 @@ async function front({ userId, events, ended = null, now = Date.now(), matches =
  * A card whose result is withheld: no scores, no situation, and its progress as the dashboard projects it with scores
  * hidden (Codex round 3, medium: football's period 5, the shoot-out, would say "Pens").
  */
+const HELD = new WeakSet(); // the cards withheld here (safeFollows)
 function withheld(g) {
+    HELD.add(g);
     delete g.scores; delete g.situation;
     if (g.progress && typeof g.progress === 'object') g.progress = require('./sportsDashboard').progressFor(g, g.progress, true);
+}
+
+/**
+ * 0999 (Codex round 2 on 0998, H3): a tennis card whose result is withheld here (an unwatched or partial recording, or
+ * the recordings unreadable), spoilers shown and no delay, still tied a followed player to the tournament by every name
+ * in its current draw (`followed`, the follow's card and the banners' matches). Such a card is followed only by the
+ * names known before any result (sportsDashboard.followMatchesFor withheld: its catalogue card's `safePlayers`), before
+ * the page is arranged and the matches reach the banners.
+ */
+function safeFollows(response, teams) {
+    const individual = require('./sportIndividual');
+    const held = (response.games || []).filter(g => HELD.has(g) && individual.LEAGUES[g.league]?.kind === 'tennis');
+    if (!held.length) return;
+    const dashboard = require('./sportsDashboard');
+    let catalog = [];
+    try { catalog = dashboard.store().catalog(); } catch { catalog = []; }
+    const byId = new Map(catalog.map(c => [c.id, c]));
+    response.followMatches = response.followMatches || {};
+    for (const g of held) {
+        const card = byId.get(g.id);
+        const found = card ? dashboard.followMatchesFor(card, teams, new Map(), true) : []; // no card: none (fail closed)
+        if (found.length) response.followMatches[g.id] = found; else delete response.followMatches[g.id];
+        if ('followed' in g) g.followed = found.length > 0;
+    }
 }
 
 /**

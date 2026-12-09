@@ -313,12 +313,16 @@ function progressFor(game,progress,hidden) {
 // since the sport's names are one list under each of its leagues.
 // #377 (Codex round 1 on 0997, H2): `withheld` (spoilers hidden or a score delay): a tennis card only by the names known
 // before any result (its `safePlayers`, sportIndividual.knownBefore: the events page's rule), never by who is still in;
-// a card stored before 0998 has none, so none (fail closed) until the collector reads it again.
+// a card stored before 0998 has none, so none (fail closed) until the collector reads it again. playersFor is that one
+// choice, for the follows here, the front page's recording withholding (sportFront) and the names route (0999).
+function playersFor(g,withheld=false) {
+    const tennis=individual.LEAGUES[g?.league]?.kind==='tennis';
+    return withheld && tennis ? (Array.isArray(g.safePlayers) ? g.safePlayers : []) : g?.players;
+}
 function followMatchesFor(g,teams,listedBy=new Map(),withheld=false) {
     const names=(teams?.[g.league] || []).filter(n=>typeof n==='string' && n);
     if(!names.length) return [];
-    const tennis=individual.LEAGUES[g.league]?.kind==='tennis';
-    const players=withheld && tennis ? (Array.isArray(g.safePlayers) ? g.safePlayers : []) : g.players;
+    const players=playersFor(g,withheld);
     if(Array.isArray(players)) {
         const listed=new Set(players.map(individual.personKey));
         return names.filter(name=>listed.has(individual.personKey(name))).map(name=>({name,competitor:null}));
@@ -925,4 +929,4 @@ function store() {
 // give (cricket; sportsFixtures.refreshRoster), rather than up to 30 minutes later.
 function start(options = {}) { if(collectorEnabled() && !runtime) {runtime=createCollector({store:store(),onCoverage:()=>fixtures.scheduleRefresh(),...options});runtime.start();} } // options: tests only
 function stop() {runtime?.stop();runtime=null;require('./sportsDashboardResponse').close();}
-module.exports={progressFor,BREAK_POLL,enabled,collectorEnabled,dashboardEnabled,localDay,timezone,matchBroadcasts,placeJoinTitles,buildDashboard,createCollector,store,start,stop,noteLook,cadence,response: options => require('./sportsDashboardResponse').response(options)};
+module.exports={progressFor,playersFor,followMatchesFor,BREAK_POLL,enabled,collectorEnabled,dashboardEnabled,localDay,timezone,matchBroadcasts,placeJoinTitles,buildDashboard,createCollector,store,start,stop,noteLook,cadence,response: options => require('./sportsDashboardResponse').response(options)};

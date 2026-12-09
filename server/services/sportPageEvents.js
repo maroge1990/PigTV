@@ -76,8 +76,10 @@ function keepRead(league, value, at) {
     const byEvent = reads.get(league);
     for (const e of value.events) {
         const kept = byEvent.get(e.id) || [];
-        // an event on, or its first read over after reads on (so its result shows once that read is the delay old)
-        if (!ON.has(e.status) && !(OVER.has(e.status) && kept.length && ON.has(kept.at(-1).event.status))) continue;
+        // an event on, or its first read over after reads on (so its result shows once that read is the delay old);
+        // 0999 (M1): an `unknown` one too (finished matches beside a postponed one), so its detail can be the delay old
+        const kept_ = (s) => ON.has(s) || s === 'unknown';
+        if (!kept_(e.status) && !(OVER.has(e.status) && kept.length && kept_(kept.at(-1).event.status))) continue;
         let i = kept.length;
         while (i > 0 && kept[i - 1].at > at) i--;
         kept.splice(i, 0, { at, event: e });
@@ -434,17 +436,28 @@ function overlay(value, state, delayed = null, league = value.league) {
         try { seen = state(e.id); } catch { seen = null; }
         const word = seen?.snapshot?.state;
         const theirs = rank(word), ours = rank(e.status) ?? 0; // the page's `unknown`: nothing shown yet
+        // #377 (Codex round 1 on 0997, H3; replaces "an event never seen on is shown as read"; 0999, round 2 H1: whatever
+        // the collector holds, a `finished` snapshot of its own too): a final first read less than the delay ago (an
+        // event first seen over, as after a restart) shows the kept read the delay old if there is one, else is
+        // withheld, until that first read is the delay old; and its race's `lastWinner` with it
+        if (delayed !== null && e.status === 'finished' && !finalBy(league, e.id, delayed.asOf)) {
+            changed = true;
+            if (lastWinner && lastWinner.race === e.name && lastWinner.date === e.start) lastWinner = null;
+            const { breakLabel: _f, ...own } = e;
+            const shown = delayed(e.id);
+            const status = theirs !== null ? word : shown?.status ?? e.status;
+            const label = theirs !== null ? (word === 'break' && typeof seen.snapshot.breakLabel === 'string' ? seen.snapshot.breakLabel : null) : shown?.breakLabel ?? null;
+            return { ...(shown ? held(own) : withoutResults(own)), status, ...(label ? { breakLabel: label } : {}) };
+        }
         if (theirs === null) {
             // #328 (lead's call): no fresh snapshot for the event: its status and detail still the delay old while it is
             // on in the read, or over with reads of it on kept
             const ownOn = ours === 1 || (ours === 2 && delayed !== null && hasReads(league, e.id));
-            // #377 (Codex round 1 on 0997, H3; replaces "an event never seen on is shown as read"): a final first read
-            // less than the delay ago (an event first seen over, as after a restart) is withheld until that read is the
-            // delay old, and so is its race's `lastWinner`
-            if (delayed !== null && !ownOn && e.status === 'finished' && !finalBy(league, e.id, delayed.asOf)) {
+            // 0999 (Codex round 2, M1): a draw, field or card whose status is `unknown` (finished matches beside a
+            // postponed one): its detail from the kept read the delay old, else withheld (beforeAnyRead)
+            if (delayed !== null && e.status === 'unknown' && ['matches', 'leaderboard', 'bouts'].some(k => Array.isArray(e[k]))) {
                 changed = true;
-                if (lastWinner && lastWinner.race === e.name && lastWinner.date === e.start) lastWinner = null;
-                return withoutResults(e);
+                return held(e);
             }
             if (delayed === null || !ownOn) return e;
             changed = true;
@@ -471,6 +484,6 @@ function overlay(value, state, delayed = null, league = value.league) {
 }
 
 /** Tests: forget everything. */
-function reset() { caches.reset(); reads.clear(); finals.clear(); readGeneration++; }
+function reset() { caches.reset(); reads.clear(); finals.clear(); individual.forgetDraws(); readGeneration++; }
 
 module.exports = { LEAGUES, leagueOf, page, build, reset, fetcher, tuning, TUNING, READS_KEPT, READS_MS, _reads: reads, withoutResults };

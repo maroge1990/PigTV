@@ -217,7 +217,7 @@ test('#377 H2: with results withheld a tennis follow matches only names known be
     const followed = ({ delay, spoilerFree }) => {
         s.updatePreferences('1', { revision: s.preferences('1').revision, scoreDelaySeconds: delay });
         const r = dashboard.buildDashboard(s, { now: NOW, userId: '1', timezone: 'Australia/Melbourne', events: [], guideCards: false, spoilerFree,
-            leagues: new Set(['ATP Tour']), teams: { 'ATP Tour': [semi, 'Holger Rune'] } });
+            leagues: new Set(['ATP Tour']), teams: { 'ATP Tour': [semi, 'Tommy Paul'] } }); // 0999: Paris has qualifying, so its Round 1 by direct-entry evidence (Paul's seed)
         return [vienna.id, paris.id].map(id => r.games.find(g => g.id === id).followed);
     };
     assert.deepEqual(followed({ delay: 0, spoilerFree: false }), [true, true], 'results shown: every name in the draw');

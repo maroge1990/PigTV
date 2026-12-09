@@ -334,10 +334,17 @@ router.get('/names', async (req, res) => {
                 for (const d of page.drivers || []) if (d?.name) names.add(d.name);
             } catch (err) { console.warn('[Sports] F1 grid for the names:', err.message); }
         }
-        for (const g of require('../services/sportsDashboard').store().catalog()) {
+        // 0999 (Codex round 2 on 0998, M2): with results withheld from this account (spoilers hidden or a score delay) a
+        // tennis card adds only the names known before any result (sportsDashboard.playersFor: its `safePlayers`), never
+        // who is still in the draw
+        let spoilerFree = true;
+        try { spoilerFree = require('../services/sportPagePrefs').follows(req.user.id).spoilerFree === true; } catch { spoilerFree = true; }
+        const withheld = spoilerFree || require('../services/sportPageState').delayOf(req.user.id) > 0;
+        const dashboard = require('../services/sportsDashboard');
+        for (const g of dashboard.store().catalog()) {
             if (g.league !== league) continue;
             for (const c of g.competitors || []) if (c.name) names.add(c.name);
-            for (const p of g.players || []) names.add(p);
+            for (const p of dashboard.playersFor(g, withheld) || []) names.add(p);
         }
         res.json({ league, kind: catalog.followsOf(sport), names: [...names].filter(n => n && n !== 'TBD').sort((a, b) => a.localeCompare(b)).slice(0, 2000) });
     } catch (err) {
