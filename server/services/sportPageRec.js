@@ -208,7 +208,7 @@ function competitionOf(kind, a) {
     return null;
 }
 
-const F1_OWN_WORDS = ['formula 1', 'formula one', 'f1', 'formula1'];
+const F1_OWN_WORDS = ['formula 1', 'formula one', 'f1', 'formula1', 'formule 1', 'formule1'];
 const OTHER_SERIES = /\b(moto ?gp|moto ?[23]|indy ?car|nascar|supercars?|formula ?e|formula (?:2|3|two|three)|f[234]|wec|world endurance|le mans|imsa|btcc|dtm|w ?series|f1 academy|extreme e|wrc|rally)\b/i;
 
 function seasonBlocked(kind, answer, entries, ctx) {

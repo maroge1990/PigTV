@@ -221,4 +221,8 @@ test('spoilers: an untagged MotoGP Grand Prix recording does not hide F1; one na
     assert.deepEqual(f1.spoiler, { hidden: true, reason: 'unwatched' });
     assert.deepEqual(f1.standings.drivers, []);
     assert.deepEqual(f1.results.rows, []);
+    // sign-off of 0947 (medium): the French broadcast title the Sao Paulo feed test uses (sport-feeds.test.js) is F1 too
+    for (const t of ['Formule 1 - Grand Prix du Brésil', 'Formula One: Abu Dhabi Grand Prix']) {
+        assert.deepEqual(apply('f1', f1Page(), untagged(t), NOW).spoiler, { hidden: true, reason: 'unwatched' }, t);
+    }
 });
