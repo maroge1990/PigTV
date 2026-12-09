@@ -321,7 +321,8 @@ async function build(now, { registerImage = (u) => u } = {}) {
         // #377 (Codex round 8 on r50-mainfix, high): the season's races, for the spoiler guard's bare "Grand Prix" titles,
         // kept with the page (its results and standings), so a refresh that fails after a new season's calendar never
         // judges the cached season by it
-        calendar: calendar.map(c => ({ name: raceName(c.label), start: c.start, end: c.end })).filter(c => c.name)
+        // round 11: `title` ESPN's own (sponsored) name, as the guide join compares a card's title; `name` the display one
+        calendar: calendar.map(c => ({ name: raceName(c.label), title: c.label, start: c.start, end: c.end })).filter(c => c.name)
     });
     return value;
 }

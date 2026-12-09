@@ -734,7 +734,9 @@ const F1_PLACES = [
 ];
 const placeWords = (location) => location.map(w => foldText(w));
 // 0496 (Codex round 1, high): a sponsor is not a place. "Qatar Airways Azerbaijan Grand Prix" is Azerbaijan, never Qatar.
-const SPONSOR_RE = / (?:\S+ (?:airways|airlines|air)|saudi aramco|aramco) /g;
+// #377 (Codex round 11 on r50-mainfix): and the season's other title sponsors (as sportPageF1's SPONSOR_RE): "MSC Cruises
+// GP" names no place, "MSC Cruises Barcelona GP" Barcelona
+const SPONSOR_RE = / (?:\S+ (?:airways|airlines|air)|saudi aramco|aramco|msc cruises|heineken|crypto com|lenovo|pirelli|moet chandon|aws|tag heuer|stc) /g;
 const unsponsored = (words) => ` ${words.join(' ')} `.replace(SPONSOR_RE, '  ').replace(SPONSOR_RE, '  ').split(' ').filter(Boolean);
 function placeGroups(words) {
     const said = ` ${words.join(' ')} `;
@@ -742,6 +744,14 @@ function placeGroups(words) {
 }
 /** #377: an F1 location as samePlace compares it: folded, sponsors dropped ("qatar airways" alone is no place). */
 const f1PlaceWords = (location) => unsponsored(placeWords(location));
+/**
+ * #377 (Codex round 11): THE session join's place test (sportsDashboard.sameGame, and the F1 season guard through
+ * sportsDashboard.placeJoinTitles): both sides name a place once cleaned (F1: sponsors dropped), and samePlace joins them.
+ */
+function placeJoin(league, a, b) {
+    const clean = league === 'F1' ? f1PlaceWords : placeWords;
+    return clean(a).length > 0 && clean(b).length > 0 && samePlace(league, a, b);
+}
 function samePlace(league, a, b) {
     let fa = placeWords(a), fb = placeWords(b);
     if (league === 'F1') {
@@ -1034,6 +1044,7 @@ module.exports = {
     sessionMatch, locationMatch, fixtureVerdict, espnWhen,
     foldText, // 0491: the dashboard compares places without accents
     samePlace, // 0496 (#259): one F1 place rule for the card's join and ESPN's live check (#377: and the F1 season guard's)
-    f1PlaceWords, // #377: samePlace's own sponsor cleanup, so the season guard's "names a place" is samePlace's
+    f1PlaceWords, // #377: samePlace's own sponsor cleanup
+    placeJoin, // #377: the session join's place test (sportsDashboard.sameGame)
     replayOrHighlights
 };

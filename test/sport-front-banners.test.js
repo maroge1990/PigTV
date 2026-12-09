@@ -598,7 +598,7 @@ test('Codex sign-off round 3 high: an unwatched March guide recording titled "Au
     const calendar = [{ name: 'Australian Grand Prix', start: Date.UTC(2026, 2, 6), end: Date.UTC(2026, 2, 8, 6) },
         { name: 'São Paulo Grand Prix', start: Date.UTC(2026, 10, 6), end: Date.UTC(2026, 10, 8, 20) },
         { name: 'Qatar Grand Prix', start: NOW - 9 * DAY, end: NOW - 7 * DAY + 2 * H },
-        { name: 'Barcelona-Catalunya Grand Prix', start: Date.UTC(2026, 5, 12), end: Date.UTC(2026, 5, 14, 15) }];
+        { name: 'Barcelona-Catalunya Grand Prix', title: 'MSC Cruises Barcelona-Catalunya Grand Prix', start: Date.UTC(2026, 5, 12), end: Date.UTC(2026, 5, 14, 15) }];
     const f1Dated = async () => { const x = f1Page(); x.facts.calendar = calendar; return x; };
     const at = (opts) => banners({ f1Page: f1Dated, ...opts });
     const guide = rec(93, null, { scheduled_id: null, title: 'Australian GP', started_at: Date.UTC(2026, 2, 8, 4), ended_at: Date.UTC(2026, 2, 8, 6) });
@@ -623,6 +623,12 @@ test('Codex sign-off round 3 high: an unwatched March guide recording titled "Au
     assert.ok((await at({ recordings: [generic] })).banners[0].ladder, 'no place: shown');
     assert.deepEqual(pageOf(barcelona).spoiler, { hidden: true, reason: 'unwatched' }, 'the F1 page: Barcelona too');
     assert.equal('spoiler' in pageOf(generic), false, 'the F1 page: no place, shown');
+    // 0963 (round 11): ESPN's own title, against the guide title as the join compares them; a sponsor alone names no race
+    const msc = { ...june, title: 'MSC Cruises Barcelona GP' }, sponsor = { ...june, title: 'MSC Cruises GP' };
+    assert.equal((await at({ recordings: [msc] })).banners[0].ladder, null, 'MSC Cruises Barcelona GP: hidden');
+    assert.ok((await at({ recordings: [sponsor] })).banners[0].ladder, 'MSC Cruises GP: shown');
+    assert.deepEqual(pageOf(msc).spoiler, { hidden: true, reason: 'unwatched' }, 'the F1 page: MSC Cruises Barcelona GP');
+    assert.equal('spoiler' in pageOf(sponsor), false, 'the F1 page: MSC Cruises GP, shown');
 });
 
 // Codex round 7 on r50-mainfix (medium): a session's title fallback (f1Fits) never takes a rival series' Grand Prix; an

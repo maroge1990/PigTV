@@ -92,6 +92,13 @@ function prepareEvent(event) {
 }
 // #248 (0491), #259 (0496): an F1 place is compared by sportsClassify.samePlace, the rule ESPN's live check uses too.
 const samePlace = classify.samePlace;
+// #377 (Codex round 11 on r50-mainfix): a session card's title and a guide title name the same place: the join's own test
+// (sportsClassify.placeJoin over each title's parsed location), shared with the F1 season guard (sportDue.f1TitleFits)
+const titlesJoin = (league, game, event) => classify.placeJoin(league, event.location, game.location);
+/** A session card's (ESPN) title and a guide title name the same place, as matchBroadcasts joins them. */
+function placeJoinTitles(league, gameTitle, eventTitle) {
+    return titlesJoin(league, sessionTitle(league, String(gameTitle || '')), sessionTitle(league, String(eventTitle || '')));
+}
 function sameGame(prepared, parsed) {
     const { game } = prepared, { event } = parsed;
     if ((event.kind && event.kind !== 'event') || game.league !== event.league) return false;
@@ -124,7 +131,7 @@ function sameGame(prepared, parsed) {
     } else if (event.end < game.start || Math.abs(event.start - game.start) > 90 * 60000) return false;
     if (SESSIONS.has(game.league)) {
         return Boolean(parsed.title.session && prepared.session && parsed.title.session.id === prepared.session.id &&
-            prepared.title.location.length && parsed.title.location.length && samePlace(game.league, parsed.title.location, prepared.title.location));
+            titlesJoin(game.league, prepared.title, parsed.title));
     }
     if (prepared.sides.length !== 2) return false;
     return (parsed.pairs || (parsed.pair ? [parsed.pair] : [])).some(pair => {
@@ -911,4 +918,4 @@ function store() {
 // give (cricket; sportsFixtures.refreshRoster), rather than up to 30 minutes later.
 function start(options = {}) { if(collectorEnabled() && !runtime) {runtime=createCollector({store:store(),onCoverage:()=>fixtures.scheduleRefresh(),...options});runtime.start();} } // options: tests only
 function stop() {runtime?.stop();runtime=null;require('./sportsDashboardResponse').close();}
-module.exports={progressFor,BREAK_POLL,enabled,collectorEnabled,dashboardEnabled,localDay,timezone,matchBroadcasts,buildDashboard,createCollector,store,start,stop,noteLook,cadence,response: options => require('./sportsDashboardResponse').response(options)};
+module.exports={progressFor,BREAK_POLL,enabled,collectorEnabled,dashboardEnabled,localDay,timezone,matchBroadcasts,placeJoinTitles,buildDashboard,createCollector,store,start,stop,noteLook,cadence,response: options => require('./sportsDashboardResponse').response(options)};

@@ -192,29 +192,35 @@ test('rollover: the next season\'s calendar read, its weekend failed: an unwatch
     assert.deepEqual(out.standings.drivers, [], 'the standings hidden');
 });
 
-// #377 (Codex round 9 on r50-mainfix, high): the season guard names a race exactly as the guide join does
-// (sportsClassify.parseTitle's location, samePlace): over the fixture's whole calendar and guide-style titles for it,
-// a title the guide joins to a race counts for that race, and one it does not join does not.
-test('the season guard never drifts from the guide join: every fixture calendar race against guide titles', () => {
-    const C = require('../server/services/sportsClassify');
+// #377 (Codex round 9, round 11 on r50-mainfix, high): the season guard names a race exactly as the guide join does. The
+// BUILT page's calendar (facts()) goes to the guard; each race as a card (its ESPN title) goes to matchBroadcasts, the
+// guide's real join, with each guide title as an airing of it: the guard counts a title for a race exactly when the join
+// joins them.
+test('the season guard never drifts from the guide join: the built calendar against matchBroadcasts over guide titles', async () => {
+    fakeEspn();
+    const page = await f1.page(NOW, { registerImage });
+    const calendar = f1.facts(page).calendar;
+    assert.equal(calendar.length, 25);
+    assert.ok(calendar.some(c => c.title === 'MSC Cruises Barcelona-Catalunya Grand Prix' && c.name === 'Barcelona-Catalunya Grand Prix'), 'ESPN\'s own title kept');
     const { f1TitleFits } = require('../server/services/sportDue');
-    const calendar = answers['/scoreboard'].leagues[0].calendar.map(c => ({ name: c.label, start: Date.parse(c.startDate) }));
-    const titles = [...calendar.flatMap(c => [c.name, `${C.parseTitle(c.name).location.join(' ')} GP`]),
-        'Brazil Grand Prix', 'Interlagos GP', 'Barcelona GP', 'Catalunya Grand Prix', 'Melbourne GP', 'Silverstone Grand Prix',
-        'Monza GP', 'Austin Grand Prix', 'Vegas GP', 'Spa Grand Prix', 'Suzuka GP', 'Grand Prix Highlights', 'Mexico GP Replay',
-        'Qatar Airways Grand Prix Highlights', 'Heineken Grand Prix Replay', 'MSC Cruises GP'];
+    const { matchBroadcasts } = require('../server/services/sportsDashboard');
+    const C = require('../server/services/sportsClassify');
+    const titles = [...calendar.flatMap(c => [c.title, c.name, `${C.parseTitle(c.name).location.join(' ')} GP`]),
+        'Brazil Grand Prix', 'Interlagos GP', 'Barcelona GP', 'MSC Cruises Barcelona GP', 'Catalunya Grand Prix', 'Melbourne GP',
+        'Silverstone Grand Prix', 'Monza GP', 'Austin Grand Prix', 'Vegas GP', 'Spa Grand Prix', 'Suzuka GP', 'Grand Prix Highlights',
+        'Mexico GP Replay', 'Qatar Airways Grand Prix Highlights', 'Heineken Grand Prix Replay', 'MSC Cruises GP', 'Crypto.com GP'];
     let joined = 0;
     for (const race of calendar) {
         const fits = f1TitleFits([race]);
+        const card = { id: 'espn:racing/f1:x', league: 'F1', start: race.start, end: race.start + 2 * 3600e3, title: race.title, session: 'Race', competitors: [] };
         for (const title of titles) {
-            const a = C.parseTitle(race.name).location, b = C.parseTitle(title).location;
-            // round 10: a place is one after samePlace's own sponsor cleanup (f1PlaceWords)
-            const guide = C.f1PlaceWords(a).length > 0 && C.f1PlaceWords(b).length > 0 && C.samePlace('F1', a, b);
+            const airing = { id: 'a', kind: 'event', league: 'F1', title, start: race.start, end: race.start + 2 * 3600e3 };
+            const guide = matchBroadcasts([card], [airing]).get(card.id).length === 1;
             joined += guide ? 1 : 0;
-            assert.equal(fits({ title, started_at: race.start + 86400e3 }), guide, `${title} ~ ${race.name}`);
+            assert.equal(fits({ title, started_at: race.start + 86400e3 }), guide, `${title} ~ ${race.title}`);
         }
     }
-    assert.ok(joined >= calendar.length * 2, `the guide joins every race to its own titles (${joined})`);
+    assert.ok(joined >= calendar.length * 3, `the join joins every race to its own titles (${joined})`);
 });
 
 // #202: the Follow a driver list held only the top ten (standings and results); the page now sends the whole grid.

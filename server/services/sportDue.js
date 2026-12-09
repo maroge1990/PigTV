@@ -194,21 +194,18 @@ const DAY = 86400000;
  * naming no place ("Grand Prix Highlights") names no race.
  */
 function f1TitleFits(calendar) {
-    const { parseTitle, samePlace, f1PlaceWords } = require('./sportsClassify');
-    // Codex round 10 (medium): a place is one after samePlace's own sponsor cleanup ("Qatar Airways Grand Prix
-    // Highlights" names none), on both sides
-    const placed = (location) => f1PlaceWords(location).length > 0;
+    // Codex round 11 (high): the race's ESPN title (`title`, sponsored, as a card's) against the guide title by the
+    // guide join's own test (sportsDashboard.placeJoinTitles: both name a place once sponsors are dropped, and
+    // samePlace joins them), so the guard and the join cannot differ
+    const { placeJoinTitles } = require('./sportsDashboard');
     const read = Array.isArray(calendar) && calendar.length > 0;
-    const races = (read ? calendar : []).map(c => ({ location: parseTitle(String(c?.name || '')).location, start: c?.start }))
-        .filter(c => placed(c.location));
+    const races = (read ? calendar : []).map(c => ({ title: String(c?.title || c?.name || ''), start: c?.start }));
     return (r) => {
         if (rivalSeries(r?.title)) return false;
         const title = ` ${normTitle(r?.title)} `;
         if (!/ (grand prix|gp) /.test(title)) return false;
         if (!read) return true;
-        const location = parseTitle(String(r?.title || '')).location;
-        if (!placed(location)) return false;
-        const named = (c) => samePlace('F1', c.location, location);
+        const named = (c) => placeJoinTitles('F1', c.title, r?.title);
         const t = Number.isFinite(r.started_at) ? r.started_at : r.program_start;
         return races.some(c => named(c) && (!Number.isFinite(t) || !Number.isFinite(c.start) || t >= c.start - 3 * DAY));
     };

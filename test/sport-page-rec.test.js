@@ -221,7 +221,10 @@ test('spoilers: an untagged MotoGP Grand Prix recording does not hide F1; one na
     const f1Mod = require('../server/services/sportPageF1');
     const dated = () => f1Mod.withFacts(f1Page(), { calendar: [{ name: 'Australian Grand Prix', start: NOW - 270 * 24 * H, end: NOW - 268 * 24 * H },
         { name: 'São Paulo Grand Prix', start: NOW - 40 * 24 * H, end: NOW - 38 * 24 * H },
-        { name: 'Barcelona-Catalunya Grand Prix', start: NOW - 180 * 24 * H, end: NOW - 178 * 24 * H }] });
+        { name: 'Barcelona-Catalunya Grand Prix', title: 'MSC Cruises Barcelona-Catalunya Grand Prix', start: NOW - 180 * 24 * H, end: NOW - 178 * 24 * H }] });
+    // 0963 (round 11): ESPN's own title, against the guide title as the join compares them
+    assert.deepEqual(apply('f1', dated(), untagged('MSC Cruises Barcelona GP'), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'MSC Cruises Barcelona GP');
+    assert.equal('spoiler' in apply('f1', dated(), untagged('MSC Cruises GP'), NOW), false, 'a sponsor alone: no race');
     // 0961 (round 9): the guide's own location and place rule; a title naming no place names no race
     assert.deepEqual(apply('f1', dated(), untagged('Barcelona GP'), NOW).spoiler, { hidden: true, reason: 'unwatched' }, 'Barcelona: the Barcelona-Catalunya GP');
     assert.equal('spoiler' in apply('f1', dated(), untagged('Grand Prix Highlights'), NOW), false, 'no place: no calendar race');
