@@ -797,12 +797,13 @@ test('Codex round 47 (medium): a coming F1 weekend from the calendar has no watc
     const page = () => { const p = f1Page(); p.facts.ahead = [{ eventId: '601', name: 'Australian Grand Prix', start: NOW + 90 * DAY }]; return p; };
     const near = NOW + 90 * DAY - 4 * DAY;
     const recordings = [rec(140, null, { title: 'Formula 1: Grand Prix replay', started_at: near, program_start: near, channel_name: 'Kayo' }),
-        rec(141, null, { title: 'Formula 1: Grand Prix', started_at: NOW + 90 * DAY, program_start: NOW + 90 * DAY })];
+        rec(141, null, { title: 'Formula 1: Grand Prix', started_at: NOW + 90 * DAY, program_start: NOW + 90 * DAY }),
+        // Codex sign-off: a recording linked to the tile's own (made-up) id
+        rec(142, 'f1:weekend:601', { started_at: NOW + 90 * DAY, program_start: NOW + 90 * DAY })];
     const out = (await banners({ f1Page: async () => page(), recordings })).banners[0];
     const next = out.events.find(e => e.id === 'f1:weekend:601');
     assert.ok(next);
-    assert.equal(next.watch.state, 'none');
-    assert.equal(next.watch.recordingId ?? null, null);
+    assert.deepEqual(next.watch, { state: 'none', recordingId: null, positionSec: null, durationSec: null });
 });
 
 test('Codex round 47 (low): ten live events still make a bar of nine', () => {
