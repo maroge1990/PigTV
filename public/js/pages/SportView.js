@@ -956,7 +956,7 @@ const SportView = (() => {
         const side = (s, g) => ({ id: s.abbr, abbr: s.abbr, name: nflName(s.abbr, page), logo: logo(page.teams && page.teams[s.abbr] && page.teams[s.abbr].logo),
             color: (page.teams && page.teams[s.abbr] && page.teams[s.abbr].color) || null,
             record: hide ? null : s.record || null, score: g.status !== 'scheduled' && !hide && s.score != null ? String(s.score) : null, followed: followed(s.abbr) });
-        const rounds = (page.weeks || []).map(w => ({ key: String(w.number), label: w.label || `Week ${w.number}`, current: !!w.current,
+        const rounds = (page.weeks || []).map(w => ({ key: String(w.number), pkey: w.key != null ? String(w.key) : null, label: w.label || `Week ${w.number}`, current: !!w.current,
             note: (w.byes || []).length ? `Bye: ${w.byes.map(a => nflName(a, page)).join(', ')}` : null,
             games: (w.games || []).map(g => ({ id: g.id, start: g.start, status: g.status, detail: fixtureDetail(g.detail, g.status, hide),
                 situation: hide || g.status !== 'live' || !g.situation ? null : g.situation.downDistance || null,
@@ -1760,11 +1760,14 @@ const SportView = (() => {
             + `<button type="button" class="pill primary" data-act="${e(act)}" data-key="${e(act)}">Try again</button></div></div>`;
     }
     const NO_SCORES = 'No scores right now. Games still play and record.';
-    /** "Season starts Thu 12 Mar" (the server's label when it sends one). */
+    /**
+     * C-AA `offSeason`: "Season starts Thu 12 Mar" (its first round's start); with no date, the season is over and the next
+     * one's dates are not out (`label` is the first round's name, not a sentence).
+     */
     function offSeasonLine(off) {
         if (!off) return '';
-        if (off.label) return String(off.label);
-        return Number.isFinite(off.startsAt) ? `Season starts ${UI.date(off.startsAt)}` : 'Season not started';
+        if (Number.isFinite(off.startsAt)) return `Season starts ${UI.date(off.startsAt)}`;
+        return off.label ? `Season starts with ${off.label}` : 'Season over. Next season’s dates aren’t out yet.';
     }
 
     // ---------- round 50: football, NFL and every fixture league (C-T, C-Q) ----------
@@ -1829,7 +1832,8 @@ const SportView = (() => {
         if (!confs.length) return [];
         const shown = confs.find(c => c.name === ctx.conference) || confs.find(c => c.name === focus) || confs[0];
         const other = confs.find(c => c !== shown);
-        const winPct = (t) => (t.pct != null ? String(t.pct) : (() => { const w = t.wins || 0, l = t.losses || 0, d = t.ties || 0; return w + l + d ? (Math.round(((w + d / 2) / (w + l + d)) * 1000) / 1000).toFixed(3).replace(/^0/, '') : ''; })());
+        // C-AA sends `pct` as a number (0.857): shown as ".857", "1.000"
+        const winPct = (t) => (t.pct != null ? (Number.isFinite(Number(t.pct)) ? Number(t.pct).toFixed(3).replace(/^0/, '') : String(t.pct)) : (() => { const w = t.wins || 0, l = t.losses || 0, d = t.ties || 0; return w + l + d ? (Math.round(((w + d / 2) / (w + l + d)) * 1000) / 1000).toFixed(3).replace(/^0/, '') : ''; })());
         const rows = shown.teams.map((t, i) => {
             const team = (a.teams && a.teams[t.abbr]) || {};
             const name = team.name || t.name || t.abbr;
@@ -1854,21 +1858,30 @@ const SportView = (() => {
     /** A fixture league's page model: its rounds as the strip, the round's games in two columns, the table beside. */
     function fixtureModel(a, fx, ctx) {
         const shape = shapeOf(ctx), word = label(fx.league, ctx.labels);
-        const periods = Array.isArray(a.periods) && a.periods.length ? a.periods : null;
+        // C-AA: the server's period keys ("2:8" for an NFL week, "3:5" a round, "2026-11-01" a local day) are its rounds' keys
+        const keyOf = (r) => String(r.pkey ?? r.key);
+        const sent = Array.isArray(a.periods) && a.periods.length ? a.periods : null;
+        // the server's strip, when every round the answer holds is on it (so every game is reachable); else the rounds' own
+        const periods = sent && fx.rounds.every(r => sent.some(p => String(p.key) === keyOf(r))) ? sent : null;
         const serverSel = periods ? periods.find(p => p.selected) : null;
-        const chosen = ctx.round || null;
-        const round = (chosen && fx.rounds.find(r => r.key === chosen)) || (!chosen && serverSel && fx.rounds.find(r => r.key === String(serverSel.key))) || roundOf(fx, chosen);
+        const chosen = ctx.round != null ? String(ctx.round) : null;
+        const pending = !!(chosen && periods && periods.some(p => String(p.key) === chosen) && !fx.rounds.some(r => keyOf(r) === chosen));
+        const round = (chosen && fx.rounds.find(r => keyOf(r) === chosen || r.key === chosen)) || (pending ? null
+            : (serverSel && fx.rounds.find(r => keyOf(r) === String(serverSel.key))) || roundOf(fx, null));
         const itemsOf = (r) => r.games.slice().sort((x, y) => (x.start || 0) - (y.start || 0)).map(g => fixtureItem(g, fx, a, ctx));
         const items = round ? itemsOf(round) : [];
-        const selKey = chosen || (round ? round.key : null);
-        const chips = periods ? serverChips(periods, selKey) : windowOf(fx.rounds, round).map(r => roundChip(r, itemsOf(r), r === round));
+        const selKey = pending ? chosen : round ? keyOf(round) : serverSel ? String(serverSel.key) : null;
+        const chips = periods ? serverChips(periods, selKey) : windowOf(fx.rounds, round).map(r => ({ ...roundChip(r, itemsOf(r), r === round), key: keyOf(r) }));
         const season = a.season && (a.season.label || a.season.year) ? String(a.season.label || a.season.year).replace('/', '–') : '';
         const strip = { title: fx.league === 'NFL' ? (a.season && a.season.typeLabel) || 'Regular season' : word, sub: [season, round ? round.label.toLowerCase() : null].filter(Boolean).join(' · '), chips };
-        const counts = a.counts && serverSel && round && String(serverSel.key) === round.key ? { live: a.counts.live || 0, finished: a.counts.finished || 0, toCome: a.counts.toCome || 0 } : countOf(items);
+        const counts = a.counts && serverSel && round && String(serverSel.key) === keyOf(round) ? { live: a.counts.live || 0, finished: a.counts.finished || 0, toCome: a.counts.toCome || 0 } : countOf(items);
         const note = a.offSeason ? offSeasonLine(a.offSeason) : ctx.scoresOff ? NO_SCORES : '';
         const pick = shape === 'phone' ? { shown: items, all: 0 } : pickRows(items, SLOTS);
         const rows = pick.shown.map(xrow).concat(pick.all ? [allRow('games', `All ${pick.all} games`)] : []);
-        const main = a.offSeason ? [] : [{ title: round ? round.label : word, sub: countsLine(counts), body: rows.length ? rowCols(rows, shape === 'phone' ? 1 : 2) : emptyLine(round ? 'No games in this round.' : 'No games listed.') }];
+        const chipLabel = (chips.find(c => c.selected) || {}).label;
+        // off-season keeps the last round's results under its line (the table beside); a round asked for shows when it comes
+        const body = rows.length ? rowCols(rows, shape === 'phone' ? 1 : 2) : emptyLine(pending ? 'Loading…' : round ? 'No games in this round.' : 'No games listed.');
+        const main = a.offSeason && !rows.length ? [] : [{ title: round ? round.label : chipLabel || word, sub: countsLine(counts), body }];
         const side = ctx.scoresOff ? [] : fx.league === 'NFL' ? nflSide(a, fx, ctx) : leagueSide(a, fx, ctx);
         const lists = { games: { title: round ? round.label : word, sub: [countsLine(counts), `all ${items.length} ${items.length === 1 ? 'game' : 'games'}`].filter(Boolean).join(' · '), rows: items.map(xrow) } };
         return { strip, main, side, lists, note, sideLabel: 'Standings' };
@@ -1990,15 +2003,17 @@ const SportView = (() => {
     /** An event's state as a chip's. */
     const evState = (s) => (EV_ONGOING.includes(s) ? 'live' : EV_DONE.includes(s) ? 'finished' : 'upcoming');
 
-    function golfModel(evs, focus, ctx) {
+    function golfModel(evs, focus, ctx, sp) {
         const { hide, now } = ctx, shape = shapeOf(ctx);
         const lb = focus.leaderboard || [];
         const doneEv = EV_DONE.includes(focus.status);
-        const sel = String(ctx.round || focus.round || (doneEv ? 4 : 1));
-        const chips = [1, 2, 3, 4].map(n => {
+        // C-AA keys "r1"…"r4"; the server's selected round unless one was chosen
+        const spSel = sp && sp.find(p => p.selected);
+        const sel = String((ctx.round != null ? String(ctx.round) : spSel ? String(spSel.key) : '') .replace(/^r/i, '') || focus.round || (doneEv ? 4 : 1));
+        const chips = sp ? serverChips(sp, `r${sel}`) : [1, 2, 3, 4].map(n => {
             const cur = Number(focus.round) || 0;
             const state = doneEv || n < cur ? 'finished' : n === cur && EV_ONGOING.includes(focus.status) ? 'live' : 'upcoming';
-            return { key: String(n), label: `Round ${n}`, state, sub: state === 'upcoming' ? (n === cur + 1 && focus.nextStart ? rowTime(focus.nextStart, now) : '') : null, selected: String(n) === sel };
+            return { key: `r${n}`, label: `Round ${n}`, state, sub: state === 'upcoming' ? (n === cur + 1 && focus.nextStart ? rowTime(focus.nextStart, now) : '') : null, selected: String(n) === sel };
         });
         const venue = focus.venue && focus.venue.name ? focus.venue.name : '';
         const strip = { title: focus.name, sub: [venue, doneEv ? `finished ${UI.date(focus.end || focus.start)}` : null].filter(Boolean).join(' · '), chips };
@@ -2021,12 +2036,27 @@ const SportView = (() => {
         return { strip, main, side, lists, note: ctx.scoresOff ? NO_SCORES : '', sideLabel: 'Events' };
     }
 
-    function tennisModel(evs, focus, ctx) {
-        const { hide, now } = ctx, shape = shapeOf(ctx);
+    /** A tennis round's place in a draw: qualifying first, then Round 1, 2…, the last 16, quarters, semis, the final; "Other" last. */
+    function roundRank(r) {
+        const s = lower(r), n = Number((/(\d+)/.exec(s) || [])[1]) || 0;
+        if (/qualif/.test(s)) return n;
+        if (/^round\b|^r\d/.test(s) && !/16|32|64|128/.test(s)) return 100 + n;
+        if (/(16|fourth)/.test(s)) return 200;
+        if (/quarter/.test(s)) return 300;
+        if (/semi/.test(s)) return 400;
+        if (/final/.test(s)) return 500;
+        return 900;
+    }
+    function tennisModel(evs, focus, ctx, sp) {
+        const { now } = ctx, shape = shapeOf(ctx);
+        const hide = ctx.hide || focus.hidden === true;
         const matches = (focus.matches || []).slice().sort((a, b) => (a.start || 0) - (b.start || 0));
+        // C-AA: a match with no round is on the "Other" chip
+        const roundKey = (m) => m.round || 'Other';
         const rounds = [];
-        for (const m of matches) if (m.round && !rounds.includes(m.round)) rounds.push(m.round);
-        const of = (r) => matches.filter(m => m.round === r);
+        for (const m of matches) if (!rounds.includes(roundKey(m))) rounds.push(roundKey(m));
+        rounds.sort((x, y) => roundRank(x) - roundRank(y));
+        const of = (r) => matches.filter(m => roundKey(m) === r);
         const front = ctx.front;
         const item = (m) => {
             const live = EV_ONGOING.includes(m.status), done = EV_DONE.includes(m.status);
@@ -2039,7 +2069,8 @@ const SportView = (() => {
                 }),
                 s1: live ? (!hide && m.detail ? m.detail : 'Live') : done ? 'Finished' : rowTime(m.start, now), s2: done ? weekday(m.start) : m.court || '', more: false };
         };
-        const selRound = rounds.find(r => r === ctx.round) || rounds.find(r => of(r).some(m => EV_ONGOING.includes(m.status))) || rounds.find(r => of(r).some(m => m.status === 'scheduled')) || rounds[rounds.length - 1];
+        const spSel = sp && sp.find(p => p.selected);
+        const selRound = rounds.find(r => r === ctx.round) || (spSel && rounds.find(r => r === String(spSel.key))) || rounds.find(r => of(r).some(m => EV_ONGOING.includes(m.status))) || rounds.find(r => of(r).some(m => m.status === 'scheduled')) || rounds[rounds.length - 1];
         const chipOf = (r) => {
             const list = of(r).map(item);
             const live = list.filter(x => x.state === 'live').length;
@@ -2047,7 +2078,8 @@ const SportView = (() => {
             return { key: r, label: shortRound(r), state: live ? 'live' : list.every(x => x.state === 'finished') ? 'finished' : 'upcoming', live, start: left.length ? Math.min(...left) : null,
                 rec: strongestRec(list.map(x => x.rec)), selected: r === selRound };
         };
-        const chips = Array.isArray(focus.periods) && focus.periods.length ? serverChips(focus.periods, selRound || null) : windowOf(rounds, selRound).map(chipOf);
+        // the server's strip when every round it shows is one the event holds; else the rounds' own (every match reachable)
+        const chips = sp && sp.every(p => rounds.includes(String(p.key))) ? serverChips(sp, selRound || null) : windowOf(rounds, selRound).map(chipOf);
         const strip = { title: focus.name, sub: [focus.venue && focus.venue.name, focus.surface].filter(Boolean).join(' · '), chips };
         const block = (r, list) => {
             const items = list.map(item);
@@ -2065,7 +2097,7 @@ const SportView = (() => {
         } else main.push({ title: '', body: emptyLine('No matches listed yet.') });
         // the draw from the selected round on: one column per round, a box per match (names only: the draw never spoils)
         const drawRounds = rounds.slice(Math.max(0, i));
-        const side = drawRounds.length && of(drawRounds[0]).length <= 8 ? [{ title: 'Draw', sub: `from the ${lower(drawRounds[0])}`, body: `<div class="xcard xdraw" style="--r:${drawRounds.length}">${drawRounds.map(r => `<div class="xdc">${of(r).map(m => `<div class="xdm${(m.players || []).some(p => evFollowed(p.name, focus)) ? ' fol' : ''}">${(m.players || []).map(p => `<span>${e(p.name || "")}${evFollowed(p.name, focus) ? star('Your player') : ''}</span>`).join('')}</div>`).join('')}</div>`).join('')}</div>` }] : [];
+        const side = focus.hidden === true || ctx.hide ? [{ title: 'Draw', body: hiddenCard() }] : drawRounds.length && drawRounds[0] !== 'Other' && of(drawRounds[0]).length <= 8 ? [{ title: 'Draw', sub: `from the ${lower(drawRounds[0])}`, body: `<div class="xcard xdraw" style="--r:${drawRounds.length}">${drawRounds.map(r => `<div class="xdc">${of(r).map(m => `<div class="xdm${(m.players || []).some(p => evFollowed(p.name, focus)) ? ' fol' : ''}">${(m.players || []).map(p => `<span>${e(p.name || "")}${evFollowed(p.name, focus) ? star('Your player') : ''}</span>`).join('')}</div>`).join('')}</div>`).join('')}</div>` }] : [];
         const lists = {};
         for (const r of rounds) lists[`round:${r}`] = { title: shortRound(r), sub: [countsLine(countOf(of(r).map(item))), `all ${of(r).length} matches`].filter(Boolean).join(' · '), rows: of(r).map(item).map(xrow) };
         return { strip, main, side, lists, note: ctx.scoresOff ? NO_SCORES : '', sideLabel: 'Draw' };
@@ -2073,11 +2105,14 @@ const SportView = (() => {
 
     const CARD_PART = (c) => (/early/i.test(String(c || '')) ? 'early' : c === 'prelims' ? 'prelims' : 'main');
     const PART_WORD = { early: 'Early prelims', prelims: 'Prelims', main: 'Main card' };
-    function fightModel(focus, ctx) {
-        const { hide, now } = ctx, shape = shapeOf(ctx);
+    function fightModel(focus, ctx, sp) {
+        const { now } = ctx, shape = shapeOf(ctx);
+        const hide = ctx.hide || focus.hidden === true;
         const bouts = focus.bouts || [];
-        const parts = ['early', 'prelims', 'main'].filter(p => bouts.some(b => CARD_PART(b.card) === p));
-        const of = (p) => bouts.filter(b => CARD_PART(b.card) === p);
+        // C-AA: each bout's `part` (early | prelims | main), else worked out from its card's words
+        const partOf = (b) => (PART_WORD[b.part] ? b.part : CARD_PART(b.card));
+        const parts = ['early', 'prelims', 'main'].filter(p => bouts.some(b => partOf(b) === p));
+        const of = (p) => bouts.filter(b => partOf(b) === p);
         const mainList = of('main'), mainEvent = mainList[mainList.length - 1];
         const item = (b) => {
             const live = EV_ONGOING.includes(b.status), done = EV_DONE.includes(b.status);
@@ -2090,8 +2125,9 @@ const SportView = (() => {
                 s1: live ? (b.detail || 'Live') : hiddenResult ? '–' : done ? 'Finished' : b.start ? rowTime(b.start, now) : '', s2: done && !hiddenResult ? result : '' };
         };
         const partState = (p) => { const l = of(p).map(item); const live = l.filter(x => x.state === 'live').length; return { live, state: live ? 'live' : l.every(x => x.state === 'finished') ? 'finished' : 'upcoming', start: Math.min(...l.map(x => x.start).filter(Number.isFinite)) }; };
-        const sel = parts.find(p => p === ctx.round) || parts.find(p => partState(p).state === 'live') || parts.find(p => partState(p).state === 'upcoming') || parts[parts.length - 1];
-        const chips = parts.map(p => { const s = partState(p); return { key: p, label: PART_WORD[p], state: s.state, live: s.live, start: Number.isFinite(s.start) ? s.start : null, rec: strongestRec(of(p).map(b => recOf(b, null))), selected: p === sel }; });
+        const spSel = sp && sp.find(p => p.selected);
+        const sel = parts.find(p => p === ctx.round) || (spSel && parts.find(p => p === String(spSel.key))) || parts.find(p => partState(p).state === 'live') || parts.find(p => partState(p).state === 'upcoming') || parts[parts.length - 1];
+        const chips = sp && sp.every(p => parts.includes(String(p.key))) ? serverChips(sp, sel || null) : parts.map(p => { const s = partState(p); return { key: p, label: PART_WORD[p], state: s.state, live: s.live, start: Number.isFinite(s.start) ? s.start : null, rec: strongestRec(of(p).map(b => recOf(b, null))), selected: p === sel }; });
         const strip = { title: focus.name, sub: [focus.venue && focus.venue.name, `${bouts.length} bouts`].filter(Boolean).join(' · '), chips };
         const block = (p) => { const items = of(p).map(item); return { title: PART_WORD[p], sub: countsLine(countOf(items)), body: rowCols(items.map(xrow), 1) }; };
         const ordered = ['main', 'prelims', 'early'].filter(p => parts.includes(p));
@@ -2119,10 +2155,13 @@ const SportView = (() => {
         const evs = page.events || [];
         if (!evs.length) return { strip: null, main: [{ title: '', body: emptyLine('Nothing this week. Its next events show here once the scores feed lists them.') }], side: [], lists: {} };
         // rule 45: between events, the last finished event stays until the next one's first session starts
-        const focus = evs.find(x => EV_ONGOING.includes(x.status)) || evs.filter(x => EV_DONE.includes(x.status)).sort((a, b) => b.start - a.start)[0] || evFocus(evs);
-        if (page.kind === 'golf') return golfModel(evs, focus, ctx);
-        if (page.kind === 'tennis') return tennisModel(evs, focus, ctx);
-        if (page.kind === 'fight') return fightModel(focus, ctx);
+        // C-AA: the strip's event (`periodEvent`) when the server names one
+        const focus = (page.periodEvent && evs.find(x => x.id === page.periodEvent))
+            || evs.find(x => EV_ONGOING.includes(x.status)) || evs.filter(x => EV_DONE.includes(x.status)).sort((a, b) => b.start - a.start)[0] || evFocus(evs);
+        const sp = page.periodEvent && focus.id === page.periodEvent && Array.isArray(page.periods) && page.periods.length ? page.periods : null;
+        if (page.kind === 'golf') return golfModel(evs, focus, ctx, sp);
+        if (page.kind === 'tennis') return tennisModel(evs, focus, ctx, sp);
+        if (page.kind === 'fight') return fightModel(focus, ctx, sp);
         return raceModel(page, focus, ctx);
     }
 

@@ -626,7 +626,7 @@ class SportsPage {
     static periodToAsk(key, lp, choice) {
         const a = lp && lp.answer, round = choice && choice.round;
         if (!round || !a || !Array.isArray(a.periods) || !(key === 'nfl' || String(key).startsWith('league:'))) return null;
-        const held = [...(a.rounds || []).map(r => String(r.key)), ...(a.weeks || []).map(w => String(w.number))];
+        const held = [...(a.rounds || []).map(r => String(r.key)), ...(a.weeks || []).flatMap(w => [String(w.number), ...(w.key != null ? [String(w.key)] : [])])];
         return held.includes(String(round)) ? null : String(round);
     }
     /** A league chosen on a sport page (the banner's list, or a chip on a phone): its games show below. */
