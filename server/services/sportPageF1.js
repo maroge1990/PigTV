@@ -71,12 +71,6 @@ const ymd = (t) => new Date(t).toISOString().slice(0, 10).replace(/-/g, '');
 const SPONSOR_RE = /^(?:Qatar Airways|Heineken|Aramco|Gulf Air|STC|Crypto\.com|Lenovo|MSC Cruises|Pirelli|Moët & Chandon|AWS|Tag Heuer|Singapore Airlines|Etihad Airways)\s+/i;
 const raceName = (name) => { const n = str(name); return n ? n.replace(SPONSOR_RE, '') : null; };
 
-let seasonRaces = [];
-/** The season's races last read ([{ name, start, end }], the calendar's approximate dates); [] before any read. */
-function seasonCalendar() { return seasonRaces.slice(); }
-/** Tests: set the season's races. */
-function setSeasonCalendar(list) { seasonRaces = Array.isArray(list) ? list.slice() : []; }
-
 /** The season's race weekends in order: [{ label, eventId, start, end }]. */
 function calendarOf(json) {
     const cal = json?.leagues?.[0]?.calendar;
@@ -257,8 +251,6 @@ async function build(now, { registerImage = (u) => u } = {}) {
     if (!sb.ok) return null;
     const calendar = calendarOf(sb.json);
     if (!calendar.length) return null;
-    // #377 (Codex round 7 on r50-mainfix): the season's races by name, for the spoiler guard's bare "Grand Prix" titles
-    seasonRaces = calendar.map(c => ({ name: raceName(c.label), start: c.start, end: c.end })).filter(c => c.name);
     const index = weekendIndex(calendar, now);
     const entry = calendar[index];
     const [event, standingsAnswer, info] = await Promise.all([
@@ -325,7 +317,11 @@ async function build(now, { registerImage = (u) => u } = {}) {
             order: lastRace.session.order.map(x => str(x?.athlete?.displayName)) } : null,
         // Mark (9 Dec, on Apple 423): the banner's bar lists the coming weekends too: the calendar's later rounds, by name
         // and the calendar's (approximate) start, which only orders them
-        ahead: calendar.slice(index + 1).map(c => ({ eventId: c.eventId, name: raceName(c.label), start: c.start })).filter(c => c.name)
+        ahead: calendar.slice(index + 1).map(c => ({ eventId: c.eventId, name: raceName(c.label), start: c.start })).filter(c => c.name),
+        // #377 (Codex round 8 on r50-mainfix, high): the season's races, for the spoiler guard's bare "Grand Prix" titles,
+        // kept with the page (its results and standings), so a refresh that fails after a new season's calendar never
+        // judges the cached season by it
+        calendar: calendar.map(c => ({ name: raceName(c.label), start: c.start, end: c.end })).filter(c => c.name)
     });
     return value;
 }
@@ -351,10 +347,14 @@ async function pageOf(now = Date.now(), deps = {}) {
     let channels = new Map();
     try { channels = await deps.channelsFor(value.weekend.sessions, value.updatedAt); } catch (err) { console.warn('[Sport] F1 page channels:', err.message); }
     // #203 (D-42 point 5): a scheduled session whose coverage is on air, starting within 30 min, is `onAir` (sportOnAir.js).
-    return { ...value, weekend: { ...value.weekend, sessions: value.weekend.sessions.map(s => {
+    const out = { ...value, weekend: { ...value.weekend, sessions: value.weekend.sessions.map(s => {
         const list = channels.get(s.id) || [];
         return { ...s, channels: list, ...(onAir.onAir({ status: s.status, start: s.start, now, airings: list }) ? { onAir: true } : {}) };
     }) } };
+    // Codex round 8 (high): C-P's spoiler guard reads the calendar from the page it guards (facts()), channels or not
+    const meta = META.get(value);
+    if (meta) META.set(out, meta);
+    return out;
 }
 
 /**
@@ -414,9 +414,14 @@ async function espnPart(now, deps) {
 }
 
 /** #21 (front page banners): what a built page knows beside its answer (the last race), or null. Never sent on C-P. */
-function facts(value) { const meta = META.get(value); return meta ? { lastRace: meta.lastRace || null, ahead: meta.ahead || [] } : null; }
+function facts(value) {
+    const meta = META.get(value);
+    return meta ? { lastRace: meta.lastRace || null, ahead: meta.ahead || [], calendar: meta.calendar || [] } : null;
+}
+/** Tests: a page answer with these facts (the calendar, the last race). */
+function withFacts(value, f = {}) { META.set(value, { cards: new Map(), ...f }); return value; }
 
 /** Tests: forget everything. */
 function reset() { cache.reset(); teamsByCompetition.clear(); }
 
-module.exports = { seasonCalendar, setSeasonCalendar, page, build, reset, facts, fetcher, tuning, TUNING, calendarOf, weekendIndex, sessionsOf, channelsForSessions, gridOf };
+module.exports = { withFacts, page, build, reset, facts, fetcher, tuning, TUNING, calendarOf, weekendIndex, sessionsOf, channelsForSessions, gridOf };

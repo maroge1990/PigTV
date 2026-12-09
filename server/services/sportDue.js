@@ -181,20 +181,25 @@ const normTitle = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036
 const DAY = 86400000;
 /**
  * Codex round 7 (high): F1's season guard for an untagged title naming no F1 word: one naming a Grand Prix ("Grand Prix",
- * "GP") and a race of the season's calendar by name ("Australian GP": the Australian Grand Prix), aired from three days
- * before that race weekend on, counts; never one naming a rival series (F1_SEASON.exclude). The calendar not read yet:
- * any such Grand Prix title counts (cautious).
+ * "GP") and a race of the season's calendar ("Australian GP": the Australian Grand Prix), aired from three days before
+ * that race weekend on, counts; never one naming a rival series (F1_SEASON.exclude). The calendar not read: any such
+ * Grand Prix title counts (cautious). `calendar` is the page's own that supplies the results (sportPageF1.facts), never
+ * a newer read's (Codex round 8, high). Round 8 (high): the race by the guide join's place rule (sportsClassify.f1Places:
+ * "Brazil GP" is the São Paulo Grand Prix); a race or title naming no listed place, by the race's name word for word.
  */
 function f1TitleFits(calendar) {
-    const races = (Array.isArray(calendar) ? calendar : []).map(c => ({ key: normTitle(String(c?.name || '').replace(/grand prix/ig, '')), start: c?.start }))
-        .filter(c => c.key.length >= 3);
+    const { f1Places } = require('./sportsClassify');
+    const races = (Array.isArray(calendar) ? calendar : []).map(c => ({ key: normTitle(String(c?.name || '').replace(/grand prix/ig, '')),
+        places: f1Places(c?.name), start: c?.start })).filter(c => c.key.length >= 3 || c.places.size);
     return (r) => {
         if (F1_SEASON.exclude.test(String(r?.title || ''))) return false;
         const title = ` ${normTitle(r?.title)} `;
         if (!/ (grand prix|gp) /.test(title)) return false;
         if (!races.length) return true;
+        const places = f1Places(r?.title);
+        const named = (c) => (c.places.size && places.size ? [...c.places].some(g => places.has(g)) : c.key.length >= 3 && title.includes(` ${c.key} `));
         const t = Number.isFinite(r.started_at) ? r.started_at : r.program_start;
-        return races.some(c => title.includes(` ${c.key} `) && (!Number.isFinite(t) || !Number.isFinite(c.start) || t >= c.start - 3 * DAY));
+        return races.some(c => named(c) && (!Number.isFinite(t) || !Number.isFinite(c.start) || t >= c.start - 3 * DAY));
     };
 }
 

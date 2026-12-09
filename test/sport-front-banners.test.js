@@ -594,20 +594,26 @@ test('Codex sign-off round 3 high: "Formula 1: Interlagos Replay" two days after
 // 0959 (Codex round 7 on r50-mainfix, high): restored. A bare Grand Prix title naming a race of the season's calendar
 // counts for the F1 season (page and banner alike), from three days before that race on; a rival series never does.
 test('Codex sign-off round 3 high: an unwatched March guide recording titled "Australian GP" hides December\'s drivers\' table and the latest result', async () => {
-    const f1Mod = load('services/sportPageF1');
+    // 0960 (round 8): the calendar is the page's own, the one that supplies its results (sportPageF1.facts)
+    const calendar = [{ name: 'Australian Grand Prix', start: Date.UTC(2026, 2, 6), end: Date.UTC(2026, 2, 8, 6) },
+        { name: 'São Paulo Grand Prix', start: Date.UTC(2026, 10, 6), end: Date.UTC(2026, 10, 8, 20) },
+        { name: 'Qatar Grand Prix', start: NOW - 9 * DAY, end: NOW - 7 * DAY + 2 * H }];
+    const f1Dated = async () => { const x = f1Page(); x.facts.calendar = calendar; return x; };
+    const at = (opts) => banners({ f1Page: f1Dated, ...opts });
     const guide = rec(93, null, { scheduled_id: null, title: 'Australian GP', started_at: Date.UTC(2026, 2, 8, 4), ended_at: Date.UTC(2026, 2, 8, 6) });
-    try {
-        f1Mod.setSeasonCalendar([{ name: 'Australian Grand Prix', start: Date.UTC(2026, 2, 6), end: Date.UTC(2026, 2, 8, 6) },
-            { name: 'Qatar Grand Prix', start: NOW - 9 * DAY, end: NOW - 7 * DAY + 2 * H }]);
-        const out = (await banners({ recordings: [guide] })).banners[0];
-        assert.equal(out.ladder, null);
-        assert.equal(out.events[0].result, null, 'the latest race result too');
-        assert.ok((await banners({ recordings: [{ ...guide, watched: true }] })).banners[0].ladder, 'watched: shown');
-        assert.ok((await banners({ recordings: [{ ...guide, title: 'MotoGP: Australian GP' }] })).banners[0].ladder, 'a rival series: shown');
-        assert.ok((await banners({ recordings: [{ ...guide, title: 'Bahrain GP' }] })).banners[0].ladder, 'a race not on the calendar: shown');
-        const page = load('services/sportPageRec').apply('f1', f1Page().value, { spoilerFree: false, rows: [guide], schedules: [], rules: [] }, NOW);
-        assert.deepEqual(page.spoiler, { hidden: true, reason: 'unwatched' }, 'the F1 page alike');
-    } finally { f1Mod.setSeasonCalendar([]); }
+    const out = (await at({ recordings: [guide] })).banners[0];
+    assert.equal(out.ladder, null);
+    assert.equal(out.events[0].result, null, 'the latest race result too');
+    assert.ok((await at({ recordings: [{ ...guide, watched: true }] })).banners[0].ladder, 'watched: shown');
+    assert.ok((await at({ recordings: [{ ...guide, title: 'MotoGP: Australian GP' }] })).banners[0].ladder, 'a rival series: shown');
+    assert.ok((await at({ recordings: [{ ...guide, title: 'Bahrain GP' }] })).banners[0].ladder, 'a race not on the calendar: shown');
+    // round 8 (high): "Brazil Grand Prix" is ESPN's São Paulo Grand Prix, by the guide join's place rule
+    const brazil = { ...guide, title: 'Brazil Grand Prix', started_at: Date.UTC(2026, 10, 8, 17), ended_at: Date.UTC(2026, 10, 8, 19) };
+    assert.equal((await at({ recordings: [brazil] })).banners[0].ladder, null, 'Brazil: the São Paulo GP');
+    const R = load('services/sportPageRec'), F = load('services/sportPageF1');
+    const pageOf = (row) => R.apply('f1', F.withFacts(f1Page().value, { calendar }), { spoilerFree: false, rows: [row], schedules: [], rules: [] }, NOW);
+    assert.deepEqual(pageOf(guide).spoiler, { hidden: true, reason: 'unwatched' }, 'the F1 page alike');
+    assert.deepEqual(pageOf(brazil).spoiler, { hidden: true, reason: 'unwatched' }, 'the F1 page: Brazil too');
 });
 
 // Codex round 7 on r50-mainfix (medium): a session's title fallback (f1Fits) never takes a rival series' Grand Prix; an

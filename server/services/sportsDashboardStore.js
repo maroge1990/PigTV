@@ -44,20 +44,18 @@ function initSchema(db) {
     // prefix, "espn:soccer/eng.1:"), kept whatever the catalogue prunes, for the spoiler guard over the account's
     // recordings, which outlive the games (sportDue.catalogWords). Written as the catalogue ingests; never pruned (a few
     // rows a team). Migration: created here, then filled once from the catalogue already held.
-    // Codex round 7 (medium): the table, its backfill and a completion marker in one transaction; a table without the
-    // marker (an earlier build, or an interrupted run) is backfilled again on the next start (INSERT OR IGNORE)
+    // Codex round 8 (medium): the table and its fill in one transaction, on EVERY writable open: the catalogue held is
+    // reconciled into it (INSERT OR IGNORE; bounded by the catalogue's retention), so games an earlier build ingested
+    // (a rollback, then this build again) or an interrupted run left out are indexed before they can be pruned
     db.transaction(() => {
         db.exec(`CREATE TABLE IF NOT EXISTS sports_competition_aliases (prefix TEXT NOT NULL, alias TEXT NOT NULL, seen_at INTEGER NOT NULL,
-            PRIMARY KEY (prefix, alias));
-            CREATE TABLE IF NOT EXISTS sports_dashboard_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
-        if (db.prepare("SELECT 1 FROM sports_dashboard_meta WHERE key = 'competition_aliases_backfilled'").get()) return;
+            PRIMARY KEY (prefix, alias))`);
         const put = db.prepare('INSERT OR IGNORE INTO sports_competition_aliases (prefix, alias, seen_at) VALUES (?, ?, ?)');
         for (const row of db.prepare('SELECT id, data, observed_at FROM sports_dashboard_catalog').all()) {
             let data = null;
             try { data = JSON.parse(row.data); } catch { data = null; }
             for (const [prefix, alias] of aliasesOf(row.id, data?.competitors)) put.run(prefix, alias, row.observed_at);
         }
-        db.prepare("INSERT INTO sports_dashboard_meta (key, value) VALUES ('competition_aliases_backfilled', '1')").run();
     })();
 }
 

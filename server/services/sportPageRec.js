@@ -221,7 +221,7 @@ function competitionOf(kind, a) {
         const { F1_SEASON } = require('./sportDue');
         return { prefixes: ['espn:racing/f1:'], words: F1_SEASON.words, since: Number.isFinite(start) ? Date.UTC(new Date(start).getUTCFullYear(), 0, 1) : null,
             exclude: F1_SEASON.exclude, catalogAliases: F1_SEASON.catalogAliases, calendarTitles: F1_SEASON.calendarTitles,
-            calendar: require('./sportPageF1').seasonCalendar() };
+            calendar: require('./sportPageF1').facts(a)?.calendar || [] }; // round 8: this page's own calendar
     }
     return null;
 }

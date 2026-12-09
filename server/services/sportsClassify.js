@@ -30,7 +30,7 @@ function normText(s) {
 }
 // #222: letters a guide spells plainly and ESPN with marks ("Bodo/Glimt" ~ "Bodø/Glimt", "Malmo" ~ "Malmö"). Team
 // names only (parseSide): normText itself is unchanged, since session keys are hashed from it.
-const { foldText } = require('./textFold');
+const { foldText, personKey } = require('./textFold');
 const words = (list) => new RegExp(`(?:^| )(?:${list.join('|')})(?= |$)`);
 
 // ---- leagues ------------------------------------------------------------------------
@@ -740,6 +740,13 @@ function placeGroups(words) {
     const said = ` ${words.join(' ')} `;
     return new Set(F1_PLACES.flatMap((names, i) => names.some(n => said.includes(` ${n} `)) ? [i] : []));
 }
+/**
+ * #377 (Codex round 8 on r50-mainfix): the F1 weekends (F1_PLACES indexes) a free text names, sponsors dropped, by the
+ * guide join's own place rule: "Brazil GP" and "São Paulo Grand Prix" name the same one. Empty when it names none listed.
+ */
+function f1Places(text) {
+    return placeGroups(unsponsored(personKey(text).split(' ').filter(Boolean)));
+}
 function samePlace(league, a, b) {
     let fa = placeWords(a), fb = placeWords(b);
     if (league === 'F1') {
@@ -1032,5 +1039,6 @@ module.exports = {
     sessionMatch, locationMatch, fixtureVerdict, espnWhen,
     foldText, // 0491: the dashboard compares places without accents
     samePlace, // 0496 (#259): one F1 place rule for the card's join and ESPN's live check
+    f1Places, // #377: and for the F1 season guard's bare Grand Prix titles (sportDue.f1TitleFits)
     replayOrHighlights
 };

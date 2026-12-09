@@ -164,6 +164,34 @@ test('#161: a failed weekend fetch keeps the last good page; cold, it is not ava
     f1.fetcher.get = real;
 });
 
+// #377 (Codex round 8 on r50-mainfix, high): the spoiler guard's calendar is the cached page's own. A refresh that reads
+// the next season's calendar and then fails its weekend keeps the old page, which is still judged by the old calendar.
+test('rollover: the next season\'s calendar read, its weekend failed: an unwatched "Australian GP" of the cached season hides its results', async () => {
+    fakeEspn();
+    await f1.page(NOW, { registerImage });
+    const real = f1.fetcher.get;
+    const next = JSON.parse(JSON.stringify(answers['/scoreboard']));
+    for (const c of next.leagues[0].calendar) { c.startDate = c.startDate.replace('2026', '2027'); c.endDate = c.endDate.replace('2026', '2027'); }
+    f1.fetcher.get = async (url) => {
+        const u = new URL(url);
+        if (u.searchParams.get('dates')) return { ok: false, error: 'timed out' };
+        if (u.pathname.endsWith('/racing/f1/scoreboard')) return { ok: true, json: next };
+        return real(url);
+    };
+    await f1.page(NOW + 20 * 60e3, { registerImage }); // stale: a refresh reads the 2027 calendar, and its weekend fails
+    for (let i = 0; i < 50; i++) await new Promise(r => setImmediate(r));
+    const page = await f1.page(NOW + 21 * 60e3, { registerImage });
+    f1.fetcher.get = real;
+    assert.equal(page.updatedAt, NOW, 'the cached 2026 page');
+    const at = Date.parse('2026-03-08T04:00:00Z');
+    const row = { id: 1, scheduled_id: null, status: 'completed', part: 1, title: 'Australian GP', duration_sec: 7200, started_at: at, ended_at: at + 7200e3,
+        source_id: 7, channel_item_id: '5', gameId: null, channel_stable_id: null, program_start: at, program_end: at + 7200e3,
+        program_end_original: null, position_sec: 0, watched: false };
+    const out = require('../server/services/sportPageRec').apply('f1', page, { spoilerFree: false, schedules: [], rules: [], rows: [row] }, NOW + 21 * 60e3);
+    assert.deepEqual(out.spoiler, { hidden: true, reason: 'unwatched' });
+    assert.deepEqual(out.standings.drivers, [], 'the standings hidden');
+});
+
 // #202: the Follow a driver list held only the top ten (standings and results); the page now sends the whole grid.
 test('#202: the whole grid of 22, with teams, in a neutral order (team, then name), from a 10-row standings sample', async () => {
     const grid = structuredClone(answers);
