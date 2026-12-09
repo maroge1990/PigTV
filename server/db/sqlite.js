@@ -876,49 +876,65 @@ const favorites = {
     addIdentified(userId, sourceId, stableId, itemId, itemType = 'channel') {
         const db = getDb();
         stableId = String(stableId);
-        const rowsAt = (pos) => db.prepare('SELECT id, stable_id FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND item_id = ?')
-            .all(userId, sourceId, itemType, pos);
+        const rowAt = (pos) => db.prepare('SELECT id, stable_id FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND item_id = ?')
+            .get(userId, sourceId, itemType, pos);
         const has = (sid, except = -1) => !!db.prepare('SELECT 1 FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id = ? AND id <> ?')
             .get(userId, sourceId, itemType, sid, except);
         const drop = (id) => db.prepare('DELETE FROM favorites WHERE id = ?').run(id);
-        // Make `pos` free for the identity `owner`: rows there under another identity move to where theirs is now.
-        const free = (pos, owner, depth) => {
-            for (const row of rowsAt(pos)) {
-                if (row.stable_id === owner) continue;
-                if (row.stable_id === null || row.stable_id === undefined) {
-                    if (depth > 0) drop(row.id); // the same channel as `owner` now (a position favourite): one row for it
-                    continue;
+        try {
+            db.transaction(() => {
+                if (has(stableId)) return;
+                // Codex r8 fix: free the position iteratively (one row per position: a chain). Each favourite still listed
+                // under another identity moves to where its channel is now; the moves run from the far end of the chain.
+                // No depth cap; a cycle (or a favourite that cannot move) rolls the whole write back.
+                const moves = [];
+                const visited = new Set([itemId]);
+                let pos = itemId, owner = stableId;
+                for (;;) {
+                    const row = rowAt(pos);
+                    if (!row || row.stable_id === owner) break;
+                    if (row.stable_id === null || row.stable_id === undefined) {
+                        if (pos !== itemId) drop(row.id); // a position favourite of the channel moving here: one row for it
+                        break; // at the target itself: adopted below
+                    }
+                    if (has(row.stable_id, row.id)) { drop(row.id); break; } // a duplicate of a favourite already kept
+                    const moved = favorites.currentItemId(sourceId, row.stable_id);
+                    if (!moved) { drop(row.id); break; } // its channel is no longer listed: the library cannot show it here
+                    if (visited.has(moved)) throw Object.assign(new Error('Your favourites could not be rearranged. Refresh the list and try again.'), { favouriteConflict: true });
+                    visited.add(moved);
+                    moves.push([row.id, moved]);
+                    pos = moved;
+                    owner = row.stable_id;
                 }
-                const moved = favorites.currentItemId(sourceId, row.stable_id);
-                if (!moved || moved === pos || depth > 50 || has(row.stable_id, row.id)) { drop(row.id); continue; }
-                free(moved, row.stable_id, depth + 1);
-                db.prepare('UPDATE favorites SET item_id = ? WHERE id = ?').run(moved, row.id);
-            }
-        };
-        db.transaction(() => {
-            if (has(stableId)) return;
-            free(itemId, stableId, 0);
-            const legacy = rowsAt(itemId).find(r => r.stable_id === null || r.stable_id === undefined);
-            if (legacy) db.prepare('UPDATE favorites SET stable_id = ? WHERE id = ?').run(stableId, legacy.id);
-            else db.prepare('INSERT OR IGNORE INTO favorites (user_id, source_id, item_id, item_type, stable_id) VALUES (?, ?, ?, ?, ?)')
-                .run(userId, sourceId, itemId, itemType, stableId);
-        })();
-        return has(stableId);
+                for (let i = moves.length - 1; i >= 0; i--) db.prepare('UPDATE favorites SET item_id = ? WHERE id = ?').run(moves[i][1], moves[i][0]);
+                const legacy = rowAt(itemId);
+                if (legacy && (legacy.stable_id === null || legacy.stable_id === undefined)) db.prepare('UPDATE favorites SET stable_id = ? WHERE id = ?').run(stableId, legacy.id);
+                else db.prepare('INSERT OR IGNORE INTO favorites (user_id, source_id, item_id, item_type, stable_id) VALUES (?, ?, ?, ?, ?)')
+                    .run(userId, sourceId, itemId, itemType, stableId);
+                if (!has(stableId)) throw Object.assign(new Error('The favourite could not be saved. Try again.'), { favouriteConflict: true });
+            })();
+        } catch (err) {
+            if (err.favouriteConflict) return { ok: false, error: err.message };
+            throw err;
+        }
+        return { ok: has(stableId) };
     },
 
     /**
-     * Codex r8 (#377): an identified unfavourite: the rows with that identity, and a legacy row with no identity at the
-     * position the SERVER resolves for it now (never the caller's position).
+     * Codex r8 (#377): an identified unfavourite: the rows with that identity, and legacy rows with no identity at EVERY
+     * position the server lists that channel at now (a channel can be listed twice), in one transaction; never the
+     * caller's position.
      */
     removeIdentified(userId, sourceId, stableId, itemType = 'channel') {
         const db = getDb();
-        let changes = db.prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id = ?')
-            .run(userId, sourceId, itemType, String(stableId)).changes;
-        const at = favorites.currentItemId(sourceId, stableId);
-        if (at) {
-            changes += db.prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id IS NULL AND item_id = ?')
-                .run(userId, sourceId, itemType, at).changes;
-        }
+        let changes = 0;
+        db.transaction(() => {
+            changes += db.prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id = ?')
+                .run(userId, sourceId, itemType, String(stableId)).changes;
+            const positions = db.prepare('SELECT DISTINCT item_id FROM playlist_items WHERE source_id = ? AND stable_id = ?').all(sourceId, String(stableId));
+            const legacy = db.prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id IS NULL AND item_id = ?');
+            for (const p of positions) changes += legacy.run(userId, sourceId, itemType, p.item_id).changes;
+        })();
         return changes > 0;
     },
 

@@ -27,8 +27,8 @@ function actionsDom(document, { container, controls, el }) {
     button('btn-last-channel', 'watch-btn hidden');
 }
 
-async function harness({ page = 'live', favourites = [], programme, schedule } = {}) {
-    const h = makeLivePlayer({ page, extraDom: actionsDom });
+async function harness({ page = 'live', favourites = [], programme, schedule, resolve } = {}) {
+    const h = makeLivePlayer({ page, extraDom: actionsDom, resolve });
     const favs = new Set(favourites);
     const flags = { failFavourite: false };
     const toggles = [];
@@ -210,4 +210,21 @@ test('Audio: hidden with one track; with two, a menu that marks the playing one 
     assert.equal(hls.audioTrack, 1);
     assert.equal(h.$('player-audio-menu').classList.contains('hidden'), true, 'the menu closes');
     assert.deepEqual(h.$('player-audio-list').querySelectorAll('button').map(o => o.getAttribute('aria-pressed')), ['false', 'true']);
+});
+
+test('Codex r8 fix: after a reorder, Try again resolved by identity at the new position: Record this names that position', async () => {
+    const now = Date.now();
+    const footy = { title: 'Footy', startMs: now - 600000, stopMs: now + 3000000 };
+    let position = '7';
+    const h = await harness({ programme: footy, resolve: (n, body) => ({ status: 200, body: { strategy: 'transcode', container: 'hls', videoMode: 'copy',
+        url: `/api/transcode/s${n}/master.m3u8`, sessionId: `s${n}`, ...(body.stableId ? { channelId: position } : {}) } }) });
+    await h.player.play({ ...SEVEN, stableId: 's7' }, null);
+    position = '8'; // the provider reorders: Seven is at 8 now, and another channel took 7
+    h.player.retry();
+    await h.clock.flush();
+    assert.equal(h.player.currentChannel.id, '8', 'the player follows the server');
+    h.$('btn-record').click();
+    await h.clock.flush();
+    assert.equal(h.scheduled.length, 1);
+    assert.equal(h.scheduled[0].channelItemId, '8', 'never the channel now at 7');
 });

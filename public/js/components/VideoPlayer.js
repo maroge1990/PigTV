@@ -1144,6 +1144,12 @@ class VideoPlayer {
                 this.showFailure(this._hasPlayed ? `The stream ended. ${words}` : words);
                 return;
             }
+            // Codex r8 fix: resolved by identity at another position (a reorder): the player's channel is that row now,
+            // so Record this, Resume and the rest name the channel that plays
+            if (decision.channelId !== undefined && decision.channelId !== null && channel && String(decision.channelId) !== String(channel.id)) {
+                channel = { ...channel, id: String(decision.channelId) };
+                this.currentChannel = channel;
+            }
             await this.playDecision(decision, channel);
         } catch (err) {
             console.error('Error playing channel:', err);

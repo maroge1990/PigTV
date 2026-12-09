@@ -477,7 +477,8 @@ router.post('/resolve', requireToken, async (req, res) => {
         console.log(`[Playback] ${decision.strategy} — ${decision.reason}${decision.warm ? ' (warm: adopted a session started ahead)' : ''}`);
         playbackEvents.noteResolve(owner, { channel: playedLabel || eventChannel, strategy: decision.strategy, videoMode: decision.videoMode || null,
             provider: (fallback ? fallback.walk.showProvider : showProvider) ? chosen.providerName : null });
-        res.json(decision);
+        // Codex r8 fix: asked for by identity: the bare id the server played (the client's may be from before a reorder)
+        res.json(stableId && live ? { ...decision, channelId } : decision);
     } catch (err) {
         // 0180: a start overtaken by the same viewer's next play. Not a failure: no
         // failure event, no channel-health row, nothing for the breaker. 499 is used

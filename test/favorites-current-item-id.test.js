@@ -227,3 +227,31 @@ test('Codex r8: an identified unfavourite removes a bare favourite made before t
     assert.equal((await write('DELETE', { sourceId: source.id, itemId: 'pos_9', itemType: 'channel', stableId: 'sC' })).status, 200);
     assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM favorites').get().n, 0, 'the legacy row is gone');
 });
+
+test('Codex r8 fix: one channel inserted ahead of 52 consecutive favourites: all 52 are kept, each moved to where it is now', async () => {
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    for (let i = 1; i <= 52; i++) channel(`pos_${i}`, `S${i}`, `http://provider.invalid/${i}.ts`, `s${i}`, source.id);
+    for (let i = 1; i <= 52; i++) assert.equal((await write('POST', { sourceId: source.id, itemId: `pos_${i}`, itemType: 'channel', stableId: `s${i}` })).status, 200);
+    // N is inserted at pos_1: every channel moves down one
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    channel('pos_1', 'N', 'http://provider.invalid/n.ts', 'sN', source.id);
+    for (let i = 1; i <= 52; i++) channel(`pos_${i + 1}`, `S${i}`, `http://provider.invalid/${i}.ts`, `s${i}`, source.id);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel', stableId: 'sN' })).status, 200);
+    const rows = sqlite.getDb().prepare('SELECT stable_id, item_id FROM favorites').all();
+    assert.equal(rows.length, 53, 'none of the 52 deleted');
+    for (let i = 1; i <= 52; i++) assert.equal(rows.find(r => r.stable_id === `s${i}`)?.item_id, `pos_${i + 1}`, `s${i}`);
+    assert.equal(rows.find(r => r.stable_id === 'sN').item_id, 'pos_1');
+});
+
+test('Codex r8 fix: an identified unfavourite removes legacy rows at every position the channel is listed at now', async () => {
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    // starred twice before the first sync (no identity), then the sync lists the one channel at both positions
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_3', itemType: 'channel' })).status, 200);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_7', itemType: 'channel' })).status, 200);
+    channel('pos_3', 'C', 'http://provider.invalid/c.ts', 'sC', source.id);
+    channel('pos_7', 'C', 'http://provider.invalid/c.ts', 'sC', source.id);
+    assert.equal((await write('DELETE', { sourceId: source.id, itemId: 'pos_3', itemType: 'channel', stableId: 'sC' })).status, 200);
+    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM favorites').get().n, 0, 'both legacy rows gone');
+});

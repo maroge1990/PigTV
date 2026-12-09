@@ -107,7 +107,9 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   `sourceId` + `channelId`. With it the server plays the channel that has that identity in its own lineup **now** (the
   client's `channelId` may be a position from before a reorder), or answers **404**
   `{error: "This channel is not available. …", code: "channel-identity-gone"}` when the identity is no longer in the
-  lineup. Without `stableId` (the Apple apps today) the bare id is resolved exactly as before.
+  lineup. A successful answer to a request with `stableId` also carries `channelId`: the bare id the server played
+  (the client takes it as the channel's position from then on, e.g. for recording what is on). Without `stableId` (the
+  Apple apps today) the bare id is resolved exactly as before and the answer is unchanged.
 - `POST /api/playback/resolve` → `strategy` `"direct"` | `"transcode"`. `playbackURL` is under exactly one of
   `/api/proxy/stream` (`?h=<opaque handle>`, never a provider URL), `/api/transcode/…` or `/api/recordings/…`; the token is
   attached as `?token=`; bearer on `DELETE /api/playback/{id}`.
