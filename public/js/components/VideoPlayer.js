@@ -287,6 +287,7 @@ class VideoPlayer {
         // when nothing has played some seconds after loading began.
         this.video.addEventListener('loadstart', () => this.armStartWatch());
         this.video.addEventListener('playing', () => { this.clearStartWatch(); this.notePlaying(); });
+        this.video.addEventListener('playing', () => this.publishPlaying()); // Codex r4: Watching, when it plays
         this.video.addEventListener('playing', () => this.notePictureShown());
         // #321: a live stream never ends. An end (the session's playlist closed) is a failure, recovered as one.
         this.video.addEventListener('ended', () => this.handleStreamFailure('The stream ended', 'Ended'));
@@ -364,7 +365,7 @@ class VideoPlayer {
         const btnStop = document.getElementById('btn-stop');
         btnStop?.addEventListener('click', (e) => {
             e.stopPropagation();
-            this.stop();
+            this.userStop();
         });
 
         const btnGoLive = document.getElementById('btn-go-live');
@@ -960,7 +961,8 @@ class VideoPlayer {
 
         this._playing = true;
         this._resumeChannel = null;
-        window.app?.channelList?.setPlaying?.(channel); // Codex 9: the list marks what plays, not what is selected
+        // Codex r4: the list hears what plays from the media's own `playing` (publishPlaying), for this play only
+        this._watchGeneration = this._playGeneration;
         this._programmeTitle = '';
         this.rememberChannel(channel);
         this.updateTabTitle();
@@ -1339,7 +1341,7 @@ class VideoPlayer {
         const live = document.getElementById('now-playing-bar-live');
         const stop = document.getElementById('now-playing-bar-stop');
         live?.addEventListener('click', () => { if (window.app && typeof window.app.navigateTo === 'function') window.app.navigateTo('live'); });
-        stop?.addEventListener('click', () => this.stop());
+        stop?.addEventListener('click', () => this.userStop());
         this.renderNowPlayingBar();
     }
 
@@ -1850,6 +1852,18 @@ class VideoPlayer {
      * it was before they picked the channel and drop the half-started measurement, so
      * a cancelled selection never reports a play-start or counts towards the trial.
      */
+    /** Codex r4: the media is playing: tell the list (Watching, the playing row) for the current play, never a stale one. */
+    publishPlaying() {
+        if (!this._playing || this._watchGeneration == null || this._watchGeneration !== this._playGeneration) return;
+        window.app?.channelList?.setPlaying?.(this.currentChannel);
+    }
+
+    /** Codex r4: an explicit Stop (the button, the Now playing bar): nothing plays and no game is pending. */
+    userStop() {
+        this.stop();
+        window.app?.channelList?.playEnded?.();
+    }
+
     abandonPlay() {
         window.app?.channelList?.playEnded?.(); // Codex r3: declined or cancelled: no game is requested or watched
         this._playT0 = null;
@@ -2425,8 +2439,9 @@ class VideoPlayer {
      */
     channelUp() {
         if (!window.app?.channelList) return;
-        // #334: a game played from Sport steps through the live games, as the sidebar lists them
-        if (window.app.channelList.games) { window.app.channelList.stepGame(-1); return; }
+        // #334: a game played from Sport steps through the live games, as the sidebar lists them (Codex r4: only while
+        // the games are the view shown, as the arrow keys)
+        if (window.app.channelList.gamesShown?.()) { window.app.channelList.stepGame(-1); return; }
         const channels = window.app.channelList.getVisibleChannels();
         if (channels.length === 0) return;
 
@@ -2443,7 +2458,7 @@ class VideoPlayer {
      */
     channelDown() {
         if (!window.app?.channelList) return;
-        if (window.app.channelList.games) { window.app.channelList.stepGame(1); return; }
+        if (window.app.channelList.gamesShown?.()) { window.app.channelList.stepGame(1); return; }
         const channels = window.app.channelList.getVisibleChannels();
         if (channels.length === 0) return;
 

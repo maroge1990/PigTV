@@ -628,10 +628,17 @@ class ChannelList {
         this.syncWatching();
     }
 
-    /** Codex r3: the player gave up (a declined takeover, a failure): no game is requested or watched any more. */
+    /** Codex r3/r4: the player gave up or was stopped (Stop, a declined takeover or cancel, a terminal failure): no game
+     *  is requested or watched any more. */
     playEnded() {
-        if (this.games) this.games.requested = null;
+        if (this.games) { this.games.requested = null; this.games.watching = null; this.games.gameId = null; }
         this.setPlaying(null);
+        if (this.games) this.renderGames();
+    }
+
+    /** Codex r4: games mode is the view shown (not its Channels view): prev/next and channel keys step the games. */
+    gamesShown() {
+        return !!this.games && this.games.view !== 'channels';
     }
 
     /**
@@ -644,11 +651,14 @@ class ChannelList {
         if (!g) return;
         const before = g.gameId;
         if (g.requested && this.isPlaying(g.requested.channel)) {
-            const game = (g.front.games || []).find(x => x && x.id === g.requested.id);
+            // Codex r4: the snapshot was taken when the game was requested (the feed may have changed since)
             g.gameId = g.requested.id;
-            g.watching = { channel: g.requested.channel, game: game ? ChannelList.gameSnapshot(game) : (g.watching && g.watching.game) || null };
+            g.watching = { channel: g.requested.channel, game: g.requested.game || null };
             g.requested = null;
         } else if (g.gameId && !(g.watching && this.isPlaying(g.watching.channel))) {
+            // Codex r4: nothing (or something else) plays: the game is no longer watched, but stays asked for, so an
+            // automatic reconnect of the same channel restores it. Stop, cancel and failure end it (playEnded).
+            if (!g.requested && g.watching) g.requested = { id: g.gameId, channel: g.watching.channel, game: g.watching.game };
             g.gameId = null;
             g.watching = null;
         }
@@ -920,6 +930,11 @@ class ChannelList {
         if (!channel) return;
         const key = this.favKey(channel);
         const wasFavorite = this.favoriteKeys.has(key);
+        // Codex r4: overlapping changes to one favourite: only the latest one's answer (or rollback) counts
+        this._favSeq ||= new Map();
+        const seq = (this._favSeq.get(key) || 0) + 1;
+        this._favSeq.set(key, seq);
+        const latest = () => this._favSeq.get(key) === seq;
 
         const apply = (isFavorite) => {
             if (isFavorite) this.favoriteKeys.add(key);
@@ -938,13 +953,14 @@ class ChannelList {
                 await API.favorites.add(channel.sourceId, channel.id, 'channel');
             }
 
+            if (!latest()) return; // a newer change to this favourite owns the outcome
             // Sync to EPG Guide
             if (window.app?.epgGuide) {
                 window.app.epgGuide.syncFavorite(channel.sourceId, channel.id, !wasFavorite);
             }
         } catch (err) {
             console.error('Error toggling favorite:', err);
-            apply(wasFavorite); // Revert on error
+            if (latest()) apply(wasFavorite); // Revert on error, unless a newer change has been made since
         }
     }
 
@@ -963,10 +979,15 @@ class ChannelList {
 
         // Codex r3: the render index follows the Favourites group, so the playing mark (and up/down) never points at
         // a row that is gone
-        this.renderedChannels = (this.renderedChannels || []).filter(c => !(c._renderGroup === 'Favorites' && this.favKey(c) === key));
-        this._renderedByKey?.delete(`Favorites\u0000${channel.sourceId}:${channel.id}`);
+        this.renderedChannels ||= [];
+        const existing = this.renderedChannels.find(c => c._renderGroup === 'Favorites' && this.favKey(c) === key) || null;
         let rendered = null;
-        if (isAdded) {
+        if (isAdded && existing) {
+            rendered = existing; // Codex r4: already listed: the same row and render id
+        } else if (!isAdded) {
+            this.renderedChannels = (this.renderedChannels || []).filter(c => !(c._renderGroup === 'Favorites' && this.favKey(c) === key));
+            this._renderedByKey?.delete(`Favorites\u0000${channel.sourceId}:${channel.id}`);
+        } else {
             rendered = { ...channel, _renderId: `rid_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`, _renderGroup: 'Favorites' };
             const lastFav = this.renderedChannels.reduce((at, c, i) => (c._renderGroup === 'Favorites' ? i : at), -1);
             this.renderedChannels.splice(lastFav + 1, 0, rendered);
@@ -1030,7 +1051,9 @@ class ChannelList {
             // the games list stays. Codex r3: this game is requested; it is "Watching" only once the player says its
             // channel plays (setPlaying), not before, and not after a decline, a failure or Stop
             this.currentChannel = channel; this.currentRenderId = null; this.currentRenderGroup = null;
-            this.games.requested = { id: game, channel: { sourceId: channel.sourceId, stableId: channel.stableId || null, id: channel.id } };
+            const asked = (this.games.front.games || []).find(x => x && x.id === game);
+            this.games.requested = { id: game, channel: { sourceId: channel.sourceId, stableId: channel.stableId || null, id: channel.id },
+                game: asked ? ChannelList.gameSnapshot(asked) : null }; // Codex r4: the snapshot as chosen
             this.renderGames();
             if (play && window.app?.player) window.app.player.play(channel, null);
             return;
@@ -1247,7 +1270,7 @@ class ChannelList {
      * Select next channel in the current list
      */
     selectNextChannel() {
-        if (this.games && this.games.view !== 'channels') { this.stepGame(1); return; }
+        if (this.gamesShown()) { this.stepGame(1); return; }
         const currentIndex = this.currentRenderIndex();
         if (currentIndex === -1) return;
         this.selectRendered((currentIndex + 1) % this.renderedChannels.length);
@@ -1257,7 +1280,7 @@ class ChannelList {
      * Select previous channel in the current list
      */
     selectPrevChannel() {
-        if (this.games && this.games.view !== 'channels') { this.stepGame(-1); return; }
+        if (this.gamesShown()) { this.stepGame(-1); return; }
         const currentIndex = this.currentRenderIndex();
         if (currentIndex === -1) return;
         this.selectRendered((currentIndex - 1 + this.renderedChannels.length) % this.renderedChannels.length);
@@ -1274,7 +1297,8 @@ class ChannelList {
         // Codex r3: the game asked for is requested; it is watched (gameId) once the player says its channel plays
         const asked = gameId ? front.games.find(x => x && x.id === gameId) : null;
         const ch = asked ? this.gameChannel(asked) : null;
-        this.games = { gameId: null, requested: gameId ? { id: gameId, channel: ch ? { sourceId: ch.sourceId, stableId: ch.stableId || null, id: ch.id } : null } : null, watching: null, front,
+        this.games = { gameId: null, requested: gameId ? { id: gameId, channel: ch ? { sourceId: ch.sourceId, stableId: ch.stableId || null, id: ch.id } : null,
+            game: asked ? ChannelList.gameSnapshot(asked) : null } : null, watching: null, front,
             prefs: { known: !!(prefs && prefs.known), spoilerFree: !(prefs && prefs.spoilerFree === false) },
             received: Number.isFinite(received) ? received : Date.now(), dropped: new Set(), view: 'games' };
         this.scheduleGamesRefresh();
@@ -1556,8 +1580,13 @@ class ChannelList {
         if (!games.length) return;
         const current = this.games.gameId || (this.games.requested && this.games.requested.id);
         const at = games.findIndex(g => g.id === current);
-        const next = games[((at < 0 ? (delta > 0 ? -1 : 0) : at) + delta + games.length) % games.length];
-        if (next) this.playGame(next.id);
+        // Codex r4: the next game in the order shown that can play now (the draw's and the click's check), wrapping at
+        // most once; an unavailable neighbour is passed over
+        const n = games.length, start = at < 0 ? (delta > 0 ? -1 : 0) : at, now = this.gamesNow();
+        for (let k = 1; k <= n; k++) {
+            const g = games[(((start + delta * k) % n) + n) % n];
+            if (g.id !== current && this.gameAiring(g, now)) { this.playGame(g.id); return; }
+        }
     }
 
     /** The scores and clocks move on: the front feed again every 60 s while games mode lasts and Live TV is shown. */

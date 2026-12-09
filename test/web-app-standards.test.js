@@ -309,7 +309,8 @@ test('Codex 9: the playing glyph and aria-current follow the player, on one row:
     assert.equal(count(/aria-current|is-playing/g), 0, 'stopped: none');
     // the player tells the list: play() and stop() call setPlaying
     const player = read('js/components/VideoPlayer.js');
-    assert.match(player, /this\._playing = true;[\s\S]{0,120}channelList\?\.setPlaying\?\.\(channel\)/);
+    assert.match(player, /this\._playing = true;[\s\S]{0,200}this\._watchGeneration = this\._playGeneration;/, 'r4: armed at the source');
+    assert.match(player, /publishPlaying\(\) \{[\s\S]{0,200}channelList\?\.setPlaying\?\.\(this\.currentChannel\)/, 'published when the media plays');
     assert.match(player, /this\._playing = false;\s*window\.app\?\.channelList\?\.setPlaying\?\.\(null\)/);
 });
 
@@ -478,4 +479,103 @@ test('Codex r3: unfavouriting (and the rollback) while playing keeps the render 
     assert.equal(rid('Favorites'), undefined, 'rolled back: no Favourites row');
     assert.ok(newsEl.classList.contains('is-playing'));
     assert.equal(cl.playingRenderId(), rid('News'));
+});
+
+function playerHarness(app) {
+    const vm = require('node:vm');
+    const { createDocument } = require('./helpers/fakeDom');
+    const document = createDocument();
+    const byId = {};
+    document.getElementById = (id) => (byId[id] ||= (() => { const el = document.createElement('div'); el.id = id; document.body.appendChild(el); return el; })());
+    const context = vm.createContext({ document, console: { log() {}, warn() {}, error() {} }, navigator: { userAgent: '' },
+        localStorage: { getItem: () => null, setItem() {} }, setTimeout: () => 0, clearTimeout() {}, addEventListener() {}, dispatchEvent() {},
+        CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
+        API: { withStreamToken: (u) => u } });
+    context.window = context;
+    context.app = app;
+    vm.runInContext(read('js/components/VideoPlayer.js'), context);
+    const player = Object.create(vm.runInContext('VideoPlayer', context).prototype);
+    return { player, context, document };
+}
+
+test('Codex r4: Watching is published when the media plays (this play only), not at the source; explicit Stop ends a pending game', async () => {
+    const calls = [];
+    const app = { currentPage: 'live', channelList: { setPlaying: (ch) => calls.push(['playing', ch && ch.id]), playEnded: () => calls.push(['ended']) } };
+    const { player } = playerHarness(app);
+    const ch = { id: '7', sourceId: 1, name: 'Seven' };
+    Object.assign(player, { video: { play: () => Promise.reject(Object.assign(new Error('autoplay'), { name: 'NotAllowedError' })), addEventListener() {} },
+        _playGeneration: 3, updateQualityBadge() {}, updateTranscodeStatus() {}, elapsedSincePlayStart: () => 0, rememberChannel() {}, updateTabTitle() {},
+        updateNowPlaying() {}, showNowPlayingOverlay() {}, fetchEpgData() {}, startConflictWatch() {}, startStallWatch() {}, renderNowPlayingBar() {},
+        currentChannel: ch });
+    await player.playDecision({ strategy: 'direct', url: '/s' }, ch);
+    assert.deepEqual(calls, [], 'source set, autoplay refused: nothing plays yet, no Watching');
+    player.publishPlaying(); // the media's `playing`
+    assert.deepEqual(calls, [['playing', '7']]);
+    player._playGeneration++; // a newer play (or a stop) began: an old play's `playing` says nothing
+    player.publishPlaying();
+    assert.equal(calls.length, 1);
+    // explicit Stop: the button and the Now playing bar end a pending game too
+    player.stop = () => calls.push(['stop']);
+    player.userStop();
+    assert.deepEqual(calls.slice(1), [['stop'], ['ended']]);
+    const src = read('js/components/VideoPlayer.js');
+    assert.match(src, /btnStop\?\.addEventListener\('click', \(e\) => \{\s*e\.stopPropagation\(\);\s*this\.userStop\(\);/);
+    assert.match(src, /stop\?\.addEventListener\('click', \(\) => this\.userStop\(\)\);/);
+});
+
+test('Codex r4: PageUp / PageDown (and track keys) step channels while a games session shows its Channels view', () => {
+    const vm = require('node:vm');
+    const { browser, js } = require('./helpers/sportWeb');
+    const b = browser({ request: async () => ({}) });
+    vm.runInContext(js('components/ChannelList.js'), b.context);
+    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
+    const seven = { id: '7', sourceId: 1 }, nine = { id: '9', sourceId: 1 };
+    const did = [];
+    Object.assign(cl, { games: { view: 'channels' }, channels: [seven, nine], stepGame: (d) => did.push(['game', d]),
+        selectChannel: (ds) => did.push(['channel', ds.channelId]) });
+    const { player } = playerHarness({ currentPage: 'live', channelList: cl });
+    Object.assign(player, { currentChannel: seven, video: {}, settings: {} });
+    const key = (k) => player.handleKeyboard({ key: k, preventDefault() {}, target: null });
+    key('PageDown'); key('PageUp');
+    assert.deepEqual(did, [['channel', '9'], ['channel', '9']], 'the channel list, not the games');
+    cl.games.view = 'games';
+    key('PageDown');
+    assert.deepEqual(did.pop(), ['game', 1], 'the games view: the games');
+});
+
+test('Codex r4: overlapping favourite changes: a stale failure does not roll back a newer change, and a re-add keeps the render id', async () => {
+    const vm = require('node:vm');
+    const { browser, js } = require('./helpers/sportWeb');
+    const b = browser({ request: async () => ({}) });
+    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
+    vm.runInContext(js('components/ChannelList.js'), b.context);
+    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
+    cl.container = b.document.createElement('div');
+    const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
+    Object.assign(cl, { channels: [seven], favoriteKeys: new Set(['1:s7']), favoriteRows: [{ sourceId: 1, stableId: 's7', id: '7' }], renderedChannels: [],
+        categories: [], collapsedGroups: new Set(), _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }],
+        searchInput: { value: '' }, observer: { observe() {} }, logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {}, setFavoriteButtons() {} });
+    cl.favKey = (c) => `${c.sourceId}:${c.stableId || c.id}`;
+    cl.render();
+    const favRid = () => (cl.renderedChannels.find(c => c._renderGroup === 'Favorites') || {})._renderId;
+    // remove (its answer slow, then failing), then add (succeeds) before that answer
+    let failRemove;
+    b.context.API.favorites = { remove: () => new Promise((_, no) => { failRemove = () => no(new Error('offline')); }), add: async () => {} };
+    const removing = cl.toggleFavorite(1, '7');
+    assert.equal(favRid(), undefined, 'removed at once');
+    await cl.toggleFavorite(1, '7');
+    const added = favRid();
+    assert.ok(added, 'added back');
+    failRemove(); await removing;
+    assert.ok(cl.favoriteKeys.has('1:s7'), 'the stale failure does not undo the newer add');
+    assert.equal(favRid(), added, 'and the row keeps its render id');
+    assert.equal(cl.renderedChannels.filter(c => c._renderGroup === 'Favorites').length, 1, 'one Favourites row');
+    // an add applied to a row already listed (the group drawn, its row on screen) keeps its render id
+    const appended = [];
+    cl.listContainer = { querySelector: () => ({ nextElementSibling: { querySelector: () => ({}), appendChild: (el) => appended.push(el) },
+        querySelector: () => null, classList: { remove() {} }, style: {} }), querySelectorAll: () => [] };
+    cl.updateFavoritesGroup(seven, true);
+    assert.equal(appended.length, 0, 'no second row');
+    assert.equal(favRid(), added);
+    assert.equal(cl.renderedChannels.filter(c => c._renderGroup === 'Favorites').length, 1);
 });

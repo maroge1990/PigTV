@@ -498,3 +498,51 @@ test('Codex r3: a Channels source filter does not strand Live games: channels re
     assert.deepEqual(cl.libraryChannels.map(c => c.id), ['a', 'b']);
     stop(cl);
 });
+
+test('Codex r4: an automatic reconnect keeps the game watched; Stop does not', () => {
+    const { cl } = list();
+    assert.match(rowOf(cl, 'ars'), /aria-current="true"/);
+    cl.setPlaying(null); // the reconnect's stop
+    assert.doesNotMatch(rowOf(cl, 'ars'), /aria-current/, 'not watched while it reconnects');
+    cl.setPlaying(cl.channels[0]); // the same channel plays again
+    assert.match(rowOf(cl, 'ars'), /aria-current="true"/, 'watched again');
+    cl.playEnded(); // explicit Stop
+    cl.setPlaying(cl.channels[0]);
+    assert.doesNotMatch(cl.container.innerHTML, /aria-current/, 'after Stop the game is not pending');
+    stop(cl);
+});
+
+test('Codex r4: the snapshot is taken when the game is chosen: a feed replaced before the stream confirms still lists it', async () => {
+    const { cl, b } = list();
+    b.context.app.player.play = () => {}; // the stream has not confirmed yet
+    cl.container.listeners.click.forEach(fn => fn({ target: { closest: (sel) => (sel === '[data-game-id]' ? { getAttribute: () => 'nfl' } : null) } }));
+    await new Promise(r => setImmediate(r));
+    const next = answer(); next.games = next.games.filter(g => g.id !== 'nfl');
+    cl.games.front = next; // the refresh lands between choosing and confirming
+    cl.setPlaying(cl.channels[0]); // confirmed
+    const nfl = rowOf(cl, 'nfl');
+    assert.ok(nfl, 'listed from the snapshot taken when chosen');
+    assert.match(nfl, /aria-current="true"/);
+    assert.match(nfl, /<span class="gr-n">Packers<\/span>/);
+    assert.doesNotMatch(nfl, /gr-sc pig-amount">\d|live-dot/);
+    stop(cl);
+});
+
+test('Codex r4: previous / next pass over a game that cannot play to the next that can, wrapping once', async () => {
+    const front = answer();
+    front.games.find(g => g.id === 'pen').channels = []; // between ars and nfl, and unavailable
+    const { cl, played, b } = list({ front });
+    b.context.UI.toast = () => {};
+    assert.deepEqual([...cl.container.innerHTML.matchAll(/data-game-id="([^"]+)"/g)].map(m => m[1]), ['ars', 'pen', 'nfl', 'cri']);
+    cl.stepGame(1);
+    await new Promise(r => setImmediate(r));
+    assert.equal(cl.games.gameId, 'nfl', 'past pen to nfl');
+    cl.stepGame(-1);
+    await new Promise(r => setImmediate(r));
+    assert.equal(cl.games.gameId, 'ars', 'back past pen to ars');
+    cl.stepGame(-1);
+    await new Promise(r => setImmediate(r));
+    assert.equal(cl.games.gameId, 'cri', 'wrapping to the end');
+    assert.ok(played.length >= 3);
+    stop(cl);
+});
