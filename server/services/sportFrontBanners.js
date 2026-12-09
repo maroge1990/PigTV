@@ -321,6 +321,15 @@ function scoreOf(game) {
     return a !== null && b !== null ? `${a}–${b}` : null;
 }
 
+/**
+ * Codex round 2 on r50-mainfix (high): the watch target the banners build for C-R card `g` (fromCard, gameEvent's
+ * `match`: its sides' names, codes and aliases), shared with C-R's own cards (sportFront); null for a card it skips.
+ */
+function cardTarget(g, now) {
+    const game = fromCard(g, null, now);
+    return game ? gameEvent(game, {}).match : null;
+}
+
 /** One event (before spoilers): a two-sided game, from the follow's side. */
 function gameEvent(game, { competition, team }) {
     const opp = game.sides && game.side !== null ? game.sides[1 - game.side] : null;
@@ -625,4 +634,4 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
 /** Tests: forget the cached schedules. */
 function reset() { schedules.reset(); }
 
-module.exports = { banners, finish, watchIndex, watchOf, airingOf, teamAliases, nflAliases, competitionUnwatched, F1_GUIDE_WORDS, fromSchedule, around, pick, reset, fetcher, WAIT_MS };
+module.exports = { banners, finish, cardTarget, watchIndex, watchOf, airingOf, teamAliases, nflAliases, competitionUnwatched, F1_GUIDE_WORDS, fromSchedule, around, pick, reset, fetcher, WAIT_MS };

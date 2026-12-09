@@ -39,7 +39,8 @@ function contextOf({ rows, schedules = [], rules = [], catalog = null }, now) {
     const will = new Map(); // card id -> [program_start]
     for (const s of schedules || []) {
         const game = s?.gameId ?? s?.sport_game_id;
-        if (!game || !['scheduled', 'waiting'].includes(s.status)) continue;
+        // Codex round 2 on r50-mainfix (medium): never one past its effective stop (sportDue.active)
+        if (!game || !['scheduled', 'waiting'].includes(s.status) || !require('./sportDue').active(s, now)) continue;
         if (!will.has(game)) will.set(game, []);
         will.get(game).push(Number.isFinite(s.program_start) ? s.program_start : null);
     }

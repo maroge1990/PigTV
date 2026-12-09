@@ -100,13 +100,15 @@ function upcoming(id, now, item = null, catalog = null) {
     return Boolean(row) && Number.isFinite(row.start) && row.start > now;
 }
 
+const PLAYED = ['live', 'break', 'suspended', 'finished'];
 /** The score collector's catalogue row of game `id` ({ start, finished_at, played: a snapshot not scheduled }), or null. */
 function catalogRow(id) {
     try {
         const db = require('../db/sqlite').getDb();
         const row = db.prepare('SELECT start, finished_at FROM sports_dashboard_catalog WHERE id = ?').get(id);
         if (!row) return null;
-        const played = db.prepare("SELECT 1 FROM sports_score_history WHERE game_id = ? AND COALESCE(json_extract(data, '$.state'), 'scheduled') <> 'scheduled' LIMIT 1").get(id);
+        // Codex round 2 (medium): play only by an explicit live or result state, never unknown or any other
+        const played = db.prepare(`SELECT 1 FROM sports_score_history WHERE game_id = ? AND json_extract(data, '$.state') IN (${PLAYED.map(() => '?').join(',')}) LIMIT 1`).get(id, ...PLAYED);
         return { ...row, played: Boolean(played) };
     } catch { return null; }
 }

@@ -340,3 +340,14 @@ test('spoilers: a stale scheduled status the catalogue contradicts never exempts
     const fresh = () => ({ start: NOW + 5 * 60e3, finished_at: null, played: false });
     assert.equal('spoiler' in apply('nfl', nflPage([ahead]), { ...dvr(fresh), schedules: [linked('espn:football/nfl:S', NOW + 5 * 60e3)] }, NOW), false);
 });
+
+// Codex round 2 on r50-mainfix (medium): a linked schedule past its effective stop, still listed as scheduled, is no
+// `will`: no game badge and no period badge.
+test('rec: an expired linked schedule gives no will badge to its game or period', () => {
+    const expired = { id: 63, status: 'scheduled', sport_game_id: 'espn:soccer/eng.1:3', program_start: NOW - 10 * H, program_end: NOW - 8 * H, post_buffer_min: 0 };
+    const out = apply('league', leaguePage(), { spoilerFree: false, rows: [], schedules: [expired], rules: [] }, NOW);
+    assert.equal(out.rounds[1].games[0].rec, null);
+    assert.deepEqual(out.periods.map(p => p.rec), [null, null]);
+    const open = apply('league', leaguePage(), { spoilerFree: false, rows: [], schedules: [{ ...expired, program_start: NOW + 5 * H, program_end: NOW + 7 * H }], rules: [] }, NOW);
+    assert.equal(open.rounds[1].games[0].rec, 'will');
+});

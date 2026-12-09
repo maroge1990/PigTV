@@ -263,7 +263,9 @@ function dueOnCards(games, schedules, userId, now) {
         if (!g || !g.status || g.status === 'scheduled') continue;
         const linked = schedules.filter(s => D.gameOf(s) === g.id && D.due(s, now));
         if (linked.length && !g.recording) g.recording = { scheduleId: linked[0].id, status: linked[0].status, ruleId: linked[0].rule_id ?? null };
-        const target = { id: g.id, card: g, start: g.start, end: g.end, status: g.status, names: [] };
+        // the banners' own target for a card (sportFrontBanners.cardTarget): its sides' names and aliases too, so a guide
+        // recording whose title names a side counts on a card without channels (a final), as on the banners
+        const target = B.cardTarget(g, now) || { id: g.id, card: g, start: g.start, end: g.end, status: g.status, names: [] };
         const state = D.stateOf(B.watchOf(index, target, now).state, target, { schedules, index, now });
         if (state === 'unwatched' || state === 'partial') { delete g.scores; delete g.situation; }
     }
@@ -274,10 +276,13 @@ async function withRecordings(games, { userId = null, now = Date.now() } = {}) {
     require('./logoCache').applyLogoCache(games.flatMap(g => g.competitors));
     try {
         const settings = await require('../db').settings.get();
-        // only schedules not past their effective stop (sportDue.active: a listed row's stopsAt, an overrun included)
-        const schedules = require('./recordingEngine').listScheduled({ settings }).filter(s => require('./sportDue').active(s, now));
-        annotateRecordings(games, schedules);
-        if (userId !== null && userId !== undefined) dueOnCards(games, schedules, userId, now);
+        // every listed row to the card annotation (a `cancelling` one gives recordingCancelling), but an active one past
+        // its effective stop (sportDue.active: a listed row's stopsAt, an overrun included) neither marks a card nor counts
+        const listed = require('./recordingEngine').listScheduled({ settings });
+        const ACTIVE = new Set(['scheduled', 'waiting', 'recording']);
+        const D = require('./sportDue');
+        annotateRecordings(games, listed.filter(s => !ACTIVE.has(s.status) || D.active(s, now)));
+        if (userId !== null && userId !== undefined) dueOnCards(games, listed.filter(s => D.active(s, now)), userId, now);
     } catch (err) {
         // #334 (D-66, Codex high): which games record is unknown, so any of them may be recording: fail closed, no game
         // in this answer carries a score or a situation (as spoiler-free), whichever client reads it.
