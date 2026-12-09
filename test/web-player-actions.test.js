@@ -315,3 +315,20 @@ test('Codex r8 fix: a moved channel listed twice with the same tvg-id (one sched
     assert.equal(h.scheduled[0].title, 'Football');
     assert.equal(h.scheduled[0].channelItemId, '8');
 });
+
+test('Codex r8 fix: duplicate rows of the identity with another tvg-id (an older EPG mapping) never override the channel\'s own now', async () => {
+    let position = '7';
+    const h = await harness({ resolve: (n, body) => ({ status: 200, body: { strategy: 'transcode', container: 'hls', videoMode: 'copy',
+        url: `/api/transcode/s${n}/master.m3u8`, sessionId: `s${n}`, ...(body.stableId ? { channelId: position } : {}) } }) });
+    await withGuide(h, [gRow(1, '7', 'sF', 'Sport', 'old.tv', prog('News', 1800000)), gRow(1, '12', 'sF', 'Sport', 'old.tv', prog('News', 1800000))]);
+    const now = { title: 'Football', description: '', startTime: Date.now() - 600000, endTime: Date.now() + 5400000 };
+    await h.player.play({ sourceId: 1, id: '7', stableId: 'sF', name: 'Sport', tvgId: 'sport.tv', now }, null);
+    position = '8'; // moved: no guide row at 8
+    h.player.retry();
+    await h.clock.flush();
+    h.$('btn-record').click();
+    await h.clock.flush();
+    assert.equal(h.scheduled.length, 1, h.notice() && h.notice().textContent);
+    assert.equal(h.scheduled[0].title, 'Football');
+    assert.equal(h.scheduled[0].channelItemId, '8');
+});

@@ -378,8 +378,11 @@ class EpgGuide {
             // rows with the channel's tvg-id share its schedule (the guide supplies programmes by tvg-id): any of them
             const byTvg = channel.tvgId ? filled.find(r => r.tvgId === channel.tvgId) : null;
             if (byTvg) return byTvg.programmes;
-            // otherwise one schedule only: the populated rows all carry the same tvg-id (different ones are ambiguous)
-            if (filled.length && filled.every(r => r.tvgId === filled[0].tvgId)) return filled[0].programmes;
+            // a single populated row is its schedule
+            if (filled.length === 1) return filled[0].programmes;
+            // several populated rows sharing one tvg-id are one schedule, but only for a channel with no tvg-id of its
+            // own: rows whose tvg-id differs from the channel's (an older EPG mapping) are never used for it
+            if (!channel.tvgId && filled.length && filled.every(r => r.tvgId === filled[0].tvgId)) return filled[0].programmes;
             return [];
         }
         return this.byChannel.get(`${channel.sourceId}:${channel.id}`)
