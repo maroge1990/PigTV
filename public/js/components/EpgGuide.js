@@ -333,13 +333,17 @@ class EpgGuide {
 
         // Indexes for the channel list and the player's now/next
         this.byChannel = new Map();
-        this.byIdentity = new Map(); // Codex r8 fix: source + stableId -> programmes (positions are recycled by reorders)
+        this.byIdentity = new Map(); // Codex r8 fix: source + stableId -> EVERY row of that channel (it may be cross-listed)
         this.byTvgId = new Map();
         this.byName = new Map();
         this.programmes = [];
         for (const ch of this.rows) {
             this.byChannel.set(`${ch.sourceId}:${ch.id}`, ch.programmes);
-            if (ch.stableId) this.byIdentity.set(`${ch.sourceId}:${ch.stableId}`, ch.programmes);
+            if (ch.stableId) {
+                const key = `${ch.sourceId}:${ch.stableId}`;
+                if (!this.byIdentity.has(key)) this.byIdentity.set(key, []);
+                this.byIdentity.get(key).push(ch);
+            }
             if (ch.tvgId && ch.programmes.length && !this.byTvgId.has(ch.tvgId)) this.byTvgId.set(ch.tvgId, ch.programmes);
             const name = String(ch.name || '').toLowerCase();
             if (name && ch.programmes.length && !this.byName.has(name)) this.byName.set(name, ch.programmes);
@@ -361,13 +365,19 @@ class EpgGuide {
     /** The programmes loaded for a channel: its own row, else one with the same tvg-id or name. */
     getProgrammesFor(channel) {
         if (!channel) return [];
-        // Codex r8 fix: a channel with an identity is matched by it first. A guide loaded before a reorder may list
-        // another channel at its position: that row is never used for it (nothing, rather than the wrong programme).
+        // Codex r8 fix: a channel with an identity takes guide data ONLY from rows with that identity (source + stableId):
+        // never by position (recycled by reorders), tvg-id or name. Of its rows (a channel can be cross-listed): the one
+        // at its position, else the one with its tvg-id, else the only one with programmes; ambiguous or empty: nothing
+        // (the caller falls back to the channel's own now).
         if (channel.stableId) {
-            const own = this.byIdentity && this.byIdentity.get(`${channel.sourceId}:${channel.stableId}`);
-            if (own) return own;
-            const atPosition = (this.rows || []).find(r => String(r.sourceId) === String(channel.sourceId) && String(r.id) === String(channel.id));
-            if (atPosition && atPosition.stableId && atPosition.stableId !== channel.stableId) return [];
+            const rows = (this.byIdentity && this.byIdentity.get(`${channel.sourceId}:${channel.stableId}`)) || [];
+            const filled = rows.filter(r => r.programmes && r.programmes.length);
+            const exact = filled.find(r => String(r.id) === String(channel.id));
+            if (exact) return exact.programmes;
+            const byTvg = channel.tvgId ? filled.filter(r => r.tvgId === channel.tvgId) : [];
+            if (byTvg.length === 1) return byTvg[0].programmes;
+            if (filled.length === 1) return filled[0].programmes;
+            return [];
         }
         return this.byChannel.get(`${channel.sourceId}:${channel.id}`)
             || (channel.tvgId && this.byTvgId.get(channel.tvgId))

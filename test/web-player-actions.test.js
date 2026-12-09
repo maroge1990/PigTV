@@ -229,24 +229,29 @@ test('Codex r8 fix: after a reorder, Try again resolved by identity at the new p
     assert.equal(h.scheduled[0].channelItemId, '8', 'never the channel now at 7');
 });
 
-test('Codex r8 fix: Record this after a reorder and Try again takes the programme of the channel\'s identity, not a stale guide\'s row at its new position', async () => {
+/** Codex r8 fix: the real Guide, loaded through its own loader from these library rows, beside the player. */
+async function withGuide(h, channels) {
     const vm = require('node:vm');
-    const now = Date.now();
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/components/EpgGuide.js'), 'utf8'), h.context);
+    h.context.API.library = { ...(h.context.API.library || {}), categories: async () => [], favourites: async () => [],
+        guide: async () => ({ channels, nextCursor: null }) };
+    const guide = Object.create(vm.runInContext('EpgGuide', h.context).prototype);
+    Object.assign(guide, { timeOffset: 0, rows: [], favorites: new Set() });
+    await guide.fetchEpgData();
+    h.context.app.epgGuide = guide;
+    return guide;
+}
+const gRow = (sourceId, id, stableId, name, tvgId, programmes) => ({ sourceId, id, stableId, name, tvgId, category: 'x', number: null, programmes });
+const prog = (title, endIn) => [{ title, description: '', startTime: Date.now() - 600000, endTime: Date.now() + endIn }];
+
+test('Codex r8 fix: Record this after a reorder and Try again takes the programme of the channel\'s identity, not a stale guide\'s row at its new position', async () => {
     let position = '7';
     const h = await harness({ resolve: (n, body) => ({ status: 200, body: { strategy: 'transcode', container: 'hls', videoMode: 'copy',
         url: `/api/transcode/s${n}/master.m3u8`, sessionId: `s${n}`, ...(body.stableId ? { channelId: position } : {}) } }) });
-    // the real Guide lookup over a guide loaded BEFORE the reorder: Football (sF) at 7, News (sN) at 8
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/components/EpgGuide.js'), 'utf8'), h.context);
-    const guide = Object.create(vm.runInContext('EpgGuide', h.context).prototype);
-    const football = [{ title: 'Football', description: '', startMs: now - 600000, stopMs: now + 5400000 }];
-    const news = [{ title: 'News', description: '', startMs: now - 600000, stopMs: now + 1200000 }];
-    guide.rows = [{ sourceId: 1, id: '7', stableId: 'sF', name: 'Sport', programmes: football }, { sourceId: 1, id: '8', stableId: 'sN', name: 'News', programmes: news }];
-    guide.byChannel = new Map([['1:7', football], ['1:8', news]]);
-    guide.byIdentity = new Map([['1:sF', football], ['1:sN', news]]);
-    guide.byTvgId = new Map(); guide.byName = new Map();
-    h.context.app.epgGuide = guide;
-    await h.player.play({ sourceId: 1, id: '7', stableId: 'sF', name: 'Sport' }, null);
-    position = '8'; // the reorder: Football is at 8 now (News moved away); the guide still says 8 is News
+    // the guide loaded BEFORE the reorder: Football (sF) at 7, News (sN) at 8
+    await withGuide(h, [gRow(1, '7', 'sF', 'Sport', 'sport.tv', prog('Football', 5400000)), gRow(1, '8', 'sN', 'News', 'news.tv', prog('News', 1200000))]);
+    await h.player.play({ sourceId: 1, id: '7', stableId: 'sF', name: 'Sport', tvgId: 'sport.tv' }, null);
+    position = '8'; // the reorder: Football is at 8 now; the guide still says 8 is News
     h.player.retry();
     await h.clock.flush();
     h.$('btn-record').click();
@@ -254,8 +259,42 @@ test('Codex r8 fix: Record this after a reorder and Try again takes the programm
     assert.equal(h.scheduled.length, 1);
     assert.equal(h.scheduled[0].channelItemId, '8', 'the resolved position');
     assert.equal(h.scheduled[0].title, 'Football');
-    assert.equal(h.scheduled[0].programEnd, football[0].stopMs, 'Football\'s end, not News\'s (which would cut it short)');
-    // the identity not in the guide at all, and another channel at its position: nothing from that row
-    guide.byIdentity.delete('1:sF');
-    assert.equal(guide.getCurrentProgramFor({ sourceId: 1, id: '8', stableId: 'sF' }), null);
+    assert.ok(h.scheduled[0].programEnd > Date.now() + 5000000, 'Football\'s end, not News\'s (which would cut it short)');
+});
+
+test('Codex r8 fix: a channel with an identity takes guide data only from its own rows (absent row, recycled position, same name elsewhere)', async () => {
+    const football = { sourceId: 1, id: '8', stableId: 'sF', name: 'Sport', tvgId: 'sport.tv' };
+    const cases = [
+        ['its row absent, News at its position', [gRow(1, '8', 'sN', 'News', 'news.tv', prog('News', 1200000))]],
+        ['a recycled position whose row has no identity', [gRow(1, '8', null, 'Sport', 'sport.tv', prog('News', 1200000))]],
+        ['a same-name channel from another source', [gRow(2, '3', 'sX', 'Sport', 'sport.tv', prog('Other Sport', 1200000))]]
+    ];
+    for (const [label, rows] of cases) {
+        const h = await harness();
+        await withGuide(h, rows);
+        await h.player.play({ ...football }, null);
+        h.$('btn-record').click();
+        await h.clock.flush();
+        assert.equal(h.scheduled.length, 0, label);
+        assert.equal(h.notice().textContent, 'No programme information to record.', label);
+    }
+    // a miss with the channel's own now: that is recorded
+    const h = await harness();
+    await withGuide(h, [gRow(1, '8', 'sN', 'News', 'news.tv', prog('News', 1200000))]);
+    await h.player.play({ ...football, now: { title: 'Football', description: '', startTime: Date.now() - 1000, endTime: Date.now() + 5400000 } }, null);
+    h.$('btn-record').click();
+    await h.clock.flush();
+    assert.equal(h.scheduled[0].title, 'Football');
+});
+
+test('Codex r8 fix: a cross-listed channel (two rows, different tvg-ids, one empty): Football still schedules', async () => {
+    const h = await harness();
+    // the row with programmes first, the empty one at the playing position last (a last-row index would keep the empty one)
+    await withGuide(h, [gRow(1, '12', 'sF', 'Sport HD', 'sporthd.tv', prog('Football', 5400000)), gRow(1, '8', 'sF', 'Sport', 'sport.tv', [])]);
+    await h.player.play({ sourceId: 1, id: '8', stableId: 'sF', name: 'Sport', tvgId: 'sport.tv' }, null);
+    h.$('btn-record').click();
+    await h.clock.flush();
+    assert.equal(h.scheduled.length, 1);
+    assert.equal(h.scheduled[0].title, 'Football');
+    assert.equal(h.scheduled[0].channelItemId, '8');
 });
