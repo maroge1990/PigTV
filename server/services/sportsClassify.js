@@ -284,7 +284,13 @@ function parseMatchup(title) {
         if (!m) continue;
         const a = parseSide(m[1]);
         const b = parseSide(m[2]);
-        if (a && b) return [a, b];
+        if (a && b) {
+            // Codex 504 round 2 (high): a squad the title names outside the match-up ("[Women]", "Womens Football: ...") is
+            // both sides' (words of two letters or more only: never "Serie B")
+            const squad = squadOf(normText(foldText(String(title || ''))).split(' ').filter(w => w.length > 1 && w !== 'ii'));
+            if (squad) for (const side of [a, b]) if (!side.squad) side.squad = squad;
+            return [a, b];
+        }
     }
     return null;
 }

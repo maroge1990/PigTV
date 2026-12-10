@@ -617,3 +617,21 @@ test('504 S6 Codex: a women\'s, youth or reserve listing never joins the first t
     const airing = { id: 'w', league: 'Ligue 1', title, kind: 'event', start: kickOff, end: kickOff + 2 * 3600000 };
     assert.deepEqual(dashboard.matchBroadcasts([card], [airing]).get(card.id), []);
 });
+
+// Codex 504 round 2 (high): a squad the title names outside the match-up ("[Women]", a "Womens Football:" prefix).
+test('504 S6 Codex round 2: a squad named outside the match-up keeps a women\'s listing off the senior card; Serie B is no squad', () => {
+    const dashboard = load('services/sportsDashboard');
+    const { teamAliases } = load('services/sportsScoresEspn');
+    const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
+    const kickOff = Date.parse('2026-12-10T20:00Z');
+    const card = { id: 'espn:soccer/fra.1:1', league: 'Ligue 1', title: 'Lyon v Paris Saint-Germain', start: kickOff, end: null, format: null, session: null,
+        competitors: [{ id: 'a', name: 'Lyon', aliases: teamAliases(club('Lyon', 'LYON')) }, { id: 'b', name: 'Paris Saint-Germain', aliases: teamAliases(club('Paris Saint-Germain', 'PSG')) }] };
+    const airing = (title) => ({ id: 'w', league: 'Ligue 1', title, kind: 'event', start: kickOff, end: kickOff + 2 * 3600000 });
+    for (const title of ['Ligue 1: Olympique Lyonnais v Paris Saint-Germain [Women]', 'Womens Football: Olympique Lyonnais v Paris Saint-Germain',
+        'Ligue 1 U19: Olympique Lyonnais v Paris Saint-Germain']) {
+        assert.deepEqual(dashboard.matchBroadcasts([card], [airing(title)]).get(card.id), [], title);
+    }
+    assert.deepEqual(dashboard.matchBroadcasts([card], [airing('Ligue 1: Olympique Lyonnais v Paris Saint-Germain')]).get(card.id).map(e => e.id), ['w']);
+    const [a] = classify.parseMatchup('Serie B: Sampdoria v Palermo');
+    assert.equal(a.squad, '');
+});
