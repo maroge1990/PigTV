@@ -287,7 +287,9 @@ function parseMatchup(title) {
         if (a && b) {
             // Codex 504 round 2 (high): a squad the title names outside the match-up ("[Women]", "Womens Football: ...") is
             // both sides' (words of two letters or more only: never "Serie B")
-            const squad = squadOf(normText(foldText(String(title || ''))).split(' ').filter(w => w.length > 1 && w !== 'ii'));
+            // independent review of Codex's fix check: a bracketed single "W" ("[W]", "(W)") is the women's squad too
+            const squad = squadOf(normText(foldText(String(title || ''))).split(' ').filter(w => w.length > 1 && w !== 'ii')
+                .concat(/[[(]\s*w\s*[\])]/i.test(String(title || '')) ? ['women'] : []));
             if (squad) for (const side of [a, b]) if (!side.squad) side.squad = squad;
             return [a, b];
         }

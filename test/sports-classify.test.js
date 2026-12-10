@@ -628,7 +628,8 @@ test('504 S6 Codex round 2: a squad named outside the match-up keeps a women\'s 
         competitors: [{ id: 'a', name: 'Lyon', aliases: teamAliases(club('Lyon', 'LYON')) }, { id: 'b', name: 'Paris Saint-Germain', aliases: teamAliases(club('Paris Saint-Germain', 'PSG')) }] };
     const airing = (title) => ({ id: 'w', league: 'Ligue 1', title, kind: 'event', start: kickOff, end: kickOff + 2 * 3600000 });
     for (const title of ['Ligue 1: Olympique Lyonnais v Paris Saint-Germain [Women]', 'Womens Football: Olympique Lyonnais v Paris Saint-Germain',
-        'Ligue 1 U19: Olympique Lyonnais v Paris Saint-Germain']) {
+        'Ligue 1 U19: Olympique Lyonnais v Paris Saint-Germain', 'Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]',
+        'Ligue 1: Olympique Lyonnais v Paris Saint-Germain (W)']) {
         assert.deepEqual(dashboard.matchBroadcasts([card], [airing(title)]).get(card.id), [], title);
     }
     assert.deepEqual(dashboard.matchBroadcasts([card], [airing('Ligue 1: Olympique Lyonnais v Paris Saint-Germain')]).get(card.id).map(e => e.id), ['w']);
