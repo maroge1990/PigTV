@@ -487,6 +487,6 @@ function overlay(value, state, delayed = null, league = value.league) {
 }
 
 /** Tests: forget everything. */
-function reset() { caches.reset(); reads.clear(); finals.clear(); individual.forgetDraws(); readGeneration++; }
+function reset() { caches.reset(); reads.clear(); finals.clear(); readGeneration++; }
 
 module.exports = { LEAGUES, leagueOf, page, build, reset, fetcher, tuning, TUNING, READS_KEPT, READS_MS, _reads: reads, withoutResults };

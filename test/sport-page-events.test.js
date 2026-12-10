@@ -314,16 +314,15 @@ function drawWeek({ laterOnly = false, over = false } = {}) {
         competitors: [a, b].map((name, i) => ({ order: i + 1, winner: state === 'post' && i === 0, athlete: { displayName: name, flag: { alt: 'Italy' } },
             ...(seeds[i] ? { curatedRank: { current: seeds[i] } } : {}), linescores: state === 'pre' ? [] : [{ value: i === 0 ? 6 : 3 }] })) });
     const r1 = [['Ann Ash', 'Bea Bell'], ['Cat Cole', 'Dee Dunn'], ['Eva Eve', 'Fay Fox'], ['Gia Gold', 'Hal Hart']]
-        .map((pair, i) => match(`77100${i}`, 1, 'Round 1', 50, 'post', pair, i === 0 ? [1] : []))
-        // 1000: Round 1 is named only with direct-entry evidence: ESPN's entry DA (direct acceptance)
-        .map(m => ({ ...m, competitors: m.competitors.map(x => ({ ...x, entry: 'DA' })) }));
+        // 1001: a Round 1 slot is named only with ESPN's seed (its tennis scoreboard sends no entry field)
+        .map((pair, i) => match(`77100${i}`, 1, 'Round 1', 50, 'post', pair, [[1], [], [2], [null, 3]][i]));
     const r2 = [match('771010', 2, 'Round 2', 26, 'post', ['Ann Ash', 'Cat Cole'], [1]), match('771011', 2, 'Round 2', 26, 'post', ['Eva Eve', 'Gia Gold'])];
     const qf = [match('771020', 5, 'Quarterfinal', 0, over ? 'post' : 'in', ['Ann Ash', 'Eva Eve'], [1]), match('771021', 6, 'Semifinal', -24, over ? 'post' : 'pre', over ? ['Ann Ash', 'Gia Gold'] : ['TBD', 'TBD'])]; // `over`: the event over
     return { leagues: [{ id: '850', calendar: [] }], events: [{ id: '771', name: 'Scripted Indoors', date: iso(T0 - 72 * H), endDate: iso(T0 + 48 * H), major: false,
         groupings: [{ grouping: { displayName: "Men's Singles" }, competitions: laterOnly ? qf : [...r1, ...r2, ...qf] }] }] };
 }
 const named = (e) => e.matches.map(m => [m.round, ...m.players.map(p => p.name)]);
-const R1_NAMES = [['Round 1', 'Ann Ash', 'Bea Bell'], ['Round 1', 'Cat Cole', 'Dee Dunn'], ['Round 1', 'Eva Eve', 'Fay Fox'], ['Round 1', 'Gia Gold', 'Hal Hart']];
+const R1_NAMES = [['Round 1', 'Ann Ash', null], ['Round 1', null, null], ['Round 1', 'Eva Eve', null], ['Round 1', null, 'Hal Hart']];
 const UNNAMED = [['Round 2', null, null], ['Round 2', null, null], ['Quarterfinal', null, null], ['Semifinal', null, null]];
 const onForThem = () => ({ snapshot: { state: 'live' } }); // the collector's delayed view: the event on
 
@@ -334,7 +333,7 @@ test('#377: a cold delayed read of a tennis event in its quarter-finals names on
     assert.deepEqual(named(e), [...R1_NAMES, ...UNNAMED]);
     const qf = e.matches.find(m => m.round === 'Quarterfinal');
     assert.deepEqual(qf.players[0], { name: null, seed: null, country: null, winner: null }, 'no seed or country to tell who either');
-    assert.deepEqual(e.matches.filter(m => m.round === 'Round 1').map(m => [m.players[0].seed, m.players[0].country]), [[1, 'Italy'], [null, 'Italy'], [null, 'Italy'], [null, 'Italy']],
+    assert.deepEqual(e.matches.filter(m => m.round === 'Round 1').map(m => [m.players[0].seed, m.players[0].country]), [[1, 'Italy'], [null, null], [2, 'Italy'], [null, null]],
         'the opening round keeps its seeds and countries');
     assert.ok(e.matches.every(m => m.sets === null && m.players.every(p => p.winner === null)));
     assert.deepEqual(e.followed, ['Eva Eve', 'Hal Hart'], 'both are in the opening round');
@@ -423,7 +422,7 @@ test('#377 H1: a qualifier\'s or lucky loser\'s Round 1 slot names nobody while 
     // qualifying over: Quinn qualified, Lucky lost the qualifying final and came in as a lucky loser
     const over = await withheldNames(tennisWeek([['1', Q1, 'post', ['Quinn Quay', 'Ola Out']], ['2', Q1, 'post', ['Lucky Lee', 'Pia Pass']],
         ['3', QF_, 'post', ['Quinn Quay', 'Lucky Lee']], ['4', R1, 'post', ['Dan Direct', 'Quinn Quay'], [{ curatedRank: { current: 3 } }]],
-        ['5', R1, 'in', ['Eli Entry', 'Lucky Lee'], [{ entry: 'WC' }]]]));
+        ['5', R1, 'in', ['Eli Entry', 'Lucky Lee'], [{ curatedRank: { current: 5 } }]]]));
     assert.deepEqual(over, [['Qualifying 1st Round', 'Quinn Quay', 'Ola Out'], ['Qualifying 1st Round', 'Lucky Lee', 'Pia Pass'], ['Qualifying Final', null, null],
         ['Round 1', 'Dan Direct', null], ['Round 1', 'Eli Entry', null]]);
     // qualifying still being played: no Round 1 name is known to be a direct entrant's (fail closed)
@@ -432,13 +431,13 @@ test('#377 H1: a qualifier\'s or lucky loser\'s Round 1 slot names nobody while 
     assert.deepEqual(open, [['Qualifying 1st Round', 'Quinn Quay', 'Ola Out'], ['Qualifying Final', null, null], ['Round 1', null, null]]);
     // no qualifying listed: ESPN's own marker (an entry "Q" / "LL", or "(Q)" after the name)
     const marked = await withheldNames(tennisWeek([['4', R1, 'post', ['Dan Direct', 'Quinn Quay'], [{ curatedRank: { current: 3 } }, { entry: 'Q' }]], ['5', R1, 'post', ['Eli Entry', 'Lucky Lee (LL)']]]));
-    // 0999: a marker says the draw has qualifying, so an unseeded Eli with no entry evidence is not named either
+    // an unseeded Eli has no direct-entry evidence: not named either
     assert.deepEqual(marked, [['Round 1', 'Dan Direct', null], ['Round 1', null, null]]);
 });
 
 test('#377 M2: the opening round from ESPN\'s round id; a localised name is kept, an id and name that disagree are not', async () => {
-    const names = await withheldNames(tennisWeek([['1', { id: '1', displayName: 'Primera ronda' }, 'post', ['Ana Uno', 'Bea Dos'], [{ entry: 'DA' }, { entry: 'DA' }]],
-        ['2', { id: '2', displayName: 'Round 1' }, 'post', ['Cai Tres', 'Dia Cuatro']], ['3', { displayName: 'Round 1' }, 'post', ['Eva Cinco', 'Fe Seis'], [{ entry: 'DA' }, { entry: 'DA' }]],
+    const names = await withheldNames(tennisWeek([['1', { id: '1', displayName: 'Primera ronda' }, 'post', ['Ana Uno', 'Bea Dos'], [{ curatedRank: { current: 1 } }, { curatedRank: { current: 8 } }]],
+        ['2', { id: '2', displayName: 'Round 1' }, 'post', ['Cai Tres', 'Dia Cuatro']], ['3', { displayName: 'Round 1' }, 'post', ['Eva Cinco', 'Fe Seis'], [{ curatedRank: { current: 2 } }, { curatedRank: { current: 7 } }]],
         ['4', { id: '1', displayName: 'Quarterfinal' }, 'post', ['Gil Siete', 'Hu Ocho']]]));
     assert.deepEqual(names, [['Primera ronda', 'Ana Uno', 'Bea Dos'], ['Round 1', null, null], ['Round 1', 'Eva Cinco', 'Fe Seis'], ['Quarterfinal', null, null]]);
 });
@@ -493,16 +492,18 @@ test('0999 H1: a final first read less than the delay ago is withheld even when 
     assert.equal((await at(T0 + 100000, 300)).resultsWithheld, true, 'still held for a 300 s delay');
 });
 
-test('0999 H2: qualifying evidence is remembered across reads, a qualifying id or name counts, and Round 1 needs direct-entry evidence', async () => {
+test('0999 H2 (1001): a qualifier is never named in Round 1, the qualifying listed or not; a qualifying id or name counts', async () => {
     const read = async (json) => { stub({ 'tennis/atp/scoreboard$': { ok: true, json } }); return named(pe.withoutResults((await pe.build('ATP Tour', T0)).events[0])); };
-    // read 1: qualifying listed and not begun, Round 1 drawn: Dan and Eli are direct entrants
-    await read(tennisWeek([['1', Q1, 'pre', ['Quinn Quay', 'Ola Out']], ['4', R1, 'pre', ['Dan Direct', 'Eli Entry']]]));
-    // read 2: qualifying under way and over; Quinn qualified into Round 1
-    await read(tennisWeek([['1', Q1, 'post', ['Quinn Quay', 'Ola Out']], ['3', QF_, 'post', ['Quinn Quay', 'Rex Rival']], ['4', R1, 'pre', ['Dan Direct', 'Eli Entry']],
-        ['5', R1, 'pre', ['Fay New', 'Quinn Quay']]]));
-    // read 3: ESPN no longer lists the qualifying: Quinn is still a qualifier, Fay has no direct-entry evidence
-    assert.deepEqual(await read(tennisWeek([['4', R1, 'post', ['Dan Direct', 'Eli Entry']], ['5', R1, 'post', ['Fay New', 'Quinn Quay']]])),
-        [['Round 1', 'Dan Direct', 'Eli Entry'], ['Round 1', null, null]]);
+    // read 1: qualifying listed and not begun, Round 1 drawn: an unseeded Round 1 player is still not named (1001)
+    assert.deepEqual(await read(tennisWeek([['1', Q1, 'pre', ['Quinn Quay', 'Ola Out']], ['4', R1, 'pre', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 2 } }]]])),
+        [['Qualifying 1st Round', 'Quinn Quay', 'Ola Out'], ['Round 1', 'Dan Direct', null]]);
+    // read 2: qualifying over; Quinn qualified into Round 1
+    assert.deepEqual((await read(tennisWeek([['1', Q1, 'post', ['Quinn Quay', 'Ola Out']], ['3', QF_, 'post', ['Quinn Quay', 'Rex Rival']],
+        ['4', R1, 'pre', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 2 } }]], ['5', R1, 'pre', ['Fay New', 'Quinn Quay']]]))).slice(2),
+        [['Round 1', 'Dan Direct', null], ['Round 1', null, null]]);
+    // read 3: ESPN no longer lists the qualifying: only the seed names a slot
+    assert.deepEqual(await read(tennisWeek([['4', R1, 'post', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 2 } }]], ['5', R1, 'post', ['Fay New', 'Quinn Quay']]])),
+        [['Round 1', 'Dan Direct', null], ['Round 1', null, null]]);
     // a round whose id says main draw and whose name says qualifying is qualifying evidence
     pe.reset();
     assert.deepEqual(await read(tennisWeek([['1', { id: '1', displayName: 'Qualifying 1st Round' }, 'post', ['Quinn Quay', 'Ola Out']],
@@ -511,7 +512,7 @@ test('0999 H2: qualifying evidence is remembered across reads, a qualifying id o
 
 test('0999 M1: a draw whose status is unknown, on a cold delayed read, is withheld until a read of it is the delay old', async () => {
     const postponed = { type: { id: '6', name: 'STATUS_POSTPONED', state: 'post', completed: false, description: 'Postponed', detail: 'Postponed', shortDetail: 'Postponed' } };
-    const week = tennisWeek([['1', R1, 'post', ['Ann Ash', 'Bea Bell'], [{ entry: 'DA' }, { entry: 'DA' }]], ['2', R1, 'post', ['Cat Cole', 'Dee Dunn'], [{ entry: 'DA' }, { entry: 'DA' }]], ['3', { id: '2', displayName: 'Round 2' }, 'post', ['Ann Ash', 'Cat Cole']]]);
+    const week = tennisWeek([['1', R1, 'post', ['Ann Ash', 'Bea Bell'], [{ curatedRank: { current: 1 } }]], ['2', R1, 'post', ['Cat Cole', 'Dee Dunn'], [{ curatedRank: { current: 2 } }]], ['3', { id: '2', displayName: 'Round 2' }, 'post', ['Ann Ash', 'Cat Cole']]]);
     week.events[0].groupings[0].competitions[2].status = postponed;
     stub({ 'tennis/atp/scoreboard$': { ok: true, json: week } });
     const noSnapshot = () => null;
@@ -520,7 +521,7 @@ test('0999 M1: a draw whose status is unknown, on a cold delayed read, is withhe
     assert.deepEqual(named(own).at(-1), ['Round 2', 'Ann Ash', 'Cat Cole']);
     const cold = (await pe.page('ATP Tour', T0, { names: [], event: noSnapshot, delay: 90 })).events[0];
     assert.equal(cold.resultsWithheld, true);
-    assert.deepEqual(named(cold), [['Round 1', 'Ann Ash', 'Bea Bell'], ['Round 1', 'Cat Cole', 'Dee Dunn'], ['Round 2', null, null]]);
+    assert.deepEqual(named(cold), [['Round 1', 'Ann Ash', null], ['Round 1', 'Cat Cole', null], ['Round 2', null, null]]);
     const old = (await pe.page('ATP Tour', T0 + 100000, { names: [], event: noSnapshot, delay: 90 })).events[0];
     assert.equal('resultsWithheld' in old, false, 'the read at T0 is the delay old: shown as it was');
 });
@@ -534,20 +535,45 @@ test('1000: a final first read less than the delay ago, the collector still live
     assert.deepEqual(named(e), [...R1_NAMES, ...UNNAMED]);
 });
 
-test('1000: Round 1 names need direct-entry evidence: a qualifying once read begun stays begun when it drops out; a cold start fails closed', async () => {
-    const read = async (json) => { stub({ 'tennis/atp/scoreboard$': { ok: true, json } }); return named(pe.withoutResults((await pe.build('ATP Tour', T0)).events[0])); };
-    const Q2 = { id: '12', displayName: 'Qualifying 2nd Round' };
-    // read 1: a qualifying match over (qualifying has begun)
-    await read(tennisWeek([['1', Q1, 'post', ['Quinn Quay', 'Ola Out']], ['4', R1, 'pre', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 1 } }]]]));
-    // read 2: that match has dropped out; only a scheduled qualifying match is listed: not proof that none has begun
-    assert.deepEqual(await read(tennisWeek([['2', Q2, 'pre', ['Pat Pend', 'Rex Rival']], ['4', R1, 'pre', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 1 } }]],
-        ['5', R1, 'pre', ['Fay New', 'Gus Gone']]])), [['Qualifying 2nd Round', null, null], ['Round 1', 'Dan Direct', null], ['Round 1', null, null]]);
-    // a cold start (nothing remembered), no qualifying listed: only a seed or a DA / WC / SE / PR entry names a slot
+// 1001 (Codex fix validation on 1000): a Round 1 name is shown only with per-player evidence of a direct entry, ESPN's
+// seed (its tennis scoreboard sends no entry field), never inferred from the qualifying rounds, nothing remembered.
+const readNames = async (json) => { stub({ 'tennis/atp/scoreboard$': { ok: true, json } }); return named(pe.withoutResults((await pe.build('ATP Tour', T0)).events[0])); };
+const Q2 = { id: '12', displayName: 'Qualifying 2nd Round' };
+
+test('1001 (a): a partial cold read, a completed qualifying match dropped out and the qualifying final still scheduled, never names the qualifier', async () => {
     pe.reset();
-    assert.deepEqual(await read(tennisWeek([['4', R1, 'post', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 1 } }, { entry: 'WC' }]],
-        ['5', R1, 'post', ['Fay New', 'Gus Gone']]])), [['Round 1', 'Dan Direct', 'Eli Entry'], ['Round 1', null, null]]);
-    // and the card's safePlayers (the front page's follows and the names route) by the same rule
+    // Quinn won his qualifying match (no longer listed) and is drawn in Round 1; the other qualifying final is to come
+    assert.deepEqual(await readNames(tennisWeek([['3', QF_, 'pre', ['Pat Pend', 'Rex Rival']],
+        ['4', R1, 'pre', ['Dan Direct', 'Quinn Quay'], [{ curatedRank: { current: 1 } }]], ['5', R1, 'pre', ['Eli Entry', 'Fay New']]])),
+        [['Qualifying Final', null, null], ['Round 1', 'Dan Direct', null], ['Round 1', null, null]]);
+});
+
+test('1001 (b): an unknown qualifying status latches nothing: once the feed recovers the draw reads as a cold read of it does', async () => {
     pe.reset();
-    const [card] = require('../server/services/sportIndividual').normalize(tennisWeek([['5', R1, 'post', ['Fay New', 'Gus Gone'], [{ entry: 'DA' }]]]), 'ATP Tour', 'tennis/atp');
+    const unknown = tennisWeek([['1', Q1, 'pre', ['Quinn Quay', 'Ola Out']], ['4', R1, 'pre', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 1 } }]]]);
+    delete unknown.events[0].groupings[0].competitions[0].status; // ESPN sent no status for the qualifying match
+    const first = await readNames(unknown);
+    const recovered = tennisWeek([['1', Q1, 'pre', ['Quinn Quay', 'Ola Out']], ['4', R1, 'pre', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 1 } }]],
+        ['5', R1, 'pre', ['Gus Gone', 'Hal Hart'], [{}, { curatedRank: { current: 6 } }]]]);
+    const after = await readNames(recovered);
+    pe.reset();
+    const cold = await readNames(recovered);
+    assert.deepEqual(first, [['Qualifying 1st Round', 'Quinn Quay', 'Ola Out'], ['Round 1', 'Dan Direct', null]]);
+    assert.deepEqual(after, cold, 'no history: the same read gives the same names');
+    assert.deepEqual(cold, [['Qualifying 1st Round', 'Quinn Quay', 'Ola Out'], ['Round 1', 'Dan Direct', null], ['Round 1', null, 'Hal Hart']],
+        'the seeded direct entrants are shown; an unseeded one is withheld whatever the qualifying looks like');
+});
+
+test('1001: a cold start names a Round 1 slot only by its seed, even with every qualifying match listed and scheduled', async () => {
+    pe.reset();
+    assert.deepEqual(await readNames(tennisWeek([['1', Q1, 'pre', ['Quinn Quay', 'Ola Out']], ['2', Q1, 'pre', ['Pat Pend', 'Rex Rival']],
+        ['4', R1, 'pre', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 1 } }]], ['5', R1, 'pre', ['Fay New', 'Gus Gone']]])),
+        [['Qualifying 1st Round', 'Quinn Quay', 'Ola Out'], ['Qualifying 1st Round', 'Pat Pend', 'Rex Rival'], ['Round 1', 'Dan Direct', null], ['Round 1', null, null]]);
+    // no qualifying listed: likewise; a seed with a Q / LL marker, or a seeded player of a qualifying round, is withheld
+    pe.reset();
+    assert.deepEqual(await readNames(tennisWeek([['4', R1, 'post', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 1 } }]],
+        ['5', R1, 'post', ['Fay New', 'Gus Gone (Q)'], [{}, { curatedRank: { current: 4 } }]]])), [['Round 1', 'Dan Direct', null], ['Round 1', null, null]]);
+    // the card's safePlayers (the front page's follows and the names route) by the same rule
+    const [card] = require('../server/services/sportIndividual').normalize(tennisWeek([['5', R1, 'post', ['Fay New', 'Gus Gone'], [{ curatedRank: { current: 2 } }]]]), 'ATP Tour', 'tennis/atp');
     assert.deepEqual([card.players, card.safePlayers], [['Fay New', 'Gus Gone'], ['Fay New']]);
 });

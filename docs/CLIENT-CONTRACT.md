@@ -1281,12 +1281,11 @@ on whenever ESPN fixtures are, as the other pages.
   ESPN's round id (1 the main draw's, 11 qualifying's; by its name, "Round 1", "1st Round", "Qualifying 1st Round",
   "Round Robin", only without an id; an id and name that disagree are not); in the main draw's opening round only a
   slot with no qualifier or lucky-loser marker (`Q` / `LL`), whose player plays in no qualifying round of the draw.
-  Since 0999 qualifying is a round with a qualifying id or a qualifying name (either), or a Q / LL marker, and the
-  server remembers each draw's qualifying players across its reads. Since 1000 every Round 1 slot needs direct-entry
-  evidence: ESPN's seed, an entry of DA / WC / SE / PR, or the player drawn in Round 1 in a read where the draw's
-  qualifying was listed and had never been read begun (a match once read live or over counts as begun after it drops
-  out). ESPN gives no proof that a draw has no qualifying, so an unseeded Round 1 player without such evidence is
-  unnamed (after a restart, until one is read). Since 1000 an event withheld for a final read too recently, while the
+  Since 1001 a main-draw Round 1 slot is named only with per-player evidence of a direct entry:
+  ESPN's seed, or an explicit entry of DA / WC / SE / PR (ESPN's tennis scoreboard sends no entry field, so in practice
+  the seed), and never with a Q / LL marker or when its player plays a qualifying round in the same read. Nothing is
+  inferred from the qualifying rounds or remembered across reads: an unseeded Round 1 player is unnamed while results
+  are withheld. Since 1000 an event withheld for a final read too recently, while the
   collector's delayed view is not over, also reads each match's and bout's `status` as `scheduled`. Never take the
   first round present as the opening one:
   ESPN's week may list a draw from Round 2 on. Golf's field and UFC's fighters keep their names (by name, without
