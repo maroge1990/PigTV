@@ -1283,7 +1283,7 @@ on whenever ESPN fixtures are, as the other pages.
   slot with no qualifier or lucky-loser marker (`Q` / `LL`), whose player plays in no qualifying round of the draw.
   Since 1001 a main-draw Round 1 slot is named only with per-player evidence of a direct entry:
   ESPN's seed, or an explicit entry of DA / WC / SE / PR (ESPN's tennis scoreboard sends no entry field, so in practice
-  the seed), and never when its player has a Q / LL marker on any match of the draw (since 1002), or plays a
+  the seed), and never when its player has a Q / LL marker on any match of the draw (since 1002; the same player by ESPN id when both records have one, else by name, since 1003), or plays a
   qualifying round, in the same read. Nothing is
   inferred from the qualifying rounds or remembered across reads: an unseeded Round 1 player is unnamed while results
   are withheld. Since 1000 an event withheld for a final read too recently, while the

@@ -575,6 +575,14 @@ test('1002: a Q / LL marker on another match of the draw in the same read withho
     assert.deepEqual(await readNames(byName), [['Round 1', null, null], ['Round 2', null, null]]);
 });
 
+test('1003: a Q marker on a different player of the same name (another ESPN id) never withholds a seeded Round 1 slot', async () => {
+    pe.reset();
+    // two Alex Lees: the seeded direct entrant (id 901) and a qualifier (id 902) in Round 2; ids decide, not the name
+    const week = tennisWeek([['5', R1, 'post', ['Alex Lee', 'Fay New'], [{ id: '901', curatedRank: { current: 4 } }]],
+        ['6', { id: '2', displayName: 'Round 2' }, 'pre', ['Dan Direct', 'Alex Lee (Q)'], [{}, { id: '902' }]]]);
+    assert.deepEqual(await readNames(week), [['Round 1', 'Alex Lee', null], ['Round 2', null, null]]);
+});
+
 test('1001: a cold start names a Round 1 slot only by its seed, even with every qualifying match listed and scheduled', async () => {
     pe.reset();
     assert.deepEqual(await readNames(tennisWeek([['1', Q1, 'pre', ['Quinn Quay', 'Ola Out']], ['2', Q1, 'pre', ['Pat Pend', 'Rex Rival']],

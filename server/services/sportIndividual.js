@@ -137,9 +137,15 @@ function knownBefore(event) {
         const classes = new Map(comps.map(c => [c, roundClass(c.round)]));
         // 1002: a player (by id or name) of a qualifying round, or with a Q / LL marker on any match of the draw in this
         // read, is never shown in Round 1
-        const qual = new Set([...comps.filter(c => classes.get(c).qualifying).flatMap(competitorsOf),
-            ...comps.flatMap(competitorsOf).filter(marked)].flatMap(slotKeys));
-        const direct = (x) => !marked(x) && !slotKeys(x).some(k => qual.has(k)) && directMarked(x);
+        const qual = [...comps.filter(c => classes.get(c).qualifying).flatMap(competitorsOf),
+            ...comps.flatMap(competitorsOf).filter(marked)].map(slotKeys);
+        // 1003: the same player when both records carry ESPN ids and they agree; by name only when either has no id
+        const same = (a, b) => {
+            const ia = a.find(k => k.startsWith('id:')), ib = b.find(k => k.startsWith('id:'));
+            if (ia && ib) return ia === ib;
+            return a.some(k => k.startsWith('name:') && b.includes(k));
+        };
+        const direct = (x) => { const keys = slotKeys(x); return !marked(x) && !qual.some(q => same(keys, q)) && directMarked(x); };
         for (const c of comps) {
             const { opening, qualifying } = classes.get(c);
             out.set(c, competitorsOf(c).map(x => opening && (qualifying || direct(x))));
