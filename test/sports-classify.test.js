@@ -595,3 +595,25 @@ test('504 S6: "UEFA Europa League Soccer - Olympique Lyonnais vs. Union SG" join
         teamsAliases: [teamAliasSides(lyon), teamAliasSides(usg)], coverage: { from: kickOff - 86400000, to: kickOff + 86400000, at: kickOff } };
     assert.equal(classify.fixtureVerdict(a, data, kickOff)?.live, true);
 });
+
+// Codex 504 round 1 (high): parseSide drops "Womens" (a league word) before the club-name rule saw it, so a women's listing
+// joined the senior card (and a team recording rule could record it under the senior game's id).
+test('504 S6 Codex: a women\'s, youth or reserve listing never joins the first team\'s card by its long or short name', () => {
+    const dashboard = load('services/sportsDashboard');
+    const { teamAliases } = load('services/sportsScoresEspn');
+    const side = (n) => classify.parseSide(n);
+    for (const [guide, espn] of [['Olympique Lyonnais Womens', 'Lyon'], ['Paris Saint-Germain Womens', 'Paris Saint-Germain'],
+        ['Olympique Lyonnais U19', 'Lyon'], ['Olympique Lyonnais Ladies', 'Lyon']]) {
+        assert.equal(side(guide).squad === '', false, guide);
+        assert.ok(!classify.clubNameMatch(side(guide), side(espn)), `${guide} !~ ${espn}`);
+        assert.ok(!classify.clubNameMatch(side(espn), side(guide)), `${espn} !~ ${guide}`);
+    }
+    assert.ok(classify.clubNameMatch(side('Olympique Lyonnais Womens'), side('Lyon Women')), 'the same squad still matches');
+    const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
+    const kickOff = Date.parse('2026-12-10T20:00Z');
+    const card = { id: 'espn:soccer/fra.1:1', league: 'Ligue 1', title: 'Lyon v Paris Saint-Germain', start: kickOff, end: null, format: null, session: null,
+        competitors: [{ id: 'a', name: 'Lyon', aliases: teamAliases(club('Lyon', 'LYON')) }, { id: 'b', name: 'Paris Saint-Germain', aliases: teamAliases(club('Paris Saint-Germain', 'PSG')) }] };
+    const title = 'Ligue 1: Olympique Lyonnais Womens v Paris Saint-Germain Womens';
+    const airing = { id: 'w', league: 'Ligue 1', title, kind: 'event', start: kickOff, end: kickOff + 2 * 3600000 };
+    assert.deepEqual(dashboard.matchBroadcasts([card], [airing]).get(card.id), []);
+});

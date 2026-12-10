@@ -244,6 +244,9 @@ const LEAGUE_TOKENS = new Set(LEAGUES.flatMap(l => l.aliases).filter(a => !a.inc
 /** One side of a match-up: its tokens (for matching) and its name (for display), or null if it isn't team-like. */
 function parseSide(raw) {
     let parts = raw.replace(/[()[\]{}]/g, ' ').split(/\s+/).map(p => p.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}.]+$/gu, '')).filter(Boolean);
+    // Codex 504 round 1 (high): a women's, youth or reserve squad's word is read before "Womens" and league words are
+    // dropped, so the looser club-name rule (clubNameMatch) can still tell the squads apart
+    const squad = squadOf(parts.flatMap(p => normText(foldText(p)).split(' ')));
     const kept = [];
     for (let i = 0; i < parts.length; i++) {
         const p = parts[i];
@@ -260,7 +263,7 @@ function parseSide(raw) {
     const abbr = parts.length === 1 && /^[A-Z]{2,4}$/.test(parts[0]);
     // The first letters of its words as bits: teamMatch() needs one side's within the other's.
     const mask = tokens.reduce((m, t) => m | (1 << (t.charCodeAt(0) % 31)), 0);
-    return { tokens, abbr, mask, name: parts.join(' ') };
+    return { tokens, abbr, mask, name: parts.join(' '), squad };
 }
 
 /** [sideA, sideB] of the first segment that reads "A v B" (v, vs, vs., at, @, x), or null. */
@@ -314,7 +317,16 @@ function teamMatch(a, b) {
 const CLUB_WORDS = new Set(['fc', 'afc', 'sc', 'cf', 'club', 'olympique', 'olympic', 'royale', 'royal', 'union']);
 const SAINT = new Map([['st', 'saint'], ['ste', 'sainte']]);
 // A women's, youth or reserve side is never the first team by this looser rule.
-const SQUAD_WORD_RE = /^(?:women|womens|woman|ladies|femmes?|feminin[ea]?s?|u\d\d|reserves?|ii|b)$/;
+const SQUAD_WORD_RE = /^(?:women|womens|woman|ladies|femmes?|feminin[ea]?s?|w|u\d\d|reserves?|ii|b)$/;
+/** A name's squad: "women", "u19"…, "reserves", or "" for a first team (each word read through SQUAD_WORD_RE). */
+function squadOf(words) {
+    const out = new Set();
+    for (const w of words) {
+        if (!SQUAD_WORD_RE.test(w)) continue;
+        out.add(/^u\d\d$/.test(w) ? w : /^(?:reserves?|ii|b)$/.test(w) ? 'reserves' : 'women');
+    }
+    return [...out].sort().join(' ');
+}
 const wordForm = (x, y) => x === y || (x.length >= 4 && y.length >= x.length + 2 && y.startsWith(x))
     || (y.length >= 4 && x.length >= y.length + 2 && x.startsWith(y));
 const clubWordsCache = new WeakMap(); // alias sides are kept and compared again on every resolve
@@ -322,7 +334,8 @@ function clubWords(side) {
     let words = clubWordsCache.get(side);
     if (!words) {
         const all = side.tokens.map(t => SAINT.get(t) || t);
-        words = { all, own: all.filter(t => !CLUB_WORDS.has(t)), squad: all.filter(t => SQUAD_WORD_RE.test(t)).sort().join(' ') };
+        words = { all, own: all.filter(t => !CLUB_WORDS.has(t) && !SQUAD_WORD_RE.test(t)),
+            squad: typeof side.squad === 'string' ? side.squad : squadOf(all) };
         clubWordsCache.set(side, words);
     }
     return words;
