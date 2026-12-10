@@ -70,7 +70,8 @@ const LEAGUES = [
     ['Scottish Premiership', ['scottish premiership', 'spfl', 'spfl premiership', 'cinch premiership', 'william hill premiership']],
     ['Eredivisie', ['eredivisie']],
     ['WSL', ['wsl', 'womens super league', 'barclays wsl', 'barclays womens super league', 'fa wsl']],
-    ['Conference League', ['conference league', 'europa conference league', 'uefa conference league', 'uecl']],
+    // 504 S6: TNT Sports writes "Live UCoL: <home> v <away>".
+    ['Conference League', ['conference league', 'europa conference league', 'uefa conference league', 'uecl', 'ucol']],
     ['Champions League', ['champions league', 'uefa champions league', 'ucl']],
     ['Europa League', ['europa league', 'uefa europa league', 'uel']],
     // Groups (D-41): every national-team competition, women's first. Never the bare "world cup" (cricket and rugby
@@ -303,6 +304,47 @@ function teamMatch(a, b) {
     if (b.abbr) return abbrMatch(b.tokens[0], a.tokens);
     const [s, l] = a.tokens.length <= b.tokens.length ? [a.tokens, b.tokens] : [b.tokens, a.tokens];
     return s.every(x => l.some(y => tokenMatch(x, y)));
+}
+// 504 S6: a club's long and short names, which guides and ESPN mix ("Olympique Lyonnais" ~ ESPN's "Lyon", "Union SG" ~
+// "Union St.-Gilloise"). Words every club name may carry are left out, "St"/"Ste" read as "Saint"/"Sainte", and then either
+// the same first word with the rest by its initials ("Union SG"), or as many words left on each side, each one the other's
+// or its longer form ("lyon" ~ "lyonnais": 4+ letters then 2+ more, so never "Bayer" ~ "Bayern"). Every word must pair: so
+// "Manchester United" is never "Manchester City", nor "Union Berlin" "Union SG", and a name inside a longer one (a nickname,
+// "Packers de Green Bay", or "Lyon (Replay)") is left to the joins that guard those. No single letters, no abbreviations.
+const CLUB_WORDS = new Set(['fc', 'afc', 'sc', 'cf', 'club', 'olympique', 'olympic', 'royale', 'royal', 'union']);
+const SAINT = new Map([['st', 'saint'], ['ste', 'sainte']]);
+// A women's, youth or reserve side is never the first team by this looser rule.
+const SQUAD_WORD_RE = /^(?:women|womens|woman|ladies|femmes?|feminin[ea]?s?|u\d\d|reserves?|ii|b)$/;
+const wordForm = (x, y) => x === y || (x.length >= 4 && y.length >= x.length + 2 && y.startsWith(x))
+    || (y.length >= 4 && x.length >= y.length + 2 && x.startsWith(y));
+const clubWordsCache = new WeakMap(); // alias sides are kept and compared again on every resolve
+function clubWords(side) {
+    let words = clubWordsCache.get(side);
+    if (!words) {
+        const all = side.tokens.map(t => SAINT.get(t) || t);
+        words = { all, own: all.filter(t => !CLUB_WORDS.has(t)), squad: all.filter(t => SQUAD_WORD_RE.test(t)).sort().join(' ') };
+        clubWordsCache.set(side, words);
+    }
+    return words;
+}
+/** "Union SG" ~ "Union Saint Gilloise": the same first word, then a 2-4 letter code that is the rest's initials. */
+function initialsMatch(a, b) {
+    if (a.length !== 2 || b.length !== a[1].length + 1 || a[1].length < 2 || a[1].length > 4 || a[0] !== b[0]) return false;
+    for (let i = 1; i < b.length; i++) if (b[i][0] !== a[1][i - 1]) return false;
+    return true;
+}
+function clubNameMatch(a, b) {
+    if (a.abbr || b.abbr) return false;
+    const ca = clubWords(a), cb = clubWords(b);
+    if (ca.squad !== cb.squad) return false;
+    if (initialsMatch(ca.all, cb.all) || initialsMatch(cb.all, ca.all)) return true;
+    if (!ca.own.length || ca.own.length !== cb.own.length) return false;
+    const used = new Set();
+    return ca.own.every(x => {
+        if (x.length < 2) return false;
+        const i = cb.own.findIndex((y, j) => !used.has(j) && wordForm(x, y));
+        return i >= 0 && used.add(i);
+    });
 }
 /** The same pair of teams, in either order. */
 function pairMatch(p, q) {
@@ -789,7 +831,7 @@ function espnWhen(ms, tz) {
 }
 
 /** Does any of a fixture team's alias "sides" (parseSide of its displayName/shortDisplayName/…) match this airing side? */
-const aliasHit = (aliases, side) => aliases.some(alias => teamMatch(side, alias));
+const aliasHit = (aliases, side) => aliases.some(alias => teamMatch(side, alias) || clubNameMatch(side, alias));
 /** The fixture's two teams (each already an array of alias-sides) against the airing's pair, either order. */
 const fixtureTeamsMatch = (aliasesA, aliasesB, teams) =>
     (aliasHit(aliasesA, teams[0]) && aliasHit(aliasesB, teams[1])) || (aliasHit(aliasesA, teams[1]) && aliasHit(aliasesB, teams[0]));
@@ -1039,7 +1081,7 @@ function finishItem(item) {
 
 module.exports = {
     LEAGUES, normText, canonicalLeague, detectLeague, teamFollow,
-    parseTitle, parseSession, parseMatchup, parseSide, parseDates, teamMatch, pairMatch,
+    parseTitle, parseSession, parseMatchup, parseSide, parseDates, teamMatch, pairMatch, clubNameMatch,
     classifyKind, channelTokens, loopedProgrammes, mergeAirings, cleanTitle,
     // 0152
     FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock, resolveLive,

@@ -540,3 +540,58 @@ test('#291: every catalogue league compiles to a league follow, so the event lis
     assert.deepEqual(list.filter(k => !k.league || k.team || k.re).map(k => k.keyword), []);
     assert.deepEqual(list.filter(k => k.league !== k.keyword).map(k => k.keyword), [], 'each the canonical league itself');
 });
+
+// 504 S6: two live games had no channel: TNT Sports' "UCoL" was not the Conference League, and CBS Sports Network's long club
+// names ("Olympique Lyonnais", "Union SG") were not ESPN's "Lyon" and "Union St.-Gilloise".
+test('504 S6: "Live UCoL: <home> v <away>" is the Conference League, and UCoL is no team\'s word', () => {
+    const title = 'Live UCoL: Crystal Palace v Strasbourg';
+    assert.equal(classify.detectLeague(title), 'Conference League');
+    assert.equal(classify.canonicalLeague('UCoL'), 'Conference League');
+    assert.deepEqual(classify.parseMatchup(title).map(t => t.name), ['Crystal Palace', 'Strasbourg']);
+    assert.equal(classify.detectLeague('UEFA Europa League Soccer - Olympique Lyonnais vs. Union SG'), 'Europa League');
+});
+
+test('504 S6: a club\'s long or short name matches ESPN\'s, and a same-league neighbour never does', () => {
+    const side = (n) => classify.parseSide(n);
+    const yes = [['Olympique Lyonnais', 'Lyon'], ['Union SG', 'Union St.-Gilloise'], ['Union Saint-Gilloise', 'Union St.-Gilloise'],
+        ['Royal Antwerp', 'Antwerp'], ['Olympique Lyonnais', 'Olympique Lyon'], ['Saint-Etienne', 'St Etienne']];
+    for (const [guide, espn] of yes) {
+        assert.ok(classify.clubNameMatch(side(guide), side(espn)), `${guide} ~ ${espn}`);
+        assert.ok(classify.clubNameMatch(side(espn), side(guide)), `${espn} ~ ${guide}`);
+    }
+    const no = [['Manchester United', 'Manchester City'], ['Real Madrid', 'Real Sociedad'], ['Union Berlin', 'Union St.-Gilloise'],
+        ['Union Berlin', 'Union SG'], ['Bayern', 'Bayer Leverkusen'], ['Olympique Lyonnais', 'Olympique Marseille'],
+        ['Atletico Madrid', 'Real Madrid'], ['Lyon Women', 'Lyon'], ['Lyon (Replay)', 'Lyon'], ['Manchester', 'Manchester City'],
+        ['Union', 'Union St.-Gilloise']];
+    for (const [guide, espn] of no) {
+        assert.ok(!classify.clubNameMatch(side(guide), side(espn)), `${guide} !~ ${espn}`);
+        assert.ok(!classify.clubNameMatch(side(espn), side(guide)), `${espn} !~ ${guide}`);
+    }
+});
+
+test('504 S6: "UEFA Europa League Soccer - Olympique Lyonnais vs. Union SG" joins ESPN\'s Lyon v Union St.-Gilloise card and is live', () => {
+    const dashboard = load('services/sportsDashboard');
+    const { teamAliases } = load('services/sportsScoresEspn');
+    const { teamAliasSides } = load('services/sportsFixtures');
+    const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
+    const lyon = club('Lyon', 'LYON'), usg = club('Union St.-Gilloise', 'USG');
+    const kickOff = Date.parse('2026-12-10T20:00Z');
+    const title = 'UEFA Europa League Soccer - Olympique Lyonnais vs. Union SG';
+    const league = classify.detectLeague(title);
+    const card = (id, a, b) => ({ id, league: 'Europa League', title: `${a.displayName} v ${b.displayName}`, start: kickOff, end: null,
+        format: null, session: null, competitors: [{ id: `${id}a`, name: a.displayName, aliases: teamAliases(a) },
+            { id: `${id}b`, name: b.displayName, aliases: teamAliases(b) }] });
+    const games = [card('espn:soccer/uefa.europa:1', lyon, usg), card('espn:soccer/uefa.europa:2', club('Union Berlin', 'FCU'), club('Real Sociedad', 'RSO'))];
+    const airing = { id: 'cbssn', league, title, kind: 'event', start: kickOff, end: kickOff + 2 * 3600000 };
+    const found = dashboard.matchBroadcasts(games, [airing]);
+    assert.deepEqual(found.get('espn:soccer/uefa.europa:1').map(e => e.id), ['cbssn']);
+    assert.deepEqual(found.get('espn:soccer/uefa.europa:2'), []);
+    for (const other of [`${title} (Replay)`, 'UEFA Europa League Soccer - Olympique Lyonnais Women vs. Union SG Women']) {
+        assert.deepEqual(dashboard.matchBroadcasts(games, [{ ...airing, title: other }]).get('espn:soccer/uefa.europa:1'), [], other);
+    }
+    // ESPN's live check finds the same fixture (not "no such game").
+    const a = { start: kickOff, end: kickOff + 2 * 3600000, league, flags: 0, parsed: classify.parseTitle(title) };
+    const data = { fixtures: [{ start: kickOff, end: null, teamsAliases: [teamAliasSides(lyon), teamAliasSides(usg)] }],
+        teamsAliases: [teamAliasSides(lyon), teamAliasSides(usg)], coverage: { from: kickOff - 86400000, to: kickOff + 86400000, at: kickOff } };
+    assert.equal(classify.fixtureVerdict(a, data, kickOff)?.live, true);
+});

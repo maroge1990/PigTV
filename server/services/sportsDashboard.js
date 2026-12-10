@@ -137,7 +137,17 @@ function sameGame(prepared, parsed) {
     return (parsed.pairs || (parsed.pair ? [parsed.pair] : [])).some(pair => {
         const a = pair[0].tokens.join(' '), b = pair[1].tokens.join(' ');
         return (prepared.sides[0].has(a) && prepared.sides[1].has(b)) || (prepared.sides[0].has(b) && prepared.sides[1].has(a));
-    }) || (!isCricket(game.league) && namedByNickname(prepared, parsed));
+    }) || (!isCricket(game.league) && (namedByClubNames(prepared, parsed) || namedByNickname(prepared, parsed)));
+}
+// 504 S6: failing the exact names, each guide side one team's long or short club name (sportsClassify.clubNameMatch:
+// "Olympique Lyonnais vs. Union SG" is ESPN's "Lyon" v "Union St.-Gilloise"); matchBroadcasts still joins one game only.
+function namedByClubNames(prepared, parsed) {
+    if (!prepared.aliasSides) prepared.aliasSides = prepared.game.competitors.map(c => (Array.isArray(c.aliases) ? c.aliases : [])
+        .map(a => (typeof a === 'string' ? classify.parseSide(a) : null)).filter(Boolean));
+    const [one, two] = prepared.aliasSides;
+    const hit = (aliases, side) => aliases.some(alias => classify.clubNameMatch(side, alias));
+    return (parsed.pairs || (parsed.pair ? [parsed.pair] : [])).some(([a, b]) =>
+        (hit(one, a) && hit(two, b)) || (hit(one, b) && hit(two, a)));
 }
 // #296: a guide title in another language ("Packers de Green Bay c. Bears de Chicago", RDS) with no listing in ESPN's
 // words names each team by its nickname. Failing the pair above, a title (or one listing's title) joins when it names
