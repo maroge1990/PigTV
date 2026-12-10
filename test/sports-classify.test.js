@@ -636,3 +636,30 @@ test('504 S6 Codex round 2: a squad named outside the match-up keeps a women\'s 
     const [a] = classify.parseMatchup('Serie B: Sampdoria v Palermo');
     assert.equal(a.squad, '');
 });
+
+// Codex fix check of 1015 (high): through the guide pipeline the merged event's display title drops "[W]", so its
+// unmarked pair joined the senior card by the club-name rule; the squad any listing names is now the event's.
+test('504 S6 Codex fix check: a [W] / (W) listing stays off the senior card through eventsFromProgrammes and matchBroadcasts', () => {
+    const dashboard = load('services/sportsDashboard');
+    const sportsEvents = load('services/sportsEvents');
+    const { teamAliases } = load('services/sportsScoresEspn');
+    const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
+    const kickOff = Date.parse('2026-12-10T20:00Z');
+    const card = { id: 'espn:soccer/fra.1:1', league: 'Ligue 1', title: 'Lyon v Paris Saint-Germain', start: kickOff, end: null, format: null, session: null,
+        competitors: [{ id: 'a', name: 'Lyon', aliases: teamAliases(club('Lyon', 'LYON')) }, { id: 'b', name: 'Paris Saint-Germain', aliases: teamAliases(club('Paris Saint-Germain', 'PSG')) }] };
+    const run = (title) => {
+        const channels = [{ key: '1:a', tvgId: 'ch', name: 'beIN Sports 1', order: 0, sportChannel: true, sourceId: 1, id: '1:a' }];
+        const progs = [{ channel_id: 'ch', title, categories: '["Sport","Soccer"]', start_time: kickOff - 5 * 60000, end_time: kickOff + 2 * 3600000 }];
+        // the event's league as the guide's league reading gives it with Ligue 1 followed (here: no fixtures, "Soccer")
+        const events = sportsEvents.eventsFromProgrammes(channels, progs, []).filter(e => e.kind === 'event').map(e => ({ ...e, league: 'Ligue 1' }));
+        return { events, joined: dashboard.matchBroadcasts([card], events).get(card.id) };
+    };
+    for (const title of ['Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]', '(W) Ligue 1: Olympique Lyonnais v Paris Saint-Germain']) {
+        const { events, joined } = run(title);
+        assert.ok(events.length, `${title}: an event`);
+        assert.deepEqual(joined, [], title);
+    }
+    const control = run('Ligue 1: Olympique Lyonnais v Paris Saint-Germain');
+    assert.ok(control.events.length);
+    assert.deepEqual(control.joined.map(e => e.title).length, 1, 'the senior listing still joins');
+});

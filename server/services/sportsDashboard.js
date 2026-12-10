@@ -81,10 +81,14 @@ function prepareEvent(event) {
     // listings' titles (aliases) may name the teams as ESPN does. Each distinct pair is tried.
     const titles = [event.title, ...(Array.isArray(event.aliases) ? event.aliases.slice(0, 20) : [])];
     const pairs = [], seen = new Set();
-    for (const t of titles) {
-        const pair = typeof t === 'string' ? classify.parseMatchup(t) : null;
-        const key = pair && pair.map(side => side.tokens.join(' ')).join('\u0001');
-        if (pair && !seen.has(key)) { seen.add(key); pairs.push(pair); }
+    const parsed = titles.map(t => (typeof t === 'string' ? classify.parseMatchup(t) : null)).filter(Boolean);
+    // Codex fix check of 1015 (high): the display title can drop a listing's squad marker ("[W]"): a squad any of the
+    // airing's titles names is every pair's, so no unmarked pair lets the club-name rule join the first team's card
+    const squad = parsed.flat().map(side => side.squad).find(Boolean) || '';
+    for (const pair of parsed) {
+        if (squad) for (const side of pair) if (!side.squad) side.squad = squad;
+        const key = pair.map(side => side.tokens.join(' ')).join('\u0001');
+        if (!seen.has(key)) { seen.add(key); pairs.push(pair); }
     }
     return { event, pair: pairs[0] || null, pairs,
         title: SESSIONS.has(event.league) ? sessionTitle(event.league, event.title) : null,
