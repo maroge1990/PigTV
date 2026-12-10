@@ -93,8 +93,8 @@ function playersOf(competitions) {
  *    of a direct entry: ESPN's seed (`curatedRank.current`: a qualifier is never seeded) or an explicit entry of
  *    DA / WC / SE / PR. ESPN's tennis scoreboard as captured carries no entry field, so in practice it is the seed. It
  *    is never inferred from the qualifying rounds (listed or not, begun or not: a read may be partial), nothing is
- *    remembered across reads, and a slot with a Q / LL marker, or whose player plays a qualifying round of the same
- *    read, is withheld even when seeded. An unseeded Round 1 name is therefore withheld while results are;
+ *    remembered across reads, and a slot whose player has a Q / LL marker on any match of the draw, or plays a
+ *    qualifying round, in the same read (1002), is withheld even when seeded. An unseeded Round 1 name is therefore withheld while results are;
  *  - every later round's slots are not.
  */
 const OPENING_NAME = /^(?:qualifying\s+)?(?:round\s+1|1st\s+round|first\s+round)$|^round[\s-]+robin$/i;
@@ -123,7 +123,8 @@ function marked(x) {
 }
 // a competitor's identities: ESPN's id (never a TBD's negative one) and each name
 const slotKeys = (x) => [...(x?.id !== undefined && x?.id !== null && !String(x.id).startsWith('-') ? [`id:${x.id}`] : []),
-    ...namesOf(x).map(n => `name:${personKey(n)}`)];
+    // 1002: a name's trailing "(Q)" / "(LL)" marker is not part of who it is
+    ...namesOf(x).map(n => `name:${personKey(n.replace(/\s*\((?:q|ll)\)\s*$/i, ''))}`)];
 const DIRECT_ENTRY = /^\(?(?:da|wc|se|pr|direct(?:\s+acceptance)?|wild\s*card|special\s+exempt|protected\s+ranking)\)?$/i;
 const directMarked = (x) => Number.isInteger(x?.curatedRank?.current)
     || [x?.entry, x?.entryStatus, x?.athlete?.entry].some(v => typeof v === 'string' && DIRECT_ENTRY.test(v.trim()));
@@ -134,8 +135,10 @@ function knownBefore(event) {
     for (const g of Array.isArray(event?.groupings) ? event.groupings : []) {
         const comps = (Array.isArray(g?.competitions) ? g.competitions : []).filter(c => c && typeof c === 'object');
         const classes = new Map(comps.map(c => [c, roundClass(c.round)]));
-        // a player of a qualifying round (by id or name) or with a Q / LL marker in this read is never shown in Round 1
-        const qual = new Set(comps.filter(c => classes.get(c).qualifying).flatMap(competitorsOf).flatMap(slotKeys));
+        // 1002: a player (by id or name) of a qualifying round, or with a Q / LL marker on any match of the draw in this
+        // read, is never shown in Round 1
+        const qual = new Set([...comps.filter(c => classes.get(c).qualifying).flatMap(competitorsOf),
+            ...comps.flatMap(competitorsOf).filter(marked)].flatMap(slotKeys));
         const direct = (x) => !marked(x) && !slotKeys(x).some(k => qual.has(k)) && directMarked(x);
         for (const c of comps) {
             const { opening, qualifying } = classes.get(c);

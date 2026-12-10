@@ -564,6 +564,17 @@ test('1001 (b): an unknown qualifying status latches nothing: once the feed reco
         'the seeded direct entrants are shown; an unseeded one is withheld whatever the qualifying looks like');
 });
 
+test('1002: a Q / LL marker on another match of the draw in the same read withholds the seeded Round 1 slot', async () => {
+    pe.reset();
+    // Gus is seeded in Round 1, but his Round 2 record says "(Q)" (by id; and by name for a record without one)
+    const week = tennisWeek([['4', R1, 'post', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 1 } }]],
+        ['5', R1, 'post', ['Gus Gone', 'Fay New'], [{ curatedRank: { current: 4 } }]], ['6', { id: '2', displayName: 'Round 2' }, 'pre', ['Dan Direct', 'Gus Gone'], [{}, { entry: 'Q' }]]]);
+    assert.deepEqual(await readNames(week), [['Round 1', 'Dan Direct', null], ['Round 1', null, null], ['Round 2', null, null]]);
+    pe.reset();
+    const byName = tennisWeek([['5', R1, 'post', ['Gus Gone', 'Fay New'], [{ curatedRank: { current: 4 } }]], ['6', { id: '2', displayName: 'Round 2' }, 'pre', ['Dan Direct', 'Gus Gone (Q)'], [{}, { id: undefined }]]]);
+    assert.deepEqual(await readNames(byName), [['Round 1', null, null], ['Round 2', null, null]]);
+});
+
 test('1001: a cold start names a Round 1 slot only by its seed, even with every qualifying match listed and scheduled', async () => {
     pe.reset();
     assert.deepEqual(await readNames(tennisWeek([['1', Q1, 'pre', ['Quinn Quay', 'Ola Out']], ['2', Q1, 'pre', ['Pat Pend', 'Rex Rival']],
