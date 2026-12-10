@@ -31,7 +31,10 @@ const TIMEOUT_MS = 10000;
 // results; short of results, more ahead
 const MAX_FINISHED = 5, MAX_EVENTS = 9;
 const F1_TITLE_WORDS = ['formula 1', 'formula one', 'f1', 'grand prix'];
-const F1_POINTS = new Set(['race', 'sprint']); // sportPageF1's POINTS: the sessions that score championship points
+const F1_POINTS = new Set(['race', 'sprint']);
+// 504 (S4): F1's series logo, ESPN's (racing/f1/scoreboard leagues[0].logos), through the logo cache: the art of a race or
+// weekend that has no circuit map, and the follow's own (`follow.seriesLogo`)
+const F1_LOGO = 'https://a.espncdn.com/combiner/i?img=/i/teamlogos/leagues/500/f1.png'; // sportPageF1's POINTS: the sessions that score championship points
 const ONGOING = new Set(['live', 'break', 'suspended']);
 const TEAM_FAMILIES = new Set(['soccer', 'australian-football', 'rugby-league', 'rugby', 'basketball', 'baseball', 'hockey', 'football']);
 const NATIONAL = new Set(['Internationals', "Women's Internationals", 'Cricket', "Women's Cricket", 'Rugby Championship', 'Six Nations', 'Rugby World Cup']);
@@ -504,9 +507,11 @@ async function f1Banner(follow, ctx) {
         const fromCard = card ? cardStatus(card, now) : null;
         return fromCard || (s.status === 'done' ? 'finished' : s.status === 'live' ? 'live' : 'scheduled');
     };
+    let seriesLogo = null;
+    try { seriesLogo = src.registerImage(F1_LOGO) || null; } catch { seriesLogo = null; }
     const raceEvent = ({ id, name, start, end, status, logo, venue, result, sessions, spans }) => {
         const card = f1Cards.get(id);
-        return { id, name, short: shortRace(name), logo: logo || null, start, end: end ?? null, status, competition: null, venue: venue || null,
+        return { id, name, short: shortRace(name), logo: logo || seriesLogo, start, end: end ?? null, status, competition: null, venue: venue || null,
             channel: str(card?.channels?.[0]?.name), result, score: null, ...(card?.recording ? { recording: card.recording } : {}),
             sessions, match: { id, card, start, end: end ?? null, status, names: [], f1: { spans: spans || [[start, end ?? start + 2 * HOUR_MS]], wide: !spans } } };
     };
@@ -553,7 +558,7 @@ async function f1Banner(follow, ctx) {
     // Codex round 6 (medium): the season guard is C-AA's F1 page's own classifier (sportDue.F1_SEASON: F1 named, other
     // series never); F1_GUIDE_WORDS' broader replay matching stays for the individual sessions (f1Fits)
     const { F1_SEASON } = require('./sportDue');
-    return { events, ladder, color, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_SEASON.words, exclude: F1_SEASON.exclude,
+    return { events, ladder, color, seriesLogo, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_SEASON.words, exclude: F1_SEASON.exclude,
         catalogAliases: F1_SEASON.catalogAliases, calendarTitles: F1_SEASON.calendarTitles, calendar: f1?.facts?.calendar || [], since, results: true } };
 }
 
@@ -596,8 +601,8 @@ function competitionUnwatched(index, { prefixes = [], words = [], since = null, 
  * history is incomplete, any event or session that is live or finished is unwatched or partial, or any recording of
  * the competition in its season is not fully watched.
  */
-function finish(rawFollow, { events, ladder, guard = null, color = null }, { spoilerFree, watches, now, schedules = [], catalog = null, catalogNames = null, catalogWords = null }) {
-    const follow = color ? { ...rawFollow, color } : rawFollow;
+function finish(rawFollow, { events, ladder, guard = null, color = null, seriesLogo = null }, { spoilerFree, watches, now, schedules = [], catalog = null, catalogNames = null, catalogWords = null }) {
+    const follow = { ...rawFollow, ...(color ? { color } : {}), ...(seriesLogo ? { seriesLogo } : {}) };
     const failed = watches === null;
     // Codex on r50-mainfix (high): the DVR's side, as on the sport pages (sportDue): every active schedule of a begun
     // event (each due one linked by game id, each one matched to its card on its own, never only C-R's pick), and a due

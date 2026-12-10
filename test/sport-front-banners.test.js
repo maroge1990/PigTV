@@ -107,7 +107,7 @@ test('banners follow C-R\'s follows order, each with its follow\'s kind; the ans
     assert.equal(out.spoilerFree, false);
     assert.equal(out.scores, 'fresh');
     assert.deepEqual(out.banners.map(b => b.follow), [
-        { name: 'Oscar Piastri', league: 'F1', sport: 'Motorsport', kind: 'driver', logo: null },
+        { name: 'Oscar Piastri', league: 'F1', sport: 'Motorsport', kind: 'driver', logo: null, seriesLogo: '/api/logo/2Ff1.png' },
         { name: 'Arsenal', league: 'EPL', sport: 'Football', kind: 'team', logo: '/api/logo/ars' },
         { name: 'Australia', league: 'Cricket', sport: 'Cricket', kind: 'national', logo: '/api/logo/aus' }]);
     const cricket = out.banners[2];
@@ -1023,4 +1023,18 @@ test('F1: an old MotoGP Grand Prix recording hides neither the banner ladder and
     const f1 = { ...moto, title: 'Formula 1: Qatar Grand Prix - Race' };
     assert.equal((await banners({ recordings: [f1] })).banners[0].ladder, null);
     assert.deepEqual(load('services/sportPageRec').apply('f1', f1Page().value, { spoilerFree: false, rows: [f1], schedules: [], rules: [] }, NOW).spoiler, { hidden: true, reason: 'unwatched' });
+});
+
+// 504 (S4): an F1 race or weekend with no art of its own (every one but the current weekend's circuit map) drew nothing; the
+// F1 series logo is the fallback, and the follow carries it. Fails on 1007: logo null, no seriesLogo.
+test('504 S4: F1 events with no circuit map carry the F1 series logo, through the logo cache; the follow has it too', async () => {
+    const seen = [];
+    const out = (await banners({ registerImage: (u) => { seen.push(u); return `/api/logo/${encodeURIComponent(u).slice(-8)}`; } })).banners[0];
+    assert.equal(out.follow.seriesLogo, '/api/logo/2Ff1.png');
+    assert.ok(seen.includes('https://a.espncdn.com/combiner/i?img=/i/teamlogos/leagues/500/f1.png'));
+    const weekend = out.events.find(e => e.sessions.length);
+    assert.equal(weekend.logo, '/api/logo/yas?size=3840', 'the circuit map stays first');
+    assert.ok(out.events.length > 1);
+    for (const e of out.events.filter(x => x !== weekend)) assert.equal(e.logo, '/api/logo/2Ff1.png', e.name);
+    assert.equal((await banners()).banners[1].follow.seriesLogo, undefined, 'a team has none');
 });
