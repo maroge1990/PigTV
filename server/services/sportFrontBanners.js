@@ -177,14 +177,15 @@ function defaultSources({ userId, now, events, ended }) {
  * their schedule, and those that name no game (a guide recording, matched to a game by its airing).
  */
 function watchIndex(rows) {
-    const byGame = new Map(), bySchedule = new Map(), unnamed = [];
+    const byGame = new Map(), bySchedule = new Map(), unnamed = [], guideNamed = [];
     const add = (map, key, r) => { if (!map.has(key)) map.set(key, []); map.get(key).push(r); };
     for (const r of rows || []) {
         if (!r || r.status === 'failed') continue;
         if (r.gameId) add(byGame, r.gameId, r); else unnamed.push(r);
+        if (String(r.gameId || '').startsWith('guide:')) guideNamed.push(r); // Codex 504 round 2: heldFor
         if (r.scheduled_id !== null && r.scheduled_id !== undefined) add(bySchedule, r.scheduled_id, r);
     }
-    return { byGame, bySchedule, unnamed };
+    return { byGame, bySchedule, unnamed, guideNamed };
 }
 
 const GAME_HOURS = 4; // a game with no end of its own: the airing it may be in (generous: more recordings match, fewer spoilers)
@@ -219,11 +220,27 @@ function unnamedFor(index, { card, start, end, names, f1 }, now) {
         if (f1 && f1Fits(r, f1, a, start, gameEnd)) return true;
         if (!keys.length || !(a.start < gameEnd && a.end > start)) return false;
         const title = ` ${norm(r.title)} `;
-        if (keys.some(k => title.includes(` ${k} `))) return true;
-        // Codex 504 round 1 (high): a title naming a side by another long or short form of its name ("Olympique Lyonnais
-        // v Inter" for ESPN's Lyon v Internazionale, a final from a competition not followed, no card) is the game's too
-        // (cautious: either side is enough)
-        return clubSidesHit(r.title, names);
+        return keys.some(k => title.includes(` ${k} `));
+    });
+}
+
+/**
+ * Codex 504 rounds 1 and 2 (high): recordings that only hold a game's result back, never its playback: they are not
+ * `watch.recordingId`. Over the game's time, a recording naming no game whose title's match-up names a side by another
+ * long or short form ("Inter v ..." for ESPN's Internazionale: a final of a competition not followed, from the
+ * all-competition schedule, with no card), and a guide recording (`guide:` game id, which no ESPN game carries) whose title
+ * names a side by any of its names or forms. Cautious: either side is enough.
+ */
+function heldFor(index, { start, end, names }, now) {
+    if (!Number.isFinite(start)) return [];
+    const gameEnd = Number.isFinite(end) && end > start ? end : start + GAME_HOURS * HOUR_MS;
+    const keys = (names || []).map(norm).filter(k => k.length >= 2);
+    if (!keys.length) return [];
+    return [...index.unnamed, ...index.guideNamed].filter(r => {
+        const a = airingOf(r, now);
+        if (!a || !(a.start < gameEnd && a.end > start)) return false;
+        const title = ` ${norm(r.title)} `;
+        return (String(r.gameId || '').startsWith('guide:') && keys.some(k => title.includes(` ${k} `))) || clubSidesHit(r.title, names);
     });
 }
 
@@ -291,14 +308,16 @@ function watchOf(index, target, now = Date.now()) {
         }
     }
     const list = [...found.values()].sort((a, b) => (a.part ?? 1) - (b.part ?? 1) || a.id - b.id);
+    // Codex 504 round 2 (high): recordings that only hold the result back (heldFor) are never the one played
+    const holding = heldFor(index, t, now).some(r => !found.has(r.id) && !r.watched);
     // Codex sign-off (high): C-R's recording for the card, begun (the game not scheduled), resolved on its own: no eligible
     // row for its schedule (or none for a recording C-R names without one) is a part not watched, whatever else matched
     const unresolved = Boolean(t.card?.recording) && Boolean(t.status) && t.status !== 'scheduled'
         && (scheduleId !== null && scheduleId !== undefined ? fromSchedule === 0 : !list.length);
-    if (!list.length) return unresolved ? { ...NO_WATCH, state: 'unwatched' } : { ...NO_WATCH };
+    if (!list.length) return unresolved || holding ? { ...NO_WATCH, state: 'unwatched' } : { ...NO_WATCH };
     const first = list[0];
     const anyWatched = list.some(r => r.watched || r.position_sec > 0);
-    const state = !unresolved && list.every(r => r.watched) ? 'watched' : anyWatched ? 'partial' : 'unwatched';
+    const state = !unresolved && !holding && list.every(r => r.watched) ? 'watched' : anyWatched ? 'partial' : 'unwatched';
     return { state, recordingId: first.id, positionSec: Number.isFinite(first.position_sec) ? first.position_sec : 0,
         durationSec: Number.isFinite(first.duration_sec) ? first.duration_sec : null };
 }

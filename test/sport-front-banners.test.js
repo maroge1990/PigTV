@@ -1135,3 +1135,26 @@ test('504 S5 Codex: a football schedule whose games ahead did not answer never s
         assert.equal((await mod.banners({ userId: 1, now: NOW, sources: s })).banners[0].offSeason, true, 'both read: off season');
     } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
 });
+
+// Codex 504 round 2 (high): a guide recording (`guide:` id) of a schedule-only final, and a one-club replay, must hold the
+// result back; neither may be the recording a client plays for the game.
+test('504 S2 Codex round 2: guide recordings and one-club replays hold a schedule-only final back, never as its recording', async () => {
+    const INT = { id: '110', displayName: 'Internazionale', abbreviation: 'INT' };
+    const at = NOW - 5 * DAY;
+    const final = { id: 'e91', date: new Date(at).toISOString(), league: { slug: 'uefa.champions' },
+        competitions: [{ id: 'c91', date: new Date(at).toISOString(), status: { type: { state: 'post', completed: true } },
+            competitors: [{ homeAway: 'home', team: ARS, score: { value: 2, displayValue: '2' }, winner: true },
+                { homeAway: 'away', team: INT, score: { value: 1, displayValue: '1' }, winner: false }] }] };
+    const gid = 'espn:soccer/uefa.champions:c91';
+    const guide = rec(91, 'guide:abc123', { scheduled_id: null, source_id: 9, channel_item_id: 'other', title: 'UCL: Inter v Arsenal', started_at: at - 600000, ended_at: at + 2 * H });
+    let e = arsenal(await banners({ schedule: [...sixFinals(), final], recordings: [guide] })).events.find(x => x.id === gid);
+    assert.equal(e.result, null);
+    assert.equal(e.score, null);
+    assert.equal(e.watch.recordingId, null, 'held back, not the game\'s recording');
+    assert.equal(arsenal(await banners({ schedule: [...sixFinals(), final], recordings: [{ ...guide, watched: true }] })).events.find(x => x.id === gid).result, 'W',
+        'watched: shown');
+    const replay = rec(92, null, { scheduled_id: null, source_id: 9, channel_item_id: 'other', title: 'Inter v Benfica (Replay)', started_at: at - 600000, ended_at: at + 2 * H });
+    e = arsenal(await banners({ schedule: [...sixFinals(), final], recordings: [replay] })).events.find(x => x.id === gid);
+    assert.equal(e.result, null, 'cautious: one club named is enough to hold it back');
+    assert.equal(e.watch.recordingId, null, 'but never offered to play');
+});
