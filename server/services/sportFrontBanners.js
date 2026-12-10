@@ -79,11 +79,38 @@ async function teamSchedule(leagues, name, now) {
     if (!teamId) return null;
     const path = pathsOf(league)[0];
     const base = require('./sportsScoresEspn').BASE; // ends with '/'
+    if (path.startsWith('soccer/')) {
+        const entry = await schedules.get(`soccer/all|${teamId}`, now, () => footballSchedule(base, path, teamId, league));
+        return entry ? entry.value : null;
+    }
     const entry = await schedules.get(`${path}|${teamId}`, now, async () => {
         const r = await fetcher.get(`${base}${path}/teams/${teamId}/schedule`);
         return r?.ok && Array.isArray(r.json?.events) ? { json: r.json, path, teamId, league } : null;
     });
     return entry ? entry.value : null;
+}
+
+/**
+ * 504 (S2): a football team's games in every competition, not only its league's results (Arsenal's banner showed only the
+ * Premier League). ESPN's soccer/all team schedule has the results of every competition (each event's league.slug), and
+ * with ?fixture=true the games ahead. Both are read and merged by event id; an event is kept only when its competition is
+ * one PigTV knows (ESPN_LEAGUE_PATHS: no friendlies, no Community Shield). The results must answer (else the follow's
+ * results are not all known: null, as one failed read was); the games ahead may be missing.
+ */
+async function footballSchedule(base, path, teamId, league) {
+    const [done, ahead] = await Promise.all([
+        fetcher.get(`${base}soccer/all/teams/${teamId}/schedule`),
+        fetcher.get(`${base}soccer/all/teams/${teamId}/schedule?fixture=true`)
+    ]);
+    if (!done?.ok || !Array.isArray(done.json?.events)) return null;
+    const byId = new Map();
+    for (const e of [...done.json.events, ...(ahead?.ok && Array.isArray(ahead.json?.events) ? ahead.json.events : [])]) {
+        const slug = str(e?.league?.slug);
+        const id = str(String(e?.id ?? ''));
+        if (!id || !slug || !leagueOfPath(`soccer/${slug}`) || byId.has(id)) continue;
+        byId.set(id, e);
+    }
+    return { json: { ...done.json, events: [...byId.values()] }, path, teamId, league };
 }
 
 function defaultSources({ userId, now, events, ended }) {

@@ -391,8 +391,40 @@ test('Codex medium: a follow whose first league\'s roster lacks the team keeps i
         delete s.schedule;
         s.follows = () => ({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['Champions League', 'EPL'], teams: ['Arsenal'] }] });
         const out = (await mod.banners({ userId: 1, now: NOW, sources: s })).banners[0];
-        assert.deepEqual(asked, ['https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/teams/359/schedule']);
+        // 504 (S2): a football team's schedule is read across every competition (soccer/all), its results and its games ahead
+        assert.deepEqual(asked.sort(), ['https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/359/schedule',
+            'https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/359/schedule?fixture=true']);
         assert.equal(out.events.filter(e => e.status === 'finished').length, 6, 'nothing ahead: every final (fewer than nine)');
+    } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
+});
+
+// 504 (S2): Arsenal's banner showed only Premier League games: the schedule read was soccer/eng.1's (that league's results
+// only). Fails on 1004: no Champions League or FA Cup game, and nothing ahead from the schedule.
+test('504 S2: a football follow\'s banner has its games in every known competition, results and ahead; friendlies left out', async () => {
+    const fixtures = load('services/sportsFixtures'), mod = load('services/sportFrontBanners');
+    const saved = { enabled: fixtures.enabled, teamsOf: fixtures.teamsOf, get: mod.fetcher.get };
+    fixtures.enabled = () => true;
+    fixtures.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', abbreviation: 'ARS' }] : []);
+    const results = [schedEvent(1, NOW - 9 * DAY), schedEvent(2, NOW - 6 * DAY, { slug: 'uefa.champions' }),
+        schedEvent(3, NOW - 4 * DAY, { slug: 'club.friendly' }), schedEvent(4, NOW - 2 * DAY, { slug: 'eng.charity' })];
+    const ahead = [schedEvent(2, NOW - 6 * DAY, { state: 'pre', slug: 'uefa.champions' }), schedEvent(5, NOW + 3 * DAY, { state: 'pre', slug: 'eng.fa' }),
+        schedEvent(6, NOW + 6 * DAY, { state: 'pre' })];
+    mod.fetcher.get = async (url) => (!url.includes('/soccer/all/') ? { ok: false, error: 'HTTP 404' }
+        : { ok: true, json: { team: { color: 'EF0107' }, events: url.includes('fixture=true') ? ahead : results } });
+    mod.reset();
+    try {
+        const s = sources({ follows: [{ name: 'Arsenal', league: 'EPL', sport: 'Football', logo: null }] });
+        delete s.schedule;
+        s.follows = () => ({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL', 'Champions League', 'FA Cup'], teams: ['Arsenal'] }] });
+        const out = (await mod.banners({ userId: 1, now: NOW, sources: s })).banners[0];
+        const ids = out.events.map(e => e.id).sort();
+        assert.deepEqual(ids, ['espn:soccer/eng.1:c1', 'espn:soccer/eng.1:c6', 'espn:soccer/eng.fa:c5', 'espn:soccer/uefa.champions:c2']);
+        assert.equal(out.events.find(e => e.id === 'espn:soccer/uefa.champions:c2').status, 'finished', 'the result wins over the fixture list');
+        // the results unread: nothing from the schedule (its results are not all known), as before
+        mod.reset();
+        mod.fetcher.get = async (url) => (url.includes('fixture=true') ? { ok: true, json: { events: ahead } } : { ok: false, error: 'HTTP 500' });
+        const unread = (await mod.banners({ userId: 1, now: NOW, sources: s })).banners[0];
+        assert.ok(!unread.events.some(e => e.id === 'espn:soccer/eng.fa:c5'));
     } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
 });
 

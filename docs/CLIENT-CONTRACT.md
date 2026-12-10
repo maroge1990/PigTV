@@ -1389,7 +1389,9 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   next weekend (`id` its race's card, `logo` the circuit map, `venue` the circuit, `sessions` the weekend's sessions),
   then (since 0928) the season's later weekends by ESPN's calendar: `id` `f1:weekend:<ESPN event id>` (no card yet),
   `start` the calendar's approximate weekend start (it orders them), `logo` null, `sessions: []`, `scheduled`, `watch.state` always `none` (since 0930).
-  `status` is the card's (delayed) when the game is a card, else the schedule's.
+  `status` is the card's (delayed) when the game is a card, else the schedule's. Since 1005 a football team's schedule
+  is its games in every competition PigTV knows (league, cups, Europe; ESPN's all-competition results and games ahead),
+  each under its own competition's id; friendlies and one-off shields are left out.
 - `result` (finished only): a team `"W"`, `"L"`, `"D"` (ESPN's winner flag first, so a shoot-out loss is `"L"`); a driver
   their finishing place `"1"`… from ESPN's order. `score` (finished or live) `"2–1"` in `name`'s order, a C-R card's
   delayed score when there is one. A final in the last 12 hours that is not a C-R card has neither (it may be ahead of
