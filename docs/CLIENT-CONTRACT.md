@@ -1382,6 +1382,10 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   competition `national`; else `team`.
 - `follow.color` (since 0928, absent when not known): the team's or (a driver) their team's ESPN colour, six hex digits
   upper case ("EF0107"), for the banner's tint.
+- `offSeason: true` and `nextSeasonStart` (since 1009, both absent otherwise): the follow's season is known (a team's ESPN
+  schedule read; F1's page and calendar read) and nothing is live or ahead in it (AFL in December, F1 after the last race).
+  `nextSeasonStart` is next season's first game (ms; a team's schedule for this or next year's season), or null when not
+  yet listed (F1, football: its games ahead already reach next season). Never sent for a follow drawn from C-R's cards only.
 - `follow.seriesLogo` (since 1008, F1 follows only, absent otherwise): the F1 series logo's logo-cache path, for a tile or
   backdrop with no art. An F1 event with no circuit map of its own (the last race, later weekends) has it as its `logo`.
 - `events`, oldest first: what is finished, then what is live, then what is scheduled, nine in all at most (since 0928:

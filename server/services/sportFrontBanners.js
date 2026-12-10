@@ -116,6 +116,27 @@ async function footballSchedule(base, path, teamId, league) {
     return { json: { ...done.json, events: [...byId.values()] }, path, teamId, league };
 }
 
+/**
+ * 504 (S5): when a team with nothing ahead this season plays next: the first game after `now` of its ESPN team schedule for
+ * this calendar year's season, else next year's (AFL in December: 2027 from March; NFL in February: September's), from the
+ * hour-long cache; null when neither lists one. Not football: its all-competition games ahead already reach next season.
+ */
+async function nextSeasonStart(answer, now) {
+    if (!answer?.path || !answer.teamId || answer.path.startsWith('soccer/')) return null;
+    const base = require('./sportsScoresEspn').BASE;
+    const year = new Date(now).getUTCFullYear();
+    for (const season of [year, year + 1]) {
+        const entry = await schedules.get(`${answer.path}|${answer.teamId}|${season}`, now, async () => {
+            const r = await fetcher.get(`${base}${answer.path}/teams/${answer.teamId}/schedule?season=${season}`);
+            if (!r?.ok || !Array.isArray(r.json?.events)) return null;
+            const starts = r.json.events.map(e => Date.parse(e?.competitions?.[0]?.date || e?.date || '')).filter(Number.isFinite);
+            return { first: starts.filter(t => t > now).sort((a, b) => a - b)[0] ?? null };
+        });
+        if (Number.isFinite(entry?.value?.first)) return entry.value.first;
+    }
+    return null;
+}
+
 function defaultSources({ userId, now, events, ended }) {
     const fixturesOn = () => { try { return require('./sportsFixtures').enabled(); } catch { return false; } };
     const registerImage = (u) => require('./logoCache').registerLogo(u);
@@ -130,6 +151,7 @@ function defaultSources({ userId, now, events, ended }) {
         catalogNames: (id) => require('./sportDue').catalogNames(id),
         catalogWords: (prefixes) => require('./sportDue').catalogWords(prefixes),
         schedule: (leagues, name) => (fixturesOn() ? teamSchedule(leagues, name, now) : null),
+        nextSeason: (answer) => (fixturesOn() ? nextSeasonStart(answer, now) : null),
         leaguePage: (league) => (fixturesOn() ? require('./sportPageLeague').page(league, now, { registerImage, coldWaitMs: WAIT_MS }) : null),
         nflPage: () => (fixturesOn() ? require('./sportPageNFL').page(now, { registerImage, coldWaitMs: WAIT_MS }) : null),
         f1Page: async () => {
@@ -434,6 +456,12 @@ async function teamBanner(follow, ctx, sportLeagues) {
     }
     const competition = sportLeagues.length > 1;
     const events = [...games.values()].map(g => gameEvent(g, { competition, team: team && teamLeague(g.league || follow.league) }));
+    // 504 (S5): the team's whole season is known (its schedule read): nothing ahead in it is the off season
+    const seasonKnown = Boolean(answer);
+    let nextSeason = null;
+    if (seasonKnown && events.length && !events.some(e => e.status === 'live' || e.status === 'scheduled')) {
+        try { nextSeason = (await src.nextSeason?.(answer)) ?? null; } catch (err) { console.warn('[Sports] banners: next season:', err.message); }
+    }
     const table = team ? await teamLadder(follow, ctx, sportLeagues) : null;
     // Mark (9 Dec, on Apple 423): the banner takes the team's colour (the schedule's team, else its games' side, else the ladder's page)
     const color = colour(answer?.json?.team?.color)
@@ -443,7 +471,7 @@ async function teamBanner(follow, ctx, sportLeagues) {
     // postponed game), and no verified season start is read here, so every recording of the competition counts, at any age
     const since = null;
     // the schedule unread (cold, timed out, team not in a roster): the follow's own results are not all known
-    return { events, ladder: table?.ladder || null, color,
+    return { events, ladder: table?.ladder || null, color, seasonKnown, nextSeasonStart: Number.isFinite(nextSeason) ? nextSeason : null,
         guard: table ? { complete: Boolean(answer), prefixes: table.prefixes, words: table.names, since: table.since ?? since } : null };
 }
 
@@ -558,7 +586,8 @@ async function f1Banner(follow, ctx) {
     // Codex round 6 (medium): the season guard is C-AA's F1 page's own classifier (sportDue.F1_SEASON: F1 named, other
     // series never); F1_GUIDE_WORDS' broader replay matching stays for the individual sessions (f1Fits)
     const { F1_SEASON } = require('./sportDue');
-    return { events, ladder, color, seriesLogo, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_SEASON.words, exclude: F1_SEASON.exclude,
+    // 504 (S5): the page's calendar (facts.ahead) holds the season's later weekends, so with it read, none ahead is the off season
+    return { events, ladder, color, seriesLogo, seasonKnown: Boolean(f1?.value?.available && f1?.facts), nextSeasonStart: null, guard: { complete: Boolean(last), prefixes: ['espn:racing/f1:'], words: F1_SEASON.words, exclude: F1_SEASON.exclude,
         catalogAliases: F1_SEASON.catalogAliases, calendarTitles: F1_SEASON.calendarTitles, calendar: f1?.facts?.calendar || [], since, results: true } };
 }
 
@@ -601,7 +630,7 @@ function competitionUnwatched(index, { prefixes = [], words = [], since = null, 
  * history is incomplete, any event or session that is live or finished is unwatched or partial, or any recording of
  * the competition in its season is not fully watched.
  */
-function finish(rawFollow, { events, ladder, guard = null, color = null, seriesLogo = null }, { spoilerFree, watches, now, schedules = [], catalog = null, catalogNames = null, catalogWords = null }) {
+function finish(rawFollow, { events, ladder, guard = null, color = null, seriesLogo = null, seasonKnown = false, nextSeasonStart: nextStart = null }, { spoilerFree, watches, now, schedules = [], catalog = null, catalogNames = null, catalogWords = null }) {
     const follow = { ...rawFollow, ...(color ? { color } : {}), ...(seriesLogo ? { seriesLogo } : {}) };
     const failed = watches === null;
     // Codex on r50-mainfix (high): the DVR's side, as on the sport pages (sportDue): every active schedule of a begun
@@ -638,7 +667,11 @@ function finish(rawFollow, { events, ladder, guard = null, color = null, seriesL
     if (featured < 0) featured = list.findIndex(e => e.status === 'finished' && BLOCKING.has(e.watch.state));
     if (featured < 0) featured = list.findIndex(e => e.status === 'scheduled');
     if (featured < 0) { const f = list.map(e => e.status).lastIndexOf('finished'); featured = f; }
-    return { follow, featured: featured >= 0 ? featured : null, ladder: hideLadder ? null : ladder, events: list };
+    // 504 (S5): a follow whose season is known with nothing live or ahead is in its off season (AFL now, F1 after the last
+    // race): said, with next season's first game when known, rather than leading with the last game as if it were next
+    const offSeason = seasonKnown && list.length > 0 && !list.some(e => e.status === 'live' || e.status === 'scheduled');
+    return { follow, featured: featured >= 0 ? featured : null, ladder: hideLadder ? null : ladder, events: list,
+        ...(offSeason ? { offSeason: true, nextSeasonStart: Number.isFinite(nextStart) ? nextStart : null } : {}) };
 }
 
 /**

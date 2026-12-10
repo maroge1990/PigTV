@@ -1038,3 +1038,60 @@ test('504 S4: F1 events with no circuit map carry the F1 series logo, through th
     for (const e of out.events.filter(x => x !== weekend)) assert.equal(e.logo, '/api/logo/2Ff1.png', e.name);
     assert.equal((await banners()).banners[1].follow.seriesLogo, undefined, 'a team has none');
 });
+
+// 504 (S5): a follow with nothing ahead (AFL in December, F1 after Abu Dhabi) led with its last game and said nothing, so
+// the client drew it as if it were next. Fails on 1008: no offSeason.
+test('504 S5: a team or F1 follow with nothing ahead this season is offSeason, with next season\'s first game when known', async () => {
+    const finals = sixFinals().filter(e => e.competitions[0].status.type.state === 'post');
+    const next = NOW + 100 * DAY;
+    let out = arsenal(await banners({ schedule: finals, nextSeason: async () => next }));
+    assert.equal(out.offSeason, true);
+    assert.equal(out.nextSeasonStart, next);
+    assert.equal(out.events[out.featured].status, 'finished');
+    out = arsenal(await banners({ schedule: finals, nextSeason: async () => null }));
+    assert.equal(out.offSeason, true);
+    assert.equal(out.nextSeasonStart, null);
+    // a game ahead, or the schedule unread (not known): no off season
+    assert.equal('offSeason' in arsenal(await banners({ nextSeason: async () => next })), false);
+    const unread = { ...sources({ nextSeason: async () => next, games: [card('x1', NOW - 2 * DAY, 'finished')], matches: { x1: [{ name: 'Arsenal', competitor: 0 }] } }), schedule: async () => null };
+    const noRead = arsenal(await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: unread }));
+    assert.ok(noRead.events.length && !noRead.events.some(e => e.status !== 'finished'));
+    assert.equal('offSeason' in noRead, false);
+    // C-R cards only (cricket: 72 hours, not a season): never
+    const cricket = (await banners()).banners.find(b => b.follow.name === 'Australia');
+    assert.equal('offSeason' in cricket, false);
+    // F1 after the last race: the last race only, no weekend, nothing on the calendar
+    const after = f1Page();
+    after.value.weekend = null;
+    after.facts = { lastRace: { card: 'espn:racing/f1:r22', name: 'Abu Dhabi Grand Prix', start: NOW - 4 * DAY, end: NOW - 4 * DAY + 2 * H, order: ['Oscar Piastri'] }, ahead: [] };
+    const f1 = (await banners({ f1Page: async () => after })).banners[0];
+    assert.equal(f1.offSeason, true);
+    assert.equal(f1.nextSeasonStart, null);
+    assert.equal('offSeason' in (await banners()).banners[0], false, 'a weekend ahead');
+});
+
+test('504 S5: next season\'s first game is read from the team\'s ESPN schedule for this year\'s season, else next year\'s', async () => {
+    const fixtures = load('services/sportsFixtures'), mod = load('services/sportFrontBanners');
+    const saved = { enabled: fixtures.enabled, get: mod.fetcher.get };
+    fixtures.enabled = () => true;
+    const asked = [];
+    const year = new Date(NOW).getUTCFullYear();
+    const opener = Date.UTC(year + 1, 2, 20, 8, 30);
+    mod.fetcher.get = async (url) => {
+        asked.push(url.replace(/^.*\/sports\//, ''));
+        return url.endsWith(`season=${year + 1}`) ? { ok: true, json: { events: [{ date: new Date(opener).toISOString(), competitions: [{ date: new Date(opener).toISOString() }] },
+            { date: new Date(opener + 7 * DAY).toISOString() }] } } : { ok: true, json: { events: [{ date: new Date(NOW - 60 * DAY).toISOString() }] } };
+    };
+    mod.reset();
+    try {
+        const answer = { json: { events: [] }, path: 'australian-football/afl', teamId: '7', league: 'AFL' };
+        const s = sources({ schedule: [] });
+        delete s.nextSeason;
+        s.schedule = async () => ({ ...answer, json: { events: sixFinals().filter(e => e.competitions[0].status.type.state === 'post')
+            .map(e => ({ ...e, competitions: [{ ...e.competitions[0], competitors: e.competitions[0].competitors.map((c, i) => ({ ...c, team: { ...c.team, id: i ? '99' : '7' } })) }] })) } });
+        const out = (await mod.banners({ userId: 1, now: NOW, sources: s })).banners.find(b => b.follow.name === 'Arsenal');
+        assert.equal(out.offSeason, true);
+        assert.equal(out.nextSeasonStart, opener);
+        assert.deepEqual(asked, [`australian-football/afl/teams/7/schedule?season=${year}`, `australian-football/afl/teams/7/schedule?season=${year + 1}`]);
+    } finally { Object.assign(fixtures, { enabled: saved.enabled }); mod.fetcher.get = saved.get; mod.reset(); }
+});
