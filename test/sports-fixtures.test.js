@@ -738,3 +738,37 @@ test('#282: the schedule read\'s games carry the collector\'s ids, teams with id
     assert.deepEqual(fixtures.scheduleGames(db, new Set(['Internationals'])), []);
     db.prepare('DELETE FROM sport_fixtures WHERE league = ?').run('Internationals');
 });
+
+// 504 (S1): production's NFL roster held 28 of 32 teams (Arizona, Mark's follow, missing), so the Sport banner found no
+// team id and never read the team's schedule. A pass whose /teams failed (ESPN's cooldown) had saved the teams of the
+// week's games (byes left out) over the full roster. Fails on 1003: the roster becomes the partial one, renewed for a day.
+test('504 S1: a failed /teams never replaces a full roster with the teams one window names; it is asked again next pass', async () => {
+    const db = sqlite.getDb();
+    const full = readFx('teams-nfl');
+    const now = Date.parse('2026-12-10T12:00Z');
+    db.prepare('DELETE FROM sport_fixture_teams WHERE league = ?').run('NFL');
+    await withEspn({ 'football/nfl/teams': full }, () => fixtures.refreshRoster('NFL', { now: now - 2 * 24 * H, db }));
+    const before = fixtures.teamsOf('NFL');
+    assert.ok(before.some(t => t.displayName === 'Arizona Cardinals') && before.length >= 30);
+    const stamp = db.prepare('SELECT updated_at FROM sport_fixture_teams WHERE league = ?').get('NFL').updated_at;
+    db.prepare('UPDATE sport_fixture_teams SET updated_at = ? WHERE league = ?').run(now - 2 * 24 * H, 'NFL');
+    const week = before.filter(t => t.displayName !== 'Arizona Cardinals').slice(0, 20); // a week's games: no Arizona
+    await withEspn({ 'football/nfl/teams': null }, () => fixtures.refreshRoster('NFL', { now, db, fallback: week }));
+    const after = fixtures.teamsOf('NFL');
+    assert.equal(after.length, before.length, 'the full roster stays');
+    assert.ok(after.some(t => t.displayName === 'Arizona Cardinals'));
+    assert.equal(db.prepare('SELECT updated_at FROM sport_fixture_teams WHERE league = ?').get('NFL').updated_at, now - 2 * 24 * H,
+        'not renewed: /teams is asked again on the next pass');
+    assert.ok(stamp > 0);
+
+    // A team the window names that the stored roster lacks is merged in, never at the others' expense.
+    const extra = { id: '999001', displayName: 'Expansion Team', name: 'Expansion', abbreviation: 'EXP', logo: null };
+    await withEspn({ 'football/nfl/teams': null }, () => fixtures.refreshRoster('NFL', { now, db, fallback: [...week, extra] }));
+    const merged = fixtures.teamsOf('NFL');
+    assert.equal(merged.length, before.length + 1);
+    assert.ok(merged.some(t => t.displayName === 'Arizona Cardinals'));
+
+    // /teams answering again replaces it with ESPN's roster.
+    await withEspn({ 'football/nfl/teams': full }, () => fixtures.refreshRoster('NFL', { now: now + H, db }));
+    assert.equal(fixtures.teamsOf('NFL').length, before.length);
+});

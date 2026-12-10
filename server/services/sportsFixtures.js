@@ -204,12 +204,12 @@ function saveFixtures(db, league, records) {
     })();
 }
 
-function saveTeams(db, league, teams) {
+function saveTeams(db, league, teams, updatedAt = Date.now()) {
     if (!teams || !teams.length) return;
     db.prepare(`
         INSERT INTO sport_fixture_teams (league, data, updated_at) VALUES (?, ?, ?)
         ON CONFLICT(league) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at
-    `).run(league, JSON.stringify(teams), Date.now());
+    `).run(league, JSON.stringify(teams), updatedAt);
 }
 
 function loadTeams(db, league) {
@@ -319,8 +319,23 @@ async function refreshRoster(league, { now = Date.now(), db = getDb(), fallback 
         const teamsResult = await espn.fetchTeams(path);
         if (teamsResult.ok) rosters.push(...teamsResult.teams);
     }
-    if (rosters.length) saveTeams(db, league, rosters);
-    else saveTeams(db, league, fallback || windowTeams(db, league)); // cricket paths: no /teams endpoint
+    if (rosters.length) { saveTeams(db, league, rosters); return; }
+    const named = fallback || windowTeams(db, league);
+    if (isCricket(league) || CRICKET_GROUPS.includes(league) || !cachedTeams?.teams?.length || olderBuild) {
+        saveTeams(db, league, named); // cricket paths: no /teams endpoint, so the teams of the series on are the roster
+        return;
+    }
+    // 504 (S1): /teams did not answer (ESPN's shared cooldown, a timeout) for a league that has one. The teams a window
+    // names are only those playing in it (an NFL week leaves its byes out: 28 of 32, Arizona missing, so its banner lost
+    // its schedule), so they never replace the stored roster: any team they add is merged in, and the roster is not
+    // renewed, so /teams is asked again on the next pass rather than a day later.
+    const keyOf = (t) => String(t?.id ?? t?.displayName ?? '');
+    const byKey = new Map(cachedTeams.teams.map(t => [keyOf(t), t]));
+    let added = 0;
+    for (const t of named || []) {
+        if (keyOf(t) && !byKey.has(keyOf(t))) { byKey.set(keyOf(t), t); added++; }
+    }
+    if (added) saveTeams(db, league, [...byKey.values()], cachedTeams.updatedAt);
 }
 
 /** #272 (D-1): the teams the collector's last whole window of a league names, or []. */
