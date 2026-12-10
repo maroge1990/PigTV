@@ -467,7 +467,9 @@ test('504 S3: a Test between days (stale, drawn unknown) counts as starting at i
     assert.equal(midDay.sports.find(s => s.league === 'Cricket').next.start, now);
     // Never: a finished, abandoned or postponed Test, a stale one past its last day, or a stale ODI
     for (const g of [{ ...test4, status: 'finished' }, { ...test4, status: 'cancelled' }, { ...test4, status: 'postponed' },
-        { ...test4, start: now - (4 * 24 + 19) * H }, { ...test4, format: 'odi', start: now - 19 * H }]) {
+        { ...test4, start: now - (4 * 24 + 19) * H }, { ...test4, format: 'odi', start: now - 19 * H },
+        // Codex 504 round 1 (medium): a first-class match has four days: 94 h in, the evening after day four, it is over
+        { ...test4, format: 'first-class', start: now - 94 * H }, { ...test4, days: 4, start: now - 94 * H }]) {
         const r = arrange({ now, timezone: 'Etc/GMT', followMatches, games: [...others, g] }, prefs);
         assert.deepEqual(r.sections.map(s => [s.sport, s.reason]), [['Football', 'live'], ['Basketball', 'soon'], ['American football', 'soon'], ['Tennis', 'fill']],
             `${g.status} ${g.format} from ${(now - g.start) / H} h ago does not qualify`);

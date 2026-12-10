@@ -39,6 +39,7 @@ function finishEstimate(card) {
 }
 const byFinish = (a, b) => finishEstimate(a) - finishEstimate(b) || byStart(a, b);
 const DAY = 24 * HOUR, PLAY_WINDOW = 8 * HOUR;
+const MATCH_DAYS = { test: 5, 'first-class': 4 };
 /**
  * 504: when a card's play next starts, for what counts as next up (tiles' `next`, follows, the hero's follow-next, the
  * sections' "soon"): a scheduled card's start; a multi-day cricket match (Test, first-class) between days, which is not
@@ -52,7 +53,10 @@ function nextPlayAt(g, now) {
         !require('./sportCatalog').isCricket(g.league) || !Number.isFinite(g.start) || g.start > now) return null;
     const day = Math.floor((now - g.start) / DAY);
     const at = now < g.start + day * DAY + PLAY_WINDOW ? now : g.start + (day + 1) * DAY;
-    return at < g.start + CRICKET_HOURS[g.format] * HOUR ? at : null;
+    // Codex 504 round 1 (medium): a first-class match has four days, a Test five (sportPageCricket's DAYS); the card's own
+    // count first when it has one
+    const days = Number.isInteger(g.days) && g.days > 0 ? g.days : MATCH_DAYS[g.format];
+    return at < g.start + (days - 1) * DAY + PLAY_WINDOW ? at : null;
 }
 /** 0427 (D-43 points 3 and 5): what plays now first, then the rest, each part in its given (the account's) order. */
 const playingFirst = (list, playing) => [...list.filter(playing), ...list.filter(x => !playing(x))];
