@@ -439,6 +439,42 @@ test('#377 (rule 48): 4 sport sections in priority order, live or starting withi
     assert.deepEqual(two.sportOrder.slice(0, 5), ['Golf', 'Tennis', 'Football', 'Cricket', 'Basketball']);
 });
 
+test('504 S3: a Test between days (stale, drawn unknown) counts as starting at its next day\'s start, so cricket keeps its section', () => {
+    const { arrange } = load('services/sportFront');
+    const now = Date.parse('2026-12-11T05:00:00Z');
+    const card = (id, league, status, start, extra) => ({ id, league, start, end: null, status, followed: false, freshness: 'fresh',
+        competitors: [], channels: [], canWatch: false, ...extra });
+    const follow = (sport, ...leagues) => ({ sport, leagues, teams: [] });
+    const prefs = { spoilerFree: false, sports: [follow('Football', 'EPL'), follow('Basketball', 'NBA'), follow('American football', 'NFL'),
+        follow('Tennis', 'ATP Tour'), { sport: 'Cricket', leagues: ['Cricket'], teams: ['New Zealand'] }] };
+    const start = now - (3 * 24 + 19) * H; // day 4 ended at stumps; day 5 starts in 5 h
+    const test4 = card('espn:cricket/1:504', 'Cricket', 'unknown', start, { format: 'test', freshness: 'stale', followed: true });
+    const others = [card('epl:1', 'EPL', 'live', now - H), card('nba:1', 'NBA', 'scheduled', now + 2 * H),
+        card('nfl:1', 'NFL', 'scheduled', now + 3 * H), card('atp:1', 'ATP Tour', 'scheduled', now + 30 * H)];
+    const followMatches = { 'espn:cricket/1:504': [{ name: 'New Zealand', competitor: null }] };
+    const f = arrange({ now, timezone: 'Etc/GMT', games: [...others, test4], followMatches }, prefs);
+    assert.deepEqual(f.sections.map(s => [s.sport, s.reason]), [['Football', 'live'], ['Basketball', 'soon'], ['American football', 'soon'], ['Cricket', 'soon']],
+        'the Test resuming in 5 h qualifies cricket for a section');
+    assert.deepEqual(f.sports.find(s => s.league === 'Cricket'), { league: 'Cricket', sport: 'Cricket', live: 0,
+        next: { gameId: 'espn:cricket/1:504', start: now + 5 * H }, line: 'next' });
+    assert.deepEqual(f.follows.find(x => x.name === 'New Zealand'), { league: 'Cricket', sport: 'Cricket', name: 'New Zealand', logo: null,
+        state: 'next', gameId: 'espn:cricket/1:504', start: now + 5 * H });
+    // With nothing live, the followed Test leads as the follow's next game
+    assert.deepEqual(arrange({ now, timezone: 'Etc/GMT', games: [test4], followMatches }, prefs).hero,
+        { reason: 'follow-next', followIndex: 0, gameId: 'espn:cricket/1:504' });
+    // Stale within the day's play window (3 h into day 4): next up now
+    const midDay = arrange({ now, timezone: 'Etc/GMT', followMatches, games: [...others, { ...test4, start: now - (3 * 24 + 3) * H }] }, prefs);
+    assert.equal(midDay.sports.find(s => s.league === 'Cricket').next.start, now);
+    // Never: a finished, abandoned or postponed Test, a stale one past its last day, or a stale ODI
+    for (const g of [{ ...test4, status: 'finished' }, { ...test4, status: 'cancelled' }, { ...test4, status: 'postponed' },
+        { ...test4, start: now - (4 * 24 + 19) * H }, { ...test4, format: 'odi', start: now - 19 * H }]) {
+        const r = arrange({ now, timezone: 'Etc/GMT', followMatches, games: [...others, g] }, prefs);
+        assert.deepEqual(r.sections.map(s => [s.sport, s.reason]), [['Football', 'live'], ['Basketball', 'soon'], ['American football', 'soon'], ['Tennis', 'fill']],
+            `${g.status} ${g.format} from ${(now - g.start) / H} h ago does not qualify`);
+        assert.equal(r.sports.find(s => s.league === 'Cricket').next, null);
+    }
+});
+
 test('#215: follows run live (account order), then soonest next start, then no fixture, ties and the last group by name', () => {
     const { arrange } = load('services/sportFront');
     const now = Date.now();

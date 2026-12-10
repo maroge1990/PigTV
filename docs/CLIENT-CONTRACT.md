@@ -882,6 +882,9 @@ turns it off) and C-I's guide events. The legacy C-O routes and `features.sports
     is `"live"` | `"next"` | `"quiet"` (the client words it: "Race live", "2 live", a start time, "Nothing scheduled").
   - `follows[]`, one per followed team or driver (order: the 0427 and 0433 bullets below): `{ league, name, logo, state,
     gameId, start }`; `state` `"live"` | `"next"` | `"none"`; `logo` the competitor's logo-cache path or null (drivers: null).
+  - Since 1006: a multi-day cricket match (Test, first-class) between days, which the collector draws `unknown` once
+    stale, counts as next up: `sports[].next.start`, a follow's `start` (`state: "next"`) and the hero's `follow-next` are its
+    next day's start (the first day's hour), or `now` while the day's play may still be on; never past its last day.
   - `hero`: `{ reason, followIndex, gameId }`. `reason`: `"follow-live"` (a follow is live; the one closest to
     finishing wins a tie: the card's `end`, else its start plus a typical duration for the sport) | `"league-live"` (a live game in the highest-ranked followed sport) | `"follow-next"` (the
     next start for a follow) | `"none"` (`"guide"` is no longer sent since 0390, #194). The client keeps

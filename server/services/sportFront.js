@@ -38,6 +38,22 @@ function finishEstimate(card) {
     return card.start + hours * HOUR;
 }
 const byFinish = (a, b) => finishEstimate(a) - finishEstimate(b) || byStart(a, b);
+const DAY = 24 * HOUR, PLAY_WINDOW = 8 * HOUR;
+/**
+ * 504: when a card's play next starts, for what counts as next up (tiles' `next`, follows, the hero's follow-next, the
+ * sections' "soon"): a scheduled card's start; a multi-day cricket match (Test, first-class) between days, which is not
+ * polled hot and so is drawn `unknown` once stale, its next day's start (days at the first day's hour), or `now` while
+ * the current day's play window (8 h from its start) is still open. Never past its last day; null for anything else
+ * (live and breaks, Stumps included, count as live; finished, abandoned or postponed cards never count).
+ */
+function nextPlayAt(g, now) {
+    if (g.status === 'scheduled') return g.start;
+    if (g.status !== 'unknown' || !['test', 'first-class'].includes(g.format) ||
+        !require('./sportCatalog').isCricket(g.league) || !Number.isFinite(g.start) || g.start > now) return null;
+    const day = Math.floor((now - g.start) / DAY);
+    const at = now < g.start + day * DAY + PLAY_WINDOW ? now : g.start + (day + 1) * DAY;
+    return at < g.start + CRICKET_HOURS[g.format] * HOUR ? at : null;
+}
 /** 0427 (D-43 points 3 and 5): what plays now first, then the rest, each part in its given (the account's) order. */
 const playingFirst = (list, playing) => [...list.filter(playing), ...list.filter(x => !playing(x))];
 
@@ -92,13 +108,16 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     const games = response.games.filter(g => order.includes(g.league));
     const scores = games.some(g => g.freshness === 'fresh') ? 'fresh' : games.length ? 'stale' : 'unavailable';
     const inLeague = league => games.filter(g => g.league === league);
-    const firstScheduled = list => list.filter(g => g.status === 'scheduled').sort(byStart)[0] || null;
+    // 504: what plays next, by when its play next starts (nextPlayAt: a multi-day match between days counts too).
+    const at = new Map(games.map(g => [g.id, nextPlayAt(g, response.now)]));
+    const firstScheduled = list => list.filter(g => at.get(g.id) !== null)
+        .sort((a, b) => at.get(a.id) - at.get(b.id) || byStart(a, b))[0] || null;
 
     const sports = playingFirst(order.map(league => {
         const list = inLeague(league);
         const live = list.filter(isLive).length;
         const nextCard = firstScheduled(list);
-        const next = nextCard ? { gameId: nextCard.id, start: nextCard.start } : null;
+        const next = nextCard ? { gameId: nextCard.id, start: at.get(nextCard.id) } : null;
         return { league, sport: sportOf.get(league), live, next, line: live ? 'live' : next ? 'next' : 'quiet' };
     }), s => s.live > 0);
 
@@ -116,7 +135,7 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
         const logo = ['F1', 'MotoGP', 'Supercars'].includes(league) ? null
             : (pick && logoOf(pick)) || cards.map(logoOf).find(Boolean) || logoFor(leagues, name) || null;
         follows.push({ league, sport, name, logo, state: !pick ? 'none' : isLive(pick) ? 'live' : 'next',
-            gameId: pick?.id ?? null, start: pick?.start ?? null });
+            gameId: pick?.id ?? null, start: !pick ? null : isLive(pick) ? pick.start : at.get(pick.id) });
         followed.push(new Set(cards.map(g => g.id)));
     }
     // 0427 (D-43): a follow playing now moves to the top, in the account's order; #215: then the rest by their next
@@ -136,7 +155,7 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     let hero = { reason: 'none', followIndex: null, gameId: null };
     const followLive = games.filter(g => g.followed && isLive(g)).sort(byFinish)[0];
     const leagueLive = order.map(l => inLeague(l).filter(isLive).sort(byFinish)[0]).find(Boolean);
-    const followNext = games.filter(g => g.followed && g.status === 'scheduled').sort(byStart)[0];
+    const followNext = firstScheduled(games.filter(g => g.followed));
     if (followLive) hero = { reason: 'follow-live', followIndex: followIndexOf(followLive), gameId: followLive.id };
     else if (leagueLive) hero = { reason: 'league-live', followIndex: null, gameId: leagueLive.id };
     else if (followNext) hero = { reason: 'follow-next', followIndex: followIndexOf(followNext), gameId: followNext.id };
