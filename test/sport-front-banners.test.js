@@ -1095,3 +1095,43 @@ test('504 S5: next season\'s first game is read from the team\'s ESPN schedule f
         assert.deepEqual(asked, [`australian-football/afl/teams/7/schedule?season=${year}`, `australian-football/afl/teams/7/schedule?season=${year + 1}`]);
     } finally { Object.assign(fixtures, { enabled: saved.enabled }); mod.fetcher.get = saved.get; mod.reset(); }
 });
+
+// Codex 504 round 1 (high): a final from a competition not followed (no card) is the all-competition schedule's; an
+// unwatched guide recording naming its sides by other forms ("Olympique Lyonnais v Inter") must still hide its result.
+test('504 S2 Codex: a schedule-only final is hidden by an unwatched recording naming its sides by long or short forms', async () => {
+    const INT = { id: '110', displayName: 'Internazionale', abbreviation: 'INT' };
+    const at = NOW - 5 * DAY;
+    const final = { id: 'e90', date: new Date(at).toISOString(), league: { slug: 'uefa.champions' },
+        competitions: [{ id: 'c90', date: new Date(at).toISOString(), status: { type: { state: 'post', completed: true } },
+            competitors: [{ homeAway: 'home', team: ARS, score: { value: 2, displayValue: '2' }, winner: true },
+                { homeAway: 'away', team: INT, score: { value: 1, displayValue: '1' }, winner: false }] }] };
+    // no word of Arsenal's or Internazionale's names, only Inter's short form
+    const recording = rec(90, null, { scheduled_id: null, source_id: 9, channel_item_id: 'other', title: 'UCL: Inter v The Gunners', started_at: at - 600000, ended_at: at + 2 * H });
+    const out = arsenal(await banners({ schedule: [...sixFinals(), final], recordings: [recording] }));
+    const e = out.events.find(x => x.id === 'espn:soccer/uefa.champions:c90');
+    assert.ok(e, 'listed');
+    assert.equal(e.watch.state, 'unwatched');
+    assert.equal(e.result, null);
+    assert.equal(e.score, null);
+});
+
+// Codex 504 round 1 (medium): the games ahead unread is not "nothing ahead": no off season said
+test('504 S5 Codex: a football schedule whose games ahead did not answer never says off season', async () => {
+    const fixtures = load('services/sportsFixtures'), mod = load('services/sportFrontBanners');
+    const saved = { enabled: fixtures.enabled, teamsOf: fixtures.teamsOf, get: mod.fetcher.get };
+    fixtures.enabled = () => true;
+    fixtures.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', abbreviation: 'ARS' }] : []);
+    const finals = sixFinals().filter(x => x.competitions[0].status.type.state === 'post');
+    mod.fetcher.get = async (url) => (url.includes('fixture=true') ? { ok: false, error: 'HTTP 500' } : { ok: true, json: { events: finals } });
+    mod.reset();
+    try {
+        const s = sources({ follows: [{ name: 'Arsenal', league: 'EPL', sport: 'Football', logo: null }] });
+        delete s.schedule;
+        const out = (await mod.banners({ userId: 1, now: NOW, sources: s })).banners[0];
+        assert.ok(out.events.length && out.events.every(x => x.status === 'finished'));
+        assert.equal('offSeason' in out, false);
+        mod.reset();
+        mod.fetcher.get = async (url) => ({ ok: true, json: { events: url.includes('fixture=true') ? [] : finals } });
+        assert.equal((await mod.banners({ userId: 1, now: NOW, sources: s })).banners[0].offSeason, true, 'both read: off season');
+    } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
+});

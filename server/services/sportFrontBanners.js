@@ -113,7 +113,9 @@ async function footballSchedule(base, path, teamId, league) {
         if (!id || !slug || !leagueOfPath(`soccer/${slug}`) || byId.has(id)) continue;
         byId.set(id, e);
     }
-    return { json: { ...done.json, events: [...byId.values()] }, path, teamId, league };
+    // Codex 504 round 1 (medium): with the games ahead unread the season's end is not known (no off season said)
+    const aheadKnown = Boolean(ahead?.ok && Array.isArray(ahead.json?.events));
+    return { json: { ...done.json, events: [...byId.values()] }, path, teamId, league, aheadKnown };
 }
 
 /**
@@ -217,7 +219,11 @@ function unnamedFor(index, { card, start, end, names, f1 }, now) {
         if (f1 && f1Fits(r, f1, a, start, gameEnd)) return true;
         if (!keys.length || !(a.start < gameEnd && a.end > start)) return false;
         const title = ` ${norm(r.title)} `;
-        return keys.some(k => title.includes(` ${k} `));
+        if (keys.some(k => title.includes(` ${k} `))) return true;
+        // Codex 504 round 1 (high): a title naming a side by another long or short form of its name ("Olympique Lyonnais
+        // v Inter" for ESPN's Lyon v Internazionale, a final from a competition not followed, no card) is the game's too
+        // (cautious: either side is enough)
+        return clubSidesHit(r.title, names);
     });
 }
 
@@ -243,6 +249,15 @@ function f1Fits(r, f1, a, start, end) {
     if (overlaps(start, end)) return true;
     if ((f1.spans || []).some(([s, e]) => s !== start && overlaps(s, e))) return false;
     return a.start >= start - F1_BEFORE_MS && a.start <= end + F1_AFTER_MS;
+}
+
+/** Does a guide title's match-up name one of `names` by a long or short form (sportsClassify.clubNameMatch)? */
+function clubSidesHit(title, names) {
+    const classify = require('./sportsClassify');
+    const sides = classify.parseMatchup(title);
+    if (!sides) return false;
+    const named = (names || []).map(n => (typeof n === 'string' ? classify.parseSide(n) : null)).filter(Boolean);
+    return sides.some(t => named.some(n => classify.clubNameMatch(t, n)));
 }
 
 const NO_WATCH = Object.freeze({ state: 'none', recordingId: null, positionSec: null, durationSec: null });
@@ -457,7 +472,7 @@ async function teamBanner(follow, ctx, sportLeagues) {
     const competition = sportLeagues.length > 1;
     const events = [...games.values()].map(g => gameEvent(g, { competition, team: team && teamLeague(g.league || follow.league) }));
     // 504 (S5): the team's whole season is known (its schedule read): nothing ahead in it is the off season
-    const seasonKnown = Boolean(answer);
+    const seasonKnown = Boolean(answer) && answer.aheadKnown !== false;
     let nextSeason = null;
     if (seasonKnown && events.length && !events.some(e => e.status === 'live' || e.status === 'scheduled')) {
         try { nextSeason = (await src.nextSeason?.(answer)) ?? null; } catch (err) { console.warn('[Sports] banners: next season:', err.message); }
