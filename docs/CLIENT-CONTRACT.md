@@ -1465,7 +1465,7 @@ page's 4 sections. Every field is additive: a client that finds one absent falls
 
 **Follows order (C-U)** (since 1022). `PUT /api/sports/follows` also takes `{ order: [sport] }`: it reorders the
 account's sports as stored when it is applied (one transaction), the named ones first in that order and the rest after in
-theirs; a name not followed is ignored; never together with `sports` (400). It changes nothing else, so a reorder never
+theirs; a name not followed is ignored; it is sent alone (with `sports` or `spoilerFree`: 400, nothing changed). It changes nothing else, so a reorder never
 overwrites a follow or Hide scores saved meanwhile by another device. An older server answers 400 ("Unknown preference").
 
 **Front page (C-R), rule 48** (since 0932). `GET /api/sports/front` gains:

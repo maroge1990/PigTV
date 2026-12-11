@@ -28,7 +28,12 @@ test('PUT follows { order }: reorders what is stored now; follows and spoilerFre
     assert.deepEqual(after.sports.find(s => s.sport === 'Football').teams, ['Arsenal']);
     // names not followed are ignored; a twice-listed name, a non-list and order with sports are 400s
     assert.deepEqual(prefs.setFollows(user.id, { order: ['Tennis', 'Cricket'] }).sports.map(s => s.sport), ['Cricket', 'Golf', 'Football']);
-    for (const bad of [{ order: ['Golf', 'Golf'] }, { order: 'Golf' }, { order: [1] }, { order: ['Golf'], sports: [] }]) {
+    for (const bad of [{ order: ['Golf', 'Golf'] }, { order: 'Golf' }, { order: [1] }, { order: ['Golf'], sports: [] },
+        { order: ['Golf'], spoilerFree: false }]) {
         assert.throws(() => prefs.setFollows(user.id, bad), e => e.status === 400, JSON.stringify(bad));
     }
+    // Codex on 1022: a rejected order with a stale spoilerFree leaves Hide scores and the order as they were
+    const kept = prefs.follows(user.id);
+    assert.equal(kept.spoilerFree, true);
+    assert.deepEqual(kept.sports.map(s => s.sport), ['Cricket', 'Golf', 'Football']);
 });

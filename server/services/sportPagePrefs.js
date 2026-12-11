@@ -217,14 +217,14 @@ function checkObject(patch) {
  * its order. Each sport is a catalogue name with at least one of its own leagues (a one-league sport may leave `leagues`
  * out); anything else is a 400 and changes nothing. `order` (since 1022, build 2 D10: Codex high) reorders the account's
  * sports as they are when the change is applied, in one transaction: the named ones first in that order, the rest after
- * in their order; names the account does not follow are ignored; never with `sports`. Answers the account's follows.
+ * in their order; names the account does not follow are ignored; sent alone (Codex on 1022: never with `sports` or `spoilerFree`). Answers the account's follows.
  */
 function setFollows(userId, patch, db = getDb()) {
     checkObject(patch);
     if (Object.keys(patch).some(k => !['spoilerFree', 'sports', 'order'].includes(k))) throw bad('Unknown preference');
     let order = null;
     if ('order' in patch) {
-        if ('sports' in patch) throw bad('order and sports cannot be sent together');
+        if (Object.keys(patch).length !== 1) throw bad('order is sent alone');
         if (!Array.isArray(patch.order) || patch.order.some(s => typeof s !== 'string')) throw bad('order must be a list of sports');
         if (patch.order.length > MAX_SPORTS) throw bad('Too many sports');
         if (new Set(patch.order).size !== patch.order.length) throw bad('A sport is listed twice');
