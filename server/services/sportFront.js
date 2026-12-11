@@ -88,7 +88,9 @@ function prioritize(prefs, tiles, now) {
         const leagues = prefs.sports.filter(s => s.sport === sport).flatMap(s => s.leagues);
         const rows = tiles.filter(t => leagues.includes(t.league));
         const live = rows.reduce((n, t) => n + t.live, 0);
-        const starts = rows.filter(t => t.next).map(t => t.next.start);
+        // Codex fix check on 1019: a fixture still marked scheduled after kickoff (a delayed score snapshot) is not
+        // "soon"; a minute's grace as the web's own check. A Test resuming between days carries its next day's start.
+        const starts = rows.filter(t => t.next && t.next.start >= now - 60000).map(t => t.next.start);
         const next = starts.length ? Math.min(...starts) : null;
         const soon = next !== null && next <= now + SOON;
         return [sport, { leagues, live, next, reason: live ? 'live' : soon ? 'soon' : null }];
