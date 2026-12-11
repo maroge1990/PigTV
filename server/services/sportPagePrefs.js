@@ -213,13 +213,23 @@ function checkObject(patch) {
 }
 
 /**
- * C-U: `{ spoilerFree?, sports?: [{ sport, leagues?, teams? }] }`. `sports` replaces the whole list, in its order. Each
- * sport is a catalogue name with at least one of its own leagues (a one-league sport may leave `leagues` out); anything
- * else is a 400 and changes nothing. Answers the account's follows.
+ * C-U: `{ spoilerFree?, sports?: [{ sport, leagues?, teams? }], order?: [sport] }`. `sports` replaces the whole list, in
+ * its order. Each sport is a catalogue name with at least one of its own leagues (a one-league sport may leave `leagues`
+ * out); anything else is a 400 and changes nothing. `order` (since 1022, build 2 D10: Codex high) reorders the account's
+ * sports as they are when the change is applied, in one transaction: the named ones first in that order, the rest after
+ * in their order; names the account does not follow are ignored; never with `sports`. Answers the account's follows.
  */
 function setFollows(userId, patch, db = getDb()) {
     checkObject(patch);
-    if (Object.keys(patch).some(k => !['spoilerFree', 'sports'].includes(k))) throw bad('Unknown preference');
+    if (Object.keys(patch).some(k => !['spoilerFree', 'sports', 'order'].includes(k))) throw bad('Unknown preference');
+    let order = null;
+    if ('order' in patch) {
+        if ('sports' in patch) throw bad('order and sports cannot be sent together');
+        if (!Array.isArray(patch.order) || patch.order.some(s => typeof s !== 'string')) throw bad('order must be a list of sports');
+        if (patch.order.length > MAX_SPORTS) throw bad('Too many sports');
+        if (new Set(patch.order).size !== patch.order.length) throw bad('A sport is listed twice');
+        order = patch.order;
+    }
     let sports = null;
     if ('sports' in patch) {
         if (!Array.isArray(patch.sports)) throw bad('sports must be a list');
@@ -249,6 +259,10 @@ function setFollows(userId, patch, db = getDb()) {
         const next = readState(db, userId);
         if ('spoilerFree' in patch) next.spoilerFree = patch.spoilerFree;
         if (sports) next.sports = sports;
+        if (order) {
+            const named = order.map(name => next.sports.find(s => s.sport === name)).filter(Boolean);
+            next.sports = [...named, ...next.sports.filter(s => !named.includes(s))];
+        }
         write(db, userId, next);
         return copy(next);
     })();

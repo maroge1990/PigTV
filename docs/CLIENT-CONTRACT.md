@@ -1463,6 +1463,11 @@ Everything else the front page draws (live and starting soon, sport chips) stays
 Round 50's sport skeleton (sport title and league pills, a 5-chip period strip, main rows, side column) and the front
 page's 4 sections. Every field is additive: a client that finds one absent falls back to the older shape. No flag.
 
+**Follows order (C-U)** (since 1022). `PUT /api/sports/follows` also takes `{ order: [sport] }`: it reorders the
+account's sports as stored when it is applied (one transaction), the named ones first in that order and the rest after in
+theirs; a name not followed is ignored; never together with `sports` (400). It changes nothing else, so a reorder never
+overwrites a follow or Hide scores saved meanwhile by another device. An older server answers 400 ("Unknown preference").
+
 **Front page (C-R), rule 48** (since 0932). `GET /api/sports/front` gains:
 
 ```
