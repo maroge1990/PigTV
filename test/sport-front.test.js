@@ -445,6 +445,10 @@ test('build 2 D1 (rule 48 rewritten): live sports first, then the other qualifyi
     // Codex fix check on 1019: a fixture still marked scheduled 2 minutes after its start is not soon (no section)
     const overdue = arrange({ now, timezone: 'Etc/GMT', followMatches: {}, games: [card('nba:9', 'NBA', 'scheduled', now - 2 * 60000)] }, prefs);
     assert.deepEqual(overdue.sections, []);
+    // Codex fix check on 1020: an overdue fixture does not mask a later one in its league
+    const masked = arrange({ now, timezone: 'Etc/GMT', followMatches: {}, games: [card('nba:9', 'NBA', 'scheduled', now - 2 * 60000),
+        card('nba:10', 'NBA', 'scheduled', now + H)] }, prefs);
+    assert.deepEqual(masked.sections.map(s => [s.sport, s.reason]), [['Basketball', 'soon']]);
 });
 
 test('504 S3: a Test between days (stale, drawn unknown) counts as starting at its next day\'s start, so cricket keeps its section', () => {

@@ -81,16 +81,16 @@ function sportOrderOf(followed) {
  * ones first, then priority order, each with its next start (`next`, epoch ms, or null). Only followed sports have
  * games here, so only they get a section or a tile. Pure.
  */
-function prioritize(prefs, tiles, now) {
+function prioritize(prefs, tiles, now, upcoming) {
     const sportOrder = sportOrderOf(prefs.sports.map(s => s.sport));
     const followed = sportOrder.filter(sport => prefs.sports.some(s => s.sport === sport && s.leagues.length));
     const info = new Map(followed.map(sport => {
         const leagues = prefs.sports.filter(s => s.sport === sport).flatMap(s => s.leagues);
         const rows = tiles.filter(t => leagues.includes(t.league));
         const live = rows.reduce((n, t) => n + t.live, 0);
-        // Codex fix check on 1019: a fixture still marked scheduled after kickoff (a delayed score snapshot) is not
-        // "soon"; a minute's grace as the web's own check. A Test resuming between days carries its next day's start.
-        const starts = rows.filter(t => t.next && t.next.start >= now - 60000).map(t => t.next.start);
+        // Codex fix checks on 1019 and 1020: each league's earliest next start that is not more than a minute past
+        // (`upcoming`), so a fixture still marked scheduled after kickoff neither counts as soon nor hides a later one.
+        const starts = leagues.map(l => upcoming.get(l)).filter(v => v !== null && v !== undefined);
         const next = starts.length ? Math.min(...starts) : null;
         const soon = next !== null && next <= now + SOON;
         return [sport, { leagues, live, next, reason: live ? 'live' : soon ? 'soon' : null }];
@@ -118,6 +118,11 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     const inLeague = league => games.filter(g => g.league === league);
     // 504: what plays next, by when its play next starts (nextPlayAt: a multi-day match between days counts too).
     const at = new Map(games.map(g => [g.id, nextPlayAt(g, response.now)]));
+    // Build 2 D1: per league, the earliest next start that is not more than a minute past (the sections' "soon")
+    const upcoming = new Map(order.map(league => {
+        const starts = inLeague(league).map(g => at.get(g.id)).filter(v => v !== null && v >= response.now - 60000);
+        return [league, starts.length ? Math.min(...starts) : null];
+    }));
     const firstScheduled = list => list.filter(g => at.get(g.id) !== null)
         .sort((a, b) => at.get(a.id) - at.get(b.id) || byStart(a, b))[0] || null;
 
@@ -175,7 +180,7 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
         (rank(a) === 1 ? (b.end ?? b.start) - (a.end ?? a.start) || a.id.localeCompare(b.id) : byStart(a, b))).map(g => g.id) }));
 
     return { now: response.now, timezone: response.timezone, spoilerFree: prefs.spoilerFree, scores,
-        ...prioritize(prefs, sports, response.now), sports, follows, hero, rails, games };
+        ...prioritize(prefs, sports, response.now, upcoming), sports, follows, hero, rails, games };
 }
 
 const bare = (id) => bareChannelId(id ?? '');
