@@ -174,6 +174,10 @@ test('the front page (rule 48): the server\'s four sections, More sports from `m
     const far = (d) => V.moreTiles(R.front({ sections: [], more: [{ sport: 'Golf', live: 0, leagues: ['PGA Tour'], next: now + d * day }] }), now, { link: true })
         .match(/class="nx">([^<]+)</)[1];
     assert.notEqual(far(2), far(9));
+    // Codex round 2 (medium): an older server's filled sections with nothing on keep the quiet note (a rollback)
+    const old16 = R.front({ games: [], rails: [], sections: [{ sport: 'Golf', reason: 'fill', leagues: ['PGA Tour'] }], more: [] });
+    assert.equal(V.nothingOn(old16, Date.now()), true);
+    assert.match(V.front({ ...ctx, front: old16 }), /No games live or starting in the next 12 hours/);
 });
 
 test('S1, S7: no filled live pills or LIVE badges; focus is a :focus-visible ring, live and next draw no inset', () => {

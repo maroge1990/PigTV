@@ -649,9 +649,11 @@ const SportView = (() => {
         return [...rest.filter(x => x.live > 0), ...rest.filter(x => !(x.live > 0))];
     }
     const NOTHING_ON = 'No games live or starting in the next 12 hours';
+    /** Build 2 D1: `sections` from a 1017+ server (never a "fill" one) decide what shows; an older server's (filled) do not. */
+    const serverDecides = (front) => Array.isArray(front.sections) && !front.sections.some(s => s && s.reason === 'fill');
     /** Nothing on: no game live, and none starting in the next 12 hours. Build 2 D1 (Codex high): a server that sends
      *  `sections` has decided it (a Test resuming within 12 h qualifies though its card's start is past). */
-    const nothingOn = (front, now) => Array.isArray(front.sections) ? front.sections.length === 0 : !(front.games || []).some(g => showsLive(g) || (g.status === 'scheduled' && g.start >= now - 60000 && g.start - now <= 12 * 3600000));
+    const nothingOn = (front, now) => serverDecides(front) ? front.sections.length === 0 : !(front.games || []).some(g => showsLive(g) || (g.status === 'scheduled' && g.start >= now - 60000 && g.start - now <= 12 * 3600000));
     /** A section's games: live first, then the next to start, then the latest finished. */
     function sectionGames(sec, front) {
         const games = unique(sec.rails.flatMap(r => railGames(front, r)));
