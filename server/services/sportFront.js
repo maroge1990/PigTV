@@ -74,11 +74,12 @@ function sportOrderOf(followed) {
     return [...new Set([...followed, ...DEFAULT_SPORT_ORDER, ...require('./sportCatalog').SPORTS.map(s => s.sport)])];
 }
 /**
- * #377 (rule 48): the front page's 4 sport sections and the More sports tiles, from the league tiles (`sports`). A followed
- * sport qualifies when one of its leagues has a game live or starting within 12 h of `now`; walking the priority order,
- * qualifying sports are taken until there are 4, then the highest-priority sports left fill the rest (`reason: "fill"`).
- * Sections stay in priority order; `more` is every other followed sport, live ones first, then priority order. Only
- * followed sports have games here, so only they get a section or a tile. Pure.
+ * #377 (rule 48, rewritten by build 2 D1): the front page's sport sections and the More sports tiles, from the league
+ * tiles (`sports`). A followed sport qualifies when one of its leagues has a game live or starting within 12 h of `now`.
+ * Sections: the qualifying sports with a live game first, then the other qualifying sports, each part in priority order;
+ * at most 4, and never filled with a sport that has nothing live or soon. `more` is every other followed sport, live
+ * ones first, then priority order, each with its next start (`next`, epoch ms, or null). Only followed sports have
+ * games here, so only they get a section or a tile. Pure.
  */
 function prioritize(prefs, tiles, now) {
     const sportOrder = sportOrderOf(prefs.sports.map(s => s.sport));
@@ -87,16 +88,17 @@ function prioritize(prefs, tiles, now) {
         const leagues = prefs.sports.filter(s => s.sport === sport).flatMap(s => s.leagues);
         const rows = tiles.filter(t => leagues.includes(t.league));
         const live = rows.reduce((n, t) => n + t.live, 0);
-        const soon = rows.some(t => t.next && t.next.start <= now + SOON);
-        return [sport, { leagues, live, reason: live ? 'live' : soon ? 'soon' : null }];
+        const starts = rows.filter(t => t.next).map(t => t.next.start);
+        const next = starts.length ? Math.min(...starts) : null;
+        const soon = next !== null && next <= now + SOON;
+        return [sport, { leagues, live, next, reason: live ? 'live' : soon ? 'soon' : null }];
     }));
-    const taken = new Map();
-    for (const sport of followed) if (taken.size < SECTIONS && info.get(sport).reason) taken.set(sport, info.get(sport).reason);
-    for (const sport of followed) if (taken.size < SECTIONS && !taken.has(sport)) taken.set(sport, 'fill');
-    const sections = followed.filter(s => taken.has(s)).map(sport => ({ sport, reason: taken.get(sport), leagues: info.get(sport).leagues }));
-    const rest = followed.filter(s => !taken.has(s));
+    const qualifying = [...followed.filter(s => info.get(s).reason === 'live'), ...followed.filter(s => info.get(s).reason === 'soon')];
+    const taken = qualifying.slice(0, SECTIONS);
+    const sections = taken.map(sport => ({ sport, reason: info.get(sport).reason, leagues: info.get(sport).leagues }));
+    const rest = followed.filter(s => !taken.includes(s));
     const more = [...rest.filter(s => info.get(s).live), ...rest.filter(s => !info.get(s).live)]
-        .map(sport => ({ sport, live: info.get(sport).live, leagues: info.get(sport).leagues }));
+        .map(sport => ({ sport, live: info.get(sport).live, leagues: info.get(sport).leagues, next: info.get(sport).next }));
     return { sportOrder, sections, more };
 }
 

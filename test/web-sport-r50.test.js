@@ -160,6 +160,10 @@ test('the front page (rule 48): the server\'s four sections, More sports from `m
     const quiet = V.front({ ...ctx, front: R.front({ games: [], rails: [], sections: [] }) });
     assert.match(quiet, /No games live or starting in the next 12 hours/);
     assert.doesNotMatch(quiet, /class="fsec"/);
+    // Build 2 D1: a server's empty sections are not filled from the rails; More sports carries each sport's next date
+    const none = R.front({ sections: [], more: [{ sport: 'Golf', live: 0, leagues: ['PGA Tour'], next: R.at(2, 19, 30) }] });
+    assert.deepEqual(V.prioritySections(none), []);
+    assert.match(V.moreTiles(none, Date.now(), { link: true }), /data-sport="Golf"[^>]*><span class="s">[^<]+<\/span><span class="nx">[^<]+<\/span>/);
 });
 
 test('S1, S7: no filled live pills or LIVE badges; focus is a :focus-visible ring, live and next draw no inset', () => {

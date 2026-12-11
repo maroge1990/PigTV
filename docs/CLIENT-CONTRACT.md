@@ -1467,8 +1467,8 @@ page's 4 sections. Every field is additive: a client that finds one absent falls
 
 ```
 sportOrder: [ "Football", "Cricket", ... ]                          // every catalogue sport, in the account's priority
-sections:   [ { sport, reason: "live"|"soon"|"fill", leagues: [league] } ]   // min(4, followed sports), in priority order
-more:       [ { sport, live: n, leagues: [league] } ]                // every other followed sport: live first, then priority
+sections:   [ { sport, reason: "live"|"soon", leagues: [league] } ]   // at most 4 qualifying sports: live first, then soon (since 1017)
+more:       [ { sport, live: n, leagues: [league], next: ms|null } ]  // every other followed sport: live first, then priority
 ```
 
 - Priority is the account's follow order (C-U `sports[]`), then the sports it does not follow in the order Football,
@@ -1477,10 +1477,13 @@ more:       [ { sport, live: n, leagues: [league] } ]                // every ot
 - Only followed sports (with at least one league) get a section or a tile; `leagues` are the sport's followed leagues
   in the account's order (C-R `sports[].league`).
 - A sport qualifies when one of its leagues has a game live (C-R's live: live, break, suspended or on air) or its next
-  scheduled game starts within 12 hours of `now` (inclusive). Walking the priority order, qualifying sports are taken
-  until there are 4 (`reason` `live` or `soon`); when fewer qualify, the highest-priority sports not taken fill the rest
-  (`fill`). `sections` are listed in priority order, not qualifying order.
-- `more[].live` is the sport's live-game count. The TV chips use `sections` then `more`, in that order.
+  scheduled game starts within 12 hours of `now` (inclusive). Since 1017 (build 2 D1) `sections` are the qualifying
+  sports with a live game first, then the other qualifying sports, each part in priority order, at most 4. A sport with
+  nothing live or soon never gets a section (no `fill` any more): `sections` may be empty, and a client that receives the
+  array (even empty) uses it as is rather than falling back. Before 1017 they were in priority order, filled to
+  min(4, followed sports) with `reason: "fill"`.
+- `more[].live` is the sport's live-game count; `more[].next` (since 1017) is the earliest next start of its leagues'
+  tiles (C-R `sports[].next.start`), or null. The TV chips use `sections` then `more`, in that order.
 
 **Sport pages: the period strip** (since 0933). C-P, C-Q, C-S, C-T and C-V answers (when `available`) gain:
 

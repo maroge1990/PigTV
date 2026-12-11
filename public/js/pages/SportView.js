@@ -634,7 +634,8 @@ const SportView = (() => {
      */
     function prioritySections(front) {
         const all = sections(front), by = new Map(all.map(s => [s.sport, s]));
-        if (Array.isArray(front.sections) && front.sections.length) {
+        // Build 2 D1: a server that sends `sections` decides them, an empty list included (nothing live or soon)
+        if (Array.isArray(front.sections)) {
             return front.sections.filter(s => s && typeof s.sport === 'string').slice(0, 4).map(s => by.get(s.sport) || { sport: s.sport, rails: [] });
         }
         return all.slice(0, 4);
@@ -643,7 +644,7 @@ const SportView = (() => {
     /** Rule 40: every other sport as a tile, live first: the server's `more`, else the followed sports not in a section. */
     function moreSports(front) {
         const shown = prioritySections(front).map(s => s.sport);
-        if (Array.isArray(front.more)) return front.more.filter(m => m && typeof m.sport === 'string' && !shown.includes(m.sport)).map(m => ({ sport: m.sport, live: m.live || 0 }));
+        if (Array.isArray(front.more)) return front.more.filter(m => m && typeof m.sport === 'string' && !shown.includes(m.sport)).map(m => ({ sport: m.sport, live: m.live || 0, next: Number.isFinite(m.next) ? m.next : null }));
         const rest = allSports(front).filter(s => !shown.includes(s)).map(sport => ({ sport, live: sportLive(front, sport) }));
         return [...rest.filter(x => x.live > 0), ...rest.filter(x => !(x.live > 0))];
     }
@@ -673,7 +674,7 @@ const SportView = (() => {
         const list = moreSports(front);
         if (!list.length) return '';
         const tile = (m) => {
-            const inner = `<span class="s">${e(sportTitle(m.sport, tileCtx))}</span>${m.live > 0 ? `<span class="lv">${dot()}${e(`${m.live} live`)}</span>` : ''}`;
+            const inner = `<span class="s">${e(sportTitle(m.sport, tileCtx))}</span>${m.live > 0 ? `<span class="lv">${dot()}${e(`${m.live} live`)}</span>` : m.next ? `<span class="nx">${e(when(m.next, now))}</span>` : ''}`;
             const cls = `xtile lg-${SPORT_TONE[m.sport] || 'other'}`;
             return link ? `<button type="button" class="${cls}" data-act="open-sport" data-sport="${e(m.sport)}" data-key="tile:${e(m.sport)}">${inner}</button>` : `<span class="${cls}">${inner}</span>`;
         };
