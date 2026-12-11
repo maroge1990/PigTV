@@ -164,6 +164,16 @@ test('the front page (rule 48): the server\'s four sections, More sports from `m
     const none = R.front({ sections: [], more: [{ sport: 'Golf', live: 0, leagues: ['PGA Tour'], next: R.at(2, 19, 30) }] });
     assert.deepEqual(V.prioritySections(none), []);
     assert.match(V.moreTiles(none, Date.now(), { link: true }), /data-sport="Golf"[^>]*><span class="s">[^<]+<\/span><span class="nx">[^<]+<\/span>/);
+    // Codex high on 1017: the server's sections decide "nothing on": a Test resuming in 5 h (its card's start long past,
+    // status unknown) keeps Cricket's section on both layouts
+    const test = R.front({ games: [], sections: [{ sport: 'Cricket', reason: 'soon', leagues: ['Cricket'] }], more: [] });
+    assert.equal(V.nothingOn(test, Date.now()), false);
+    assert.doesNotMatch(V.front({ ...ctx, front: test }), /No games live or starting in the next 12 hours/);
+    // Codex medium on 1017: a More tile's next date a week or more away carries its calendar date
+    const now = Date.parse('2026-12-11T01:00:00Z'), day = 86400000;
+    const far = (d) => V.moreTiles(R.front({ sections: [], more: [{ sport: 'Golf', live: 0, leagues: ['PGA Tour'], next: now + d * day }] }), now, { link: true })
+        .match(/class="nx">([^<]+)</)[1];
+    assert.notEqual(far(2), far(9));
 });
 
 test('S1, S7: no filled live pills or LIVE badges; focus is a :focus-visible ring, live and next draw no inset', () => {
