@@ -965,6 +965,12 @@ turns it off) and C-I's guide events. The legacy C-O routes and `features.sports
 - Since 0459 a card's `channels` come from the guide as far ahead as it runs (about a week), not only 72 hours: a
   followed team's or next round's game days away lists the channels already showing it (empty only past the guide).
   Which cards appear is unchanged.
+- Since XXXX (Apple 1.3.1, additive): every card carries `inRow` (boolean): whether the Apple TV's game row lists it.
+  `false` only for an international cricket game (`Cricket`, `Women's Cricket`) that is not `followed` and whose two
+  sides are not both ICC full members (Mark, 9 Dec: the associates' games stay on the Cricket page). Such a card counts
+  nowhere as live on this page (`sports[].live` and `line`, `more[].live`, the sections' `live`, the hero's
+  `league-live`) and its start does not make its sport `soon`; `sports[].next` and `more[].next` still date it. Clients
+  hide a card from the row exactly when `inRow` is `false`; absent (an older server): their own copy of the rule.
 - A server before 0381 answers 404 to `/api/sports/front` and 400 to `sports`/`teams`: send them only with this flag.
 - Since 0503 (D-54) `/api/sports/front` also answers 200 when `sportFront` is false (scores off, or ESPN fixtures off),
   in the same shape with no game cards: `scores: "unavailable"`, `games: []`, `rails: []`, `hero.reason: "none"`;

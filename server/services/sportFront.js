@@ -58,6 +58,19 @@ function nextPlayAt(g, now) {
     const days = Number.isInteger(g.days) && g.days > 0 ? g.days : MATCH_DAYS[g.format];
     return at < g.start + (days - 1) * DAY + PLAY_WINDOW ? at : null;
 }
+/**
+ * Mark (9 Dec, on Apple 426), moved here from the client in 1.3.1 so the counts and the row agree: an international
+ * cricket game (the two International groups) is on the front page's game row when it is followed or both its sides are
+ * ICC full members; the associates' games stay on the Cricket page and are not counted live (tiles, sections, hero).
+ */
+const FULL_MEMBERS = new Set(['Afghanistan', 'Australia', 'Bangladesh', 'England', 'India', 'Ireland', 'New Zealand', 'Pakistan',
+    'South Africa', 'Sri Lanka', 'West Indies', 'Zimbabwe']);
+const fullMember = name => FULL_MEMBERS.has(String(name ?? '').trim().replace(/ (Women|Men)$/, ''));
+function inFrontRow(g) {
+    if (!require('./sportCatalog').CRICKET_GROUPS.includes(g.league) || g.followed === true) return true;
+    const sides = g.competitors || [];
+    return sides.length !== 2 || sides.every(c => fullMember(c.name)); // a card with no two sides: nothing to judge by
+}
 /** 0427 (D-43 points 3 and 5): what plays now first, then the rest, each part in its given (the account's) order. */
 const playingFirst = (list, playing) => [...list.filter(playing), ...list.filter(x => !playing(x))];
 
@@ -81,7 +94,7 @@ function sportOrderOf(followed) {
  * ones first, then priority order, each with its next start (`next`, epoch ms, or null). Only followed sports have
  * games here, so only they get a section or a tile. Pure.
  */
-function prioritize(prefs, tiles, now, upcoming) {
+function prioritize(prefs, tiles, now, upcoming, upcomingInRow = upcoming) {
     const sportOrder = sportOrderOf(prefs.sports.map(s => s.sport));
     const followed = sportOrder.filter(sport => prefs.sports.some(s => s.sport === sport && s.leagues.length));
     const info = new Map(followed.map(sport => {
@@ -92,7 +105,9 @@ function prioritize(prefs, tiles, now, upcoming) {
         // (`upcoming`), so a fixture still marked scheduled after kickoff neither counts as soon nor hides a later one.
         const starts = leagues.map(l => upcoming.get(l)).filter(v => v !== null && v !== undefined);
         const next = starts.length ? Math.min(...starts) : null;
-        const soon = next !== null && next <= now + SOON;
+        // 1.3.1: soon only by a game the row lists (inFrontRow); `next` (the More tile's date) by any of the sport's games
+        const rowStarts = leagues.map(l => upcomingInRow.get(l)).filter(v => v !== null && v !== undefined);
+        const soon = rowStarts.length > 0 && Math.min(...rowStarts) <= now + SOON;
         return [sport, { leagues, live, next, reason: live ? 'live' : soon ? 'soon' : null }];
     }));
     const qualifying = [...followed.filter(s => info.get(s).reason === 'live'), ...followed.filter(s => info.get(s).reason === 'soon')];
@@ -114,21 +129,25 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     const sportOf = new Map(prefs.sports.flatMap(s => s.leagues.map(l => [l, s.sport])));
     const matches = response.followMatches || {};
     const games = response.games.filter(g => order.includes(g.league));
+    // 1.3.1 (C-R): every card says whether the front page's game row lists it; only those count as live on the page
+    for (const g of games) g.inRow = inFrontRow(g);
+    const counted = g => g.inRow && isLive(g);
     const scores = games.some(g => g.freshness === 'fresh') ? 'fresh' : games.length ? 'stale' : 'unavailable';
     const inLeague = league => games.filter(g => g.league === league);
     // 504: what plays next, by when its play next starts (nextPlayAt: a multi-day match between days counts too).
     const at = new Map(games.map(g => [g.id, nextPlayAt(g, response.now)]));
     // Build 2 D1: per league, the earliest next start that is not more than a minute past (the sections' "soon")
-    const upcoming = new Map(order.map(league => {
-        const starts = inLeague(league).map(g => at.get(g.id)).filter(v => v !== null && v >= response.now - 60000);
+    const upcomingOf = keep => new Map(order.map(league => {
+        const starts = inLeague(league).filter(keep).map(g => at.get(g.id)).filter(v => v !== null && v >= response.now - 60000);
         return [league, starts.length ? Math.min(...starts) : null];
     }));
+    const upcoming = upcomingOf(() => true), upcomingInRow = upcomingOf(g => g.inRow);
     const firstScheduled = list => list.filter(g => at.get(g.id) !== null)
         .sort((a, b) => at.get(a.id) - at.get(b.id) || byStart(a, b))[0] || null;
 
     const sports = playingFirst(order.map(league => {
         const list = inLeague(league);
-        const live = list.filter(isLive).length;
+        const live = list.filter(counted).length;
         const nextCard = firstScheduled(list);
         const next = nextCard ? { gameId: nextCard.id, start: at.get(nextCard.id) } : null;
         return { league, sport: sportOf.get(league), live, next, line: live ? 'live' : next ? 'next' : 'quiet' };
@@ -167,7 +186,7 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
 
     let hero = { reason: 'none', followIndex: null, gameId: null };
     const followLive = games.filter(g => g.followed && isLive(g)).sort(byFinish)[0];
-    const leagueLive = order.map(l => inLeague(l).filter(isLive).sort(byFinish)[0]).find(Boolean);
+    const leagueLive = order.map(l => inLeague(l).filter(counted).sort(byFinish)[0]).find(Boolean);
     const followNext = firstScheduled(games.filter(g => g.followed));
     if (followLive) hero = { reason: 'follow-live', followIndex: followIndexOf(followLive), gameId: followLive.id };
     else if (leagueLive) hero = { reason: 'league-live', followIndex: null, gameId: leagueLive.id };
@@ -180,7 +199,7 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
         (rank(a) === 1 ? (b.end ?? b.start) - (a.end ?? a.start) || a.id.localeCompare(b.id) : byStart(a, b))).map(g => g.id) }));
 
     return { now: response.now, timezone: response.timezone, spoilerFree: prefs.spoilerFree, scores,
-        ...prioritize(prefs, sports, response.now, upcoming), sports, follows, hero, rails, games };
+        ...prioritize(prefs, sports, response.now, upcoming, upcomingInRow), sports, follows, hero, rails, games };
 }
 
 const bare = (id) => bareChannelId(id ?? '');

@@ -451,6 +451,35 @@ test('build 2 D1 (rule 48 rewritten): live sports first, then the other qualifyi
     assert.deepEqual(masked.sections.map(s => [s.sport, s.reason]), [['Basketball', 'soon']]);
 });
 
+test('1.3.1: an unfollowed associates\' international cricket game is off the row (inRow false) and counts nowhere as live or soon', () => {
+    const { arrange } = load('services/sportFront');
+    const now = Date.parse('2026-12-09T01:40:00Z');
+    const side = name => ({ id: name, name, aliases: [name], logo: null });
+    const card = (id, league, status, start, names, extra = {}) => ({ id, league, start, end: null, status, followed: false, freshness: 'fresh',
+        competitors: names.map(side), channels: [], canWatch: false, ...extra });
+    const prefs = { spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams: [] },
+        { sport: 'Cricket', leagues: ['Cricket', "Women's Cricket", 'BBL'], teams: [] }] };
+    // TestFlight 1.1.0: Cricket said "3 live" with one real live game; two CWC League 2 associates' games were counted
+    const games = [card('c:1', 'Cricket', 'live', now - H, ['India', 'South Africa']),
+        card('c:2', 'Cricket', 'live', now - 2 * H, ['Nepal', 'Oman']), card('c:3', 'Cricket', 'live', now - 2 * H, ['Scotland', 'Ireland']),
+        card('w:1', "Women's Cricket", 'live', now - H, ['England Women', 'West Indies Women']),
+        card('c:4', 'Cricket', 'live', now - H, ['Canada', 'Italy'], { followed: true }),
+        card('b:1', 'BBL', 'live', now - H, ['Sydney Sixers', 'Perth Scorchers']), card('c:5', 'Cricket', 'live', now - H, [])];
+    const f = arrange({ now, timezone: 'Etc/GMT', games, followMatches: {} }, prefs);
+    assert.deepEqual(Object.fromEntries(f.games.map(g => [g.id, g.inRow])),
+        { 'c:1': true, 'c:2': false, 'c:3': false, 'w:1': true, 'c:4': true, 'b:1': true, 'c:5': true },
+        'full members, followed games, other cricket leagues and side-less cards stay on the row');
+    assert.deepEqual(f.sports.map(s => [s.league, s.live]), [['Cricket', 3], ["Women's Cricket", 1], ['BBL', 1], ['EPL', 0]]);
+    // Only associates live, and only an associates' game soon: no live count, no section, no league-live hero
+    const quiet = arrange({ now, timezone: 'Etc/GMT', followMatches: {}, games: [card('c:2', 'Cricket', 'live', now - H, ['Nepal', 'Oman']),
+        card('c:6', 'Cricket', 'scheduled', now + 2 * H, ['Namibia', 'USA'])] }, prefs);
+    assert.equal(quiet.sports.find(s => s.league === 'Cricket').live, 0);
+    assert.deepEqual(quiet.sections, []);
+    assert.equal(quiet.hero.reason, 'none');
+    assert.deepEqual(quiet.more.find(m => m.sport === 'Cricket'), { sport: 'Cricket', live: 0, leagues: ['Cricket', "Women's Cricket", 'BBL'], next: now + 2 * H },
+        'the More tile still dates the Cricket page\'s next game');
+});
+
 test('504 S3: a Test between days (stale, drawn unknown) counts as starting at its next day\'s start, so cricket keeps its section', () => {
     const { arrange } = load('services/sportFront');
     const now = Date.parse('2026-12-11T05:00:00Z');
