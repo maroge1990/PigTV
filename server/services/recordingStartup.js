@@ -176,6 +176,8 @@ function reconcileJobsOnStartup() {
         }
     })();
     // 0270: files writers of deleted recordings left when a deletion stopped waiting for them.
+    // #378: thumbnail folders a crash left half made, or of recordings gone meanwhile (appdata only).
+    require('./recordingThumbs').sweep();
     owners.sweepCleanup(removals).catch(err => console.warn('[Recordings] Could not remove what deleted recordings left:', err.message));
     if (media.isPrepareQueueOn()) {
         const queued = recordingsDb.queueNativeBackfill();

@@ -29,6 +29,7 @@
     "recordingPlaybackPolling": true,
     "recordingPositions": true,
     "recordingRules": true,
+    "recordingThumbnails": true,
     "recordingWatchLive": true,
     "recordings": true,
     "scheduleHistory": true,

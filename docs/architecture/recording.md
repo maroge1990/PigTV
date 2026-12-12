@@ -207,6 +207,21 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
 - **Artwork** (R6, 0220; C-N): the programme's `<icon>` is kept as `epg_programs.data.img`; a schedule takes it when made
   (`image_url`), the recording copies it; lists give only `/api/logo/<key>` (logo cache), never the address.
 
+## Thumbnails
+
+- **Scrubbing previews** (#378, `recordingThumbs.js`; contract `recordingThumbnails`): a finished recording's sprite
+  sheets, made by one ffmpeg run over its key frames only (`-skip_frame nokey`, 2 threads): one 320x180 picture every
+  `max(10, ceil(duration / 600))` s, tiled 10x10 into `sheet-NNN.jpg`, in appdata (`data/recording-thumbs/rec-<id>/`, never
+  the share) with `manifest.json` written last. Made in a partial folder of its own and swapped in whole; one run at a
+  time across the server (a second ask joins it), not held back by captures; started by the first `GET
+  /:id/thumbnails` or by resolving `/:id/playback`; timeout max(10 min, a quarter of the duration). Each run is a writer
+  of its recording (`recordingOwners.write`): a deletion kills it, a run whose recording is no longer owned publishes
+  nothing, and the folder goes with the recording. The manifest keeps the source's path, size and mtime (read through
+  `ioFor`, bounded on the share): a file changed since (prepared, compressed) makes them stale, made again on the next
+  ask. A failure is remembered 10 minutes. All folders together stay under `PIGTV_THUMBS_MAX_MB` (default 2048), least
+  recently used (manifest mtime, touched at most hourly when read) removed first. Partials and folders of recordings gone
+  or unfinished are swept at start and after each run.
+
 ## Ownership and cleanup
 
 Durable facts from the 22–26 Oct repair batches (0227–0280):

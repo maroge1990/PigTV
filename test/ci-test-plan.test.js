@@ -26,6 +26,7 @@ const EXPECTED_SKIP = [
     'test/recording-mp4-audio-joins.test.js',
     'test/recording-placeholder-file.test.js',
     'test/recording-segments-media.test.js',
+    'test/recording-thumbnails.test.js', // #378: one real-ffmpeg sheet test; the rest runs without ffmpeg
     'test/shared-session-accounting.test.js',
 ];
 

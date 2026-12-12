@@ -6,6 +6,7 @@ const path = require('path');
 const { pipeline } = require('stream/promises');
 const { requireAuth } = require('../auth');
 const recordingEngine = require('../services/recordingEngine');
+const thumbs = require('../services/recordingThumbs'); // #378: scrubbing previews
 const { recordings: recordingsDb } = require('../db/recordingsDb');
 const segments = require('../services/recordingSegments');
 const shareFs = require('../services/shareFs');
@@ -681,6 +682,8 @@ router.get('/:id/playback', async (req, res) => {
             container: 'mp4',
             durationSec: rec.duration_sec || null
         });
+        // #378: the scrubbing previews, made in the background so they are usually ready by the first scrub.
+        thumbs.kick(rec);
     } catch (err) {
         console.error('[Recordings] Playback resolve error:', err.message);
         res.status(500).json({ error: err.message });
@@ -745,6 +748,53 @@ router.get('/:id/markers', (req, res) => {
         });
     } catch (err) {
         res.status(500).json({ error: err.message });
+    }
+});
+
+// #378: sprite sheets for the scrubbing preview of a finished recording. 202 while they are made (a request starts
+// it), 200 with the manifest once ready; never a path or ffmpeg's text.
+const THUMBS_FAILED = 'The server could not make previews for this recording';
+router.get('/:id/thumbnails', async (req, res) => {
+    try {
+        const rec = recordingsDb.getById(parseInt(req.params.id));
+        if (!rec) return res.status(404).json({ error: 'Recording not found' });
+        if (rec.status !== 'completed') return res.status(409).json({ status: 'unavailable', error: 'Recording is not finished yet' });
+        const s = await thumbs.status(rec);
+        if (s.state === 'ready') {
+            const m = s.manifest;
+            thumbs.touch(rec.id);
+            return res.json({
+                status: 'ready', intervalSec: m.intervalSec, width: m.width, height: m.height, columns: m.columns, rows: m.rows,
+                count: m.count, sheets: Array.from({ length: m.sheets }, (_, n) => `/api/recordings/${rec.id}/thumbnails/${n}.jpg`)
+            });
+        }
+        if (s.state === 'failed') return res.status(500).json({ status: 'failed', error: THUMBS_FAILED });
+        if (s.state === 'idle') thumbs.ensure(rec.id);
+        res.set('Retry-After', '5');
+        res.status(202).json({ status: 'preparing', retryAfterSec: 5 });
+    } catch (err) {
+        if (isUnresponsive(err)) { res.set('Retry-After', '10'); return res.status(503).json({ error: NOT_RESPONDING }); }
+        console.warn(`[Thumbs] #${parseInt(req.params.id)}: status error (${err.code || 'error'})`);
+        res.status(500).json({ status: 'failed', error: THUMBS_FAILED });
+    }
+});
+
+router.get('/:id/thumbnails/:n.jpg', async (req, res) => {
+    try {
+        const rec = recordingsDb.getById(parseInt(req.params.id));
+        const n = /^\d+$/.test(req.params.n) ? Number(req.params.n) : -1;
+        if (!rec || rec.status !== 'completed' || n < 0) return res.status(404).json({ error: 'No such preview sheet' });
+        const s = await thumbs.status(rec);
+        const file = s.state === 'ready' ? thumbs.sheetPath(rec.id, s.manifest, n) : null;
+        if (!file) return res.status(404).json({ error: 'No such preview sheet' });
+        res.set('Cache-Control', 'private, max-age=86400');
+        res.type('image/jpeg');
+        res.sendFile(file, { dotfiles: 'allow', cacheControl: false }, (err) => {
+            if (err && !res.headersSent) res.status(404).json({ error: 'No such preview sheet' });
+        });
+    } catch (err) {
+        if (isUnresponsive(err)) { res.set('Retry-After', '10'); return res.status(503).json({ error: NOT_RESPONDING }); }
+        if (!res.headersSent) res.status(500).json({ error: 'Could not read this preview sheet' });
     }
 });
 

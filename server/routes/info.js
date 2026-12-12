@@ -118,6 +118,7 @@ async function sendInfo(req, res) {
             // R6: /api/recordings and /api/recordings/scheduled rows carry `image` (the programme's
             // artwork from the guide, /api/logo/<key>, or null).
             recordingArtwork: true,
+            recordingThumbnails: true, // #378: GET /api/recordings/:id/thumbnails (sprite sheets for the scrubbing preview)
             librarySearch: true // #57 (C-Y): GET /api/library/search
         },
 
