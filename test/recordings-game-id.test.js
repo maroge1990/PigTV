@@ -191,6 +191,24 @@ test("1.3.1 Codex fix check: fixtures before a frozen catalogue; badges follow t
         if (was === undefined) delete process.env.PIGTV_SPORTS_DASHBOARD; else process.env.PIGTV_SPORTS_DASHBOARD = was;
     }
 
+    // The other way: the fixture has no badge but the catalogue does: taken, and kept once the catalogue prunes the game
+    const FILL = "espn:soccer/eng.1:9103";
+    put(FILL, [{ id: "22", name: "Leeds", logo: url("22") }, { id: "21", name: "Burnley", logo: url("21") }]);
+    db.prepare("INSERT OR REPLACE INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)").run("EPL", "9103", inOneHour,
+        JSON.stringify({ id: "9103", source: "soccer/eng.1", start: inOneHour, teams: [{ id: "21", displayName: "Burnley FC", logo: null },
+            { id: "22", displayName: "Leeds", logo: null }] }), Date.now());
+    const fill = await schedule({ gameId: FILL });
+    process.env.PIGTV_SPORTS_DASHBOARD = "0";
+    try {
+        const filled = teamsOf(fill);
+        assert.deepEqual(filled.map(t => t.name), ["Burnley FC", "Leeds"], "the fixture's names and order");
+        assert.ok(filled.every(t => /^\/api\/logo\//.test(t.logo)), "the catalogue's badges, by team");
+        db.prepare("DELETE FROM sports_dashboard_catalog WHERE id = ?").run(FILL);
+        assert.deepEqual(teamsOf(fill), filled);
+    } finally {
+        if (was === undefined) delete process.env.PIGTV_SPORTS_DASHBOARD; else process.env.PIGTV_SPORTS_DASHBOARD = was;
+    }
+
     // A cold list: the copies in one transaction, every new badge in one more
     for (let i = 0; i < 4; i++) {
         put(`espn:soccer/eng.1:92${i}`, [{ id: `5${i}`, name: `Home ${i}`, logo: url(`cold-h${i}`) }, { id: `6${i}`, name: `Away ${i}`, logo: url(`cold-a${i}`) }]);

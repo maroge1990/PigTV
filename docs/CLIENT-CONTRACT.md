@@ -476,7 +476,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - **Recordings name their game (#345, additive, no flag).** `GET /api/recordings` rows and `recordings/scheduled` rows carry
   `gameId`: the sport game (a C-R card's `id`) it was made for, else `null`. A recording keeps its own copy (every part of it,
   and recordings from before are filled from their schedule once), so it stays after its schedule is dismissed. Decode it as optional.
-- **Recordings name their game's sides (since XXXX, Apple 1.3.1, additive, no flag).** The same rows also carry `teams`:
+- **Recordings name their game's sides (since 1031, Apple 1.3.1, additive, no flag).** The same rows also carry `teams`:
   `[{ name, logo }, { name, logo }]`, the game's two sides in its card's competitor order, `logo` a logo-cache path
   (`/api/logo/<key>`, as a card's `competitors[].logo`) or null; `null` for a row with no `gameId`, or a game the server
   never held two sides for (a driver's race, a game pruned before this build saw it). From the score catalogue, or with
@@ -972,7 +972,7 @@ turns it off) and C-I's guide events. The legacy C-O routes and `features.sports
 - Since 0459 a card's `channels` come from the guide as far ahead as it runs (about a week), not only 72 hours: a
   followed team's or next round's game days away lists the channels already showing it (empty only past the guide).
   Which cards appear is unchanged.
-- Since XXXX (Apple 1.3.1, additive): every card carries `inRow` (boolean): whether the Apple TV's game row lists it.
+- Since 1030 (Apple 1.3.1, additive): every card carries `inRow` (boolean): whether the Apple TV's game row lists it.
   `false` only for an international cricket game (`Cricket`, `Women's Cricket`) that is not `followed` and whose two
   sides are not both ICC full members (Mark, 9 Dec: the associates' games stay on the Cricket page). Such a card counts
   nowhere as live on this page (`sports[].live` and `line`, `more[].live`, the sections' `live`, the hero's

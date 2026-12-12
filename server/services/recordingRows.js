@@ -72,7 +72,7 @@ function withEndView(rows) {
  * 1.3.1 (C-M, additive): each row's `teams`, the two sides of the game it records (`gameId`) in the card's order, each
  * `{ name, logo }` with the badge through the logo cache (null without one); null for a row with no game, or a game the
  * server never held two sides for. From what the server holds now (the score catalogue, else the fixture schedule read,
- * #282; the other way round with the collector off), a badge it lacks kept from the saved copy; else the saved copy (`sport_game_teams`: the
+ * #282; the other way round with the collector off), a badge it lacks kept from the saved copy, then from the other source; else the saved copy (`sport_game_teams`: the
  * catalogue prunes a game 8 days on, a recording outlives it). Codex 1.3.1 round 1: a copy is saved only when it changed,
  * every change in one transaction, and a failed save still answers with the sides found. Never throws.
  */
@@ -90,20 +90,21 @@ function withTeams(rows) {
             try { teams = JSON.parse(r.teams); } catch (e) { teams = null; }
             if (Array.isArray(teams) && teams.length === 2 && teams.every(t => t && typeof t.name === 'string' && t.name)) saved.set(r.game_id, teams);
         }
-        const current = new Map();
+        const current = new Map(), second = new Map(); // second: what the other source holds of a game missing a badge
         const take = (id, sides) => {
-            if (current.has(id) || !Array.isArray(sides) || sides.length !== 2 || !sides.every(c => c && typeof c.name === 'string' && c.name)) return;
-            current.set(id, sides.map(c => ({ ...(c.id ? { id: String(c.id) } : {}), name: c.name, logo: typeof c.logo === 'string' && c.logo ? c.logo : null })));
+            if (second.has(id) || !Array.isArray(sides) || sides.length !== 2 || !sides.every(c => c && typeof c.name === 'string' && c.name)) return;
+            (current.has(id) ? second : current).set(id, sides.map(c => ({ ...(c.id ? { id: String(c.id) } : {}), name: c.name, logo: typeof c.logo === 'string' && c.logo ? c.logo : null })));
         };
+        const wanting = () => ids.filter(id => !current.has(id) || current.get(id).some(t => !t.logo));
         const fromCatalogue = () => {
-            const unheld = ids.filter(id => !current.has(id));
+            const unheld = wanting();
             if (!unheld.length) return;
             for (const r of read(`SELECT id, data FROM sports_dashboard_catalog WHERE id IN (${marks(unheld)})`, unheld)) {
                 try { take(r.id, JSON.parse(r.data).competitors); } catch (e) { /* unreadable */ }
             }
         };
         const fromFixtures = () => {
-            const unheld = ids.filter(id => !current.has(id));
+            const unheld = wanting();
             if (!unheld.length) return;
             // #282: the schedule read's games, projected as the front page's cards are (the same ids and sides)
             const tails = unheld.map(id => id.slice(id.lastIndexOf(':') + 1));
@@ -124,13 +125,13 @@ function withTeams(rows) {
         for (const id of ids) {
             const now = current.get(id), before = saved.get(id);
             // a side is the same team by its id, whatever its place or name now; without ids, by a name only one side has
-            const kept = side => {
-                const byId = side.id && before?.find(t => t.id === side.id);
+            const kept = (side, held) => {
+                const byId = side.id && held?.find(t => t.id === side.id);
                 if (byId) return byId.logo || null;
-                const named = (before || []).filter(t => t.name === side.name && !(t.id && side.id));
+                const named = (held || []).filter(t => t.name === side.name && !(t.id && side.id));
                 return named.length === 1 ? named[0].logo || null : null;
             };
-            const teams = now ? now.map(t => ({ ...t, logo: t.logo || kept(t) })) : before;
+            const teams = now ? now.map(t => ({ ...t, logo: t.logo || kept(t, before) || kept(t, second.get(id)) })) : before;
             if (!teams) continue;
             answer.set(id, teams);
             if (now && JSON.stringify(teams) !== JSON.stringify(before)) changed.push([id, teams]);
