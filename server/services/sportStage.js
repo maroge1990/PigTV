@@ -20,7 +20,8 @@ function clean(v) {
     const s = v.replace(/\s+/g, ' ').trim();
     // Codex round 1 on 1.4.0 (low): no address of any form (scheme, protocol-relative, a bare domain with a path)
     // Codex fix check on 1.4.0 (low): any word.word (a domain of any suffix), not a fixed list
-    if (!s || s.length > MAX || /[<>]|\/\/|www\.|[a-z0-9-]\.[a-z]{2,}\b/i.test(s)) return null;
+    // (and the next check: an IP or a host in any script): no slash, no dot between two characters
+    if (!s || s.length > MAX || /[<>/]|www\.|\S\.\S/u.test(s)) return null;
     return s;
 }
 

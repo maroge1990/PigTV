@@ -1276,3 +1276,19 @@ test('Codex fix check 1.4.0 (low): an address of any suffix is no stage, and the
     assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, { notes: [{ headline: 'scores.example.dev/playoffs' }] }, 'football/nfl'), 'Week 5');
     assert.equal(stageOf({}, { notes: [{ headline: 'see example.dev' }, { headline: 'Grand Final' }] }, 'australian-football/afl'), 'Grand Final');
 });
+
+test('Codex fix check 2, 1.4.0 (medium): a conflicting opponent id gets nothing from the schedule; the follow keeps its ground', async () => {
+    const won = schedEvent(6, NOW - 3 * DAY, { home: 1, away: 1, winner: true }); // Arsenal home v Opponent 6 (id 906)
+    const g = { ...card(id(6), NOW - 3 * DAY, 'finished', { scores: ['1', '1'] }),
+        competitors: [{ id: '555', name: 'Someone Else', logo: null }, { id: '359', name: 'Arsenal', logo: '/api/logo/ars' }] };
+    const out = arsenal(await banners({ schedule: [...sixFinals().slice(0, 5), won], games: [g], matches: { [g.id]: [{ name: 'Arsenal', competitor: null }] } }));
+    const e = out.events.find(x => x.id === g.id);
+    assert.deepEqual([e.opponent, e.homeAway, e.logo, e.short], ['Someone Else', 'home', null, 'Someone Else']);
+    assert.notEqual(e.result, 'L', 'never the other match\'s winner on the wrong side');
+});
+
+test('Codex fix check 2, 1.4.0 (low): an IP or a host in any script is no stage; the next source names it', () => {
+    const { stageOf } = load('services/sportStage');
+    for (const headline of ['192.0.2.1/playoffs', 'scores.公司/playoffs', '10.0.0.1'])
+        assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, { notes: [{ headline }] }, 'football/nfl'), 'Week 5', headline);
+});
