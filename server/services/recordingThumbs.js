@@ -94,9 +94,11 @@ function ffmpegArgs(input, outDir, intervalSec, gen, maxSheets) {
     // (ads, a channel switch) would otherwise rebuild it, restarting the sampler at slot 0 and the tiles at an empty
     // sheet. The scaling comes first and takes any input size or format itself; pad is evaluated per frame, so a changed
     // aspect is fitted and centred again (once, it kept the first geometry and left the picture against one edge).
+    // The fit takes the pixel aspect itself (reset_sar: anamorphic SD fills a 16:9 cell) straight into the cell, so no
+    // frame larger than the cell is ever made, whatever aspect a file claims (65535:128 once asked for 368,634x576).
     return ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-reinit_filter', '0', '-i', input,
         '-an', '-sn', '-dn', '-filter_threads', '1',
-        '-vf', `scale=w=trunc(iw*sar/2)*2:h=ih:eval=frame,setsar=1,scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease:eval=frame,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/${intervalSec}:round=up:eof_action=pass:start_time=0,showinfo,tile=${COLUMNS}x${ROWS}`,
+        '-vf', `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease:reset_sar=1:eval=frame,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/${intervalSec}:round=up:eof_action=pass:start_time=0,showinfo,tile=${COLUMNS}x${ROWS}`,
         '-threads', '1', '-frames:v', String(maxSheets), '-q:v', '6', '-f', 'image2', path.join(outDir, `sheet-${gen}-%03d.jpg`)];
 }
 const sheetName = (gen, k) => `sheet-${gen}-${String(k + 1).padStart(3, '0')}.jpg`;

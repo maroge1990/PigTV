@@ -177,7 +177,7 @@ test('the interval keeps a recording to at most ~600 thumbnails (10 s minimum), 
     // the sampler or the tiles; the scaling comes first and takes any input size itself.
     assert.deepEqual(args.slice(0, 13), ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-reinit_filter', '0', '-i', '/in.mp4']);
     // #378 (Codex): the last key frame at or before each k * interval (a frame goes to the first slot at or after it).
-    assert.equal(args[args.indexOf('-vf') + 1], 'scale=w=trunc(iw*sar/2)*2:h=ih:eval=frame,setsar=1,scale=320:180:force_original_aspect_ratio=decrease:eval=frame,pad=320:180:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/24:round=up:eof_action=pass:start_time=0,showinfo,tile=10x10');
+    assert.equal(args[args.indexOf('-vf') + 1], 'scale=320:180:force_original_aspect_ratio=decrease:reset_sar=1:eval=frame,pad=320:180:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/24:round=up:eof_action=pass:start_time=0,showinfo,tile=10x10');
     // #378 (Codex): one thread for the filters and the encoder as well; the encoder stops at the reserved sheets.
     assert.equal(args[args.indexOf('-filter_threads') + 1], '1');
     assert.deepEqual(args.slice(args.indexOf('-vf') + 2, args.indexOf('-vf') + 6), ['-threads', '1', '-frames:v', '6']);
@@ -852,4 +852,35 @@ test('real ffmpeg: a recording anamorphic throughout (720x576, SAR 64:45) fills 
     });
     assert.equal(ready.body.count, 3);
     for (const cell of [0, 1, 2]) fillsCell(file, cell);
+});
+
+test('real ffmpeg: an outlandish pixel aspect (SAR 65535:128) still makes a fitted picture, never a huge frame', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+    // On Linux, ffmpeg runs under a 1 GB address-space limit: enough for the fit into the cell (it needs about 600 MB of
+    // address space here), not for a 368,634x576 intermediate frame.
+    let tool = 'ffmpeg';
+    if (process.platform === 'linux') {
+        tool = path.join(sandbox, 'ffmpeg-1gb');
+        fs.writeFileSync(tool, '#!/bin/sh\nulimit -v 1000000\nexec ffmpeg "$@"\n');
+        fs.chmodSync(tool, 0o755);
+    }
+    const make = (file) => {
+        const plain = `${file}.plain.ts`;
+        const a = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=720x576:r=25:d=24',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '25', '-f', 'mpegts', plain]);
+        assert.equal(a.status, 0, String(a.stderr));
+        const b = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', plain, '-c', 'copy', '-bsf:v', 'h264_metadata=sample_aspect_ratio=65535/128', '-f', 'mpegts', file]);
+        assert.equal(b.status, 0, String(b.stderr));
+        fs.unlinkSync(plain);
+        const sar = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=sample_aspect_ratio', '-of', 'csv=p=0', file], { encoding: 'utf8' }).stdout;
+        assert.match(sar, /65535:128/);
+        media.setToolPaths({ ffmpegPath: tool });
+    };
+    const r = makeRecording({ durationSec: 24 });
+    make(r.file);
+    assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202);
+    const ready = await readyAnswer(r.id, 30000);
+    assert.equal(ready.body.count, 3);
+    const gen = JSON.parse(fs.readFileSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json'), 'utf8')).gen;
+    // A thin band across the middle of the cell: black above it, so the picture was fitted, not stretched to fill.
+    assert.equal(patchColour(path.join(ROOT, `rec-${r.id}`, `sheet-${gen}-001.jpg`), 160, 30), 'black');
 });
