@@ -30,6 +30,9 @@ const { recordings, initSchema } = load('db/recordingsDb');
 initSchema();
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+// The fixtures' H.264 encode: one thread at the fastest preset. The gate runs every test file at once, the speed budgets
+// among them; with x264's default (every core) these encodes slowed the dashboard's budget test from 76 to 110 ms.
+const X264 = ['libx264', '-preset', 'ultrafast', '-threads', '1'];
 const hasX265 = hasFfmpeg && /libx265/.test(spawnSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout || '');
 const dir = path.join(sandbox, 'recordings');
 fs.mkdirSync(dir, { recursive: true });
@@ -670,7 +673,7 @@ function populatedCells(file) {
 
 /** A recording whose file ffmpeg makes from `input` (lavfi) with `encode`, its row's duration `durationSec`; made ready. */
 async function realSheet(durationSec, {
-    input = `testsrc=size=640x360:rate=25:duration=${durationSec}`, encode = ['-c:v', 'libx264', '-g', '25', '-pix_fmt', 'yuv420p'],
+    input = `testsrc=size=640x360:rate=25:duration=${durationSec}`, encode = ['-c:v', ...X264, '-g', '25', '-pix_fmt', 'yuv420p'],
     videoAfterAudioSec = 0, make = null
 } = {}) {
     const r = makeRecording({ durationSec });
@@ -755,7 +758,7 @@ test('real ffmpeg: each cell is the last key frame at or before k * interval (ke
     // Red from 0, green from 9, blue from 13; key frames only at 0, 9, 13 and 22 s; the clip ends at 24.5 s.
     const { ready, file } = await realSheet(24.5, {
         input: 'color=c=red:s=640x360:r=25:d=9[a];color=c=green:s=640x360:r=25:d=4[b];color=c=blue:s=640x360:r=25:d=11.5[c];[a][b][c]concat=n=3:v=1:a=0',
-        encode: ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '1000', '-keyint_min', '1000', '-sc_threshold', '0', '-force_key_frames', '0,9,13,22']
+        encode: ['-c:v', ...X264, '-pix_fmt', 'yuv420p', '-g', '1000', '-keyint_min', '1000', '-sc_threshold', '0', '-force_key_frames', '0,9,13,22']
     });
     assert.equal(ready.body.intervalSec, 10);
     const colours = cellColours(file);
@@ -768,7 +771,7 @@ test('real ffmpeg: a file far longer than its stored duration still makes only t
     // The row says 30 s (one sheet reserved); the file runs 1100 s: 111 pictures, two sheets without the encoder's cap.
     thumbs.tuning.sheetMaxBytes = TUNING.sheetMaxBytes; // the real estimate: a real sheet
     const { ready, folder } = await realSheet(30, {
-        input: 'testsrc=size=64x36:rate=1:duration=1100', encode: ['-c:v', 'libx264', '-g', '10', '-pix_fmt', 'yuv420p']
+        input: 'testsrc=size=64x36:rate=1:duration=1100', encode: ['-c:v', ...X264, '-g', '10', '-pix_fmt', 'yuv420p']
     });
     assert.equal(ready.body.sheets.length, 1);
     assert.equal(ready.body.count, 100);
@@ -780,7 +783,7 @@ test('real ffmpeg: video starting after the audio is anchored at time zero (mult
     // As the at-or-before test, with the video 0.08 s after the audio: cell 0 is still the first picture, not 10 s's.
     const { ready, file } = await realSheet(24.5, {
         input: 'color=c=red:s=640x360:r=25:d=9[a];color=c=green:s=640x360:r=25:d=4[b];color=c=blue:s=640x360:r=25:d=11.5[c];[a][b][c]concat=n=3:v=1:a=0',
-        encode: ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '1000', '-keyint_min', '1000', '-sc_threshold', '0', '-force_key_frames', '0,9,13,22'],
+        encode: ['-c:v', ...X264, '-pix_fmt', 'yuv420p', '-g', '1000', '-keyint_min', '1000', '-sc_threshold', '0', '-force_key_frames', '0,9,13,22'],
         videoAfterAudioSec: 0.08
     });
     assert.equal(ready.body.count, 3);
@@ -789,7 +792,7 @@ test('real ffmpeg: video starting after the audio is anchored at time zero (mult
 
 test('real ffmpeg: a short clip whose video starts after the audio still has its one picture', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
     const { ready, file } = await realSheet(8, {
-        input: 'color=c=red:s=640x360:r=25:d=8', encode: ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '25'], videoAfterAudioSec: 0.08
+        input: 'color=c=red:s=640x360:r=25:d=8', encode: ['-c:v', ...X264, '-pix_fmt', 'yuv420p', '-g', '25'], videoAfterAudioSec: 0.08
     });
     assert.equal(ready.body.count, 1);
     assert.deepEqual(cellColours(file).slice(0, 2), ['red', 'black']);
@@ -801,7 +804,7 @@ function resolutionChange(file, container, { anamorphic = false } = {}) {
     const part = (name, colour, size, pixFmt, sar = '1') => {
         const out = path.join(tmp, name);
         const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${colour}:s=${size}:r=25:d=24,setsar=${sar}`,
-            '-c:v', 'libx264', '-pix_fmt', pixFmt, '-g', '25', '-f', 'mpegts', out]);
+            '-c:v', ...X264, '-pix_fmt', pixFmt, '-g', '25', '-f', 'mpegts', out]);
         assert.equal(made.status, 0, String(made.stderr));
         return out;
     };
@@ -854,7 +857,7 @@ test('real ffmpeg: a switch to anamorphic SD (720x576, SAR 64:45: 16:9 on screen
 
 test('real ffmpeg: a recording anamorphic throughout (720x576, SAR 64:45) fills the 16:9 cells', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
     const { ready, file } = await realSheet(24, {
-        input: 'color=c=blue:s=720x576:r=25:d=24,setsar=64/45', encode: ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '25']
+        input: 'color=c=blue:s=720x576:r=25:d=24,setsar=64/45', encode: ['-c:v', ...X264, '-pix_fmt', 'yuv420p', '-g', '25']
     });
     assert.equal(ready.body.count, 3);
     for (const cell of [0, 1, 2]) fillsCell(file, cell);
@@ -872,7 +875,7 @@ test('real ffmpeg: an outlandish pixel aspect (SAR 65535:128) still makes a fitt
     const make = (file) => {
         const plain = `${file}.plain.ts`;
         const a = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=720x576:r=25:d=24',
-            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '25', '-f', 'mpegts', plain]);
+            '-c:v', ...X264, '-pix_fmt', 'yuv420p', '-g', '25', '-f', 'mpegts', plain]);
         assert.equal(a.status, 0, String(a.stderr));
         const b = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', plain, '-c', 'copy', '-bsf:v', 'h264_metadata=sample_aspect_ratio=65535/128', '-f', 'mpegts', file]);
         assert.equal(b.status, 0, String(b.stderr));
@@ -899,8 +902,8 @@ for (const [label, sar] of [['narrow', '64/65535'], ['wide', '65535/128']]) {
         // taken as square pixels.
         const make = (file) => {
             const plain = `${file}.plain.ts`;
-            const a = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=1920x1080:r=25:d=24',
-                '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '25', '-f', 'mpegts', plain]);
+            const a = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=1920x1080:r=2:d=24',
+                '-c:v', ...X264, '-pix_fmt', 'yuv420p', '-g', '2', '-f', 'mpegts', plain]);
             assert.equal(a.status, 0, String(a.stderr));
             const b = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', plain, '-c', 'copy', '-bsf:v', `h264_metadata=sample_aspect_ratio=${sar}`, '-f', 'mpegts', file]);
             assert.equal(b.status, 0, String(b.stderr));
@@ -918,8 +921,8 @@ test('real ffmpeg: a very wide coded size at an in-range aspect (32768x182 HEVC,
     // Made without blocking the event loop (a few seconds of encoding would outlast the server's keep-alive).
     const fixture = path.join(sandbox, 'wide-hevc.ts');
     const code = await new Promise((resolve) => {
-        const p = require('node:child_process').spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=32768x182:r=25:d=24,setsar=4/1',
-            '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=25', '-pix_fmt', 'yuv420p', '-f', 'mpegts', fixture], { stdio: 'ignore' });
+        const p = require('node:child_process').spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=32768x182:r=2:d=24,setsar=4/1',
+            '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=2:pools=1:frame-threads=1', '-pix_fmt', 'yuv420p', '-f', 'mpegts', fixture], { stdio: 'ignore' });
         p.on('close', resolve);
     });
     assert.equal(code, 0);
