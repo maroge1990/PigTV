@@ -262,7 +262,9 @@ test('a changed source file makes new sheets under new URLs; an old generation\'
     const r = makeRecording();
     assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202);
     const one = await readyAnswer(r.id);
-    fs.writeFileSync(r.file, 'prepared, a different file now');
+    // A finished recording is read-only (made so before its snapshot); every writer makes a new file and renames it in.
+    fs.writeFileSync(r.file + '.new', 'prepared, a different file now');
+    fs.renameSync(r.file + '.new', r.file);
     const stale = await get(`/api/recordings/${r.id}/thumbnails`);
     assert.equal(stale.status, 202, 'stale: made again');
     const meanwhile = await get(one.body.sheets[0]);
@@ -465,7 +467,7 @@ test('a run that does not end after SIGKILL frees the queue but keeps its partia
     assert.equal(stuck.procs[0].exited, false);
     const aPartial = () => leftovers().filter(n => n.startsWith(`rec-${a.id}.partial-`));
     assert.equal(aPartial().length, 1, 'its partial stays while its ffmpeg lives');
-    thumbs.sweep();
+    await thumbs.sweep();
     assert.equal(aPartial().length, 1, 'and the sweep leaves it');
     await until(() => stuck.procs[1].killed, 'b timed out too');
     await wait(250); // past b's grace: two abandoned and alive
@@ -529,7 +531,7 @@ test('over PIGTV_THUMBS_MAX_MB room is made before a run; the newest is kept onl
     // A budget smaller than the newest alone: it is not kept either.
     process.env.PIGTV_THUMBS_MAX_MB = '0.1';
     at(c, Date.UTC(2019, 0, 1));
-    thumbs.enforceBudget({ keepId: c.id });
+    await thumbs.enforceBudget({ keepId: c.id });
     assert.equal(fs.existsSync(path.join(ROOT, `rec-${b.id}`)), false);
     assert.equal(fs.existsSync(path.join(ROOT, `rec-${c.id}`)), false, 'kept only when it fits');
     // An estimate larger than the whole budget: refused before ffmpeg starts.
@@ -571,7 +573,7 @@ test('a folder that cannot be removed is not counted as room made: the next ones
     madeFolder(c.id, 400 * 1024, Date.UTC(2022, 0, 1));
     process.env.PIGTV_THUMBS_MAX_MB = '0.5';
     thumbs._setRemover((p) => { if (p === stuckDir) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); fs.rmSync(p, { recursive: true, force: true }); });
-    const result = thumbs.enforceBudget();
+    const result = await thumbs.enforceBudget();
     assert.equal(result.removed, 2);
     assert.equal(result.fits, true);
     assert.deepEqual(fs.readdirSync(ROOT), [`rec-${a.id}`]);
@@ -1062,4 +1064,89 @@ test('completion runs: a minute after the recording ended, never beside a record
     } finally { scheduled.setStatus(s.id, 'cancelled'); }
     assert.equal(await thumbs.processCompleted(), r.id, 'then it starts');
     await until(() => fs.existsSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json')), 'made');
+});
+
+// Codex round 2: a completion run gives way to the foreground at once, and never restarts while playback is recent.
+const childProcess = require('node:child_process');
+function trackSpawns() {
+    const procs = [];
+    thumbs._setSpawn((cmd, args, opts) => { const p = childProcess.spawn(cmd, args, opts); procs.push(p); return p; });
+    return procs;
+}
+const ended = (p) => p.exitCode !== null || p.signalCode !== null;
+
+test('completion runs: any playback request kills a running completion ffmpeg at once, answers within budget, costs no try', async () => {
+    thumbs.tuning.maxAutoTries = 1;
+    thumbs.tuning.quietMs = 60 * 1000;
+    thumbs.tuning.autoDelayMs = 60 * 60 * 1000; // the run /playback starts (the first-play fallback) is not this test's
+    const procs = trackSpawns();
+    const healthy = makeRecording();
+    const routes = [
+        ['stream (range)', `/api/recordings/${healthy.id}/stream`, { Range: 'bytes=0-3' }],
+        ['playback', `/api/recordings/${healthy.id}/playback`, {}],
+        ['watch (play while recording)', `/api/recordings/${healthy.id}/watch`, {}],
+        ['a watch segment', `/api/recordings/${healthy.id}/live/e1/v000000.m4s?token=${token}`, {}],
+        ['media.mp4', `/api/recordings/${healthy.id}/media.mp4`, { Range: 'bytes=0-3' }]
+    ];
+    const r = await wantedRecording();
+    for (const [label, route, headers] of routes) {
+        setBehaviour({ delayMs: 20000 }); // ffmpeg busy reading
+        clockOffset += 61 * 1000; // past the quiet period of the request before
+        assert.equal(await until(async () => (await thumbs.processCompleted()) === r.id && 1, `${label}: the run starts`, 3000), 1);
+        await until(() => procs.length && !ended(procs[procs.length - 1]) && starts().length > 0, `${label}: its ffmpeg runs`, 3000);
+        const ff = procs[procs.length - 1];
+        const t0 = Date.now();
+        const res = await fetch(`${base}${route}`, { headers: { Authorization: `Bearer ${token}`, ...headers } });
+        await res.arrayBuffer();
+        assert.ok(Date.now() - t0 < 1500, `${label}: answered in ${Date.now() - t0} ms`);
+        await until(() => ended(ff), `${label}: its ffmpeg killed`, 1000);
+        assert.equal(fs.existsSync(path.join(ROOT, `rec-${r.id}`)), false, `${label}: nothing published`);
+        await until(() => leftovers().length === 0, `${label}: its partial removed`, 2000);
+        assert.equal(await thumbs.processCompleted(), null, `${label}: not again while playback is recent`);
+        try { fs.unlinkSync(startsFile); } catch { /* none */ }
+    }
+    setBehaviour({});
+    clockOffset += 61 * 1000;
+    await until(async () => (await thumbs.processCompleted()) === r.id, 'still wanted, its one try unspent (not a failure)', 3000);
+    await until(() => fs.existsSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json')), 'made once playback is quiet');
+});
+
+test('completion runs: admission is checked again after the source is read: a schedule due meanwhile starts no ffmpeg', async () => {
+    const { scheduled } = load('db/recordingsDb');
+    let s = null;
+    thumbs._setVersion(async () => {
+        const now = Date.now();
+        s = scheduled.create({ title: 'Due', description: null, source_id: 1, channel_item_id: 'pos_1', channel_stable_id: null,
+            channel_name: 'ABC', channel_logo: null, program_start: now + 2 * 60 * 1000, program_end: now + 60 * 60 * 1000,
+            pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
+        return 'v1';
+    });
+    try {
+        const r = await wantedRecording();
+        assert.equal(await thumbs.processCompleted(), r.id);
+        await until(() => s, 'the source read');
+        await wait(400);
+        assert.equal(starts().length, 0, 'no ffmpeg with a schedule due');
+        scheduled.setStatus(s.id, 'cancelled');
+        thumbs._setVersion(async () => 'v1');
+        await until(async () => (await thumbs.processCompleted()) === r.id, 'still wanted');
+        await until(() => fs.existsSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json')), 'made once nothing is due');
+    } finally { if (s) scheduled.setStatus(s.id, 'cancelled'); }
+});
+
+test('completion runs: the first byte-range request (which makes the file read-only) leaves the previews and their URLs valid', async () => {
+    const r = await wantedRecording();
+    fs.chmodSync(r.file, 0o644); // written as a capture leaves it
+    assert.equal(await thumbs.processCompleted(), r.id);
+    const ready = await readyAnswer(r.id);
+    const sheet = ready.body.sheets[0];
+    assert.equal((await get(sheet)).status, 200);
+    const res = await fetch(`${base}/api/recordings/${r.id}/stream`, { headers: { Authorization: `Bearer ${token}`, Range: 'bytes=0-3' } });
+    await res.arrayBuffer();
+    assert.equal(res.status, 206);
+    assert.equal(fs.statSync(r.file).mode & 0o222, 0, 'read-only now');
+    const after = await get(`/api/recordings/${r.id}/thumbnails`);
+    assert.equal(after.status, 200, 'still ready');
+    assert.deepEqual(after.body.sheets, ready.body.sheets, 'the same URLs');
+    assert.equal((await get(sheet)).status, 200, 'the original sheet URL still serves');
 });

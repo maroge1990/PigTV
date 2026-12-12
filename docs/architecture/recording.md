@@ -242,9 +242,12 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   `Retry-After: 10`). Each run is a writer of its recording (`recordingOwners.write`): a deletion kills it, a run whose
   recording is no longer owned publishes nothing, and the folder goes with the recording. The manifest keeps the
   source's path and `version` (shareFs: device, inode, size, times and change time, as downloads' ETags). On the share
-  it is read by a child of the run's own (the share worker's call, 5 s, then SIGKILL; counted with the abandoned
-  children), never by the shared share helper that playback's protect/version calls wait on, so a stuck read can neither
-  block nor kill that helper; in appdata it is read in process. Any other file or version since (prepared, compressed, replaced with the same size
+  it is read by a child of the run's own (the share worker's call, 5 s, then SIGKILL), never by the shared share helper
+  that playback's protect/version calls wait on, so a stuck read can neither block nor kill that helper; in appdata it
+  is read in process. A slot is taken before each such child and given back when it exits: at most 4 alive, stalled
+  ones included (beyond that a manifest or sheet ask is a 503 `busy`), and asks for the same file share one child. A
+  run's own snapshot first makes the file read-only (the shareFs `protect` the first byte-range request does), so that
+  request does not change the change time afterwards and the previews and their URLs stay valid. Any other file or version since (prepared, compressed, replaced with the same size
   and mtime) makes them stale, made again on the next ask. Just before publication the version and the row's path are
   read again: a source changed during the run publishes nothing, and is not remembered as a failure. A share that does
   not answer is a 503 and tried again on the next ask; any other failure is remembered 10 minutes.
@@ -266,6 +269,14 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   afterwards) is made again once, on the next ask or play, by the version check. Instant play and play-while-recording
   are untouched: a recording still capturing has no run and its manifest is a 409; the player shows the paused picture
   until sheets exist.
+- **Giving way** (Codex round 2): a completion run (only those; the first-play fallback and asked-for runs keep the
+  rules below) yields to the foreground. Any playback request of any recording (`/playback`, `/watch`, `/stream`,
+  `/media.mp4`, a watch playlist or segment) SIGKILLs its child at once, without the request waiting for it; a capture
+  starting, or a schedule coming due, does within 250 ms (checked while the child runs). Its partial is discarded; it
+  is not a failure, spends no try, and the recording stays wanted. No completion run starts or goes on within 10 minutes
+  of the last playback request. That admission (automatic admission, the quiet period, a recording in progress, a
+  schedule due within 5 minutes) is checked when the tick queues it, when it leaves the queue, after each await and
+  before each child (source check and ffmpeg).
 - **Admission**: never while a capture runs (an ask then is a 503 `busy`). Resolving `/:id/playback` (the fallback for
   older recordings) starts a run 60 s later (the first pictures of playback are not contended), and only if no capture,
   preparation, compression or break detection runs then; otherwise the next ask starts it. A queued run keeps its mode (automatic or asked for; an ask
@@ -281,7 +292,8 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   (`-frames:v`), so a file far longer than its stored duration cannot write more. A run whose partial still outgrows
   the estimate is stopped (a backstop); a result that cannot fit is not published. At start, after the sweep of
   partials and of folders of recordings gone or unfinished (also run after each run), the folders are brought down to
-  the budget.
+  the budget. Accounting, eviction and the sweep use async fs (appdata), so none of it holds the event loop; a folder
+  replaced by a new generation is moved aside and removed after the swap.
 
 ## Ownership and cleanup
 

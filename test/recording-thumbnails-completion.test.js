@@ -43,14 +43,25 @@ const TUNING = { ...thumbs.tuning };
 
 // The previews' ffmpeg: one sheet, `frames` pictures reported as showinfo does.
 const sheetsFake = path.join(sandbox, 'thumbs-fake.js');
+const holdFile = path.join(sandbox, 'thumbs-hold');
 fs.writeFileSync(sheetsFake, `const fs = require('fs');
+if (fs.existsSync(${JSON.stringify(path.join(sandbox, 'thumbs-hold'))})) setInterval(() => {}, 1e9); // reading, for as long as it is let
+else {
 const args = process.argv.slice(2);
 const out = args[args.length - 1];
 fs.writeFileSync(out.replace('%03d', '001'), Buffer.alloc(500, 0xff));
 for (let k = 0; k < 13; k++) process.stderr.write('[Parsed_showinfo_1 @ 0x55d0] n:' + String(k).padStart(4) + ' pts:' + k + '\\n');
+}
 `);
 const sheetStarts = [];
-thumbs._setSpawn((cmd, args, opts) => { sheetStarts.push(args); return childProcess.spawn(process.execPath, [sheetsFake, ...args], opts); });
+const sheetProcs = [];
+thumbs._setSpawn((cmd, args, opts) => {
+    sheetStarts.push(args);
+    const p = childProcess.spawn(process.execPath, [sheetsFake, ...args], opts);
+    sheetProcs.push(p);
+    return p;
+});
+const ended = (p) => p.exitCode !== null || p.signalCode !== null;
 
 let A, server, base, token;
 before(async () => {
@@ -82,6 +93,9 @@ afterEach(async () => {
     Object.assign(thumbs.tuning, TUNING);
     fake.reset();
     sheetStarts.length = 0;
+    sheetProcs.length = 0;
+    try { fs.unlinkSync(holdFile); } catch { /* none */ }
+    thumbs._setStatSpawn(null);
     await db.settings.update({ recordingsPath: share, adDetectionEnabled: false });
 });
 
@@ -219,4 +233,56 @@ test('watching a recording while it records: /watch and its first piece answer a
     assert.equal(jobs.capturing() > 0, true, 'still recording');
     await engine.cancelScheduled(s.id);
     await done.catch(() => {});
+});
+
+test('a capture starting kills a running completion ffmpeg within moments; the recording stays wanted', async () => {
+    const { rec } = await finishingRow();
+    await segments.finishOne(rec);
+    fs.writeFileSync(holdFile, '1');
+    assert.equal(await thumbs.processCompleted(), rec.id);
+    await until(() => sheetProcs.length === 1, 'its ffmpeg runs');
+    const ff = sheetProcs[0];
+    await sleep(200);
+    assert.equal(ended(ff), false, 'reading');
+    const s = due();
+    await until(() => jobs.capturing() > 0, 'the capture started', 8000);
+    const t0 = Date.now();
+    await until(() => ended(ff), 'its ffmpeg killed', 2000);
+    assert.ok(Date.now() - t0 < 1000, `killed ${Date.now() - t0} ms after the capture began`);
+    assert.equal(manifestOf(rec.id), null);
+    await engine.cancelScheduled(s.id);
+    fs.unlinkSync(holdFile);
+    await engine.stopAllActive(3000);
+    await drainSegmentQueue(segments, recordings);
+    for (const r of recordings.listBySchedule(s.id)) sqlite.getDb().prepare("UPDATE recordings SET ended_at = ? WHERE id = ?").run(Date.now() - 120000, r.id);
+    await until(async () => { await thumbs.processCompleted(); return manifestOf(rec.id); }, 'made later, still wanted', 8000);
+});
+
+test('source checks: one child per file for concurrent asks, a hard cap on children alive (stalled ones too), 503 busy beyond it', async () => {
+    const made = [];
+    for (let i = 0; i < 6; i++) {
+        const { rec } = await finishingRow();
+        await segments.finishOne(rec);
+        await until(async () => { await thumbs.processCompleted(); return manifestOf(rec.id); }, 'its previews');
+        made.push(recordings.getById(rec.id));
+    }
+    const spawned = [];
+    thumbs._setStatSpawn((cmd, args, opts) => { spawned.push(args[3]); return childProcess.spawn(cmd, args, opts); });
+    thumbs.tuning.statTimeoutMs = 1500;
+    process.env.PIGTV_TEST_SHARE_HANG = share; // every file on the share stalls
+    shareFs.reset();
+    const ask = (id) => fetch(`${base}/api/recordings/${id}/thumbnails`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(async (r) => ({ status: r.status, body: await r.json() }));
+    const t0 = Date.now();
+    const answers = await Promise.all([...made.map(r => ask(r.id)), ask(made[0].id), ask(made[0].id), ask(made[0].id)]);
+    assert.ok(Date.now() - t0 < 4000, `all answered in ${Date.now() - t0} ms`);
+    assert.ok(spawned.length <= thumbs.tuning.maxStatChildren, `${spawned.length} children`);
+    assert.equal(spawned.filter(f => f === made[0].file_path).length, 1, 'one child for the same file');
+    for (const a of answers) assert.equal(a.status, 503);
+    assert.ok(answers.filter(a => a.body.status === 'busy').length >= 2, 'beyond the cap: busy');
+    delete process.env.PIGTV_TEST_SHARE_HANG;
+    shareFs.reset();
+    await sleep(thumbs.tuning.killGraceMs + 500); // the stalled children are gone
+    const again = await ask(made[1].id);
+    assert.equal(again.status, 200, 'slots given back once they exited');
 });

@@ -178,13 +178,13 @@ function reconcileJobsOnStartup() {
     // 0270: files writers of deleted recordings left when a deletion stopped waiting for them.
     // #378: thumbnail folders a crash left half made, or of recordings gone meanwhile; then the rest brought under
     // PIGTV_THUMBS_MAX_MB (appdata only).
-    require('./recordingThumbs').reconcile();
+    const thumbsReconciled = require('./recordingThumbs').reconcile().catch(() => {});
     owners.sweepCleanup(removals).catch(err => console.warn('[Recordings] Could not remove what deleted recordings left:', err.message));
     if (media.isPrepareQueueOn()) {
         const queued = recordingsDb.queueNativeBackfill();
         if (queued) console.log(`[Recordings] ${queued} earlier recording(s) queued to be prepared for the Apple client`);
     }
-    return removals;
+    return Promise.all([removals, thumbsReconciled]).then(([r]) => r);
 }
 
 module.exports = { wire, reconcileOnStartup, reconcileJobsOnStartup };

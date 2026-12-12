@@ -528,7 +528,7 @@ async function deleteRecordingOnce(id) {
     // it is removed: nothing is written for it once this deletion has completed.
     await owners.stopWriters(id);
     // #378: its thumbnails (appdata; their writer has stopped above).
-    try { require('./recordingThumbs').remove(id); } catch (e) { /* swept at start */ }
+    await require('./recordingThumbs').remove(id); // never throws
 
     // If it's still actively recording, stop it first
     for (const [scheduledId, entry] of active.entries()) {

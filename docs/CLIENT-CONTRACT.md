@@ -100,7 +100,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   paused picture until they exist): ask again. 500
   `{status: "failed", error}` (asked again after 10 min, it retries); 409 `{status: "unavailable"}` while it records;
   503 + `Retry-After: 10` when the recordings folder does not answer, or (`{status: "busy", error}`) when they cannot be
-  started now (a recording is being captured): ask again; 404 unknown. A sheet (bearer) is `image/jpeg`,
+  started or checked now (a recording is being captured, or too many checks wait on the share): ask again; 404 unknown. A sheet (bearer) is `image/jpeg`,
   `Cache-Control: private, max-age=86400`; 404 with `Cache-Control: no-store` past the last, when not ready, or for a
   generation that is not the current one (ask for the manifest again). A recording still being recorded and live TV
   have none: the player shows the time only.

@@ -338,6 +338,7 @@ async function serveDownload(req, res, filePath, downloadName) {
 
 // Stream a recording for playback, with HTTP Range support for seeking
 router.get('/:id/stream', async (req, res) => {
+    thumbs.foreground(); // #378: a completion preview run gives way at once (never waited for)
     try {
         const rec = recordingsDb.getById(parseInt(req.params.id));
         if (!rec || !rec.file_path) {
@@ -368,6 +369,7 @@ router.get('/:id/stream', async (req, res) => {
 // /:id/playback below; served here directly too so a client that already
 // has the URL cached doesn't need a resolve round-trip on every play.
 router.get('/:id/media.mp4', async (req, res) => {
+    thumbs.foreground(); // #378: a completion preview run gives way at once (never waited for)
     let rec = null;
     try {
         rec = recordingsDb.getById(parseInt(req.params.id));
@@ -401,6 +403,7 @@ function watchableRecording(req) {
 }
 
 router.get('/:id/live/master.m3u8', async (req, res) => {
+    thumbs.foreground(); // #378: a completion preview run gives way at once (never waited for)
     const rec = watchableRecording(req);
     if (!rec) return res.status(404).json({ error: 'Not being recorded' });
     const info = (await segments.probeVideoInfo(rec)) || { videoRange: 'SDR', fps: null, width: null, height: null };
@@ -410,6 +413,7 @@ router.get('/:id/live/master.m3u8', async (req, res) => {
 });
 
 router.get('/:id/live/stream.m3u8', async (req, res) => {
+    thumbs.foreground(); // #378: a completion preview run gives way at once (never waited for)
     const rec = watchableRecording(req);
     if (!rec) return res.status(404).json({ error: 'Not being recorded' });
     await segments.ensureView(rec); // after a restart the watch copy starts again here
@@ -420,6 +424,7 @@ router.get('/:id/live/stream.m3u8', async (req, res) => {
 });
 
 router.get('/:id/live/:epoch/:file', async (req, res) => {
+    thumbs.foreground(); // #378: a completion preview run gives way at once (never waited for)
     const { epoch, file } = req.params;
     if (!/^e\d{1,4}$/.test(epoch) || !/^(init(\d{1,3})?\.mp4|v(\d{1,3}-)?\d{6,}\.m4s)$/.test(file)) { // #34: a part's files
         return res.status(404).json({ error: 'Invalid segment' });
@@ -647,6 +652,7 @@ router.put('/:id/position', (req, res) => {
 // part of this with a real, if usually small, cost — is triggered
 // explicitly rather than on a bare page load that never plays anything.
 router.get('/:id/playback', async (req, res) => {
+    thumbs.foreground(); // #378: a completion preview run gives way at once (never waited for)
     try {
         const rec = recordingsDb.getById(parseInt(req.params.id));
         if (!rec) return res.status(404).json({ error: 'Recording not found' });
@@ -695,6 +701,7 @@ router.get('/:id/playback', async (req, res) => {
 // made (ask again); 409 when this recording cannot be watched this way (not segmented, or
 // finished: play it with /:id/playback).
 router.get('/:id/watch', async (req, res) => {
+    thumbs.foreground(); // #378: a completion preview run gives way at once (never waited for)
     try {
         const rec = recordingsDb.getById(parseInt(req.params.id));
         if (!rec) return res.status(404).json({ error: 'Recording not found' });
@@ -780,6 +787,7 @@ router.get('/:id/thumbnails', async (req, res) => {
         res.status(202).json({ status: 'preparing', retryAfterSec: 5 });
     } catch (err) {
         if (isUnresponsive(err)) { res.set('Retry-After', '10'); return res.status(503).json({ error: NOT_RESPONDING }); }
+        if (err.busy) { res.set('Retry-After', '10'); return res.status(503).json({ status: 'busy', error: THUMBS_BUSY }); }
         console.warn(`[Thumbs] #${parseInt(req.params.id)}: status error (${err.code || 'error'})`);
         res.status(500).json({ status: 'failed', error: THUMBS_FAILED });
     }
@@ -808,6 +816,7 @@ router.get('/:id/thumbnails/:gen/:n.jpg', async (req, res) => {
         if (res.headersSent) { res.destroy(); return; }
         res.set('Cache-Control', 'no-store');
         if (isUnresponsive(err)) { res.set('Retry-After', '10'); return res.status(503).json({ error: NOT_RESPONDING }); }
+        if (err.busy) { res.set('Retry-After', '10'); return res.status(503).json({ status: 'busy', error: THUMBS_BUSY }); }
         res.status(500).json({ error: 'Could not read this preview sheet' });
     }
 });

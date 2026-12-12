@@ -66,6 +66,9 @@ const tuning = {
     autoScanMax: 8,                 // wanted recordings looked at per tick
     dueSoonMs: 5 * 60 * 1000,       // no completion run when a schedule is due to start within this
     settleMs: 60 * 1000,            // a completion run starts no sooner after the recording ended
+    quietMs: 10 * 60 * 1000,        // nor sooner after the last playback request (of any recording)
+    yieldEveryMs: 250,              // how often a completion run's child checks it may go on (a capture, a schedule due)
+    maxStatChildren: 4,             // source-check children alive at once (running or abandoned); more: 503 busy
     // The estimate for one 3200x1800 sheet at -q:v 6: an estimate, set above the worst measured (4.5 MB, pure noise in
     // every channel; broadcast pictures are far smaller), so the sheets the encoder may write (-frames:v) fit it.
     sheetMaxBytes: 5 * 1024 * 1024,
@@ -74,35 +77,55 @@ const tuning = {
 const DEFAULT_DEPS = {
     spawn: (cmd, args, opts) => childProcess.spawn(cmd, args, opts),
     // Which file and which version of it (identity, size, times, change time), bounded on the share: SHARE_UNRESPONSIVE.
-    version: (p, signal) => sourceVersion(p, signal),
+    version: (p, signal, opts) => sourceVersion(p, signal, opts),
     statSpawn: (cmd, args, opts) => childProcess.spawn(cmd, args, opts),
-    rm: (dir) => fs.rmSync(dir, { recursive: true, force: true })
+    rm: (dir) => fs.promises.rm(dir, { recursive: true, force: true })
 };
 const deps = { ...DEFAULT_DEPS };
 const fsp = fs.promises;
 const WORKER = path.join(__dirname, 'shareFsWorker.js');
-// The worker's own call, in a child of this run's: its result as JSON on stdout, an error's code on stderr.
-const VERSION_SCRIPT = "const w=require(process.argv[1]);let v;try{v=w.run('version',process.argv[2])}catch(e){process.stderr.write(String(e&&e.code||'error').slice(0,40));process.exit(3)}process.stdout.write(JSON.stringify(v===undefined?null:v))";
+// The worker's own calls, in a child of this run's: `protect` first when asked (a finished recording made read-only, as
+// the first byte-range request does, so that request does not change the change time afterwards), then the version as
+// JSON on stdout; an error's code on stderr.
+const VERSION_SCRIPT = "const w=require(process.argv[1]);const f=process.argv[2];if(process.argv[3]==='protect'){try{w.run('protect',f)}catch(e){}}let v;try{v=w.run('version',f)}catch(e){process.stderr.write(String(e&&e.code||'error').slice(0,40));process.exit(3)}process.stdout.write(JSON.stringify(v===undefined?null:v))";
+const statBusy = () => Object.assign(new Error('too many source checks'), { code: 'THUMBS_BUSY', busy: true, reason: 'busy' });
+let statChildren = 0;                 // source-check children not yet exited (running or abandoned)
+const versionsInFlight = new Map();   // file -> the check every request for it waits on
 /**
  * The source file's version (shareFs's: identity, size, times, change time), or null when nothing is there. On the share
- * it is read by a child of its own (the share worker's call, with `statTimeoutMs` and SIGKILL), never by the shared
+ * it is read by a child of its own (the share worker's calls, with `statTimeoutMs` and SIGKILL), never by the shared
  * share helper that playback's calls (protect, version) wait on: a read stuck on the share can neither block nor kill
- * that helper. A child that does not answer is SHARE_UNRESPONSIVE; one that does not end counts toward `maxAbandoned`.
- * In appdata (a segmented recording waiting there) it is read here.
+ * that helper. A slot is taken before each child and given back when it exits: no more than `maxStatChildren` alive,
+ * abandoned ones included (more is a 503 busy); requests for the same file without a run of their own share one child.
+ * A child that does not answer is SHARE_UNRESPONSIVE. `protect`: make the file read-only first (a run's snapshot: what
+ * the first byte-range request would do, so it does not make the pictures look stale). In appdata it is read here.
  */
-async function sourceVersion(file, signal = null) {
+async function sourceVersion(file, signal = null, { job = null, protect = false } = {}) {
     const shareFs = require('./shareFs');
-    if (require('./recordingSegments').ioFor(file) === shareFs.local) return shareFs.local.version(file);
-    if (abandoned.size >= tuning.maxAbandoned) throw notResponding();
+    if (require('./recordingSegments').ioFor(file) === shareFs.local) {
+        if (protect) await shareFs.local.protect(file).catch(() => {});
+        return shareFs.local.version(file);
+    }
+    if (signal || job || protect) return statChild(file, signal, job, protect);
+    const joined = versionsInFlight.get(file);
+    if (joined) return joined;
+    const check = statChild(file, null, null, false).finally(() => { versionsInFlight.delete(file); });
+    versionsInFlight.set(file, check);
+    return check;
+}
+async function statChild(file, signal, job, protect) {
+    if (statChildren >= tuning.maxStatChildren) throw statBusy();
+    statChildren++; // reserved before the child; given back when it has exited (or was never started)
     let out = '', err = '';
     let code;
     try {
-        code = await runChild(process.execPath, ['-e', VERSION_SCRIPT, WORKER, file], {
-            signal: signal || new AbortController().signal, timeoutMs: tuning.statTimeoutMs, spawn: deps.statSpawn,
+        code = await runChild(process.execPath, ['-e', VERSION_SCRIPT, WORKER, file, protect ? 'protect' : ''], {
+            signal: signal || new AbortController().signal, timeoutMs: tuning.statTimeoutMs, spawn: deps.statSpawn, job,
+            onExit: () => { statChildren--; },
             onStdout: (d) => { if (out.length < 4096) out += d; }, onStderr: (d) => { if (err.length < 64) err += d; }
         });
     } catch (e) {
-        if (e.reason === 'stopped') throw e;
+        if (e.reason === 'stopped' || e.busy) throw e;
         throw notResponding(); // no answer in time (or no child): the share is not answering
     }
     // Only an errno-style code is kept (never the child's text, which can name the file).
@@ -113,6 +136,7 @@ function _setRoot(dir) { rootOverride = dir || null; }
 function _setClock(fn) { clock = fn || (() => Date.now()); }
 function _setSpawn(fn) { deps.spawn = fn || DEFAULT_DEPS.spawn; }
 function _setVersion(fn) { deps.version = fn || DEFAULT_DEPS.version; }
+function _setStatSpawn(fn) { deps.statSpawn = fn || DEFAULT_DEPS.statSpawn; }
 function _setRemover(fn) { deps.rm = fn || DEFAULT_DEPS.rm; }
 
 /** Seconds between thumbnails: at least 10, and no more than 600 thumbnails (slots 0..floor(duration / I)). */
@@ -203,18 +227,48 @@ const failure = (reason) => Object.assign(new Error(reason), { reason });
 // of its source: never remembered as a failure.
 const busy = (why = 'busy') => Object.assign(failure(why), { busy: true });
 
-const jobs_ = new Map(); // id -> its queued or running job { id, settle, automatic }
+const jobs_ = new Map(); // id -> its queued or running job { id, settle, automatic, completion }
+
+/**
+ * #378 (Codex round 2): a completion run (queued by processCompleted, never asked for) gives way to everything in the
+ * foreground. Why it may not start or go on now, or null: automatic admission, then a playback request of any recording
+ * within `quietMs`, a recording in progress (between its captures too), or a schedule due within `dueSoonMs`. Checked
+ * when it is queued, when it leaves the queue, after each await and before each child, and every `yieldEveryMs` while
+ * a child runs (which is then killed: not a failure, no try spent, still wanted).
+ */
+let lastForeground = -Infinity;
+const yielders = new Set(); // kill functions of the children of completion runs
+function completionRefusal() {
+    const why = refusal({ automatic: true });
+    if (why) return why;
+    if (clock() - lastForeground < tuning.quietMs) return 'playing';
+    try {
+        const db = require('../db/sqlite').getDb();
+        if (db.prepare(`SELECT 1 FROM recordings WHERE status = 'recording' LIMIT 1`).get()) return 'recording';
+        const now = Date.now();
+        if (db.prepare(`SELECT 1 FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting')
+            AND program_start - COALESCE(pre_buffer_min, 0) * 60000 <= ? AND program_end + COALESCE(post_buffer_min, 0) * 60000 >= ?
+            LIMIT 1`).get(now + tuning.dueSoonMs, now)) return 'due';
+    } catch (e) { return 'unknown'; }
+    return null;
+}
+const jobRefusal = (job) => (job.completion ? completionRefusal() : refusal({ automatic: job.automatic }));
+/** Playback of a recording was asked for (playback, watch, media bytes, segments): a completion run stops at once. */
+function foreground() {
+    lastForeground = clock();
+    for (const stop of [...yielders]) { try { stop(); } catch (e) { /* gone */ } }
+}
 
 /**
  * Start making recording `id`'s thumbnails (or join the run already queued or under way). Resolves when it has ended.
  * `automatic` (playback started it) is admitted only while nothing is captured or post-processed; an ask joining it makes
  * it an asked-for one. Admission is checked again when it leaves the queue and before each child it starts.
  */
-function ensure(id, { automatic = false } = {}) {
+function ensure(id, { automatic = false, completion = false } = {}) {
     id = Number(id);
     if (pending.has(id)) {
         const job = jobs_.get(id);
-        if (job && !automatic) job.automatic = false;
+        if (job && !automatic) { job.automatic = false; job.completion = false; } // asked for: today's rules
         return pending.get(id);
     }
     failedAt.delete(id);
@@ -224,7 +278,7 @@ function ensure(id, { automatic = false } = {}) {
     const done = new Promise((resolve, reject) => { settle = { resolve, reject }; });
     done.catch(() => {}); // a caller that does not wait never sees an unhandled rejection
     pending.set(id, done);
-    const job = { id, settle, automatic };
+    const job = { id, settle, automatic, completion: automatic && completion };
     jobs_.set(id, job);
     queue.push(job);
     pump();
@@ -240,7 +294,7 @@ function pump() {
     }
     const job = queue.shift();
     const { id, settle } = job;
-    const why = refusal({ automatic: job.automatic });
+    const why = jobRefusal(job);
     if (why) {
         // A capture (or, for an automatic one, post-processing) began while it waited: not started.
         pending.delete(id); jobs_.delete(id);
@@ -254,7 +308,8 @@ function pump() {
         (err) => {
             if (err.code === 'SHARE_UNRESPONSIVE') unanswered.add(id);
             else if (!err.busy) failedAt.set(id, clock());
-            console.warn(`[Thumbs] #${id}: could not make the preview pictures (${err.code || err.reason || 'error'})`);
+            if (err.reason === 'yield') console.log(`[Thumbs] #${id}: preview run stopped to give way to playback or a recording`);
+            else console.warn(`[Thumbs] #${id}: could not make the preview pictures (${err.code || err.reason || 'error'})`);
             err.admitted = Boolean(job.admitted);
             settle.reject(err);
         }
@@ -262,8 +317,7 @@ function pump() {
         jobs_.delete(id);
         pending.delete(id);
         running = null;
-        try { sweepSync(); } catch (e) { /* next time */ }
-        pump();
+        sweep().finally(pump);
     });
 }
 
@@ -311,12 +365,7 @@ async function processCompleted() {
                 if (r && r.status === 'completed' && r.file_path && !wanted.has(id)) wanted.set(id, { tries: 0, notBefore: 0 });
             }
         }
-        if (wanted.size === 0 || running !== null || queue.length > 0 || refusal({ automatic: true })) return null;
-        // Nor beside a recording in progress between its captures (a failover, a part that ended short), nor just
-        // before one is due: a run started then would only meet the capture (and be stopped by it).
-        if (seenCapturing.size > 0 || db.prepare(`SELECT 1 FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting')
-            AND program_start - COALESCE(pre_buffer_min, 0) * 60000 <= ? AND program_end + COALESCE(post_buffer_min, 0) * 60000 >= ?
-            LIMIT 1`).get(Date.now() + tuning.dueSoonMs, Date.now())) return null;
+        if (wanted.size === 0 || running !== null || queue.length > 0 || completionRefusal()) return null;
         const settings = await require('../db').settings.get();
         const ctx = { detectionOn: settings?.adDetectionEnabled === true, prepareOn: media.isPrepareQueueOn() };
         const now = clock();
@@ -337,8 +386,8 @@ async function processCompleted() {
             // Made for this file already (a later change of it is caught by the version check when it is next asked for).
             const m = await readManifest(id);
             if (m && m.source.path === rec.file_path) { wanted.delete(id); continue; }
-            if (running !== null || queue.length > 0 || pending.has(id) || refusal({ automatic: true })) return null;
-            ensure(id, { automatic: true }).then(() => { wanted.delete(id); }, (err) => {
+            if (running !== null || queue.length > 0 || pending.has(id) || completionRefusal()) return null; // after the awaits
+            ensure(id, { automatic: true, completion: true }).then(() => { wanted.delete(id); }, (err) => {
                 const cur = wanted.get(id);
                 if (!cur) return;
                 if (err.code === 'SHARE_UNRESPONSIVE') cur.notBefore = clock() + tuning.shareRetryMs;
@@ -376,9 +425,9 @@ function kick(rec) {
 }
 
 /** Remove `dir`; true only when it is gone. */
-function removeDir(dir) {
-    try { deps.rm(dir); } catch (e) { /* counted as not removed */ }
-    try { return !fs.existsSync(dir); } catch (e) { return false; }
+async function removeDir(dir) {
+    try { await deps.rm(dir); } catch (e) { /* counted as not removed */ }
+    try { await fsp.access(dir); return false; } catch (e) { return e.code === 'ENOENT'; }
 }
 
 /**
@@ -386,24 +435,28 @@ function removeDir(dir) {
  * past `timeoutMs`, or when `check()` names a reason. A child still alive `killGraceMs` after SIGKILL rejects with
  * { abandoned: true, exited }: the caller keeps what the child writes into until `exited` resolves.
  */
-function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job, spawn = deps.spawn }) {
+function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job, spawn = deps.spawn, onExit = null }) {
     return new Promise((resolve, reject) => {
-        if (signal.aborted) return reject(failure('stopped'));
+        const none = (err) => { if (onExit) onExit(); reject(err); }; // no child was started
+        if (signal.aborted) return none(failure('stopped'));
         // Admission once more, right before the child: a capture may have begun while the run read its source.
-        const refused = job ? refusal({ automatic: job.automatic }) : null;
-        if (refused) return reject(busy(refused));
+        const refused = job ? jobRefusal(job) : null;
+        if (refused) return none(busy(refused));
         let proc;
-        try { proc = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return reject(failure('spawn')); }
+        try { proc = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return none(failure('spawn')); }
         // Drained; only what the caller counts is kept: ffmpeg's text names the file.
         proc.stdout?.on('data', (d) => { if (onStdout) onStdout(d); });
         proc.stderr?.on('data', (d) => { if (onStderr) onStderr(d); });
-        let why = null, settled = false, gone = false, errored = false, grace = null, watch = null;
+        let why = null, settled = false, gone = false, errored = false, grace = null, watch = null, yieldWatch = null;
+        // Stopped to give way (a completion run): retryable, never a failure.
+        const stopped = (reason) => (reason === 'yield' ? busy('yield') : failure(reason));
         let markExited;
         const exited = new Promise((r) => { markExited = r; });
         const finish = (fn) => {
             if (settled) return;
             settled = true;
-            clearTimeout(timer); clearTimeout(grace); clearInterval(watch);
+            clearTimeout(timer); clearTimeout(grace); clearInterval(watch); clearInterval(yieldWatch);
+            yielders.delete(yieldNow);
             signal.removeEventListener('abort', onAbort);
             fn();
         };
@@ -411,9 +464,10 @@ function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job
             if (gone) return;
             gone = true;
             if (abandoned.delete(proc)) setImmediate(pump);
+            if (onExit) onExit();
             markExited();
             finish(() => {
-                if (why) return reject(failure(why));
+                if (why) return reject(stopped(why));
                 if (errored) return reject(failure('spawn'));
                 resolve(code);
             });
@@ -426,7 +480,7 @@ function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job
                 if (gone) return;
                 abandoned.add(proc);
                 console.warn(`[Thumbs] A preview run did not end ${Math.round(tuning.killGraceMs / 1000)} s after it was stopped (${why}); it is left to end (${abandoned.size} such)`);
-                finish(() => reject(Object.assign(failure(why), { abandoned: true, exited })));
+                finish(() => reject(Object.assign(stopped(why), { abandoned: true, exited })));
             }, tuning.killGraceMs);
             grace.unref?.();
         };
@@ -435,8 +489,21 @@ function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job
         const timer = setTimeout(() => kill('timeout'), timeoutMs);
         timer.unref?.();
         if (check) {
-            watch = setInterval(() => { const r = check(); if (r) kill(r); }, tuning.watchEveryMs);
+            let checking = false;
+            watch = setInterval(() => {
+                if (checking) return;
+                checking = true;
+                Promise.resolve().then(check).then((r) => { if (r) kill(r); }, () => {}).finally(() => { checking = false; });
+            }, tuning.watchEveryMs);
             watch.unref?.();
+        }
+        // A completion run's child gives way at once to playback (foreground) and within yieldEveryMs to a capture or a
+        // schedule due; the foreground never waits for it (SIGKILL only).
+        function yieldNow() { if (job && job.completion) kill('yield'); }
+        if (job) {
+            yielders.add(yieldNow);
+            yieldWatch = setInterval(() => { if (job.completion && completionRefusal()) kill('yield'); }, tuning.yieldEveryMs);
+            yieldWatch.unref?.();
         }
         proc.on('error', () => { errored = true; if (!proc.pid) onGone(null); });
         proc.on('close', (code) => onGone(code));
@@ -473,7 +540,9 @@ function generate(id, job = { automatic: false }) {
         if (signal.aborted) return false;
         const rec = recordingsDb.getById(id);
         if (!rec || rec.status !== 'completed' || !rec.file_path) throw failure('not finished');
-        const version = await deps.version(rec.file_path, signal);
+        // A completion run's checks give way as its children do; an asked-for run's are not admission's (as before).
+        const checkAs = job.completion ? job : null;
+        const version = await deps.version(rec.file_path, signal, { job: checkAs, protect: true });
         if (signal.aborted) return false;
         if (!version) throw failure('file missing');
         let durationSec = Number(rec.duration_sec) > 0 ? Number(rec.duration_sec) : null;
@@ -487,58 +556,63 @@ function generate(id, job = { automatic: false }) {
         const estimate = maxSheets * tuning.sheetMaxBytes;
         if (estimate > maxBytes()) throw failure('over budget');
         // Admission before any room is made: a capture begun while the source was read removes no cached previews.
-        const refused = refusal({ automatic: job.automatic });
+        const refused = jobRefusal(job);
         if (refused) throw busy(refused);
-        fs.mkdirSync(root(), { recursive: true });
-        if (!enforceBudget({ reserve: estimate }).fits) throw failure('no room'); // a real budget failure (remembered)
+        await fsp.mkdir(root(), { recursive: true });
+        if (!(await enforceBudget({ reserve: estimate })).fits) throw failure('no room'); // a real budget failure (remembered)
+        if (signal.aborted) return false;
         const gen = crypto.randomBytes(4).toString('hex');
         const partial = path.join(root(), `rec-${id}.partial-${gen}`);
         livePartials.add(partial);
         let stillOwned = false; // an abandoned child still writes into it
         try {
-            fs.mkdirSync(partial);
+            await fsp.mkdir(partial);
             const timeoutMs = Math.max(tuning.minTimeoutMs, durationSec * tuning.timeoutPerSec);
             const pictures = pictureCounter();
             job.admitted = true; // past every admission check: this run counts toward a completion's tries
             const code = await runChild(media.tools.ffmpegPath, ffmpegArgs(rec.file_path, partial, intervalSec, gen, maxSheets), {
-                signal, job, timeoutMs, onStderr: pictures.feed, check: () => (dirBytes(partial) > estimate ? 'too big' : null)
+                signal, job, timeoutMs, onStderr: pictures.feed, check: async () => ((await dirBytes(partial)) > estimate ? 'too big' : null)
             });
             if (code !== 0) throw failure(`ffmpeg exit ${code}`);
-            if (signal.aborted || !owners.owned(id)) { removeDir(partial); return false; }
-            const files = new Set(fs.readdirSync(partial));
+            if (signal.aborted || !owners.owned(id)) { await removeDir(partial); return false; }
+            const files = new Set(await fsp.readdir(partial));
             let made = 0;
             while (files.has(sheetName(gen, made))) made++;
             made = Math.min(made, maxSheets);
             const count = Math.min(pictures.count(), made * PER_SHEET);
             if (count === 0) throw failure('no pictures');
             const sheets = Math.ceil(count / PER_SHEET);
-            for (let k = sheets; files.has(sheetName(gen, k)); k++) fs.rmSync(path.join(partial, sheetName(gen, k)), { force: true });
+            for (let k = sheets; files.has(sheetName(gen, k)); k++) await fsp.rm(path.join(partial, sheetName(gen, k)), { force: true });
             const manifest = {
                 version: 2, gen, source: { path: rec.file_path, version },
                 intervalSec, width: WIDTH, height: HEIGHT, columns: COLUMNS, rows: ROWS, count, sheets
             };
-            fs.writeFileSync(path.join(partial, 'manifest.json'), JSON.stringify(manifest));
-            const bytes = dirBytes(partial);
+            await fsp.writeFile(path.join(partial, 'manifest.json'), JSON.stringify(manifest));
+            const bytes = await dirBytes(partial);
             if (bytes > estimate) throw failure('too big');
             // The source as it is now: the same file (path and version) the pictures were made from, or not published.
-            const nowVersion = await deps.version(rec.file_path, signal);
+            const nowVersion = await deps.version(rec.file_path, signal, { job: checkAs });
             const nowRec = recordingsDb.getById(id);
             if (nowVersion !== version || !nowRec || nowRec.status !== 'completed' || nowRec.file_path !== rec.file_path) {
                 throw busy('source changed'); // not remembered: the next ask makes them from the file as it is
             }
-            // Nothing awaited from the ownership check to the swap: a deletion cannot fall in between.
-            if (signal.aborted || !owners.owned(id)) { removeDir(partial); return false; }
             // Its own earlier folder is replaced, so it is not counted; anything else may make room. No room: not published.
-            if (!enforceBudget({ reserve: bytes, ignoreId: id, skip: partial }).fits) throw failure('over budget');
+            if (!(await enforceBudget({ reserve: bytes, ignoreId: id, skip: partial })).fits) throw failure('over budget');
+            // Nothing awaited from the ownership check to the swap: a deletion cannot fall in between.
+            if (signal.aborted || !owners.owned(id)) { await removeDir(partial); return false; }
             const final = dirFor(id);
-            fs.rmSync(final, { recursive: true, force: true });
+            // The folder it replaces is moved aside (a partial's name: swept if a crash leaves it) and removed after.
+            const replaced = `${partial}-old`;
+            let moved = false;
+            try { fs.renameSync(final, replaced); moved = true; } catch (e) { /* none before */ }
             fs.renameSync(partial, final);
+            if (moved) removeDir(replaced);
             lastTouch.set(id, clock());
         } catch (err) {
             if (err.abandoned) {
                 stillOwned = true;
-                err.exited.then(() => { removeDir(partial); livePartials.delete(partial); });
-            } else removeDir(partial);
+                err.exited.then(() => removeDir(partial)).finally(() => { livePartials.delete(partial); });
+            } else await removeDir(partial);
             if (signal.aborted) return false; // stopped by a deletion: not a failure
             throw err;
         } finally {
@@ -549,11 +623,11 @@ function generate(id, job = { automatic: false }) {
     });
 }
 
-function dirBytes(dir) {
+async function dirBytes(dir) {
     let total = 0, names;
-    try { names = fs.readdirSync(dir); } catch (e) { return 0; }
+    try { names = await fsp.readdir(dir); } catch (e) { return 0; }
     for (const name of names) {
-        try { total += fs.statSync(path.join(dir, name)).size; } catch (e) { /* gone */ }
+        try { total += (await fsp.stat(path.join(dir, name))).size; } catch (e) { /* gone */ }
     }
     return total;
 }
@@ -564,21 +638,21 @@ function dirBytes(dir) {
  * folder (about to be replaced) are not counted. `keepId`'s folder stays only while it fits with `reserve`. Only a
  * removal that took counts as room made. Returns { removed, fits }.
  */
-function enforceBudget({ keepId = null, reserve = 0, ignoreId = null, skip = null } = {}) {
+async function enforceBudget({ keepId = null, reserve = 0, ignoreId = null, skip = null } = {}) {
     const limit = maxBytes();
     let names;
-    try { names = fs.readdirSync(root()); } catch (e) { return { removed: 0, fits: reserve <= limit }; }
+    try { names = await fsp.readdir(root()); } catch (e) { return { removed: 0, fits: reserve <= limit }; }
     const dirs = [];
     let total = 0;
     for (const name of names) {
         const dir = path.join(root(), name);
         if (dir === skip) continue;
-        if (/^rec-\d+\.partial-/.test(name)) { total += dirBytes(dir); continue; }
+        if (/^rec-\d+\.partial-/.test(name)) { total += await dirBytes(dir); continue; }
         const m = /^rec-(\d+)$/.exec(name);
         if (!m || Number(m[1]) === Number(ignoreId)) continue;
         let used = 0;
-        try { used = fs.statSync(path.join(dir, 'manifest.json')).mtimeMs; } catch (e) { /* no manifest: oldest */ }
-        const bytes = dirBytes(dir);
+        try { used = (await fsp.stat(path.join(dir, 'manifest.json'))).mtimeMs; } catch (e) { /* no manifest: oldest */ }
+        const bytes = await dirBytes(dir);
         dirs.push({ id: Number(m[1]), dir, used, bytes });
         total += bytes;
     }
@@ -588,7 +662,7 @@ function enforceBudget({ keepId = null, reserve = 0, ignoreId = null, skip = nul
     for (const d of dirs.sort((a, b) => a.used - b.used)) {
         if (total + reserve <= limit) break;
         if (keepFits && d === keep) continue;
-        if (removeDir(d.dir)) { total -= d.bytes; removed++; lastTouch.delete(d.id); } else failed++;
+        if (await removeDir(d.dir)) { total -= d.bytes; removed++; lastTouch.delete(d.id); } else failed++;
     }
     if (removed) console.log(`[Thumbs] Removed the preview pictures of ${removed} recording(s) least recently played, to stay under PIGTV_THUMBS_MAX_MB`);
     if (failed) console.warn(`[Thumbs] Could not remove ${failed} preview folder(s) to stay under PIGTV_THUMBS_MAX_MB`);
@@ -611,16 +685,16 @@ function sheetPath(id, manifest, gen, n) {
     return path.join(dirFor(id), sheetName(gen, n));
 }
 
-/** Partials no run is writing, and the folders of recordings that are gone or not completed. Sync, appdata only. */
-function sweepSync() {
+/** Partials no run is writing, and the folders of recordings that are gone or not completed. Appdata only. */
+async function sweepOnce() {
     let names;
-    try { names = fs.readdirSync(root()); } catch (e) { return 0; }
+    try { names = await fsp.readdir(root()); } catch (e) { return 0; }
     let removed = 0;
     for (const name of names) {
         const dir = path.join(root(), name);
         if (/^rec-\d+\.partial-/.test(name)) {
             if (livePartials.has(dir)) continue;
-            if (removeDir(dir)) removed++;
+            if (await removeDir(dir)) removed++;
             continue;
         }
         const m = /^rec-(\d+)$/.exec(name);
@@ -629,38 +703,39 @@ function sweepSync() {
         if (pending.has(id)) continue;
         let rec = null;
         try { rec = recordingsDb.getById(id); } catch (e) { continue; } // database closed: leave it
-        if (!rec || rec.status !== 'completed') { if (removeDir(dir)) removed++; lastTouch.delete(id); }
+        if (!rec || rec.status !== 'completed') { if (await removeDir(dir)) removed++; lastTouch.delete(id); }
     }
     if (removed) console.log(`[Thumbs] Swept ${removed} preview folder(s) left over`);
     return removed;
 }
-function sweep() { try { return sweepSync(); } catch (e) { return 0; } }
+function sweep() { return sweepOnce().catch(() => 0); }
 
 /** At start: what a crash left, then the folders brought down to the budget (a lowered PIGTV_THUMBS_MAX_MB too). */
-function reconcile() {
-    sweep();
-    try { enforceBudget(); } catch (e) { /* next run */ }
+async function reconcile() {
+    await sweep();
+    try { await enforceBudget(); } catch (e) { /* next run */ }
 }
 
 /** Recording `id` is being deleted (after its writers have stopped): its thumbnails go. Never throws. */
-function remove(id) {
+async function remove(id) {
     try {
         id = Number(id);
-        removeDir(dirFor(id)); lastTouch.delete(id); failedAt.delete(id); unanswered.delete(id);
+        lastTouch.delete(id); failedAt.delete(id); unanswered.delete(id);
         const t = kicks.get(id);
         if (t) { clearTimeout(t); kicks.delete(id); }
+        await removeDir(dirFor(id));
     } catch (e) { /* swept later */ }
 }
 
 function _reset() {
     failedAt.clear(); lastTouch.clear(); unanswered.clear();
-    seenCapturing.clear(); wanted.clear();
+    seenCapturing.clear(); wanted.clear(); lastForeground = -Infinity;
     for (const t of kicks.values()) clearTimeout(t);
     kicks.clear();
 }
 
 module.exports = {
-    status, ensure, kick, processCompleted, refusal, touch, sheetPath, sweep, reconcile, remove, enforceBudget, intervalFor, thumbsFor, sheetsFor,
-    ffmpegArgs, dirFor, root, tuning, _setRoot, _setClock, _setSpawn, _setVersion, _setRemover, _defaultVersion: DEFAULT_DEPS.version, _reset,
+    status, ensure, kick, processCompleted, foreground, refusal, completionRefusal, touch, sheetPath, sweep, reconcile, remove, enforceBudget, intervalFor, thumbsFor, sheetsFor,
+    ffmpegArgs, dirFor, root, tuning, _setRoot, _setClock, _setSpawn, _setVersion, _setStatSpawn, _setRemover, _defaultVersion: DEFAULT_DEPS.version, _reset,
     WIDTH, HEIGHT, COLUMNS, ROWS, GEN
 };
