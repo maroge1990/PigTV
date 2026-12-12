@@ -21,7 +21,8 @@ function clean(v) {
     // Codex round 1 on 1.4.0 (low): no address of any form (scheme, protocol-relative, a bare domain with a path)
     // Codex fix check on 1.4.0 (low): any word.word (a domain of any suffix), not a fixed list
     // (and the next check: an IP or a host in any script): no slash, no dot between two characters
-    if (!s || s.length > MAX || /[<>/]|www\.|\S\.\S/u.test(s)) return null;
+    // (fix check 3: an IPv6 literal, a full-width or ideographic dot)
+    if (!s || s.length > MAX || /[<>/\[\]]|www\.|\S[.\u3002\uFF0E\uFF61]\S|::|[0-9a-f]{1,4}:[0-9a-f]{1,4}:/iu.test(s)) return null;
     return s;
 }
 

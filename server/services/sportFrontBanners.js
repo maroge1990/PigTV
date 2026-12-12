@@ -518,7 +518,9 @@ async function teamBanner(follow, ctx, sportLeagues) {
         // Codex fix check on 1.4.0 (medium): nothing is carried over by position: only through a verified match
         const twin = (i) => (order && order[i] >= 0 ? known.sides[order[i]] : null);
         if (known && fromC.sides) fromC.sides = fromC.sides.map((s, i) => ({ ...s, logo: s.logo || twin(i)?.logo || null,
-            abbr: s.abbr || twin(i)?.abbr || null, aliases: [...(s.aliases || []), ...(twin(i)?.aliases || [])], winner: fromC.status === 'finished' ? twin(i)?.winner ?? null : null }));
+            abbr: s.abbr || twin(i)?.abbr || null, aliases: [...(s.aliases || []), ...(twin(i)?.aliases || [])],
+            // Codex fix check 3 on 1.4.0 (medium): a winner only when both sides are the schedule's (else the card's scores decide)
+            winner: fromC.status === 'finished' && order && order.every(x => x >= 0) ? twin(i)?.winner ?? null : null }));
         if (known) {
             fromC.venue = known.venue;
             if (fromC.side === null) fromC.side = order ? order.indexOf(known.side) : null;

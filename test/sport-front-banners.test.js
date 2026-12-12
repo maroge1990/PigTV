@@ -1292,3 +1292,14 @@ test('Codex fix check 2, 1.4.0 (low): an IP or a host in any script is no stage;
     for (const headline of ['192.0.2.1/playoffs', 'scores.公司/playoffs', '10.0.0.1'])
         assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, { notes: [{ headline }] }, 'football/nfl'), 'Week 5', headline);
 });
+
+test('Codex fix check 3, 1.4.0: with the opponent ids in conflict the card\'s scores decide; no IPv6 or wide-dot host is a stage', async () => {
+    const won = schedEvent(6, NOW - 3 * DAY, { home: 1, away: 1, winner: true });
+    const g = { ...card(id(6), NOW - 3 * DAY, 'finished', { scores: ['1', '1'] }),
+        competitors: [{ id: '555', name: 'Someone Else', logo: null }, { id: '359', name: 'Arsenal', logo: '/api/logo/ars' }] };
+    const out = arsenal(await banners({ schedule: [...sixFinals().slice(0, 5), won], games: [g], matches: { [g.id]: [{ name: 'Arsenal', competitor: null }] } }));
+    assert.equal(out.events.find(x => x.id === g.id).result, 'D');
+    const { stageOf } = load('services/sportStage');
+    for (const headline of ['[2001:db8::1]', '2001:db8::1', 'scores。公司', 'scores．com'])
+        assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, { notes: [{ headline }] }, 'football/nfl'), 'Week 5', headline);
+});
