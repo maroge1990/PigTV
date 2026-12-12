@@ -939,7 +939,7 @@
 .sp .xtile .s { font-size: 21px; font-weight: 800; }
 .sp .xtile .lv { color: #fff; }
 .sp .xtile .lv .dot { background: var(--live); }
-.sp .xtile .nx { color: var(--muted, rgba(255,255,255,.6)); }
+.sp .xtile .nx { color: var(--color-text-secondary); }
 .sp .xtile.lg-epl { --tone: var(--lg-epl); } .sp .xtile.lg-cricket { --tone: var(--lg-cricket); } .sp .xtile.lg-nba { --tone: var(--lg-nba); }
 .sp .xtile.lg-nfl { --tone: var(--lg-nfl); } .sp .xtile.lg-f1 { --tone: var(--lg-f1); } .sp .xtile.lg-nrl { --tone: var(--lg-nrl); }
 .sp .xtile.lg-afl { --tone: var(--lg-afl); } .sp .xtile.lg-mlb { --tone: var(--lg-mlb); }
