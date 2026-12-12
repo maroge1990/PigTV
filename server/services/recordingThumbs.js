@@ -98,9 +98,11 @@ function ffmpegArgs(input, outDir, intervalSec, gen, maxSheets) {
     // frame larger than the cell is ever made, whatever aspect a file claims (65535:128 once asked for 368,634x576).
     // A pixel aspect outside 1/4..4 is taken as square: one so extreme would fit a side to 0 px (64:65535 at 1920x1080
     // gave 0x180), and pad would then end the run with no previews at all.
+    // The fitted sides are worked out from the display aspect (dar: iw * sar / ih) and never below 2 px, so no coded size
+    // either (32768x182 at SAR 4:1 fitted to 320x0) can end the run.
     return ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-reinit_filter', '0', '-i', input,
         '-an', '-sn', '-dn', '-filter_threads', '1',
-        '-vf', `setsar=r='if(between(sar,0.25,4),sar,1)':max=1000,scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease:reset_sar=1:eval=frame,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/${intervalSec}:round=up:eof_action=pass:start_time=0,showinfo,tile=${COLUMNS}x${ROWS}`,
+        '-vf', `setsar=r='if(between(sar,0.25,4),sar,1)':max=1000,scale=w='max(2,trunc(min(${WIDTH},${HEIGHT}*dar)/2)*2)':h='max(2,trunc(min(${HEIGHT},${WIDTH}/dar)/2)*2)':reset_sar=1:eval=frame,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/${intervalSec}:round=up:eof_action=pass:start_time=0,showinfo,tile=${COLUMNS}x${ROWS}`,
         '-threads', '1', '-frames:v', String(maxSheets), '-q:v', '6', '-f', 'image2', path.join(outDir, `sheet-${gen}-%03d.jpg`)];
 }
 const sheetName = (gen, k) => `sheet-${gen}-${String(k + 1).padStart(3, '0')}.jpg`;

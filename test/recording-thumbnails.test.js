@@ -30,6 +30,7 @@ const { recordings, initSchema } = load('db/recordingsDb');
 initSchema();
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+const hasX265 = hasFfmpeg && /libx265/.test(spawnSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout || '');
 const dir = path.join(sandbox, 'recordings');
 fs.mkdirSync(dir, { recursive: true });
 const ROOT = path.join(sandbox, 'data', 'recording-thumbs');
@@ -177,7 +178,7 @@ test('the interval keeps a recording to at most ~600 thumbnails (10 s minimum), 
     // the sampler or the tiles; the scaling comes first and takes any input size itself.
     assert.deepEqual(args.slice(0, 13), ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-reinit_filter', '0', '-i', '/in.mp4']);
     // #378 (Codex): the last key frame at or before each k * interval (a frame goes to the first slot at or after it).
-    assert.equal(args[args.indexOf('-vf') + 1], "setsar=r='if(between(sar,0.25,4),sar,1)':max=1000,scale=320:180:force_original_aspect_ratio=decrease:reset_sar=1:eval=frame,pad=320:180:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/24:round=up:eof_action=pass:start_time=0,showinfo,tile=10x10");
+    assert.equal(args[args.indexOf('-vf') + 1], "setsar=r='if(between(sar,0.25,4),sar,1)':max=1000,scale=w='max(2,trunc(min(320,180*dar)/2)*2)':h='max(2,trunc(min(180,320/dar)/2)*2)':reset_sar=1:eval=frame,pad=320:180:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/24:round=up:eof_action=pass:start_time=0,showinfo,tile=10x10");
     // #378 (Codex): one thread for the filters and the encoder as well; the encoder stops at the reserved sheets.
     assert.equal(args[args.indexOf('-filter_threads') + 1], '1');
     assert.deepEqual(args.slice(args.indexOf('-vf') + 2, args.indexOf('-vf') + 6), ['-threads', '1', '-frames:v', '6']);
@@ -906,3 +907,18 @@ for (const [label, sar] of [['narrow', '64/65535'], ['wide', '65535/128']]) {
         for (const cell of [0, 1, 2]) fillsCell(file, cell); // 16:9 square pixels: the whole cell
     });
 }
+
+test('real ffmpeg: a very wide coded size at an in-range aspect (32768x182 HEVC, SAR 4:1) still publishes a sheet', { skip: !hasX265 && 'no ffmpeg with libx265' }, async () => {
+    // Its fit is 320 x 0.44 px: the fitted sides are worked out from the display aspect and never below 2 px.
+    // Made without blocking the event loop (a few seconds of encoding would outlast the server's keep-alive).
+    const fixture = path.join(sandbox, 'wide-hevc.ts');
+    const code = await new Promise((resolve) => {
+        const p = require('node:child_process').spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=32768x182:r=25:d=24,setsar=4/1',
+            '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=25', '-pix_fmt', 'yuv420p', '-f', 'mpegts', fixture], { stdio: 'ignore' });
+        p.on('close', resolve);
+    });
+    assert.equal(code, 0);
+    const { ready } = await realSheet(24, { make: (file) => fs.renameSync(fixture, file) });
+    assert.equal(ready.body.count, 3);
+    assert.equal(ready.body.sheets.length, 1);
+});
