@@ -173,9 +173,11 @@ test('the interval keeps a recording to at most ~600 thumbnails (10 s minimum), 
     assert.equal(thumbs.sheetsFor(3600, 10), 4);
     assert.equal(thumbs.sheetsFor(4 * 3600, 25), 6);
     const args = thumbs.ffmpegArgs('/in.mp4', '/out', 24, 'abcdef01', 6);
-    assert.deepEqual(args.slice(0, 11), ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-i', '/in.mp4']);
+    // #378 (Codex): one filter graph for the whole run (-reinit_filter 0): a resolution change mid-recording never restarts
+    // the sampler or the tiles; the scaling comes first and takes any input size itself.
+    assert.deepEqual(args.slice(0, 13), ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-reinit_filter', '0', '-i', '/in.mp4']);
     // #378 (Codex): the last key frame at or before each k * interval (a frame goes to the first slot at or after it).
-    assert.equal(args[args.indexOf('-vf') + 1], 'fps=fps=1/24:round=up:eof_action=pass:start_time=0,showinfo,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=10x10');
+    assert.equal(args[args.indexOf('-vf') + 1], 'scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=fps=1/24:round=up:eof_action=pass:start_time=0,showinfo,tile=10x10');
     // #378 (Codex): one thread for the filters and the encoder as well; the encoder stops at the reserved sheets.
     assert.equal(args[args.indexOf('-filter_threads') + 1], '1');
     assert.deepEqual(args.slice(args.indexOf('-vf') + 2, args.indexOf('-vf') + 6), ['-threads', '1', '-frames:v', '6']);
@@ -663,10 +665,11 @@ function populatedCells(file) {
 /** A recording whose file ffmpeg makes from `input` (lavfi) with `encode`, its row's duration `durationSec`; made ready. */
 async function realSheet(durationSec, {
     input = `testsrc=size=640x360:rate=25:duration=${durationSec}`, encode = ['-c:v', 'libx264', '-g', '25', '-pix_fmt', 'yuv420p'],
-    videoAfterAudioSec = 0
+    videoAfterAudioSec = 0, make = null
 } = {}) {
     const r = makeRecording({ durationSec });
-    if (!videoAfterAudioSec) {
+    if (make) make(r.file);
+    else if (!videoAfterAudioSec) {
         const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', input, ...encode, '-f', 'mp4', r.file]);
         assert.equal(made.status, 0, String(made.stderr));
     } else {
@@ -774,3 +777,31 @@ test('real ffmpeg: a short clip whose video starts after the audio still has its
     assert.equal(ready.body.count, 1);
     assert.deepEqual(cellColours(file).slice(0, 2), ['red', 'black']);
 });
+
+/** 24 s of red at 640x360, then 24 s of blue at 1280x720 (a 4:3 one at 640x480 in 4:4:4 for the TS), as `container`. */
+function resolutionChange(file, container) {
+    const tmp = fs.mkdtempSync(path.join(sandbox, 'rc-'));
+    const part = (name, colour, size, pixFmt) => {
+        const out = path.join(tmp, name);
+        const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${colour}:s=${size}:r=25:d=24`,
+            '-c:v', 'libx264', '-pix_fmt', pixFmt, '-g', '25', '-f', 'mpegts', out]);
+        assert.equal(made.status, 0, String(made.stderr));
+        return out;
+    };
+    const second = container === 'mpegts' ? part('b.ts', 'blue', '640x480', 'yuv444p') : part('b.ts', 'blue', '1280x720', 'yuv420p');
+    const list = path.join(tmp, 'list.txt');
+    fs.writeFileSync(list, `file '${part('a.ts', 'red', '640x360', 'yuv420p')}'\nfile '${second}'\n`);
+    const joined = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-f', container, file]);
+    assert.equal(joined.status, 0, String(joined.stderr));
+    fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+for (const container of ['mpegts', 'mp4']) {
+    test(`real ffmpeg: a resolution change mid-recording (${container}) keeps one sampler and one sheet: 0-20 s red, 30-40 s blue`, { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+        const { ready, file } = await realSheet(48, { make: (f) => resolutionChange(f, container) });
+        assert.equal(ready.body.intervalSec, 10);
+        assert.equal(ready.body.count, 5, 'slots 0, 10, 20, 30 and 40 s, once each');
+        assert.equal(ready.body.sheets.length, 1);
+        assert.deepEqual(cellColours(file).slice(0, 6), ['red', 'red', 'red', 'blue', 'blue', 'black']);
+    });
+}

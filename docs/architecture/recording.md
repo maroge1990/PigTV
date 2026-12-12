@@ -220,7 +220,10 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   key frame at or before `k * I` (round=down, the first version, put a later key frame in an earlier cell). Slots count
   from the file's time zero (ffmpeg's timeline starts at the earliest stream, as playback's does): without
   `start_time=0`, video starting 0.08 s after the audio began at slot 1 (every picture a slot early, and a short clip
-  had none); a slot before the first key frame shows that first key frame. Slots run up to the
+  had none); a slot before the first key frame shows that first key frame. One filter graph for the whole run
+  (`-reinit_filter 0`, scaling first, so any input size or pixel format is fitted and padded): a resolution change
+  mid-recording (ads, channel switch) otherwise rebuilt the graph, restarting the sampler at slot 0 and the tiles on an
+  empty sheet (tested with TS and MP4: 24 s red at 640x360, then 24 s blue at another size). Slots run up to the
   last at or before the last key frame (a 14 s clip at 10 s: two). Proven by a real-ffmpeg test with coloured key
   frames at 0, 9, 13 and 22 s of 24.5 s (cells red, green, blue). `count` is the pictures counted from `showinfo`'s
   lines in ffmpeg's stderr (never kept or logged), not what the duration promises: no blank cell is advertised, and
