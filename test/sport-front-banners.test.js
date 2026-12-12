@@ -1226,3 +1226,35 @@ test('1.4.0 (C-O additive): a scoreboard game carries its stage on its card, abs
     const [b] = normalize({ events: [ev({})] }, 'AFL', 'australian-football/afl');
     assert.equal('stage' in b, false);
 });
+
+// ---- Codex round 1 on 1.4.0 ------------------------------------------------------------------------------------------
+
+test('Codex r1 1.4.0 (medium): a card in the other order than the schedule keeps the follow\'s ground, matched by team id', async () => {
+    const ahead = schedEvent(7, NOW + 10 * DAY, { state: 'pre' }); // Arsenal home (schedule: Arsenal first)
+    const g = { ...card(id(7), NOW + 10 * DAY, 'scheduled'),
+        competitors: [{ id: '907', name: 'Opponent 7', logo: null }, { id: '359', name: 'Arsenal', logo: '/api/logo/ars' }] };
+    for (const competitor of [1, null]) {
+        const out = arsenal(await banners({ schedule: [...sixFinals().slice(0, 6), ahead], games: [g], matches: { [g.id]: [{ name: 'Arsenal', competitor }] } }));
+        const e = out.events.find(x => x.id === g.id);
+        assert.deepEqual([e.opponent, e.homeAway], ['Opponent 7', 'home'], `card side ${competitor}`);
+    }
+});
+
+test('Codex r1 1.4.0 (medium): a scoreboard\'s week at its root names the NFL week and postseason round on its cards', () => {
+    const { normalize } = load('services/sportsScoresEspn');
+    const game = { id: 'e1', date: '2026-12-08T10:00Z', competitions: [{ id: '601', date: '2026-12-08T10:00Z', status: { type: { state: 'pre' } },
+        competitors: [{ homeAway: 'home', team: { id: '9', displayName: 'Green Bay Packers' } }, { homeAway: 'away', team: { id: '3', displayName: 'Chicago Bears' } }] }] };
+    assert.equal(normalize({ week: { number: 8 }, season: { type: 2 }, events: [game] }, 'NFL', 'football/nfl')[0].stage, 'Week 8');
+    assert.equal(normalize({ week: { number: 1 }, season: { type: 3 }, events: [game] }, 'NFL', 'football/nfl')[0].stage, 'Wild Card');
+    assert.equal(normalize({ week: { number: 1 }, season: { type: 3 }, events: [{ ...game, week: { number: 5 } }] }, 'NFL', 'football/nfl')[0].stage,
+        'Super Bowl', 'the event\'s own week first');
+});
+
+test('Codex r1 1.4.0 (medium, low): whole knockout round names; no address of any form', () => {
+    const { stageOf } = load('services/sportStage');
+    for (const name of ['Semifinals', 'Quarterfinals', 'Quarter-finals', 'Finals', 'Final', 'Round of 16', 'Playoffs'])
+        assert.equal(stageOf({ seasonType: { name } }, {}, 'soccer/uefa.champions'), name, name);
+    assert.equal(stageOf({ seasonType: { name: 'Regular Season' } }, {}, 'soccer/eng.1'), null);
+    for (const headline of ['//espn.com/nfl/', 'see espn.com/x', 'www.espn.com'])
+        assert.equal(stageOf({}, { notes: [{ headline }] }, 'football/nfl'), null, headline);
+});

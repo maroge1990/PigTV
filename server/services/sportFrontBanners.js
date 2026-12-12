@@ -332,6 +332,7 @@ function fromCard(g, side, now) {
     const status = cardStatus(g, now);
     if (!status) return null;
     const sides = (g.competitors || []).slice(0, 2).map((c, i) => ({ name: c.name, abbr: c.abbreviation || null, logo: c.logo || null,
+        teamId: c.id !== undefined && c.id !== null ? String(c.id) : null,
         aliases: teamAliases({ displayName: c.name, shortDisplayName: c.shortName, abbreviation: c.abbreviation }),
         score: Array.isArray(g.scores) && g.scores[i] !== undefined && g.scores[i] !== null && g.scores[i] !== '' ? String(g.scores[i]) : null, winner: null }));
     return { id: g.id, league: g.league, start: g.start, end: Number.isFinite(g.end) ? g.end : null, status, title: g.title || null,
@@ -368,6 +369,7 @@ function fromSchedule(answer, now, registerImage) {
             let logo = null;
             try { logo = logoUrl(t) ? registerImage(logoUrl(t)) : null; } catch { logo = null; }
             return { name: str(t.team.displayName) || str(t.team.name), abbr: str(t.team.abbreviation), logo, aliases: teamAliases(t.team),
+                teamId: t.team.id !== undefined && t.team.id !== null ? String(t.team.id) : null,
                 color: colour(t.team.color),
                 score: status === 'finished' && s !== undefined && s !== null && /^\d{1,4}$/.test(String(s).trim()) ? String(s).trim() : null,
                 winner: typeof t.winner === 'boolean' ? t.winner : null };
@@ -423,6 +425,17 @@ function scoreOf(game) {
 function cardTarget(g, now) {
     const game = fromCard(g, null, now);
     return game ? gameEvent(game, {}).match : null;
+}
+
+/**
+ * Codex round 1 on 1.4.0 (medium): which of the schedule's sides each of the card's two sides is (card index -> schedule
+ * index), by ESPN team id, else by name; null when they cannot be matched one to one.
+ */
+function alignSides(cardSides, schedSides) {
+    if (!Array.isArray(cardSides) || !Array.isArray(schedSides) || cardSides.length !== 2 || schedSides.length !== 2) return null;
+    const same = (a, b) => (a.teamId && b.teamId ? a.teamId === b.teamId : Boolean(norm(a.name)) && norm(a.name) === norm(b.name));
+    const order = cardSides.map(c => schedSides.findIndex(k => same(c, k)));
+    return order.every(i => i >= 0) && order[0] !== order[1] ? order : null;
 }
 
 /** One event (before spoilers): a two-sided game, from the follow's side. */
@@ -491,13 +504,18 @@ async function teamBanner(follow, ctx, sportLeagues) {
         const known = games.get(g.id);
         // the card is the delayed, guide-joined view: its status, scores, channels and recording win; the schedule's venue and
         // winner stay (a winner only counts once the card says finished)
-        if (known && fromC.sides) fromC.sides = fromC.sides.map((s, i) => ({ ...s, logo: s.logo || known.sides[i]?.logo || null,
-            abbr: s.abbr || known.sides[i]?.abbr || null, aliases: [...(s.aliases || []), ...(known.sides[i]?.aliases || [])], winner: fromC.status === 'finished' ? known.sides[i]?.winner ?? null : null }));
+        // Codex round 1 on 1.4.0 (medium): the card and the schedule each keep ESPN's order; their sides are matched by
+        // team id (else name), so a side's ground and the follow's side never come from the other order
+        const order = known && fromC.sides ? alignSides(fromC.sides, known.sides) : null;
+        const twin = (i) => known.sides[order ? order[i] : i];
+        if (known && fromC.sides) fromC.sides = fromC.sides.map((s, i) => ({ ...s, logo: s.logo || twin(i)?.logo || null,
+            abbr: s.abbr || twin(i)?.abbr || null, aliases: [...(s.aliases || []), ...(twin(i)?.aliases || [])], winner: fromC.status === 'finished' ? twin(i)?.winner ?? null : null }));
         if (known) {
             fromC.venue = known.venue;
-            if (fromC.side === null) fromC.side = known.side;
-            // 1.4.0 (C-Z): the schedule's ground holds for its own side only; a card's stage (the scoreboard's) wins
-            fromC.homeAway = fromC.side === known.side ? known.homeAway ?? null : null;
+            if (fromC.side === null) fromC.side = order ? order.indexOf(known.side) : known.side;
+            if (fromC.side < 0) fromC.side = null;
+            // 1.4.0 (C-Z): the schedule's ground holds only for the side it is known to be; a card's stage (the scoreboard's) wins
+            fromC.homeAway = order && fromC.side !== null && order[fromC.side] === known.side ? known.homeAway ?? null : null;
             fromC.stage = fromC.stage || known.stage || null;
         }
         games.set(g.id, fromC);

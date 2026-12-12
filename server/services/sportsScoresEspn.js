@@ -47,6 +47,8 @@ function misfiledIds(json, league, source) {
     return json.events.slice(0, 1000).flatMap(e => (Array.isArray(e?.competitions) ? e.competitions.slice(0, 12) : [])
         .filter(c => c && id(c.id) && misfiled(c, league)).map(c => `espn:${source}:${c.id}`));
 }
+/** The event as sportStage reads it: its own week and season type, else the scoreboard's (its root). */
+const stageEvent = (e, json) => ({ ...e, week: e.week ?? json?.week, seasonType: e.seasonType ?? e.season ?? json?.season });
 function normalize(json, league, source) {
     if (!Array.isArray(json?.events) || !/^[a-z-]+\/[a-z0-9._-]+$/i.test(source)) return [];
     const out = [];
@@ -124,7 +126,8 @@ function normalize(json, league, source) {
                 // #195: an International cricket group's series name, which says whether it is an ICC event (sportGroups.js).
                 ...(league === 'Cricket' || league === "Women's Cricket" || league === 'Other cricket' ? { competition: text(json.leagues?.[0]?.name, 120) || null } : {}),
                 // 1.4.0 (C-O/C-Z additive): the game's stage in ESPN's words ("3rd Test", "Round 20"), absent when none
-                ...(league !== 'F1' && stageOf(e, c, source) ? { stage: stageOf(e, c, source) } : {}),
+                // Codex round 1 on 1.4.0 (medium): a scoreboard gives its week and season at its root (NFL), the event's own first
+                ...(league !== 'F1' && stageOf(stageEvent(e, json), c, source) ? { stage: stageOf(stageEvent(e, json), c, source) } : {}),
                 format, title:league === 'F1' ? text(e.name) : competitors.map(t => t.name).join(' v '), competitors, session,
                 circuit:league === 'F1' ? { name:text(e.circuit?.fullName), city:text(e.circuit?.address?.city), country:text(e.circuit?.address?.country) } : null,
                 snapshot:{ state, ...(breakLabel ? { breakLabel } : {}), progress, scores, situation:Object.keys(situation).length ? situation : null,

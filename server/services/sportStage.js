@@ -11,13 +11,15 @@
  * Plain words only: anything that is not short text (a URL, markup) is dropped.
  */
 const MAX = 60;
-const KNOCKOUT = /\b(final|semi|quarter|round of \d+|play-?offs?|knockout|elimination|qualif|group [a-z0-9]|leg)\b/i;
+// Codex round 1 on 1.4.0 (medium): whole round names too ("Semifinals", "Quarter-finals", "Finals"), so no end boundary
+const KNOCKOUT = /\b(final|semi|quarter|round of \d+|play-?off|knockout|elimination|qualif|group [a-z0-9]\b|leg\b)/i;
 const NFL_POST = { 1: 'Wild Card', 2: 'Divisional Round', 3: 'Conference Championship', 5: 'Super Bowl' };
 
 function clean(v) {
     if (typeof v !== 'string') return null;
     const s = v.replace(/\s+/g, ' ').trim();
-    if (!s || s.length > MAX || /[<>]|:\/\/|www\./i.test(s)) return null;
+    // Codex round 1 on 1.4.0 (low): no address of any form (scheme, protocol-relative, a bare domain with a path)
+    if (!s || s.length > MAX || /[<>]|\/\/|www\.|\b[a-z0-9-]+\.(?:com|net|org|au|uk|io|tv)\b/i.test(s)) return null;
     return s;
 }
 

@@ -419,7 +419,7 @@ test('follows, catalog, names, suggestions and the front page (sports, follows, 
     const pies = team('1', 'Collingwood', ['Collingwood', 'Magpies']);
     dashboard.store().ingest([
         game('espn:football/nfl:401', 'NFL', now - H, [packers, team('3', 'Bears')], liveSnap()),
-        game('espn:australian-football/afl:1', 'AFL', clashFirst.program_start, [pies, team('2', 'Carlton')], scheduledSnap),
+        game('espn:australian-football/afl:1', 'AFL', clashFirst.program_start, [pies, team('2', 'Carlton')], scheduledSnap, { stage: 'Round 20' }), // 1.4.0: C-O stage
         game('espn:football/nfl:406', 'NFL', now + 10 * MIN, [team('12', 'Kansas City Chiefs', ['Kansas City Chiefs', 'Chiefs', 'KC']),
             team('2', 'Buffalo Bills', ['Buffalo Bills', 'Bills', 'BUF'])], scheduledSnap),
         game('espn:racing/f1:1', 'F1', now + 26 * H, [], scheduledSnap),
@@ -448,6 +448,7 @@ test('follows, catalog, names, suggestions and the front page (sports, follows, 
         assert.equal(byId['espn:football/nfl:406']?.onAir, true, `onAir: ${JSON.stringify(byId['espn:football/nfl:406'])}`);
         assert.deepEqual(byId['espn:australian-football/afl:1']?.recording?.clashesWith, [clashFirst.title], JSON.stringify(byId['espn:australian-football/afl:1']));
         assert.ok(front.sports.length && front.follows.length && front.rails.length);
+        assert.equal(byId['espn:australian-football/afl:1']?.stage, 'Round 20', '1.4.0 (C-O): a card carries its stage');
     } finally { sportsEvents.eventsResponse = realEvents; }
 
     // Names: the AFL's stored roster (no ESPN asked) and the cards' sides.
