@@ -222,9 +222,12 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   `start_time=0`, video starting 0.08 s after the audio began at slot 1 (every picture a slot early, and a short clip
   had none); a slot before the first key frame shows that first key frame. One filter graph for the whole run
   (`-reinit_filter 0`, scaling first, so any input size or pixel format is fitted, and `pad` with `eval=frame`, so a
-  changed aspect is centred again): a resolution change
+  changed aspect is centred again; before fitting, each frame is made square-pixel from its aspect, so anamorphic SD,
+  720x576 at SAR 64:45, fills a 16:9 cell): a resolution change
   mid-recording (ads, channel switch) otherwise rebuilt the graph, restarting the sampler at slot 0 and the tiles on an
-  empty sheet (tested with TS and MP4: 24 s red at 640x360, then 24 s blue at another size). Slots run up to the
+  empty sheet (tested with TS and MP4: 24 s red at 640x360, then 24 s blue at another size). Known gap: a switch *to a
+  different aspect* mid-file keeps the first one, because the ffmpeg command line gives each frame its stream's aspect
+  (the first SPS's), rebuilding on or off. Slots run up to the
   last at or before the last key frame (a 14 s clip at 10 s: two). Proven by a real-ffmpeg test with coloured key
   frames at 0, 9, 13 and 22 s of 24.5 s (cells red, green, blue). `count` is the pictures counted from `showinfo`'s
   lines in ffmpeg's stderr (never kept or logged), not what the duration promises: no blank cell is advertised, and

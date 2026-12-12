@@ -177,7 +177,7 @@ test('the interval keeps a recording to at most ~600 thumbnails (10 s minimum), 
     // the sampler or the tiles; the scaling comes first and takes any input size itself.
     assert.deepEqual(args.slice(0, 13), ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-reinit_filter', '0', '-i', '/in.mp4']);
     // #378 (Codex): the last key frame at or before each k * interval (a frame goes to the first slot at or after it).
-    assert.equal(args[args.indexOf('-vf') + 1], 'scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/24:round=up:eof_action=pass:start_time=0,showinfo,tile=10x10');
+    assert.equal(args[args.indexOf('-vf') + 1], 'scale=w=trunc(iw*sar/2)*2:h=ih:eval=frame,setsar=1,scale=320:180:force_original_aspect_ratio=decrease:eval=frame,pad=320:180:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/24:round=up:eof_action=pass:start_time=0,showinfo,tile=10x10');
     // #378 (Codex): one thread for the filters and the encoder as well; the encoder stops at the reserved sheets.
     assert.equal(args[args.indexOf('-filter_threads') + 1], '1');
     assert.deepEqual(args.slice(args.indexOf('-vf') + 2, args.indexOf('-vf') + 6), ['-threads', '1', '-frames:v', '6']);
@@ -790,16 +790,17 @@ test('real ffmpeg: a short clip whose video starts after the audio still has its
 });
 
 /** 24 s of red at 640x360, then 24 s of blue at 1280x720 (a 4:3 one at 640x480 in 4:4:4 for the TS), as `container`. */
-function resolutionChange(file, container) {
+function resolutionChange(file, container, { anamorphic = false } = {}) {
     const tmp = fs.mkdtempSync(path.join(sandbox, 'rc-'));
-    const part = (name, colour, size, pixFmt) => {
+    const part = (name, colour, size, pixFmt, sar = '1') => {
         const out = path.join(tmp, name);
-        const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${colour}:s=${size}:r=25:d=24`,
+        const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${colour}:s=${size}:r=25:d=24,setsar=${sar}`,
             '-c:v', 'libx264', '-pix_fmt', pixFmt, '-g', '25', '-f', 'mpegts', out]);
         assert.equal(made.status, 0, String(made.stderr));
         return out;
     };
-    const second = container === 'mpegts' ? part('b.ts', 'blue', '640x480', 'yuv444p') : part('b.ts', 'blue', '1280x720', 'yuv420p');
+    const second = anamorphic ? part('b.ts', 'blue', '720x576', 'yuv420p', '64/45')
+        : container === 'mpegts' ? part('b.ts', 'blue', '640x480', 'yuv444p') : part('b.ts', 'blue', '1280x720', 'yuv420p');
     const list = path.join(tmp, 'list.txt');
     fs.writeFileSync(list, `file '${part('a.ts', 'red', '640x360', 'yuv420p')}'\nfile '${second}'\n`);
     const joined = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-f', container, file]);
@@ -826,3 +827,29 @@ for (const container of ['mpegts', 'mp4']) {
         }
     });
 }
+
+/** Blue at `x0 + 15` and `x0 + 305` of a cell row's middle: the picture fills the 16:9 cell, no side bars. */
+function fillsCell(file, cell) {
+    const x0 = (cell % 10) * 320, y = Math.floor(cell / 10) * 180 + 90;
+    assert.equal(patchColour(file, x0 + 15, y), 'blue', `cell ${cell}: no bar on the left`);
+    assert.equal(patchColour(file, x0 + 305, y), 'blue', `cell ${cell}: no bar on the right`);
+}
+
+// Not yet: the ffmpeg command line gives every decoded frame its stream's aspect (the first SPS's), so a switch to
+// anamorphic mid-file still arrives at the filters as square pixels (with filter rebuilding on or off). Kept as a todo.
+test('real ffmpeg: a switch to anamorphic SD (720x576, SAR 64:45: 16:9 on screen) fills the 16:9 cells, slots intact', {
+    skip: !hasFfmpeg && 'no ffmpeg', todo: 'ffmpeg CLI overrides a frame\'s aspect with its stream\'s (#378)'
+}, async () => {
+    const { ready, file } = await realSheet(48, { make: (f) => resolutionChange(f, 'mpegts', { anamorphic: true }) });
+    assert.equal(ready.body.count, 5, 'slots 0, 10, 20, 30 and 40 s, once each');
+    assert.deepEqual(cellColours(file).slice(0, 6), ['red', 'red', 'red', 'blue', 'blue', 'black']);
+    for (const cell of [3, 4]) fillsCell(file, cell);
+});
+
+test('real ffmpeg: a recording anamorphic throughout (720x576, SAR 64:45) fills the 16:9 cells', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+    const { ready, file } = await realSheet(24, {
+        input: 'color=c=blue:s=720x576:r=25:d=24,setsar=64/45', encode: ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '25']
+    });
+    assert.equal(ready.body.count, 3);
+    for (const cell of [0, 1, 2]) fillsCell(file, cell);
+});
