@@ -222,7 +222,7 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   `start_time=0`, video starting 0.08 s after the audio began at slot 1 (every picture a slot early, and a short clip
   had none); a slot before the first key frame shows that first key frame. One filter graph for the whole run
   (`-reinit_filter 0`, scaling first, so any input size or pixel format is fitted, and `pad` with `eval=frame`, so a
-  changed aspect is centred again; the fit takes each frame's pixel aspect straight into the cell (`reset_sar=1`), so anamorphic SD,
+  changed aspect is centred again; the fit takes each frame's pixel aspect straight into the cell (`reset_sar=1`; an aspect outside 1/4..4 is taken as square, as one would fit a side to 0 px), so anamorphic SD,
   720x576 at SAR 64:45, fills a 16:9 cell): a resolution change
   mid-recording (ads, channel switch) otherwise rebuilt the graph, restarting the sampler at slot 0 and the tiles on an
   empty sheet (tested with TS and MP4: 24 s red at 640x360, then 24 s blue at another size). Known gap: a switch *to a
