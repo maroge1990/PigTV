@@ -24,6 +24,7 @@ const epgMapping = require('../services/epgMapping');
 const { qualityLabel } = require('../services/channelQuality');
 const channelMeasurements = require('../services/channelMeasurements');
 const sportCategories = require('../services/sportCategories');
+const guideCategories = require('../services/guideCategories');
 const programmeFields = require('../services/programmeFields');
 const librarySearch = require('../services/librarySearch');
 const { likeAnywhere } = require('../services/programmeSearch');
@@ -39,6 +40,12 @@ const { fillMissingLogos } = epgLogoFallback;
 // more than a day earlier and is still running is not something a guide row
 // can usefully show.
 const MAX_PROGRAMME_MS = 24 * 60 * 60 * 1000;
+
+// C-AB: a row not in a category the account (the parameter) hides from its Guide.
+const HIDDEN_FOR_ACCOUNT_SQL = `NOT EXISTS (
+    SELECT 1 FROM account_guide_categories g
+    WHERE g.user_id = ? AND g.hidden = 1 AND g.source_id = p.source_id AND g.category_id = p.category_id
+)`;
 
 router.use(requireAuth);
 
@@ -174,33 +181,17 @@ function decorateGuideChannels(channels) {
 }
 
 /**
- * GET /api/library/categories
- * Visible categories in the provider's own order, with channel counts and
- * (0146, C-H) `sport`: whether an admin marked the category as sport.
+ * GET /api/library/categories[?all=1]
+ * Visible categories with channel counts and (0146, C-H) `sport`: whether an admin marked the category as sport.
+ * C-AB: in this account's order with the ones it hides left out (services/guideCategories.js), the provider's order for an
+ * account that never chose; `?all=1` lists every one, each with `hidden` and `position` (Settings › TV Guide › Categories).
  */
 router.get('/categories', (req, res) => {
     try {
-        const db = getDb();
-        const rows = db.prepare(`
-            SELECT c.source_id, c.category_id, c.name,
-                   (SELECT COUNT(*) FROM playlist_items p
-                     WHERE p.source_id = c.source_id AND p.type = 'live'
-                       AND p.category_id = c.category_id AND p.is_hidden = 0
-                       AND NOT ${channelNumbers.LINKED_SIBLING_SQL}) AS channel_count
-            FROM categories c
-            WHERE c.type = 'live' AND c.is_hidden = 0
-            ORDER BY CASE WHEN c.sort_order IS NULL THEN 1 ELSE 0 END, c.sort_order ASC, c.name ASC
-        `).all();
-
-        res.json(rows
-            .filter(r => r.channel_count > 0)
-            .map(r => ({
-                id: r.category_id,
-                sourceId: r.source_id,
-                name: r.name,
-                channelCount: r.channel_count,
-                sport: sportCategories.isSport(r.source_id, r.category_id)
-            })));
+        res.json(guideCategories.list(req.user.id, {
+            all: req.query.all === '1' || req.query.all === 'true',
+            isSport: sportCategories.isSport
+        }));
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -244,6 +235,8 @@ router.get('/channels', (req, res) => {
         const params = [];
 
         if (category) { where.push('p.category_id = ?'); params.push(category); }
+        // C-AB: the list of All (no category, no search) leaves out the categories this account hides.
+        else if (!search) { where.push(HIDDEN_FOR_ACCOUNT_SQL); params.push(Number(req.user.id)); }
         // #57: % and _ in what was typed are themselves, not wildcards.
         if (search) { where.push("p.name LIKE ? ESCAPE '\\'"); params.push(likeAnywhere(search)); }
 
@@ -365,8 +358,8 @@ function decodeGuideCursor(cursor) {
  * visible, in the category or at the index's sort key (0894: the table moved before the revision did), drops the index
  * and is answered by SQL.
  */
-function guidePageFromIndex(db, { category, cursorKey, offset, limit }) {
-    const found = guideIndex.page({ category: category || null, cursorKey, offset, take: limit + 1 });
+function guidePageFromIndex(db, { category, cursorKey, offset, limit, hidden }) {
+    const found = guideIndex.page({ category: category || null, cursorKey, offset, take: limit + 1, hidden });
     if (!found) return null;
     if (!found.rows.length) return { total: found.total, rows: [] };
     const ids = found.rows.map(r => r.id);
@@ -381,7 +374,8 @@ function guidePageFromIndex(db, { category, cursorKey, offset, limit }) {
     for (const want of found.rows) {
         const r = byId.get(want.id);
         if (!r || r.visible_now !== 1 || r.sk !== want.sk || r.name !== want.name
-            || (category && r.category_id !== category)) { guideIndex.invalidate(); return null; }
+            || (category && r.category_id !== category)
+            || (hidden && hidden.has(guideCategories.key(r.source_id, r.category_id)))) { guideIndex.invalidate(); return null; }
         delete r.visible_now;
         rows.push(r);
     }
@@ -389,11 +383,13 @@ function guidePageFromIndex(db, { category, cursorKey, offset, limit }) {
 }
 
 /** One guide page in SQL: COUNT for `total`, then the page by keyset cursor or OFFSET (the way before 0888). */
-function guidePageFromSql(db, { category, cursorKey, offset, limit }) {
+function guidePageFromSql(db, { category, cursorKey, offset, limit, userId }) {
     // The one rule for a visible channel (channelNumbers.VISIBLE_SQL), linked siblings excluded.
     const where = [channelNumbers.VISIBLE_SQL];
     const params = [];
     if (category) { where.push('p.category_id = ?'); params.push(category); }
+    // C-AB: All leaves out the categories this account hides.
+    else if (userId !== undefined) { where.push(HIDDEN_FOR_ACCOUNT_SQL); params.push(Number(userId)); }
     const clause = where.join(' AND ');
 
     const total = db.prepare(`SELECT COUNT(*) n FROM playlist_items p WHERE ${clause}`).get(...params).n;
@@ -465,9 +461,13 @@ router.get('/guide', (req, res) => {
 
         // 0888 (#361): the page's ids and `total` from the in-memory index of the visible order, then the page's rows
         // by id; the SQL below (the old way) only when the index cannot answer exactly.
+        // C-AB: All (no category) leaves out the categories this account hides from its Guide.
+        const hiddenSet = category ? null : guideCategories.hiddenSet(req.user.id);
+        const hidden = hiddenSet && hiddenSet.size ? hiddenSet : null;
         const page = guideIndexEnabled && (!category || typeof category === 'string')
-            ? guidePageFromIndex(db, { category, cursorKey, offset, limit }) : null;
-        const { total, rows } = page || guidePageFromSql(db, { category, cursorKey, offset, limit });
+            ? guidePageFromIndex(db, { category, cursorKey, offset, limit, hidden }) : null;
+        const { total, rows } = page
+            || guidePageFromSql(db, { category, cursorKey, offset, limit, userId: hidden ? req.user.id : undefined });
 
         const hasMore = rows.length > limit;
         const pageRows = hasMore ? rows.slice(0, limit) : rows;
@@ -552,7 +552,9 @@ router.get('/search', async (req, res) => {
  */
 router.get('/guide/version', (req, res) => {
     try {
-        res.json({ version: currentGuideVersion() });
+        // C-AB: an account that has chosen its categories adds its own revision, so its other devices reload on a change.
+        const rev = guideCategories.revision(req.user.id);
+        res.json({ version: rev ? `${currentGuideVersion()}:c${rev}` : currentGuideVersion() });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

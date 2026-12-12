@@ -58,7 +58,7 @@ Object.assign(SettingsPage.prototype, {
         try {
             const [lineup, categories] = await Promise.all([
                 API.lineup.get(),
-                API.library.categories().catch(() => [])
+                API.library.allCategories().catch(() => [])
             ]);
             this.lineup = Array.isArray(lineup) ? lineup : [];
             this.lineupCategoryNames = new Map((categories || []).map(c => [`${c.sourceId}:${c.id}`, c.name]));

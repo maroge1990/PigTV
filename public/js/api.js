@@ -133,6 +133,7 @@ const API = {
     // channels are listed.
     library: {
         categories: () => API.request('GET', '/library/categories'),
+        allCategories: () => API.request('GET', '/library/categories?all=1'), // C-AB: every category, the ones this account hides too (admin pages)
         setCategorySport: (sourceId, categoryId, sport) => API.request('PUT', '/library/categories/sport', { sourceId, categoryId, sport }), // 0146 (C-H)
         channels: ({ limit = 200, offset = 0, category = null, search = null } = {}) => {
             const params = [`limit=${limit}`, `offset=${offset}`];

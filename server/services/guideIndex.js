@@ -37,7 +37,7 @@ function current() {
     try { version = `${currentGuideVersion()}|${currentLineupRev()}`; } catch { return null; }
     if (cache && cache.db === db && cache.version === version) return cache;
     const rows = db.prepare(`
-        SELECT p.id, p.name, p.category_id AS category, ${GUIDE_SORT_KEY} AS sk
+        SELECT p.id, p.name, p.category_id AS category, p.source_id AS source, ${GUIDE_SORT_KEY} AS sk
         FROM playlist_items p
         WHERE ${VISIBLE_SQL}
         ${GUIDE_ORDER_BY}
@@ -47,8 +47,22 @@ function current() {
     return cache;
 }
 
-/** The index's rows in one category (or all of them for none), in guide order. */
-function rowsFor(index, category) {
+// C-AB: All without an account's hidden categories, one slice per hidden set asked for, up to this many.
+const HIDDEN_SLICES = 50;
+
+/** The index's rows in one category (or all of them for none), in guide order; with `hidden` (a Set of
+ * "sourceId:categoryId", C-AB) All leaves those categories out. */
+function rowsFor(index, category, hidden) {
+    if (!category && hidden && hidden.size) {
+        const sliceKey = [...hidden].sort().join('\u0000');
+        if (!index.byHidden) index.byHidden = new Map();
+        let rows = index.byHidden.get(sliceKey);
+        if (!rows) {
+            rows = index.rows.filter(r => !hidden.has(`${r.source}:${r.category}`));
+            if (index.byHidden.size < HIDDEN_SLICES) index.byHidden.set(sliceKey, rows);
+        }
+        return rows;
+    }
     if (!category) return index.rows;
     let rows = index.byCategory.get(category);
     if (!rows) {
@@ -85,10 +99,10 @@ function firstAfter(rows, key) {
  * Returns null when this index cannot answer it exactly (no guide version, or a cursor against an index that is not
  * `comparable`).
  */
-function page({ category, cursorKey, offset, take }) {
+function page({ category, cursorKey, offset, take, hidden = null }) {
     const index = current();
     if (!index || (cursorKey && !index.comparable)) return null;
-    const rows = rowsFor(index, category);
+    const rows = rowsFor(index, category, hidden);
     const from = cursorKey ? firstAfter(rows, cursorKey) : offset;
     return { total: rows.length, rows: rows.slice(from, from + take) };
 }

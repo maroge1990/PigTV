@@ -13,6 +13,7 @@
     "devicePairing": true,
     "epgLogoFallback": true,
     "guide": true,
+    "guideCategories": true,
     "guideCursor": true,
     "guideVersion": true,
     "library": true,

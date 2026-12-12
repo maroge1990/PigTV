@@ -451,6 +451,24 @@ function initSchema() {
         );
     `);
 
+    // Guide categories per account (C-GC, D-41 style): the order and hidden set of the live categories each account
+    // sees in its Guide, kept apart from anything a sync writes (services/guideCategories.js). A category with no row
+    // is shown, after the ordered ones; a row whose category the admin removed is simply never matched.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS account_guide_categories (
+            user_id INTEGER NOT NULL,
+            source_id INTEGER NOT NULL,
+            category_id TEXT NOT NULL,
+            hidden INTEGER NOT NULL DEFAULT 0,
+            position INTEGER NOT NULL,
+            PRIMARY KEY (user_id, source_id, category_id)
+        );
+        CREATE TABLE IF NOT EXISTS account_guide_category_revs (
+            user_id INTEGER PRIMARY KEY,
+            rev INTEGER NOT NULL
+        );
+    `);
+
     // Sport fixtures (0161, C-I): ESPN's real kickoff/session times, so live-vs-replay does not
     // have to guess from the guide alone (services/sportsFixtures.js). One row per competition
     // (an event, or one of an F1 event's sessions); `data` is the provider-shaped JSON record.

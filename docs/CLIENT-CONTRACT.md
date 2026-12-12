@@ -65,6 +65,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `recordingRules` | 0219 | `/api/recordings/rules` (C-M); `recordings/scheduled` rows carry `rule_id` | "Record every game" / "Record series", rules in Recordings |
 | `recordingArtwork` | 0220 | `recordings` and `recordings/scheduled` rows carry `image` (C-N) | Programme artwork on recording tiles |
 | `librarySearch` | #57 | `GET /api/library/search` (C-Y) | Search from the top bar's magnifier (D-66) |
+| `guideCategories` | 1025 | Per-account Guide categories (C-AB): `library/categories` in the account's order without its hidden ones, `?all=1`, `PUT /api/me/guide-categories` | Category list card in the Guide; Settings › TV Guide › Categories |
 
 Never sent since 0204 (the tuner model was removed): `timeshift`, `recordingHls`. The client still decodes them as absent.
 
@@ -1619,3 +1620,30 @@ spoiler:      { hidden: true, reason: "spoilerFree" | "unwatched" | "unknown" } 
 - C-V golf events gain `fieldCount`, the whole field's size; `leaderboard` stays complete (the client trims to 9 and
   "All N players ›").
 - `offSeason` is as above (C-T, C-Q, C-P, C-S, C-V where derivable, else null).
+
+### C-AB. Guide categories, per account. Flag: `guideCategories` (1025)
+
+Each account orders the live categories the admin brought in (web Sources) and hides some from its own Guide, synced to
+every device signed in to it (like C-U). A new account sees every category in the provider's order. Hiding is the
+account's view only: the admin's Sources switch still decides what PigTV carries. Stored per account, apart from
+anything a sync writes.
+
+- `GET /api/library/categories` (any user): the same row shape (`id, sourceId, name, channelCount, sport`), now in the
+  account's order with the categories it hides left out, so builds before the flag get it too. A category the account
+  has not placed yet (new since it last saved) is shown, after the placed ones; one the admin hides or removes drops out
+  (and comes back in its place if it returns).
+- `GET /api/library/categories?all=1`: every admin-visible category, the shown ones in the account's order then the
+  hidden ones, each also with `hidden` (bool) and `position` (its index in this list).
+- `PUT /api/me/guide-categories` `{ order: [{ sourceId, id }], hidden: [{ sourceId, id }] }` (any user): the whole list,
+  last write wins. `order` is the account's order (shown and hidden); `hidden` the ones it hides; categories the admin
+  does not offer and repeats are dropped. Answers the `?all=1` list; 400 `{ error }` for a malformed body.
+- The Guide's All: `library/guide` and `library/channels` with no `category` (and, for `/channels`, no `search`) leave out
+  the rows in the account's hidden categories; a channel also listed in a shown category keeps that row. `total` and
+  cursors follow. A request naming a hidden category still answers it.
+- Search, Sport, Favourites, recent, recordings and recording rules ignore the hidden set.
+- `library/guide/version`: once an account has saved, its version gains `:c<rev>`, which moves with each of its saves,
+  so its other devices reload the Guide (and should read `library/categories` again). Other accounts' versions do not
+  move. The value stays opaque.
+- Apple (1.2.0): the Guide's Category button opens a list card (All, Favourites, the Sport row when any category is
+  marked sport, then the shown categories); "Edit categories…" opens Settings › TV Guide › Categories, where Select
+  shows or hides and holding Select moves a row (D14). A stored Guide filter naming a hidden category falls back to All.

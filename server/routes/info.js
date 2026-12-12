@@ -82,6 +82,7 @@ async function sendInfo(req, res) {
             sportFront: require('../services/sportsDashboard').collectorEnabled(),
             // #21 (C-Z): GET /api/sports/front/banners, a banner per follow for the Sport front page (answers either way).
             sportFrontBanners: true,
+            guideCategories: true, // C-AB: per-account Guide categories: library/categories in the account's order (?all=1), PUT /api/me/guide-categories
             sportFollows: true, // 0391 (#193, C-U): per-account follows, /api/sports/follows and /catalog
             // #21 (0340, C-P): GET /api/sports/pages/f1, whenever ESPN fixtures are on.
             sportPages: require('../services/sportsFixtures').enabled(),

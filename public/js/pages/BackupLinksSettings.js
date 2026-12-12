@@ -126,7 +126,7 @@ class BackupLinksSettings {
     async load() {
         const table = document.getElementById('links-list');
         try {
-            const [summary, categories] = await Promise.all([API.links.summary(), API.library.categories().catch(() => [])]);
+            const [summary, categories] = await Promise.all([API.links.summary(), API.library.allCategories().catch(() => [])]);
             this.summary = summary;
             this.categories = Array.isArray(categories) ? categories : [];
             this.renderSummary();

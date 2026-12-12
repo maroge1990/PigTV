@@ -160,6 +160,7 @@ app.use('/api/transcode', streamAuth, require('./routes/transcode'));
 app.use('/api/playback', require('./routes/playback'));
 app.use('/api/devices', require('./routes/devices'));
 app.use('/api/library', require('./routes/library'));
+app.use('/api/me', require('./routes/me')); // C-AB: the account's Guide categories
 app.use('/api/lineup', require('./routes/lineup'));
 app.use('/api/epg', require('./routes/epg')); // admin: EPG matching (0134)
 app.use('/api/links', require('./routes/links')); // admin: backup links (0171)

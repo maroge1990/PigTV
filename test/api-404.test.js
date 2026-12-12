@@ -108,7 +108,7 @@ const APPLE_CLIENT_ROUTES = [
     ['POST', '/api/auth/login'], ['GET', '/api/auth/me'],
     ['POST', '/api/devices/pair/start'], ['GET', '/api/devices/pair/poll'],
     ['GET', '/api/sources'],
-    ['GET', '/api/library/categories'],
+    ['GET', '/api/library/categories'], ['GET', '/api/library/categories?all=1'], ['PUT', '/api/me/guide-categories'],
     ['GET', '/api/library/favourites'], ['GET', '/api/library/guide'], ['GET', '/api/library/guide/version'],
     ['GET', '/api/logo/0123456789abcdef0123456789abcdef'],
     ['POST', '/api/favorites'], ['DELETE', '/api/favorites'],

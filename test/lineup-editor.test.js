@@ -37,7 +37,7 @@ function page(putReplies) {
             requests.push({ url, method, body: opts.body ? JSON.parse(opts.body) : undefined });
             let status = 200, body;
             if (url === '/api/lineup') body = LINEUP;
-            else if (url === '/api/library/categories') body = [{ id: 'SPORT', sourceId: 1, name: 'Sport', channelCount: 1 }];
+            else if (url === '/api/library/categories?all=1') body = [{ id: 'SPORT', sourceId: 1, name: 'Sport', channelCount: 1 }];
             else if (url === '/api/lineup/numbers' && method === 'PUT') ({ status, body } = putReplies.shift());
             else { status = 404; body = { error: 'No such API endpoint' }; }
             return { ok: status < 400, status, headers: { get: () => 'application/json' }, json: async () => body, text: async () => JSON.stringify(body) };
@@ -58,7 +58,7 @@ test('the Channel numbers panel lists GET /api/lineup with numbers, names and ca
     assert.equal(typeof settings.loadLineup, 'function', 'the panel exists');
     await settings.loadLineup();
 
-    assert.deepEqual(plain(requests.map(r => `${r.method} ${r.url}`)), ['GET /api/lineup', 'GET /api/library/categories']);
+    assert.deepEqual(plain(requests.map(r => `${r.method} ${r.url}`)), ['GET /api/lineup', 'GET /api/library/categories?all=1']);
     const html = elements['lineup-list'].innerHTML;
     assert.equal((html.match(/<tr class="lineup-row/g) || []).length, 3);
     assert.match(html, /data-key="1:pos_9" value="505"/);
