@@ -117,21 +117,44 @@ function refs(value, field) {
  * does not offer are dropped. Bumps the account's revision. Returns list(userId, { all: true }).
  */
 function save(userId, body, { isSport } = {}) {
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw bad('Send { order, hidden }');
+    // 1026 (Codex): both lists are required, so an empty or misspelt body never wipes the account's choice.
+    if (!body || typeof body !== 'object' || Array.isArray(body) || !Array.isArray(body.order) || !Array.isArray(body.hidden)) {
+        throw bad('Send { order: [...], hidden: [...] }');
+    }
     const order = refs(body.order, 'order');
     const hidden = refs(body.hidden, 'hidden');
     if (order.length + hidden.length > MAX_ENTRIES) throw bad('Too many categories');
     const db = getDb();
     const offered = new Set(adminCategories(db).map(r => key(r.source_id, r.category_id)));
     const hiddenKeys = new Set(hidden.map(r => key(r.sourceId, r.id)));
-    const rows = [];
+    const sent = [];
     const seen = new Set();
     for (const r of [...order, ...hidden]) {
         const k = key(r.sourceId, r.id);
         if (seen.has(k) || !offered.has(k)) continue;
         seen.add(k);
-        rows.push({ ...r, hidden: hiddenKeys.has(k) ? 1 : 0, position: rows.length });
+        sent.push({ ...r, hidden: hiddenKeys.has(k) ? 1 : 0 });
     }
+    // 1026 (Codex): a category the admin hid or the provider dropped for now is not on the client's list; its stored row
+    // is kept (hidden or not) after the offered category it followed, so it comes back in its place.
+    const away = new Map(); // anchor key ('' = the start) -> rows
+    let anchor = '';
+    for (const r of [...storedRows(db, userId).values()].sort((a, b) => a.position - b.position)) {
+        const k = key(r.source_id, r.category_id);
+        if (offered.has(k)) { anchor = k; continue; }
+        if (!away.has(anchor)) away.set(anchor, []);
+        away.get(anchor).push({ sourceId: r.source_id, id: r.category_id, hidden: r.hidden ? 1 : 0 });
+    }
+    const rows = [];
+    const place = (r) => rows.push({ ...r, position: rows.length });
+    (away.get('') || []).forEach(place);
+    for (const r of sent) {
+        place(r);
+        (away.get(key(r.sourceId, r.id)) || []).forEach(place);
+    }
+    // Rows anchored on a category that is offered but was not sent keep their place at the end.
+    const placed = new Set(rows.map(r => key(r.sourceId, r.id)));
+    for (const [, list] of away) for (const r of list) if (!placed.has(key(r.sourceId, r.id))) { placed.add(key(r.sourceId, r.id)); place(r); }
     db.transaction(() => {
         db.prepare('DELETE FROM account_guide_categories WHERE user_id = ?').run(Number(userId));
         const insert = db.prepare(`INSERT INTO account_guide_categories (user_id, source_id, category_id, hidden, position)

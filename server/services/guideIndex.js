@@ -49,12 +49,14 @@ function current() {
 
 // C-AB: All without an account's hidden categories, one slice per hidden set asked for, up to this many.
 const HIDDEN_SLICES = 50;
+/** A hidden set's slice key: its sorted keys as JSON, so no category id (any text) can make two sets share one (1026). */
+const hiddenSliceKey = (hidden) => JSON.stringify([...hidden].sort());
 
 /** The index's rows in one category (or all of them for none), in guide order; with `hidden` (a Set of
  * "sourceId:categoryId", C-AB) All leaves those categories out. */
 function rowsFor(index, category, hidden) {
     if (!category && hidden && hidden.size) {
-        const sliceKey = [...hidden].sort().join('\u0000');
+        const sliceKey = hiddenSliceKey(hidden);
         if (!index.byHidden) index.byHidden = new Map();
         let rows = index.byHidden.get(sliceKey);
         if (!rows) {
@@ -110,4 +112,4 @@ function page({ category, cursorKey, offset, take, hidden = null }) {
 /** Drop the index (the route found it out of step with the table): the next page builds it again. */
 function invalidate() { cache = null; }
 
-module.exports = { SORT_SENTINEL, GUIDE_SORT_KEY, GUIDE_ORDER_BY, page, invalidate, compareKey };
+module.exports = { SORT_SENTINEL, GUIDE_SORT_KEY, GUIDE_ORDER_BY, page, invalidate, compareKey, hiddenSliceKey };

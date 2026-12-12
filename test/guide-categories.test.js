@@ -9,8 +9,9 @@ const express = require('express');
 // C-AB: each account orders its Guide categories and hides some from its Guide (Settings › TV Guide › Categories on the
 // Apple TV). /api/info advertises `guideCategories`; GET /api/library/categories answers in the account's order without
 // the hidden ones (?all=1: all of them, with `hidden` and `position`); PUT /api/me/guide-categories saves the whole list;
-// the Guide's All (/api/library/guide and /channels with no category) leaves out the hidden categories' channels, a
-// channel listed in a shown category too staying; the account's guide version moves. The old code has none of it.
+// asked with hidden=omit, the Guide's All (/api/library/guide and /channels with no category) leaves out the hidden
+// categories' channels, a channel listed in a shown category too staying; without it the feed is whole, because apps filter
+// Favourites from it (1026, Codex); the account's guide version moves. The old code has none of it.
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-guidecats-'));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
 fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
@@ -127,33 +128,40 @@ for (const indexed of [true, false]) {
     test(`the Guide's All leaves out the hidden category's channels, keeping one also listed in a shown one (index ${indexed ? 'on' : 'off'})`, async () => {
         library._setGuideIndexEnabled(indexed);
         try {
-            const mine = await guideNames(markToken);
+            const mine = await guideNames(markToken, '&hidden=omit');
             assert.equal(mine.names.includes('NBC'), false, 'NBC is only in USA, which is hidden');
             assert.ok(mine.names.includes('Fox Sports'), 'Fox Sports is in Sport too');
             assert.ok(mine.names.includes('ABC') && mine.names.includes('Kayo 1'));
             assert.equal(mine.total, mine.names.length);
 
-            const guest = await guideNames(guestToken);
+            const guest = await guideNames(guestToken, '&hidden=omit');
             assert.ok(guest.names.includes('NBC'), 'another account still sees it');
 
-            // Paging by cursor gives the same list.
-            const first = await get('/api/library/guide?limit=2');
-            const second = await get(`/api/library/guide?limit=500&cursor=${encodeURIComponent(first.nextCursor)}`);
+            // 1026 (Codex, high): without hidden=omit the feed is whole: an app's Favourites are filtered from it.
+            assert.ok((await guideNames(markToken)).names.includes('NBC'));
+
+            // Paging by cursor and by offset gives the same list.
+            const first = await get('/api/library/guide?limit=2&hidden=omit');
+            const second = await get(`/api/library/guide?limit=500&hidden=omit&cursor=${encodeURIComponent(first.nextCursor)}`);
             assert.deepEqual([...first.channels, ...second.channels].map(c => c.name), mine.names);
+            const byOffset = await get('/api/library/guide?limit=500&offset=2&hidden=omit');
+            assert.deepEqual(byOffset.channels.map(c => c.name), mine.names.slice(2));
 
             // Asked for by name, the category still answers.
             const usa = await ref('USA');
-            assert.ok((await guideNames(markToken, `&category=${encodeURIComponent(usa.id)}`)).names.includes('NBC'));
+            assert.ok((await guideNames(markToken, `&hidden=omit&category=${encodeURIComponent(usa.id)}`)).names.includes('NBC'));
         } finally {
             library._setGuideIndexEnabled(true);
         }
     });
 }
 
-test('/channels: All leaves the hidden category out; search ignores it', async () => {
-    const all = (await get('/api/library/channels?limit=200')).channels.map(c => c.name);
+test('/channels: All with hidden=omit leaves the hidden category out; without it, and search, ignore it', async () => {
+    const all = (await get('/api/library/channels?limit=200&hidden=omit')).channels.map(c => c.name);
     assert.equal(all.includes('NBC'), false);
     assert.ok(all.includes('Fox Sports'));
+    // 1026 (Codex, high): the web's Favourites and Live games read the whole list.
+    assert.ok((await get('/api/library/channels?limit=200')).channels.some(c => c.name === 'NBC'));
     const found = (await get('/api/library/channels?search=NBC')).channels.map(c => c.name);
     assert.deepEqual(found, ['NBC']);
 });
@@ -182,9 +190,37 @@ test('a category new to the account is shown at the end; one the provider drops 
         'Australia comes back in its saved place');
 });
 
+test('a hidden category away for a while keeps its choice through a save made meanwhile (1026, Codex)', async () => {
+    const [aus, usa, sport] = [await ref('Australia'), await ref('USA'), await ref('Sport')];
+    assert.equal((await call('PUT', '/api/me/guide-categories', { body: { order: [aus, usa, sport], hidden: [aus] } })).status, 200);
+    await syncWith(PLAYLIST.filter(([, , g]) => g !== 'Australia'));
+    assert.deepEqual(names(await get('/api/library/categories?all=1')), ['USA', 'Sport']);
+    assert.equal((await call('PUT', '/api/me/guide-categories', { body: { order: [sport, usa], hidden: [] } })).status, 200);
+    await syncWith(PLAYLIST);
+    const all = await get('/api/library/categories?all=1');
+    assert.deepEqual(all.map(r => [r.name, r.hidden]), [['Sport', false], ['USA', false], ['Australia', true]]);
+});
+
+test('a body without both lists is a 400 and changes nothing (1026, Codex)', async () => {
+    const before = (await get('/api/library/guide/version')).version;
+    const all = await get('/api/library/categories?all=1');
+    for (const body of [{}, { order: [] }, { hidden: [] }, { Order: [], Hidden: [] }]) {
+        assert.equal((await call('PUT', '/api/me/guide-categories', { body })).status, 400, JSON.stringify(body));
+    }
+    assert.deepEqual(await get('/api/library/categories?all=1'), all);
+    assert.equal((await get('/api/library/guide/version')).version, before);
+});
+
+test('two hidden sets never share an index slice, whatever their ids hold (1026, Codex)', () => {
+    const { hiddenSliceKey } = load('services/guideIndex');
+    assert.notEqual(hiddenSliceKey(new Set(['1:x', '1:y'])), hiddenSliceKey(new Set(['1:x\u00001:y'])));
+    assert.notEqual(hiddenSliceKey(new Set(['1:a,b'])), hiddenSliceKey(new Set(['1:a', 'b'])));
+    assert.equal(hiddenSliceKey(new Set(['1:b', '1:a'])), hiddenSliceKey(new Set(['1:a', '1:b'])));
+});
+
 test('bad bodies are 400s; unknown and repeated categories are dropped; showing everything again', async () => {
     assert.equal((await call('PUT', '/api/me/guide-categories', { body: { order: 'x' } })).status, 400);
-    assert.equal((await call('PUT', '/api/me/guide-categories', { body: { order: [{ id: 'x' }] } })).status, 400);
+    assert.equal((await call('PUT', '/api/me/guide-categories', { body: { order: [{ id: 'x' }], hidden: [] } })).status, 400);
     assert.equal((await call('PUT', '/api/me/guide-categories', { body: [] })).status, 400);
     const aus = await ref('Australia');
     const res = await call('PUT', '/api/me/guide-categories', {
@@ -192,7 +228,7 @@ test('bad bodies are 400s; unknown and repeated categories are dropped; showing 
     });
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.map(r => [r.name, r.hidden]), [['Australia', false], ['USA', false], ['Sport', false]]);
-    assert.ok((await guideNames(markToken)).names.includes('NBC'));
+    assert.ok((await guideNames(markToken, '&hidden=omit')).names.includes('NBC'));
 });
 
 test('signed out is a 401', async () => {

@@ -1635,11 +1635,15 @@ anything a sync writes.
 - `GET /api/library/categories?all=1`: every admin-visible category, the shown ones in the account's order then the
   hidden ones, each also with `hidden` (bool) and `position` (its index in this list).
 - `PUT /api/me/guide-categories` `{ order: [{ sourceId, id }], hidden: [{ sourceId, id }] }` (any user): the whole list,
-  last write wins. `order` is the account's order (shown and hidden); `hidden` the ones it hides; categories the admin
-  does not offer and repeats are dropped. Answers the `?all=1` list; 400 `{ error }` for a malformed body.
-- The Guide's All: `library/guide` and `library/channels` with no `category` (and, for `/channels`, no `search`) leave out
-  the rows in the account's hidden categories; a channel also listed in a shown category keeps that row. `total` and
-  cursors follow. A request naming a hidden category still answers it.
+  last write wins. Both lists are required (two empty lists reset the account to the provider's order); 400 `{ error }`
+  otherwise, changing nothing. `order` is the account's order (shown and hidden); `hidden` the ones it hides; categories
+  the admin does not offer and repeats are dropped. A category away for now (the admin hid it, the provider dropped it)
+  keeps its stored choice and place through the save (1026). Answers the `?all=1` list.
+- The Guide's All, on request: `library/guide` and `library/channels` with `hidden=omit` and no `category` (and, for
+  `/channels`, no `search`) leave out the rows in the account's hidden categories; a channel also listed in a shown
+  category keeps that row; `total` and cursors follow. Without `hidden=omit` both answer every row as before (1026):
+  clients filter Favourites from the same rows, and Favourites ignore hiding. The Apple app filters All itself from
+  `?all=1`'s hidden set.
 - Search, Sport, Favourites, recent, recordings and recording rules ignore the hidden set.
 - `library/guide/version`: once an account has saved, its version gains `:c<rev>`, which moves with each of its saves,
   so its other devices reload the Guide (and should read `library/categories` again). Other accounts' versions do not

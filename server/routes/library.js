@@ -42,6 +42,7 @@ const { fillMissingLogos } = epgLogoFallback;
 const MAX_PROGRAMME_MS = 24 * 60 * 60 * 1000;
 
 // C-AB: a row not in a category the account (the parameter) hides from its Guide.
+const omitsHidden = (req) => req.query.hidden === 'omit';
 const HIDDEN_FOR_ACCOUNT_SQL = `NOT EXISTS (
     SELECT 1 FROM account_guide_categories g
     WHERE g.user_id = ? AND g.hidden = 1 AND g.source_id = p.source_id AND g.category_id = p.category_id
@@ -235,8 +236,9 @@ router.get('/channels', (req, res) => {
         const params = [];
 
         if (category) { where.push('p.category_id = ?'); params.push(category); }
-        // C-AB: the list of All (no category, no search) leaves out the categories this account hides.
-        else if (!search) { where.push(HIDDEN_FOR_ACCOUNT_SQL); params.push(Number(req.user.id)); }
+        // C-AB (1026): asked with hidden=omit, the list of All (no category, no search) leaves out the categories this
+        // account hides. Not by default: the same list feeds Favourites and the web's Live games, which ignore hiding.
+        else if (!search && omitsHidden(req)) { where.push(HIDDEN_FOR_ACCOUNT_SQL); params.push(Number(req.user.id)); }
         // #57: % and _ in what was typed are themselves, not wildcards.
         if (search) { where.push("p.name LIKE ? ESCAPE '\\'"); params.push(likeAnywhere(search)); }
 
@@ -461,8 +463,9 @@ router.get('/guide', (req, res) => {
 
         // 0888 (#361): the page's ids and `total` from the in-memory index of the visible order, then the page's rows
         // by id; the SQL below (the old way) only when the index cannot answer exactly.
-        // C-AB: All (no category) leaves out the categories this account hides from its Guide.
-        const hiddenSet = category ? null : guideCategories.hiddenSet(req.user.id);
+        // C-AB (1026): asked with hidden=omit, All (no category) leaves out the categories this account hides from its
+        // Guide. Not by default: apps filter Favourites from the same rows (Favourites ignore hiding, C1).
+        const hiddenSet = category || !omitsHidden(req) ? null : guideCategories.hiddenSet(req.user.id);
         const hidden = hiddenSet && hiddenSet.size ? hiddenSet : null;
         const page = guideIndexEnabled && (!category || typeof category === 'string')
             ? guidePageFromIndex(db, { category, cursorKey, offset, limit, hidden }) : null;
