@@ -41,6 +41,16 @@
       "source_id": 1,
       "started_at": 1793484960000,
       "status": "completed",
+      "teams": [
+        {
+          "logo": "/api/logo/<key>",
+          "name": "Brisbane Lions"
+        },
+        {
+          "logo": null,
+          "name": "Geelong Cats"
+        }
+      ],
       "title": "Finished golden",
       "watch_live": false,
       "watched": false,
@@ -83,6 +93,7 @@
       "source_id": 1,
       "started_at": 1793484960000,
       "status": "recording",
+      "teams": null,
       "title": "Recording golden",
       "watch_live": true,
       "watched": false,

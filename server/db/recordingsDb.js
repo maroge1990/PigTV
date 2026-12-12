@@ -234,6 +234,10 @@ function initSchema() {
         } catch (e) { /* already present */ }
     }
 
+    // 1.3.1 (C-M `teams`): a recorded game's two sides, saved from the score catalogue while it still holds the game, so
+    // the recording keeps its teams and badges after the catalogue prunes it (8 days). A new table: older builds ignore it.
+    db.exec(`CREATE TABLE IF NOT EXISTS sport_game_teams (game_id TEXT PRIMARY KEY, teams TEXT NOT NULL, saved_at INTEGER NOT NULL)`);
+
     // #345: a recording keeps its schedule's game (the schedule can be dismissed, the recording survives). One-time and
     // idempotent: fills only the rows that have none; after both columns exist. Fail-safe (some tests open a partial db).
     try {

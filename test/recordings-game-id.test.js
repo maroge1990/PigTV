@@ -96,3 +96,29 @@ test('#347: a schedule from an F1 session or a cricket match keeps its `card` (C
         assert.equal(engine.listRecordings().find(x => x.id === r.id).gameId, GAME);
     }
 });
+
+test("1.3.1: a game recording and its schedule name the game\x27s two sides with badges (teams), kept once the catalogue prunes the game", async () => {
+    const { getDb } = load("db/sqlite");
+    const db = getDb();
+    // TestFlight 1.1.0: recording 214 "Arsenal v Real Madrid" drew no Real Madrid badge (the client found only loaded games)
+    load("services/sportsDashboardStore").initSchema(db);
+    const GAME = "espn:soccer/uefa.champions:401915367";
+    const side = (id, name) => ({ id, name, aliases: [name], logo: `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png` });
+    db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
+        .run(GAME, "Champions League", inOneHour, JSON.stringify({ id: GAME, league: "Champions League", start: inOneHour,
+            competitors: [side("359", "Arsenal"), { ...side("86", "Real Madrid"), logo: null }] }), Date.now());
+    const s = await schedule({ gameId: GAME, title: "Arsenal v Real Madrid" });
+    const plain = await schedule();
+    const r = recordings.create({ scheduled_id: s.id, title: s.title, channel_name: "ABC", channel_logo: null, source_id: 1, channel_item_id: "x", file_path: "/cl.ts", started_at: Date.now() });
+    const teamsOf = list => list.find(x => x.id === r.id).teams;
+    const teams = teamsOf(engine.listRecordings());
+    assert.equal(teams.length, 2);
+    assert.deepEqual(teams.map(t => t.name), ["Arsenal", "Real Madrid"]);
+    assert.match(teams[0].logo, /^\/api\/logo\/[\w-]+$/, "through the logo cache, never the feed\x27s address");
+    assert.equal(teams[1].logo, null);
+    assert.deepEqual(engine.listScheduled().find(x => x.id === s.id).teams, teams);
+    assert.equal(engine.listScheduled().find(x => x.id === plain.id).teams, null, "no game: null");
+    assert.ok(engine.listRecordings().every(x => "teams" in x), "every row says");
+    db.prepare("DELETE FROM sports_dashboard_catalog WHERE id = ?").run(GAME); // pruned 8 days on
+    assert.deepEqual(teamsOf(engine.listRecordings()), teams, "kept after the catalogue lets the game go");
+});

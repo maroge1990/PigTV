@@ -295,6 +295,10 @@ test('recordings: a finished and a recording-in-progress row; the schedule list 
     const start = T0 + 3 * H, end = start + H;
     footy = channelOf('AU| FOX FOOTY HD');
     const cricket = channelOf('AU| FOX CRICKET HD');
+    // 1.3.1 (C-M `teams`): the two sides saved for the game the sport schedule and recording below are made for (as
+    // recordingRows.withTeams saves them from the collector's catalogue; kept out of the catalogue, so the front page is as before)
+    sqlite.getDb().prepare('INSERT OR REPLACE INTO sport_game_teams (game_id, teams, saved_at) VALUES (?, ?, ?)').run('espn:australian-football/afl:9',
+        JSON.stringify([{ name: 'Brisbane Lions', logo: 'https://a.espncdn.com/i/teamlogos/afl/500/4.png' }, { name: 'Geelong Cats', logo: null }]), Date.now());
     const schedule = (ch, title) => call('POST', '/api/recordings/schedule', { body: { sourceId: source.id, channelItemId: ch.item_id,
         channelName: ch.name, title, programStart: start, programEnd: end } });
     const first = await schedule(footy, 'AFL: Collingwood v Carlton (golden)');

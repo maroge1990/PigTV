@@ -27,6 +27,7 @@
     "source_id": 1,
     "status": "scheduled",
     "stopsAt": 1793503800000,
+    "teams": null,
     "title": "AFL 360"
   },
   {
@@ -57,6 +58,7 @@
     "source_id": 1,
     "status": "scheduled",
     "stopsAt": 1793505900000,
+    "teams": null,
     "title": "AFL: Collingwood v Carlton (golden)"
   },
   {
@@ -91,6 +93,7 @@
     "source_id": 1,
     "status": "scheduled",
     "stopsAt": 1793505900000,
+    "teams": null,
     "title": "Australia v India - golden"
   },
   {
@@ -118,6 +121,16 @@
     "source_id": 1,
     "status": "scheduled",
     "stopsAt": 1793588400000,
+    "teams": [
+      {
+        "logo": "/api/logo/<key>",
+        "name": "Brisbane Lions"
+      },
+      {
+        "logo": null,
+        "name": "Geelong Cats"
+      }
+    ],
     "title": "AFL: Brisbane Lions v Geelong Cats"
   }
 ]

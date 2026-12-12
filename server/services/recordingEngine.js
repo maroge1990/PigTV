@@ -31,7 +31,7 @@ const segments = require('./recordingSegments'); // R3: segmented recordings
 const owners = require('./recordingOwners'); // R5-D1: recordings being deleted, for every job
 const { recordingWindow, stopOf } = require('./recordingWindow');
 const { recordingSlots, clashOutcome } = require('./recordingClash'); // #12, D-42: who records when schedules clash
-const { programmeImage, channelLogo, withChannelLogo, withImage, withEndView } = require('./recordingRows'); // R6, #217: rows as the API lists them
+const { programmeImage, channelLogo, withChannelLogo, withImage, withEndView, withTeams } = require('./recordingRows'); // R6, #217: rows as the API lists them
 const folderHealth = require('./recordingFolderHealth'); // 0157
 const ingest = require('./ingest'); // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
@@ -258,10 +258,11 @@ function listScheduled({ includeRecent = false, settings = null } = {}) {
     const upcoming = rows.map(r => found.has(r.id) || beatenBy.has(r.id)
         ? { ...r, conflictsWith: found.get(r.id) || beatenBy.get(r.id), ...(beatenBy.has(r.id) ? { beatenBy: beatenBy.get(r.id) } : {}) } : r)
         .map(withEndView(rows)).map(withImage);
-    if (!includeRecent) return upcoming;
+    // 1.3.1 (C-M): a game schedule names its two sides ()
+    if (!includeRecent) return withTeams(upcoming);
     const problems = scheduledDb.findRecentProblems(Date.now() - RECENT_PROBLEMS_MS);
     const recent = problems.map(withEndView(problems)).map(withImage);
-    return [...upcoming, ...recent];
+    return withTeams([...upcoming, ...recent]);
 }
 
 /**
@@ -422,7 +423,7 @@ function listRecordings(userId = null) {
     const positions = userId === null || userId === undefined ? new Map() : recordingsDb.positionsFor(userId);
     let gameIds = new Map();
     try { gameIds = scheduledDb.gameIds(); } catch (e) { /* no links: null */ }
-    return rows.map(withImage).map(r => ({
+    return withTeams(rows.map(withImage).map(r => ({
         ...r,
         // #345: the sport game (a C-R card's `id`) this recording was made for (its own, else its schedule's), else null
         gameId: r.gameId || gameIds.get(r.scheduled_id) || null,
@@ -431,7 +432,7 @@ function listRecordings(userId = null) {
         position_sec: positions.get(r.id)?.position_sec ?? 0,
         watched: positions.get(r.id)?.watched ?? false,
         provider_name: r.provider_id === null || r.provider_id === undefined ? null : (names.get(Number(r.provider_id)) ?? null)
-    }));
+    }))); // 1.3.1 (C-M): a game recording names its two sides ()
 }
 
 // DVR-4 (0232): bumped by stopAllActive (shutdown); a start that began before it does not spawn.

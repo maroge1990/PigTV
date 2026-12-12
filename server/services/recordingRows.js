@@ -68,4 +68,41 @@ function withEndView(rows) {
     };
 }
 
-module.exports = { programmeImage, channelLogo, withChannelLogo, withImage, withEndView };
+/**
+ * 1.3.1 (C-M, additive): each row's `teams`, the two sides of the game it records (`gameId`) in the card's order, each
+ * `{ name, logo }` with the badge through the logo cache (null without one); null for a row with no game, or a game the
+ * server never held two sides for. Read from `sport_game_teams`, else from the score catalogue, which is then saved there
+ * (the catalogue prunes a game 8 days on; a recording outlives it). Never throws: art never stops a list.
+ */
+function withTeams(rows) {
+    const known = new Map();
+    try {
+        const db = getDb();
+        const ids = [...new Set(rows.map(r => r.gameId).filter(id => typeof id === 'string' && id))];
+        const marks = list => list.map(() => '?').join(',');
+        if (ids.length) {
+            for (const r of db.prepare(`SELECT game_id, teams FROM sport_game_teams WHERE game_id IN (${marks(ids)})`).all(...ids)) {
+                try { known.set(r.game_id, JSON.parse(r.teams)); } catch (e) { /* unreadable: read the catalogue again */ }
+            }
+        }
+        const missing = ids.filter(id => !known.has(id));
+        if (missing.length) {
+            let found = [];
+            try { found = db.prepare(`SELECT id, data FROM sports_dashboard_catalog WHERE id IN (${marks(missing)})`).all(...missing); } catch (e) { found = []; }
+            const save = db.prepare('INSERT OR IGNORE INTO sport_game_teams (game_id, teams, saved_at) VALUES (?, ?, ?)');
+            for (const row of found) {
+                let sides = null;
+                try { sides = JSON.parse(row.data).competitors; } catch (e) { sides = null; }
+                if (!Array.isArray(sides) || sides.length !== 2 || !sides.every(s => s && typeof s.name === 'string' && s.name)) continue;
+                const teams = sides.map(s => ({ name: s.name, logo: typeof s.logo === 'string' && s.logo ? s.logo : null }));
+                save.run(row.id, JSON.stringify(teams), Date.now());
+                known.set(row.id, teams);
+            }
+        }
+    } catch (e) { /* no teams: null */ }
+    const view = teams => Array.isArray(teams) && teams.length === 2
+        ? teams.map(t => ({ name: t.name, logo: t.logo ? channelLogo(t.logo) : null })) : null;
+    return rows.map(r => ({ ...r, teams: view(known.get(r.gameId)) }));
+}
+
+module.exports = { programmeImage, channelLogo, withChannelLogo, withImage, withEndView, withTeams };
