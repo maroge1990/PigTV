@@ -87,7 +87,7 @@ const WORKER = path.join(__dirname, 'shareFsWorker.js');
 // The worker's own calls, in a child of this run's: `protect` first when asked (a finished recording made read-only, as
 // the first byte-range request does, so that request does not change the change time afterwards), then the version as
 // JSON on stdout; an error's code on stderr.
-const VERSION_SCRIPT = "const w=require(process.argv[1]);const fs=require('fs');const f=process.argv[2];const no=(c,x)=>{process.stderr.write(String(c).slice(0,40));process.exit(x)};if(process.argv[3]==='protect'){try{w.run('protect',f)}catch(e){}let st;try{st=fs.statSync(f,{bigint:true})}catch(e){if(e.code==='ENOENT'){process.stdout.write('null');process.exit(0)}no(e&&e.code||'error',3)}if(st.mode&0o222n)no('NOT_PROTECTED',4);process.stdout.write(JSON.stringify(w.versionOfStat(st)));process.exit(0)}let v;try{v=w.run('version',f)}catch(e){no(e&&e.code||'error',3)}process.stdout.write(JSON.stringify(v===undefined?null:v))";
+const VERSION_SCRIPT = "const w=require(process.argv[1]);const fs=require('fs');const f=process.argv[2];const no=(c,x)=>{process.stderr.write(String(c).slice(0,40));process.exit(x)};if(process.argv[3]==='protect'){try{w.run('protect',f)}catch(e){}let st;try{st=fs.statSync(f,{bigint:true})}catch(e){no('NOT_PROTECTED',4)}if(st.mode&0o222n)no('NOT_PROTECTED',4);process.stdout.write(JSON.stringify(w.versionOfStat(st)));process.exit(0)}let v;try{v=w.run('version',f)}catch(e){no(e&&e.code||'error',3)}process.stdout.write(JSON.stringify(v===undefined?null:v))";
 const statBusy = () => Object.assign(new Error('too many source checks'), { code: 'THUMBS_BUSY', busy: true, reason: 'busy' });
 // The file could not be made read-only: a snapshot now would be made stale by the first byte-range request's protect.
 // Retryable (not remembered, no try spent); the next attempt tries again.
@@ -110,8 +110,10 @@ async function sourceVersion(file, signal = null, { job = null, protect = false 
         if (!protect) return shareFs.local.version(file);
         // As on the share: the version of the very stat that shows the write bits clear.
         await shareFs.local.protect(file).catch(() => false);
+        // Codex fix check: a stat that cannot confirm a read-only source (missing for a moment, EACCES) is retryable, as an
+        // unsuccessful protect is, never a remembered failure.
         let st;
-        try { st = await fsp.stat(file, { bigint: true }); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+        try { st = await fsp.stat(file, { bigint: true }); } catch { throw notProtected(); }
         if (st.mode & 0o222n) throw notProtected();
         return require('./shareFsWorker').versionOfStat(st);
     }

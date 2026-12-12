@@ -1344,3 +1344,24 @@ fs.statSync = function (...a) { const r = stat.apply(fs, a); if (!done && a[0] =
         assert.equal(starts().length, 0, 'no ffmpeg');
     } finally { thumbs._setStatSpawn(null); }
 });
+
+// Codex fix check of 5432fa4d: a source the protected snapshot cannot confirm (missing for a moment, EACCES) is
+// retryable, as an unsuccessful protect is; it was remembered as "file missing" for ten minutes.
+test('completion runs: a source missing during the read-only check is retried, not remembered as a failure', async () => {
+    const preload = path.join(sandbox, 'stat-missing.js');
+    fs.writeFileSync(preload, "const fs=require('fs');const s=fs.statSync;fs.statSync=function(f,...a){if(f===process.argv[2]){const e=new Error('gone');e.code='ENOENT';throw e}return s.call(fs,f,...a)};\n");
+    let missing = true;
+    thumbs._setStatSpawn((cmd, args, opts) => childProcess.spawn(cmd, missing ? ['-r', preload, ...args] : args, opts));
+    try {
+        const r = await wantedRecording();
+        assert.equal(await thumbs.processCompleted(), r.id);
+        await wait(800);
+        assert.equal(starts().length, 0, 'no ffmpeg while the source cannot be confirmed');
+        const cold = await get(`/api/recordings/${r.id}/thumbnails`);
+        assert.notEqual(cold.body && cold.body.status, 'failed', 'not a remembered failure');
+        missing = false;
+        clockOffset += thumbs.tuning.quietMs + 1000;
+        await until(async () => (await thumbs.processCompleted()) === r.id, 'still wanted, no try spent', 3000);
+        await readyAnswer(r.id);
+    } finally { thumbs._setStatSpawn(null); }
+});
