@@ -71,8 +71,8 @@ function withEndView(rows) {
 /**
  * 1.3.1 (C-M, additive): each row's `teams`, the two sides of the game it records (`gameId`) in the card's order, each
  * `{ name, logo }` with the badge through the logo cache (null without one); null for a row with no game, or a game the
- * server never held two sides for. From what the server holds now (the score catalogue; else, with the collector off, the
- * fixture schedule read, #282), a badge it lacks kept from the saved copy; else the saved copy (`sport_game_teams`: the
+ * server never held two sides for. From what the server holds now (the score catalogue, else the fixture schedule read,
+ * #282; the other way round with the collector off), a badge it lacks kept from the saved copy; else the saved copy (`sport_game_teams`: the
  * catalogue prunes a game 8 days on, a recording outlives it). Codex 1.3.1 round 1: a copy is saved only when it changed,
  * every change in one transaction, and a failed save still answers with the sides found. Never throws.
  */
@@ -93,13 +93,18 @@ function withTeams(rows) {
         const current = new Map();
         const take = (id, sides) => {
             if (current.has(id) || !Array.isArray(sides) || sides.length !== 2 || !sides.every(c => c && typeof c.name === 'string' && c.name)) return;
-            current.set(id, sides.map(c => ({ name: c.name, logo: typeof c.logo === 'string' && c.logo ? c.logo : null })));
+            current.set(id, sides.map(c => ({ ...(c.id ? { id: String(c.id) } : {}), name: c.name, logo: typeof c.logo === 'string' && c.logo ? c.logo : null })));
         };
-        for (const r of read(`SELECT id, data FROM sports_dashboard_catalog WHERE id IN (${marks(ids)})`, ids)) {
-            try { take(r.id, JSON.parse(r.data).competitors); } catch (e) { /* unreadable */ }
-        }
-        const unheld = ids.filter(id => !current.has(id));
-        if (unheld.length) {
+        const fromCatalogue = () => {
+            const unheld = ids.filter(id => !current.has(id));
+            if (!unheld.length) return;
+            for (const r of read(`SELECT id, data FROM sports_dashboard_catalog WHERE id IN (${marks(unheld)})`, unheld)) {
+                try { take(r.id, JSON.parse(r.data).competitors); } catch (e) { /* unreadable */ }
+            }
+        };
+        const fromFixtures = () => {
+            const unheld = ids.filter(id => !current.has(id));
+            if (!unheld.length) return;
             // #282: the schedule read's games, projected as the front page's cards are (the same ids and sides)
             const tails = unheld.map(id => id.slice(id.lastIndexOf(':') + 1));
             const leagues = read(`SELECT DISTINCT league FROM sport_fixtures WHERE fixture_id IN (${marks(tails)})`, tails).map(r => r.league);
@@ -109,12 +114,23 @@ function withTeams(rows) {
                     for (const g of require('./sportsFixtures').scheduleGames(db, leagues)) if (wanted.has(g.id)) take(g.id, g.competitors);
                 } catch (e) { /* no fixtures: as none */ }
             }
-        }
+        };
+        // The front page's own precedence (sportFront.front): with the collector off its catalogue is frozen, so the
+        // schedule read is the current one
+        let frozen = false;
+        try { frozen = !require('./sportsDashboard').collectorEnabled() && require('./sportsFixtures').enabled(); } catch (e) { frozen = false; }
+        for (const source of frozen ? [fromFixtures, fromCatalogue] : [fromCatalogue, fromFixtures]) source();
         const changed = [];
         for (const id of ids) {
             const now = current.get(id), before = saved.get(id);
-            const same = now && Array.isArray(before) && before.length === 2 && before.every((t, i) => t && t.name === now[i].name);
-            const teams = now ? now.map((t, i) => ({ name: t.name, logo: t.logo || (same ? before[i].logo || null : null) })) : before;
+            // a side is the same team by its id, whatever its place or name now; without ids, by a name only one side has
+            const kept = side => {
+                const byId = side.id && before?.find(t => t.id === side.id);
+                if (byId) return byId.logo || null;
+                const named = (before || []).filter(t => t.name === side.name && !(t.id && side.id));
+                return named.length === 1 ? named[0].logo || null : null;
+            };
+            const teams = now ? now.map(t => ({ ...t, logo: t.logo || kept(t) })) : before;
             if (!teams) continue;
             answer.set(id, teams);
             if (now && JSON.stringify(teams) !== JSON.stringify(before)) changed.push([id, teams]);
@@ -126,9 +142,12 @@ function withTeams(rows) {
             } catch (e) { /* not saved: answered all the same, saved on a later list */ }
         }
     }
-    const view = teams => Array.isArray(teams) && teams.length === 2
-        ? teams.map(t => ({ name: t.name, logo: typeof t.logo === 'string' && t.logo ? channelLogo(t.logo) : null })) : null;
-    return rows.map(r => ({ ...r, teams: view(answer.get(r.gameId)) }));
+    // every badge of the list through the logo cache at once (one write for all the new ones); one that could not be
+    // registered is null, never the feed's address
+    const views = new Map([...answer].map(([id, teams]) => [id, teams.map(t => ({ name: t.name, logo: typeof t.logo === 'string' && t.logo ? t.logo : null }))]));
+    try { require('./logoCache').applyLogoCache([...views.values()].flat()); } catch (e) { /* the names stay */ }
+    for (const side of [...views.values()].flat()) if (side.logo && !side.logo.startsWith('/api/logo/')) side.logo = null;
+    return rows.map(r => ({ ...r, teams: views.get(r.gameId) ?? null }));
 }
 
 module.exports = { programmeImage, channelLogo, withChannelLogo, withImage, withEndView, withTeams };

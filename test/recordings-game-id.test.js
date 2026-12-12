@@ -160,3 +160,48 @@ test("1.3.1 Codex round 1: a badge that arrives later is taken, kept through a l
         db.exec("CREATE TABLE IF NOT EXISTS sport_game_teams (game_id TEXT PRIMARY KEY, teams TEXT NOT NULL, saved_at INTEGER NOT NULL)");
     }
 });
+
+test("1.3.1 Codex fix check: fixtures before a frozen catalogue; badges follow the team through a reorder or rename; one logo write", async () => {
+    const { getDb } = load("db/sqlite");
+    const db = getDb();
+    load("services/sportsDashboardStore").initSchema(db);
+    const url = id => `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png`;
+    const put = (game, competitors) => db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
+        .run(game, "EPL", inOneHour, JSON.stringify({ id: game, league: "EPL", start: inOneHour, competitors }), Date.now());
+    const teamsOf = s => engine.listScheduled().find(x => x.id === s.id).teams;
+
+    const MOVED = "espn:soccer/eng.1:9101";
+    const moved = await schedule({ gameId: MOVED });
+    put(MOVED, [{ id: "9359", name: "Arsenal", logo: url("9359") }, { id: "9363", name: "Chelsea", logo: url("9363") }]);
+    const [ars, che] = teamsOf(moved).map(t => t.logo);
+    put(MOVED, [{ id: "9363", name: "Chelsea FC", logo: null }, { id: "9359", name: "Arsenal", logo: null }]);
+    assert.deepEqual(teamsOf(moved), [{ name: "Chelsea FC", logo: che }, { name: "Arsenal", logo: ars }], "by team, and no id listed");
+
+    const BOTH = "espn:soccer/eng.1:9102";
+    put(BOTH, [{ id: "11", name: "Everton", logo: null }, { id: "12", name: "Fulham", logo: null }]);
+    db.prepare("INSERT OR REPLACE INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)").run("EPL", "9102", inOneHour,
+        JSON.stringify({ id: "9102", source: "soccer/eng.1", start: inOneHour, teams: [{ id: "11", displayName: "Everton", logo: url("11") },
+            { id: "12", displayName: "Fulham", logo: url("12") }] }), Date.now());
+    const both = await schedule({ gameId: BOTH });
+    const was = process.env.PIGTV_SPORTS_DASHBOARD;
+    process.env.PIGTV_SPORTS_DASHBOARD = "0";
+    try {
+        assert.ok(teamsOf(both).every(t => /^\/api\/logo\//.test(t.logo)), "scores off: the fixture's badges, not the frozen catalogue's none");
+    } finally {
+        if (was === undefined) delete process.env.PIGTV_SPORTS_DASHBOARD; else process.env.PIGTV_SPORTS_DASHBOARD = was;
+    }
+
+    // A cold list: the copies in one transaction, every new badge in one more
+    for (let i = 0; i < 4; i++) {
+        put(`espn:soccer/eng.1:92${i}`, [{ id: `5${i}`, name: `Home ${i}`, logo: url(`cold-h${i}`) }, { id: `6${i}`, name: `Away ${i}`, logo: url(`cold-a${i}`) }]);
+        await schedule({ gameId: `espn:soccer/eng.1:92${i}` });
+    }
+    const cache = load("services/logoCache"), real = cache.registerLogo, single = [];
+    cache.registerLogo = u => { if (/cold-/.test(u)) single.push(u); return real(u); };
+    try {
+        const cold = engine.listScheduled().filter(r => /:92\d$/.test(r.gameId));
+        assert.equal(cold.length, 4);
+        assert.ok(cold.every(r => r.teams.every(t => /^\/api\/logo\//.test(t.logo))));
+        assert.deepEqual(single, [], "no badge is written on its own");
+    } finally { cache.registerLogo = real; }
+});
