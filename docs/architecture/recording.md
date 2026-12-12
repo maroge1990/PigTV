@@ -246,9 +246,19 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   and mtime) makes them stale, made again on the next ask. Just before publication the version and the row's path are
   read again: a source changed during the run publishes nothing, and is not remembered as a failure. A share that does
   not answer is a 503 and tried again on the next ask; any other failure is remembered 10 minutes.
-- **Admission**: never while a capture runs (an ask then is a 503 `busy`). Resolving `/:id/playback` starts a run 60 s
-  later (the first pictures of playback are not contended), and only if no capture, preparation, compression or break
-  detection runs then; otherwise the next ask starts it. A queued run keeps its mode (automatic or asked for; an ask
+- **When** (Mark): on completion, never holding back playback. Each scheduler tick (15 s) `processCompleted()`
+  remembers the recordings it sees capturing; once one has completed it is wanted, and the tick queues at most one
+  automatic run for a wanted recording with no previews for its file, nothing remembered as failed, and no break
+  detection, compression or preparation of its own pending or running (so it reads the final file, no double work).
+  Recordings this server run did not see capturing (made before this build, or finished across a restart) keep the
+  first-play start: no backfill. A refused or failed one stays wanted and is tried on a later tick (a failure after its
+  10 minutes, at most 3 runs), so a completion during post-processing gets its run once that ends; a file changed
+  later (a compression asked for afterwards) is made again once, on the next ask or play, by the version check. Instant
+  play and play-while-recording are untouched: a recording still capturing has no run and its manifest is a 409; the
+  player shows the paused picture until sheets exist.
+- **Admission**: never while a capture runs (an ask then is a 503 `busy`). Resolving `/:id/playback` (the fallback for
+  older recordings) starts a run 60 s later (the first pictures of playback are not contended), and only if no capture,
+  preparation, compression or break detection runs then; otherwise the next ask starts it. A queued run keeps its mode (automatic or asked for; an ask
   joining an automatic one, or a manifest ask answered "preparing" while it waits, makes it asked for), and admission is
   checked again when it leaves the queue, before it makes room in the budget (so a refused run removes no cached
   previews), and right before each child (ffprobe, ffmpeg): an asked-for one refused then ends retryable (the next ask is a 503 `busy`), an

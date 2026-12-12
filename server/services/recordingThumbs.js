@@ -60,6 +60,7 @@ const tuning = {
     killGraceMs: 5 * 1000,          // after SIGKILL, before a child is abandoned
     maxAbandoned: 2,                // abandoned children alive at once before new runs are refused
     autoDelayMs: 60 * 1000,         // after playback, before the run it starts
+    maxAutoTries: 3,                // completion runs per recording per server run (failures retried)
     // The estimate for one 3200x1800 sheet at -q:v 6: an estimate, set above the worst measured (4.5 MB, pure noise in
     // every channel; broadcast pictures are far smaller), so the sheets the encoder may write (-frames:v) fit it.
     sheetMaxBytes: 5 * 1024 * 1024,
@@ -227,6 +228,52 @@ function pump() {
         try { sweepSync(); } catch (e) { /* next time */ }
         pump();
     });
+}
+
+/**
+ * #378 (Mark): previews are made when a recording completes, never holding back playback. Called on every scheduler
+ * tick (15 s). A recording a tick sees capturing (status `recording`) is remembered; once it has completed it is wanted,
+ * and the tick queues at most one automatic run for a wanted recording that has no previews for its file yet, nothing
+ * remembered as failed, and no post-processing of its own still to come (break detection, compression or preparation
+ * pending or running: the run then reads the final file, not one about to be replaced). Recordings this server run did
+ * not see capturing (made before this build, or finished across a restart) keep the first-play start: no backfill.
+ * Nothing starts while any capture or post-processing runs (automatic admission); a refused or failed one stays wanted
+ * and is tried on a later tick (a failure after its 10 minutes, at most `maxAutoTries` runs), so a completion during
+ * post-processing gets its run once that ends. A file changed afterwards (a compression asked for later) is made
+ * again once, on the next ask or play, by the version check. Never throws.
+ */
+const seenCapturing = new Set(); // ids a tick saw recording
+const wanted = new Map();        // id -> automatic completion runs started for it
+function processCompleted() {
+    try {
+        const db = require('../db/sqlite').getDb();
+        for (const { id } of db.prepare(`SELECT id FROM recordings WHERE status = 'recording'`).all()) seenCapturing.add(id);
+        for (const id of [...seenCapturing]) {
+            const rec = recordingsDb.getById(id);
+            if (!rec || rec.status !== 'recording') seenCapturing.delete(id);
+            if (rec && rec.status === 'completed' && rec.file_path) wanted.set(id, 0);
+        }
+        if (wanted.size === 0 || running !== null || queue.length > 0 || refusal({ automatic: true })) return null;
+        for (const [id, tries] of wanted) {
+            const rec = db.prepare(`SELECT * FROM recordings WHERE id = ?`).get(id);
+            if (!rec || rec.status !== 'completed' || !rec.file_path) { wanted.delete(id); continue; }
+            // Made for this file already (a later change of it is caught by the version check when it is next asked for).
+            const m = readManifest(id);
+            if (m && m.source.path === rec.file_path) { wanted.delete(id); continue; }
+            if (tries >= tuning.maxAutoTries) { wanted.delete(id); continue; }
+            if (['pending', 'running'].includes(rec.ad_detect_status) || ['pending', 'running'].includes(rec.compress_status)
+                || ['pending', 'preparing'].includes(rec.native_status)) continue;
+            if (pending.has(id)) continue;
+            const at = failedAt.get(id);
+            if (at !== undefined && clock() - at < FAILED_MEMORY_MS) continue;
+            wanted.set(id, tries + 1);
+            ensure(id, { automatic: true });
+            return id;
+        }
+    } catch (err) {
+        console.warn(`[Thumbs] Could not look for finished recordings (${err.code || 'error'})`);
+    }
+    return null;
 }
 
 /**
@@ -526,12 +573,13 @@ function remove(id) {
 
 function _reset() {
     failedAt.clear(); lastTouch.clear(); unanswered.clear();
+    seenCapturing.clear(); wanted.clear();
     for (const t of kicks.values()) clearTimeout(t);
     kicks.clear();
 }
 
 module.exports = {
-    status, ensure, kick, refusal, touch, sheetPath, sweep, reconcile, remove, enforceBudget, intervalFor, thumbsFor, sheetsFor,
+    status, ensure, kick, processCompleted, refusal, touch, sheetPath, sweep, reconcile, remove, enforceBudget, intervalFor, thumbsFor, sheetsFor,
     ffmpegArgs, dirFor, root, tuning, _setRoot, _setClock, _setSpawn, _setVersion, _setRemover, _defaultVersion: DEFAULT_DEPS.version, _reset,
     WIDTH, HEIGHT, COLUMNS, ROWS, GEN
 };

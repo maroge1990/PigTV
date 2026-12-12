@@ -922,3 +922,68 @@ test('real ffmpeg: a very wide coded size at an in-range aspect (32768x182 HEVC,
     assert.equal(ready.body.count, 3);
     assert.equal(ready.body.sheets.length, 1);
 });
+
+// #378 (Mark): previews are made when a recording completes, not on first play; recordings from before this build keep
+// the first-play start as their fallback.
+test('a recording that completes gets its previews queued by the scheduler tick, without being played', async () => {
+    // Earlier tests' start-up reconciles queued old recordings for preparation; the tick would prepare them first.
+    sqlite.getDb().prepare("UPDATE recordings SET native_status = NULL WHERE native_status IN ('pending', 'preparing')").run();
+    const r = makeRecording({ completed: false });
+    await engine.tick();
+    assert.equal(starts().length, 0, 'nothing while it records');
+    recordings.finish(r.id, { status: 'completed', ended_at: Date.now(), file_size_bytes: 9, duration_sec: 3600 });
+    await engine.tick();
+    await until(() => fs.existsSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json')), 'made after completion, unasked');
+    assert.equal(starts().length, 1);
+    await engine.tick();
+    await wait(200);
+    assert.equal(starts().length, 1, 'once: a later tick does not make them again');
+});
+
+test('a recording still capturing: its playback and manifest neither wait for nor start a run', async () => {
+    thumbs.tuning.autoDelayMs = 0;
+    const r = makeRecording({ completed: false });
+    const t0 = Date.now();
+    const manifest = await get(`/api/recordings/${r.id}/thumbnails`);
+    assert.equal(manifest.status, 409);
+    await get(`/api/recordings/${r.id}/playback`);
+    assert.ok(Date.now() - t0 < 2000, 'answered at once');
+    thumbs.processCompleted();
+    await wait(300);
+    assert.equal(starts().length, 0);
+});
+
+test('a recording completed before this build has no completion run; its first play still starts one', async () => {
+    const r = makeRecording(); // completed without this server run seeing it capture
+    thumbs.processCompleted();
+    await wait(300);
+    assert.equal(starts().length, 0, 'no bulk backfill');
+    thumbs.tuning.autoDelayMs = 0;
+    engine._nativeTools.codecs = async () => ({ video: 'h264', audio: 'aac' });
+    engine._nativeTools.duration = async () => 3600;
+    engine._nativeTools.ffmpeg = async (args) => { fs.writeFileSync(args[args.length - 1], 'remuxed'); return { code: 0, tail: [] }; };
+    assert.equal((await get(`/api/recordings/${r.id}/playback`)).status, 200);
+    await until(() => fs.existsSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json')), 'made on first play');
+});
+
+test('a recording completing while post-processing runs (its own or any) gets its run once that ends', async () => {
+    const r = makeRecording({ completed: false });
+    thumbs.processCompleted(); // seen capturing
+    recordings.finish(r.id, { status: 'completed', ended_at: Date.now(), file_size_bytes: 9, duration_sec: 3600 });
+    const db = sqlite.getDb();
+    try {
+        db.prepare("UPDATE recordings SET compress_status = 'pending' WHERE id = ?").run(r.id);
+        thumbs.processCompleted();
+        await wait(300);
+        assert.equal(starts().length, 0, 'not before its own compression');
+        db.prepare("UPDATE recordings SET compress_status = 'done' WHERE id = ?").run(r.id);
+        jobs.detecting = 999999;
+        thumbs.processCompleted();
+        await wait(300);
+        assert.equal(starts().length, 0, 'not while any post-processing runs');
+        jobs.detecting = null;
+        thumbs.processCompleted();
+        await until(() => fs.existsSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json')), 'made once post-processing ended');
+        assert.equal(starts().length, 1);
+    } finally { jobs.detecting = null; }
+});

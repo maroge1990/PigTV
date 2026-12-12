@@ -94,8 +94,10 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   made again have new URLs): thumbnail k (0-based, k < `count`, each a real picture) is at row-major cell `k % 100` of
   sheet `k / 100` and shows the last key frame at or before `k * intervalSec` s of playback time (the first picture when
   there is none yet), up to the last such time at or before the recording's last key frame (`intervalSec` ≥ 10, at most 600 thumbnails; a source file replaced in any way makes
-  them again under new URLs). 202 `{status: "preparing", retryAfterSec: 5}` + `Retry-After` while they are made (the first ask starts
-  it; resolving `/playback` starts it a minute later unless the server is recording or post-processing): ask again. 500
+  them again under new URLs). 202 `{status: "preparing", retryAfterSec: 5}` + `Retry-After` while they are made (made by the
+  server once the recording completes and its post-processing is done; otherwise, as for older recordings, the first
+  ask starts it, or resolving `/playback` a minute later; playback never waits for them, and the player shows the
+  paused picture until they exist): ask again. 500
   `{status: "failed", error}` (asked again after 10 min, it retries); 409 `{status: "unavailable"}` while it records;
   503 + `Retry-After: 10` when the recordings folder does not answer, or (`{status: "busy", error}`) when they cannot be
   started now (a recording is being captured): ask again; 404 unknown. A sheet (bearer) is `image/jpeg`,
