@@ -90,13 +90,17 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
 - `recordings/{id}/markers`: `startMs`/`endMs`.
 - `recordings/{id}/thumbnails` (bearer, #378, flag `recordingThumbnails`): a finished recording's scrubbing previews as
   JPEG sprite sheets. 200 `{status: "ready", intervalSec, width: 320, height: 180, columns: 10, rows: 10, count, sheets:
-  ["/api/recordings/{id}/thumbnails/0.jpg", …]}`: thumbnail k (0-based, k < `count`) is at row-major cell `k % 100` of
-  sheet `k / 100` and shows time `k * intervalSec` s (`intervalSec` ≥ 10, at most ~600 thumbnails). 202 `{status:
-  "preparing", retryAfterSec: 5}` + `Retry-After` while they are made (the first ask starts it; resolving `/playback`
-  starts it too): ask again. 500 `{status: "failed", error}` (asked again after 10 min, it retries); 409 `{status:
-  "unavailable"}` while it records; 503 when the recordings folder does not answer; 404 unknown. A sheet (bearer) is
-  `image/jpeg`, `Cache-Control: private, max-age=86400`, 404 past the last or when not ready. A recording still being
-  recorded and live TV have none: the player shows the time only.
+  ["/api/recordings/{id}/thumbnails/{gen}/0.jpg", …]}` (used as given: `{gen}` names one generation of sheets; sheets
+  made again have new URLs): thumbnail k (0-based, k < `count`, each a real picture) is at row-major cell `k % 100` of
+  sheet `k / 100` and shows the last key frame at or before `k * intervalSec` s (`intervalSec` ≥ 10, at most ~600
+  thumbnails). 202 `{status: "preparing", retryAfterSec: 5}` + `Retry-After` while they are made (the first ask starts
+  it; resolving `/playback` starts it a minute later unless the server is recording or post-processing): ask again. 500
+  `{status: "failed", error}` (asked again after 10 min, it retries); 409 `{status: "unavailable"}` while it records;
+  503 + `Retry-After: 10` when the recordings folder does not answer, or (`{status: "busy", error}`) when they cannot be
+  started now (a recording is being captured): ask again; 404 unknown. A sheet (bearer) is `image/jpeg`,
+  `Cache-Control: private, max-age=86400`; 404 with `Cache-Control: no-store` past the last, when not ready, or for a
+  generation that is not the current one (ask for the manifest again). A recording still being recorded and live TV
+  have none: the player shows the time only.
 - `recordings/{id}/playback` (bearer): `{url: "/api/recordings/{id}/media.mp4", container: "mp4", durationSec}`; `media.mp4`
   takes `?token=` (or the Bearer header), supports byte ranges (suffix and past-the-end too) and `+faststart`; `?async=1` is additive.
   Since 0926 (#374) `media.mp4` and `/stream` of a finished recording answer with a strong `ETag` (a recording still being written: a weak one, never matched by `If-Range`, D-83) (the file's identity and change time: a replaced or rewritten file never

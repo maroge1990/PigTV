@@ -210,17 +210,35 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
 ## Thumbnails
 
 - **Scrubbing previews** (#378, `recordingThumbs.js`; contract `recordingThumbnails`): a finished recording's sprite
-  sheets, made by one ffmpeg run over its key frames only (`-skip_frame nokey`, 2 threads): one 320x180 picture every
-  `max(10, ceil(duration / 600))` s, tiled 10x10 into `sheet-NNN.jpg`, in appdata (`data/recording-thumbs/rec-<id>/`, never
-  the share) with `manifest.json` written last. Made in a partial folder of its own and swapped in whole; one run at a
-  time across the server (a second ask joins it), not held back by captures; started by the first `GET
-  /:id/thumbnails` or by resolving `/:id/playback`; timeout max(10 min, a quarter of the duration). Each run is a writer
-  of its recording (`recordingOwners.write`): a deletion kills it, a run whose recording is no longer owned publishes
-  nothing, and the folder goes with the recording. The manifest keeps the source's path, size and mtime (read through
-  `ioFor`, bounded on the share): a file changed since (prepared, compressed) makes them stale, made again on the next
-  ask. A failure is remembered 10 minutes. All folders together stay under `PIGTV_THUMBS_MAX_MB` (default 2048), least
-  recently used (manifest mtime, touched at most hourly when read) removed first. Partials and folders of recordings gone
-  or unfinished are swept at start and after each run.
+  sheets, made by one ffmpeg run over its key frames only (`-skip_frame nokey`, 2 decoder threads; `-filter_threads 1`
+  and `-threads 1` for the encoder; the code base has no priority helper, so it runs at normal priority): one 320x180
+  picture every `I = max(10, ceil(duration / 600))` s, tiled 10x10 into `sheet-<gen>-NNN.jpg`, in appdata
+  (`data/recording-thumbs/rec-<id>/`, never the share) with `manifest.json` (version 2) written last.
+- **Sampling and count**: `fps=1/I:round=down:eof_action=pass`, so thumbnail k is the last key frame at or before `k * I`,
+  for every slot that starts before the clip's last frame (a 14 s clip at 10 s: two). `count` is the pictures counted
+  from `showinfo`'s lines in ffmpeg's stderr (never kept or logged), not what the duration promises: no blank cell is
+  advertised, and sheet files past the count are dropped.
+- **Generations**: `<gen>` (random, per run) is in every sheet's file name and URL (`/:id/thumbnails/<gen>/<n>.jpg`), so a
+  URL is only ever one generation's bytes. The route opens the file before sending headers; only that 200 carries the
+  day-long cache header, every 404 (stale generation, file gone mid-request) is `no-store`.
+- **Runs**: made in a partial folder of its own and swapped in whole; one at a time across the server (a second ask joins
+  it). Deadlines: ffmpeg max(10 min, a quarter of the duration), ffprobe (no stored duration) 60 s. A child still alive
+  5 s after SIGKILL (a read stuck on the share) is abandoned: the queue goes on, its partial stays reserved (not swept,
+  never published) until it really ends, then is removed; while 2 such are alive no run starts or queues (503,
+  `Retry-After: 10`). Each run is a writer of its recording (`recordingOwners.write`): a deletion kills it, a run whose
+  recording is no longer owned publishes nothing, and the folder goes with the recording. The manifest keeps the
+  source's path, size and mtime (read through `ioFor`, bounded on the share): a file changed since (prepared,
+  compressed) makes them stale, made again on the next ask. A share that does not answer is a 503 and tried again on
+  the next ask; any other failure is remembered 10 minutes.
+- **Admission**: never while a capture runs (an ask then is a 503 `busy`). Resolving `/:id/playback` starts a run 60 s
+  later (the first pictures of playback are not contended), and only if no capture, preparation, compression or break
+  detection runs then; otherwise the next ask starts it. An ask starts one at once. The cost beside a playing recording
+  on the host is still to be measured on the device.
+- **Budget** `PIGTV_THUMBS_MAX_MB` (default 2048) over all folders, partials counted: room for a run's estimate (its
+  most sheets × 3 MB) is made before it starts, least recently used first (manifest mtime, touched at most hourly when
+  read), and only a removal that took counts; a run whose partial outgrows the estimate is stopped; a result that cannot
+  fit is not published. At start, after the sweep of partials and of folders of recordings gone or unfinished (also run
+  after each run), the folders are brought down to the budget.
 
 ## Ownership and cleanup
 
