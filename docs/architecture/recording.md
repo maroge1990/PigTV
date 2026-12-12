@@ -221,7 +221,8 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   from the file's time zero (ffmpeg's timeline starts at the earliest stream, as playback's does): without
   `start_time=0`, video starting 0.08 s after the audio began at slot 1 (every picture a slot early, and a short clip
   had none); a slot before the first key frame shows that first key frame. One filter graph for the whole run
-  (`-reinit_filter 0`, scaling first, so any input size or pixel format is fitted and padded): a resolution change
+  (`-reinit_filter 0`, scaling first, so any input size or pixel format is fitted, and `pad` with `eval=frame`, so a
+  changed aspect is centred again): a resolution change
   mid-recording (ads, channel switch) otherwise rebuilt the graph, restarting the sampler at slot 0 and the tiles on an
   empty sheet (tested with TS and MP4: 24 s red at 640x360, then 24 s blue at another size). Slots run up to the
   last at or before the last key frame (a 14 s clip at 10 s: two). Proven by a real-ffmpeg test with coloured key

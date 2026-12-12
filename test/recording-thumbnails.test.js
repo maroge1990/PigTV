@@ -177,7 +177,7 @@ test('the interval keeps a recording to at most ~600 thumbnails (10 s minimum), 
     // the sampler or the tiles; the scaling comes first and takes any input size itself.
     assert.deepEqual(args.slice(0, 13), ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-reinit_filter', '0', '-i', '/in.mp4']);
     // #378 (Codex): the last key frame at or before each k * interval (a frame goes to the first slot at or after it).
-    assert.equal(args[args.indexOf('-vf') + 1], 'scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=fps=1/24:round=up:eof_action=pass:start_time=0,showinfo,tile=10x10');
+    assert.equal(args[args.indexOf('-vf') + 1], 'scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/24:round=up:eof_action=pass:start_time=0,showinfo,tile=10x10');
     // #378 (Codex): one thread for the filters and the encoder as well; the encoder stops at the reserved sheets.
     assert.equal(args[args.indexOf('-filter_threads') + 1], '1');
     assert.deepEqual(args.slice(args.indexOf('-vf') + 2, args.indexOf('-vf') + 6), ['-threads', '1', '-frames:v', '6']);
@@ -694,6 +694,17 @@ async function realSheet(durationSec, {
     return { ready, folder, file: path.join(folder, `sheet-${gen}-001.jpg`) };
 }
 
+/** The colour of a 10x10 patch of a sheet centred at (x, y), as cellColours names them. */
+function patchColour(file, x, y) {
+    const raw = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', file, '-vf', `crop=10:10:${x - 5}:${y - 5}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1024 * 1024 });
+    assert.equal(raw.status, 0);
+    const sum = [0, 0, 0];
+    for (let i = 0; i < 100; i++) for (let c = 0; c < 3; c++) sum[c] += raw.stdout[i * 3 + c];
+    const [r, g, b] = sum.map(v => v / 100);
+    return r > 150 && g < 80 && b < 80 ? 'red' : g > 90 && r < 60 && b < 60 ? 'green' : b > 150 && r < 60 && g < 60 ? 'blue'
+        : r < 30 && g < 30 && b < 30 ? 'black' : 'other';
+}
+
 /** Each cell's colour on a sheet: 'red', 'green', 'blue', 'black' (tile's padding) or 'other', from a patch at its centre. */
 function cellColours(file) {
     const raw = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', file, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 64 * 1024 * 1024 });
@@ -803,5 +814,15 @@ for (const container of ['mpegts', 'mp4']) {
         assert.equal(ready.body.count, 5, 'slots 0, 10, 20, 30 and 40 s, once each');
         assert.equal(ready.body.sheets.length, 1);
         assert.deepEqual(cellColours(file).slice(0, 6), ['red', 'red', 'red', 'blue', 'blue', 'black']);
+        if (container === 'mpegts') {
+            // The 4:3 half is fitted at 240x180 and centred: 40 px of black on each side of cells 3 and 4 (pad
+            // evaluated per frame; once, it kept the 16:9 geometry and left the picture against the left edge).
+            for (const cell of [3, 4]) {
+                const x0 = cell * 320;
+                assert.equal(patchColour(file, x0 + 15, 90), 'black', `cell ${cell}: black on the left`);
+                assert.equal(patchColour(file, x0 + 305, 90), 'black', `cell ${cell}: black on the right`);
+                assert.equal(patchColour(file, x0 + 60, 90), 'blue', `cell ${cell}: the picture starts after the left band`);
+            }
+        }
     });
 }
