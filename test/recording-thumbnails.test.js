@@ -1357,6 +1357,8 @@ test('completion runs: a source missing during the read-only check is retried, n
         assert.equal(await thumbs.processCompleted(), r.id);
         await wait(800);
         assert.equal(starts().length, 0, 'no ffmpeg while the source cannot be confirmed');
+        // Codex fix check of ab69db8d: it backs off, so it does not take the next tick's run from other recordings.
+        assert.notEqual(await thumbs.processCompleted(), r.id, 'backed off');
         const cold = await get(`/api/recordings/${r.id}/thumbnails`);
         assert.notEqual(cold.body && cold.body.status, 'failed', 'not a remembered failure');
         missing = false;

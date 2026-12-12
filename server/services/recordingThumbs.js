@@ -413,7 +413,12 @@ async function processCompleted() {
                 const cur = wanted.get(id);
                 if (!cur) return;
                 if (err.code === 'SHARE_UNRESPONSIVE') cur.notBefore = clock() + tuning.shareRetryMs;
-                else if (err.admitted && !err.busy) cur.tries++;
+                else if (err.code === 'NOT_PROTECTED') {
+                    // Codex fix check of ab69db8d: a source that stays unconfirmable (missing, EACCES) backs off, a minute
+                    // doubling to ten, so it cannot take every tick's run from healthy recordings; no try is spent.
+                    cur.unconfirmed = (cur.unconfirmed || 0) + 1;
+                    cur.notBefore = clock() + Math.min(FAILED_MEMORY_MS, tuning.shareRetryMs * 2 ** (cur.unconfirmed - 1));
+                } else if (err.admitted && !err.busy) cur.tries++;
                 // refused (busy) or stopped: still wanted, unchanged
             });
             return id;
