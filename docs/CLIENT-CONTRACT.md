@@ -92,8 +92,8 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   JPEG sprite sheets. 200 `{status: "ready", intervalSec, width: 320, height: 180, columns: 10, rows: 10, count, sheets:
   ["/api/recordings/{id}/thumbnails/{gen}/0.jpg", …]}` (used as given: `{gen}` names one generation of sheets; sheets
   made again have new URLs): thumbnail k (0-based, k < `count`, each a real picture) is at row-major cell `k % 100` of
-  sheet `k / 100` and shows the last key frame at or before `k * intervalSec` s, up to the last such time at or before
-  the recording's last key frame (`intervalSec` ≥ 10, at most 600 thumbnails; a source file replaced in any way makes
+  sheet `k / 100` and shows the last key frame at or before `k * intervalSec` s of playback time (the first picture when
+  there is none yet), up to the last such time at or before the recording's last key frame (`intervalSec` ≥ 10, at most 600 thumbnails; a source file replaced in any way makes
   them again under new URLs). 202 `{status: "preparing", retryAfterSec: 5}` + `Retry-After` while they are made (the first ask starts
   it; resolving `/playback` starts it a minute later unless the server is recording or post-processing): ask again. 500
   `{status: "failed", error}` (asked again after 10 min, it retries); 409 `{status: "unavailable"}` while it records;

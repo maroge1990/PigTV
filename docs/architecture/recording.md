@@ -215,9 +215,12 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   picture every `I = max(10, ceil(duration / 599))` s (slots 0..floor(duration / I): at most 600, 6 sheets), tiled 10x10
   into `sheet-<gen>-NNN.jpg`, in appdata (`data/recording-thumbs/rec-<id>/`, never the share) with `manifest.json`
   (version 2) written last.
-- **Sampling and count**: `fps=1/I:round=up:eof_action=pass`: a key frame at t goes to the first slot at or after t, a
-  later one in the same slot replaces it, and an empty slot repeats the one before, so thumbnail k is the last key frame
-  at or before `k * I` (round=down, the first version, put a later key frame in an earlier cell). Slots run up to the
+- **Sampling and count**: `fps=1/I:round=up:eof_action=pass:start_time=0`: a key frame at t goes to the first slot at or
+  after t, a later one in the same slot replaces it, and an empty slot repeats the one before, so thumbnail k is the last
+  key frame at or before `k * I` (round=down, the first version, put a later key frame in an earlier cell). Slots count
+  from the file's time zero (ffmpeg's timeline starts at the earliest stream, as playback's does): without
+  `start_time=0`, video starting 0.08 s after the audio began at slot 1 (every picture a slot early, and a short clip
+  had none); a slot before the first key frame shows that first key frame. Slots run up to the
   last at or before the last key frame (a 14 s clip at 10 s: two). Proven by a real-ffmpeg test with coloured key
   frames at 0, 9, 13 and 22 s of 24.5 s (cells red, green, blue). `count` is the pictures counted from `showinfo`'s
   lines in ffmpeg's stderr (never kept or logged), not what the duration promises: no blank cell is advertised, and
@@ -239,8 +242,9 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
 - **Admission**: never while a capture runs (an ask then is a 503 `busy`). Resolving `/:id/playback` starts a run 60 s
   later (the first pictures of playback are not contended), and only if no capture, preparation, compression or break
   detection runs then; otherwise the next ask starts it. A queued run keeps its mode (automatic or asked for; an ask
-  joining an automatic one makes it asked for), and admission is checked again when it leaves the queue and right before
-  each child (ffprobe, ffmpeg): an asked-for one refused then ends retryable (the next ask is a 503 `busy`), an
+  joining an automatic one, or a manifest ask answered "preparing" while it waits, makes it asked for), and admission is
+  checked again when it leaves the queue, before it makes room in the budget (so a refused run removes no cached
+  previews), and right before each child (ffprobe, ffmpeg): an asked-for one refused then ends retryable (the next ask is a 503 `busy`), an
   automatic one is dropped (the next ask starts it). An ask starts one at once. The cost beside a playing recording on
   the host is still to be measured on the device.
 - **Budget** `PIGTV_THUMBS_MAX_MB` (default 2048) over all folders, partials counted: room for a run's estimate is made

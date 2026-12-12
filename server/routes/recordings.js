@@ -775,7 +775,7 @@ router.get('/:id/thumbnails', async (req, res) => {
         if (s.state === 'idle') {
             if (thumbs.refusal()) { res.set('Retry-After', '10'); return res.status(503).json({ status: 'busy', error: THUMBS_BUSY }); }
             thumbs.ensure(rec.id);
-        }
+        } else thumbs.ensure(rec.id); // preparing: the client asks for it, so a queued playback run becomes an asked-for one
         res.set('Retry-After', '5');
         res.status(202).json({ status: 'preparing', retryAfterSec: 5 });
     } catch (err) {

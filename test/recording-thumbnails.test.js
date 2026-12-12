@@ -175,7 +175,7 @@ test('the interval keeps a recording to at most ~600 thumbnails (10 s minimum), 
     const args = thumbs.ffmpegArgs('/in.mp4', '/out', 24, 'abcdef01', 6);
     assert.deepEqual(args.slice(0, 11), ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-i', '/in.mp4']);
     // #378 (Codex): the last key frame at or before each k * interval (a frame goes to the first slot at or after it).
-    assert.equal(args[args.indexOf('-vf') + 1], 'fps=fps=1/24:round=up:eof_action=pass,showinfo,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=10x10');
+    assert.equal(args[args.indexOf('-vf') + 1], 'fps=fps=1/24:round=up:eof_action=pass:start_time=0,showinfo,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=10x10');
     // #378 (Codex): one thread for the filters and the encoder as well; the encoder stops at the reserved sheets.
     assert.equal(args[args.indexOf('-filter_threads') + 1], '1');
     assert.deepEqual(args.slice(args.indexOf('-vf') + 2, args.indexOf('-vf') + 6), ['-threads', '1', '-frames:v', '6']);
@@ -381,6 +381,50 @@ test('admission is checked again right before ffmpeg: a capture begun while the 
         assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202);
         await readyAnswer(r.id);
     } finally { jobs.capturing = capturing; release(); }
+});
+
+test('a capture begun while the source was read refuses the run before it makes room: cached previews stay, no 10-minute failure', async () => {
+    fs.rmSync(ROOT, { recursive: true, force: true });
+    const capturing = jobs.capturing;
+    let release;
+    const held = new Promise((r) => { release = r; });
+    let hold = true;
+    try {
+        const [a, b] = [makeRecording(), makeRecording()];
+        madeFolder(a.id, 400 * 1024, Date.UTC(2020, 0, 1));
+        madeFolder(b.id, 400 * 1024, Date.UTC(2021, 0, 1));
+        process.env.PIGTV_THUMBS_MAX_MB = '1.5'; // 0.8 MB kept + a 1 MB estimate: room would be made by removing them
+        thumbs._setVersion(async (p) => { if (hold) { hold = false; await held; } return thumbs._defaultVersion(p); });
+        const r = makeRecording();
+        assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202);
+        await wait(150);
+        assert.equal(hold, false, 'the run is reading its source');
+        jobs.capturing = () => 1;
+        release();
+        await wait(400);
+        assert.equal(fs.existsSync(path.join(ROOT, `rec-${a.id}`)), true, 'nothing removed for a run that does not start');
+        assert.equal(fs.existsSync(path.join(ROOT, `rec-${b.id}`)), true);
+        assert.equal(starts().length, 0);
+        const asked = await get(`/api/recordings/${r.id}/thumbnails`);
+        assert.equal(asked.status, 503, 'retryable, not the 10-minute failure');
+        assert.equal(asked.body.status, 'busy');
+    } finally { jobs.capturing = capturing; release(); }
+});
+
+test('an ask for a queued playback run makes it an asked-for one: post-processing beginning meanwhile does not drop it', async () => {
+    try {
+        setBehaviour({ delayMs: 800 });
+        const [c, d] = [makeRecording(), makeRecording()];
+        await get(`/api/recordings/${c.id}/thumbnails`);
+        await until(() => starts().length === 1, 'c started');
+        thumbs.kick(recordings.getById(d.id)); // automatic, queued behind c
+        await wait(100);
+        assert.equal((await get(`/api/recordings/${d.id}/thumbnails`)).status, 202, 'preparing: the client asked for it');
+        jobs.compressing = 999999;
+        await readyAnswer(c.id);
+        await until(() => starts().length === 2, 'd started although post-processing runs', 3000);
+        await readyAnswer(d.id);
+    } finally { jobs.compressing = null; }
 });
 
 test('deleting a recording while its thumbnails are made kills the run and leaves no folder', async () => {
@@ -618,11 +662,27 @@ function populatedCells(file) {
 
 /** A recording whose file ffmpeg makes from `input` (lavfi) with `encode`, its row's duration `durationSec`; made ready. */
 async function realSheet(durationSec, {
-    input = `testsrc=size=640x360:rate=25:duration=${durationSec}`, encode = ['-c:v', 'libx264', '-g', '25', '-pix_fmt', 'yuv420p']
+    input = `testsrc=size=640x360:rate=25:duration=${durationSec}`, encode = ['-c:v', 'libx264', '-g', '25', '-pix_fmt', 'yuv420p'],
+    videoAfterAudioSec = 0
 } = {}) {
     const r = makeRecording({ durationSec });
-    const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', input, ...encode, '-f', 'mp4', r.file]);
-    assert.equal(made.status, 0, String(made.stderr));
+    if (!videoAfterAudioSec) {
+        const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', input, ...encode, '-f', 'mp4', r.file]);
+        assert.equal(made.status, 0, String(made.stderr));
+    } else {
+        // Audio from 0, video from `videoAfterAudioSec` (as a broadcast capture often starts).
+        const base = `${r.file}.base.mp4`;
+        const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', input, '-f', 'lavfi', '-i', `sine=d=${durationSec + 0.2}`,
+            '-map', '0:v', '-map', '1:a', ...encode, '-c:a', 'aac', '-f', 'mp4', base]);
+        assert.equal(made.status, 0, String(made.stderr));
+        const shifted = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-itsoffset', String(videoAfterAudioSec), '-i', base, '-i', base,
+            '-map', '0:v', '-map', '1:a', '-c', 'copy', '-f', 'mp4', r.file]);
+        assert.equal(shifted.status, 0, String(shifted.stderr));
+        fs.unlinkSync(base);
+        const starts = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,start_time', '-of', 'csv=p=0', r.file], { encoding: 'utf8' }).stdout;
+        assert.match(starts, new RegExp(`video,${videoAfterAudioSec.toFixed(6)}`));
+        assert.match(starts, /audio,0\.000000/);
+    }
     media.setToolPaths({ ffmpegPath: 'ffmpeg' });
     assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202);
     const ready = await readyAnswer(r.id, 30000);
@@ -694,4 +754,23 @@ test('real ffmpeg: a file far longer than its stored duration still makes only t
     assert.equal(ready.body.count, 100);
     assert.deepEqual(fs.readdirSync(folder).filter(n => n.startsWith('sheet-')).length, 1, 'no second sheet was ever written');
     assert.deepEqual(leftovers(), []);
+});
+
+test('real ffmpeg: video starting after the audio is anchored at time zero (multi-slot, coloured key frames)', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+    // As the at-or-before test, with the video 0.08 s after the audio: cell 0 is still the first picture, not 10 s's.
+    const { ready, file } = await realSheet(24.5, {
+        input: 'color=c=red:s=640x360:r=25:d=9[a];color=c=green:s=640x360:r=25:d=4[b];color=c=blue:s=640x360:r=25:d=11.5[c];[a][b][c]concat=n=3:v=1:a=0',
+        encode: ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '1000', '-keyint_min', '1000', '-sc_threshold', '0', '-force_key_frames', '0,9,13,22'],
+        videoAfterAudioSec: 0.08
+    });
+    assert.equal(ready.body.count, 3);
+    assert.deepEqual(cellColours(file).slice(0, 4), ['red', 'green', 'blue', 'black']);
+});
+
+test('real ffmpeg: a short clip whose video starts after the audio still has its one picture', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+    const { ready, file } = await realSheet(8, {
+        input: 'color=c=red:s=640x360:r=25:d=8', encode: ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '25'], videoAfterAudioSec: 0.08
+    });
+    assert.equal(ready.body.count, 1);
+    assert.deepEqual(cellColours(file).slice(0, 2), ['red', 'black']);
 });

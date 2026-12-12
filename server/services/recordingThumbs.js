@@ -3,8 +3,10 @@
  *
  * One ffmpeg run per recording reads only its key frames (`-skip_frame nokey`) and tiles one 320x180 picture every
  * `intervalSec` (I) seconds into 10x10 JPEG sheets. Thumbnail k is the last key frame at or before k * I
- * (`fps=…:round=up:eof_action=pass`: a frame at t goes to the first slot at or after t, a later one in the same slot
- * replaces it, an empty slot repeats the one before), up to the slot that holds the last key frame; `count` is the
+ * (`fps=…:round=up:eof_action=pass:start_time=0`: a frame at t goes to the first slot at or after t, a later one in the
+ * same slot replaces it, an empty slot repeats the one before; slots count from the file's time zero, so video that
+ * starts after the audio does not move every picture a slot early, and a slot before the first key frame shows that
+ * first key frame), up to the slot that holds the last key frame; `count` is the
  * pictures ffmpeg actually made (counted from showinfo's lines), so no blank cell is ever advertised. The interval is at
  * least 10 s and grows with the recording so it never has more than 600 (6 sheets), and the encoder stops at the sheets
  * the stored duration allows (`-frames:v`), however long the file really is. They live in appdata, never on the share:
@@ -90,7 +92,7 @@ const maxBytes = () => {
 function ffmpegArgs(input, outDir, intervalSec, gen, maxSheets) {
     return ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-i', input,
         '-an', '-sn', '-dn', '-filter_threads', '1',
-        '-vf', `fps=fps=1/${intervalSec}:round=up:eof_action=pass,showinfo,scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=${COLUMNS}x${ROWS}`,
+        '-vf', `fps=fps=1/${intervalSec}:round=up:eof_action=pass:start_time=0,showinfo,scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=${COLUMNS}x${ROWS}`,
         '-threads', '1', '-frames:v', String(maxSheets), '-q:v', '6', '-f', 'image2', path.join(outDir, `sheet-${gen}-%03d.jpg`)];
 }
 const sheetName = (gen, k) => `sheet-${gen}-${String(k + 1).padStart(3, '0')}.jpg`;
@@ -347,8 +349,11 @@ function generate(id, job = { automatic: false }) {
         const maxSheets = sheetsFor(durationSec, intervalSec);
         const estimate = maxSheets * tuning.sheetMaxBytes;
         if (estimate > maxBytes()) throw failure('over budget');
+        // Admission before any room is made: a capture begun while the source was read removes no cached previews.
+        const refused = refusal({ automatic: job.automatic });
+        if (refused) throw busy(refused);
         fs.mkdirSync(root(), { recursive: true });
-        if (!enforceBudget({ reserve: estimate }).fits) throw failure('no room');
+        if (!enforceBudget({ reserve: estimate }).fits) throw failure('no room'); // a real budget failure (remembered)
         const gen = crypto.randomBytes(4).toString('hex');
         const partial = path.join(root(), `rec-${id}.partial-${gen}`);
         livePartials.add(partial);
