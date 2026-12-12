@@ -73,7 +73,7 @@ beforeEach(() => {
     thumbs._reset();
     Object.assign(thumbs.tuning, TUNING, { autoDelayMs: 0, sheetMaxBytes: 256 * 1024 });
     thumbs._setSpawn?.(null);
-    thumbs._setStat?.(null);
+    thumbs._setVersion?.(null);
     thumbs._setRemover?.(null);
     delete process.env.PIGTV_THUMBS_MAX_MB;
 });
@@ -161,22 +161,24 @@ function stuckSpawn({ exitAfterKillMs }) {
 test('the interval keeps a recording to at most ~600 thumbnails (10 s minimum), and the arguments tile 10x10 at 320x180', () => {
     assert.equal(thumbs.intervalFor(30), 10);
     assert.equal(thumbs.intervalFor(3600), 10);
-    assert.equal(thumbs.intervalFor(6000), 10);
-    assert.equal(thumbs.intervalFor(6001), 11);
-    assert.equal(thumbs.intervalFor(4 * 3600), 24);
+    assert.equal(thumbs.intervalFor(5990), 10);
+    assert.equal(thumbs.intervalFor(5991), 11);
+    assert.equal(thumbs.intervalFor(4 * 3600), 25);
     for (let d = 1; d < 48 * 3600; d += 37) {
         const i = thumbs.intervalFor(d);
-        assert.ok(Math.ceil(d / i) <= 600, `${d} s gives ${Math.ceil(d / i)} thumbnails`);
+        assert.ok(thumbs.thumbsFor(d, i) <= 600, `${d} s gives ${thumbs.thumbsFor(d, i)} thumbnails`);
+        assert.ok(thumbs.sheetsFor(d, i) <= 6);
     }
+    assert.equal(thumbs.thumbsFor(3600, 10), 361, 'slots 0..360');
     assert.equal(thumbs.sheetsFor(3600, 10), 4);
-    assert.equal(thumbs.sheetsFor(4 * 3600, 24), 6);
-    const args = thumbs.ffmpegArgs('/in.mp4', '/out', 24, 'abcdef01');
+    assert.equal(thumbs.sheetsFor(4 * 3600, 25), 6);
+    const args = thumbs.ffmpegArgs('/in.mp4', '/out', 24, 'abcdef01', 6);
     assert.deepEqual(args.slice(0, 11), ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-i', '/in.mp4']);
-    // #378 (Codex): the last key frame at or before each k * interval, every slot that starts before the clip ends.
-    assert.equal(args[args.indexOf('-vf') + 1], 'fps=fps=1/24:round=down:eof_action=pass,showinfo,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=10x10');
-    // #378 (Codex): one thread for the filters and the encoder as well.
+    // #378 (Codex): the last key frame at or before each k * interval (a frame goes to the first slot at or after it).
+    assert.equal(args[args.indexOf('-vf') + 1], 'fps=fps=1/24:round=up:eof_action=pass,showinfo,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=10x10');
+    // #378 (Codex): one thread for the filters and the encoder as well; the encoder stops at the reserved sheets.
     assert.equal(args[args.indexOf('-filter_threads') + 1], '1');
-    assert.deepEqual(args.slice(args.indexOf('-vf') + 2, args.indexOf('-vf') + 4), ['-threads', '1']);
+    assert.deepEqual(args.slice(args.indexOf('-vf') + 2, args.indexOf('-vf') + 6), ['-threads', '1', '-frames:v', '6']);
     assert.equal(args[args.length - 1], path.join('/out', 'sheet-abcdef01-%03d.jpg'));
 });
 
@@ -213,8 +215,9 @@ test('202 preparing (a second ask joins the run), then 200 with the manifest; sh
     for (const url of ready.body.sheets) assert.match(url, SHEET_URL, 'the Apple client takes no query string and a path ending .jpg');
     const args = starts()[0];
     assert.equal(args[args.indexOf('-i') + 1], r.file);
+    assert.equal(args[args.indexOf('-frames:v') + 1], '4', 'the encoder stops at the reserved sheets');
     assert.equal(manifest.source.path, r.file);
-    assert.equal(manifest.source.size, fs.statSync(r.file).size);
+    assert.equal(manifest.source.version, await thumbs._defaultVersion(r.file));
 
     const sheet = await get(ready.body.sheets[3]);
     assert.equal(sheet.status, 200);
@@ -282,6 +285,104 @@ test('a changed source file makes new sheets under new URLs; an old generation\'
     assert.equal(evicted.headers.get('cache-control'), 'no-store');
 });
 
+/** Whole-second times on `file`, so a copy can keep its modification time exactly. */
+const wholeSeconds = (file) => { const t = Math.floor(Date.now() / 1000) - 60; fs.utimesSync(file, t, t); };
+/** Another file of the same size put in place of `file`, its modification time kept (a copy that preserves times). */
+function replaceSameSize(file) {
+    const before = fs.statSync(file);
+    const next = `${file}.next`;
+    fs.writeFileSync(next, Buffer.alloc(before.size, 0x41));
+    fs.renameSync(next, file);
+    fs.utimesSync(file, before.atime, before.mtime);
+    assert.equal(fs.statSync(file).size, before.size);
+    assert.equal(fs.statSync(file).mtimeMs, before.mtimeMs);
+}
+
+test('a same-size replacement with its mtime kept makes the old generation stale', async () => {
+    const r = makeRecording();
+    wholeSeconds(r.file);
+    await get(`/api/recordings/${r.id}/thumbnails`);
+    const one = await readyAnswer(r.id);
+    replaceSameSize(r.file);
+    assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202, 'stale: made again');
+    assert.equal((await get(one.body.sheets[0])).status, 404);
+    const two = await readyAnswer(r.id);
+    assert.notEqual(two.body.sheets[0], one.body.sheets[0]);
+    assert.equal(starts().length, 2);
+});
+
+test('a source replaced while its run works is not published from the old file; the next ask makes it again', async () => {
+    const r = makeRecording();
+    wholeSeconds(r.file);
+    setBehaviour({ delayMs: 600 });
+    await get(`/api/recordings/${r.id}/thumbnails`);
+    await until(() => starts().length === 1, 'ffmpeg started');
+    replaceSameSize(r.file);
+    await until(async () => (await get(`/api/recordings/${r.id}/thumbnails`)).status !== 202 || !fs.existsSync(path.join(ROOT, `rec-${r.id}`)) && starts().length === 1 && leftovers().length === 0, 'the run ended', 4000);
+    assert.equal(fs.existsSync(path.join(ROOT, `rec-${r.id}`)), false, 'not published');
+    setBehaviour({});
+    assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202, 'not remembered as a failure');
+    await readyAnswer(r.id);
+    assert.equal(starts().length, 2);
+});
+
+test('admission is checked again when a run leaves the queue: a capture (or, for playback\'s, post-processing) begun meanwhile stops it', async () => {
+    const capturing = jobs.capturing;
+    try {
+        setBehaviour({ delayMs: 800 });
+        const [a, b] = [makeRecording(), makeRecording()];
+        assert.equal((await get(`/api/recordings/${a.id}/thumbnails`)).status, 202);
+        assert.equal((await get(`/api/recordings/${b.id}/thumbnails`)).status, 202, 'queued behind a');
+        await until(() => starts().length === 1, 'a started');
+        jobs.capturing = () => 1;
+        await readyAnswer(a.id);
+        await wait(300);
+        assert.equal(starts().length, 1, 'b did not start under the capture');
+        const asked = await get(`/api/recordings/${b.id}/thumbnails`);
+        assert.equal(asked.status, 503);
+        assert.equal(asked.body.status, 'busy');
+        jobs.capturing = capturing;
+        assert.equal((await get(`/api/recordings/${b.id}/thumbnails`)).status, 202);
+        await readyAnswer(b.id);
+
+        // Playback's (automatic) run queued behind an asked-for one: dropped when post-processing begins meanwhile.
+        const [c, d] = [makeRecording(), makeRecording()];
+        await get(`/api/recordings/${c.id}/thumbnails`);
+        await until(() => starts().length === 3, 'c started');
+        thumbs.kick(recordings.getById(d.id));
+        await wait(100);
+        jobs.compressing = 999999;
+        await readyAnswer(c.id);
+        await wait(300);
+        assert.equal(starts().length, 3, 'd was not started during post-processing');
+        assert.equal(fs.existsSync(path.join(ROOT, `rec-${d.id}`)), false);
+        assert.equal((await get(`/api/recordings/${d.id}/thumbnails`)).status, 202, 'the next ask starts it');
+        await readyAnswer(d.id);
+    } finally { jobs.capturing = capturing; jobs.compressing = null; }
+});
+
+test('admission is checked again right before ffmpeg: a capture begun while the source was read stops the run', async () => {
+    const capturing = jobs.capturing;
+    let release;
+    const held = new Promise((r) => { release = r; });
+    let hold = true;
+    thumbs._setVersion(async (p) => { if (hold) { hold = false; await held; } return thumbs._defaultVersion(p); });
+    try {
+        const r = makeRecording();
+        assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202);
+        await wait(150);
+        assert.equal(hold, false, 'the run is reading its source');
+        jobs.capturing = () => 1;
+        release();
+        await wait(400);
+        assert.equal(starts().length, 0, 'no ffmpeg under the capture');
+        assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 503);
+        jobs.capturing = capturing;
+        assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202);
+        await readyAnswer(r.id);
+    } finally { jobs.capturing = capturing; release(); }
+});
+
 test('deleting a recording while its thumbnails are made kills the run and leaves no folder', async () => {
     const r = makeRecording();
     setBehaviour({ delayMs: 5000 });
@@ -346,9 +447,9 @@ test('ffprobe has a deadline too: a duration probe that hangs fails the run, and
 test('a share that does not answer the stat is a 503 (Retry-After 10), not a remembered failure: the next ask tries again', async () => {
     const r = makeRecording();
     let answering = false;
-    thumbs._setStat(async (p) => {
+    thumbs._setVersion(async (p) => {
         if (!answering) throw Object.assign(new Error('not responding'), { code: 'SHARE_UNRESPONSIVE' });
-        return fs.promises.stat(p);
+        return thumbs._defaultVersion(p);
     });
     assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202);
     const down = await until(async () => { const x = await get(`/api/recordings/${r.id}/thumbnails`); return x.status !== 202 && x; }, 'the run ended');
@@ -515,16 +616,39 @@ function populatedCells(file) {
     return filled;
 }
 
-async function realSheet(durationSec) {
+/** A recording whose file ffmpeg makes from `input` (lavfi) with `encode`, its row's duration `durationSec`; made ready. */
+async function realSheet(durationSec, {
+    input = `testsrc=size=640x360:rate=25:duration=${durationSec}`, encode = ['-c:v', 'libx264', '-g', '25', '-pix_fmt', 'yuv420p']
+} = {}) {
     const r = makeRecording({ durationSec });
-    const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `testsrc=size=640x360:rate=25:duration=${durationSec}`,
-        '-c:v', 'libx264', '-g', '25', '-pix_fmt', 'yuv420p', '-f', 'mp4', r.file]);
+    const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', input, ...encode, '-f', 'mp4', r.file]);
     assert.equal(made.status, 0, String(made.stderr));
     media.setToolPaths({ ffmpegPath: 'ffmpeg' });
     assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202);
     const ready = await readyAnswer(r.id, 30000);
-    const gen = JSON.parse(fs.readFileSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json'), 'utf8')).gen;
-    return { ready, file: path.join(ROOT, `rec-${r.id}`, `sheet-${gen}-001.jpg`) };
+    const folder = path.join(ROOT, `rec-${r.id}`);
+    const gen = JSON.parse(fs.readFileSync(path.join(folder, 'manifest.json'), 'utf8')).gen;
+    return { ready, folder, file: path.join(folder, `sheet-${gen}-001.jpg`) };
+}
+
+/** Each cell's colour on a sheet: 'red', 'green', 'blue', 'black' (tile's padding) or 'other', from a patch at its centre. */
+function cellColours(file) {
+    const raw = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', file, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 64 * 1024 * 1024 });
+    assert.equal(raw.status, 0);
+    const out = [];
+    for (let cell = 0; cell < 100; cell++) {
+        const cx = (cell % 10) * 320 + 160, cy = Math.floor(cell / 10) * 180 + 90;
+        const sum = [0, 0, 0];
+        let n = 0;
+        for (let y = cy - 10; y < cy + 10; y++) for (let x = cx - 10; x < cx + 10; x++) {
+            for (let c = 0; c < 3; c++) sum[c] += raw.stdout[(y * 3200 + x) * 3 + c];
+            n++;
+        }
+        const [r, g, b] = sum.map(v => v / n);
+        out.push(r > 150 && g < 80 && b < 80 ? 'red' : g > 90 && r < 60 && b < 60 ? 'green' : b > 150 && r < 60 && g < 60 ? 'blue'
+            : r < 30 && g < 30 && b < 30 ? 'black' : 'other');
+    }
+    return out;
 }
 
 test('real ffmpeg: a 30 s clip gives one 10x10 sheet of 320x180 pictures, three of them used', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
@@ -544,5 +668,30 @@ test('real ffmpeg: a 14 s clip (not a multiple of the interval) advertises exact
     const { ready, file } = await realSheet(14);
     assert.equal(ready.body.intervalSec, 10);
     assert.equal(ready.body.count, populatedCells(file));
-    assert.equal(ready.body.count, 2, 'k = 0 and 1: every slot that starts before the clip ends');
+    assert.equal(ready.body.count, 2, 'k = 0 and 1 (the slot at 20 s is past the clip)');
+});
+
+test('real ffmpeg: each cell is the last key frame at or before k * interval (key frames at 0, 9, 13, 22 s of 24.5 s)', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+    // Red from 0, green from 9, blue from 13; key frames only at 0, 9, 13 and 22 s; the clip ends at 24.5 s.
+    const { ready, file } = await realSheet(24.5, {
+        input: 'color=c=red:s=640x360:r=25:d=9[a];color=c=green:s=640x360:r=25:d=4[b];color=c=blue:s=640x360:r=25:d=11.5[c];[a][b][c]concat=n=3:v=1:a=0',
+        encode: ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '1000', '-keyint_min', '1000', '-sc_threshold', '0', '-force_key_frames', '0,9,13,22']
+    });
+    assert.equal(ready.body.intervalSec, 10);
+    const colours = cellColours(file);
+    // 0 s: the red at 0 (not the green at 9); 10 s: the green at 9 (not the blue at 13); 20 s: the blue at 13 (not 22).
+    assert.deepEqual(colours.slice(0, ready.body.count), ['red', 'green', 'blue']);
+    assert.ok(colours.slice(ready.body.count).every(c => c === 'black'), 'nothing past the count');
+});
+
+test('real ffmpeg: a file far longer than its stored duration still makes only the reserved sheets', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+    // The row says 30 s (one sheet reserved); the file runs 1100 s: 111 pictures, two sheets without the encoder's cap.
+    thumbs.tuning.sheetMaxBytes = TUNING.sheetMaxBytes; // the real estimate: a real sheet
+    const { ready, folder } = await realSheet(30, {
+        input: 'testsrc=size=64x36:rate=1:duration=1100', encode: ['-c:v', 'libx264', '-g', '10', '-pix_fmt', 'yuv420p']
+    });
+    assert.equal(ready.body.sheets.length, 1);
+    assert.equal(ready.body.count, 100);
+    assert.deepEqual(fs.readdirSync(folder).filter(n => n.startsWith('sheet-')).length, 1, 'no second sheet was ever written');
+    assert.deepEqual(leftovers(), []);
 });

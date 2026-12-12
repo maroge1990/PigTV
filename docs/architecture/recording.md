@@ -212,12 +212,16 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
 - **Scrubbing previews** (#378, `recordingThumbs.js`; contract `recordingThumbnails`): a finished recording's sprite
   sheets, made by one ffmpeg run over its key frames only (`-skip_frame nokey`, 2 decoder threads; `-filter_threads 1`
   and `-threads 1` for the encoder; the code base has no priority helper, so it runs at normal priority): one 320x180
-  picture every `I = max(10, ceil(duration / 600))` s, tiled 10x10 into `sheet-<gen>-NNN.jpg`, in appdata
-  (`data/recording-thumbs/rec-<id>/`, never the share) with `manifest.json` (version 2) written last.
-- **Sampling and count**: `fps=1/I:round=down:eof_action=pass`, so thumbnail k is the last key frame at or before `k * I`,
-  for every slot that starts before the clip's last frame (a 14 s clip at 10 s: two). `count` is the pictures counted
-  from `showinfo`'s lines in ffmpeg's stderr (never kept or logged), not what the duration promises: no blank cell is
-  advertised, and sheet files past the count are dropped.
+  picture every `I = max(10, ceil(duration / 599))` s (slots 0..floor(duration / I): at most 600, 6 sheets), tiled 10x10
+  into `sheet-<gen>-NNN.jpg`, in appdata (`data/recording-thumbs/rec-<id>/`, never the share) with `manifest.json`
+  (version 2) written last.
+- **Sampling and count**: `fps=1/I:round=up:eof_action=pass`: a key frame at t goes to the first slot at or after t, a
+  later one in the same slot replaces it, and an empty slot repeats the one before, so thumbnail k is the last key frame
+  at or before `k * I` (round=down, the first version, put a later key frame in an earlier cell). Slots run up to the
+  last at or before the last key frame (a 14 s clip at 10 s: two). Proven by a real-ffmpeg test with coloured key
+  frames at 0, 9, 13 and 22 s of 24.5 s (cells red, green, blue). `count` is the pictures counted from `showinfo`'s
+  lines in ffmpeg's stderr (never kept or logged), not what the duration promises: no blank cell is advertised, and
+  sheet files past the count are dropped.
 - **Generations**: `<gen>` (random, per run) is in every sheet's file name and URL (`/:id/thumbnails/<gen>/<n>.jpg`), so a
   URL is only ever one generation's bytes. The route opens the file before sending headers; only that 200 carries the
   day-long cache header, every 404 (stale generation, file gone mid-request) is `no-store`.
@@ -227,18 +231,26 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   never published) until it really ends, then is removed; while 2 such are alive no run starts or queues (503,
   `Retry-After: 10`). Each run is a writer of its recording (`recordingOwners.write`): a deletion kills it, a run whose
   recording is no longer owned publishes nothing, and the folder goes with the recording. The manifest keeps the
-  source's path, size and mtime (read through `ioFor`, bounded on the share): a file changed since (prepared,
-  compressed) makes them stale, made again on the next ask. A share that does not answer is a 503 and tried again on
-  the next ask; any other failure is remembered 10 minutes.
+  source's path and `version` (shareFs: device, inode, size, times and change time, as downloads' ETags; read through
+  `ioFor`, bounded on the share): any other file or version since (prepared, compressed, replaced with the same size
+  and mtime) makes them stale, made again on the next ask. Just before publication the version and the row's path are
+  read again: a source changed during the run publishes nothing, and is not remembered as a failure. A share that does
+  not answer is a 503 and tried again on the next ask; any other failure is remembered 10 minutes.
 - **Admission**: never while a capture runs (an ask then is a 503 `busy`). Resolving `/:id/playback` starts a run 60 s
   later (the first pictures of playback are not contended), and only if no capture, preparation, compression or break
-  detection runs then; otherwise the next ask starts it. An ask starts one at once. The cost beside a playing recording
-  on the host is still to be measured on the device.
-- **Budget** `PIGTV_THUMBS_MAX_MB` (default 2048) over all folders, partials counted: room for a run's estimate (its
-  most sheets × 3 MB) is made before it starts, least recently used first (manifest mtime, touched at most hourly when
-  read), and only a removal that took counts; a run whose partial outgrows the estimate is stopped; a result that cannot
-  fit is not published. At start, after the sweep of partials and of folders of recordings gone or unfinished (also run
-  after each run), the folders are brought down to the budget.
+  detection runs then; otherwise the next ask starts it. A queued run keeps its mode (automatic or asked for; an ask
+  joining an automatic one makes it asked for), and admission is checked again when it leaves the queue and right before
+  each child (ffprobe, ffmpeg): an asked-for one refused then ends retryable (the next ask is a 503 `busy`), an
+  automatic one is dropped (the next ask starts it). An ask starts one at once. The cost beside a playing recording on
+  the host is still to be measured on the device.
+- **Budget** `PIGTV_THUMBS_MAX_MB` (default 2048) over all folders, partials counted: room for a run's estimate is made
+  before it starts, least recently used first (manifest mtime, touched at most hourly when read), and only a removal
+  that took counts. The estimate is the sheets the stored duration allows × 5 MB (an estimate above the worst measured
+  sheet, 4.5 MB of pure noise; broadcast pictures are far smaller), and the encoder stops at those sheets
+  (`-frames:v`), so a file far longer than its stored duration cannot write more. A run whose partial still outgrows
+  the estimate is stopped (a backstop); a result that cannot fit is not published. At start, after the sweep of
+  partials and of folders of recordings gone or unfinished (also run after each run), the folders are brought down to
+  the budget.
 
 ## Ownership and cleanup
 

@@ -2,13 +2,16 @@
  * #378: thumbnail strips (sprite sheets) of a finished recording, for the Apple TV's scrubbing preview.
  *
  * One ffmpeg run per recording reads only its key frames (`-skip_frame nokey`) and tiles one 320x180 picture every
- * `intervalSec` seconds into 10x10 JPEG sheets. Thumbnail k is the last key frame at or before k * intervalSec, for every
- * k whose time is before the clip's last frame (`fps=…:round=down:eof_action=pass`); `count` is the pictures ffmpeg
- * actually made (counted from showinfo's lines), so no blank cell is ever advertised. The interval is at least 10 s and
- * grows with the recording so it never has more than about 600 (6 sheets). They live in appdata, never on the share:
+ * `intervalSec` (I) seconds into 10x10 JPEG sheets. Thumbnail k is the last key frame at or before k * I
+ * (`fps=…:round=up:eof_action=pass`: a frame at t goes to the first slot at or after t, a later one in the same slot
+ * replaces it, an empty slot repeats the one before), up to the slot that holds the last key frame; `count` is the
+ * pictures ffmpeg actually made (counted from showinfo's lines), so no blank cell is ever advertised. The interval is at
+ * least 10 s and grows with the recording so it never has more than 600 (6 sheets), and the encoder stops at the sheets
+ * the stored duration allows (`-frames:v`), however long the file really is. They live in appdata, never on the share:
  * data/recording-thumbs/rec-<id>/ with sheet-<gen>-001.jpg... and manifest.json, which records the run's generation id
- * (in every sheet's name and URL, so a URL always names one generation's bytes) and the source file's path, size and
- * mtime: once the file changes (prepared, compressed) the sheets are stale and made again.
+ * (in every sheet's name and URL, so a URL always names one generation's bytes) and the source file's path and version
+ * (shareFs version: identity, size, times, change time): once the file changes (prepared, compressed, replaced) the
+ * sheets are stale and made again.
  *
  * Each run is a writer of its recording (recordingOwners.write): a deletion kills its ffmpeg, and a run whose recording
  * is no longer owned publishes nothing. It writes into a partial folder of its own and swaps it in whole, manifest last;
@@ -55,35 +58,40 @@ const tuning = {
     killGraceMs: 5 * 1000,          // after SIGKILL, before a child is abandoned
     maxAbandoned: 2,                // abandoned children alive at once before new runs are refused
     autoDelayMs: 60 * 1000,         // after playback, before the run it starts
-    sheetMaxBytes: 3 * 1024 * 1024, // a conservative ceiling for one 3200x1800 sheet (the estimate)
-    watchEveryMs: 2 * 1000          // how often a run's partial folder is measured
+    // The estimate for one 3200x1800 sheet at -q:v 6: an estimate, set above the worst measured (4.5 MB, pure noise in
+    // every channel; broadcast pictures are far smaller), so the sheets the encoder may write (-frames:v) fit it.
+    sheetMaxBytes: 5 * 1024 * 1024,
+    watchEveryMs: 2 * 1000          // how often a run's partial folder is measured (a backstop to the reserve)
 };
 const DEFAULT_DEPS = {
     spawn: (cmd, args, opts) => childProcess.spawn(cmd, args, opts),
-    stat: (p) => require('./recordingSegments').ioFor(p).stat(p), // bounded on the share: SHARE_UNRESPONSIVE
+    // Which file and which version of it (identity, size, times, change time), bounded on the share: SHARE_UNRESPONSIVE.
+    version: (p) => require('./recordingSegments').ioFor(p).version(p),
     rm: (dir) => fs.rmSync(dir, { recursive: true, force: true })
 };
 const deps = { ...DEFAULT_DEPS };
 function _setRoot(dir) { rootOverride = dir || null; }
 function _setClock(fn) { clock = fn || (() => Date.now()); }
 function _setSpawn(fn) { deps.spawn = fn || DEFAULT_DEPS.spawn; }
-function _setStat(fn) { deps.stat = fn || DEFAULT_DEPS.stat; }
+function _setVersion(fn) { deps.version = fn || DEFAULT_DEPS.version; }
 function _setRemover(fn) { deps.rm = fn || DEFAULT_DEPS.rm; }
 
-/** Seconds between thumbnails: at least 10, and no more than ~600 thumbnails over the recording. */
-const intervalFor = (durationSec) => Math.max(MIN_INTERVAL_SEC, Math.ceil(durationSec / MAX_THUMBS));
-/** The most sheets a run of `durationSec` at `intervalSec` can make (the estimate's basis). */
-const sheetsFor = (durationSec, intervalSec) => Math.max(1, Math.ceil(Math.ceil(durationSec / intervalSec) / PER_SHEET));
+/** Seconds between thumbnails: at least 10, and no more than 600 thumbnails (slots 0..floor(duration / I)). */
+const intervalFor = (durationSec) => Math.max(MIN_INTERVAL_SEC, Math.ceil(durationSec / (MAX_THUMBS - 1)));
+/** The most thumbnails of a run of `durationSec` at `intervalSec`: every slot up to the one holding the last frame. */
+const thumbsFor = (durationSec, intervalSec) => Math.floor(durationSec / intervalSec) + 1;
+/** The most sheets of that run: the encoder's limit (-frames:v) and the estimate's basis. */
+const sheetsFor = (durationSec, intervalSec) => Math.ceil(thumbsFor(durationSec, intervalSec) / PER_SHEET);
 const maxBytes = () => {
     const mb = Number(process.env.PIGTV_THUMBS_MAX_MB);
     return (Number.isFinite(mb) && mb > 0 ? mb : 2048) * 1024 * 1024;
 };
 
-function ffmpegArgs(input, outDir, intervalSec, gen) {
+function ffmpegArgs(input, outDir, intervalSec, gen, maxSheets) {
     return ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-skip_frame', 'nokey', '-threads', '2', '-i', input,
         '-an', '-sn', '-dn', '-filter_threads', '1',
-        '-vf', `fps=fps=1/${intervalSec}:round=down:eof_action=pass,showinfo,scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=${COLUMNS}x${ROWS}`,
-        '-threads', '1', '-q:v', '6', '-f', 'image2', path.join(outDir, `sheet-${gen}-%03d.jpg`)];
+        '-vf', `fps=fps=1/${intervalSec}:round=up:eof_action=pass,showinfo,scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=${COLUMNS}x${ROWS}`,
+        '-threads', '1', '-frames:v', String(maxSheets), '-q:v', '6', '-f', 'image2', path.join(outDir, `sheet-${gen}-%03d.jpg`)];
 }
 const sheetName = (gen, k) => `sheet-${gen}-${String(k + 1).padStart(3, '0')}.jpg`;
 
@@ -107,7 +115,7 @@ const notResponding = () => Object.assign(new Error('the recordings folder is no
 
 /**
  * Where recording `rec`'s thumbnails are: { state: 'unavailable' | 'ready' | 'preparing' | 'failed' | 'idle', manifest? }.
- * Reads the source file's size and mtime through recordingSegments.ioFor (bounded on the share): a share that does not
+ * Reads the source file's version through recordingSegments.ioFor (bounded on the share): a share that does not
  * answer - now, or in the run that just ended - rejects with SHARE_UNRESPONSIVE.
  */
 async function status(rec) {
@@ -115,11 +123,11 @@ async function status(rec) {
     const id = rec.id;
     if (pending.has(id)) return { state: 'preparing' };
     const manifest = readManifest(id);
-    if (manifest && manifest.source.path === rec.file_path) {
-        const now = await deps.stat(rec.file_path);
-        if (now && now.size === manifest.source.size && now.mtimeMs === manifest.source.mtimeMs) return { state: 'ready', manifest };
+    if (manifest && manifest.source.path === rec.file_path && manifest.source.version) {
+        const now = await deps.version(rec.file_path);
+        if (now && now === manifest.source.version) return { state: 'ready', manifest };
     }
-    if (pending.has(id)) return { state: 'preparing' }; // started while the stat was out
+    if (pending.has(id)) return { state: 'preparing' }; // started while the version was read
     if (unanswered.delete(id)) throw notResponding();   // once: the next ask tries again
     const at = failedAt.get(id);
     if (at !== undefined) {
@@ -142,12 +150,24 @@ function refusal({ automatic = false } = {}) {
 }
 
 const failure = (reason) => Object.assign(new Error(reason), { reason });
-const busy = () => Object.assign(failure('busy'), { busy: true });
+// Refused by admission (retryable: a 503 busy for the next ask, or dropped when automatic), or overtaken by a change
+// of its source: never remembered as a failure.
+const busy = (why = 'busy') => Object.assign(failure(why), { busy: true });
 
-/** Start making recording `id`'s thumbnails (or join the run already queued or under way). Resolves when it has ended. */
-function ensure(id) {
+const jobs_ = new Map(); // id -> its queued or running job { id, settle, automatic }
+
+/**
+ * Start making recording `id`'s thumbnails (or join the run already queued or under way). Resolves when it has ended.
+ * `automatic` (playback started it) is admitted only while nothing is captured or post-processed; an ask joining it makes
+ * it an asked-for one. Admission is checked again when it leaves the queue and before each child it starts.
+ */
+function ensure(id, { automatic = false } = {}) {
     id = Number(id);
-    if (pending.has(id)) return pending.get(id);
+    if (pending.has(id)) {
+        const job = jobs_.get(id);
+        if (job && !automatic) job.automatic = false;
+        return pending.get(id);
+    }
     failedAt.delete(id);
     unanswered.delete(id);
     if (abandoned.size >= tuning.maxAbandoned) { const p = Promise.reject(busy()); p.catch(() => {}); return p; }
@@ -155,7 +175,9 @@ function ensure(id) {
     const done = new Promise((resolve, reject) => { settle = { resolve, reject }; });
     done.catch(() => {}); // a caller that does not wait never sees an unhandled rejection
     pending.set(id, done);
-    queue.push({ id, settle });
+    const job = { id, settle, automatic };
+    jobs_.set(id, job);
+    queue.push(job);
     pump();
     return done;
 }
@@ -164,12 +186,21 @@ function pump() {
     if (running !== null || queue.length === 0) return;
     if (abandoned.size >= tuning.maxAbandoned) {
         // Not queued forever behind children that may never end: refused, retryable (never remembered as a failure).
-        for (const { id, settle } of queue.splice(0)) { pending.delete(id); settle.reject(busy()); }
+        for (const { id, settle } of queue.splice(0)) { pending.delete(id); jobs_.delete(id); settle.reject(busy()); }
         return;
     }
-    const { id, settle } = queue.shift();
+    const job = queue.shift();
+    const { id, settle } = job;
+    const why = refusal({ automatic: job.automatic });
+    if (why) {
+        // A capture (or, for an automatic one, post-processing) began while it waited: not started.
+        pending.delete(id); jobs_.delete(id);
+        settle.reject(busy(why));
+        setImmediate(pump);
+        return;
+    }
     running = id;
-    generate(id).then(
+    generate(id, job).then(
         (made) => { settle.resolve(made); },
         (err) => {
             if (err.code === 'SHARE_UNRESPONSIVE') unanswered.add(id);
@@ -178,6 +209,7 @@ function pump() {
             settle.reject(err);
         }
     ).finally(() => {
+        jobs_.delete(id);
         pending.delete(id);
         running = null;
         try { sweepSync(); } catch (e) { /* next time */ }
@@ -198,7 +230,7 @@ function kick(rec) {
         if (refusal({ automatic: true })) return;
         let now;
         try { now = recordingsDb.getById(id); } catch (e) { return; }
-        status(now).then((s) => { if (s.state === 'idle' && !refusal({ automatic: true })) ensure(id); })
+        status(now).then((s) => { if (s.state === 'idle' && !refusal({ automatic: true })) ensure(id, { automatic: true }); })
             .catch((err) => console.warn(`[Thumbs] #${id}: could not check the preview pictures (${err.code || 'error'})`));
     }, tuning.autoDelayMs);
     timer.unref?.();
@@ -216,9 +248,12 @@ function removeDir(dir) {
  * past `timeoutMs`, or when `check()` names a reason. A child still alive `killGraceMs` after SIGKILL rejects with
  * { abandoned: true, exited }: the caller keeps what the child writes into until `exited` resolves.
  */
-function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check }) {
+function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job }) {
     return new Promise((resolve, reject) => {
         if (signal.aborted) return reject(failure('stopped'));
+        // Admission once more, right before the child: a capture may have begun while the run read its source.
+        const refused = job ? refusal({ automatic: job.automatic }) : null;
+        if (refused) return reject(busy(refused));
         let proc;
         try { proc = deps.spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return reject(failure('spawn')); }
         // Drained; only what the caller counts is kept: ffmpeg's text names the file.
@@ -271,11 +306,11 @@ function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check }) {
 }
 
 /** The duration of `file` in seconds (ffprobe, with a deadline), or null. */
-async function probeDuration(file, signal) {
+async function probeDuration(file, signal, job) {
     let out = '';
     const code = await runChild(media.tools.ffprobePath, ['-v', 'error', '-show_entries', 'format=duration',
         '-of', 'default=noprint_wrappers=1:nokey=1', file], {
-        signal, timeoutMs: tuning.probeTimeoutMs, onStdout: (d) => { if (out.length < 256) out += d; }
+        signal, job, timeoutMs: tuning.probeTimeoutMs, onStdout: (d) => { if (out.length < 256) out += d; }
     });
     const v = parseFloat(out.trim());
     return code === 0 && Number.isFinite(v) ? v : null;
@@ -295,20 +330,22 @@ function pictureCounter() {
 }
 
 /** One run for recording `id`: true when sheets were published, false when the recording went meanwhile. */
-function generate(id) {
+function generate(id, job = { automatic: false }) {
     return owners.write(id, async (signal) => {
         if (signal.aborted) return false;
         const rec = recordingsDb.getById(id);
         if (!rec || rec.status !== 'completed' || !rec.file_path) throw failure('not finished');
-        const source = await deps.stat(rec.file_path);
-        if (!source) throw failure('file missing');
+        const version = await deps.version(rec.file_path);
+        if (!version) throw failure('file missing');
         let durationSec = Number(rec.duration_sec) > 0 ? Number(rec.duration_sec) : null;
-        if (!durationSec) durationSec = await probeDuration(rec.file_path, signal);
+        if (!durationSec) durationSec = await probeDuration(rec.file_path, signal, job);
         if (signal.aborted) return false;
         if (!(durationSec > 0)) throw failure('no duration');
         const intervalSec = intervalFor(durationSec);
         // Room for the most it can write, made before it starts.
-        const estimate = sheetsFor(durationSec, intervalSec) * tuning.sheetMaxBytes;
+        // The encoder stops at maxSheets (-frames:v), however long the file really is, so the reserve bounds its output.
+        const maxSheets = sheetsFor(durationSec, intervalSec);
+        const estimate = maxSheets * tuning.sheetMaxBytes;
         if (estimate > maxBytes()) throw failure('over budget');
         fs.mkdirSync(root(), { recursive: true });
         if (!enforceBudget({ reserve: estimate }).fits) throw failure('no room');
@@ -320,25 +357,32 @@ function generate(id) {
             fs.mkdirSync(partial);
             const timeoutMs = Math.max(tuning.minTimeoutMs, durationSec * tuning.timeoutPerSec);
             const pictures = pictureCounter();
-            const code = await runChild(media.tools.ffmpegPath, ffmpegArgs(rec.file_path, partial, intervalSec, gen), {
-                signal, timeoutMs, onStderr: pictures.feed, check: () => (dirBytes(partial) > estimate ? 'too big' : null)
+            const code = await runChild(media.tools.ffmpegPath, ffmpegArgs(rec.file_path, partial, intervalSec, gen, maxSheets), {
+                signal, job, timeoutMs, onStderr: pictures.feed, check: () => (dirBytes(partial) > estimate ? 'too big' : null)
             });
             if (code !== 0) throw failure(`ffmpeg exit ${code}`);
             if (signal.aborted || !owners.owned(id)) { removeDir(partial); return false; }
             const files = new Set(fs.readdirSync(partial));
             let made = 0;
             while (files.has(sheetName(gen, made))) made++;
+            made = Math.min(made, maxSheets);
             const count = Math.min(pictures.count(), made * PER_SHEET);
             if (count === 0) throw failure('no pictures');
             const sheets = Math.ceil(count / PER_SHEET);
-            for (let k = sheets; k < made; k++) fs.rmSync(path.join(partial, sheetName(gen, k)), { force: true });
+            for (let k = sheets; files.has(sheetName(gen, k)); k++) fs.rmSync(path.join(partial, sheetName(gen, k)), { force: true });
             const manifest = {
-                version: 2, gen, source: { path: rec.file_path, size: source.size, mtimeMs: source.mtimeMs },
+                version: 2, gen, source: { path: rec.file_path, version },
                 intervalSec, width: WIDTH, height: HEIGHT, columns: COLUMNS, rows: ROWS, count, sheets
             };
             fs.writeFileSync(path.join(partial, 'manifest.json'), JSON.stringify(manifest));
             const bytes = dirBytes(partial);
             if (bytes > estimate) throw failure('too big');
+            // The source as it is now: the same file (path and version) the pictures were made from, or not published.
+            const nowVersion = await deps.version(rec.file_path);
+            const nowRec = recordingsDb.getById(id);
+            if (nowVersion !== version || !nowRec || nowRec.status !== 'completed' || nowRec.file_path !== rec.file_path) {
+                throw busy('source changed'); // not remembered: the next ask makes them from the file as it is
+            }
             // Nothing awaited from the ownership check to the swap: a deletion cannot fall in between.
             if (signal.aborted || !owners.owned(id)) { removeDir(partial); return false; }
             // Its own earlier folder is replaced, so it is not counted; anything else may make room. No room: not published.
@@ -472,7 +516,7 @@ function _reset() {
 }
 
 module.exports = {
-    status, ensure, kick, refusal, touch, sheetPath, sweep, reconcile, remove, enforceBudget, intervalFor, sheetsFor,
-    ffmpegArgs, dirFor, root, tuning, _setRoot, _setClock, _setSpawn, _setStat, _setRemover, _reset,
+    status, ensure, kick, refusal, touch, sheetPath, sweep, reconcile, remove, enforceBudget, intervalFor, thumbsFor, sheetsFor,
+    ffmpegArgs, dirFor, root, tuning, _setRoot, _setClock, _setSpawn, _setVersion, _setRemover, _defaultVersion: DEFAULT_DEPS.version, _reset,
     WIDTH, HEIGHT, COLUMNS, ROWS, GEN
 };
