@@ -87,8 +87,12 @@ const WORKER = path.join(__dirname, 'shareFsWorker.js');
 // The worker's own calls, in a child of this run's: `protect` first when asked (a finished recording made read-only, as
 // the first byte-range request does, so that request does not change the change time afterwards), then the version as
 // JSON on stdout; an error's code on stderr.
-const VERSION_SCRIPT = "const w=require(process.argv[1]);const f=process.argv[2];if(process.argv[3]==='protect'){try{w.run('protect',f)}catch(e){}}let v;try{v=w.run('version',f)}catch(e){process.stderr.write(String(e&&e.code||'error').slice(0,40));process.exit(3)}process.stdout.write(JSON.stringify(v===undefined?null:v))";
+const VERSION_SCRIPT = "const w=require(process.argv[1]);const f=process.argv[2];if(process.argv[3]==='protect'){let ok=false;try{ok=w.run('protect',f)===true}catch(e){}if(!ok){process.stderr.write('NOT_PROTECTED');process.exit(4)}}let v;try{v=w.run('version',f)}catch(e){process.stderr.write(String(e&&e.code||'error').slice(0,40));process.exit(3)}process.stdout.write(JSON.stringify(v===undefined?null:v))";
 const statBusy = () => Object.assign(new Error('too many source checks'), { code: 'THUMBS_BUSY', busy: true, reason: 'busy' });
+// The file could not be made read-only: a snapshot now would be made stale by the first byte-range request's protect.
+// Retryable (not remembered, no try spent); the next attempt tries again.
+const notProtected = () => Object.assign(new Error('source not read-only'), { code: 'NOT_PROTECTED', busy: true, reason: 'not protected' });
+const statAlive = new Map();          // file -> its source-check children not yet exited
 let statChildren = 0;                 // source-check children not yet exited (running or abandoned)
 const versionsInFlight = new Map();   // file -> the check every request for it waits on
 /**
@@ -103,12 +107,14 @@ const versionsInFlight = new Map();   // file -> the check every request for it 
 async function sourceVersion(file, signal = null, { job = null, protect = false } = {}) {
     const shareFs = require('./shareFs');
     if (require('./recordingSegments').ioFor(file) === shareFs.local) {
-        if (protect) await shareFs.local.protect(file).catch(() => {});
+        if (protect && (await shareFs.local.protect(file).catch(() => false)) !== true) throw notProtected();
         return shareFs.local.version(file);
     }
-    if (signal || job || protect) return statChild(file, signal, job, protect);
-    const joined = versionsInFlight.get(file);
+    const joined = !(signal || job || protect) && versionsInFlight.get(file);
     if (joined) return joined;
+    // A child for this file that has not exited (a stalled one past its deadline too): no second one for it.
+    if (statAlive.get(file) > 0) throw statBusy();
+    if (signal || job || protect) return statChild(file, signal, job, protect);
     const check = statChild(file, null, null, false).finally(() => { versionsInFlight.delete(file); });
     versionsInFlight.set(file, check);
     return check;
@@ -116,12 +122,17 @@ async function sourceVersion(file, signal = null, { job = null, protect = false 
 async function statChild(file, signal, job, protect) {
     if (statChildren >= tuning.maxStatChildren) throw statBusy();
     statChildren++; // reserved before the child; given back when it has exited (or was never started)
+    statAlive.set(file, (statAlive.get(file) || 0) + 1);
     let out = '', err = '';
     let code;
     try {
         code = await runChild(process.execPath, ['-e', VERSION_SCRIPT, WORKER, file, protect ? 'protect' : ''], {
             signal: signal || new AbortController().signal, timeoutMs: tuning.statTimeoutMs, spawn: deps.statSpawn, job,
-            onExit: () => { statChildren--; },
+            onExit: () => {
+                statChildren--;
+                const left = (statAlive.get(file) || 1) - 1;
+                if (left > 0) statAlive.set(file, left); else statAlive.delete(file);
+            },
             onStdout: (d) => { if (out.length < 4096) out += d; }, onStderr: (d) => { if (err.length < 64) err += d; }
         });
     } catch (e) {
@@ -129,6 +140,7 @@ async function statChild(file, signal, job, protect) {
         throw notResponding(); // no answer in time (or no child): the share is not answering
     }
     // Only an errno-style code is kept (never the child's text, which can name the file).
+    if (code !== 0 && err.trim() === 'NOT_PROTECTED') throw notProtected();
     if (code !== 0) throw Object.assign(new Error('source check failed'), { code: /^[A-Z][A-Z0-9_]{1,39}$/.test(err.trim()) ? err.trim() : 'error' });
     try { return JSON.parse(out); } catch (e) { throw Object.assign(new Error('source check failed'), { code: 'error' }); }
 }
@@ -542,6 +554,9 @@ function generate(id, job = { automatic: false }) {
         if (!rec || rec.status !== 'completed' || !rec.file_path) throw failure('not finished');
         // A completion run's checks give way as its children do; an asked-for run's are not admission's (as before).
         const checkAs = job.completion ? job : null;
+        // A completion run's admission after each await from here to the swap: refused, it publishes and evicts nothing.
+        const gate = () => (job.completion ? completionRefusal() : null);
+        const admitted = () => { const why = gate(); if (why) throw busy(why); };
         const version = await deps.version(rec.file_path, signal, { job: checkAs, protect: true });
         if (signal.aborted) return false;
         if (!version) throw failure('file missing');
@@ -559,8 +574,11 @@ function generate(id, job = { automatic: false }) {
         const refused = jobRefusal(job);
         if (refused) throw busy(refused);
         await fsp.mkdir(root(), { recursive: true });
-        if (!(await enforceBudget({ reserve: estimate })).fits) throw failure('no room'); // a real budget failure (remembered)
+        const room = await enforceBudget({ reserve: estimate, gate });
+        if (room.refused) throw busy(room.refused);
+        if (!room.fits) throw failure('no room'); // a real budget failure (remembered)
         if (signal.aborted) return false;
+        admitted();
         const gen = crypto.randomBytes(4).toString('hex');
         const partial = path.join(root(), `rec-${id}.partial-${gen}`);
         livePartials.add(partial);
@@ -596,9 +614,20 @@ function generate(id, job = { automatic: false }) {
             if (nowVersion !== version || !nowRec || nowRec.status !== 'completed' || nowRec.file_path !== rec.file_path) {
                 throw busy('source changed'); // not remembered: the next ask makes them from the file as it is
             }
+            admitted();
             // Its own earlier folder is replaced, so it is not counted; anything else may make room. No room: not published.
-            if (!(await enforceBudget({ reserve: bytes, ignoreId: id, skip: partial })).fits) throw failure('over budget');
-            // Nothing awaited from the ownership check to the swap: a deletion cannot fall in between.
+            const fit = await enforceBudget({ reserve: bytes, ignoreId: id, skip: partial, gate });
+            if (fit.refused) throw busy(fit.refused);
+            if (!fit.fits) throw failure('over budget');
+            admitted();
+            // The source and its row once more, after the budget pass: a file replaced meanwhile is not published.
+            const lastVersion = await deps.version(rec.file_path, signal, { job: checkAs });
+            const lastRec = recordingsDb.getById(id);
+            if (lastVersion !== version || !lastRec || lastRec.status !== 'completed' || lastRec.file_path !== rec.file_path) {
+                throw busy('source changed');
+            }
+            // Nothing awaited from here to the swap: a deletion (or playback) cannot fall in between.
+            admitted();
             if (signal.aborted || !owners.owned(id)) { await removeDir(partial); return false; }
             const final = dirFor(id);
             // The folder it replaces is moved aside (a partial's name: swept if a crash leaves it) and removed after.
@@ -638,7 +667,7 @@ async function dirBytes(dir) {
  * folder (about to be replaced) are not counted. `keepId`'s folder stays only while it fits with `reserve`. Only a
  * removal that took counts as room made. Returns { removed, fits }.
  */
-async function enforceBudget({ keepId = null, reserve = 0, ignoreId = null, skip = null } = {}) {
+async function enforceBudget({ keepId = null, reserve = 0, ignoreId = null, skip = null, gate = null } = {}) {
     const limit = maxBytes();
     let names;
     try { names = await fsp.readdir(root()); } catch (e) { return { removed: 0, fits: reserve <= limit }; }
@@ -662,6 +691,9 @@ async function enforceBudget({ keepId = null, reserve = 0, ignoreId = null, skip
     for (const d of dirs.sort((a, b) => a.used - b.used)) {
         if (total + reserve <= limit) break;
         if (keepFits && d === keep) continue;
+        // A completion run that lost admission meanwhile removes nothing more (checked before each removal).
+        const why = gate ? gate() : null;
+        if (why) return { removed, fits: false, refused: why };
         if (await removeDir(d.dir)) { total -= d.bytes; removed++; lastTouch.delete(d.id); } else failed++;
     }
     if (removed) console.log(`[Thumbs] Removed the preview pictures of ${removed} recording(s) least recently played, to stay under PIGTV_THUMBS_MAX_MB`);

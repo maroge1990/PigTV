@@ -245,9 +245,11 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   it is read by a child of the run's own (the share worker's call, 5 s, then SIGKILL), never by the shared share helper
   that playback's protect/version calls wait on, so a stuck read can neither block nor kill that helper; in appdata it
   is read in process. A slot is taken before each such child and given back when it exits: at most 4 alive, stalled
-  ones included (beyond that a manifest or sheet ask is a 503 `busy`), and asks for the same file share one child. A
-  run's own snapshot first makes the file read-only (the shareFs `protect` the first byte-range request does), so that
-  request does not change the change time afterwards and the previews and their URLs stay valid. Any other file or version since (prepared, compressed, replaced with the same size
+  ones included (beyond that a manifest or sheet ask is a 503 `busy`); asks for the same file share one child, and while
+  a child for a file has not exited (stalled past its deadline too) no other is started for it: asks and runs for it
+  are a 503 `busy`. A run's own snapshot first makes the file read-only (the shareFs `protect` the first byte-range
+  request does), so that request does not change the change time afterwards and the previews and their URLs stay
+  valid; a file that could not be confirmed read-only is not snapshotted (retryable, no try spent). Any other file or version since (prepared, compressed, replaced with the same size
   and mtime) makes them stale, made again on the next ask. Just before publication the version and the row's path are
   read again: a source changed during the run publishes nothing, and is not remembered as a failure. A share that does
   not answer is a 503 and tried again on the next ask; any other failure is remembered 10 minutes.
@@ -275,8 +277,10 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   starting, or a schedule coming due, does within 250 ms (checked while the child runs). Its partial is discarded; it
   is not a failure, spends no try, and the recording stays wanted. No completion run starts or goes on within 10 minutes
   of the last playback request. That admission (automatic admission, the quiet period, a recording in progress, a
-  schedule due within 5 minutes) is checked when the tick queues it, when it leaves the queue, after each await and
-  before each child (source check and ffmpeg).
+  schedule due within 5 minutes) is checked when the tick queues it, when it leaves the queue, after each await, before
+  each child (source check and ffmpeg), before each eviction of a budget pass and after it, and right before the swap;
+  after the last budget pass the source's version and row are read again. Refused anywhere: the partial is discarded,
+  nothing more is evicted, nothing is published, no try is spent and it stays wanted.
 - **Admission**: never while a capture runs (an ask then is a 503 `busy`). Resolving `/:id/playback` (the fallback for
   older recordings) starts a run 60 s later (the first pictures of playback are not contended), and only if no capture,
   preparation, compression or break detection runs then; otherwise the next ask starts it. A queued run keeps its mode (automatic or asked for; an ask

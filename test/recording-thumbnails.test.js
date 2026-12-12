@@ -78,6 +78,7 @@ beforeEach(() => {
     thumbs._setSpawn?.(null);
     thumbs._setVersion?.(null);
     thumbs._setRemover?.(null);
+    thumbs._setStatSpawn?.(null);
     delete process.env.PIGTV_THUMBS_MAX_MB;
 });
 
@@ -1149,4 +1150,102 @@ test('completion runs: the first byte-range request (which makes the file read-o
     assert.equal(after.status, 200, 'still ready');
     assert.deepEqual(after.body.sheets, ready.body.sheets, 'the same URLs');
     assert.equal((await get(sheet)).status, 200, 'the original sheet URL still serves');
+});
+
+// Codex fix check of round 2.
+test('completion runs: playback during the last budget pass stops the eviction and the publication; still wanted', async () => {
+    fs.rmSync(ROOT, { recursive: true, force: true });
+    thumbs.tuning.quietMs = 60 * 1000;
+    thumbs.tuning.sheetMaxBytes = 512 * 1024;           // estimate: 4 sheets, 2 MB
+    process.env.PIGTV_THUMBS_MAX_MB = '3.5';
+    thumbs._setVersion(async () => 'v1');
+    const [x, y, z, w] = [makeRecording(), makeRecording(), makeRecording(), makeRecording()];
+    const X = madeFolder(x.id, 600 * 1024, Date.UTC(2020, 0, 1));
+    const Y = madeFolder(y.id, 600 * 1024, Date.UTC(2021, 0, 1));
+    let removedX = false;
+    thumbs._setRemover((p) => {
+        if (p === X) { removedX = true; thumbs.foreground(); } // a viewer presses Play while the pass evicts
+        fs.rmSync(p, { recursive: true, force: true });
+    });
+    setBehaviour({ sheets: 4, bytes: 450 * 1024, delayMs: 500 });
+    const r = await wantedRecording();
+    assert.equal(await thumbs.processCompleted(), r.id);
+    await until(() => starts().length === 1, 'its ffmpeg runs');
+    // Two more folders while it runs: its result then needs two removed to fit.
+    madeFolder(z.id, 600 * 1024, Date.UTC(2022, 0, 1));
+    madeFolder(w.id, 600 * 1024, Date.UTC(2022, 6, 1));
+    await until(() => removedX, 'the last pass began removing');
+    await wait(500);
+    assert.ok(fs.existsSync(Y), 'nothing more removed once playback began');
+    assert.equal(fs.existsSync(path.join(ROOT, `rec-${r.id}`)), false, 'not published');
+    assert.equal(leftovers().length, 0, 'its partial discarded');
+    assert.equal(await thumbs.processCompleted(), null, 'not again while playback is recent');
+    clockOffset += 61 * 1000;
+    setBehaviour({ sheets: 1, bytes: 1000 });
+    await until(async () => (await thumbs.processCompleted()) === r.id, 'still wanted, no try spent', 3000);
+    await until(() => fs.existsSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json')), 'made later');
+});
+
+test('source checks: a file whose child has not exited gets no second child (asks and runs); another file still gets a slot', async () => {
+    const stalled = makeRecording(), healthy = makeRecording();
+    for (const r of [stalled, healthy]) {
+        await get(`/api/recordings/${r.id}/thumbnails`);
+        await readyAnswer(r.id);
+    }
+    thumbs.tuning.statTimeoutMs = 150;
+    thumbs.tuning.killGraceMs = 150;
+    const forStalled = [];
+    let spawnedOther = 0;
+    thumbs._setStatSpawn((cmd, args, opts) => {
+        if (args[3] !== stalled.file) { spawnedOther++; return childProcess.spawn(cmd, args, opts); }
+        // A child stuck in the kernel: it never closes, SIGKILL or not, until the test lets it.
+        const p = new EventEmitter();
+        p.stdout = new EventEmitter(); p.stderr = new EventEmitter(); p.pid = 424242;
+        p.kill = () => true;
+        forStalled.push(p);
+        return p;
+    });
+    try {
+        for (let i = 0; i < 6; i++) {
+            const a = await get(`/api/recordings/${stalled.id}/thumbnails`);
+            assert.equal(a.status, 503, `ask ${i + 1}`);
+        }
+        await assert.rejects(thumbs.ensure(stalled.id), (e) => e.busy === true, 'an asked-for run: busy, no child');
+        assert.equal(forStalled.length, 1, 'one child for that file, however often it is asked');
+        assert.equal((await get(`/api/recordings/${healthy.id}/thumbnails`)).status, 200, 'another file still gets a slot');
+        assert.ok(spawnedOther >= 1);
+    } finally {
+        for (const p of forStalled) p.emit('close', null);
+        thumbs._setStatSpawn(null);
+    }
+    await wait(50);
+    assert.equal((await get(`/api/recordings/${stalled.id}/thumbnails`)).status, 200, 'once it closed, the file is checked again');
+});
+
+test('completion runs: a source that cannot be made read-only is not snapshotted; after playback protects it, valid previews', async () => {
+    const preload = path.join(sandbox, 'no-chmod.js');
+    fs.writeFileSync(preload, "require('fs').chmodSync = () => {};\n"); // a share that refuses the change of mode
+    let refuse = true;
+    thumbs._setStatSpawn((cmd, args, opts) => childProcess.spawn(cmd, refuse ? ['-r', preload, ...args] : args, opts));
+    try {
+        const r = await wantedRecording();
+        fs.chmodSync(r.file, 0o644);
+        assert.equal(await thumbs.processCompleted(), r.id);
+        await wait(800);
+        assert.equal(fs.existsSync(path.join(ROOT, `rec-${r.id}`)), false, 'no snapshot of a file still writable');
+        assert.equal(starts().length, 0, 'no ffmpeg');
+        refuse = false;
+        const res = await fetch(`${base}/api/recordings/${r.id}/stream`, { headers: { Authorization: `Bearer ${token}`, Range: 'bytes=0-3' } });
+        await res.arrayBuffer();
+        assert.equal(fs.statSync(r.file).mode & 0o222, 0, 'playback made it read-only');
+        clockOffset += thumbs.tuning.quietMs + 1000;
+        await until(async () => (await thumbs.processCompleted()) === r.id, 'still wanted, no try spent', 3000);
+        const ready = await readyAnswer(r.id);
+        const res2 = await fetch(`${base}/api/recordings/${r.id}/stream`, { headers: { Authorization: `Bearer ${token}`, Range: 'bytes=0-3' } });
+        await res2.arrayBuffer();
+        const after = await get(`/api/recordings/${r.id}/thumbnails`);
+        assert.equal(after.status, 200);
+        assert.deepEqual(after.body.sheets, ready.body.sheets, 'not stale');
+        assert.equal((await get(ready.body.sheets[0])).status, 200);
+    } finally { thumbs._setStatSpawn(null); }
 });
