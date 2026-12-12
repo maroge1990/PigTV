@@ -434,7 +434,13 @@ function cardTarget(g, now) {
 function alignSides(cardSides, schedSides) {
     if (!Array.isArray(cardSides) || !Array.isArray(schedSides) || cardSides.length !== 2 || schedSides.length !== 2) return null;
     const same = (a, b) => (a.teamId && b.teamId ? a.teamId === b.teamId : Boolean(norm(a.name)) && norm(a.name) === norm(b.name));
-    const order = cardSides.map(c => schedSides.findIndex(k => same(c, k)));
+    const order = cardSides.map(c => {
+        const hits = schedSides.map((k, i) => (same(c, k) ? i : -1)).filter(i => i >= 0);
+        return hits.length === 1 ? hits[0] : -1;
+    });
+    // Codex fix check on 1.4.0 (medium): one side matched (the follow's id) places the other too: there are two
+    if (order[0] >= 0 && order[1] < 0) order[1] = 1 - order[0];
+    else if (order[1] >= 0 && order[0] < 0) order[0] = 1 - order[1];
     return order.every(i => i >= 0) && order[0] !== order[1] ? order : null;
 }
 
@@ -507,12 +513,13 @@ async function teamBanner(follow, ctx, sportLeagues) {
         // Codex round 1 on 1.4.0 (medium): the card and the schedule each keep ESPN's order; their sides are matched by
         // team id (else name), so a side's ground and the follow's side never come from the other order
         const order = known && fromC.sides ? alignSides(fromC.sides, known.sides) : null;
-        const twin = (i) => known.sides[order ? order[i] : i];
+        // Codex fix check on 1.4.0 (medium): nothing is carried over by position: only through a verified match
+        const twin = (i) => (order ? known.sides[order[i]] : null);
         if (known && fromC.sides) fromC.sides = fromC.sides.map((s, i) => ({ ...s, logo: s.logo || twin(i)?.logo || null,
             abbr: s.abbr || twin(i)?.abbr || null, aliases: [...(s.aliases || []), ...(twin(i)?.aliases || [])], winner: fromC.status === 'finished' ? twin(i)?.winner ?? null : null }));
         if (known) {
             fromC.venue = known.venue;
-            if (fromC.side === null) fromC.side = order ? order.indexOf(known.side) : known.side;
+            if (fromC.side === null) fromC.side = order ? order.indexOf(known.side) : null;
             if (fromC.side < 0) fromC.side = null;
             // 1.4.0 (C-Z): the schedule's ground holds only for the side it is known to be; a card's stage (the scoreboard's) wins
             fromC.homeAway = order && fromC.side !== null && order[fromC.side] === known.side ? known.homeAway ?? null : null;

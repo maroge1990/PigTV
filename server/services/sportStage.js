@@ -19,7 +19,8 @@ function clean(v) {
     if (typeof v !== 'string') return null;
     const s = v.replace(/\s+/g, ' ').trim();
     // Codex round 1 on 1.4.0 (low): no address of any form (scheme, protocol-relative, a bare domain with a path)
-    if (!s || s.length > MAX || /[<>]|\/\/|www\.|\b[a-z0-9-]+\.(?:com|net|org|au|uk|io|tv)\b/i.test(s)) return null;
+    // Codex fix check on 1.4.0 (low): any word.word (a domain of any suffix), not a fixed list
+    if (!s || s.length > MAX || /[<>]|\/\/|www\.|[a-z0-9-]\.[a-z]{2,}\b/i.test(s)) return null;
     return s;
 }
 

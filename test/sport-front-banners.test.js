@@ -1258,3 +1258,21 @@ test('Codex r1 1.4.0 (medium, low): whole knockout round names; no address of an
     for (const headline of ['//espn.com/nfl/', 'see espn.com/x', 'www.espn.com'])
         assert.equal(stageOf({}, { notes: [{ headline }] }, 'football/nfl'), null, headline);
 });
+
+test('Codex fix check 1.4.0 (medium): with only the follow matched by id, sides align; nothing moves across by position', async () => {
+    const won = schedEvent(6, NOW - 3 * DAY, { home: 1, away: 1, winner: true }); // Arsenal home, won on penalties
+    won.competitions[0].competitors[1].team = { displayName: 'Opponent Six FC', abbreviation: 'OP6' }; // no id, another name
+    const g = { ...card(id(6), NOW - 3 * DAY, 'finished', { scores: ['1', '1'] }),
+        competitors: [{ id: '906', name: 'Opponent 6', logo: '/api/logo/op6' }, { id: '359', name: 'Arsenal', logo: '/api/logo/ars' }] };
+    for (const competitor of [1, null]) {
+        const out = arsenal(await banners({ schedule: [...sixFinals().slice(0, 5), won], games: [g], matches: { [g.id]: [{ name: 'Arsenal', competitor }] } }));
+        const e = out.events.find(x => x.id === g.id);
+        assert.deepEqual([e.opponent, e.homeAway, e.result, e.logo], ['Opponent 6', 'home', 'W', '/api/logo/op6'], `card side ${competitor}`);
+    }
+});
+
+test('Codex fix check 1.4.0 (low): an address of any suffix is no stage, and the next source still names it', () => {
+    const { stageOf } = load('services/sportStage');
+    assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, { notes: [{ headline: 'scores.example.dev/playoffs' }] }, 'football/nfl'), 'Week 5');
+    assert.equal(stageOf({}, { notes: [{ headline: 'see example.dev' }, { headline: 'Grand Final' }] }, 'australian-football/afl'), 'Grand Final');
+});
