@@ -241,21 +241,31 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   never published) until it really ends, then is removed; while 2 such are alive no run starts or queues (503,
   `Retry-After: 10`). Each run is a writer of its recording (`recordingOwners.write`): a deletion kills it, a run whose
   recording is no longer owned publishes nothing, and the folder goes with the recording. The manifest keeps the
-  source's path and `version` (shareFs: device, inode, size, times and change time, as downloads' ETags; read through
-  `ioFor`, bounded on the share): any other file or version since (prepared, compressed, replaced with the same size
+  source's path and `version` (shareFs: device, inode, size, times and change time, as downloads' ETags). On the share
+  it is read by a child of the run's own (the share worker's call, 5 s, then SIGKILL; counted with the abandoned
+  children), never by the shared share helper that playback's protect/version calls wait on, so a stuck read can neither
+  block nor kill that helper; in appdata it is read in process. Any other file or version since (prepared, compressed, replaced with the same size
   and mtime) makes them stale, made again on the next ask. Just before publication the version and the row's path are
   read again: a source changed during the run publishes nothing, and is not remembered as a failure. A share that does
   not answer is a 503 and tried again on the next ask; any other failure is remembered 10 minutes.
 - **When** (Mark): on completion, never holding back playback. Each scheduler tick (15 s) `processCompleted()`
-  remembers the recordings it sees capturing; once one has completed it is wanted, and the tick queues at most one
-  automatic run for a wanted recording with no previews for its file, nothing remembered as failed, and no break
-  detection, compression or preparation of its own pending or running (so it reads the final file, no double work).
-  Recordings this server run did not see capturing (made before this build, or finished across a restart) keep the
-  first-play start: no backfill. A refused or failed one stays wanted and is tried on a later tick (a failure after its
-  10 minutes, at most 3 runs), so a completion during post-processing gets its run once that ends; a file changed
-  later (a compression asked for afterwards) is made again once, on the next ask or play, by the version check. Instant
-  play and play-while-recording are untouched: a recording still capturing has no run and its manifest is a 409; the
-  player shows the paused picture until sheets exist.
+  (async, off the request path) remembers the recordings it sees capturing; once one has completed it is wanted (in
+  memory: after a restart the first-play start covers it). A tick looks at no more than 8 wanted recordings (those it
+  looked at go to the back), skips on the row alone any whose own work is still ahead, and only then reads a manifest;
+  it queues at most one automatic run, no sooner than a minute after the recording ended (the post-processing queues
+  claim it first; a recording that carries on after a failover is not taken for finished), and never while any
+  recording is in progress (between captures too) or a schedule is due within 5 minutes. Own work ahead: a segmented recording not yet in its final place
+  (`segment_state` finishing or moving: its MP4 waits in appdata for the share), break detection running, or pending
+  while detection is on (a segmented completion marks every recording pending, and with detection off, the default,
+  nothing clears it), compression pending or running, preparation running, or pending while the preparation queue is
+  on. So the run reads the final file, no double work. Recordings this server run did not see capturing (made before
+  this build, or finished across a restart) keep the first-play start: no backfill. A refusal (admission, at any of its
+  checks) spends nothing and the recording stays wanted; a share that does not answer is tried again 60 s later; only a
+  run past every admission check (ffmpeg started) that fails counts, at most 3, each after its 10 minutes. So a
+  completion during post-processing gets its run once that ends; a file changed later (a compression asked for
+  afterwards) is made again once, on the next ask or play, by the version check. Instant play and play-while-recording
+  are untouched: a recording still capturing has no run and its manifest is a 409; the player shows the paused picture
+  until sheets exist.
 - **Admission**: never while a capture runs (an ask then is a 503 `busy`). Resolving `/:id/playback` (the fallback for
   older recordings) starts a run 60 s later (the first pictures of playback are not contended), and only if no capture,
   preparation, compression or break detection runs then; otherwise the next ask starts it. A queued run keeps its mode (automatic or asked for; an ask

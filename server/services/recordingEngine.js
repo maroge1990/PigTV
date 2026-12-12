@@ -1478,7 +1478,7 @@ async function tick() {
             console.error('[Recordings] Finishing queue error:', err.message));
         // #378: a recording that has completed (and has no post-processing of its own to come) gets its scrubbing
         // previews queued, one at a time, never while anything captures or post-processes; playback never waits for it.
-        try { require('./recordingThumbs').processCompleted(); } catch (e) { /* next tick */ }
+        require('./recordingThumbs').processCompleted().catch(() => { /* next tick */ });
         // R5: recording rules, every 15 minutes (and after each guide sync).
         try { require('./recordingRules').evaluateIfDue()?.catch(() => {}); } catch (e) { /* best-effort */ }
     } catch (err) {

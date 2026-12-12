@@ -60,7 +60,12 @@ const tuning = {
     killGraceMs: 5 * 1000,          // after SIGKILL, before a child is abandoned
     maxAbandoned: 2,                // abandoned children alive at once before new runs are refused
     autoDelayMs: 60 * 1000,         // after playback, before the run it starts
-    maxAutoTries: 3,                // completion runs per recording per server run (failures retried)
+    maxAutoTries: 3,                // admitted completion runs per recording per server run (failures retried)
+    statTimeoutMs: 5 * 1000,        // a source check (its own child) before the share counts as not answering
+    shareRetryMs: 60 * 1000,        // a completion run the share did not answer for waits this long before it is tried again
+    autoScanMax: 8,                 // wanted recordings looked at per tick
+    dueSoonMs: 5 * 60 * 1000,       // no completion run when a schedule is due to start within this
+    settleMs: 60 * 1000,            // a completion run starts no sooner after the recording ended
     // The estimate for one 3200x1800 sheet at -q:v 6: an estimate, set above the worst measured (4.5 MB, pure noise in
     // every channel; broadcast pictures are far smaller), so the sheets the encoder may write (-frames:v) fit it.
     sheetMaxBytes: 5 * 1024 * 1024,
@@ -69,10 +74,41 @@ const tuning = {
 const DEFAULT_DEPS = {
     spawn: (cmd, args, opts) => childProcess.spawn(cmd, args, opts),
     // Which file and which version of it (identity, size, times, change time), bounded on the share: SHARE_UNRESPONSIVE.
-    version: (p) => require('./recordingSegments').ioFor(p).version(p),
+    version: (p, signal) => sourceVersion(p, signal),
+    statSpawn: (cmd, args, opts) => childProcess.spawn(cmd, args, opts),
     rm: (dir) => fs.rmSync(dir, { recursive: true, force: true })
 };
 const deps = { ...DEFAULT_DEPS };
+const fsp = fs.promises;
+const WORKER = path.join(__dirname, 'shareFsWorker.js');
+// The worker's own call, in a child of this run's: its result as JSON on stdout, an error's code on stderr.
+const VERSION_SCRIPT = "const w=require(process.argv[1]);let v;try{v=w.run('version',process.argv[2])}catch(e){process.stderr.write(String(e&&e.code||'error').slice(0,40));process.exit(3)}process.stdout.write(JSON.stringify(v===undefined?null:v))";
+/**
+ * The source file's version (shareFs's: identity, size, times, change time), or null when nothing is there. On the share
+ * it is read by a child of its own (the share worker's call, with `statTimeoutMs` and SIGKILL), never by the shared
+ * share helper that playback's calls (protect, version) wait on: a read stuck on the share can neither block nor kill
+ * that helper. A child that does not answer is SHARE_UNRESPONSIVE; one that does not end counts toward `maxAbandoned`.
+ * In appdata (a segmented recording waiting there) it is read here.
+ */
+async function sourceVersion(file, signal = null) {
+    const shareFs = require('./shareFs');
+    if (require('./recordingSegments').ioFor(file) === shareFs.local) return shareFs.local.version(file);
+    if (abandoned.size >= tuning.maxAbandoned) throw notResponding();
+    let out = '', err = '';
+    let code;
+    try {
+        code = await runChild(process.execPath, ['-e', VERSION_SCRIPT, WORKER, file], {
+            signal: signal || new AbortController().signal, timeoutMs: tuning.statTimeoutMs, spawn: deps.statSpawn,
+            onStdout: (d) => { if (out.length < 4096) out += d; }, onStderr: (d) => { if (err.length < 64) err += d; }
+        });
+    } catch (e) {
+        if (e.reason === 'stopped') throw e;
+        throw notResponding(); // no answer in time (or no child): the share is not answering
+    }
+    // Only an errno-style code is kept (never the child's text, which can name the file).
+    if (code !== 0) throw Object.assign(new Error('source check failed'), { code: /^[A-Z][A-Z0-9_]{1,39}$/.test(err.trim()) ? err.trim() : 'error' });
+    try { return JSON.parse(out); } catch (e) { throw Object.assign(new Error('source check failed'), { code: 'error' }); }
+}
 function _setRoot(dir) { rootOverride = dir || null; }
 function _setClock(fn) { clock = fn || (() => Date.now()); }
 function _setSpawn(fn) { deps.spawn = fn || DEFAULT_DEPS.spawn; }
@@ -118,9 +154,9 @@ const abandoned = new Set();    // children that outlived SIGKILL's grace and ha
 const kicks = new Map();        // id -> timer of a playback-started run
 const lastTouch = new Map();
 
-function readManifest(id) {
+async function readManifest(id) {
     try {
-        const m = JSON.parse(fs.readFileSync(path.join(dirFor(id), 'manifest.json'), 'utf8'));
+        const m = JSON.parse(await fsp.readFile(path.join(dirFor(id), 'manifest.json'), 'utf8'));
         return m && m.version === 2 && GEN.test(m.gen) && m.source ? m : null;
     } catch (e) { return null; }
 }
@@ -128,14 +164,14 @@ const notResponding = () => Object.assign(new Error('the recordings folder is no
 
 /**
  * Where recording `rec`'s thumbnails are: { state: 'unavailable' | 'ready' | 'preparing' | 'failed' | 'idle', manifest? }.
- * Reads the source file's version through recordingSegments.ioFor (bounded on the share): a share that does not
+ * Reads the source file's version (sourceVersion: on the share a child of its own, bounded): a share that does not
  * answer - now, or in the run that just ended - rejects with SHARE_UNRESPONSIVE.
  */
 async function status(rec) {
     if (!rec || rec.status !== 'completed' || !rec.file_path) return { state: 'unavailable' };
     const id = rec.id;
     if (pending.has(id)) return { state: 'preparing' };
-    const manifest = readManifest(id);
+    const manifest = await readManifest(id);
     if (manifest && manifest.source.path === rec.file_path && manifest.source.version) {
         const now = await deps.version(rec.file_path);
         if (now && now === manifest.source.version) return { state: 'ready', manifest };
@@ -219,6 +255,7 @@ function pump() {
             if (err.code === 'SHARE_UNRESPONSIVE') unanswered.add(id);
             else if (!err.busy) failedAt.set(id, clock());
             console.warn(`[Thumbs] #${id}: could not make the preview pictures (${err.code || err.reason || 'error'})`);
+            err.admitted = Boolean(job.admitted);
             settle.reject(err);
         }
     ).finally(() => {
@@ -231,47 +268,89 @@ function pump() {
 }
 
 /**
- * #378 (Mark): previews are made when a recording completes, never holding back playback. Called on every scheduler
- * tick (15 s). A recording a tick sees capturing (status `recording`) is remembered; once it has completed it is wanted,
- * and the tick queues at most one automatic run for a wanted recording that has no previews for its file yet, nothing
- * remembered as failed, and no post-processing of its own still to come (break detection, compression or preparation
- * pending or running: the run then reads the final file, not one about to be replaced). Recordings this server run did
+ * #378 (Mark): previews are made when a recording completes, never holding back playback. Called (not awaited) on
+ * every scheduler tick (15 s). A recording a tick sees capturing (status `recording`) is remembered; once it has
+ * completed it is wanted (in memory; after a restart the first-play start covers it). A tick looks at no more than
+ * `autoScanMax` wanted recordings (each looked at goes to the back), skips on its row alone one whose own work is still
+ * ahead (ownWorkAhead), reads a manifest only then, and queues at most one automatic run. Recordings this server run did
  * not see capturing (made before this build, or finished across a restart) keep the first-play start: no backfill.
- * Nothing starts while any capture or post-processing runs (automatic admission); a refused or failed one stays wanted
- * and is tried on a later tick (a failure after its 10 minutes, at most `maxAutoTries` runs), so a completion during
- * post-processing gets its run once that ends. A file changed afterwards (a compression asked for later) is made
- * again once, on the next ask or play, by the version check. Never throws.
+ * A refusal (admission) spends nothing; a share that does not answer is tried again `shareRetryMs` later; only a run
+ * past every admission check that fails counts toward `maxAutoTries` (each after its 10 minutes). A file changed
+ * afterwards (a compression asked for later) is made again once, on the next ask or play, by the version check.
+ * Never throws.
  */
 const seenCapturing = new Set(); // ids a tick saw recording
-const wanted = new Map();        // id -> automatic completion runs started for it
-function processCompleted() {
+const wanted = new Map();        // id -> { tries: admitted runs, notBefore: ms }
+/** Post-processing of its own still to come for `rec`, so a run now would read a file about to be replaced or moved. */
+function ownWorkAhead(rec, { detectionOn, prepareOn }) {
+    if (rec.segment_state === 'moving' || rec.segment_state === 'finishing') return true; // not in its final place yet
+    if (rec.ad_detect_status === 'running' || jobs.detecting === rec.id) return true;
+    // Pending only counts when the queue will run it: detection is off by default, and a segmented completion marks
+    // every recording pending (a manual run that is running is admission's to wait for).
+    if (rec.ad_detect_status === 'pending' && detectionOn) return true;
+    if (['pending', 'running'].includes(rec.compress_status)) return true;
+    if (rec.native_status === 'preparing' || jobs.preparing === rec.id) return true;
+    if (rec.native_status === 'pending' && prepareOn) return true;
+    return false;
+}
+let scanning = false;
+async function processCompleted() {
+    if (scanning) return null;
+    scanning = true;
     try {
         const db = require('../db/sqlite').getDb();
         for (const { id } of db.prepare(`SELECT id FROM recordings WHERE status = 'recording'`).all()) seenCapturing.add(id);
-        for (const id of [...seenCapturing]) {
-            const rec = recordingsDb.getById(id);
-            if (!rec || rec.status !== 'recording') seenCapturing.delete(id);
-            if (rec && rec.status === 'completed' && rec.file_path) wanted.set(id, 0);
+        if (seenCapturing.size > 0) {
+            const ids = [...seenCapturing];
+            const rows = db.prepare(`SELECT id, status, file_path FROM recordings WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+            const byId = new Map(rows.map(r => [r.id, r]));
+            for (const id of ids) {
+                const r = byId.get(id);
+                if (r && r.status === 'recording') continue;
+                seenCapturing.delete(id);
+                if (r && r.status === 'completed' && r.file_path && !wanted.has(id)) wanted.set(id, { tries: 0, notBefore: 0 });
+            }
         }
         if (wanted.size === 0 || running !== null || queue.length > 0 || refusal({ automatic: true })) return null;
-        for (const [id, tries] of wanted) {
+        // Nor beside a recording in progress between its captures (a failover, a part that ended short), nor just
+        // before one is due: a run started then would only meet the capture (and be stopped by it).
+        if (seenCapturing.size > 0 || db.prepare(`SELECT 1 FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting')
+            AND program_start - COALESCE(pre_buffer_min, 0) * 60000 <= ? AND program_end + COALESCE(post_buffer_min, 0) * 60000 >= ?
+            LIMIT 1`).get(Date.now() + tuning.dueSoonMs, Date.now())) return null;
+        const settings = await require('../db').settings.get();
+        const ctx = { detectionOn: settings?.adDetectionEnabled === true, prepareOn: media.isPrepareQueueOn() };
+        const now = clock();
+        let looked = 0;
+        for (const [id, w] of [...wanted]) {
+            if (looked++ >= tuning.autoScanMax) break;
+            // Looked at last next time, so one that keeps waiting does not hide the others.
+            wanted.delete(id); wanted.set(id, w);
+            if (pending.has(id) || now < w.notBefore) continue;
             const rec = db.prepare(`SELECT * FROM recordings WHERE id = ?`).get(id);
-            if (!rec || rec.status !== 'completed' || !rec.file_path) { wanted.delete(id); continue; }
-            // Made for this file already (a later change of it is caught by the version check when it is next asked for).
-            const m = readManifest(id);
-            if (m && m.source.path === rec.file_path) { wanted.delete(id); continue; }
-            if (tries >= tuning.maxAutoTries) { wanted.delete(id); continue; }
-            if (['pending', 'running'].includes(rec.ad_detect_status) || ['pending', 'running'].includes(rec.compress_status)
-                || ['pending', 'preparing'].includes(rec.native_status)) continue;
-            if (pending.has(id)) continue;
+            if (!rec || rec.status !== 'completed' || !rec.file_path || w.tries >= tuning.maxAutoTries) { wanted.delete(id); continue; }
+            if (ownWorkAhead(rec, ctx)) continue;
+            // A minute after it ended: the post-processing queues (same tick) claim it first, and a recording that
+            // carries on (a failover, a restart of its capture) is not taken for finished.
+            if (Number(rec.ended_at) > 0 && Date.now() - Number(rec.ended_at) < tuning.settleMs) continue;
             const at = failedAt.get(id);
-            if (at !== undefined && clock() - at < FAILED_MEMORY_MS) continue;
-            wanted.set(id, tries + 1);
-            ensure(id, { automatic: true });
+            if (at !== undefined && now - at < FAILED_MEMORY_MS) continue;
+            // Made for this file already (a later change of it is caught by the version check when it is next asked for).
+            const m = await readManifest(id);
+            if (m && m.source.path === rec.file_path) { wanted.delete(id); continue; }
+            if (running !== null || queue.length > 0 || pending.has(id) || refusal({ automatic: true })) return null;
+            ensure(id, { automatic: true }).then(() => { wanted.delete(id); }, (err) => {
+                const cur = wanted.get(id);
+                if (!cur) return;
+                if (err.code === 'SHARE_UNRESPONSIVE') cur.notBefore = clock() + tuning.shareRetryMs;
+                else if (err.admitted && !err.busy) cur.tries++;
+                // refused (busy) or stopped: still wanted, unchanged
+            });
             return id;
         }
     } catch (err) {
         console.warn(`[Thumbs] Could not look for finished recordings (${err.code || 'error'})`);
+    } finally {
+        scanning = false;
     }
     return null;
 }
@@ -307,14 +386,14 @@ function removeDir(dir) {
  * past `timeoutMs`, or when `check()` names a reason. A child still alive `killGraceMs` after SIGKILL rejects with
  * { abandoned: true, exited }: the caller keeps what the child writes into until `exited` resolves.
  */
-function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job }) {
+function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job, spawn = deps.spawn }) {
     return new Promise((resolve, reject) => {
         if (signal.aborted) return reject(failure('stopped'));
         // Admission once more, right before the child: a capture may have begun while the run read its source.
         const refused = job ? refusal({ automatic: job.automatic }) : null;
         if (refused) return reject(busy(refused));
         let proc;
-        try { proc = deps.spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return reject(failure('spawn')); }
+        try { proc = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return reject(failure('spawn')); }
         // Drained; only what the caller counts is kept: ffmpeg's text names the file.
         proc.stdout?.on('data', (d) => { if (onStdout) onStdout(d); });
         proc.stderr?.on('data', (d) => { if (onStderr) onStderr(d); });
@@ -394,7 +473,8 @@ function generate(id, job = { automatic: false }) {
         if (signal.aborted) return false;
         const rec = recordingsDb.getById(id);
         if (!rec || rec.status !== 'completed' || !rec.file_path) throw failure('not finished');
-        const version = await deps.version(rec.file_path);
+        const version = await deps.version(rec.file_path, signal);
+        if (signal.aborted) return false;
         if (!version) throw failure('file missing');
         let durationSec = Number(rec.duration_sec) > 0 ? Number(rec.duration_sec) : null;
         if (!durationSec) durationSec = await probeDuration(rec.file_path, signal, job);
@@ -419,6 +499,7 @@ function generate(id, job = { automatic: false }) {
             fs.mkdirSync(partial);
             const timeoutMs = Math.max(tuning.minTimeoutMs, durationSec * tuning.timeoutPerSec);
             const pictures = pictureCounter();
+            job.admitted = true; // past every admission check: this run counts toward a completion's tries
             const code = await runChild(media.tools.ffmpegPath, ffmpegArgs(rec.file_path, partial, intervalSec, gen, maxSheets), {
                 signal, job, timeoutMs, onStderr: pictures.feed, check: () => (dirBytes(partial) > estimate ? 'too big' : null)
             });
@@ -440,7 +521,7 @@ function generate(id, job = { automatic: false }) {
             const bytes = dirBytes(partial);
             if (bytes > estimate) throw failure('too big');
             // The source as it is now: the same file (path and version) the pictures were made from, or not published.
-            const nowVersion = await deps.version(rec.file_path);
+            const nowVersion = await deps.version(rec.file_path, signal);
             const nowRec = recordingsDb.getById(id);
             if (nowVersion !== version || !nowRec || nowRec.status !== 'completed' || nowRec.file_path !== rec.file_path) {
                 throw busy('source changed'); // not remembered: the next ask makes them from the file as it is
@@ -521,7 +602,7 @@ function touch(id) {
     if (last !== undefined && now - last < TOUCH_EVERY_MS) return;
     lastTouch.set(id, now);
     const t = new Date(now);
-    try { fs.utimesSync(path.join(dirFor(id), 'manifest.json'), t, t); } catch (e) { /* gone */ }
+    fsp.utimes(path.join(dirFor(id), 'manifest.json'), t, t).catch(() => { /* gone */ });
 }
 
 /** The path sheet `n` of generation `gen` has when that is the ready manifest's generation, else null (not checked on disk). */

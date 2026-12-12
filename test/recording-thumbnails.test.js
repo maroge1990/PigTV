@@ -72,7 +72,9 @@ beforeEach(() => {
     clockOffset = 0;
     thumbs._setClock(() => Date.now() + clockOffset);
     thumbs._reset();
-    Object.assign(thumbs.tuning, TUNING, { autoDelayMs: 0, sheetMaxBytes: 256 * 1024 });
+    // What a test left recording is over (a completion run never starts beside a recording in progress).
+    sqlite.getDb().prepare("UPDATE recordings SET status = 'failed' WHERE status = 'recording'").run();
+    Object.assign(thumbs.tuning, TUNING, { autoDelayMs: 0, settleMs: 0, sheetMaxBytes: 256 * 1024 });
     thumbs._setSpawn?.(null);
     thumbs._setVersion?.(null);
     thumbs._setRemover?.(null);
@@ -986,4 +988,78 @@ test('a recording completing while post-processing runs (its own or any) gets it
         await until(() => fs.existsSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json')), 'made once post-processing ended');
         assert.equal(starts().length, 1);
     } finally { jobs.detecting = null; }
+});
+
+/** A recording a tick saw capturing, now completed: wanted for a completion run. */
+async function wantedRecording() {
+    const r = makeRecording({ completed: false });
+    await thumbs.processCompleted();
+    recordings.finish(r.id, { status: 'completed', ended_at: Date.now(), file_size_bytes: 9, duration_sec: 3600 });
+    return r;
+}
+
+test('completion runs: a refusal or a share that does not answer spends no try; only an admitted run that fails does', async () => {
+    thumbs.tuning.maxAutoTries = 1;
+    const realCapturing = jobs.capturing;
+    let call = 0;
+    thumbs._setVersion(async () => {
+        call++;
+        if (call === 1) { jobs.capturing = () => 1; return 'v1'; }  // a capture begins while the source is read: refused
+        if (call === 2) throw Object.assign(new Error('x'), { code: 'SHARE_UNRESPONSIVE' });
+        return 'v1';
+    });
+    try {
+        const r = await wantedRecording();
+        assert.equal(await thumbs.processCompleted(), r.id);
+        await until(() => call === 1, 'refused');
+        await wait(100);
+        jobs.capturing = realCapturing;
+        assert.equal(await thumbs.processCompleted(), r.id, 'still wanted: a refusal spent nothing');
+        await until(() => call === 2, 'the share did not answer');
+        await wait(100);
+        assert.equal(await thumbs.processCompleted(), null, 'not straight away after the share did not answer');
+        clockOffset += thumbs.tuning.shareRetryMs + 1000;
+        setBehaviour({ exitCode: 1 });
+        assert.equal(await thumbs.processCompleted(), r.id, 'tried again after its retry time');
+        await until(() => starts().length === 1, 'ffmpeg ran');
+        await wait(200);
+        clockOffset += 11 * 60 * 1000;
+        assert.equal(await thumbs.processCompleted(), null, 'its one admitted try is spent');
+        assert.equal(starts().length, 1);
+    } finally { jobs.capturing = realCapturing; }
+});
+
+test('completion runs: a tick looks at a bounded number of wanted recordings, waiting ones last', async () => {
+    const waiting = [];
+    for (let i = 0; i < thumbs.tuning.autoScanMax + 2; i++) {
+        const r = await wantedRecording();
+        sqlite.getDb().prepare("UPDATE recordings SET compress_status = 'pending' WHERE id = ?").run(r.id);
+        waiting.push(r);
+    }
+    const ready = await wantedRecording();
+    assert.equal(await thumbs.processCompleted(), null, 'only the first few are looked at in one tick');
+    assert.equal(await thumbs.processCompleted(), ready.id, 'the next tick reaches the rest');
+    await until(() => fs.existsSync(path.join(ROOT, `rec-${ready.id}`, 'manifest.json')), 'made');
+    for (const r of waiting) sqlite.getDb().prepare("UPDATE recordings SET compress_status = 'done' WHERE id = ?").run(r.id);
+});
+
+test('completion runs: a minute after the recording ended, never beside a recording in progress or a schedule due soon', async () => {
+    thumbs.tuning.settleMs = TUNING.settleMs;
+    const { scheduled } = load('db/recordingsDb');
+    const r = await wantedRecording();
+    assert.equal(await thumbs.processCompleted(), null, 'not straight after it ended');
+    sqlite.getDb().prepare('UPDATE recordings SET ended_at = ? WHERE id = ?').run(Date.now() - TUNING.settleMs - 1000, r.id);
+    const other = makeRecording({ completed: false });
+    await thumbs.processCompleted(); // seen capturing
+    assert.equal(await thumbs.processCompleted(), null, 'not while another recording is in progress');
+    sqlite.getDb().prepare("UPDATE recordings SET status = 'failed' WHERE id = ?").run(other.id);
+    const now = Date.now();
+    const s = scheduled.create({ title: 'Soon', description: null, source_id: 1, channel_item_id: 'pos_1', channel_stable_id: null,
+        channel_name: 'ABC', channel_logo: null, program_start: now + 2 * 60 * 1000, program_end: now + 60 * 60 * 1000,
+        pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
+    try {
+        assert.equal(await thumbs.processCompleted(), null, 'not with a schedule due in 2 minutes');
+    } finally { scheduled.setStatus(s.id, 'cancelled'); }
+    assert.equal(await thumbs.processCompleted(), r.id, 'then it starts');
+    await until(() => fs.existsSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json')), 'made');
 });
