@@ -4,6 +4,7 @@ const { cricketGroupOf } = require('./sportsFixturesEspn');
 const { f1Session } = require('./sportsFixtures');
 const { fetchFeed } = require('./sportFetch');
 const { espnState, edgeKey } = require('./espnState');
+const { stageOf } = require('./sportStage');
 const BASE = 'https://site.api.espn.com/apis/site/v2/sports/';
 const text = (v, max = 160) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 const id = v => /^(?:[A-Za-z0-9_-]{1,80})$/.test(String(v ?? '')) ? String(v) : null;
@@ -122,6 +123,8 @@ function normalize(json, league, source) {
             out.push({ id:`espn:${source}:${c.id}`, league, start, end:Number.isFinite(parsedEnd) ? parsedEnd : null, ...(players.length ? { players } : {}), fixture,
                 // #195: an International cricket group's series name, which says whether it is an ICC event (sportGroups.js).
                 ...(league === 'Cricket' || league === "Women's Cricket" || league === 'Other cricket' ? { competition: text(json.leagues?.[0]?.name, 120) || null } : {}),
+                // 1.4.0 (C-O/C-Z additive): the game's stage in ESPN's words ("3rd Test", "Round 20"), absent when none
+                ...(league !== 'F1' && stageOf(e, c, source) ? { stage: stageOf(e, c, source) } : {}),
                 format, title:league === 'F1' ? text(e.name) : competitors.map(t => t.name).join(' v '), competitors, session,
                 circuit:league === 'F1' ? { name:text(e.circuit?.fullName), city:text(e.circuit?.address?.city), country:text(e.circuit?.address?.country) } : null,
                 snapshot:{ state, ...(breakLabel ? { breakLabel } : {}), progress, scores, situation:Object.keys(situation).length ? situation : null,

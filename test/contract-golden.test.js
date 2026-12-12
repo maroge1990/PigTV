@@ -591,6 +591,37 @@ test('search: channels, programmes, events, teams and recordings for one query',
     assert.doesNotMatch(JSON.stringify([recorded, teams]), /https?:\/\//, 'no provider address');
 });
 
+// ---- #21 (C-Z): the Sport front page's banners ---------------------------------------------------------------------
+
+test('the Sport front page banners (C-Z): Collingwood\'s ESPN schedule, 1.4.0\'s opponent, homeAway and stage', async () => {
+    const banners = load('services/sportFrontBanners');
+    banners.reset();
+    const now = Date.now(), DAY = 24 * H;
+    const side = (id, name, abbr, homeAway, extra = {}) => ({ homeAway, team: { id, displayName: name, abbreviation: abbr,
+        logos: [{ href: `https://a.espncdn.com/i/teamlogos/afl/500/${abbr.toLowerCase()}.png` }] }, ...extra });
+    const ev = (n, start, state, week, sides) => ({ id: `e${n}`, date: new Date(start).toISOString(), week: { number: week },
+        competitions: [{ id: `90${n}`, date: new Date(start).toISOString(), venue: { fullName: 'Marvel Stadium' },
+            status: { type: { state, completed: state === 'post' } }, competitors: sides }] });
+    const schedule = { team: { id: '17', displayName: 'Collingwood', color: '000000' }, events: [
+        ev(1, now - 6 * DAY, 'post', 19, [side('17', 'Collingwood', 'COLL', 'home', { score: { value: 90, displayValue: '90' }, winner: true }),
+            side('5', 'North Melbourne', 'NMFC', 'away', { score: { value: 70, displayValue: '70' }, winner: false })]),
+        ev(2, now + 3 * DAY, 'pre', 20, [side('5', 'North Melbourne', 'NMFC', 'home'), side('17', 'Collingwood', 'COLL', 'away')])] };
+    const realGet = banners.fetcher.get;
+    banners.fetcher.get = async (url) => (/australian-football\/afl\/teams\/17\/schedule/.test(url) ? answer(schedule) : MISSING);
+    const realEvents = sportsEvents.eventsResponse;
+    sportsEvents.eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ now, events: [] })) });
+    try {
+        const r = await call('GET', '/api/sports/front/banners');
+        golden('sports-front-banners', 'GET', '/api/sports/front/banners', r, { status: 200 });
+        const body = r.body;
+        const pies = body.banners.find(b => b.follow.name === 'Collingwood');
+        assert.ok(pies, JSON.stringify(body.banners.map(b => b.follow)));
+        const next = pies.events.find(e => e.id === 'espn:australian-football/afl:902');
+        assert.deepEqual([next?.opponent, next?.homeAway, next?.stage], ['North Melbourne', 'away', 'Round 20'], JSON.stringify(pies.events));
+        assert.doesNotMatch(JSON.stringify(body), /https?:\/\//, 'no provider or ESPN address');
+    } finally { banners.fetcher.get = realGet; sportsEvents.eventsResponse = realEvents; }
+});
+
 test('every golden was produced, nothing asked a host other than this one', () => {
     assert.deepEqual(offHost, [], 'no request leaves the machine');
     const routes = path.join(GOLDEN, 'routes.json');

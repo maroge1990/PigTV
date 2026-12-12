@@ -617,6 +617,8 @@ They answer `Cache-Control: private, no-store`; no shared response cache or clie
   clients retain empty named shelves and rolling-72h filters rather than implying the sport was unfollowed. A game has `{id, league, title, start, end, session, circuit, format, competitors, status, freshness,
   observedAt, progress, availability, broadcastStatus, channels, events, canWatch}`. `end`, `session`, `circuit`, `format`
   and `observedAt` may be null. `competitors` are `{id,name,logo}`, plus `abbreviation` (ESPN's team code, `"ARI"`; since 0788, #334, absent when unknown); logos use the existing cached `/api/logo/<key>` route.
+  Since 1.4.0 a card may carry `stage`: the game's stage in ESPN's words (`"Round 20"`, `"3rd Test"`, a cup's
+  `"Semifinals - 1st Leg"`), absent when ESPN gives none (C-Z's `stage` rules).
   F1 competitors are empty: its title/session/circuit identify the event; it never carries positions, scores or timing.
 - Source-qualified game IDs remain stable across score updates; they are not playback handles. `events` contains
   matched C-I `{id,start,end}` references for the existing details/record workflow. `channels` uses C-I's channel shape,
@@ -1401,7 +1403,8 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   banners: [ { follow: { name, league, sport, kind: "team"|"driver"|"player"|"national", logo|null, color? },
                featured: <index into events>|null,
                ladder: { rows: [ { pos, name, value|null, followed } ] }|null,
-               events: [ { id, name, short|null, logo|null, start, end|null, status: "finished"|"live"|"scheduled",
+               events: [ { id, name, short|null, opponent|null, homeAway: "home"|"away"|null, stage|null,
+                           logo|null, start, end|null, status: "finished"|"live"|"scheduled",
                            competition|null, venue|null, channel|null, result|null, score|null,
                            watch: { state: "none"|"unwatched"|"partial"|"watched", recordingId|null, positionSec|null, durationSec|null },
                            recording?,                                // C-R's card `recording`, absent when none
@@ -1432,6 +1435,15 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   `status` is the card's (delayed) when the game is a card, else the schedule's. Since 1005 a football team's schedule
   is its games in every competition PigTV knows (league, cups, Europe; ESPN's all-competition results and games ahead),
   each under its own competition's id; friendlies and one-off shields are left out.
+- `opponent`, `homeAway`, `stage` (since 1.4.0; null for an F1 driver's events): `opponent` the other side's
+  name, null when the follow's side is not known (so never the followed team's own name). `homeAway` the follow's
+  ground from ESPN's team schedule (`competitors[].homeAway`): `"home"`, `"away"`, or null on a neutral ground
+  (`neutralSite`), for a game the schedule does not list, or when ESPN does not say. `stage`, ESPN's words or null: a
+  note's headline first (cups, finals: `"Semifinals - 1st Leg"`, `"Grand Final"`); cricket the match description
+  (`"3rd Test"`); football a knockout season type (`"Round of 16"`, never a league season); NFL `"Week n"`, its
+  postseason by round (`"Wild Card"`, `"Divisional Round"`, `"Conference Championship"`, `"Super Bowl"`); other
+  numbered weeks `"Round n"` (AFL, NRL); preseason null. A card's own `stage` (C-O) wins over the schedule's.
+  Clients older than 1.4.0 ignore the three.
 - `result` (finished only): a team `"W"`, `"L"`, `"D"` (ESPN's winner flag first, so a shoot-out loss is `"L"`); a driver
   their finishing place `"1"`… from ESPN's order. `score` (finished or live) `"2–1"` in `name`'s order, a C-R card's
   delayed score when there is one. A final in the last 12 hours that is not a C-R card has neither (it may be ahead of

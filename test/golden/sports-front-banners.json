@@ -1,0 +1,272 @@
+{
+  "banners": [
+    {
+      "events": [
+        {
+          "channel": null,
+          "competition": null,
+          "end": null,
+          "homeAway": null,
+          "id": "espn:football/nfl:405",
+          "logo": null,
+          "name": "Packers v Vikings",
+          "opponent": "Vikings",
+          "result": "W",
+          "score": "27–20",
+          "sessions": [],
+          "short": "Vikings",
+          "stage": null,
+          "start": 1793472900000,
+          "status": "finished",
+          "venue": null,
+          "watch": {
+            "durationSec": null,
+            "positionSec": null,
+            "recordingId": null,
+            "state": "none"
+          }
+        },
+        {
+          "channel": null,
+          "competition": null,
+          "end": null,
+          "homeAway": null,
+          "id": "espn:football/nfl:401",
+          "logo": null,
+          "name": "Packers v Bears",
+          "opponent": "Bears",
+          "result": null,
+          "score": "7–3",
+          "sessions": [],
+          "short": "Bears",
+          "stage": null,
+          "start": 1793487300000,
+          "status": "live",
+          "venue": null,
+          "watch": {
+            "durationSec": null,
+            "positionSec": null,
+            "recordingId": null,
+            "state": "none"
+          }
+        }
+      ],
+      "featured": 1,
+      "follow": {
+        "color": "204E32",
+        "kind": "team",
+        "league": "NFL",
+        "logo": null,
+        "name": "Green Bay Packers",
+        "sport": "American football"
+      },
+      "ladder": null
+    },
+    {
+      "events": [
+        {
+          "channel": null,
+          "competition": null,
+          "end": null,
+          "homeAway": "home",
+          "id": "espn:australian-football/afl:901",
+          "logo": "/api/logo/<key>",
+          "name": "Collingwood v North Melbourne",
+          "opponent": "North Melbourne",
+          "result": "W",
+          "score": "90–70",
+          "sessions": [],
+          "short": "NMFC",
+          "stage": "Round 19",
+          "start": 1792972500000,
+          "status": "finished",
+          "venue": "Marvel Stadium",
+          "watch": {
+            "durationSec": null,
+            "positionSec": null,
+            "recordingId": null,
+            "state": "none"
+          }
+        },
+        {
+          "channel": null,
+          "competition": null,
+          "end": null,
+          "homeAway": null,
+          "id": "espn:australian-football/afl:1",
+          "logo": null,
+          "name": "Collingwood v Carlton",
+          "opponent": "Carlton",
+          "result": null,
+          "score": null,
+          "sessions": [],
+          "short": "Carlton",
+          "stage": null,
+          "start": 1793502000000,
+          "status": "scheduled",
+          "venue": null,
+          "watch": {
+            "durationSec": null,
+            "positionSec": null,
+            "recordingId": null,
+            "state": "none"
+          }
+        }
+      ],
+      "featured": 1,
+      "follow": {
+        "color": "000000",
+        "kind": "team",
+        "league": "AFL",
+        "logo": null,
+        "name": "Collingwood",
+        "sport": "Australian football"
+      },
+      "ladder": null
+    },
+    {
+      "events": [
+        {
+          "channel": null,
+          "competition": null,
+          "end": 1792965300000,
+          "homeAway": null,
+          "id": "espn:racing/f1:401839122",
+          "logo": "/api/logo/<key>",
+          "name": "United States Grand Prix",
+          "opponent": null,
+          "result": "7",
+          "score": null,
+          "sessions": [],
+          "short": "United States",
+          "stage": null,
+          "start": 1792958100000,
+          "status": "finished",
+          "venue": null,
+          "watch": {
+            "durationSec": null,
+            "positionSec": null,
+            "recordingId": null,
+            "state": "none"
+          }
+        },
+        {
+          "channel": null,
+          "competition": null,
+          "end": 1793570100000,
+          "homeAway": null,
+          "id": "espn:racing/f1:401839127",
+          "logo": "/api/logo/<key>?size=3840",
+          "name": "Mexico City Grand Prix",
+          "opponent": null,
+          "result": null,
+          "score": null,
+          "sessions": [
+            {
+              "end": 1793388300000,
+              "id": "espn:racing/f1:401839123",
+              "name": "Practice 1",
+              "start": 1793384700000,
+              "status": "scheduled",
+              "watch": {
+                "durationSec": null,
+                "positionSec": null,
+                "recordingId": null,
+                "state": "none"
+              }
+            },
+            {
+              "end": 1793400900000,
+              "id": "espn:racing/f1:401839124",
+              "name": "Practice 2",
+              "start": 1793397300000,
+              "status": "scheduled",
+              "watch": {
+                "durationSec": null,
+                "positionSec": null,
+                "recordingId": null,
+                "state": "none"
+              }
+            }
+          ],
+          "short": "Mexico City",
+          "stage": null,
+          "start": 1793562900000,
+          "status": "scheduled",
+          "venue": "Autodromo Hermanos Rodriguez",
+          "watch": {
+            "durationSec": null,
+            "positionSec": null,
+            "recordingId": null,
+            "state": "none"
+          }
+        },
+        {
+          "channel": null,
+          "competition": null,
+          "end": null,
+          "homeAway": null,
+          "id": "f1:weekend:600057448",
+          "logo": "/api/logo/<key>",
+          "name": "São Paulo Grand Prix",
+          "opponent": null,
+          "result": null,
+          "score": null,
+          "sessions": [],
+          "short": "São Paulo",
+          "stage": null,
+          "start": 1793989500000,
+          "status": "scheduled",
+          "venue": null,
+          "watch": {
+            "durationSec": null,
+            "positionSec": null,
+            "recordingId": null,
+            "state": "none"
+          }
+        }
+      ],
+      "featured": 1,
+      "follow": {
+        "color": "FF8700",
+        "kind": "driver",
+        "league": "F1",
+        "logo": null,
+        "name": "Oscar Piastri",
+        "seriesLogo": "/api/logo/<key>",
+        "sport": "Motorsport"
+      },
+      "ladder": {
+        "rows": [
+          {
+            "followed": false,
+            "name": "Lando Norris",
+            "pos": 6,
+            "value": "211"
+          },
+          {
+            "followed": true,
+            "name": "Oscar Piastri",
+            "pos": 7,
+            "value": "144"
+          }
+        ]
+      }
+    },
+    {
+      "events": [],
+      "featured": null,
+      "follow": {
+        "kind": "national",
+        "league": "Cricket",
+        "logo": null,
+        "name": "Australia",
+        "sport": "Cricket"
+      },
+      "ladder": null
+    }
+  ],
+  "now": 1793490900000,
+  "scores": "fresh",
+  "spoilerFree": false
+}

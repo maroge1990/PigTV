@@ -1158,3 +1158,71 @@ test('504 S2 Codex round 2: guide recordings and one-club replays hold a schedul
     assert.equal(e.result, null, 'cautious: one club named is enough to hold it back');
     assert.equal(e.watch.recordingId, null, 'but never offered to play');
 });
+
+// ---- 1.4.0 (D2, D3): opponent, home or away, and the stage -----------------------------------------------------------
+
+test('1.4.0 (C-Z): a team event names its opponent, the followed side\'s ground and the stage; null on a neutral ground', async () => {
+    const away = schedEvent(8, NOW + 12 * DAY, { state: 'pre' });
+    away.competitions[0].competitors.reverse(); // ESPN lists the home side first: Arsenal away
+    away.competitions[0].competitors[0].homeAway = 'home'; away.competitions[0].competitors[1].homeAway = 'away';
+    const cup = schedEvent(9, NOW + 14 * DAY, { state: 'pre', slug: 'uefa.champions' });
+    cup.competitions[0].notes = [{ type: 'event', headline: 'Semifinals - 1st Leg' }];
+    const neutral = schedEvent(10, NOW + 16 * DAY, { state: 'pre', slug: 'eng.fa' });
+    neutral.competitions[0].neutralSite = true;
+    neutral.seasonType = { type: 3, name: 'Final' };
+    const out = arsenal(await banners({ schedule: [...sixFinals(), away, cup, neutral] }));
+    const by = (n, slug = 'eng.1') => out.events.find(e => e.id === id(n, slug));
+    assert.deepEqual(['opponent', 'homeAway', 'stage'].map(k => by(7)[k]), ['Opponent 7', 'home', null], 'a league game: no stage');
+    assert.deepEqual(['opponent', 'homeAway', 'stage'].map(k => by(8)[k]), ['Opponent 8', 'away', null]);
+    assert.deepEqual(['opponent', 'homeAway', 'stage'].map(k => by(9, 'uefa.champions')[k]), ['Opponent 9', 'home', 'Semifinals - 1st Leg']);
+    assert.deepEqual(['opponent', 'homeAway', 'stage'].map(k => by(10, 'eng.fa')[k]), ['Opponent 10', null, 'Final']);
+    for (const e of out.events) assert.notEqual(e.opponent, 'Arsenal', 'never the followed team\'s own name');
+});
+
+test('1.4.0 (C-Z): a card the follow\'s side is not known on has no opponent and no ground; a card\'s own stage is kept', async () => {
+    const g = card('espn:soccer/eng.1:c77', NOW + 2 * H, 'scheduled', { stage: '3rd Test' });
+    const out = arsenal(await banners({ schedule: [], games: [g], matches: { [g.id]: [{ name: 'Arsenal', competitor: null }] } }));
+    const e = out.events.find(x => x.id === g.id);
+    assert.equal(e.opponent, null);
+    assert.equal(e.homeAway, null);
+    assert.equal(e.stage, '3rd Test');
+});
+
+test('1.4.0 (C-Z): a card with the follow\'s side known names the other side, its ground unknown without the schedule', async () => {
+    const g = card('espn:soccer/eng.1:c78', NOW + 2 * H, 'scheduled');
+    const out = arsenal(await banners({ schedule: [], games: [g], matches: { [g.id]: [{ name: 'Arsenal', competitor: 0 }] } }));
+    const e = out.events.find(x => x.id === g.id);
+    assert.deepEqual([e.opponent, e.homeAway, e.stage], ['Brentford', null, null]);
+});
+
+test('1.4.0 (C-Z): an F1 driver\'s events carry opponent, homeAway and stage as null', async () => {
+    const out = await banners();
+    const f1 = out.banners.find(b => b.follow.name === 'Oscar Piastri');
+    assert.ok(f1.events.length);
+    for (const e of f1.events) assert.deepEqual([e.opponent, e.homeAway, e.stage], [null, null, null]);
+});
+
+test('1.4.0 (D3): the stage in ESPN\'s words, by league; never markup or a URL', () => {
+    const { stageOf, homeAwayOf } = load('services/sportStage');
+    assert.equal(stageOf({ week: { number: 20 } }, {}, 'australian-football/afl'), 'Round 20');
+    assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, {}, 'football/nfl'), 'Week 5');
+    assert.equal(stageOf({ week: { number: 2 }, seasonType: { type: 3 } }, {}, 'football/nfl'), 'Divisional Round');
+    assert.equal(stageOf({ week: { number: 1 }, seasonType: { type: 1 } }, {}, 'football/nfl'), null, 'preseason: none');
+    assert.equal(stageOf({}, { description: '3rd Test' }, 'cricket/8044'), '3rd Test');
+    assert.equal(stageOf({ seasonType: { name: '2026-27 English Premier League' } }, {}, 'soccer/eng.1'), null);
+    assert.equal(stageOf({ seasonType: { name: 'Round of 16' } }, {}, 'soccer/uefa.champions'), 'Round of 16');
+    assert.equal(stageOf({}, { notes: [{ headline: 'https://evil.example/x' }, { headline: 'Grand Final' }] }, 'australian-football/afl'), 'Grand Final');
+    assert.equal(homeAwayOf({ neutralSite: true }, { homeAway: 'home' }), null);
+    assert.equal(homeAwayOf({}, { homeAway: 'away' }), 'away');
+    assert.equal(homeAwayOf({}, {}), null);
+});
+
+test('1.4.0 (C-O additive): a scoreboard game carries its stage on its card, absent when ESPN gives none', () => {
+    const { normalize } = load('services/sportsScoresEspn');
+    const ev = (extra) => ({ id: 'e1', date: '2026-12-08T10:00Z', ...extra, competitions: [{ id: '501', date: '2026-12-08T10:00Z', status: { type: { state: 'pre' } },
+        competitors: [{ homeAway: 'home', team: { id: '1', displayName: 'Collingwood' } }, { homeAway: 'away', team: { id: '2', displayName: 'North Melbourne' } }] }] });
+    const [a] = normalize({ events: [ev({ week: { number: 20 } })] }, 'AFL', 'australian-football/afl');
+    assert.equal(a.stage, 'Round 20');
+    const [b] = normalize({ events: [ev({})] }, 'AFL', 'australian-football/afl');
+    assert.equal('stage' in b, false);
+});

@@ -335,13 +335,16 @@ function fromCard(g, side, now) {
         aliases: teamAliases({ displayName: c.name, shortDisplayName: c.shortName, abbreviation: c.abbreviation }),
         score: Array.isArray(g.scores) && g.scores[i] !== undefined && g.scores[i] !== null && g.scores[i] !== '' ? String(g.scores[i]) : null, winner: null }));
     return { id: g.id, league: g.league, start: g.start, end: Number.isFinite(g.end) ? g.end : null, status, title: g.title || null,
-        sides: sides.length === 2 ? sides : null, side, venue: null, card: g, scoresKnown: true };
+        sides: sides.length === 2 ? sides : null, side, venue: null, card: g, scoresKnown: true,
+        // 1.4.0 (C-Z): a card says no ground (its order is ESPN's, not home/away); its stage is the collector's (sportStage)
+        homeAway: null, stage: require('./sportStage').clean(g.stage) };
 }
 
 /** A team schedule's games for the followed team (football: under each event's own competition path). */
 function fromSchedule(answer, now, registerImage) {
     const { espnState, edgeKey } = require('./espnState');
     const { cardId } = require('./sportsScoresEspn');
+    const { stageOf, homeAwayOf } = require('./sportStage');
     const football = answer.path.startsWith('soccer/');
     const out = [];
     for (const e of answer.json.events || []) {
@@ -373,7 +376,9 @@ function fromSchedule(answer, now, registerImage) {
         // a final within the last 12 hours that C-R does not hold may be ahead of the account's score delay: no result
         const recent = status === 'finished' && start > now - 12 * HOUR_MS;
         out.push({ id, league: leagueOfPath(path) || (football ? null : answer.league), start, end: null, status, title: null, sides, side,
-            venue: str(c.venue?.fullName) || null, card: null, scoresKnown: !recent });
+            venue: str(c.venue?.fullName) || null, card: null, scoresKnown: !recent,
+            // 1.4.0 (C-Z, D2/D3): the followed side's ground (null on a neutral one) and the game's stage, ESPN's words
+            homeAway: homeAwayOf(c, raw[side]), stage: stageOf(e, c, path) });
     }
     return out;
 }
@@ -428,6 +433,9 @@ function gameEvent(game, { competition, team }) {
         id: game.id,
         name: game.sides ? `${game.sides[0].name} v ${game.sides[1].name}` : game.title,
         short: opp ? opp.abbr || opp.name : null,
+        // 1.4.0 (C-Z, D2/D3): the opponent's name, the followed side's ground ('home' | 'away', null neutral or unknown)
+        // and the game's stage; null when the follow's side is not known (never the followed team's own name)
+        opponent: opp?.name || null, homeAway: opp ? game.homeAway ?? null : null, stage: game.stage ?? null,
         logo: opp?.logo || null,
         start: game.start, end: game.end, status: game.status,
         competition: competition && game.league ? require('./sportCatalog').labelOf(game.league) : null,
@@ -485,7 +493,13 @@ async function teamBanner(follow, ctx, sportLeagues) {
         // winner stay (a winner only counts once the card says finished)
         if (known && fromC.sides) fromC.sides = fromC.sides.map((s, i) => ({ ...s, logo: s.logo || known.sides[i]?.logo || null,
             abbr: s.abbr || known.sides[i]?.abbr || null, aliases: [...(s.aliases || []), ...(known.sides[i]?.aliases || [])], winner: fromC.status === 'finished' ? known.sides[i]?.winner ?? null : null }));
-        if (known) { fromC.venue = known.venue; if (fromC.side === null) fromC.side = known.side; }
+        if (known) {
+            fromC.venue = known.venue;
+            if (fromC.side === null) fromC.side = known.side;
+            // 1.4.0 (C-Z): the schedule's ground holds for its own side only; a card's stage (the scoreboard's) wins
+            fromC.homeAway = fromC.side === known.side ? known.homeAway ?? null : null;
+            fromC.stage = fromC.stage || known.stage || null;
+        }
         games.set(g.id, fromC);
     }
     const competition = sportLeagues.length > 1;
@@ -573,7 +587,7 @@ async function f1Banner(follow, ctx) {
     try { seriesLogo = src.registerImage(F1_LOGO) || null; } catch { seriesLogo = null; }
     const raceEvent = ({ id, name, start, end, status, logo, venue, result, sessions, spans }) => {
         const card = f1Cards.get(id);
-        return { id, name, short: shortRace(name), logo: logo || seriesLogo, start, end: end ?? null, status, competition: null, venue: venue || null,
+        return { id, name, short: shortRace(name), logo: logo || seriesLogo, start, end: end ?? null, status, competition: null, venue: venue || null, opponent: null, homeAway: null, stage: null,
             channel: str(card?.channels?.[0]?.name), result, score: null, ...(card?.recording ? { recording: card.recording } : {}),
             sessions, match: { id, card, start, end: end ?? null, status, names: [], f1: { spans: spans || [[start, end ?? start + 2 * HOUR_MS]], wide: !spans } } };
     };

@@ -129,6 +129,11 @@
     "route": "/api/sports/front",
     "status": 200
   },
+  "sports-front-banners": {
+    "method": "GET",
+    "route": "/api/sports/front/banners",
+    "status": 200
+  },
   "sports-names": {
     "method": "GET",
     "route": "/api/sports/names?league=AFL",
