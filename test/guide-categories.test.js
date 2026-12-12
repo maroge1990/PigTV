@@ -201,6 +201,18 @@ test('a hidden category away for a while keeps its choice through a save made me
     assert.deepEqual(all.map(r => [r.name, r.hidden]), [['Sport', false], ['USA', false], ['Australia', true]]);
 });
 
+test('a category that comes back between the read and the save keeps its choice (1027, Codex round 2)', async () => {
+    const [aus, usa, sport] = [await ref('Australia'), await ref('USA'), await ref('Sport')];
+    assert.equal((await call('PUT', '/api/me/guide-categories', { body: { order: [usa, aus, sport], hidden: [aus] } })).status, 200);
+    await syncWith(PLAYLIST.filter(([, , g]) => g !== 'Australia'));
+    const read = await get('/api/library/categories?all=1'); // what Settings shows: Australia is away
+    assert.deepEqual(names(read), ['USA', 'Sport']);
+    await syncWith(PLAYLIST); // it comes back before the save
+    const res = await call('PUT', '/api/me/guide-categories', { body: { order: [sport, usa], hidden: [] } });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.map(r => [r.name, r.hidden]), [['Sport', false], ['USA', false], ['Australia', true]]);
+});
+
 test('a body without both lists is a 400 and changes nothing (1026, Codex)', async () => {
     const before = (await get('/api/library/guide/version')).version;
     const all = await get('/api/library/categories?all=1');
@@ -222,9 +234,9 @@ test('bad bodies are 400s; unknown and repeated categories are dropped; showing 
     assert.equal((await call('PUT', '/api/me/guide-categories', { body: { order: 'x' } })).status, 400);
     assert.equal((await call('PUT', '/api/me/guide-categories', { body: { order: [{ id: 'x' }], hidden: [] } })).status, 400);
     assert.equal((await call('PUT', '/api/me/guide-categories', { body: [] })).status, 400);
-    const aus = await ref('Australia');
+    const [aus, usa, sport] = [await ref('Australia'), await ref('USA'), await ref('Sport')];
     const res = await call('PUT', '/api/me/guide-categories', {
-        body: { order: [aus, aus, { sourceId: source.id, id: 'No such' }], hidden: [] }
+        body: { order: [aus, aus, { sourceId: source.id, id: 'No such' }, usa, sport], hidden: [] }
     });
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.map(r => [r.name, r.hidden]), [['Australia', false], ['USA', false], ['Sport', false]]);

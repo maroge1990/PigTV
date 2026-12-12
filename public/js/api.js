@@ -132,8 +132,9 @@ const API = {
     // the bare channel id, its number, a /api/logo/ path and now/next; only visible
     // channels are listed.
     library: {
-        categories: () => API.request('GET', '/library/categories'),
-        allCategories: () => API.request('GET', '/library/categories?all=1'), // C-AB: every category, the ones this account hides too (admin pages)
+        // C-AB (1027): every category, the ones this account hides from its Apple TV Guide too: the web's Guide, Live TV
+        // and admin pages name every group the full channel feed lists (the web does not hide categories yet).
+        categories: () => API.request('GET', '/library/categories?all=1'),
         setCategorySport: (sourceId, categoryId, sport) => API.request('PUT', '/library/categories/sport', { sourceId, categoryId, sport }), // 0146 (C-H)
         channels: ({ limit = 200, offset = 0, category = null, search = null } = {}) => {
             const params = [`limit=${limit}`, `offset=${offset}`];

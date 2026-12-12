@@ -93,7 +93,7 @@ const ROWS = [
     { file: 'js/api.js', text: 'authFetch(url, options = {})', why: '0038: web client sends stream auth tokens: authenticated fetch helper for transcode management calls (#64: API.authFetch, the one way)' },
     { file: 'js/api.js', bre: 'streamUrl: (id) => API.withStreamToken', why: '0045: native recording playback contract: web client sends token on recording stream URL' },
     { file: 'js/api.js', bre: 'downloadUrl: (id) => API.withStreamToken', why: '0045: native recording playback contract: web client sends token on recording download URL' },
-    { file: 'js/api.js', bre: 'API.request(\'GET\', \'/library/categories\')', why: '0121: the web reads /api/library (W2.1): api.js has the library helpers' },
+    { file: 'js/api.js', bre: 'API.request(\'GET\', \'/library/categories?all=1\')', why: '0121: the web reads /api/library (W2.1): api.js has the library helpers' },
     { file: 'js/api.js', bre: '/sources/${id}/catalogue?type=live', why: '0121: the web reads /api/library (W2.1): and the Sources catalogue' },
     { file: 'js/api.js', text: 'proxy: {', absent: true, why: '0122: the fork\'s leftovers removed (W2.1): api.js has no proxy helpers' },
     { file: 'js/api.js', bre: 'API.request(\'PUT\', \'/lineup/numbers\', { numbers })', why: '0123: channel-number editor (Settings -> Channel numbers): api.js saves through PUT /api/lineup/numbers' },

@@ -1637,8 +1637,9 @@ anything a sync writes.
 - `PUT /api/me/guide-categories` `{ order: [{ sourceId, id }], hidden: [{ sourceId, id }] }` (any user): the whole list,
   last write wins. Both lists are required (two empty lists reset the account to the provider's order); 400 `{ error }`
   otherwise, changing nothing. `order` is the account's order (shown and hidden); `hidden` the ones it hides; categories
-  the admin does not offer and repeats are dropped. A category away for now (the admin hid it, the provider dropped it)
-  keeps its stored choice and place through the save (1026). Answers the `?all=1` list.
+  the admin does not offer and repeats are dropped. A category the lists do not name (away for now, or back since the
+  client read the list) keeps its stored choice and place (1026, 1027). Answers the `?all=1` list. The web reads `?all=1`
+  for its group names (it does not hide categories yet).
 - The Guide's All, on request: `library/guide` and `library/channels` with `hidden=omit` and no `category` (and, for
   `/channels`, no `search`) leave out the rows in the account's hidden categories; a channel also listed in a shown
   category keeps that row; `total` and cursors follow. Without `hidden=omit` both answer every row as before (1026):

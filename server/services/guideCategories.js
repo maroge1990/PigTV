@@ -136,12 +136,15 @@ function save(userId, body, { isSport } = {}) {
         sent.push({ ...r, hidden: hiddenKeys.has(k) ? 1 : 0 });
     }
     // 1026 (Codex): a category the admin hid or the provider dropped for now is not on the client's list; its stored row
-    // is kept (hidden or not) after the offered category it followed, so it comes back in its place.
+    // is kept (hidden or not) after the sent category it followed, so it comes back in its place. 1027 (Codex round 2):
+    // the same for one the client did not send although it is offered now (it came back after the client read the list):
+    // a row is only replaced by what is sent for it.
+    const sentKeys = new Set(sent.map(r => key(r.sourceId, r.id)));
     const away = new Map(); // anchor key ('' = the start) -> rows
     let anchor = '';
     for (const r of [...storedRows(db, userId).values()].sort((a, b) => a.position - b.position)) {
         const k = key(r.source_id, r.category_id);
-        if (offered.has(k)) { anchor = k; continue; }
+        if (sentKeys.has(k)) { anchor = k; continue; }
         if (!away.has(anchor)) away.set(anchor, []);
         away.get(anchor).push({ sourceId: r.source_id, id: r.category_id, hidden: r.hidden ? 1 : 0 });
     }
@@ -152,9 +155,7 @@ function save(userId, body, { isSport } = {}) {
         place(r);
         (away.get(key(r.sourceId, r.id)) || []).forEach(place);
     }
-    // Rows anchored on a category that is offered but was not sent keep their place at the end.
-    const placed = new Set(rows.map(r => key(r.sourceId, r.id)));
-    for (const [, list] of away) for (const r of list) if (!placed.has(key(r.sourceId, r.id))) { placed.add(key(r.sourceId, r.id)); place(r); }
+
     db.transaction(() => {
         db.prepare('DELETE FROM account_guide_categories WHERE user_id = ?').run(Number(userId));
         const insert = db.prepare(`INSERT INTO account_guide_categories (user_id, source_id, category_id, hidden, position)

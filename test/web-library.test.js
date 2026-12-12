@@ -89,7 +89,8 @@ test('the live sidebar loads categories, every page of channels and the favourit
 
     const urls = requests.map(r => r.url);
     assert.deepEqual(proxied(requests), [], 'nothing through the Xtream-emulation routes');
-    assert.ok(urls.includes('/api/library/categories'));
+    // C-AB (1027, Codex): every category, so a group the account hides on its Apple TV keeps its name here.
+    assert.ok(urls.includes('/api/library/categories?all=1'));
     assert.ok(urls.includes('/api/library/channels?limit=200&offset=0'));
     assert.ok(urls.includes('/api/library/channels?limit=200&offset=200'), 'the second page too');
     assert.ok(urls.includes('/api/library/favourites'));
