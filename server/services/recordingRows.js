@@ -71,38 +71,64 @@ function withEndView(rows) {
 /**
  * 1.3.1 (C-M, additive): each row's `teams`, the two sides of the game it records (`gameId`) in the card's order, each
  * `{ name, logo }` with the badge through the logo cache (null without one); null for a row with no game, or a game the
- * server never held two sides for. Read from `sport_game_teams`, else from the score catalogue, which is then saved there
- * (the catalogue prunes a game 8 days on; a recording outlives it). Never throws: art never stops a list.
+ * server never held two sides for. From what the server holds now (the score catalogue; else, with the collector off, the
+ * fixture schedule read, #282), a badge it lacks kept from the saved copy; else the saved copy (`sport_game_teams`: the
+ * catalogue prunes a game 8 days on, a recording outlives it). Codex 1.3.1 round 1: a copy is saved only when it changed,
+ * every change in one transaction, and a failed save still answers with the sides found. Never throws.
  */
 function withTeams(rows) {
-    const known = new Map();
-    try {
-        const db = getDb();
-        const ids = [...new Set(rows.map(r => r.gameId).filter(id => typeof id === 'string' && id))];
+    const ids = [...new Set(rows.map(r => r.gameId).filter(id => typeof id === 'string' && id))];
+    const answer = new Map();
+    let db = null;
+    try { db = ids.length ? getDb() : null; } catch (e) { db = null; }
+    if (db) {
         const marks = list => list.map(() => '?').join(',');
-        if (ids.length) {
-            for (const r of db.prepare(`SELECT game_id, teams FROM sport_game_teams WHERE game_id IN (${marks(ids)})`).all(...ids)) {
-                try { known.set(r.game_id, JSON.parse(r.teams)); } catch (e) { /* unreadable: read the catalogue again */ }
+        const read = (sql, args) => { try { return db.prepare(sql).all(...args); } catch (e) { return []; } };
+        const saved = new Map();
+        for (const r of read(`SELECT game_id, teams FROM sport_game_teams WHERE game_id IN (${marks(ids)})`, ids)) {
+            let teams = null;
+            try { teams = JSON.parse(r.teams); } catch (e) { teams = null; }
+            if (Array.isArray(teams) && teams.length === 2 && teams.every(t => t && typeof t.name === 'string' && t.name)) saved.set(r.game_id, teams);
+        }
+        const current = new Map();
+        const take = (id, sides) => {
+            if (current.has(id) || !Array.isArray(sides) || sides.length !== 2 || !sides.every(c => c && typeof c.name === 'string' && c.name)) return;
+            current.set(id, sides.map(c => ({ name: c.name, logo: typeof c.logo === 'string' && c.logo ? c.logo : null })));
+        };
+        for (const r of read(`SELECT id, data FROM sports_dashboard_catalog WHERE id IN (${marks(ids)})`, ids)) {
+            try { take(r.id, JSON.parse(r.data).competitors); } catch (e) { /* unreadable */ }
+        }
+        const unheld = ids.filter(id => !current.has(id));
+        if (unheld.length) {
+            // #282: the schedule read's games, projected as the front page's cards are (the same ids and sides)
+            const tails = unheld.map(id => id.slice(id.lastIndexOf(':') + 1));
+            const leagues = read(`SELECT DISTINCT league FROM sport_fixtures WHERE fixture_id IN (${marks(tails)})`, tails).map(r => r.league);
+            if (leagues.length) {
+                const wanted = new Set(unheld);
+                try {
+                    for (const g of require('./sportsFixtures').scheduleGames(db, leagues)) if (wanted.has(g.id)) take(g.id, g.competitors);
+                } catch (e) { /* no fixtures: as none */ }
             }
         }
-        const missing = ids.filter(id => !known.has(id));
-        if (missing.length) {
-            let found = [];
-            try { found = db.prepare(`SELECT id, data FROM sports_dashboard_catalog WHERE id IN (${marks(missing)})`).all(...missing); } catch (e) { found = []; }
-            const save = db.prepare('INSERT OR IGNORE INTO sport_game_teams (game_id, teams, saved_at) VALUES (?, ?, ?)');
-            for (const row of found) {
-                let sides = null;
-                try { sides = JSON.parse(row.data).competitors; } catch (e) { sides = null; }
-                if (!Array.isArray(sides) || sides.length !== 2 || !sides.every(s => s && typeof s.name === 'string' && s.name)) continue;
-                const teams = sides.map(s => ({ name: s.name, logo: typeof s.logo === 'string' && s.logo ? s.logo : null }));
-                save.run(row.id, JSON.stringify(teams), Date.now());
-                known.set(row.id, teams);
-            }
+        const changed = [];
+        for (const id of ids) {
+            const now = current.get(id), before = saved.get(id);
+            const same = now && Array.isArray(before) && before.length === 2 && before.every((t, i) => t && t.name === now[i].name);
+            const teams = now ? now.map((t, i) => ({ name: t.name, logo: t.logo || (same ? before[i].logo || null : null) })) : before;
+            if (!teams) continue;
+            answer.set(id, teams);
+            if (now && JSON.stringify(teams) !== JSON.stringify(before)) changed.push([id, teams]);
         }
-    } catch (e) { /* no teams: null */ }
+        if (changed.length) {
+            try {
+                const save = db.prepare('INSERT OR REPLACE INTO sport_game_teams (game_id, teams, saved_at) VALUES (?, ?, ?)');
+                db.transaction(() => { for (const [id, teams] of changed) save.run(id, JSON.stringify(teams), Date.now()); })();
+            } catch (e) { /* not saved: answered all the same, saved on a later list */ }
+        }
+    }
     const view = teams => Array.isArray(teams) && teams.length === 2
-        ? teams.map(t => ({ name: t.name, logo: t.logo ? channelLogo(t.logo) : null })) : null;
-    return rows.map(r => ({ ...r, teams: view(known.get(r.gameId)) }));
+        ? teams.map(t => ({ name: t.name, logo: typeof t.logo === 'string' && t.logo ? channelLogo(t.logo) : null })) : null;
+    return rows.map(r => ({ ...r, teams: view(answer.get(r.gameId)) }));
 }
 
 module.exports = { programmeImage, channelLogo, withChannelLogo, withImage, withEndView, withTeams };

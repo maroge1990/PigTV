@@ -479,8 +479,9 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - **Recordings name their game's sides (since XXXX, Apple 1.3.1, additive, no flag).** The same rows also carry `teams`:
   `[{ name, logo }, { name, logo }]`, the game's two sides in its card's competitor order, `logo` a logo-cache path
   (`/api/logo/<key>`, as a card's `competitors[].logo`) or null; `null` for a row with no `gameId`, or a game the server
-  never held two sides for (a driver's race, a game pruned before this build saw it). Saved when first listed while the
-  score catalogue holds the game, so it outlives the catalogue's 8 days. Clients draw these sides and badges (the
+  never held two sides for (a driver's race, a game pruned before this build saw it). From the score catalogue, or with
+  scores off the fixture schedule's card (#282); the server keeps a copy (badges included) so it outlives the catalogue's
+  8 days, and a badge the feed drops later stays. Clients draw these sides and badges (the
   recording's art) before matching the title against loaded games. Decode it as optional.
 - **Cancelling (#347, additive, no flag).** While a cancel (`DELETE /api/recordings/scheduled/:id`) is under way (a
   recording stopping first can take seconds), `GET /api/recordings/scheduled` lists that row with `status: "cancelling"`;

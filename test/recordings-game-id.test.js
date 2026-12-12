@@ -122,3 +122,41 @@ test("1.3.1: a game recording and its schedule name the game\x27s two sides with
     db.prepare("DELETE FROM sports_dashboard_catalog WHERE id = ?").run(GAME); // pruned 8 days on
     assert.deepEqual(teamsOf(engine.listRecordings()), teams, "kept after the catalogue lets the game go");
 });
+
+test("1.3.1 Codex round 1: a badge that arrives later is taken, kept through a later omission; fixture-only games; a failed save still answers", async () => {
+    const { getDb } = load("db/sqlite");
+    const db = getDb();
+    load("services/sportsDashboardStore").initSchema(db);
+    const GAME = "espn:soccer/eng.1:777", url = id => `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png`;
+    const put = (logo86) => db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
+        .run(GAME, "EPL", inOneHour, JSON.stringify({ id: GAME, league: "EPL", start: inOneHour,
+            competitors: [{ id: "359", name: "Arsenal", logo: url("359") }, { id: "86", name: "Chelsea", logo: logo86 }] }), Date.now());
+    const s = await schedule({ gameId: GAME });
+    const logos = () => engine.listScheduled().find(x => x.id === s.id).teams.map(t => t.logo);
+    put(null);
+    assert.equal(logos()[1], null);
+    put(url("86"));
+    assert.match(logos()[1], /^\/api\/logo\//, "the badge the catalogue gained later");
+    const badge = logos()[1];
+    put(null);
+    assert.equal(logos()[1], badge, "kept when the catalogue drops it again");
+    db.prepare("DELETE FROM sports_dashboard_catalog WHERE id = ?").run(GAME);
+    assert.equal(logos()[1], badge, "and once the catalogue prunes the game");
+
+    // With the collector off: a fixture card (#282) of the schedule read, the same id the client recorded
+    const FIX = "espn:soccer/eng.1:9001";
+    db.prepare("INSERT OR REPLACE INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)").run("EPL", "9001", inOneHour,
+        JSON.stringify({ id: "9001", source: "soccer/eng.1", start: inOneHour, teams: [{ id: "1", displayName: "Everton", logo: url("1") },
+            { id: "2", displayName: "Fulham", logo: null }] }), Date.now());
+    const f = await schedule({ gameId: FIX });
+    assert.deepEqual(engine.listScheduled().find(x => x.id === f.id).teams?.map(t => t.name), ["Everton", "Fulham"]);
+
+    // A save that fails (the table gone) still answers with what the catalogue holds
+    put(url("86"));
+    db.exec("DROP TABLE sport_game_teams");
+    try {
+        assert.deepEqual(engine.listScheduled().find(x => x.id === s.id).teams.map(t => t.name), ["Arsenal", "Chelsea"]);
+    } finally {
+        db.exec("CREATE TABLE IF NOT EXISTS sport_game_teams (game_id TEXT PRIMARY KEY, teams TEXT NOT NULL, saved_at INTEGER NOT NULL)");
+    }
+});
