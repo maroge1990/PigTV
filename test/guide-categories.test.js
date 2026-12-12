@@ -213,6 +213,15 @@ test('a category that comes back between the read and the save keeps its choice 
     assert.deepEqual(res.body.map(r => [r.name, r.hidden]), [['Sport', false], ['USA', false], ['Australia', true]]);
 });
 
+test('two empty lists reset the account to the provider order, everything shown (1028, Codex fix check)', async () => {
+    const [aus, usa, sport] = [await ref('Australia'), await ref('USA'), await ref('Sport')];
+    assert.equal((await call('PUT', '/api/me/guide-categories', { body: { order: [sport, usa, aus], hidden: [usa] } })).status, 200);
+    const res = await call('PUT', '/api/me/guide-categories', { body: { order: [], hidden: [] } });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.map(r => [r.name, r.hidden]), [['Australia', false], ['USA', false], ['Sport', false]]);
+    assert.deepEqual(names(await get('/api/library/categories')), ['Australia', 'USA', 'Sport']);
+});
+
 test('a body without both lists is a 400 and changes nothing (1026, Codex)', async () => {
     const before = (await get('/api/library/guide/version')).version;
     const all = await get('/api/library/categories?all=1');

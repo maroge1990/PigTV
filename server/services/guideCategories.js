@@ -114,7 +114,8 @@ function refs(value, field) {
  * PUT /api/me/guide-categories { order: [{sourceId, id}], hidden: [{sourceId, id}] }: the whole list, last write wins.
  * `order` is the account's order of its categories (shown and hidden); `hidden` the ones it hides. A category named in
  * neither is shown, after the ordered ones; a hidden one not in `order` goes after them. Names of categories the admin
- * does not offer are dropped. Bumps the account's revision. Returns list(userId, { all: true }).
+ * does not offer are dropped; a stored category the body does not name keeps its choice and place, except that two
+ * empty lists reset the account to the provider's order. Bumps the account's revision. Returns list(userId, { all: true }).
  */
 function save(userId, body, { isSport } = {}) {
     // 1026 (Codex): both lists are required, so an empty or misspelt body never wipes the account's choice.
@@ -138,11 +139,13 @@ function save(userId, body, { isSport } = {}) {
     // 1026 (Codex): a category the admin hid or the provider dropped for now is not on the client's list; its stored row
     // is kept (hidden or not) after the sent category it followed, so it comes back in its place. 1027 (Codex round 2):
     // the same for one the client did not send although it is offered now (it came back after the client read the list):
-    // a row is only replaced by what is sent for it.
+    // a row is only replaced by what is sent for it. 1028 (Codex fix check): two empty lists are the reset, so nothing
+    // stored is kept then.
+    const reset = order.length === 0 && hidden.length === 0;
     const sentKeys = new Set(sent.map(r => key(r.sourceId, r.id)));
     const away = new Map(); // anchor key ('' = the start) -> rows
     let anchor = '';
-    for (const r of [...storedRows(db, userId).values()].sort((a, b) => a.position - b.position)) {
+    for (const r of reset ? [] : [...storedRows(db, userId).values()].sort((a, b) => a.position - b.position)) {
         const k = key(r.source_id, r.category_id);
         if (sentKeys.has(k)) { anchor = k; continue; }
         if (!away.has(anchor)) away.set(anchor, []);
