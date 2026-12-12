@@ -87,7 +87,7 @@ const WORKER = path.join(__dirname, 'shareFsWorker.js');
 // The worker's own calls, in a child of this run's: `protect` first when asked (a finished recording made read-only, as
 // the first byte-range request does, so that request does not change the change time afterwards), then the version as
 // JSON on stdout; an error's code on stderr.
-const VERSION_SCRIPT = "const w=require(process.argv[1]);const f=process.argv[2];if(process.argv[3]==='protect'){let ok=false;try{ok=w.run('protect',f)===true}catch(e){}if(!ok){process.stderr.write('NOT_PROTECTED');process.exit(4)}}let v;try{v=w.run('version',f)}catch(e){process.stderr.write(String(e&&e.code||'error').slice(0,40));process.exit(3)}process.stdout.write(JSON.stringify(v===undefined?null:v))";
+const VERSION_SCRIPT = "const w=require(process.argv[1]);const fs=require('fs');const f=process.argv[2];const no=(c,x)=>{process.stderr.write(String(c).slice(0,40));process.exit(x)};if(process.argv[3]==='protect'){try{w.run('protect',f)}catch(e){}let st;try{st=fs.statSync(f,{bigint:true})}catch(e){if(e.code==='ENOENT'){process.stdout.write('null');process.exit(0)}no(e&&e.code||'error',3)}if(st.mode&0o222n)no('NOT_PROTECTED',4);process.stdout.write(JSON.stringify(w.versionOfStat(st)));process.exit(0)}let v;try{v=w.run('version',f)}catch(e){no(e&&e.code||'error',3)}process.stdout.write(JSON.stringify(v===undefined?null:v))";
 const statBusy = () => Object.assign(new Error('too many source checks'), { code: 'THUMBS_BUSY', busy: true, reason: 'busy' });
 // The file could not be made read-only: a snapshot now would be made stale by the first byte-range request's protect.
 // Retryable (not remembered, no try spent); the next attempt tries again.
@@ -107,8 +107,13 @@ const versionsInFlight = new Map();   // file -> the check every request for it 
 async function sourceVersion(file, signal = null, { job = null, protect = false } = {}) {
     const shareFs = require('./shareFs');
     if (require('./recordingSegments').ioFor(file) === shareFs.local) {
-        if (protect && (await shareFs.local.protect(file).catch(() => false)) !== true) throw notProtected();
-        return shareFs.local.version(file);
+        if (!protect) return shareFs.local.version(file);
+        // As on the share: the version of the very stat that shows the write bits clear.
+        await shareFs.local.protect(file).catch(() => false);
+        let st;
+        try { st = await fsp.stat(file, { bigint: true }); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+        if (st.mode & 0o222n) throw notProtected();
+        return require('./shareFsWorker').versionOfStat(st);
     }
     const joined = !(signal || job || protect) && versionsInFlight.get(file);
     if (joined) return joined;
@@ -128,6 +133,7 @@ async function statChild(file, signal, job, protect) {
     try {
         code = await runChild(process.execPath, ['-e', VERSION_SCRIPT, WORKER, file, protect ? 'protect' : ''], {
             signal: signal || new AbortController().signal, timeoutMs: tuning.statTimeoutMs, spawn: deps.statSpawn, job,
+            sourceCheck: true,
             onExit: () => {
                 statChildren--;
                 const left = (statAlive.get(file) || 1) - 1;
@@ -219,6 +225,8 @@ async function status(rec) {
         if (clock() - at < FAILED_MEMORY_MS) return { state: 'failed' };
         failedAt.delete(id);
     }
+    // Its source check still alive (stalled past its deadline): a run could not start, so busy rather than idle.
+    if (statAlive.get(rec.file_path) > 0) throw statBusy();
     return { state: 'idle' };
 }
 
@@ -447,7 +455,7 @@ async function removeDir(dir) {
  * past `timeoutMs`, or when `check()` names a reason. A child still alive `killGraceMs` after SIGKILL rejects with
  * { abandoned: true, exited }: the caller keeps what the child writes into until `exited` resolves.
  */
-function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job, spawn = deps.spawn, onExit = null }) {
+function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job, spawn = deps.spawn, onExit = null, sourceCheck = false }) {
     return new Promise((resolve, reject) => {
         const none = (err) => { if (onExit) onExit(); reject(err); }; // no child was started
         if (signal.aborted) return none(failure('stopped'));
@@ -490,7 +498,7 @@ function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job
             try { proc.kill('SIGKILL'); } catch (e) { /* gone */ }
             grace = setTimeout(() => {
                 if (gone) return;
-                abandoned.add(proc);
+                if (!sourceCheck) abandoned.add(proc); // a source check counts under its own limits (statAlive, maxStatChildren)
                 console.warn(`[Thumbs] A preview run did not end ${Math.round(tuning.killGraceMs / 1000)} s after it was stopped (${why}); it is left to end (${abandoned.size} such)`);
                 finish(() => reject(Object.assign(stopped(why), { abandoned: true, exited })));
             }, tuning.killGraceMs);
@@ -576,6 +584,7 @@ function generate(id, job = { automatic: false }) {
         await fsp.mkdir(root(), { recursive: true });
         const room = await enforceBudget({ reserve: estimate, gate });
         if (room.refused) throw busy(room.refused);
+        admitted(); // a pass that lost admission is not a budget failure
         if (!room.fits) throw failure('no room'); // a real budget failure (remembered)
         if (signal.aborted) return false;
         admitted();
@@ -618,6 +627,7 @@ function generate(id, job = { automatic: false }) {
             // Its own earlier folder is replaced, so it is not counted; anything else may make room. No room: not published.
             const fit = await enforceBudget({ reserve: bytes, ignoreId: id, skip: partial, gate });
             if (fit.refused) throw busy(fit.refused);
+            admitted(); // a pass that lost admission is not a budget failure
             if (!fit.fits) throw failure('over budget');
             admitted();
             // The source and its row once more, after the budget pass: a file replaced meanwhile is not published.

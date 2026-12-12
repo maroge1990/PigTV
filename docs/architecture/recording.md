@@ -247,9 +247,12 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   is read in process. A slot is taken before each such child and given back when it exits: at most 4 alive, stalled
   ones included (beyond that a manifest or sheet ask is a 503 `busy`); asks for the same file share one child, and while
   a child for a file has not exited (stalled past its deadline too) no other is started for it: asks and runs for it
-  are a 503 `busy`. A run's own snapshot first makes the file read-only (the shareFs `protect` the first byte-range
-  request does), so that request does not change the change time afterwards and the previews and their URLs stay
-  valid; a file that could not be confirmed read-only is not snapshotted (retryable, no try spent). Any other file or version since (prepared, compressed, replaced with the same size
+  are a 503 `busy` (a recording with nothing made yet too, never a 202 that cannot start). Source-check children count
+  under these limits only, never toward the 2 abandoned encoder/probe children that stop new runs. A run's own snapshot
+  first makes the file read-only (the shareFs `protect` the first byte-range request does), so that request does not
+  change the change time afterwards and the previews and their URLs stay valid; its version comes from the very stat
+  that shows the write bits clear (share and appdata alike), and a file not confirmed read-only is not snapshotted
+  (retryable, no try spent). Any other file or version since (prepared, compressed, replaced with the same size
   and mtime) makes them stale, made again on the next ask. Just before publication the version and the row's path are
   read again: a source changed during the run publishes nothing, and is not remembered as a failure. A share that does
   not answer is a 503 and tried again on the next ask; any other failure is remembered 10 minutes.
@@ -279,7 +282,8 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   of the last playback request. That admission (automatic admission, the quiet period, a recording in progress, a
   schedule due within 5 minutes) is checked when the tick queues it, when it leaves the queue, after each await, before
   each child (source check and ffmpeg), before each eviction of a budget pass and after it, and right before the swap;
-  after the last budget pass the source's version and row are read again. Refused anywhere: the partial is discarded,
+  after the last budget pass the source's version and row are read again. A budget pass that did not fit is a failure
+  only if admission still holds after it. Refused anywhere: the partial is discarded,
   nothing more is evicted, nothing is published, no try is spent and it stays wanted.
 - **Admission**: never while a capture runs (an ask then is a 503 `busy`). Resolving `/:id/playback` (the fallback for
   older recordings) starts a run 60 s later (the first pictures of playback are not contended), and only if no capture,

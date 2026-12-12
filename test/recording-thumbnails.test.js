@@ -1249,3 +1249,98 @@ test('completion runs: a source that cannot be made read-only is not snapshotted
         assert.equal((await get(ready.body.sheets[0])).status, 200);
     } finally { thumbs._setStatSpawn(null); }
 });
+
+// Codex fix check of 8622d668.
+/** A source-check spawn whose children for `files` never close (stuck in the kernel) until released. */
+function stallChecks(files) {
+    const stuck = [];
+    thumbs._setStatSpawn((cmd, args, opts) => {
+        if (!files.includes(args[3])) return childProcess.spawn(cmd, args, opts);
+        const p = new EventEmitter();
+        p.stdout = new EventEmitter(); p.stderr = new EventEmitter(); p.pid = 434343;
+        p.kill = () => true;
+        stuck.push(p);
+        return p;
+    });
+    return { stuck, release: () => { for (const p of stuck) p.emit('close', null); thumbs._setStatSpawn(null); } };
+}
+
+test('completion runs: playback during a final budget pass that cannot fit is not a remembered failure and spends no try', async () => {
+    fs.rmSync(ROOT, { recursive: true, force: true });
+    thumbs.tuning.quietMs = 60 * 1000;
+    thumbs.tuning.maxAutoTries = 1;
+    thumbs.tuning.sheetMaxBytes = 512 * 1024;
+    process.env.PIGTV_THUMBS_MAX_MB = '3.5';
+    thumbs._setVersion(async () => 'v1');
+    const x = makeRecording();
+    const X = path.join(ROOT, `rec-${x.id}`);
+    let tried = false;
+    thumbs._setRemover((p) => {
+        if (p !== X) return fs.rmSync(p, { recursive: true, force: true });
+        tried = true; thumbs.foreground(); throw Object.assign(new Error('busy'), { code: 'EBUSY' }); // fails, as playback begins
+    });
+    setBehaviour({ sheets: 4, bytes: 450 * 1024, delayMs: 300 });
+    const r = await wantedRecording();
+    assert.equal(await thumbs.processCompleted(), r.id);
+    await until(() => starts().length === 1, 'its ffmpeg runs');
+    madeFolder(x.id, 2000 * 1024, Date.UTC(2020, 0, 1)); // now the result fits only if this goes, and it cannot
+    await until(() => tried, 'the last pass tried a removal');
+    await wait(400);
+    assert.equal(fs.existsSync(path.join(ROOT, `rec-${r.id}`)), false, 'not published');
+    thumbs._setRemover(null);
+    clockOffset += 61 * 1000;
+    setBehaviour({ sheets: 1, bytes: 1000 });
+    await until(async () => (await thumbs.processCompleted()) === r.id, 'no failure remembered, its one try unspent', 3000);
+    await until(() => fs.existsSync(path.join(ROOT, `rec-${r.id}`, 'manifest.json')), 'made');
+});
+
+test('a recording with nothing made whose first source check is stalled answers 503 busy, not 202 forever', async () => {
+    thumbs.tuning.statTimeoutMs = 150;
+    thumbs.tuning.killGraceMs = 150;
+    const r = makeRecording();
+    const stall = stallChecks([r.file]);
+    try {
+        assert.equal((await get(`/api/recordings/${r.id}/thumbnails`)).status, 202, 'the first ask starts it');
+        await wait(600); // its check timed out and was abandoned, still alive
+        const answers = [];
+        for (let i = 0; i < 4; i++) { answers.push(await get(`/api/recordings/${r.id}/thumbnails`)); await wait(50); }
+        const last = answers.slice(1);
+        for (const a of last) {
+            assert.equal(a.status, 503);
+            assert.equal(a.headers.get('retry-after'), '10');
+            assert.equal(a.body.status, 'busy');
+        }
+        assert.equal(stall.stuck.length, 1, 'no second check of that file');
+    } finally { stall.release(); }
+});
+
+test('stalled source checks on two other files do not block a healthy recording\'s run', async () => {
+    thumbs.tuning.statTimeoutMs = 150;
+    thumbs.tuning.killGraceMs = 150;
+    const [a, b, ok] = [makeRecording(), makeRecording(), makeRecording()];
+    const stall = stallChecks([a.file, b.file]);
+    try {
+        for (const r of [a, b]) await get(`/api/recordings/${r.id}/thumbnails`);
+        await wait(800); // both abandoned, never exited
+        assert.equal(stall.stuck.length, 2);
+        assert.equal((await get(`/api/recordings/${ok.id}/thumbnails`)).status, 202, 'not refused as stuck');
+        await readyAnswer(ok.id);
+    } finally { stall.release(); }
+});
+
+test('the snapshot\'s version is that of the stat that showed it read-only: a writable replacement in between is not snapshotted', async () => {
+    const r = await wantedRecording();
+    fs.chmodSync(r.file, 0o644);
+    const preload = path.join(sandbox, 'swap-after-protect.js');
+    // After protect has made the file read-only and checked it (its two stats), a writable file replaces it.
+    fs.writeFileSync(preload, `const fs = require('fs'); const f = process.argv[2]; const stat = fs.statSync; let n = 0, done = false;
+fs.statSync = function (...a) { const r = stat.apply(fs, a); if (!done && a[0] === f && ++n === 2) { done = true; fs.writeFileSync(f + '.swap', 'replaced'); fs.chmodSync(f + '.swap', 0o644); fs.renameSync(f + '.swap', f); } return r; };
+`);
+    thumbs._setStatSpawn((cmd, args, opts) => childProcess.spawn(cmd, ['-r', preload, ...args], opts));
+    try {
+        assert.equal(await thumbs.processCompleted(), r.id);
+        await wait(800);
+        assert.equal(fs.existsSync(path.join(ROOT, `rec-${r.id}`)), false, 'nothing published from the writable replacement');
+        assert.equal(starts().length, 0, 'no ffmpeg');
+    } finally { thumbs._setStatSpawn(null); }
+});
