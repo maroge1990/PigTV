@@ -73,7 +73,7 @@ function rosterId(league, name) {
  * 1 (medium): the team is looked up in each of `leagues`' stored rosters in turn (the follow's own league first), the
  * schedule read in the first that holds it, so a follow is not lost when the first league's roster lacks the team.
  */
-async function teamSchedule(leagues, name, now) {
+async function teamSchedule(leagues, name, now, { cachedOnly = false, waitMs } = {}) {
     let league = null, teamId = null;
     for (const l of [...new Set(leagues)].filter(teamLeague)) {
         teamId = rosterId(l, name);
@@ -82,15 +82,16 @@ async function teamSchedule(leagues, name, now) {
     if (!teamId) return null;
     const path = pathsOf(league)[0];
     const base = require('./sportsScoresEspn').BASE; // ends with '/'
-    if (path.startsWith('soccer/')) {
-        const entry = await schedules.get(`soccer/all|${teamId}`, now, () => footballSchedule(base, path, teamId, league));
+    // Codex round 2 on 1.4.3: `cachedOnly` answers from the cache alone (any age, never a read); `waitMs` bounds a cold wait
+    const read = async (key, build) => {
+        const entry = cachedOnly ? schedules.peek(key) : await schedules.get(key, now, build, Number.isFinite(waitMs) ? { waitMs } : {});
         return entry ? entry.value : null;
-    }
-    const entry = await schedules.get(`${path}|${teamId}`, now, async () => {
+    };
+    if (path.startsWith('soccer/')) return read(`soccer/all|${teamId}`, () => footballSchedule(base, path, teamId, league));
+    return read(`${path}|${teamId}`, async () => {
         const r = await fetcher.get(`${base}${path}/teams/${teamId}/schedule`);
         return r?.ok && Array.isArray(r.json?.events) ? { json: r.json, path, teamId, league } : null;
     });
-    return entry ? entry.value : null;
 }
 
 /**
@@ -154,7 +155,7 @@ function defaultSources({ userId, now, events, ended }) {
         gameRules: () => require('./recordingRules').gameRules(),
         catalogNames: (id) => require('./sportDue').catalogNames(id),
         catalogWords: (prefixes) => require('./sportDue').catalogWords(prefixes),
-        schedule: (leagues, name) => (fixturesOn() ? teamSchedule(leagues, name, now) : null),
+        schedule: (leagues, name, opts) => (fixturesOn() ? teamSchedule(leagues, name, now, opts) : null),
         nextSeason: (answer) => (fixturesOn() ? nextSeasonStart(answer, now) : null),
         leaguePage: (league) => (fixturesOn() ? require('./sportPageLeague').page(league, now, { registerImage, coldWaitMs: WAIT_MS }) : null),
         nflPage: () => (fixturesOn() ? require('./sportPageNFL').page(now, { registerImage, coldWaitMs: WAIT_MS }) : null),
@@ -821,21 +822,69 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
  * banners read, through the same cache), for a 'game' rule on a game the catalogue does not hold yet:
  * { id, league, start, status, title ("Crystal Palace v Arsenal") }, or null when no followed team's schedule lists it.
  */
-async function scheduleGame({ userId, gameId, now = Date.now(), sources = null }) {
+const SCHEDULE_DEADLINE_MS = 8000; // Codex round 2 on 1.4.3: the whole check, every followed team's schedule
+const SCHEDULE_READS = 4; // cold schedule reads at once
+
+/**
+ * Codex round 2 on 1.4.3 (medium): the check read each team's schedule in turn, each a cold read of up to seconds, so a
+ * household following many teams waited tens of seconds. Now: every team's cached schedule first (no read), then the
+ * rest at most SCHEDULE_READS at once, all within one deadline for the request. A read the deadline cut short leaves the
+ * game unknown: an error with code SCHEDULE_PENDING (retryable: the reads carry on and fill the cache), never a null that
+ * would refuse the rule.
+ */
+async function scheduleGame({ userId, gameId, now = Date.now(), sources = null, deadlineMs = SCHEDULE_DEADLINE_MS, reads = SCHEDULE_READS }) {
     if (userId === null || userId === undefined || !GAME_ID_RE.test(String(gameId || ''))) return null;
     const src = { ...defaultSources({ userId, now }), ...(sources || {}) };
     const prefs = src.follows();
+    const teams = [];
     for (const s of prefs?.sports || []) {
         const leagues = [...new Set(s.leagues || [])].filter(teamLeague);
-        if (!leagues.length) continue;
-        for (const name of s.teams || []) {
-            let answer = null;
-            try { answer = await src.schedule(leagues, name); } catch (err) { console.warn('[Sports] banners: team schedule:', err.message); }
-            if (!answer) continue;
-            const g = fromSchedule(answer, now, () => null).find(x => x.id === gameId);
-            if (g) return { id: g.id, league: g.league, start: g.start, status: g.status,
-                title: g.sides ? `${g.sides[0].name} v ${g.sides[1].name}` : null };
+        if (leagues.length) for (const name of s.teams || []) teams.push({ leagues, name });
+    }
+    const found = (answer) => {
+        const g = answer ? fromSchedule(answer, now, () => null).find(x => x.id === gameId) : null;
+        return g ? { id: g.id, league: g.league, start: g.start, status: g.status, title: g.sides ? `${g.sides[0].name} v ${g.sides[1].name}` : null } : null;
+    };
+    const ask = async (team, opts) => {
+        try { return await src.schedule(team.leagues, team.name, opts); } catch (err) { console.warn('[Sports] banners: team schedule:', err.message); return null; }
+    };
+    // the cached schedules first: no read
+    const cold = [];
+    for (const team of teams) {
+        const hit = found(await ask(team, { cachedOnly: true }));
+        if (hit) return hit;
+        cold.push(team);
+    }
+    if (!cold.length) return null;
+    const until = Date.now() + deadlineMs;
+    let answer = null, cut = false, next = 0;
+    let settle;
+    const done = new Promise(resolve => { settle = resolve; });
+    let running = 0;
+    const launch = () => {
+        while (!answer && running < reads && next < cold.length) {
+            const team = cold[next++];
+            running++;
+            ask(team, { waitMs: Math.max(0, until - Date.now()) }).then((value) => {
+                running--;
+                if (answer) return;
+                const hit = found(value);
+                if (hit) { answer = hit; settle(); return; }
+                if (!value && Date.now() >= until) cut = true; // the wait ran out with the read still under way
+                if (next < cold.length && Date.now() < until) launch();
+                else if (!running) settle();
+            });
         }
+    };
+    launch();
+    let timer;
+    await Promise.race([done, new Promise(resolve => { timer = setTimeout(() => { cut = true; resolve(); }, deadlineMs + 50); })]);
+    clearTimeout(timer);
+    if (answer) return answer;
+    if (cut || next < cold.length || running) {
+        const err = new Error('the team schedules did not all answer in time');
+        err.code = 'SCHEDULE_PENDING';
+        throw err;
     }
     return null;
 }

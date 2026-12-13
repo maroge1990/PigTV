@@ -897,7 +897,14 @@ router.post('/rules', async (req, res) => {
         let scheduled = null;
         if (gameId && !require('../services/sportsDashboard').store().game(gameId)) {
             try { scheduled = await require('../services/sportFrontBanners').scheduleGame({ userId: req.user?.id ?? null, gameId }); }
-            catch (err) { console.warn('[Rules] team schedule unreadable:', err.message); scheduled = null; }
+            catch (err) {
+                // Codex round 2 on 1.4.3 (medium): the schedules did not all answer in time: no rule, and try again (the
+                // reads carry on and fill the cache)
+                if (err.code === 'SCHEDULE_PENDING') {
+                    return res.status(503).set('Retry-After', '5').json({ error: 'The team schedules are still loading. Try again in a moment.' });
+                }
+                console.warn('[Rules] team schedule unreadable:', err.message); scheduled = null;
+            }
         }
         const result = rules.create(body, req.user?.id ?? null, { scheduled });
         if (result.error) return res.status(400).json({ error: result.error });

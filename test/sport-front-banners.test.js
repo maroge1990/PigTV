@@ -1349,6 +1349,41 @@ test('1.4.3 item 19: a team schedule\'s game weeks ahead is recordable, and sche
     assert.equal(await scheduleGame({ userId: 1, gameId: farId, now: NOW, sources: { ...s, follows: () => prefs({ sports: [] }) } }), null, 'no followed team');
 });
 
+// Codex round 2 on 1.4.3 (medium): scheduleGame read each followed team's schedule in turn, each a cold read of up to
+// seconds. Now cached schedules first, then at most four reads at once inside one deadline; a deadline that cuts the
+// check short is a retryable error, never "not listed".
+test('Codex round 2: scheduleGame reads cached schedules first, then at most four at once, within one deadline', async () => {
+    const { scheduleGame } = load('services/sportFrontBanners');
+    const far = schedEvent(8, NOW + 20 * DAY, { state: 'pre' });
+    far.competitions[0].id = '7408';
+    const farId = 'espn:soccer/eng.1:7408';
+    const teams = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8'];
+    const follows = () => ({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams }] });
+    const race = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('no answer within 3 s')), 3000))]);
+    // cold: the game is in T8's schedule; every read takes 40 ms
+    let open = 0, most = 0, cold = 0;
+    const slow = { ...sources(), follows, schedule: async (leagues, name, opts) => {
+        if (opts?.cachedOnly) return null;
+        cold++; open++; most = Math.max(most, open);
+        await new Promise(r => setTimeout(r, 40));
+        open--;
+        return scheduleAnswer(name === 'T8' ? [far] : sixFinals());
+    } };
+    assert.equal((await race(scheduleGame({ userId: 1, gameId: farId, now: NOW, sources: slow })))?.id, farId);
+    assert.ok(most > 1 && most <= 4, `reads at once: ${most}`);
+    // cached: found without a read
+    cold = 0;
+    const cached = { ...slow, schedule: async (leagues, name, opts) => (opts?.cachedOnly ? (name === 'T5' ? scheduleAnswer([far]) : null) : (cold++, null)) };
+    assert.equal((await race(scheduleGame({ userId: 1, gameId: farId, now: NOW, sources: cached })))?.id, farId);
+    assert.equal(cold, 0, 'no read when a cached schedule lists it');
+    // a read the deadline cuts short: retryable, never "not listed"
+    const stuck = { ...slow, schedule: (leagues, name, opts) => (opts?.cachedOnly ? null
+        : new Promise(r => setTimeout(() => r(name === 'T3' ? null : scheduleAnswer(sixFinals())), name === 'T3' ? opts?.waitMs ?? 5000 : 5))) };
+    await assert.rejects(race(scheduleGame({ userId: 1, gameId: farId, now: NOW, sources: stuck, deadlineMs: 100 })), (err) => err.code === 'SCHEDULE_PENDING');
+    // every schedule answered, none lists it: not listed
+    assert.equal(await race(scheduleGame({ userId: 1, gameId: farId, now: NOW, sources: { ...slow, schedule: async (l, n, o) => (o?.cachedOnly ? null : scheduleAnswer(sixFinals())) } })), null);
+});
+
 // #380 (1043, Codex round 1 high on Apple 1.4.2): a game ahead with no recording says whether Record can make its rule
 // (the catalogue holds it) and the rule it has; any other event carries neither.
 test('#380: a game ahead says whether Record can save its rule, and the rule it has', () => {

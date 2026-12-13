@@ -439,3 +439,20 @@ test('Codex round 2 (medium): a kickoff moved past the original cutoff keeps its
         assert.equal(fixtures.neededLeagues(undefined, { now: moved + 37 * H }).has('FA Cup'), false, 'until the rule is spent');
     } finally { t.mock.timers.reset(); rules.remove(made.rule.id); }
 });
+
+// Codex round 2 on 1.4.3 (medium): a team schedule check the deadline cut short refused the rule as unknown (400). Now a
+// retryable 503, and no rule is saved.
+test('Codex round 2 (medium): a schedule check cut short by its deadline answers 503 (retry), and saves no rule', async () => {
+    const banners = load('services/sportFrontBanners');
+    const original = banners.scheduleGame;
+    banners.scheduleGame = async () => { const err = new Error('late'); err.code = 'SCHEDULE_PENDING'; throw err; };
+    const gid = 'espn:soccer/eng.1:740004';
+    try {
+        const res = await fetch(`${base}/api/recordings/rules`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ kind: 'game', gameId: gid }) });
+        assert.equal(res.status, 503);
+        assert.equal(res.headers.get('retry-after'), '5');
+        assert.match((await res.json()).error, /try again/i);
+        assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM recording_rules WHERE game_id = ?').get(gid).n, 0, 'no rule saved');
+    } finally { banners.scheduleGame = original; }
+});

@@ -73,7 +73,10 @@ function createPageCache({ label, ttlOf, coldWaitMs, maxEntries = Infinity }) {
 
     function reset() { entries.clear(); refreshing.clear(); renewedAt.clear(); generation++; }
 
-    return { get, renew, reset, inFlight: () => refreshing.size, size: () => entries.size };
+    /** Codex round 2 on 1.4.3: the entry held for `key`, fresh or stale, never building one; null without one. */
+    const peek = (key) => entries.get(key) || null;
+
+    return { get, renew, reset, peek, inFlight: () => refreshing.size, size: () => entries.size };
 }
 
 module.exports = { createPageCache, RENEW_GAP_MS };
