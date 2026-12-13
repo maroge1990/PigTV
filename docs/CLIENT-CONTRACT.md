@@ -439,8 +439,9 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     for its listing (`upcoming` 0) at the game's time (Apple 1.4.2's Coming up: "Waiting for a channel"). Since 1043
     (additive) it also carries `waiting` (Bool): true only while the rule is on, has nothing scheduled, has never acted
     (a schedule it made and the viewer cancelled is not made again) and its game is known, still to start and not
-    cancelled or postponed. A client lists a game as waiting by `waiting`, never by `upcoming` 0 alone. Other kinds
-    never carry these.
+    cancelled or postponed. A client lists a game as waiting by `waiting`, never by `upcoming` 0 alone (C-R's
+    `recordWhenListed` follows it too since 1043). A POST for a game whose rule is off switches it on; a game the
+    collector says is cancelled or postponed answers 400. Other kinds never carry these.
 - `PUT /api/recordings/rules/:id` `{enabled?, newOnly?, preBufferMin?, postBufferMin?}` → the rule; 404 unknown.
 - `DELETE /api/recordings/rules/:id` → `{success, cancelled}`: its schedules that have not started are cancelled; one
   recording now, and everything recorded, stays.

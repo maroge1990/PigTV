@@ -380,8 +380,10 @@ async function withRecordings(games, { userId = null, now = Date.now() } = {}) {
     }
     try {
         // #234: a game waiting for its listing to be recorded (a 'game' rule, nothing scheduled yet) says so on its card.
-        const waiting = new Map(require('./recordingRules').list().filter(r => r.kind === 'game' && r.enabled && r.gameId).map(r => [r.gameId, r.id]));
-        for (const g of games) if (!g.recording && waiting.has(g.id)) g.recordWhenListed = { ruleId: waiting.get(g.id) };
+        // 1043 (Codex fix check, medium): by the rule's `waiting`: never once the rule has acted (a schedule the viewer
+        // cancelled is not made again) or the game is off
+        const rules = require('./recordingRules').gameRules();
+        for (const g of games) if (!g.recording && rules.get(g.id)?.waiting) g.recordWhenListed = { ruleId: rules.get(g.id).id };
     } catch (err) { console.warn('[Sports] recordings on the front page:', err.message); } // the page without them
 }
 

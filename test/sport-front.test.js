@@ -310,6 +310,10 @@ test('front: #234: a game waiting for its listing to be recorded carries recordW
     assert.ok(made.rule, JSON.stringify(made));
     const card = (await front()).games.find(c => c.id === id);
     assert.deepEqual(card.recordWhenListed, { ruleId: made.rule.id });
+    // 1043 (Codex fix check): by the rule's waiting: once it has acted (the viewer cancelled what it made), not again
+    const sqlite = require(path.join(sandbox, 'server', 'db/sqlite'));
+    sqlite.getDb().prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, ?)').run(made.rule.id, `game:${id}`, null, now);
+    assert.equal((await front()).games.find(c => c.id === id).recordWhenListed, undefined, 'acted on: not waiting');
     rules.remove(made.rule.id);
     assert.equal((await front()).games.find(c => c.id === id).recordWhenListed, undefined);
     clearGames();

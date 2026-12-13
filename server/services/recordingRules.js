@@ -70,6 +70,11 @@ function gameState(r, pending, now = Date.now()) {
     return { gameStart, gameEnd, waiting };
 }
 
+/** 1043 (fix check): the collector says the game is cancelled or postponed. */
+function gameClosed(gameId) {
+    try { return CLOSED.includes(require('./sportsDashboard').store().latest(gameId)?.data?.state); } catch (e) { return false; }
+}
+
 function shape(r) {
     if (!r) return null;
     const pending = db().prepare(`SELECT COUNT(*) AS n FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'recording')`).get(r.id).n;
@@ -116,6 +121,8 @@ function validate(body = {}) {
         if (typeof body.gameId !== 'string' || !GAME_ID_RE.test(body.gameId)) return { error: 'a game rule needs gameId, a sport card\'s id' };
         game = require('./sportsDashboard').store().game(body.gameId); // 1043: by its id
         if (!game) return { error: 'that game is not known (yet): try again once it is on the Sport page' };
+        // 1043 (Codex fix check, medium): never a rule for a game the collector says is off
+        if (gameClosed(game.id)) return { error: 'that game is cancelled or postponed' };
         // 0467 (0465 Codex round 1, medium): always the catalogue's title; a game is one rule (by game_id, below)
         match = String(game.title || game.id).replace(/\s+/g, ' ').trim().slice(0, MAX_MATCH);
     }
@@ -152,7 +159,12 @@ function create(body, userId = null) {
     if (error) return { error };
     if (rule.kind === 'game') {
         const one = db().prepare(`SELECT id FROM recording_rules WHERE kind = 'game' AND game_id = ?`).get(rule.game_id);
-        if (one) return { rule: get(one.id), existing: true };
+        if (one) {
+            // 1043 (Codex round 2 on Apple 1.4.2): Record on a game whose rule was switched off switches it on, never a
+            // success that leaves it off
+            db().prepare(`UPDATE recording_rules SET enabled = 1 WHERE id = ? AND enabled = 0`).run(one.id);
+            return { rule: get(one.id), existing: true };
+        }
     }
     if (db().prepare('SELECT COUNT(*) AS n FROM recording_rules').get().n >= MAX_RULES) return { error: `at most ${MAX_RULES} rules` };
     const same = db().prepare(`SELECT id FROM recording_rules WHERE kind = ? AND lower(match) = lower(?) AND
@@ -621,4 +633,4 @@ function evaluateIfDue(now = Date.now()) {
     return evaluate({ now });
 }
 
-module.exports = { list, get, gameRules, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+module.exports = { list, get, gameRules, gameClosed, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };

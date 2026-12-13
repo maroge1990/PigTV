@@ -243,8 +243,15 @@ test('#380: a game rule waits only while its game can still be scheduled (cancel
     store.ingest([cancelled], NOW + 60000);
     assert.equal(rules.get(a.id).waiting, false, 'a cancelled game is not waiting');
     assert.equal(rules.get(a.id).gameStart, NOW + 55 * H, 'its time is still said');
+    const again = await call('POST', '/api/recordings/rules', { kind: 'game', gameId: off });
+    assert.equal(again.status, 400, 'never a rule for a game that is off');
+    assert.equal(rules.gameClosed(off), true);
     // the rule acted (its hit), and the viewer cancelled what it made: never made again, so not waiting
     sqlite.getDb().prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, ?)').run(b.id, `game:${gone}`, null, NOW);
     assert.equal(rules.get(b.id).waiting, false, 'acted on: not waiting');
+    // Record again on a rule switched off switches it on (never a success that leaves it off)
+    assert.equal((await call('PUT', `/api/recordings/rules/${b.id}`, { enabled: false })).body.enabled, false);
+    const on = await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gone });
+    assert.deepEqual([on.body.id, on.body.enabled], [b.id, true]);
     assert.deepEqual([...rules.gameRules().entries()].filter(([g]) => g === off || g === gone), [[off, { id: a.id, waiting: false }], [gone, { id: b.id, waiting: false }]]);
 });

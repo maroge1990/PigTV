@@ -1322,4 +1322,9 @@ test('#380: a game ahead says whether Record can save its rule, and the rule it 
     assert.deepEqual(by(903).gameRule, { id: 12, waiting: true });
     assert.deepEqual(['recordable' in by(904), 'gameRule' in by(904)], [false, false], 'it has its recording');
     assert.deepEqual(['recordable' in by(905), 'gameRule' in by(905)], [false, false], 'over');
+    // a cached schedule still listing a game the collector says is off: not recordable (fix check, medium)
+    const off = finish({ name: 'Arsenal' }, { events: [ev(901, NOW + DAY, 'scheduled')], ladder: null }, { spoilerFree: false,
+        watches: watchIndex([]), now: NOW, schedules: [], catalog: () => ({ start: 0 }), catalogNames: () => [], catalogWords: () => [],
+        gameRules: new Map(), gameClosed: () => true });
+    assert.equal(off.events[0].recordable, false);
 });

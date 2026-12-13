@@ -709,7 +709,7 @@ function competitionUnwatched(index, { prefixes = [], words = [], since = null, 
  * history is incomplete, any event or session that is live or finished is unwatched or partial, or any recording of
  * the competition in its season is not fully watched.
  */
-function finish(rawFollow, { events, ladder, guard = null, color = null, seriesLogo = null, seasonKnown = false, nextSeasonStart: nextStart = null }, { spoilerFree, watches, now, schedules = [], catalog = null, catalogNames = null, catalogWords = null, gameRules = null }) {
+function finish(rawFollow, { events, ladder, guard = null, color = null, seriesLogo = null, seasonKnown = false, nextSeasonStart: nextStart = null }, { spoilerFree, watches, now, schedules = [], catalog = null, catalogNames = null, catalogWords = null, gameRules = null, gameClosed = null }) {
     const follow = { ...rawFollow, ...(color ? { color } : {}), ...(seriesLogo ? { seriesLogo } : {}) };
     const failed = watches === null;
     // Codex on r50-mainfix (high): the DVR's side, as on the sport pages (sportDue): every active schedule of a begun
@@ -737,7 +737,7 @@ function finish(rawFollow, { events, ladder, guard = null, color = null, seriesL
         const blocked = failed || seasonBlocked || BLOCKING.has(watch.state) || withWatch.some(s => BLOCKING.has(s.watch.state));
         const spoils = (x) => ['finished', 'live'].includes(x.status) && BLOCKING.has(x.watch.state);
         const ladderBlocked = failed || spoils({ ...e, watch }) || withWatch.some(spoils);
-        return { event: { ...e, ...recordOf(e, { catalog, gameRules, now }), result: spoilerFree || blocked ? null : e.result,
+        return { event: { ...e, ...recordOf(e, { catalog, gameRules, gameClosed, now }), result: spoilerFree || blocked ? null : e.result,
             score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, ladderBlocked };
     });
     const hideLadder = !ladder || spoilerFree || failed || !guard || !guard.complete || out.some(o => o.ladderBlocked)
@@ -762,10 +762,15 @@ const GAME_ID_RE = /^espn:[a-z-]+\/[a-z0-9._-]+:\d{1,15}$/; // recordingRules' (
  * a team schedule's later games often are not there yet) and the rule it already has (`gameRule`: { id, waiting }), so
  * the app never offers a Record that cannot save and shows a rule made from the banner. Nothing on any other event.
  */
-function recordOf(e, { catalog, gameRules, now }) {
+function recordOf(e, { catalog, gameRules, gameClosed = null, now }) {
     if (e.status !== 'scheduled' || e.recording || !(e.start > now)) return {};
     let known = false;
-    try { known = GAME_ID_RE.test(e.id || '') && Boolean((catalog || require('./sportDue').catalogRow)(e.id)); } catch { known = false; }
+    try {
+        known = GAME_ID_RE.test(e.id || '') && Boolean((catalog || require('./sportDue').catalogRow)(e.id))
+            // fix check (medium): a cached team schedule can still list a game the collector says is off
+            && !(gameClosed || require('./recordingRules').gameClosed)(e.id);
+    } catch { known = false; }
+    if (!known) return { recordable: false };
     const rule = gameRules?.get?.(e.id) || null;
     return { recordable: known, ...(rule ? { gameRule: { id: rule.id, waiting: rule.waiting === true } } : {}) };
 }
