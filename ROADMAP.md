@@ -28,8 +28,8 @@ new server). Each build gets its own thread with its scope frozen when it starts
 |---|---|---|
 | **1.6.0** (server 3.8.0) | 1.4.3 fixes (NFL ladder order, switcher close speed, record far-off banner games, Coming up follows the filter, no "All 0" rows, house dates, no-ladder banners), the Sport open game tile, Choose a channel as a pop-up, server semver (#382) | on TestFlight (587) |
 | **1.6.1** (server 3.8.1) | Tech debt, scope below | on TestFlight (596); server pushed |
-| **1.6.2** | Bugs Mark sees on tonight's builds (1.5.0 and 1.6.0), logged with causes in the project's fixes log; frozen when he says he is done testing | collecting |
-| **1.7.0 onwards** | Parity: iPad, then web and iPhone in parallel (below) | planned |
+| **1.6.2** = app **1.7.0** (server 3.9.0) | Fixes-log items 26-31 (pop-up backdrop, Unwatched to 0, Watched/Unwatched moves nothing, Record moves to another channel, recording card row and centred bar, one Recordings hero height), the Live games switcher rows (L1-L5, short names, the playing game leaves the list) and the splash fix. **App minor (1.7.0), not a patch, because the live switcher is a design change; server minor (3.9.0) for the new `shortName` field** (#386) | building |
+| **1.8.0 onwards** | Parity: iPad, then web and iPhone in parallel (below; the iPad gap list is PR #385) | planned |
 
 ### 1.6.1: tech debt (Mark, 13 Dec)
 
@@ -69,7 +69,7 @@ four steps. The iPad finishes first and becomes the baseline, with the Apple TV,
 
 **Order:**
 
-- **iPad first (app 1.7.0 onwards).** In landscape it already reuses the Apple TV Sport page and it is the closest
+- **iPad first (app 1.8.0 onwards; 1.6.2 took 1.7.0).** In landscape it already reuses the Apple TV Sport page and it is the closest
   screen to the TV. Its touch patterns (tap, swipe, drag to reorder, sheets and popovers) are settled here once.
 - **Then two lanes at once,** because the Mac is the bottleneck and only the Apple lane needs it:
   - **Web lane (no Mac):** the wide web layout follows the iPad and the Apple TV (D-85 already has the web Sport page

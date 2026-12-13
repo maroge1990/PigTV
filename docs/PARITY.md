@@ -158,6 +158,22 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | 22 | No "All 0" rows; empty state instead | building | check | check | check | — |
 | 23 | House date format "Mon 21 Dec" everywhere | building | to audit | partly: Recordings uses the house date; others: check | to audit | — |
 
+## J. 1.6.2 (app 1.7.0, server 3.9.0): live switcher rows, recording card row, splash, 1.5.0/1.6.0 fixes — build-162 FIXES.md 26-31, LIVE-SWITCHER-SPEC.md, SPLASH.md (building)
+
+| # | Element | Apple TV | iPhone | iPad | Web | Board |
+|---|---|---|---|---|---|---|
+| L1 | Live games rows: logo + ESPN short name (server `competitors[].shortName`), peeks at ~70 % and dimmed, open row two lines with a possession dot (NFL), channel only under the clock | building | not mocked (list rows) | not mocked (panel) | not mocked | LS1Rows.png (B) |
+| L2 | Every switcher row carries the competition badge at the right with the clock beside it, same width open or peek; breaks read "Half", "End Q1", "HT" (served `breakLabel`), never "Q2 0:00" | building | break words: gets it (shared list) | break words: gets it (shared list) | not started | LS1Rows.png |
+| L3 | Stack stays 3 rows (10-row list looked at, not chosen) | building (unchanged) | — | — | — | LS2Ten.png |
+| L4 | The game playing is not in Live games (its other channels stay under This game); the count is the other live games; opens on the next game | building | not started | not started | not started | — |
+| 30 | Recording card: one-line centred bar (232-1688); Skip break joins the round row at the left (amber, takes focus in a break), Go to live at the right in red glass, its cell held for a file still being made | building | N/A (touch transport) | N/A | not started | round4/PQ8Buttons.png (A) |
+| 26 | Pop-ups (Watch card, Record, Choose a channel) over a light blur and a dark 40 % scrim, the page readable behind | building | check sheets | check | not started | RQ1Ask.png |
+| 27 | Unwatched puts a recording back at 0 min (sends position 0 with the flag; Watched stays flag-only) | building | not started | not started | not started | — |
+| 28 | Watched / Unwatched moves nothing: the bar is always drawn (empty or full), the buttons keep the width of "Unwatched" | building | check header line | check | not started | — |
+| 29 | Record on another channel or quality of a game already set to record moves it ("Now recording on B instead of A"), never "Already set"; can't move once recording | building | not started | not started | shipped (web, #329) | — |
+| 31 | Recordings hero: one exact height for the banner, the empty pill and the empty tab | building | N/A | check | N/A | — |
+| Spl | Splash: the still pig holds until start-up, the opening page and the first guide refresh are done (capped), then bloom, name and flight play whole on Core Animation; Home is never disabled under it; focus lands on the tab bar at the landing | building | building (same code) | building (same code) | N/A | — |
+
 ---
 
 ## iPad audit (code, 14 Dec 2026, PigTV-Swift main 2a4807b)
@@ -255,3 +271,9 @@ as a choice; the rest wait for the round above):
 - Sport home row label is the live count alone; Sport page counts, summaries and hint lines removed (live counts, empty states, frozen labels stay).
 - Recordings Latest lists every recording (the hero is a shortcut, not a replacement).
 - Select on a future banner game opens Record even when the game isn't on the front page; the Sport front reloads at once after any schedule or rule change.
+
+## 1.6.2 (app 1.7.0, building 14 Dec)
+- Recorded sport card: the lead is packed from the left (badge, name, score, name, badge), as board A draws it, not centred between the badges.
+- Go to live keeps its cell for the whole of a still-recording file, so Pause, Auto-skip and Audio never move during a play.
+- The splash now waits for the first guide refresh as well as the opening page, so on a slow start the still pig holds longer before the animation; the categories load can still finish during it.
+- Sport home tiles still read "Q2 0:00" at a break (they don't use the switcher's break words): next build.
