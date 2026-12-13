@@ -653,6 +653,27 @@ test('O4: a team whose final is still under the score delay has no record on its
     assert.deepEqual(records(NOW + 5 * 60000), ['9-4', '6-7'], 'the final released: shown');
 });
 
+// O4, Codex check on 1050 (high): the hold read a final ahead of the delayed view by the catalogue's finishedAt, which the
+// store leaves null when the collector's first observation of the game is already final: the next card showed 9-4.
+test('O4: a final whose first observation is already final, still under the delay, holds the team\'s record too', () => {
+    const s = store();
+    const packers = { id: '9', name: 'Green Bay Packers', aliases: ['Green Bay Packers', 'Packers'], logo: null };
+    const lions = { id: '8', name: 'Detroit Lions', aliases: ['Detroit Lions', 'Lions'], logo: null };
+    const bears = { id: '3', name: 'Chicago Bears', aliases: ['Chicago Bears', 'Bears'], logo: null };
+    const next = { id: 'espn:football/nfl:812', league: 'NFL', start: NOW + 5 * H, end: null, title: 'Green Bay Packers v Chicago Bears',
+        session: null, circuit: null, competitors: [{ ...packers, record: '9-4' }, { ...bears, record: '6-7' }],
+        snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } };
+    s.ingest([next], NOW - 90000);
+    s.ingest([{ id: 'espn:football/nfl:811', league: 'NFL', start: NOW - 3 * H, end: null, title: 'Green Bay Packers v Detroit Lions',
+        session: null, circuit: null, competitors: [packers, lions],
+        snapshot: { state: 'finished', progress: {}, scores: ['27', '17'], situation: null } }], NOW - 30000); // first seen final, inside the 90 s delay
+    assert.equal(s.catalog().find(g => g.id === 'espn:football/nfl:811').finishedAt, null, 'the store has no finishedAt for it');
+    const records = (now) => dashboard.buildDashboard(s, { now, userId: '1', events: [], league: 'NFL' }).games
+        .find(x => x.id === next.id).competitors.map(x => x.record);
+    assert.deepEqual(records(NOW), [undefined, '6-7']);
+    assert.deepEqual(records(NOW + 5 * 60000), ['9-4', '6-7'], 'released: shown');
+});
+
 // A final that started on the household's yesterday (Melbourne) and ended within the hour was drawn `unknown`, with no
 // result, from local midnight until it dropped off (the #235 vanishing result, kept only for games that started today).
 test('#235: just after local midnight, a final from last evening keeps its result while it is recent', () => {

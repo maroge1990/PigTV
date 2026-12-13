@@ -112,6 +112,11 @@ function createStore(db, { readOnly = false } = {}) {
     const delayedStmt = db.prepare(`SELECT h.observed_at,h.data,${confirmed} FROM sports_score_history h WHERE h.game_id=? AND h.observed_at<=? ORDER BY h.observed_at DESC LIMIT 1`);
     const catalogStmt = db.prepare('SELECT * FROM sports_dashboard_catalog ORDER BY start,id');
     const gameStmt = db.prepare('SELECT * FROM sports_dashboard_catalog WHERE id=?');
+    // O4 (Codex check on 1050): each game's latest snapshot is final (whatever the delay allows), read with the delayed
+    // view: a first observation that is already final has no catalogue finishedAt
+    const finalsStmt = db.prepare(`SELECT h.game_id,h.data FROM sports_score_history h
+        JOIN (SELECT game_id,MAX(observed_at) AS at FROM sports_score_history GROUP BY game_id) s ON s.game_id=h.game_id AND s.at=h.observed_at`);
+    const finals = () => new Set(finalsStmt.all().filter(r => { try { return JSON.parse(r.data).state === 'finished'; } catch { return false; } }).map(r => r.game_id));
     const selectedStmt = db.prepare(`SELECT h.game_id,h.observed_at,h.data,${confirmed} FROM sports_score_history h
         JOIN (SELECT game_id,MAX(observed_at) AS at FROM sports_score_history WHERE observed_at<=? GROUP BY game_id) s
         ON s.game_id=h.game_id AND s.at=h.observed_at`);
@@ -148,7 +153,7 @@ function createStore(db, { readOnly = false } = {}) {
         preferences, latest, catalog, game,
         delayed: (gameId, now, delay) => withLastScore(gameId, decode(delayedStmt.get(gameId, now - delay * 1000), now - delay * 1000), now - delay * 1000),
         view: db.transaction((now, delay) => ({ catalog: catalog(), selected: new Map(selectedStmt.all(now - delay * 1000)
-            .map(row => [row.game_id, withLastScore(row.game_id, decode(row, now - delay * 1000), now - delay * 1000)])) }))
+            .map(row => [row.game_id, withLastScore(row.game_id, decode(row, now - delay * 1000), now - delay * 1000)])), finals: finals() }))
     };
     if (readOnly) return result;
     const updatePref = db.prepare('INSERT OR REPLACE INTO sports_user_preferences VALUES(?,?,?,?)');

@@ -317,11 +317,40 @@ function withheld(g) {
  * O4 (Codex round 2 on 1.4.3, high): a side's record is ESPN's latest, counting every game it has played, so a side with
  * a result withheld here (a card held for a recording not fully watched) has no record on any card, not only that one.
  */
-function heldRecords(games) {
+function heldRecords(games, { rows = [], schedules = [], now = Date.now() } = {}) {
     const { teamKey } = require('./sportsDashboard');
-    const held = new Set(games.filter(g => HELD.has(g)).flatMap(g => (g.competitors || []).map(c => teamKey(g, c?.id))));
+    const sportOf = (id, league) => /^espn:([a-z-]+)\//.exec(id || '')?.[1] || league;
+    const nameKey = (id, league, name) => `${sportOf(id, league)}|name:${String(name || '').trim().toLowerCase()}`;
+    const held = new Set();
+    const hold = (id, league, sides) => {
+        for (const c of sides || []) {
+            if (!c) continue;
+            if (c.id !== undefined && c.id !== null && c.id !== '') held.add(teamKey({ id, league }, String(c.id)));
+            if (c.name) held.add(nameKey(id, league, c.name));
+        }
+    };
+    for (const g of games) if (HELD.has(g)) hold(g.id, g.league, g.competitors);
+    // Codex check on 1050 (high): every game this account has a recording of not fully watched (or a due schedule with
+    // none yet), by the game id it carries, whatever its age and whether or not its card is on this page (a final gone
+    // after local midnight): its sides from the catalogue, else the copy saved for the recording (sport_game_teams)
+    const D = require('./sportDue');
+    const ids = new Set([...rows.filter(r => r && !r.watched && typeof r.gameId === 'string' && r.gameId.startsWith('espn:')).map(r => r.gameId),
+        ...schedules.filter(x => D.due(x, now)).map(x => D.gameOf(x)).filter(id => typeof id === 'string' && id.startsWith('espn:'))]);
+    if (ids.size) {
+        let store = null;
+        try { store = require('./sportsDashboard').store(); } catch { store = null; }
+        const saved = require('../db/sqlite').getDb().prepare('SELECT teams FROM sport_game_teams WHERE game_id = ?');
+        for (const id of ids) {
+            const g = store ? store.game(id) : null;
+            let sides = g?.competitors || null;
+            if (!sides?.length) { try { sides = JSON.parse(saved.get(id)?.teams || 'null'); } catch { sides = null; } }
+            hold(id, g?.league, sides);
+        }
+    }
     if (!held.size) return;
-    for (const g of games) for (const c of g.competitors || []) if (c && held.has(teamKey(g, c.id))) delete c.record;
+    for (const g of games) for (const c of g.competitors || []) {
+        if (c && (held.has(teamKey(g, c.id)) || held.has(nameKey(g.id, g.league, c.name)))) delete c.record;
+    }
 }
 
 /**
@@ -358,7 +387,8 @@ function safeFollows(response, teams) {
  */
 function dueOnCards(games, schedules, userId, now) {
     const D = require('./sportDue'), B = require('./sportFrontBanners');
-    const index = B.watchIndex(require('../db/recordingsDb').recordings.watchRows(userId));
+    const rows = require('../db/recordingsDb').recordings.watchRows(userId);
+    const index = B.watchIndex(rows);
     for (const g of games) {
         if (!g || !g.status || g.status === 'scheduled') continue;
         const linked = schedules.filter(s => D.gameOf(s) === g.id && D.due(s, now));
@@ -370,6 +400,7 @@ function dueOnCards(games, schedules, userId, now) {
         const state = D.stateOf(B.watchOf(index, target, now).state, target, { schedules, index, now });
         if (state === 'unwatched' || state === 'partial') withheld(g);
     }
+    return rows;
 }
 
 /** Badges through the logo cache, and each card's recording (annotateRecordings) and waiting 'game' rule (#234). */
@@ -383,8 +414,9 @@ async function withRecordings(games, { userId = null, now = Date.now() } = {}) {
         const ACTIVE = new Set(['scheduled', 'waiting', 'recording']);
         const D = require('./sportDue');
         annotateRecordings(games, listed.filter(s => !ACTIVE.has(s.status) || D.active(s, now)));
-        if (userId !== null && userId !== undefined) dueOnCards(games, listed.filter(s => D.active(s, now)), userId, now);
-        heldRecords(games);
+        const due = listed.filter(s => D.active(s, now));
+        const rows = userId !== null && userId !== undefined ? dueOnCards(games, due, userId, now) : [];
+        heldRecords(games, { rows, schedules: due, now });
     } catch (err) {
         // #334 (D-66, Codex high): which games record is unknown, so any of them may be recording: fail closed, no game
         // in this answer carries a score or a situation (as spoiler-free), whichever client reads it.

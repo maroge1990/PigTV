@@ -61,10 +61,13 @@ const norm = v => classify.parseSide(v)?.tokens.join(' ') || '';
 const teamCode = v => typeof v === 'string' && /^[A-Za-z0-9&.'-]{1,8}$/.test(v.trim()) ? v.trim() : null;
 /** O4: a side across competitions: its ESPN sport and team id (Arsenal is one side in the EPL and the FA Cup), else league and id. */
 const teamKey = (g, id) => `${/^espn:([a-z-]+)\//.exec(g?.id || '')?.[1] || g?.league}|${id}`;
-/** O4 (Codex round 2): the sides of every game whose final the collector has seen and the delayed view does not show. */
-function heldTeamsOf(catalog, selected) {
+/**
+ * O4 (Codex round 2): the sides of every game whose final the collector has seen (its latest snapshot is final, `finals`
+ * from the same store read; or a catalogue finishedAt) and the delayed view does not show.
+ */
+function heldTeamsOf(catalog, selected, finals = new Set()) {
     const out = new Set();
-    for (const g of catalog) if (g.finishedAt != null && selected.get(g.id)?.data.state !== 'finished')
+    for (const g of catalog) if ((g.finishedAt != null || finals.has(g.id)) && selected.get(g.id)?.data.state !== 'finished')
         for (const c of g.competitors || []) if (c?.id != null) out.add(teamKey(g, c.id));
     return out;
 }
@@ -451,7 +454,7 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
     // O4 (Codex round 2 on 1.4.3, high): a side's record is ESPN's latest, cumulative over its games, so it is left out
     // on every card of a team with a result this account cannot see yet: a final the collector has seen (finishedAt)
     // that the delayed view does not show final (a score delay), wherever that game is (listed here or not)
-    const heldTeams=heldTeamsOf(catalog,view.selected);
+    const heldTeams=heldTeamsOf(catalog,view.selected,view.finals || new Set());
     for(const g of catalog) {
         if(league && league!==g.league || leagues && !leagues.has(g.league) || strayGroupCard(g,fixedSeries)) continue;
         if(narrowed.has(g.league) && !isTournament(g) && !followMatchesFor(g,teams,listedBy,withheld).length) continue;
@@ -499,7 +502,7 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
         // O4 (C-O/C-R additive): a side's ESPN record, never for an account that avoids spoilers. The catalogue's record
         // is ESPN's latest, which counts this game once it ends: so not while the card (the delayed view) is behind a
         // final the collector has already seen (finishedAt), nor on a card whose state is not known.
-        const recordShown=!hidden && projectedState!=='unknown' && (projectedState==='finished' || g.finishedAt==null);
+        const recordShown=!hidden && projectedState!=='unknown' && (projectedState==='finished' || (g.finishedAt==null && !view.finals?.has(g.id)));
         const card={id:g.id,league:g.league,title:g.title,start:g.start,end:g.end,session:g.session,circuit:g.circuit,
             venue:venueOf(g.venue),format:g.format || null,...(g.stage ? {stage:g.stage} : {}),
             // #334 (C-O additive): `abbreviation`, ESPN's team code, only when the catalogue has a plausible one.
