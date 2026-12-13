@@ -1064,3 +1064,5 @@ reviews.
   rounds for the gaps only, builds by area, close ([`../ROADMAP.md`](../ROADMAP.md) › Parity).
 - **Consequence:** [`PARITY.md`](PARITY.md) is the per-element ledger every build updates. The web's narrow layout
   (under 768 px) is the iPhone layout, so it follows the iPhone's design for each area.
+- **Priority:** Apple TV, then iPad, then iPhone, then web. When the lanes clash, the higher one goes first; minor web
+  gaps that fall through are acceptable.

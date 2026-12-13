@@ -75,6 +75,9 @@ four steps. The iPad finishes first and becomes the baseline, with the Apple TV,
   - **Where the lanes meet:** the web's narrow layout (under 768 px) is the iPhone layout, so it is built after the
     iPhone's design for each area; a server change either lane needs goes in one server release, one push to main at a
     time; Mark's design questions stay one at a time, so the two lanes' design rounds take turns.
+- **Priority when anything clashes (Mark, 13 Dec):** Apple TV, then iPad, then iPhone, then web. A P0 or a TV fix goes
+  before parity work; iPhone design questions and Mac time go before web's. Minor web gaps are acceptable: log them on
+  the web tracking issue rather than holding a build.
 
 **Before the first device:** 1.6.1's flaky-test work (the iPad/iPhone tier must be usable as a gate), #277's removal,
 the iOS 17 deployment target with its glass fallback checked on an iOS 17 simulator (#262), and Xcode Cloud back on
