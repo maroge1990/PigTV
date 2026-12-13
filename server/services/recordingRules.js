@@ -584,8 +584,12 @@ let lastRun = 0;
  * Turn every enabled rule's candidates into schedules. Never throws; one rule's failure does not
  * stop the others. Returns [{ ruleId, scheduleId, title, start }] for what it scheduled.
  */
-function evaluate({ now = Date.now() } = {}) {
+function evaluate({ now, fresh = false } = {}) {
+    // 1.6.1 (A7, Codex fix check on 1045): a caller that has just changed a rule (made it, switched it on) waits for an
+    // evaluation that starts after its change; one already running read the rules before it.
+    if (running && fresh) return running.catch(() => []).then(() => evaluate({ now }));
     if (running) return running;
+    now = now ?? Date.now();
     running = (async () => {
         const made = [];
         let rules = [];

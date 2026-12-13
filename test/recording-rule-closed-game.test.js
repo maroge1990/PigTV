@@ -94,3 +94,32 @@ test('A6: a game rule whose game the collector then says is postponed never sche
     assert.deepEqual(activeOf(OFF), [], 'nothing scheduled for a postponed game');
     assert.equal(rules().get(made.rule.id).upcoming, 0);
 });
+
+test('A7: switching a game rule back on waits for an evaluation that reads it, not one already running', async () => {
+    const rule = await call('POST', '/api/recordings/rules', { kind: 'game', gameId: ON, match: 'Collingwood v Carlton' });
+    assert.equal(rule.status, 201, JSON.stringify(rule.body));
+    for (const s of activeOf(ON)) sqlite.getDb().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(s.id);
+    sqlite.getDb().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(rule.body.id);
+    assert.equal((await call('PUT', `/api/recordings/rules/${rule.body.id}`, { enabled: false })).status, 200);
+    // an evaluation starts (a sync's, the tick's) and reads the rules while this one is off; another rule's listing read
+    // holds it open while the viewer switches this one back on
+    const other = rules().create({ kind: 'sport', match: 'Cricket' }, user.id);
+    assert.ok(other.rule, JSON.stringify(other));
+    const real = sportsEvents.eventsFor;
+    let release;
+    const held = new Promise(r => { release = r; });
+    let first = true;
+    sportsEvents.eventsFor = async (...args) => { if (first) { first = false; await held; } return real(...args); };
+    let on;
+    try {
+        const running = rules().evaluate();
+        const put = call('PUT', `/api/recordings/rules/${rule.body.id}`, { enabled: true });
+        await new Promise(r => setTimeout(r, 300));
+        release();
+        on = await put;
+        await running;
+    } finally { sportsEvents.eventsFor = real; rules().remove(other.rule.id); }
+    assert.equal(on.status, 200);
+    assert.equal(on.body.upcoming, 1, 'the answer already shows the game scheduled');
+    assert.equal(activeOf(ON).length, 1);
+});

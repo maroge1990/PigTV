@@ -909,7 +909,7 @@ router.post('/rules', async (req, res) => {
         const result = rules.create(body, req.user?.id ?? null, { scheduled });
         if (result.error) return res.status(400).json({ error: result.error });
         // Acted on at once, so the answer can say what it scheduled.
-        const made = await rules.evaluate();
+        const made = await rules.evaluate({ fresh: true }); // 1.6.1 A7: one that reads this rule
         res.status(result.existing ? 200 : 201).json({
             ...rules.get(result.rule.id),
             scheduled: made.filter(m => m.ruleId === result.rule.id).length
@@ -926,7 +926,7 @@ router.put('/rules/:ruleId', async (req, res) => {
         const result = rules.update(parseInt(req.params.ruleId, 10), req.body || {});
         if (!result) return res.status(404).json({ error: 'Rule not found' });
         if (result.error) return res.status(400).json({ error: result.error });
-        if (result.rule.enabled) await rules.evaluate();
+        if (result.rule.enabled) await rules.evaluate({ fresh: true }); // 1.6.1 A7
         res.json(rules.get(result.rule.id));
     } catch (err) {
         console.error('[Rules] update failed:', err.message);
