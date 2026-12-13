@@ -6,7 +6,7 @@ pick them up. Per-element parity status is in [`docs/PARITY.md`](docs/PARITY.md)
 
 ## Current state
 
-*Overwritten whenever the plan changes. 13 Dec 2026, 8:30 pm Sydney.*
+*Overwritten whenever the plan changes. 13 Dec 2026, 7:45 pm Sydney.*
 
 - **Server:** main is **1046** (version 3.7.0), live in production. From the next release every server push that
   reaches production also bumps `package.json` by semver (Mark, 13 Dec; first is 3.8.0 in the 1.6.0 batch).
@@ -28,7 +28,7 @@ new server). Each build gets its own thread with its scope frozen when it starts
 | **1.6.0** (server 3.8.0) | 1.4.3 fixes (NFL ladder order, switcher close speed, record far-off banner games, Coming up follows the filter, no "All 0" rows, house dates, no-ladder banners), the Sport open game tile, Choose a channel as a pop-up, server semver (#382) | building |
 | **1.6.1** (server patch) | Tech debt, scope below | queued after 1.6.0 |
 | **1.6.2** | Bugs Mark sees on tonight's builds (1.5.0 and 1.6.0), logged with causes in the project's fixes log; frozen when he says he is done testing | collecting |
-| **1.7.0 onwards** | Parity, one device at a time (below) | planned |
+| **1.7.0 onwards** | Parity: iPad, then web and iPhone in parallel (below) | planned |
 
 ### 1.6.1: tech debt (Mark, 13 Dec)
 
@@ -47,8 +47,8 @@ new server). Each build gets its own thread with its scope frozen when it starts
 
 ## Parity: Apple TV's design on iPad, iPhone and web
 
-**Approach: one device at a time, as the Apple TV was done.** Each device goes through the same four steps, and the
-next device starts only when the previous one's column in `docs/PARITY.md` is all shipped or N/A.
+**Approach (Mark, 13 Dec, D-86): iPad first, then web and iPhone in parallel.** Each device goes through the same
+four steps. The iPad finishes first and becomes the baseline, with the Apple TV, for the other two.
 
 1. **Audit (no code).** Screenshot every screen on that device (simulator or browser pane, against the fake provider)
    and fill the device's column in `docs/PARITY.md`: shipped, partly, not started, N/A, or not mocked. Note where the
@@ -56,21 +56,25 @@ next device starts only when the previous one's column in `docs/PARITY.md` is al
 2. **Design rounds, only for the gaps that need them.** Rows that are a straight translation go to the build as they
    are. The rest get a Fable review and boards, every option mocked and labelled (closest to the brand, Fable's pick,
    Claude's pick), questions one at a time with three answers. Each round ends in a spec.
-3. **Builds by area, one TestFlight each (minor bump), scope frozen:** (a) app-wide standards with Sport home and the
-   sport pages, (b) the Guide with categories, (c) the players, (d) Recordings with recording actions, Search and
-   Settings. Mark tests each one; his findings go to the next patch, built before the next area.
+3. **Builds by area, scope frozen:** (a) app-wide standards with Sport home and the sport pages, (b) the Guide with
+   categories, (c) the players, (d) Recordings with recording actions, Search and Settings. Mark tests each one; his
+   findings go to the next patch, built before the next area.
 4. **Close.** The device's column is complete, its tracking issue closes with the build numbers, and the deviations
    are logged in `docs/PARITY.md`.
 
-**Order (recommended; Mark to confirm):**
+**Order:**
 
-- **iPad first.** In landscape it already reuses the Apple TV Sport page, it is the closest screen to the TV, and it
-  shares its code with the iPhone, so the touch patterns it settles carry over. Builds 1.7.0 to 1.10.0.
-- **iPhone second.** Same target as iPad; the work is mostly compact layouts (one column, sheets, bottom tabs) on top
-  of iPad's touch work. Until its phase, iPhone keeps today's layouts where they differ from iPad.
-- **Web last.** A separate codebase (`public/`, no build step) that ships with server releases, so it needs no
-  TestFlight or Mac time; its Sport pages already copy the iPad (#326) and the Guide copies the TV (S13). Web parity
-  bumps the server's minor version.
+- **iPad first (app 1.7.0 onwards).** In landscape it already reuses the Apple TV Sport page and it is the closest
+  screen to the TV. Its touch patterns (tap, swipe, drag to reorder, sheets and popovers) are settled here once.
+- **Then two lanes at once,** because the Mac is the bottleneck and only the Apple lane needs it:
+  - **Web lane (no Mac):** the wide web layout follows the iPad and the Apple TV (D-85 already has the web Sport page
+    follow iPad landscape and the web Guide copy the TV). Built on DESKTOP, tested with the browser pane, shipped with
+    server releases (server minor bump), GitHub CI as its gate. Its Codex rule is the web one (highs fixed).
+  - **iPhone lane (the Mac):** design rounds first (compact layouts: one column, sheets, bottom tabs), then builds by
+    area on TestFlight. Until its phase, iPhone keeps today's layouts where they differ from iPad.
+  - **Where the lanes meet:** the web's narrow layout (under 768 px) is the iPhone layout, so it is built after the
+    iPhone's design for each area; a server change either lane needs goes in one server release, one push to main at a
+    time; Mark's design questions stay one at a time, so the two lanes' design rounds take turns.
 
 **Before the first device:** 1.6.1's flaky-test work (the iPad/iPhone tier must be usable as a gate), #277's removal,
 the iOS 17 deployment target with its glass fallback checked on an iOS 17 simulator (#262), and Xcode Cloud back on
@@ -102,7 +106,6 @@ A P0 always comes first. Otherwise these wait for parity, unless a bug in daily 
 
 ## Waiting on Mark
 
-- **Parity order:** iPad, iPhone, web (recommended) or another order.
 - **Device checks** (`needs-device-test`): #28 (hardware encodes on PassyFlix), #101 (audio and subtitle tracks).
 - **Small choices:** #294 (brand kit icons), #372 (section labels in the iPhone's On now list; "N of M channels" with
   dividers), the Guide hang on Apple TV (#360): close it if it no longer shows on 1.x.
