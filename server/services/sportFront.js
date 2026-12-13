@@ -333,19 +333,41 @@ function heldRecords(games, { rows = [], schedules = [], now = Date.now() } = {}
     // Codex check on 1050 (high): every game this account has a recording of not fully watched (or a due schedule with
     // none yet), by the game id it carries, whatever its age and whether or not its card is on this page (a final gone
     // after local midnight): its sides from the catalogue, else the copy saved for the recording (sport_game_teams)
+    // Codex fix check on 1.4.3 (high), belt and braces: an unwatched or partial sport recording (a game id, a schedule a
+    // game rule made, or a sport title) whose sides cannot be found (no game id, or a game neither the catalogue nor the
+    // saved copy holds) could be any team's result: then no card carries a record, until it is watched or resolved
     const D = require('./sportDue');
-    const ids = new Set([...rows.filter(r => r && !r.watched && typeof r.gameId === 'string' && r.gameId.startsWith('espn:')).map(r => r.gameId),
+    const db = require('../db/sqlite').getDb();
+    const open = rows.filter(r => r && !r.watched && r.status !== 'failed');
+    let unresolved = false;
+    const ids = new Set([...open.map(r => r.gameId).filter(id => typeof id === 'string' && id),
         ...schedules.filter(x => D.due(x, now)).map(x => D.gameOf(x)).filter(id => typeof id === 'string' && id.startsWith('espn:'))]);
     if (ids.size) {
         let store = null;
         try { store = require('./sportsDashboard').store(); } catch { store = null; }
-        const saved = require('../db/sqlite').getDb().prepare('SELECT teams FROM sport_game_teams WHERE game_id = ?');
+        const saved = db.prepare('SELECT teams FROM sport_game_teams WHERE game_id = ?');
+        const fromRows = new Set(open.map(r => r.gameId));
         for (const id of ids) {
             const g = store ? store.game(id) : null;
             let sides = g?.competitors || null;
             if (!sides?.length) { try { sides = JSON.parse(saved.get(id)?.teams || 'null'); } catch { sides = null; } }
-            hold(id, g?.league, sides);
+            if (Array.isArray(sides) && sides.length) hold(id, g?.league, sides);
+            else if (fromRows.has(id)) unresolved = true;
         }
+    }
+    const untagged = open.filter(r => !(typeof r.gameId === 'string' && r.gameId));
+    if (!unresolved && untagged.length) {
+        let byRule = new Set();
+        try {
+            byRule = new Set(db.prepare(`SELECT s.id FROM scheduled_recordings s JOIN recording_rules r ON r.id = s.rule_id WHERE r.kind = 'game'`).all().map(x => x.id));
+        } catch { byRule = new Set(); }
+        const C = require('./sportsClassify');
+        const sporty = (t) => { const text = String(t || ''); return Boolean(text && (C.detectLeague(text) || C.parseMatchup(text))); };
+        unresolved = untagged.some(r => byRule.has(r.scheduled_id) || sporty(r.title));
+    }
+    if (unresolved) {
+        for (const g of games) for (const c of g.competitors || []) if (c) delete c.record;
+        return;
     }
     if (!held.size) return;
     for (const g of games) for (const c of g.competitors || []) {

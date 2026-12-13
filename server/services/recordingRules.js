@@ -650,6 +650,7 @@ function evaluate({ now = Date.now() } = {}) {
                     // #217: a team rule's schedule records until its game ends (an older one is linked now)
                     if (own && c.gameId && !existing.sport_game_id && ['scheduled', 'waiting', 'recording'].includes(existing.status)) {
                         db().prepare('UPDATE scheduled_recordings SET sport_game_id = ? WHERE id = ? AND sport_game_id IS NULL').run(c.gameId, existing.id);
+                        require('./recordingRows').saveGameTeams(c.gameId); // Codex fix check on 1.4.3 (high)
                     }
                     hit(rule.id, c.identity, existing.id);
                     continue;

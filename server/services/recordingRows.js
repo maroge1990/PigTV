@@ -151,4 +151,14 @@ function withTeams(rows) {
     return rows.map(r => ({ ...r, teams: views.get(r.gameId) ?? null }));
 }
 
-module.exports = { programmeImage, channelLogo, withChannelLogo, withImage, withEndView, withTeams };
+/**
+ * Codex fix check on 1.4.3 (high): a game's two sides saved (sport_game_teams) the moment a schedule or recording is
+ * linked to it, not only when a list is read, so the front page's record hold (sportFront.heldRecords) still knows the
+ * sides once the catalogue has pruned the game. Never throws.
+ */
+function saveGameTeams(gameId) {
+    if (typeof gameId !== 'string' || !gameId) return;
+    try { withTeams([{ gameId }]); } catch (e) { /* saved on a later list */ }
+}
+
+module.exports = { programmeImage, channelLogo, withChannelLogo, withImage, withEndView, withTeams, saveGameTeams };

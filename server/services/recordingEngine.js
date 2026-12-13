@@ -189,6 +189,7 @@ const validGameId = (gameId) => typeof gameId === 'string' && GAME_ID_RE.test(ga
 function linkGame(schedule, gameId) {
     if (!schedule || schedule.sport_game_id || !validGameId(gameId)) return schedule;
     getDb().prepare('UPDATE scheduled_recordings SET sport_game_id = ? WHERE id = ? AND sport_game_id IS NULL').run(gameId, schedule.id);
+    require('./recordingRows').saveGameTeams(gameId); // Codex fix check on 1.4.3 (high): its sides, kept past the catalogue
     return scheduledDb.getById(schedule.id);
 }
 
@@ -1580,6 +1581,7 @@ module.exports = {
     shutdown,
     stopAllActive,
     scheduleFromProgram,
+    linkGame, // tests: a schedule linked to its game
     listScheduled,
     chooseScheduled,
     editScheduled,

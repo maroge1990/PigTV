@@ -762,6 +762,56 @@ test('front: O4 a final from before local midnight, off the page, with an unwatc
     }
 });
 
+// Codex fix check on 1.4.3 (high): the off-page hold skipped an unwatched recording with no game id, and held nothing for
+// a linked one whose game the catalogue had pruned with no saved copy of its sides: the record showed. Now the sides are
+// saved when the game is linked, and an unwatched sport recording whose sides are unknown leaves every record out.
+test('front: O4 an untagged unwatched sport recording hides every record; a pruned linked game holds its sides from the copy saved at link', async () => {
+    clearGames();
+    const now = Date.now(), done = 'espn:football/nfl:651', next = 'espn:football/nfl:652';
+    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
+    const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
+    const rdb = load('db/recordingsDb');
+    const records = async () => (await front()).games.find(c => c.id === next).competitors.map(c => c.record);
+    const watch = (id) => sql().prepare('INSERT INTO recording_positions (recording_id, user_id, position_sec, watched, updated_at) VALUES (?, ?, ?, 1, ?)').run(id, ownerId, 10000, now);
+    dashboard.store().ingest([game(next, 'NFL', now + 3 * H, [{ ...packers, record: '9-4' }, { ...team('3', 'Bears'), record: '6-7' }],
+        { state: 'scheduled', progress: {}, scores: null, situation: null })], now - H);
+    const made = [];
+    try {
+        // (b) an untagged recording with a sport title, unwatched: no card carries a record
+        const loose = rdb.recordings.create({ scheduled_id: null, title: 'NFL: Vikings at Lions', channel_name: 'A', channel_logo: null, source_id: 78,
+            channel_item_id: 'a', file_path: '/tmp/b.ts', started_at: now - 40 * H });
+        made.push(loose.id);
+        sql().prepare("UPDATE recordings SET status = 'completed', ended_at = ? WHERE id = ?").run(now - 37 * H, loose.id);
+        assert.deepEqual(await records(), [undefined, undefined], 'whose result it is, is unknown: no record anywhere');
+        watch(loose.id);
+        assert.deepEqual(await records(), ['9-4', '6-7'], 'watched: shown');
+        // (a) a schedule linked to a game saves its sides then; the catalogue later prunes the game
+        dashboard.store().ingest([game(done, 'NFL', now - 30 * H, [packers, team('8', 'Lions')], { state: 'finished', progress: { clock: '0:00', period: 4 }, scores: ['24', '17'], situation: null })], now - 26 * H);
+        const sched = rdb.scheduled.create({ title: 'NFL: Lions at Packers', description: null, source_id: 78, channel_item_id: 'a', channel_name: 'A',
+            channel_logo: null, program_start: now - 30 * H, program_end: now - 27 * H, pre_buffer_min: 0, post_buffer_min: 0, created_by: null, created_at: now - 31 * H });
+        load('services/recordingEngine').linkGame(rdb.scheduled.getById(sched.id), done);
+        sql().prepare("UPDATE scheduled_recordings SET status = 'completed' WHERE id = ?").run(sched.id);
+        sql().prepare('DELETE FROM sports_dashboard_catalog WHERE id = ?').run(done);
+        sql().prepare('DELETE FROM sports_score_history WHERE game_id = ?').run(done);
+        assert.equal(dashboard.store().game(done), null, 'pruned');
+        const r = rdb.recordings.create({ scheduled_id: sched.id, title: 'NFL: Lions at Packers', channel_name: 'A', channel_logo: null, source_id: 78,
+            channel_item_id: 'a', file_path: '/tmp/c.ts', started_at: now - 30 * H });
+        made.push(r.id);
+        sql().prepare("UPDATE recordings SET status = 'completed', ended_at = ? WHERE id = ?").run(now - 27 * H, r.id);
+        assert.deepEqual(await records(), [undefined, '6-7'], 'the Packers\' record held from the saved sides');
+        watch(r.id);
+        assert.deepEqual(await records(), ['9-4', '6-7'], 'watched: shown');
+    } finally {
+        sql().prepare("DELETE FROM scheduled_recordings WHERE title = 'NFL: Lions at Packers' AND program_start = ?").run(now - 30 * H);
+        for (const id of made) {
+            sql().prepare('DELETE FROM recording_positions WHERE recording_id = ?').run(id);
+            sql().prepare('DELETE FROM recordings WHERE id = ?').run(id);
+        }
+        sql().prepare('DELETE FROM sport_game_teams WHERE game_id = ?').run(done);
+        clearGames();
+    }
+});
+
 // Codex on r50-mainfix (high): a finished game whose linked replay is inside its pre-padding, on a channel the card does
 // not show, with no recording: the card carries the recording and no score (sportDue, as the pages and banners).
 test('front: a due linked replay on another channel, no recording: the final card has no score and carries the recording', async () => {
