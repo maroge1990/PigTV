@@ -185,7 +185,6 @@ const API = {
 
     // Sport (C-I; admin)
     sports: {
-        dashboard: (league) => API.request('GET', `/sports/dashboard${league ? `?league=${encodeURIComponent(league)}` : ''}`),
         events: () => API.request('GET', '/sports/events?hours=72'),
         savePreferences: (data) => API.request('PUT', '/sports/preferences', data),
         categories: () => API.request('GET', '/sports/categories'), // 0147
