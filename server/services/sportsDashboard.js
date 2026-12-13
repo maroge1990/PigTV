@@ -531,7 +531,7 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
         games.push({id:`guide:${e.id}`,dataSource:'guide',league:e.league,
             // Guide titles are not trusted neutral team metadata. Do not expose result prose in hidden mode.
             title:hidden ? `${e.league} · Guide event` : e.title,
-            start:e.start,end:e.end,session:null,circuit:null,format:null,competitors:[],
+            start:e.start,end:e.end,session:null,circuit:null,venue:null,format:null,competitors:[],
             status:e.start>now ? 'scheduled' : 'unknown',freshness:'unavailable',observedAt:null,progress:{},
             availability:unresolved.has(e.id) ? 'unmatched' : channels.length ? 'matched' : 'unavailable',
             broadcastStatus:liveChannels.length ? 'on-tv' : channels.length ? 'scheduled' : 'unavailable',

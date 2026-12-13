@@ -23,6 +23,8 @@ test('guide-only follows survive missing catalogs without claiming live scores o
     assert.equal(c.dataSource,'guide');assert.equal(c.canWatch,true);assert.equal(c.scores,undefined);
     assert.deepEqual(c.progress,{});assert.equal(c.channels[0].stableId,'stable');
     assert.equal(c.channels[0].password,undefined);
+    // O4 (Codex round 1 on 1.4.3, low): every card carries `venue` (C-O), a guide-only card null
+    assert.ok('venue' in c);assert.equal(c.venue,null);
 });
 test('fallback obeys today/cross-midnight/72h, excludes ended listings, replays and generic shows', () => {
     const events=[event('overnight',{start:now-14*H}), event('future',{start:now+48*H,end:now+49*H,live:false}),
