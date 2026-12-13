@@ -143,14 +143,14 @@ function categoryLeagues(db = getDb()) {
  * 1.4.3 item 19 (Codex round 1, high): the leagues of enabled 'game' rules made from a team schedule (game_league):
  * a followed team's cup tie (an EPL follow's FA Cup game) is in a league nobody follows, and its rule waits for the
  * catalogue, so the collector must read that league. Only while the rule is not spent: Codex round 2 on 1.4.3 (medium),
- * by the rule's own start and expiry (recordingRules.gameRuleSpent: the catalogue's newer start once it holds the game).
+ * by the rule's own start and expiry (gameRuleLife.gameRuleSpent: the catalogue's newer start once it holds the game).
  */
 function ruleLeagues(db, now = Date.now()) {
     const out = new Set();
     try {
         const rows = db.prepare(`SELECT * FROM recording_rules WHERE kind = 'game' AND enabled = 1 AND game_league IS NOT NULL`).all();
         if (!rows.length) return out;
-        const rules = require('./recordingRules');
+        const rules = require('./gameRuleLife');
         let store = null;
         try { store = require('./sportsDashboard').store(); } catch { store = null; }
         for (const r of rows) if (!rules.gameRuleSpent(r, store && r.game_id ? store.game(r.game_id) : null, now)) out.add(r.game_league);

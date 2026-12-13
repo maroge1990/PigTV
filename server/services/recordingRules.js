@@ -28,7 +28,7 @@ const { scheduled: scheduledDb, initSchema } = require('../db/recordingsDb');
 
 const KINDS = ['sport', 'series', 'team', 'game'];
 const GAME_ID_RE = /^espn:[a-z-]+\/[a-z0-9._-]+:\d{1,15}$/; // #234: a C-R card id
-const GAME_KEEP_MS = 36 * 3600 * 1000; // #234: a game rule is spent this long after its game's start
+const { gameRuleSpent } = require('./gameRuleLife'); // #234: a game rule is spent 36 h after its game's start
 const SPORT_HOURS = 72;
 const SERIES_DAYS = 7;
 const NEAR_MS = 15 * 60 * 1000;
@@ -69,18 +69,6 @@ function gameState(r, pending, now = Date.now()) {
     const acted = Boolean(db().prepare('SELECT 1 FROM recording_rule_hits WHERE rule_id = ? LIMIT 1').get(r.id));
     const waiting = r.enabled === 1 && pending === 0 && !acted && gameStart !== null && gameStart > now && !CLOSED.includes(state);
     return { gameStart, gameEnd, waiting };
-}
-
-/**
- * Codex round 2 on 1.4.3 (medium): a game rule's game's start, one for every reader: the catalogue's (the newer, once it
- * holds the game: a kickoff moved later) else the team schedule's, and whether the rule is spent (a day and a half after
- * that start; with neither, a week on from its making). evaluate removes a spent rule; sportsFixtures stops reading its
- * league at the same moment.
- */
-const gameRuleStart = (r, g) => (Number.isFinite(g?.start) ? g.start : Number.isFinite(r.game_start) ? r.game_start : null);
-function gameRuleSpent(r, g, now = Date.now()) {
-    const start = gameRuleStart(r, g);
-    return start !== null ? start < now - GAME_KEEP_MS : r.created_at < now - 8 * 24 * 3600 * 1000;
 }
 
 const OFF = ['cancelled', 'postponed'];
