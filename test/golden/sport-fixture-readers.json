@@ -319,9 +319,7 @@
         "Philadelphia Phillies v Tampa Bay Rays @ 2026-09-27T18:30:00.000Z on 1:6",
         "Washington Nationals v New York Mets @ 2026-09-27T17:05:00.000Z on 1:3"
       ],
-      "team": [
-        "game:espn:baseball/mlb:401817103 @ 2026-09-27T17:05:00.000Z on 1:0"
-      ]
+      "team": []
     }
   },
   "NBA": {

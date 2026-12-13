@@ -93,6 +93,11 @@ function gameClosed(gameId) {
     try { return CLOSED.includes(require('./sportsDashboard').store().latest(gameId)?.data?.state); } catch (e) { return false; }
 }
 
+/** 1.6.1 (A6): the collector says the game will not be played as listed: cancelled or postponed (not finished). */
+function calledOff(gameId) {
+    try { return ['cancelled', 'postponed'].includes(require('./sportsDashboard').store().latest(gameId)?.data?.state); } catch (e) { return false; }
+}
+
 function shape(r) {
     if (!r) return null;
     const pending = db().prepare(`SELECT COUNT(*) AS n FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'recording')`).get(r.id).n;
@@ -337,6 +342,10 @@ async function teamCandidates(rule, now, { games = null, events = null, only = n
     const joined = dashboard.matchBroadcasts(mine, airings, undefined, undefined, undefined, catalogue);
     const out = [];
     for (const g of only ? mine.filter(x => x.id === only) : mine) {
+        // 1.6.1 (A6, Codex fix check on 1045): a game the collector says is cancelled or postponed is never scheduled
+        // or moved by a rule, whatever an older guide listing still says (a finished one still records a later airing:
+        // a delayed broadcast)
+        if (calledOff(g.id)) continue;
         // 0417 (0416 Codex round 2, high): each channel by its own airing (C-I merges overlapping broadcasts into one
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
         const airingsOf = (e) => (e.channels || []).map(ch => ({ e, ch, start: Number.isFinite(ch.start) ? ch.start : e.start,
