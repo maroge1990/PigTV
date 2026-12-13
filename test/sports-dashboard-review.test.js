@@ -59,12 +59,21 @@ test('H1: statements are prepared once, not twice per card on each poll',()=>{
 test('H1/L4: realistic 300-game and 72-hour guide matching has a cold projection budget',perf,t=>{
     const {store:s}=makeStore();const games=Array.from({length:300},(_,i)=>game(i,{start:NOW+(i%72-1)*H}));s.ingest(games,NOW-100000);
     const events=Array.from({length:1200},(_,i)=>event(i%300,{id:`airing${i}`,start:games[i%300].start+(Math.floor(i/300)*24*H),end:games[i%300].start+(Math.floor(i/300)*24*H)+2*H}));
-    // Best of 5: a busy machine (the MacBook gate runs every file at once) only ever adds time, so the fastest run is
-    // the cost of the work itself. Measured 22 Nov 2026: 43 ms alone; one run took 120 ms with ten files running at
-    // once. A real 4x slowdown (~170 ms) still fails every run, so the best of 5 fails too.
-    let ms=Infinity,result;
-    for(let i=0;i<5;i++){const started=performance.now();result=dashboard.buildDashboard(s,{now:NOW,userId:'1',league:'NFL',events});ms=Math.min(ms,performance.now()-started);}
-    t.diagnostic(`projection=${ms.toFixed(1)}ms (best of 5)`);assert.ok(result.games.length>0);assert.ok(ms<100,`300 games/1200 airings took ${ms.toFixed(1)}ms best of 5 (budget 100ms)`);
+    // The main thread's CPU time, best of 5: a busy machine (the MacBook gate runs every file at once) adds wall time for
+    // as long as the gate runs, so the best of 5 wall times still failed there (105-119 ms on 13 Dec 2026, 69 ms alone,
+    // on main as well); other processes' load adds no CPU time to this thread, and the work's own cost still does (the
+    // process's would count V8's helper threads too). Node before 23.9 has no thread figure: wall time, as before.
+    // Measured 22 Nov 2026: 43 ms alone; a real 4x slowdown still fails every run, so the best of 5 fails too.
+    const cpuMs=typeof process.threadCpuUsage==='function'
+        ?()=>{const u=process.threadCpuUsage();return (u.user+u.system)/1000;}:()=>performance.now();
+    let ms=Infinity,wall=Infinity,result;
+    for(let i=0;i<5;i++){
+        const started=performance.now(),cpu=cpuMs();
+        result=dashboard.buildDashboard(s,{now:NOW,userId:'1',league:'NFL',events});
+        ms=Math.min(ms,cpuMs()-cpu);wall=Math.min(wall,performance.now()-started);
+    }
+    t.diagnostic(`projection=${ms.toFixed(1)}ms ${process.threadCpuUsage?'thread CPU':'wall'}, ${wall.toFixed(1)}ms wall (best of 5)`);assert.ok(result.games.length>0);
+    assert.ok(ms<100,`300 games/1200 airings took ${ms.toFixed(1)}ms (${process.threadCpuUsage?'thread CPU':'wall'}) best of 5 (budget 100ms)`);
 });
 
 test('M2: measured worst-case ticks obey a 12-request ceiling including cricket discovery',async t=>{
