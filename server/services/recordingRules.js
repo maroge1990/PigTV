@@ -71,6 +71,23 @@ function gameState(r, pending, now = Date.now()) {
     return { gameStart, gameEnd, waiting };
 }
 
+const OFF = ['cancelled', 'postponed'];
+const gameStateOf = (gameId) => { try { return require('./sportsDashboard').store().latest(gameId)?.data?.state ?? null; } catch (e) { return null; } };
+
+/** Codex round 2 on 1.4.3 (medium): a postponed or cancelled game's pending schedules made by its rule are cancelled. */
+async function cancelOffGame(rule) {
+    const pending = db().prepare(`SELECT id FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting')
+        AND COALESCE(cancelling, 0) = 0`).all(rule.id);
+    if (!pending.length) return;
+    const engine = require('./recordingEngine');
+    for (const s of pending) {
+        try { await engine.cancelScheduled(s.id); } catch (err) { console.warn(`[Rules] Rule #${rule.id}: schedule #${s.id} not cancelled: ${err.message}`); continue; }
+        db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ? AND status = 'cancelled'`).run(s.id);
+    }
+    db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(rule.id);
+    console.log(`[Rules] Rule #${rule.id} ("${rule.match}"): its game is off; ${pending.length} upcoming schedule(s) cancelled`);
+}
+
 /** 1043 (fix check): the collector says the game is cancelled or postponed. */
 function gameClosed(gameId) {
     try { return CLOSED.includes(require('./sportsDashboard').store().latest(gameId)?.data?.state); } catch (e) { return false; }
@@ -586,6 +603,13 @@ function evaluate({ now = Date.now() } = {}) {
         const hit = (ruleId, identity, scheduleId) => hitStmt.run(ruleId, identity, scheduleId, Date.now());
         const priorHit = db().prepare('SELECT schedule_id FROM recording_rule_hits WHERE rule_id = ? AND identity = ?');
         for (const rule of rules) {
+            // Codex round 2 on 1.4.3 (medium): the collector says the game is postponed or cancelled: what this rule
+            // scheduled and has not started is cancelled (never a viewer's, never a recording under way), and left no
+            // longer the rule's with its hits cleared, so a confirmed new slot is scheduled afresh once the game is on again
+            if (rule.kind === 'game' && OFF.includes(gameStateOf(rule.game_id))) {
+                await cancelOffGame(rule);
+                continue;
+            }
             let candidates = [];
             try {
                 candidates = rule.kind === 'sport' ? await sportCandidates(rule, now) : rule.kind === 'team' ? await teamCandidates(rule, now)

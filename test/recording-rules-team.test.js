@@ -382,3 +382,38 @@ test('Codex round 2 (high): an EPL-only follow\'s FA Cup game rule schedules the
         'the public event list still follows the EPL alone');
     rules.remove(made.body.id);
 });
+
+// Codex round 2 on 1.4.3 (medium): a game postponed after its rule had scheduled it kept that schedule armed for the old
+// slot. Now the rule's pending schedule is cancelled (a viewer's own schedule and a recording under way are left), and a
+// confirmed new slot is scheduled once the collector says the game is on again.
+test('Codex round 2 (medium): a postponed game\'s pending rule schedule is cancelled; a viewer\'s stays; the new slot is scheduled', async () => {
+    const rules = load('services/recordingRules');
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
+    const gid = 'espn:australian-football/afl:42', old = NOW + 46 * H, moved = NOW + 70 * H;
+    const ins = sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    dashboard.store().ingest([game(gid, 'AFL', old, 'Footscray', 'Williamstown')], Date.now() - 3000);
+    ins.run('ff', source.id, old, old + 3 * H, 'AFL: Footscray v Williamstown', '["Sport"]', 8, null);
+    sportsEvents.reset();
+    const made = (await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gid })).body;
+    assert.equal(made.scheduled, 1);
+    const ruleRow = scheduled.listUpcoming().find(s => s.sport_game_id === gid);
+    const viewer = await call('POST', '/api/recordings/schedule', { sourceId: source.id, channelItemId: 'pos_2', channelName: 'Fox Footy 2',
+        title: 'VFL Saturday', programStart: old + 10 * 60000, programEnd: old + 3 * H }); // a viewer's own pick
+    assert.ok([200, 201].includes(viewer.status), JSON.stringify(viewer.body));
+    // postponed; the guide keeps the old slot
+    const off = game(gid, 'AFL', old, 'Footscray', 'Williamstown');
+    off.snapshot = { ...off.snapshot, state: 'postponed' };
+    dashboard.store().ingest([off], Date.now() - 2000);
+    await rules.evaluate();
+    assert.equal(scheduled.getById(ruleRow.id).status, 'cancelled', 'the rule\'s schedule for the old slot is cancelled');
+    assert.notEqual(viewer.body.id, ruleRow.id);
+    assert.notEqual(scheduled.getById(viewer.body.id).status, 'cancelled', 'the viewer\'s own stays');
+    assert.equal(rules.get(made.id).waiting, false, 'off: not waiting');
+    // confirmed for a new slot, listed
+    dashboard.store().ingest([game(gid, 'AFL', moved, 'Footscray', 'Williamstown')], Date.now() - 1000);
+    ins.run('ff2', source.id, moved, moved + 3 * H, 'AFL: Footscray v Williamstown', '["Sport"]', 8, null);
+    sportsEvents.reset();
+    await rules.evaluate();
+    assert.ok(scheduled.listUpcoming().some(s => s.sport_game_id === gid && s.program_start === moved && s.rule_id === made.id), 'the new slot is scheduled');
+    rules.remove(made.id);
+});
