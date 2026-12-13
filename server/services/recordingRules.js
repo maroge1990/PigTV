@@ -47,7 +47,19 @@ function makerName(id) {
     try { return db().prepare('SELECT username FROM app_users WHERE id = ?').get(id)?.username || null; } catch (e) { return null; }
 }
 
-function shape(r) {
+/** #380 (Apple 1.4.2): the catalogue, read once for a list holding a 'game' rule (null when it holds none). */
+function catalogFor(rows) {
+    if (!rows.some(r => r && r.kind === 'game')) return null;
+    try { return require('./sportsDashboard').store().catalog(); } catch (e) { return []; }
+}
+
+/** #380: a 'game' rule's game's start and end (ms), null when the catalogue does not know them. */
+function gameTimes(gameId, catalog) {
+    const g = gameId ? (catalog || []).find(x => x.id === gameId) : null;
+    return { gameStart: Number.isFinite(g?.start) ? g.start : null, gameEnd: Number.isFinite(g?.end) ? g.end : null };
+}
+
+function shape(r, catalog = catalogFor([r])) {
     if (!r) return null;
     const pending = db().prepare(`SELECT COUNT(*) AS n FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'recording')`).get(r.id).n;
     return {
@@ -58,13 +70,16 @@ function shape(r) {
         newOnly: r.new_only === 1, enabled: r.enabled === 1, createdAt: r.created_at, upcoming: pending,
         // #198 (additive): a team rule's sport, and who set the rule (shown in Recordings)
         sport: r.sport ?? null, createdBy: r.created_by ?? null, createdByName: makerName(r.created_by),
-        // #234 (additive): a 'game' rule's game (the C-R card id)
-        ...(r.kind === 'game' ? { gameId: r.game_id ?? null } : {})
+        // #234 (additive): a 'game' rule's game (the C-R card id); #380 (additive): its start and end, so a game waiting
+        // for its listing shows in the app's Coming up at the game's time
+        ...(r.kind === 'game' ? { gameId: r.game_id ?? null, ...gameTimes(r.game_id, catalog) } : {})
     };
 }
 
 function list() {
-    return db().prepare('SELECT * FROM recording_rules ORDER BY created_at ASC, id ASC').all().map(shape);
+    const rows = db().prepare('SELECT * FROM recording_rules ORDER BY created_at ASC, id ASC').all();
+    const catalog = catalogFor(rows);
+    return rows.map(r => shape(r, catalog));
 }
 
 function get(id) {

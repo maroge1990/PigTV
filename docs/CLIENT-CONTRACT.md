@@ -434,7 +434,10 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     the game's title from the catalogue (what older clients show; a sent `match` is ignored); the rule carries `gameId`
     and its game's `sport`. One rule per game: a second POST for it answers 200 with the same rule. Its listing is
     judged against the league's whole catalogue (0467). It removes itself 36 h after the game's start (its recording
-    stays).
+    stays). Since 1042 (#380, additive, no flag) a `game` rule also carries `gameStart` and `gameEnd`: its game's start
+    and end (ms) from the catalogue, each null when not known (an end often is), so a client can list a game waiting
+    for its listing (`upcoming` 0) at the game's time (Apple 1.4.2's Coming up: "Waiting for a channel"). Other kinds
+    never carry them.
 - `PUT /api/recordings/rules/:id` `{enabled?, newOnly?, preBufferMin?, postBufferMin?}` → the rule; 404 unknown.
 - `DELETE /api/recordings/rules/:id` → `{success, cancelled}`: its schedules that have not started are cancelled; one
   recording now, and everything recorded, stays.

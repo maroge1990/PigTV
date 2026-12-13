@@ -179,6 +179,13 @@ test('#234: a game rule waits for its game\'s listing, then schedules that game 
     assert.equal(made.status, 201, JSON.stringify(made.body));
     assert.deepEqual([made.body.kind, made.body.match, made.body.gameId, made.body.sport, made.body.scheduled],
         ['game', 'Collingwood v Essendon', id, 'Australian football', 0], 'nothing to record yet: no listing');
+    // #380 (Apple 1.4.2): the rule names its game's time, so the app's Coming up lists it as "Waiting for a channel"
+    assert.equal(made.body.gameStart, NOW + 50 * H);
+    assert.equal(made.body.gameEnd, null, 'the catalogue has no end for it');
+    const listed = (await call('GET', '/api/recordings/rules')).body.find(r => r.id === made.body.id);
+    assert.deepEqual([listed.gameStart, listed.gameEnd, listed.upcoming], [NOW + 50 * H, null, 0]);
+    assert.ok((await call('GET', '/api/recordings/rules')).body.filter(r => r.kind !== 'game').every(r => !('gameStart' in r)),
+        'only a game rule carries it');
     // the guide lists it
     sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
         .run('ff2', source.id, NOW + 50 * H, NOW + 53 * H, 'AFL: Collingwood v Essendon', '["Sport"]', 8, null);
