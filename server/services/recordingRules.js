@@ -166,7 +166,9 @@ function create(body, userId = null) {
             // 1045 (Apple 1.4.2 Codex fix check, high): Record again on a game whose schedule the viewer cancelled is
             // the viewer asking for it again: the rule's hits (which keep a cancelled schedule from being made again)
             // are cleared while nothing is scheduled, so the rule waits, and records, as it says
-            const active = db().prepare(`SELECT COUNT(*) AS n FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'recording')`).get(one.id).n;
+            // (independent review, medium: a schedule being cancelled is not one that will record)
+            const active = db().prepare(`SELECT COUNT(*) AS n FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'recording')
+                AND COALESCE(cancelling, 0) = 0`).get(one.id).n;
             if (active === 0) db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(one.id);
             return { rule: get(one.id), existing: true };
         }
