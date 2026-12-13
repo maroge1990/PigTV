@@ -1410,6 +1410,19 @@ test('Codex round 2: scheduleGame reads cached schedules first, then at most fou
     assert.equal(await race(scheduleGame({ userId: 1, gameId: farId, now: NOW, sources: { ...slow, schedule: async (l, n, o) => (o?.cachedOnly ? null : scheduleAnswer(sixFinals())) } })), null);
 });
 
+// 1.6.1 (CI flake on 15d67316): a read given the rest of the deadline answers null when its wait runs out, but a
+// timer may fire a millisecond or two before Date.now() reaches the deadline. That null was read as "answered, not
+// listed" (a refused rule) instead of retryable.
+test('1.6.1: a read whose wait runs out a little early is still a cut-short check, never "not listed"', async () => {
+    const { scheduleGame } = load('services/sportFrontBanners');
+    const follows = () => ({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['T1', 'T2'] }] });
+    const early = { ...sources(), follows, schedule: (leagues, name, opts) => (opts?.cachedOnly ? null
+        : new Promise(r => setTimeout(() => r(name === 'T2' ? null : scheduleAnswer(sixFinals())),
+            name === 'T2' ? Math.max(0, (opts?.waitMs ?? 0) - 3) : 5))) };
+    await assert.rejects(scheduleGame({ userId: 1, gameId: 'espn:soccer/eng.1:7408', now: NOW, sources: early, deadlineMs: 100 }),
+        (err) => err.code === 'SCHEDULE_PENDING');
+});
+
 // #380 (1043, Codex round 1 high on Apple 1.4.2): a game ahead with no recording says whether Record can make its rule
 // (the catalogue holds it) and the rule it has; any other event carries neither.
 test('#380: a game ahead says whether Record can save its rule, and the rule it has', () => {

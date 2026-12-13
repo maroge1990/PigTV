@@ -862,6 +862,7 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
  */
 const SCHEDULE_DEADLINE_MS = 8000; // Codex round 2 on 1.4.3: the whole check, every followed team's schedule
 const SCHEDULE_READS = 4; // cold schedule reads at once
+const SCHEDULE_CLOCK_SLACK_MS = 20; // a read's timer against the wall clock: an empty answer this near the deadline was cut short
 
 /**
  * Codex round 2 on 1.4.3 (medium): the check read each team's schedule in turn, each a cold read of up to seconds, so a
@@ -908,7 +909,9 @@ async function scheduleGame({ userId, gameId, now = Date.now(), sources = null, 
                 if (answer) return;
                 const hit = found(value);
                 if (hit) { answer = hit; settle(); return; }
-                if (!value && Date.now() >= until) cut = true; // the wait ran out with the read still under way
+                // the wait ran out with the read still under way (its timer may fire a little before the wall clock
+                // reaches the deadline: 1.6.1, a CI flake that answered "not listed")
+                if (!value && Date.now() >= until - SCHEDULE_CLOCK_SLACK_MS) cut = true;
                 if (next < cold.length && Date.now() < until) launch();
                 else if (!running) settle();
             });
