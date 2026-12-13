@@ -1135,7 +1135,9 @@ function finishItem(item) {
     } else {
         item.title = cleanTitle(item.airings[0].title) || item.airings[0].title;
     }
-    item.key = crypto.createHash('sha1').update(`${item.kind}\u0000${item.league}\u0000${normText(item.title)}`).digest('hex');
+    // 1.6.1 (#377, A8 Codex fix check, medium): an item of a named squad (a "[W]" listing split from the senior one) keys on
+    // its squad too, so the two never share an event id; a senior item's key is exactly as before
+    item.key = crypto.createHash('sha1').update(`${item.kind}\u0000${item.league}\u0000${normText(item.title)}${item.squad ? `\u0000${item.squad}` : ''}`).digest('hex');
     return item;
 }
 

@@ -813,6 +813,34 @@ test('1.6.1 A8 Codex round 1: a [W] listing at the senior game\'s time never len
     }
 });
 
+// 1.6.1 A8 Codex fix check (medium): the senior and "[W]" events split by squad had the same display title and start, so
+// one event id: representing the senior one hid the other, and a rule's hit for one stood for both
+test('1.6.1 A8 Codex fix check: a [W] event split from the senior one has its own id; the senior id is unchanged', () => {
+    const dashboard = load('services/sportsDashboard');
+    const { teamAliases } = load('services/sportsScoresEspn');
+    const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
+    const kickOff = Date.parse('2026-12-10T20:00Z');
+    const card = { id: 'espn:soccer/fra.1:1', league: 'Ligue 1', title: 'Lyon v Paris Saint-Germain', start: kickOff, end: null, format: null, session: null,
+        competitors: [{ id: 'a', name: 'Lyon', aliases: teamAliases(club('Lyon', 'LYON')) }, { id: 'b', name: 'Paris Saint-Germain', aliases: teamAliases(club('Paris Saint-Germain', 'PSG')) }] };
+    const titles = ['Ligue 1: Olympique Lyonnais v Paris Saint-Germain', 'Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]'];
+    const channels = titles.map((t, i) => ({ key: `1:${i}`, tvgId: `ch${i}`, name: `beIN Sports ${i + 1}`, order: i, sportChannel: true, sourceId: 1, id: `1:${i}` }));
+    const progs = titles.map((title, i) => ({ channel_id: `ch${i}`, title, categories: '["Sport","Soccer"]', start_time: kickOff - 5 * 60000, end_time: kickOff + 2 * 3600000 }));
+    const raw = sportsEvents.eventsFromProgrammes(channels, progs, []).filter(e => e.kind === 'event');
+    const events = raw.map(e => ({ ...e, league: 'Ligue 1' }));
+    assert.equal(events.length, 2);
+    assert.notEqual(events[0].id, events[1].id, 'two events, two ids');
+    const senior = events.find(e => e.channels.some(c => c.name === 'beIN Sports 1'));
+    const women = events.find(e => e !== senior);
+    // the senior id as it always was: the id the senior listing has on its own (whose key the [W] one never changed)
+    const alone = sportsEvents.eventsFromProgrammes(channels.slice(0, 1), progs.slice(0, 1), []).filter(e => e.kind === 'event');
+    assert.equal(senior.id, alone[0].id, 'the senior id is unchanged');
+    assert.equal(senior.id, '2835830e43690bc8', 'as pinned before the split');
+    const represented = new Set();
+    dashboard.matchBroadcasts([card], events, represented);
+    assert.ok(represented.has(senior.id), 'the senior event joins the card');
+    assert.equal(represented.has(women.id), false, 'the [W] event stays unrepresented (its guide card shows)');
+});
+
 // 1.6.1 A8 Codex fix check (high): a "[W]" listing with no match-up ("AFL: Grand Final [W]") still joined the senior
 // match-up of its session, so the senior card took its channel and the game rule picked it (its start nearer kick-off)
 test('1.6.1 A8 Codex fix check: a [W] session listing with no match-up never joins the senior game\'s event', async () => {
