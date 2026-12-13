@@ -170,9 +170,27 @@ test('watched can be forced, e.g. mark unwatched', async () => {
     assert.deepEqual({ p: back.data.position_sec, w: back.data.watched }, { p: 0, w: false });
 });
 
+test('1046: watched alone sets only the flag and keeps a newer position another device saved', async () => {
+    const r = makeRecording({ durationSec: 6800 });
+    await request('PUT', `/api/recordings/${r.id}/position`, tokenA, { position_sec: 600 });
+    await request('PUT', `/api/recordings/${r.id}/position`, deviceToken, { position_sec: 2400 }); // the other device
+    const marked = await request('PUT', `/api/recordings/${r.id}/position`, tokenA, { watched: true });
+    assert.equal(marked.status, 200);
+    assert.deepEqual({ p: marked.data.position_sec, w: marked.data.watched }, { p: 2400, w: true });
+    const unmarked = await request('PUT', `/api/recordings/${r.id}/position`, tokenA, { watched: false });
+    assert.deepEqual({ p: unmarked.data.position_sec, w: unmarked.data.watched }, { p: 2400, w: false });
+    const stored = (await request('GET', `/api/recordings/${r.id}/position`, tokenA)).data;
+    assert.deepEqual({ p: stored.position_sec, w: stored.watched }, { p: 2400, w: false });
+    const fresh = makeRecording();
+    const first = await request('PUT', `/api/recordings/${fresh.id}/position`, tokenB, { watched: true });
+    assert.deepEqual({ p: first.data.position_sec, w: first.data.watched }, { p: 0, w: true }, 'none stored yet: from the start');
+    assert.equal((await request('GET', `/api/recordings/${fresh.id}/position`, tokenA)).data.updated_at, null, 'per login');
+});
+
 test('invalid positions are refused', async () => {
     const r = makeRecording();
-    for (const body of [{}, { position_sec: -1 }, { position_sec: '5' }, { position_sec: null }, { position_sec: 1e999 }, { position_sec: 5, watched: 'yes' }]) {
+    for (const body of [{}, { position_sec: -1 }, { position_sec: '5' }, { position_sec: null }, { position_sec: 1e999 }, { position_sec: 5, watched: 'yes' },
+        { watched: 'yes' }, { watched: null }, { position_sec: null, watched: true }]) {
         const res = await request('PUT', `/api/recordings/${r.id}/position`, tokenA, body);
         assert.equal(res.status, 400, JSON.stringify(body));
     }
@@ -213,6 +231,8 @@ test('deleting a recording deletes its positions', async () => {
     assert.equal(left, 0);
 });
 
-test('/api/info advertises recordingPositions', () => {
-    assert.match(fs.readFileSync(path.join(__dirname, '../server/routes/info.js'), 'utf8'), /recordingPositions: true/);
+test('/api/info advertises recordingPositions and recordingWatchedFlag', () => {
+    const info = fs.readFileSync(path.join(__dirname, '../server/routes/info.js'), 'utf8');
+    assert.match(info, /recordingPositions: true/);
+    assert.match(info, /recordingWatchedFlag: true/);
 });

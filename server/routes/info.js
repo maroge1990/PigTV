@@ -110,6 +110,9 @@ async function sendInfo(req, res) {
             // R3: GET /api/recordings/:id/watch exists, and /api/recordings rows carry `watch_live`
             // (true while a segmented recording in progress can be played from the start).
             recordingWatchLive: true,
+            // 1046: PUT /api/recordings/:id/position with `{ watched }` alone sets only the flag (the
+            // stored position is kept); the Apple app's Watched / Unwatched uses it when listed.
+            recordingWatchedFlag: true,
             // R5: GET/POST/PUT/DELETE /api/recordings/rules ("record my team", "record this series");
             // scheduled rows carry `rule_id`.
             recordingRules: true,

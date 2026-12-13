@@ -31,6 +31,7 @@
     "recordingRules": true,
     "recordingThumbnails": true,
     "recordingWatchLive": true,
+    "recordingWatchedFlag": true,
     "recordings": true,
     "scheduleHistory": true,
     "scheduledWaiting": true,

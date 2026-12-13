@@ -14,7 +14,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
   on is supported: `guideCursor`, `guideVersion`, `channelNumbers`, `channelHealth`, `scheduleHistory`, `devicePairing`,
   `providerReminders`, `clientEvents`, `livePause`, `playbackTerminalStatus`, `recordingPlaybackPolling`, `recordingPositions`,
   `recordingWatchLive`, `recordingRules`, `recordGameRules`, `warming`, `epgLogoFallback`. It still reads `channelQuality`,
-  `sportsEvents`, `sportFollows` and the computed sport flags. It no longer reads `sportFront` or `sportsDashboard` to choose the Sport tab (it is
+  `sportsEvents`, `sportFollows`, `recordingWatchedFlag` (from 1.5.0: without it, Watched reads the position and sends it back with the flag) and the computed sport flags. It no longer reads `sportFront` or `sportsDashboard` to choose the Sport tab (it is
   always the front page, D-54); from Apple 225 (#278) it reads them only to skip `GET /api/sports/preferences` when both are
   `false` (the route is a 404 then), and asks as before when `/api/info` gives no answer. From Apple 227 (#203) it reads a
   card's and an F1 session's `onAir` (absent or not `true`: not on air). From Apple 193 it never calls `GET /api/sports/dashboard`, `GET /api/library/recent`,
@@ -59,6 +59,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `providers` | 0174 | Resolve carries `provider` (C-J) | Shown in Stream info |
 | `warming` | R12 (0198) | `POST /api/playback/warm`; `warmingEnabled` beside `features` says whether the admin switched it on | Warms the likely next channel when both are true |
 | `recordingPositions` | 0207 | `GET/PUT /api/recordings/:id/position`; recording rows carry `position_sec`, `watched` | Per-login resume |
+| `recordingWatchedFlag` | 1046 | `PUT /api/recordings/:id/position` with `{ watched: bool }` alone (no `position_sec`) sets only this login's flag, keeping its stored position (0 when none), and answers the row | Watched / Unwatched (1.5.0) |
 | `livePause` | 0468 | `POST /api/playback/:id/pause {paused}` → `{pausedUntil}` (#37) | A paused live play keeps its stream up to 30 min |
 | `recordGameRules` | 0466 | C-M rule kind `game` (`gameId`), C-R `recordWhenListed` (#234) | Record on a game the guide does not list yet |
 | `recordingWatchLive` | 0218 | `GET /api/recordings/:id/watch`; recording rows carry `watch_live` (C-L) | "Watch from start" on a recording in progress |

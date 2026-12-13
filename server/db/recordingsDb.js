@@ -804,6 +804,21 @@ const recordings = {
         return { position_sec: positionSec, watched: !!watched, updated_at: now };
     },
 
+    /** 1046: only the watched flag, keeping the stored position (0 when there is none), in one statement. */
+    setWatched(recordingId, userId, watched) {
+        const db = getDb();
+        initSchema();
+        const now = Date.now();
+        const row = db.prepare(`
+            INSERT INTO recording_positions (recording_id, user_id, position_sec, watched, updated_at)
+            VALUES (?, ?, 0, ?, ?)
+            ON CONFLICT(recording_id, user_id) DO UPDATE SET
+                watched = excluded.watched, updated_at = excluded.updated_at
+            RETURNING position_sec, watched, updated_at
+        `).get(recordingId, String(userId), watched ? 1 : 0, now);
+        return { position_sec: row.position_sec, watched: !!row.watched, updated_at: row.updated_at };
+    },
+
     /** Every position this login has, by recording id, for the library list. */
     positionsFor(userId) {
         const db = getDb();

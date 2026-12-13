@@ -620,11 +620,18 @@ router.get('/:id/position', (req, res) => {
 // Last write wins. `watched` is worked out here unless the client forces it: finished means
 // within the last 10 minutes or 5% of the recording, whichever is less (a 4 h film is done
 // with 10 minutes left, a 30 min programme only inside the last 90 s).
+// 1046 (`recordingWatchedFlag`): `{ watched }` alone, with no `position_sec`, sets only the flag and
+// keeps the stored position (0 when there is none), in one statement: Watched / Unwatched never
+// overwrites a newer position another device saved.
 router.put('/:id/position', (req, res) => {
     try {
         const rec = recordingsDb.getById(parseInt(req.params.id));
         if (!rec) return res.status(404).json({ error: 'Recording not found' });
-        const { position_sec: position, watched: forced } = req.body || {};
+        const body = req.body || {};
+        const { position_sec: position, watched: forced } = body;
+        if (!('position_sec' in body) && typeof forced === 'boolean') {
+            return res.json(recordingsDb.setWatched(rec.id, req.user.id, forced));
+        }
         if (typeof position !== 'number' || !Number.isFinite(position) || position < 0) {
             return res.status(400).json({ error: 'position_sec must be a number, 0 or more' });
         }
