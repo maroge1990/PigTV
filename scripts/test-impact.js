@@ -35,6 +35,13 @@ const IGNORED = [/^docs\//, /\.md$/, /^\.github\/ISSUE_TEMPLATE\//, /^\.gitignor
 const FULL = [/^package(-lock)?\.json$/, /^Dockerfile$/, /^\.dockerignore$/, /^docker\//, /^\.github\/workflows\//,
     /^scripts\/test-impact(-trace)?\.js$/];
 
+// 1.6.1 (B3; build 2 missed both): a change that can alter what a client decodes, or a stylesheet, always runs the test
+// that checks it, whatever the map says read the file (the golden answers come from a sandbox copy of server/).
+const ALWAYS = [
+    { re: /^(server\/|test\/golden\/|docs\/CLIENT-CONTRACT\.md$)/, test: 'test/contract-golden.test.js' },
+    { re: /^public\/.*\.(css|js)$/, test: 'test/web-css-tokens.test.js' },
+];
+
 function testFiles(root = ROOT) {
     return fs.readdirSync(path.join(root, 'test')).filter((f) => f.endsWith('.test.js')).sort().map((f) => `test/${f}`);
 }
@@ -71,6 +78,7 @@ function plan(changed, map, opts = {}) {
         if (typeof f !== 'string' || !f || f.startsWith('/') || f.split('/').includes('..')) return full(`not a repo path: ${f}`);
         if (FULL.some((re) => re.test(f))) return full(`${f} changed (every test depends on it)`);
         if (f === 'server/version.js' && opts.buildOnly) continue;
+        for (const a of ALWAYS) if (a.re.test(f)) add(a.test, f);
         if (/^test\/[^/]+\.test\.js$/.test(f)) {
             // It runs itself if it is still there; a test that reads it or lists test/ (one that pins the test
             // files, like ci-test-plan.test.js) runs too, whether it was edited, added or deleted.
@@ -239,4 +247,4 @@ function main(argv) {
 }
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
-module.exports = { plan, buildOnlyChange, IGNORED, FULL, MAP_VERSION, MAX_MAP_AGE, testFiles };
+module.exports = { plan, buildOnlyChange, IGNORED, FULL, ALWAYS, MAP_VERSION, MAX_MAP_AGE, testFiles };

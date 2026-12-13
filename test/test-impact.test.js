@@ -373,3 +373,15 @@ test('every test file has a plain name: node --test and the gate read their argu
     const odd = fs.readdirSync(path.join(__dirname)).filter((f) => f.endsWith('.test.js') && !/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.test\.js$/.test(f));
     assert.deepEqual(odd, [], `rename: ${odd.join(', ')}`);
 });
+
+test("1.6.1 B3: a client-visible or stylesheet change always runs contract-golden and web-css-tokens, whatever the map says", () => {
+    const all = [...ALL, "test/contract-golden.test.js", "test/web-css-tokens.test.js"];
+    const o = opts({ allTests: all });
+    assert.deepEqual(plan(["server/services/x.js"], MAP, o).run, ["test/a.test.js", "test/contract-golden.test.js"]);
+    assert.deepEqual(plan(["docs/CLIENT-CONTRACT.md"], MAP, o).run, ["test/a.test.js", "test/contract-golden.test.js"]);
+    assert.deepEqual(plan(["public/js/app.js"], MAP, o).run, ["test/b.test.js", "test/c.test.js", "test/web-css-tokens.test.js"]);
+    const css = plan(["public/css/main.css"], { ...MAP, tests: { ...MAP.tests, "test/c.test.js": ["public/css/main.css"] } }, o);
+    assert.deepEqual(css.run, ["test/c.test.js", "test/web-css-tokens.test.js"]);
+    assert.equal(plan(["server/version.js"], MAP, { ...o, buildOnly: true }).mode, "none", "a build number alone still needs nothing");
+    assert.equal(plan(["docs/PRODUCT.md"], MAP, o).mode, "none");
+});
