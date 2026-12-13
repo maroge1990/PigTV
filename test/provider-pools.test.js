@@ -309,6 +309,21 @@ test('1081: a late decline from the old pool\'s viewer does not decline a moved 
     assert.ok(coordinator._prompts.get(95).declinedAt);
 });
 
+// 1082 (Codex fix check of 1081): the old viewer's stream ends before its late "Keep watching" arrives: with no stream
+// it has no pool, and its answer must still decline nothing.
+test('1082: a late decline from a viewer whose stream has ended declines nothing', async () => {
+    const t = jwt.sign({ id: userId, username: 'owner', role: 'admin', deviceId: 'gone' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    sqlite.getDb().prepare('INSERT OR IGNORE INTO devices (id, user_id, name, platform, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run('gone', String(userId), 'gone', 'test', Date.now(), Date.now());
+    await session('device:ipad', 5, B.id);
+    const onB = { ...due(96, 'Grand Final'), source_id: B.id, channel_item_id: '9', channel_stable_id: 'kayo' };
+    assert.equal((await coordinator.requestForRecording(onB, S, B.id)).prompted, true);
+    const res = await (await fetch(`${base}/api/playback/conflict/decline`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` }, body: JSON.stringify({ scheduleId: 96 }) })).json();
+    assert.deepEqual(res, { success: false });
+    assert.equal(coordinator._prompts.get(96).declinedAt, null, 'the prompt stays undeclined');
+});
+
 // ---------------------------------------------------------------- plumbing --
 
 test('resolve: a channel play carries its source as providerId; a bare url carries null (the primary pool)', async () => {

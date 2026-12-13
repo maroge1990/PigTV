@@ -772,8 +772,13 @@ router.post('/conflict/decline', requireToken, (req, res) => {
         const { scheduleId } = req.body || {};
         if (scheduleId === undefined) return res.status(400).json({ error: 'scheduleId is required' });
         const coordinator = require('../services/streamCoordinator');
-        // 1081 (#329): only a prompt for the pool this viewer watches on (as GET /conflict shows them); none: any, as before
-        res.json({ success: coordinator.declinePrompt(scheduleId, coordinator.ownerProvider(coordinator.ownerKey(req.user))) });
+        // 1081 (#329): only a prompt for the pool this viewer watches on (as GET /conflict shows them). 1082 (Codex fix
+        // check): a viewer whose stream has ended has nothing to keep, so its late answer declines nothing (it could
+        // otherwise decline a moved schedule's new prompt on another pool).
+        const owner = coordinator.ownerKey(req.user);
+        const watching = coordinator.activeStreams().some(s => s.owner === owner && !s.warm);
+        if (!watching) return res.json({ success: false });
+        res.json({ success: coordinator.declinePrompt(scheduleId, coordinator.ownerProvider(owner)) });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
