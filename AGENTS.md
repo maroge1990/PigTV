@@ -10,7 +10,7 @@ Repos (public): `github.com/maroge1990/PigTV` and `…/PigTV-Swift` (its own `AG
 
 | File | Holds |
 |---|---|
-| [`ROADMAP.md`](ROADMAP.md) | Current state (overwritten each session), Now / Next / Later by issue, how to pick work |
+| [`ROADMAP.md`](ROADMAP.md) + [`docs/PARITY.md`](docs/PARITY.md) | **Source of truth for what's next:** state, release train, parity plan, backlog; per-element parity (builds update it) |
 | [`docs/PRODUCT.md`](docs/PRODUCT.md) | What PigTV does per feature, where, status; non-goals; known limitations |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) + [`docs/architecture/`](docs/architecture/) | How it works and what to know before touching each area (playback, recording, ingest, sports) |
 | [`docs/CLIENT-CONTRACT.md`](docs/CLIENT-CONTRACT.md) | The API the Apple client relies on: read it before changing anything the client can see |

@@ -1,102 +1,125 @@
 # PigTV roadmap
 
-Current state, then what comes next by issue. Open work lives in [GitHub Issues](https://github.com/maroge1990/PigTV/issues)
-(both repos); this file says where things stand and in what order to pick them up. `docs/archive/` is history.
+The one source of truth for what comes next, for both repos. Open work lives in
+[GitHub Issues](https://github.com/maroge1990/PigTV/issues); this file says where things stand and in what order to
+pick them up. Per-element parity status is in [`docs/PARITY.md`](docs/PARITY.md). `docs/archive/` is history.
 
 ## Current state
 
-*Overwritten at the end of every session. 8 Dec 2026, the Sport front page redesign (#21, D-84) built and sent to
-TestFlight; the rest below is as of 24 Nov.*
+*Overwritten whenever the plan changes. 13 Dec 2026, 8:30 pm Sydney.*
 
-- **Running:** server main is **0927** (in `:latest`, reaches production at Mark's next Force Update). Apple main **421**,
-  tagged `tf/421` (Xcode Cloud numbers it itself). Next builds: server **0928**, Apple **422**.
-- **Sport front page (#21, D-84, server 0927 + Apple 421):** banner cards per follow from C-Z with server-side spoilers,
-  the live row by competition and sport chips; iPad and iPhone layouts; B2 sport pages. Twelve Codex sign-off rounds on
-  the server's spoiler matching; the cautious rules chosen (F1 results hidden while any F1 recording of the season is
-  unwatched; guide recordings matched by time and every team name) and the last round's leftovers are on #21.
-- **The Guide on Mark's Apple TV:** the "quarter-second press-to-focus gap" in his 382 readout was the readout's own
-  fault (each move was timed from the previous press); Apple 402 pairs a move with its own press. On the simulator a
-  press reaches focus in about 30 ms. The hang he sees on the device is still unexplained: **ask him for the Guide
-  speed readout from the `tf/411` build**; D-80's targets are unproven on the device until then.
-- **Batches 1 to 5 (done):** the MacBook gate and Guide measurements (#362); Guide quick wins and structure (#360, #361,
-  server 0888 to 0895, Apple 383 to 391); `@Observable` stores and a clean session end (#50, #51, #54, Apple 392 to
-  397); crash record and database backups (#43, #44, server 0896 to 0903; left over: #364, #365, #366).
-- **Batch 6, first part (Apple 399 to 401, server 0908):** the Apple TV keeps its display mode between plays of the
-  same kind (#35); a play reports `zapMs`, the press to the first picture (#36). #36's speed-ups wait on those figures
-  from real plays; #30 is skipped (Mark, 23 Nov).
-- **Batch 7, server part (0904 to 0907, 0909):** an A/V sync meter and relay rig cases; planned timeline renewal joins
-  only the feed it holds and no longer ends when another tab of the same login is open (#371). Server 0911 to 0915
-  (8 Dec) close #371's mediums and four Codex rounds after them; 0924 and 0925 make renewal the default (D-81; a stored
-  off is kept). #370's −50 ms is the rig consumer's join, each leg in step (evidence on the issue).
-- **Also shipped 23 Nov:** Settings no longer re-reads sport follows on every visit (#368, Apple 398); the Sport front
-  page is asked for alongside the preferences at launch, splash unchanged (#55, Apple 403); divider channels are drawn
-  as a slim section heading the remote passes over (#372, Apple 404 and 405, three mediums recorded on the issue).
-- **Player buttons, option B (#58, #308, #369, Apple 406 to 411):** time-moving buttons on the progress bar, the rest in
-  one equal-width, always-named row on all three player kinds and devices; Start over on live TV when a recording of
-  the programme is running; Auto-skip breaks on iPad and iPhone. Six review rounds; one medium recorded on #308.
-- **Provider series for #3 (24 Nov):** ten cold starts of one channel began in step within 11 ms, so the offset is
-  made after the first bytes: test the early pause, reconnect and standby cases on the relay rig (with #370).
-- **Needs real plays or a device:** #36's speed-ups (read `zapMs` after some days of viewing; bench on the audit's
-  saved samples) · #25 · #27 · #240 (more profiled plays in the log) · #331. #38 can be measured on the saved 4K sample.
-- **Test bench:** the MacBook's iPad/iPhone tier fails a different unrelated test on most full runs (#362); the push
-  tier is the gate.
-- **Open issues:** see `gh issue list`; new on 22 and 23 Nov: #363 to #372.
+- **Server:** main is **1046** (version 3.7.0), live in production. From the next release every server push that
+  reaches production also bumps `package.json` by semver (Mark, 13 Dec; first is 3.8.0 in the 1.6.0 batch).
+- **App (TestFlight):** 1.4.2 is the newest tested build. **1.5.0** (recording actions, app 573) passed its gates and
+  is being uploaded from the Mac. **1.6.0** is building (below). Xcode Cloud's monthly limit is used up until 18 Dec,
+  so uploads go from the Mac (gate-checked `pigtv-testflight`) until then.
+- **Apple TV redesign:** 1.1.0 (Sport, no header, Search tab), 1.2.0 (Guide categories), 1.3.0 (players), 1.4.0 (Sport
+  home tiles), 1.5.0 (recording actions) and their patches. iPhone, iPad and web have not had a design pass since
+  1.0; [`docs/PARITY.md`](docs/PARITY.md) lists every element they must match.
+- **The Mac is one lane:** one build on it at a time, in the order below.
 
-## Now: finishing the speed and efficiency programme (#359, D-79)
+## Release train
 
-Batches 1 to 7 are built as far as they can go without a device readout or real plays (22 to 24 Nov; the story is in
-#359's handover comments and each issue). What is left, in the order Mark agreed on 24 Nov. Measure, change, measure:
-no speed fix ships without before and after figures from the same test on the same machine.
+Every TestFlight bumps the app version (patch = fixes only, minor = features or design, major = a rework that needs a
+new server). Each build gets its own thread with its scope frozen when it starts; new findings go to the next patch.
 
-1. **The Guide hang on Mark's Apple TV.** Get his Guide speed readout from the `tf/411` build (Settings, after a
-   minute of single presses in the Guide). Slow frames or long stalls: fix what the readout points at (#360, #361).
-   A quick app with the hang still there: the cause is outside what the readout measures (the remote, the TV, the
-   focus engine), so test those one at a time. D-80's targets are judged on this readout.
-2. **Faster channel change** (#36, with #240 and #38; playback path: bench first). Read `zapMs` and the start phases
-   from Status after some days of Mark's viewing; bench the candidates (`-hls_init_time`, parallel leg close, audio
-   during the resolve) on the channel audit's saved samples; measure #38's byte budget on the saved 4K sample.
-3. **Renewal on by default**: shipped in 0924 (D-81). Left: #3's remaining rig cases (an early pause, a reconnect, a
-   standby promotion); #370 and #371 close once 0925 is in production.
-4. **Tidy-up batch:** the mediums recorded and not fixed (#372 three, #308 one, #55 one, #366 one) and the flaky
-   MacBook tests (#362: the iPad/iPhone tier fails a different unrelated test on most full runs).
-5. **Close the programme:** the closing handover on #359 and the issues whose builds Mark has on his devices (D-78).
+| Build | What | State |
+|---|---|---|
+| **1.6.0** (server 3.8.0) | 1.4.3 fixes (NFL ladder order, switcher close speed, record far-off banner games, Coming up follows the filter, no "All 0" rows, house dates, no-ladder banners), the Sport open game tile, Choose a channel as a pop-up, server semver (#382) | building |
+| **1.6.1** (server patch) | Tech debt, scope below | queued after 1.6.0 |
+| **1.6.2** | Bugs Mark sees on tonight's builds (1.5.0 and 1.6.0), logged with causes in the project's fixes log; frozen when he says he is done testing | collecting |
+| **1.7.0 onwards** | Parity, one device at a time (below) | planned |
 
-Cannot be scheduled (they move when the fault happens again): #25 · #27. Set aside: #30 (Mark, 23 Nov) · #364 (until
-Mark maps a second folder) · #365 · #331.
+### 1.6.1: tech debt (Mark, 13 Dec)
 
-## Next: leftovers, folded into whichever batch touches the same files
+- **Deferred review fixes:** Follow from Search or the Guide says nothing when the save fails; a whole-list follows save
+  can undo a Hide-scores change made on another device (send patches alone); an order-only follows save rebuilds sport
+  events; the Guide category line traps Up and Right on Apple TV; the player switcher's Select follows the row number,
+  not the game (#373); a game rule can still schedule a postponed game, and a re-enabled rule waits for the next pass;
+  sport matching leftovers (a one-club recording offered as the game's, squads on exact-name joins, title-parsing lows).
+  Sources: the deferral comments on #377 and #373.
+- **Test and gate reliability:** clock-dependent and flaky Apple tests (GuideGridNavigation, TouchPlayerButtons on
+  iPad, GuideRefreshSwap, the iPad/iPhone tier, #362); the Guide fixture's sideways mask that outlives its screen;
+  `--changed` always selects the contract golden and stylesheet tests when a client shape or stylesheet changes.
+- **Clean-up before parity:** remove Sport generations 1 and 2 and other unused Apple code (#277); server dead code
+  (#291); close or re-scope the issues that are built but still open (#21, #197, #229, #233, #234, #262, #282, #301,
+  #330, #332, #345, #354, #359, #361, #362, #372 and others; D-78).
 
-- **Built, with a part or a review medium still open:** #49 (covers on recording players, follow settings, alerts) ·
-  #63 (a first-run redraw medium) · #214 (reselecting Sport on tvOS) · #274 (share back-off) · #320 (iPhone clash
-  banner) · #326 (hero strip, tennis draws, racing cards) · #345 · #347 · #348 · #357 · #358 (review mediums).
-- **Built, missing a simulator or rig run Claude can do on the MacBook bench (then close, D-78):** #197 · #229 · #233
-  (never reproduced) · #234 · #262 · #277 · #282 · #301 · #330 · #332 · #354.
-- **Small review leftovers:** #290 · #291 · #292 · #295 · #313.
+## Parity: Apple TV's design on iPad, iPhone and web
+
+**Approach: one device at a time, as the Apple TV was done.** Each device goes through the same four steps, and the
+next device starts only when the previous one's column in `docs/PARITY.md` is all shipped or N/A.
+
+1. **Audit (no code).** Screenshot every screen on that device (simulator or browser pane, against the fake provider)
+   and fill the device's column in `docs/PARITY.md`: shipped, partly, not started, N/A, or not mocked. Note where the
+   TV design doesn't translate (focus and the remote become touch, hover and drag). Output: the column and a gap list.
+2. **Design rounds, only for the gaps that need them.** Rows that are a straight translation go to the build as they
+   are. The rest get a Fable review and boards, every option mocked and labelled (closest to the brand, Fable's pick,
+   Claude's pick), questions one at a time with three answers. Each round ends in a spec.
+3. **Builds by area, one TestFlight each (minor bump), scope frozen:** (a) app-wide standards with Sport home and the
+   sport pages, (b) the Guide with categories, (c) the players, (d) Recordings with recording actions, Search and
+   Settings. Mark tests each one; his findings go to the next patch, built before the next area.
+4. **Close.** The device's column is complete, its tracking issue closes with the build numbers, and the deviations
+   are logged in `docs/PARITY.md`.
+
+**Order (recommended; Mark to confirm):**
+
+- **iPad first.** In landscape it already reuses the Apple TV Sport page, it is the closest screen to the TV, and it
+  shares its code with the iPhone, so the touch patterns it settles carry over. Builds 1.7.0 to 1.10.0.
+- **iPhone second.** Same target as iPad; the work is mostly compact layouts (one column, sheets, bottom tabs) on top
+  of iPad's touch work. Until its phase, iPhone keeps today's layouts where they differ from iPad.
+- **Web last.** A separate codebase (`public/`, no build step) that ships with server releases, so it needs no
+  TestFlight or Mac time; its Sport pages already copy the iPad (#326) and the Guide copies the TV (S13). Web parity
+  bumps the server's minor version.
+
+**Before the first device:** 1.6.1's flaky-test work (the iPad/iPhone tier must be usable as a gate), #277's removal,
+the iOS 17 deployment target with its glass fallback checked on an iOS 17 simulator (#262), and Xcode Cloud back on
+18 Dec (it runs the whole iOS UI test target).
+
+**Fold in while each device is open** (same files, same platform): iPad and iPhone: player overlay leftovers (#58,
+#308 medium, #369 Auto skip), launch speed (#55), presentation and focus retries (#49), stale Change recording (#363),
+splash on rotation (#354), Guide stale count (#367), downloads leftover (#376), Apple review lows (#301, #313). Web:
+#320 (player), #326 (Sport), #292 and #295 (leftovers, light-theme contrast), #63 (first run), #330 (test a provider).
+
+## After parity, or when something forces it sooner
+
+A P0 always comes first. Otherwise these wait for parity, unless a bug in daily use moves one up.
+
+- **Playback reliability (capture first, AGENTS.md › Rules):** A/V out of step on iPhone/iPad (#3), a renewal that fails to make a
+  playlist (#4), blank or placeholder channels (#348, #332), the frozen player after a long play (#25), the +5 s step
+  in a recording (#27). #25 and #27 move only when the fault shows again.
+- **Channel change speed:** #36 (read `zapMs` from real viewing first), #240 (warm start analysis), #38 (tmpfs budget in
+  bytes, measured on the saved 4K sample). No speed fix ships without before and after figures.
+- **Sport data:** a replay feature (replays still treated as live, parked in the #377 comment of 13 Dec), more sports
+  and individuals (#197), F1 live check at the next race (#259), finished games finding their recording (#347),
+  scores-off fixture cards (#282), Peacock's generic "Sport" listings.
+- **Recording:** a game overrunning while it records (#356, parked: design first), the record race leftovers (#357).
+- **Operations:** a crash leaves PigTV down unannounced (#44), backups (#43, #364 second copy, #366), diagnose without
+  SSH (#45), admin log view (#365), share-stall leftovers (#290), channel audit (#331), A/V sync tools (#267, #268).
+- **Structure (only with a batch that touches the same code):** playback state machine (#41), one owner each for
+  address, admission, window and share (#274), the Apple observation model (#50, #51), sign-in tests and the 401 that
+  deletes the token (#54), the TV's display-mode resync on channel change (#35).
 
 ## Waiting on Mark
 
+- **Parity order:** iPad, iPhone, web (recommended) or another order.
+- **Device checks** (`needs-device-test`): #28 (hardware encodes on PassyFlix), #101 (audio and subtitle tracks).
+- **Small choices:** #294 (brand kit icons), #372 (section labels in the iPhone's On now list; "N of M channels" with
+  dividers), the Guide hang on Apple TV (#360): close it if it no longer shows on 1.x.
 - **At a real event:** #259 (the next F1 race: is it marked live?).
-- **The Guide speed readout** from the `tf/411` build on his Apple TV (step 1 under Now).
-- **Two small choices on the Guide heading (#372):** should the iPhone's portrait On now list show section labels, and
-  should the "N of M channels" count leave dividers out?
-- **Review rounds:** Claude suggested stopping a batch's Codex rounds after two unless a high remains (the player
-  batch took six); not yet agreed.
-- **Decisions:** #294 (brand kit icons) · #21 (how to close the sport rebuild).
-- **Only a device can tell** (`needs-device-test`): #28 (hardware encodes on PassyFlix) · #101 (audio and subtitle
-  tracks).
-- **Closed on trust on 22 Nov:** nothing to do. Reopen an issue, or file a new one, if the fault shows in daily use.
 
-**Parked:** #356 (two design rounds each found highs) · #188 lists the P3 someday items
-(`gh issue list --state closed --label parked`).
+**Parked:** #356 and the someday list in #188 (`gh issue list --label parked`). Set aside: #30.
 
 ## How to pick work
 
 1. `gh issue list --label P0`, then `--label P1`. A P0 always comes first.
-2. Otherwise take the next batch under **Now**; fold in **Next** items that touch the same files.
+2. Otherwise take the next build in the release train. Fold in items that touch the same files and platform.
 3. Read the issue, its evidence folder and the area page in `docs/architecture/` before touching code; capture first on
    the playback path. On speed work, take the before figure first.
 4. An issue closes when its build is in production or on TestFlight with T1 to T3 evidence, in a comment naming the
    build and the numbered device steps as a guide (D-78). Not fully built, or waiting on a read-only check: it stays open.
-5. Keep a batch inside one theme so its one Codex round has one focus (AGENTS.md › Reviews).
+5. Keep a batch inside one theme so its Codex round has one focus (AGENTS.md › Reviews).
 6. New problems become issues with the template; security matters become private advisories; someday items get the
    `parked` label and a line in #188.
+7. When the plan changes, overwrite **Current state** and the release train here in the same commit; a design change
+   also updates `docs/PARITY.md`.

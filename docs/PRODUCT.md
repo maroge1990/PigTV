@@ -22,7 +22,7 @@ exists, not built).
 | Feature | What it does | Web | tvOS | iOS / iPadOS | Status |
 |---|---|---|---|---|---|
 | Live TV | One playback path: the server probes a channel and starts an HLS session that copies what the client can decode and re-encodes only what it cannot; HDR and frame rate declared so an Apple TV switches mode | ✓ | ✓ | ✓ | shipped |
-| Guide | XMLTV guide in the provider's channel order, with channel numbers as labels, logos, channel health and EPG matching | ✓ | ✓ (UIKit grid) | ✓ (grid on iPad, On now list on iPhone) | shipped |
+| Guide | XMLTV guide in the provider's channel order, with channel numbers as labels, logos, channel health and EPG matching; categories each person shows, hides and orders, synced across devices (tvOS since 1.2.0) | ✓ | ✓ (UIKit grid) | ✓ (grid on iPad, On now list on iPhone) | shipped |
 | Home | Continue watching, favourites on now, starting soon, sport now and next | — (the web has no Home: it opens on Live TV, favourites first in the channel list; the Guide's group menu has Favourites) | ✓ (opens first) | ✓ | shipped |
 | Providers and failover | A primary provider with ordered backups, cross-provider channel links, failover at start; a new provider's details are tested before it is saved and synced ("Save anyway" after a failed test) | admin | — | — | shipped |
 | Shared provider connection | One connection per stream, shared by viewers, recordings, the probe, relay legs and standbys | — | — | — | shipped (on by default) |
@@ -35,7 +35,7 @@ exists, not built).
 | Sport events (C-I) | Sport recognised per programme across every channel, with a follow list, replays and a 72-hour horizon, checked against ESPN's free fixtures | ✓ | ✓ | ✓ | shipped |
 | Live now dashboard (C-O) | Live and upcoming games with scores, Hide scores and delay settings | — (the web reads C-R since Web 3) | ✓ | ✓ | gated (`sportsDashboard`) |
 | Sport pages | The front page, a page per sport and league, F1, cricket and events, with the record menu (see Sport below) | ✓ (Web 3, the Apple look) | ✓ | ✓ | shipped |
-| Search | One search from the top bar of every page (D-66): teams (Follow), games and programmes on now or later (LIVE / NEW, episode; Watch, Record), channels (Watch) and recordings (Play); recent searches kept per browser (C-Y, #57) | ✓ (side by side, stacked when narrow) | (D-66) | (D-66) | implemented (server, web) |
+| Search | One search from the top bar of every page (D-66): teams (Follow), games and programmes on now or later (LIVE / NEW, episode; Watch, Record), channels (Watch) and recordings (Play); recent searches kept per browser (C-Y, #57) | ✓ (side by side, stacked when narrow) | ✓ (its own tab since 1.1.0, filter pills) | (D-66) | shipped |
 | Status page | What is playing and recording, providers, the last 7 days, "Needs attention", details on demand | admin | — | — | shipped |
 | Top Shelf | Favourites as rendered cards with play links | — | ✓ | — | shipped |
 | Device pairing | Pair an Apple device by approving a code in the web app | admin | ✓ | ✓ | shipped |
@@ -136,7 +136,8 @@ The curated list (no search beyond it):
 
 ### Scope and order
 
-- **Apple TV first,** then iPad/iPhone. The web app may lag; its version stays on the roadmap as a future feature.
+- **Apple TV first,** then the other devices one at a time; the order and per-element status are in
+  [`../ROADMAP.md`](../ROADMAP.md) › Parity and [`PARITY.md`](PARITY.md).
 - **History:** the last round and last session only.
 - **First mock-ups:** F1 (event), AFL or NFL (fixtures), Cricket (hardest), and Live now reassessed; then Football's
   competition picker.
