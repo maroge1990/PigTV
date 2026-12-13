@@ -464,11 +464,20 @@ function pairInstances(candidates, now, { horizonMs, maxMoveMs = Infinity, sameG
         WHERE ${LIVE_OR_RULE} AND program_end > ?`).all(now - NEAR_MS).filter(o => !reserved.has(o.id));
     const titlesOf = (c) => new Set((c.titles || [c.title]).map(fold));
     const used = new Set();
-    // 1. Present.
+    // 1. Present. 1.6.1 (Codex check of the [W] split): first on the schedule's own channel, so two same-title airings at
+    // one time (a senior game and its "[W]" twin, merged into one event before 1.6.1) each keep their own schedule; then
+    // on any channel only where one candidate alone could be that schedule (an ambiguous one is left to step 2).
+    const present = (c, o) => !used.has(o.id) && sameGroup(c, o) && titlesOf(c).has(fold(o.title)) && Math.abs(o.program_start - c.start) <= NEAR_MS;
+    const onItsChannel = (c, o) => o.source_id === c.sourceId && (String(o.channel_item_id) === String(c.channelId)
+        || Boolean(o.channel_stable_id && c.stableId && o.channel_stable_id === c.stableId));
     for (const c of candidates) {
-        const titles = titlesOf(c);
-        const s = olds.find(o => !used.has(o.id) && sameGroup(c, o) && titles.has(fold(o.title)) && Math.abs(o.program_start - c.start) <= NEAR_MS);
+        const s = olds.find(o => present(c, o) && onItsChannel(c, o));
         if (s) { pairs.set(c, s); used.add(s.id); }
+    }
+    for (const c of candidates) {
+        if (pairs.has(c)) continue;
+        const s = olds.find(o => present(c, o));
+        if (s && candidates.filter(x => !pairs.has(x) && present(x, s)).length === 1) { pairs.set(c, s); used.add(s.id); }
     }
     // 2. Moved. D4 (0254): only a schedule that has not begun can be a moved one.
     const vanished = olds.filter(o => !used.has(o.id) && MOVABLE.includes(o.status)
@@ -717,4 +726,4 @@ function evaluateIfDue(now = Date.now()) {
     return evaluate({ now });
 }
 
-module.exports = { list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+module.exports = { _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };

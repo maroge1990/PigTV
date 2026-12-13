@@ -123,3 +123,22 @@ test('A7: switching a game rule back on waits for an evaluation that reads it, n
     assert.equal(on.body.upcoming, 1, 'the answer already shows the game scheduled');
     assert.equal(activeOf(ON).length, 1);
 });
+
+test("1.6.1 (Codex check of the [W] split): a senior airing never takes its [W] twin s cancelled schedule; each keeps its own", () => {
+    const d = sqlite.getDb();
+    const at = NOW + 50 * H;
+    const row = d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, status, rule_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    // before 1.6.1 the two were one event; the rule had recorded it on the [W] channel, and the viewer cancelled that
+    const w = row.run("Lyon v PSG", source.id, "pos_2", "k2", "Kayo 2", at, at + 2 * H, "cancelled", 99, NOW).lastInsertRowid;
+    const cand = (channelId, stableId) => ({ identity: `event:${channelId}`, title: "Lyon v PSG", titles: ["Lyon v PSG"], anyChannel: true,
+        start: at, end: at + 2 * H, sourceId: source.id, channelId, stableId });
+    for (const order of [["pos_1", "pos_2"], ["pos_2", "pos_1"]]) {
+        const list = order.map(id => cand(id, id === "pos_1" ? "ff" : "k2"));
+        const { pairs } = rules()._pairEvents(list, NOW);
+        const senior = list.find(c => c.channelId === "pos_1"), women = list.find(c => c.channelId === "pos_2");
+        assert.equal(pairs.get(women)?.id, Number(w), `${order}: the [W] airing keeps its cancelled schedule`);
+        assert.equal(pairs.has(senior), false, `${order}: the senior airing is new, never the [W] cancellation`);
+    }
+    d.prepare("DELETE FROM scheduled_recordings WHERE id = ?").run(w);
+});
