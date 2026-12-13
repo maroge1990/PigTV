@@ -793,6 +793,20 @@ test('1041 #377: a club pairing two football rosters fit is the league whose ESP
     const women = [channel(3, "Women's Football 1")];
     assert.deepEqual(sportsEvents.eventsFromProgrammes(women, [{ channel_id: 'club3', title: 'Norwich City @ Lincoln City FC', categories: null, start_time: kickOff, end_time: kickOff + 2 * H }], follow, snapshot('Championship')), [], "a women's channel");
     assert.equal(sportsEvents.classify({ title: 'Norwich City @ Lincoln City FC' }, follow), null, 'the title alone still names no league');
+    // Codex 1041 round 2: a channel of another competition, read before or after a plain one, takes nothing from it
+    const pl = sportsEvents.compileFollow(['EPL', 'Championship', 'League Cup'], new Map([['EPL', [club('Arsenal'), club('Chelsea')]], ['Championship', championship]]));
+    const season = new Date().getUTCFullYear() - (new Date().getUTCMonth() < 6 ? 1 : 0);
+    const efl = `EFL ${String(season % 100).padStart(2, '0')}/${String((season + 1) % 100).padStart(2, '0')}: Norwich City v Lincoln City`;
+    for (const [title, plain, other, wanted] of [['PL: Arsenal v Chelsea', 'Sky Sports Football', 'EFL Championship TV', 'EPL'],
+        [efl, 'Sky Sports Football', 'EFL Cup 1', 'Championship'], ['Norwich City v Lincoln City', 'Sky Sports Football', 'EFL Cup 1', 'Championship']]) {
+        const pair = [channel(1, plain), { ...channel(5, other), tvgId: 'club5' }];
+        for (const list of [pair, [...pair].reverse()]) {
+            const events = sportsEvents.eventsFromProgrammes(list, list.map(c => ({ channel_id: c.tvgId, title, categories: null,
+                start_time: kickOff, end_time: kickOff + 2 * H })), pl);
+            assert.deepEqual(events.flatMap(e => e.channels.map(c => `${e.league} ${c.name}`)), [`${wanted} ${plain}`], `${title}, ${list[0].name} first`);
+        }
+    }
+    assert.equal(sportsEvents.classify({ title: 'Norwich City v Lincoln City', channelName: 'EFL Cup 1' }, pl), null, 'one roster, a League Cup channel');
     // Codex 1041 round 1 (high): an airing the guide marks as shown before, or as highlights, at kick-off is still not the game
     const one = (prog, list = channels.slice(1)) => sportsEvents.eventsFromProgrammes(list, [{ channel_id: list[0].tvgId, categories: null,
         start_time: kickOff, end_time: kickOff + 2 * H, ...prog }], follow, snapshot('Championship')).map(e => `${e.league} ${e.kind}`);

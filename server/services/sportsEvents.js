@@ -192,7 +192,19 @@ function archiveSeason(text, now = Date.now()) {
     });
 }
 // What classify reads from a channel's name, for the verdict cache: two channels that differ here never share a verdict.
-const channelTraits = (name) => [/\bcricket\b/i, WOMEN_RE, RESERVES_RE, OTHER_CODE_RE, SQUAD_TEXT_RE].map(re => (re.test(String(name || '')) ? 1 : 0)).join('');
+// Codex 1041 round 2 (high): and the competition the channel's name is (classify reads it), so channels of two never share one
+const channelTraitsMemo = new Map();
+const channelTraits = (name) => {
+    const key = String(name || '');
+    let traits = channelTraitsMemo.get(key);
+    if (traits === undefined) {
+        traits = [/\bcricket\b/i, WOMEN_RE, RESERVES_RE, OTHER_CODE_RE, SQUAD_TEXT_RE].map(re => (re.test(key) ? 1 : 0)).join('')
+            + (sportsClassify.detectLeague(key) || '');
+        if (channelTraitsMemo.size > 5000) channelTraitsMemo.clear();
+        channelTraitsMemo.set(key, traits);
+    }
+    return traits;
+};
 const bareCode = side => side.abbr || /^[A-Z]{2,4}$/.test(String(side.name).replace(/[^\p{L}\p{N}]+$/u, ''));
 const rosterSideKey = side => side.tokens.filter(t => t !== 'de').sort().join(' ');
 // #222: a football club competition, whose clubs ESPN names by their place alone (Lille, Celtic, Bodø/Glimt). Never a
@@ -323,7 +335,9 @@ function classify({ title, categories = [], sportChannel = false, channelName = 
                 && ![text, channelName, ...categories].some(c => OTHER_CODE_RE.test(String(c)))
                 && ![channelName, ...categories].some(c => ![null, prefix].includes(sportsClassify.detectLeague(String(c || ''))));
             if (named && follow.leagues.has(prefix)) leagues.unshift(prefix);
-            else if (!notTheGame && matches.length === 1 && possible.size === 1 && !otherCode && follow.leagues.has(matches[0])) leagues.unshift(matches[0]);
+            // Codex 1041 round 2 (medium, at the base too): nor where the channel names another competition ("EFL Cup 1")
+            else if (!notTheGame && matches.length === 1 && possible.size === 1 && !otherCode && follow.leagues.has(matches[0])
+                && [null, matches[0]].includes(sportsClassify.detectLeague(String(channelName || '')))) leagues.unshift(matches[0]);
             // #377 (1041): the FA Cup's roster holds every Championship and Premier League club, so a plain "Norwich City @ Lincoln
             // City FC" (a club's own channel) fits two rosters and names neither. Which it is, is ESPN's to say: these are the
             // followed club football leagues between which eventsFromProgrammes lets an ESPN fixture at the airing's time choose.
