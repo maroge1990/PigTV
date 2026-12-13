@@ -157,13 +157,14 @@ const PL_PREFIX_RE = /^\s*(?:live\s+)?pl\s*:/i;
 // #377 (1041): Sky Sports Football titles a Championship game "EFL 26/27: Lincoln City v Norwich". "EFL" is League One's, League
 // Two's and the League Cup's too, so it only picks the Championship between rosters two clubs fit; and the channel repeats
 // earlier seasons' games under their own season ("EFL 12/13: Bradford v Arsenal"), so only this season's is a game.
-const EFL_PREFIX_RE = /^\s*(?:live\s+)?efl\s+(\d{2})\s*\/\s*(\d{2})\s*:/i;
+// 1.6.1 (#377, A9): a fullwidth slash ("25／26") is a slash, here and in SEASON_RE
+const EFL_PREFIX_RE = /^\s*(?:live\s+)?efl\s+(\d{2})\s*[/／]\s*(\d{2})\s*:/i;
 const PAST_SEASON = Symbol('past season');
 const REPLAY_CATEGORY_RE = /\b(?:replays?|classics?|repeats?|highlights?|rerun)\b/i;
 // Codex 1041 round 1 (high): a youth or reserve side named by the channel or a category ("Norwich City U21", "Reserves")
 const SQUAD_TEXT_RE = /\b(?:u-?\s?\d{2}s?|under[\s-]?\d{2}s?|reserves?|youth|academy)\b/i;
 // The league a title's competition prefix names, PAST_SEASON for an earlier season's, or null for no prefix
-function prefixLeague(text, now = Date.now()) {
+function prefixLeague(text, now) {
     if (PL_PREFIX_RE.test(text)) return 'EPL';
     const efl = EFL_PREFIX_RE.exec(text);
     if (!efl) return null;
@@ -176,8 +177,9 @@ const RESERVES_RE = /\bpremier league (?:2|two|cup)\b/i;
 const WHIP_AROUND_RE = /\b(?:goal\s*rush|multi-?\s*view)\b/i;
 // An archive game's season: two years in a row ("17/18", "2017-18", "[17–18]", "[1718]") before this season. Not the current
 // season, and not a two-digit pair that reads as a day and month ("11/12", "12/13"): a live listing writes those (Codex).
-const SEASON_RE = /(?<!\d)(\d{2})?(\d{2})\s*[/\p{Pd}]\s*(?:\d{2})?(\d{2})(?!\d)|[[(](\d{2})(\d{2})[\])]/gu;
-function archiveSeason(text, now = Date.now()) {
+const SEASON_RE = /(?<!\d)(\d{2})?(\d{2})\s*[/／\p{Pd}]\s*(?:\d{2})?(\d{2})(?!\d)|[[(](\d{2})(\d{2})[\])]/gu;
+// 1.6.1 (#377, A9): `now` is the build's (classify's caller's), not the system clock
+function archiveSeason(text, now) {
     const d = new Date(now);
     const thisSeason = d.getUTCFullYear() - (d.getUTCMonth() < 6 ? 1 : 0); // a season starts mid-year
     return [...text.matchAll(SEASON_RE)].some(m => {
@@ -296,7 +298,7 @@ function leagueFromCategories(categories) {
  * Whether it is an event, a replay, a show or a placeholder is sportsClassify.classifyKind's question (0150; before,
  * news/highlights/preview/replay/classic/magazine were dropped here).
  */
-function classify({ title, categories = [], sportChannel = false, channelName = '' }, follow, reading = {}) {
+function classify({ title, categories = [], sportChannel = false, channelName = '' }, follow, reading = {}, now = Date.now()) {
     const text = String(title || '');
     const titleLeague = sportsClassify.detectLeague(text)
         || (/\bcricket\b/i.test(channelName) && sportsClassify.parseMatchup(text) ? (/\bwomen\b/i.test(text) ? "Women's Cricket" : 'Cricket') : null);
@@ -323,11 +325,11 @@ function classify({ title, categories = [], sportChannel = false, channelName = 
             }
             // 0449 (0448 Codex round 2, high): the title and the slot's name too ("Rugby: Toulouse v Lyon", "Rugby 4: ...").
             const otherCode = clubFootball(matches[0]) && [text, channelName, ...categories].some(c => OTHER_CODE_RE.test(String(c)));
-            const prefix = prefixLeague(text);
+            const prefix = prefixLeague(text, now);
             const prefixed = prefix !== null;
             // Codex fix checks: a prefixed title that is not a senior first-team game of this season is read by neither roster path
             // not a senior first-team game: by the title's words, or the channel's or a category's (1041: youth and reserves too)
-            const notSenior = WHIP_AROUND_RE.test(text) || archiveSeason(text) || pair.some(side => side.squad)
+            const notSenior = WHIP_AROUND_RE.test(text) || archiveSeason(text, now) || pair.some(side => side.squad)
                 || [text, channelName, ...categories].some(c => [WOMEN_RE, RESERVES_RE, SQUAD_TEXT_RE].some(re => re.test(String(c))));
             const notTheGame = prefixed && (prefix === PAST_SEASON || notSenior);
             // Codex 1041 round 1 (medium): another competition the channel names ("EFL Cup 1") outweighs the prefix too
@@ -518,7 +520,7 @@ function buildEvents({ from, follow: keywords, decorateChannels } = {}) {
     const fixturesByLeague = sportsFixtures.snapshot(sportsFixtures.neededLeagues(db));
     // Items that ended before this minute were only read to find first airings, except a game's airings that ended within
     // OVERRUN_MAX (#191): kept for the sport surfaces' overrun rule (leagueEvents `ended`), never in C-I's answer.
-    const events = eventsFromProgrammes(channels, progs, follow, fixturesByLeague)
+    const events = eventsFromProgrammes(channels, progs, follow, fixturesByLeague, from)
         .filter(ev => ev.end > from || (ev.kind === 'event' && ev.end > from - OVERRUN_MAX));
     return { from, events, channelCount: channels.length, programmeCount: progs.length };
 }
@@ -531,7 +533,7 @@ function buildEvents({ from, follow: keywords, decorateChannels } = {}) {
  * services/sportsFixtures.js's snapshot, or undefined - plain data in, plain data out; this
  * function itself never touches the database or the network.
  */
-function eventsFromProgrammes(channels, progs, follow, fixturesByLeague) {
+function eventsFromProgrammes(channels, progs, follow, fixturesByLeague, now = Date.now()) {
     if (Array.isArray(follow)) follow = compileFollow(follow);
     const byTvg = new Map();
     const byKey = new Map(channels.map(ch => [ch.key, ch]));
@@ -559,7 +561,7 @@ function eventsFromProgrammes(channels, progs, follow, fixturesByLeague) {
             let verdict = verdicts.get(vkey);
             if (verdict === undefined) {
                 const reading = {};
-                verdict = classify({ title: p.title, categories, sportChannel: ch.sportChannel, channelName: ch.name }, follow, reading);
+                verdict = classify({ title: p.title, categories, sportChannel: ch.sportChannel, channelName: ch.name }, follow, reading, now);
                 if (!verdict && reading.leagues) verdict = { leagues: reading.leagues };
                 verdicts.set(vkey, verdict);
             }

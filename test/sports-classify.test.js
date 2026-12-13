@@ -822,6 +822,41 @@ test('1041 #377: an "EFL" prefix with this season on two Championship clubs is t
     }
 });
 
+// 1.6.1 A9 (#377): a fullwidth slash ("25／26") was not read as a season's slash, and the archive and EFL season checks read
+// the system clock rather than the build's own time
+const a9Follow = () => {
+    const club = (displayName, shortDisplayName = displayName) => ({ displayName, shortDisplayName, name: displayName, location: displayName });
+    const championship = [club('Lincoln City', 'Lincoln'), club('Norwich City', 'Norwich')];
+    const premier = [club('Arsenal'), club('Chelsea')];
+    return sportsEvents.compileFollow(['EPL', 'Championship', 'FA Cup'], new Map([['EPL', premier], ['Championship', championship],
+        ['FA Cup', [...premier, ...championship]]]));
+};
+test('1.6.1 A9: a fullwidth slash ("17／18") is a season\'s slash', () => {
+    const follow = a9Follow();
+    const league = (title) => sportsEvents.classify({ title }, follow)?.league ?? null;
+    const now = new Date();
+    const season = now.getUTCFullYear() - (now.getUTCMonth() < 6 ? 1 : 0);
+    const two = n => String(n % 100).padStart(2, '0');
+    assert.equal(league('PL: Arsenal v Chelsea [17／18]'), null, 'an archive season, fullwidth');
+    assert.equal(league(`EFL ${two(season)}／${two(season + 1)}: Lincoln City v Norwich`), 'Championship', 'this season, fullwidth');
+    assert.equal(league('EFL 17／18: Lincoln City v Norwich'), null);
+});
+test('1.6.1 A9: the archive and EFL season checks judge the season at the caller\'s time, not the system clock\'s', () => {
+    const follow = a9Follow();
+    const league = (title, now) => sportsEvents.classify({ title }, follow, {}, now)?.league ?? null;
+    const at = Date.UTC(2020, 9, 1); // the 2020/21 season
+    // 2020/21 is this season then, an archive one now
+    assert.equal(league('PL: Arsenal v Chelsea [20/21]', at), 'EPL');
+    assert.equal(league('EFL 20/21: Lincoln City v Norwich', at), 'Championship');
+    assert.equal(league('PL: Arsenal v Chelsea [20/21]', Date.UTC(2026, 9, 1)), null);
+    // and through eventsFromProgrammes, at the build's time
+    const kickOff = Date.UTC(2020, 9, 3, 14);
+    const channels = [{ key: '1:a', tvgId: 'ch', name: 'Sky Sports Football', order: 0, sportChannel: false, sourceId: 1, id: '1:a' }];
+    const progs = [{ channel_id: 'ch', title: 'PL: Arsenal v Chelsea [20/21]', categories: null, start_time: kickOff, end_time: kickOff + 2 * 3600000 }];
+    const events = sportsEvents.eventsFromProgrammes(channels, progs, follow, undefined, kickOff - 3600000);
+    assert.deepEqual(events.map(e => e.league), ['EPL']);
+});
+
 test('1041 #377: a club pairing two football rosters fit is the league whose ESPN fixture the airing covers live, and only then', () => {
     const fixturesApi = load('services/sportsFixtures');
     const club = (displayName) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName });
