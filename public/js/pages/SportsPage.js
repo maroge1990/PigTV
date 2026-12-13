@@ -1642,8 +1642,10 @@ class SportsPage {
         try {
             // #329 (Codex round 1): one request, one transaction on the server: the schedule itself moves (its game, padding
             // and id kept), or nothing changes (already recording, finished, or the channel refused)
+            // 1080 (#329, Codex round 2): with the channel's stable id, so a lineup sync since the page loaded moves it to
+            // that channel wherever it is now listed, or refuses (409), never to whatever took its old position
             moved = await API.request('POST', `/recordings/scheduled/${from.id}/move`, { sourceId: Number(c.sourceId), channelItemId: c.id,
-                channelName: c.name, programStart: to.start, programEnd: to.end });
+                ...(c.stableId ? { stableId: String(c.stableId) } : {}), channelName: c.name, programStart: to.start, programEnd: to.end });
         } catch (err) {
             st.busy = false;
             const words = UI.errorText(err, `It couldn’t be set to record on ${c.name}.`);

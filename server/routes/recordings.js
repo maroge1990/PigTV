@@ -562,8 +562,9 @@ router.put('/scheduled/:id', async (req, res) => {
     }
 });
 
-// #329 (C-M, web only): "Record on B instead": `{ sourceId, channelItemId, channelName?, channelLogo?, programStart,
-// programEnd }` as POST /schedule takes them. The schedule (not started) moves, atomically, keeping its id, game and
+// #329 (C-M; web, and Apple from 1.6.2): "Record on B instead": `{ sourceId, channelItemId, stableId?, channelName?,
+// channelLogo?, programStart, programEnd }` as POST /schedule takes them; 1080: with `stableId` that channel wherever a sync
+// has listed it since (409, nothing changed, when it is gone). The schedule (not started) moves, atomically, keeping its id, game and
 // padding -> 200 the row as GET /scheduled lists it; 400 a bad target, 404 unknown, 409 recording or finished (nothing
 // changes), or another schedule has that programme.
 router.post('/scheduled/:id/move', async (req, res) => {

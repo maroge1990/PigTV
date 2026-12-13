@@ -520,13 +520,19 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   Test, one `card` for all its days) is its own schedule, the same airing on another channel is still the same. Wording: "Already set to record on
   <channel_name>". **Web, and the Apple client from 1.6.2** (#329, "Record on B instead": in the Record pop-up a
   different channel or quality for a game already scheduled moves the schedule): `POST
-  /api/recordings/scheduled/:id/move` `{sourceId, channelItemId, channelName?, channelLogo?, programStart, programEnd}`
+  /api/recordings/scheduled/:id/move` `{sourceId, channelItemId, stableId?, channelName?, channelLogo?, programStart, programEnd}`
   (as the schedule route takes them; any signed-in user, as cancelling) moves a schedule that has not started to
   another channel or airing in one step, keeping its id, game and padding; it becomes a one-off (`rule_id` null) →
   200 the row as `GET /recordings/scheduled` lists it; 400 a bad target; 404 unknown; 409 with `{error}` when it is
   recording ("It is already recording on <channel>; stop it first to record on another channel."), finished, or
   another schedule already has that programme, or (#347) another active schedule of the same game overlaps that airing
   ("This game is already set to record on <channel> at that time."). Nothing changes on an error.
+  Since 1080 (additive): `stableId` (string, optional) is the channel's C-I `stableId` as the client listed it; given, the
+  move records that channel wherever a lineup sync has listed it since (its current position replaces `channelItemId`),
+  and answers 409 with `{error}`, nothing changed, when it is no longer in the lineup; absent, `channelItemId` as before.
+  A `stableId` that is not a non-empty string is a 400. The web sends it when the channel has one; Apple 1.6.2 sends stableId.
+  Since 1080 a target airing whose `programEnd` is already past is a 409 ("That airing has already ended. It still records
+  on <channel>."), nothing changed.
 - C-M since 0439 (#207): a keyword `sport` rule records the best channel whose own airing (C-I channel `start`/`end`)
   is still to start, on that airing's times (as `team` rules since 0417), not the event's merged bounds.
 - **Since 0444 (#49): "Change recording".** `PUT /api/recordings/scheduled/:id` `{preBufferMin?, postBufferMin?}` (any

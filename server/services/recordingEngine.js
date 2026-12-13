@@ -312,13 +312,25 @@ function moveScheduled(id, target = {}, { settings = null } = {}) {
         || !Number.isFinite(programStart) || !Number.isFinite(programEnd) || programStart <= 0 || programEnd <= programStart) {
         return { status: 400, error: 'sourceId, channelItemId, programStart and programEnd are required' };
     }
-    const channelItemId = String(bareChannelId(target.channelItemId));
+    // 1080 (#329, Codex round 2 on 1.6.2, high): optional `stableId`, the channel's identity as the client listed it
+    const stableId = typeof target.stableId === 'string' && target.stableId.trim() ? target.stableId.trim() : null;
+    if (target.stableId !== undefined && target.stableId !== null && !stableId) return { status: 400, error: 'stableId must be a channel id' };
     const result = getDb().transaction(() => {
         const row = scheduledDb.getById(id);
         if (!row) return { status: 404, error: 'No upcoming schedule with that id' };
         const where = row.channel_name || 'its channel';
         if (row.status === 'recording') return { status: 409, error: `It is already recording on ${where}; stop it first to record on another channel.` };
         if (!['scheduled', 'waiting'].includes(row.status) || row.cancelling) return { status: 409, error: 'This recording has finished or no longer exists, so it cannot be moved.' };
+        // 1080 (Apple Codex review, high): never onto an airing that has already ended (it would be missed at once)
+        if (programEnd <= Date.now()) return { status: 409, error: `That airing has already ended. It still records on ${where}.` };
+        // 1080: a lineup sync since the client loaded may have listed that channel at another position (and given its old one
+        // to another channel): the identity decides where it is now; gone from the lineup, nothing changes.
+        let channelItemId = String(bareChannelId(target.channelItemId));
+        if (stableId) {
+            const listed = require('./providerRouting').channelRow(sourceId, null, stableId);
+            if (!listed) return { status: 409, error: `${target.channelName || 'That channel'} is no longer in the channel list, so it cannot be moved there. It still records on ${where}.` };
+            channelItemId = String(listed.item_id);
+        }
         const there = scheduledDb.findByProgram(sourceId, channelItemId, programStart);
         if (there && there.id !== id) return { status: 409, error: `Something else is already set to record on ${there.channel_name || 'that channel'} at that time.` };
         // #347 (Codex sign-off): one game, one active schedule per airing, as POST /recordings/schedule: never moved onto an
@@ -329,7 +341,7 @@ function moveScheduled(id, target = {}, { settings = null } = {}) {
         getDb().prepare(`UPDATE scheduled_recordings SET source_id = ?, channel_item_id = ?, channel_stable_id = ?, channel_name = ?,
             channel_logo = ?, program_start = ?, program_end = ?, program_end_original = NULL, image_url = ?, rule_id = NULL, status = 'scheduled', error = NULL,
             chosen_at = NULL, clash_winner = NULL WHERE id = ?`)
-            .run(sourceId, channelItemId, channelIdentity(sourceId, channelItemId), target.channelName || null,
+            .run(sourceId, channelItemId, stableId || channelIdentity(sourceId, channelItemId), target.channelName || null,
                 channelLogo(target.channelLogo), programStart, programEnd, programmeImage(sourceId, channelItemId, programStart), id);
         return { from: row, to: scheduledDb.getById(id) };
     })();

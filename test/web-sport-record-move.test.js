@@ -41,7 +41,7 @@ test('Record on Kayo 5 for a game set on Stan Sport 2: Change recording of it; R
     assert.match(h.body(), /<div class="rmove"><p>Set to record on Stan Sport 2\.<\/p><button type="button" class="pill" data-act="r-move" data-key="r:move"><svg[\s\S]*?<\/svg>Record on Kayo 5 instead<\/button><\/div>/);
     await h.move();
     assert.deepEqual(JSON.parse(JSON.stringify(writes(h))), [['POST', '/recordings/scheduled/4/move',
-        { sourceId: 2, channelItemId: '505', channelName: 'Kayo 5', programStart: h.nxt.start + H, programEnd: h.nxt.start + 3 * H }]],
+        { sourceId: 2, channelItemId: '505', stableId: 'k5', channelName: 'Kayo 5', programStart: h.nxt.start + H, programEnd: h.nxt.start + 3 * H }]],
     '#329: the server moves the schedule (game and padding kept); never a schedule then a cancel');
     assert.equal(h.b.document.body.querySelector('dialog'), null);
     assert.equal(h.b.context.toasts.at(-1)[0], 'Now recording on Kayo 5 instead of Stan Sport 2.');

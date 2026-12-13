@@ -282,3 +282,46 @@ test('#347: a slot recording another game answers with its schedule (201, its ow
     assert.deepEqual([b.status, b.body.id, b.body.gameId], [201, a.body.id, 'g:slot-a']);
     assert.deepEqual(ofGame('g:slot-b'), []);
 });
+
+// 1080 (Apple Codex review, high): a move onto an airing that has already ended is refused (409), the schedule kept.
+test('1080 move: onto an airing already over: 409 and the schedule as it was', async () => {
+    const a = await call('POST', '/api/recordings/schedule', on('pos_1', 'Fox Footy', NOW + 44 * H, { gameId: 'g:over' }));
+    const was = row(a.body.id);
+    const over = await call('POST', `/api/recordings/scheduled/${a.body.id}/move`,
+        { ...on('pos_2', 'Fox Footy 2', Date.now() - 3 * H), programEnd: Date.now() - 60000 });
+    assert.equal(over.status, 409, JSON.stringify(over.body));
+    assert.match(over.body.error, /already ended/);
+    assert.deepEqual(row(a.body.id), was, 'the schedule as it was');
+});
+
+// 1080 (#329, Codex round 2 on 1.6.2, high): the move names the channel by position (pos_N), which a lineup sync can hand
+// to another channel after the client loaded. With `stableId` the move records that channel wherever it is now listed,
+// and refuses (409, nothing changed) when it has gone.
+test('1080 move: stableId records that channel after a sync moved it to another position; gone, 409 and the schedule as it was', async () => {
+    const d = sqlite.getDb();
+    const item = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden, stream_url)
+                            VALUES (?, ?, ?, 'live', ?, 'Sport', ?, ?, ?, 0, ?)`);
+    item.run(`${source.id}:pos_8`, source.id, 'pos_8', 'Kayo 8', 8, 'k8', 'k8', 'http://provider.invalid/8.ts');
+    try {
+        const a = await call('POST', '/api/recordings/schedule', on('pos_1', 'Fox Footy', NOW + 40 * H, { gameId: 'g:stable' }));
+        // the client loaded Kayo 8 at pos_8; a sync then lists it at pos_9 and puts another channel at pos_8
+        d.prepare(`UPDATE playlist_items SET name = 'Something Else', stable_id = 'se', tvg_id = 'se' WHERE id = ?`).run(`${source.id}:pos_8`);
+        item.run(`${source.id}:pos_9`, source.id, 'pos_9', 'Kayo 8', 9, 'k8', 'k8', 'http://provider.invalid/9.ts');
+        const moved = await call('POST', `/api/recordings/scheduled/${a.body.id}/move`, on('pos_8', 'Kayo 8', NOW + 40 * H, { stableId: 'k8' }));
+        assert.equal(moved.status, 200, JSON.stringify(moved.body));
+        const r = d.prepare('SELECT channel_item_id, channel_stable_id, channel_name FROM scheduled_recordings WHERE id = ?').get(a.body.id);
+        assert.deepEqual(r, { channel_item_id: 'pos_9', channel_stable_id: 'k8', channel_name: 'Kayo 8' }, 'the channel the client chose');
+
+        const was = row(a.body.id);
+        const gone = await call('POST', `/api/recordings/scheduled/${a.body.id}/move`, on('pos_8', 'Kayo 8', NOW + 40 * H + H, { stableId: 'nolonger' }));
+        assert.equal(gone.status, 409, JSON.stringify(gone.body));
+        assert.match(gone.body.error, /no longer/);
+        assert.deepEqual(row(a.body.id), was, 'the schedule as it was');
+        // without a stableId: today's behaviour, the position as given
+        const plain = await call('POST', `/api/recordings/scheduled/${a.body.id}/move`, on('pos_8', 'Something Else', NOW + 40 * H));
+        assert.equal(plain.status, 200);
+        assert.equal(row(a.body.id).channel_item_id, 'pos_8');
+    } finally {
+        d.prepare('DELETE FROM playlist_items WHERE id IN (?, ?)').run(`${source.id}:pos_8`, `${source.id}:pos_9`);
+    }
+});
