@@ -339,3 +339,26 @@ test('1.4.3 item 19 (Codex high): a schedule-made rule\'s cup tie is collected, 
     rules.remove(made.rule.id);
     assert.equal(fixtures.neededLeagues().has('FA Cup'), false, 'no rule: not read');
 });
+
+// Codex round 1 on 1.4.3 (medium): a waiting game rule checked only its game's id and start, so a game the collector
+// reports postponed was still scheduled on the listing the guide kept for its old time.
+test('Codex round 1 (medium): a waiting game rule never schedules a game the collector says is postponed', async () => {
+    const rules = load('services/recordingRules');
+    const gid = 'espn:australian-football/afl:41';
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
+    dashboard.store().ingest([game(gid, 'AFL', NOW + 44 * H, 'North Melbourne', 'Adelaide')], Date.now() - 2000);
+    const made = (await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gid })).body;
+    assert.deepEqual([made.scheduled, made.waiting], [0, true], 'no listing yet: waiting');
+    // the collector hears it is postponed; the guide still lists the old slot
+    const off = game(gid, 'AFL', NOW + 44 * H, 'North Melbourne', 'Adelaide');
+    off.snapshot = { ...off.snapshot, state: 'postponed' };
+    dashboard.store().ingest([off], Date.now() - 1000);
+    sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run('ff2', source.id, NOW + 44 * H, NOW + 47 * H, 'AFL: North Melbourne v Adelaide', '["Sport"]', 8, null);
+    sportsEvents.reset();
+    const row = sqlite.getDb().prepare('SELECT * FROM recording_rules WHERE id = ?').get(made.id);
+    assert.deepEqual(await rules.gameCandidates(row, NOW), [], 'no candidate for a postponed game');
+    await rules.evaluate();
+    assert.equal(scheduled.listUpcoming().filter(s => s.sport_game_id === gid).length, 0, 'nothing scheduled');
+    rules.remove(made.id);
+});

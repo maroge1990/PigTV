@@ -275,6 +275,9 @@ async function gameCandidates(rule, now, { games = null, events = null } = {}) {
     const all = games || require('./sportsDashboard').store().catalog();
     const game = all.find(g => g.id === rule.game_id);
     if (!game || game.start <= now - 12 * 3600 * 1000) return [];
+    // Codex round 1 on 1.4.3 (medium): a game the collector now says is postponed, cancelled or over is never scheduled,
+    // whatever listing the guide still carries for its old time
+    if (gameClosed(game.id)) return [];
     // 0467 (0465 Codex round 1, high): joined against its league's whole catalogue (the matcher rejects ambiguous joins
     // and gives a listing to the nearest game only when it sees the others), then only this game is kept.
     return teamCandidates(rule, now, { games: all.filter(g => g.league === game.league), events, only: game.id });
