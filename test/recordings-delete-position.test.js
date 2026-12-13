@@ -170,8 +170,7 @@ test('watched can be forced, e.g. mark unwatched', async () => {
     assert.deepEqual({ p: back.data.position_sec, w: back.data.watched }, { p: 0, w: false });
 });
 
-// 1076 (fixes log item 27): Unwatched alone also resets the position to 0, so Resume starts from the beginning.
-test('1046/1076: watched alone sets only the flag and keeps a newer position; unwatched alone resets the position to 0', async () => {
+test('1046: watched alone sets only the flag and keeps a newer position another device saved', async () => {
     const r = makeRecording({ durationSec: 6800 });
     await request('PUT', `/api/recordings/${r.id}/position`, tokenA, { position_sec: 600 });
     await request('PUT', `/api/recordings/${r.id}/position`, deviceToken, { position_sec: 2400 }); // the other device
@@ -179,19 +178,26 @@ test('1046/1076: watched alone sets only the flag and keeps a newer position; un
     assert.equal(marked.status, 200);
     assert.deepEqual({ p: marked.data.position_sec, w: marked.data.watched }, { p: 2400, w: true });
     const unmarked = await request('PUT', `/api/recordings/${r.id}/position`, tokenA, { watched: false });
-    assert.deepEqual({ p: unmarked.data.position_sec, w: unmarked.data.watched }, { p: 0, w: false }, 'Unwatched: from the start');
+    assert.deepEqual({ p: unmarked.data.position_sec, w: unmarked.data.watched }, { p: 2400, w: false });
     const stored = (await request('GET', `/api/recordings/${r.id}/position`, tokenA)).data;
-    assert.deepEqual({ p: stored.position_sec, w: stored.watched }, { p: 0, w: false });
-    await request('PUT', `/api/recordings/${r.id}/position`, deviceToken, { position_sec: 3000 }); // the other device again
-    const again = await request('PUT', `/api/recordings/${r.id}/position`, tokenA, { watched: true });
-    assert.deepEqual({ p: again.data.position_sec, w: again.data.watched }, { p: 3000, w: true }, 'Watched still keeps a newer position');
-    const never = makeRecording();
-    const blank = await request('PUT', `/api/recordings/${never.id}/position`, tokenA, { watched: false });
-    assert.deepEqual({ p: blank.data.position_sec, w: blank.data.watched }, { p: 0, w: false }, 'none stored yet: 0');
+    assert.deepEqual({ p: stored.position_sec, w: stored.watched }, { p: 2400, w: false });
     const fresh = makeRecording();
     const first = await request('PUT', `/api/recordings/${fresh.id}/position`, tokenB, { watched: true });
     assert.deepEqual({ p: first.data.position_sec, w: first.data.watched }, { p: 0, w: true }, 'none stored yet: from the start');
     assert.equal((await request('GET', `/api/recordings/${fresh.id}/position`, tokenA)).data.updated_at, null, 'per login');
+});
+
+// 1078 (fixes log item 27; Codex round 1 on 1.6.2): Apple 1.6.2's Unwatched sends the position with the flag, so Resume starts
+// again from the beginning; the flag-only PUT keeps its 1046 meaning for shipped 1.6.1.
+test('1078: Unwatched as { position_sec: 0, watched: false } resets the position to 0 and clears watched', async () => {
+    const r = makeRecording({ durationSec: 6800 });
+    await request('PUT', `/api/recordings/${r.id}/position`, tokenA, { position_sec: 2400 });
+    assert.equal((await request('PUT', `/api/recordings/${r.id}/position`, tokenA, { watched: true })).data.watched, true);
+    const back = await request('PUT', `/api/recordings/${r.id}/position`, tokenA, { position_sec: 0, watched: false });
+    assert.equal(back.status, 200);
+    assert.deepEqual({ p: back.data.position_sec, w: back.data.watched }, { p: 0, w: false });
+    const stored = (await request('GET', `/api/recordings/${r.id}/position`, tokenA)).data;
+    assert.deepEqual({ p: stored.position_sec, w: stored.watched }, { p: 0, w: false });
 });
 
 test('invalid positions are refused', async () => {
