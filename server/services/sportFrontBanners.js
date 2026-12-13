@@ -204,8 +204,10 @@ function airingOf(r, now) {
  * Codex round 1 (high): a recording naming no game is the game's when it is the schedule C-R matched to the game's card
  * (`card.recording.scheduleId`), or its airing overlaps the game's on one of the card's channels (as C-R's
  * annotateRecordings), or, for a game with no card, overlaps the game's time with a title naming one of its sides.
+ * 1.6.1 (#377, A8): one found only by a title naming one side of a game known by side (titleSides) still counts for the
+ * watch state, but is never the game's recording: its id goes in `oneSide` (a Set) when one is given.
  */
-function unnamedFor(index, { card, start, end, names, f1 }, now) {
+function unnamedFor(index, { card, start, end, names, sides, f1 }, now, oneSide = null) {
     const { onChannel } = require('./sportFront');
     const channels = card ? (Array.isArray(card.slots) && card.slots.length ? card.slots : card.channels || []) : [];
     const gameEnd = Number.isFinite(end) && end > start ? end : start + GAME_HOURS * HOUR_MS;
@@ -222,9 +224,40 @@ function unnamedFor(index, { card, start, end, names, f1 }, now) {
         if (onCh) return true;
         if (f1 && f1Fits(r, f1, a, start, gameEnd)) return true;
         if (!keys.length || !(a.start < gameEnd && a.end > start)) return false;
-        const title = ` ${norm(r.title)} `;
-        return keys.some(k => title.includes(` ${k} `));
+        const named = titleSides(r.title, keys, sides);
+        if (named === 'one' && oneSide) oneSide.add(r.id);
+        return named !== 'none';
     });
+}
+
+/** A two-sided target's names by side (`sides`: [[names of one], [names of the other]]), normalised; null when not two-sided. */
+function sideKeys(sides) {
+    if (!Array.isArray(sides) || sides.length !== 2) return null;
+    const out = sides.map(list => (Array.isArray(list) ? list : []).map(norm).filter(k => k.length >= 2));
+    return out.every(l => l.length) ? out : null;
+}
+
+/**
+ * 1.6.1 (#377, A8): how many of a game's sides a recording's title names: 'none', 'one' or 'both'. `keys` are every name
+ * of the target (the catalogue's aliases too, not known by side), `sides` its names by side. A title read as a match-up
+ * ("A v B") names both when each of its two sides is a different side of the game (by that side's names, or by a
+ * catalogue alias when it names neither by its own); any other title names both when it names each side by its own
+ * names. A target not known by side ('both' when the title names any of its names) is read as before.
+ */
+function titleSides(title, keys, sides) {
+    const hit = (text, list) => list.some(k => text.includes(` ${k} `));
+    const whole = ` ${norm(title)} `;
+    if (!hit(whole, keys)) return 'none';
+    const bySide = sideKeys(sides);
+    if (!bySide) return 'both';
+    const extra = keys.filter(k => !bySide[0].includes(k) && !bySide[1].includes(k));
+    const matchup = require('./sportsClassify').parseMatchup(title);
+    if (matchup) {
+        const [x, y] = matchup.map(s => ` ${norm(s.name)} `);
+        const can = (text, i) => hit(text, bySide[i]) || (!hit(text, bySide[1 - i]) && hit(text, extra));
+        return (can(x, 0) && can(y, 1)) || (can(x, 1) && can(y, 0)) ? 'both' : 'one';
+    }
+    return hit(whole, bySide[0]) && hit(whole, bySide[1]) ? 'both' : 'one';
 }
 
 /**
@@ -297,7 +330,9 @@ function watchOf(index, target, now = Date.now()) {
     if (scheduleId !== null && scheduleId !== undefined) {
         for (const r of index.bySchedule.get(scheduleId) || []) if (!r.gameId || r.gameId === t.id) { found.set(r.id, r); fromSchedule++; }
     }
-    if (Number.isFinite(t.start)) for (const r of unnamedFor(index, t, now)) found.set(r.id, r);
+    // 1.6.1 (#377, A8): a recording found only by a title naming one side counts for the state, never as the one played
+    const oneSide = new Set();
+    if (Number.isFinite(t.start)) for (const r of unnamedFor(index, t, now, oneSide)) if (!found.has(r.id)) found.set(r.id, r); else oneSide.delete(r.id);
     // Codex sign-off round 7 (high): a race whose weekend's sessions are no longer known (the page moved on to the next
     // weekend): every F1 session recorded by game id in its span counts too (a Friday practice not finished hides it)
     if (t.f1?.wide && Number.isFinite(t.start)) {
@@ -318,9 +353,10 @@ function watchOf(index, target, now = Date.now()) {
     const unresolved = Boolean(t.card?.recording) && Boolean(t.status) && t.status !== 'scheduled'
         && (scheduleId !== null && scheduleId !== undefined ? fromSchedule === 0 : !list.length);
     if (!list.length) return unresolved || holding ? { ...NO_WATCH, state: 'unwatched' } : { ...NO_WATCH };
-    const first = list[0];
     const anyWatched = list.some(r => r.watched || r.position_sec > 0);
     const state = !unresolved && !holding && list.every(r => r.watched) ? 'watched' : anyWatched ? 'partial' : 'unwatched';
+    const first = list.find(r => !oneSide.has(r.id));
+    if (!first) return { ...NO_WATCH, state };
     return { state, recordingId: first.id, positionSec: Number.isFinite(first.position_sec) ? first.position_sec : 0,
         durationSec: Number.isFinite(first.duration_sec) ? first.duration_sec : null };
 }
@@ -471,7 +507,9 @@ function gameEvent(game, { competition, team }) {
         match: { id: game.id, card, start: game.start, end: game.end, status: game.status,
             ...(game.fromSchedule === true && !card ? { fromSchedule: true } : {}), // 1.4.3 item 19 (recordOf)
             // Codex sign-off round 12 (high): a card's sides by their codes too, and the schedule's aliases kept
-            names: [...new Set((game.sides || []).flatMap(x => [x.name, x.abbr, ...(x.aliases || [])]).filter(Boolean))] }
+            names: [...new Set((game.sides || []).flatMap(x => [x.name, x.abbr, ...(x.aliases || [])]).filter(Boolean))],
+            // 1.6.1 (#377, A8): the same names by side, so a title naming one side only is never the game's recording
+            sides: game.sides ? game.sides.map(x => [...new Set([x.name, x.abbr, ...(x.aliases || [])].filter(Boolean))]) : null }
     };
 }
 

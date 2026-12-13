@@ -378,6 +378,32 @@ test('Codex high: guide recordings naming no game: by C-R\'s matched schedule, b
     assert.ok(out.ladder);
 });
 
+test('1.6.1 A8 (#377): a recording naming no game whose title names one club only is never the game\'s recording, but still counts for its watch state', async () => {
+    const unnamed = (rid, title, extra = {}) => rec(rid, null, { scheduled_id: null, source_id: 9, channel_item_id: 'other', title,
+        started_at: NOW - 20 * DAY - 600000, ended_at: NOW - 20 * DAY + 2 * H, ...extra });
+    // another Arsenal game at the same time (a replay of a different match-up): not Arsenal v Opponent 3's recording
+    let e = arsenal(await banners({ recordings: [unnamed(51, 'Live: Arsenal v Chelsea')] })).events.find(x => x.id === id(3));
+    assert.equal(e.watch.recordingId, null, 'one club named: not offered for playback');
+    assert.equal(e.watch.state, 'unwatched', 'its result is still held back');
+    assert.equal(e.result, null);
+    // a title naming no match-up, only one club
+    e = arsenal(await banners({ recordings: [unnamed(52, 'Arsenal Replay')] })).events.find(x => x.id === id(3));
+    assert.equal(e.watch.recordingId, null);
+    assert.equal(e.result, null);
+    // watched, it still counts for the state (as before) and is still not the game's
+    e = arsenal(await banners({ recordings: [unnamed(53, 'Live: Arsenal v Chelsea', { watched: true, position_sec: 600 })] })).events.find(x => x.id === id(3));
+    assert.equal(e.watch.state, 'watched');
+    assert.equal(e.watch.recordingId, null);
+    assert.equal(e.watch.positionSec, null);
+    assert.equal(e.result, 'L');
+    // both clubs named (either order, by a short name): still the game's recording
+    for (const title of ['Live: Arsenal v Opponent 3', 'Opponent 3 v Arsenal (Replay)']) {
+        e = arsenal(await banners({ recordings: [unnamed(54, title)] })).events.find(x => x.id === id(3));
+        assert.equal(e.watch.recordingId, 54, title);
+        assert.equal(e.watch.state, 'unwatched', title);
+    }
+});
+
 test('Codex medium: a follow whose first league\'s roster lacks the team keeps its schedule, read in the league whose roster holds it', async () => {
     const fixtures = load('services/sportsFixtures'), mod = load('services/sportFrontBanners');
     const saved = { enabled: fixtures.enabled, teamsOf: fixtures.teamsOf, get: mod.fetcher.get };
