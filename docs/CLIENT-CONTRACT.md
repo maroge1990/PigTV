@@ -518,7 +518,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   whose airing (the guide slot it was made for: `program_start` to its first `program_end`, never a guide or game
   overrun) overlaps the new one counts: another day of a multi-day match (a cricket
   Test, one `card` for all its days) is its own schedule, the same airing on another channel is still the same. Wording: "Already set to record on
-  <channel_name>". **Web only (the Apple client does not call it):** `POST
+  <channel_name>". **Web, and the Apple client from 1.6.2** (#329, "Record on B instead": in the Record pop-up a
+  different channel or quality for a game already scheduled moves the schedule): `POST
   /api/recordings/scheduled/:id/move` `{sourceId, channelItemId, channelName?, channelLogo?, programStart, programEnd}`
   (as the schedule route takes them; any signed-in user, as cancelling) moves a schedule that has not started to
   another channel or airing in one step, keeping its id, game and padding; it becomes a one-off (`rule_id` null) →

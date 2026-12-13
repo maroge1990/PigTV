@@ -149,7 +149,9 @@ const APPLE_CLIENT_ROUTES = [
     // #57 (C-Y): search from the top bar of every page (D-66).
     ['GET', '/api/library/search?q=news'],
     // #378: the scrubbing preview's thumbnail sheets of a finished recording.
-    ['GET', '/api/recordings/1/thumbnails'], ['GET', '/api/recordings/1/thumbnails/0123abcd/0.jpg']
+    ['GET', '/api/recordings/1/thumbnails'], ['GET', '/api/recordings/1/thumbnails/0123abcd/0.jpg'],
+    // 1.6.2 (#329, C-M): "Record on B instead": the Record pop-up moves a game's schedule to another channel or quality.
+    ['POST', '/api/recordings/scheduled/1/move']
 ];
 
 // #48: asked with the sandbox admin's token, as the removed routes below are: without one, a router that authenticates
