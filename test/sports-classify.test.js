@@ -733,3 +733,65 @@ test('1040 #377: a women\'s or other-code channel never joins the "PL:" game, wh
         }
     }
 });
+
+test('1041 #377: an "EFL" prefix with this season on two Championship clubs is the Championship, and on nothing else', () => {
+    const club = (displayName, shortDisplayName = displayName) => ({ displayName, shortDisplayName, name: displayName, location: displayName });
+    // ESPN's own names: Lincoln and Norwich have no short one
+    const championship = [club('Lincoln City'), club('Norwich City'), club('Sheffield United', 'Sheffield Utd'), club('Sheffield Wednesday'), club('Blackburn Rovers', 'Blackburn'),
+        club('Derby County', 'Derby'), club('Stoke City', 'Stoke')];
+    const premier = [club('Arsenal'), club('Manchester City', 'Man City'), club('Chelsea')];
+    const follow = sportsEvents.compileFollow(['EPL', 'Championship', 'FA Cup'], new Map([['EPL', premier], ['Championship', championship],
+        ['FA Cup', [...premier, ...championship, club('Bolton Wanderers', 'Bolton')]]]));
+    const league = (title, extra = {}) => sportsEvents.classify({ title, ...extra }, follow)?.league ?? null;
+    const now = new Date();
+    const season = now.getUTCFullYear() - (now.getUTCMonth() < 6 ? 1 : 0);
+    const two = n => String(n % 100).padStart(2, '0');
+    const current = `${two(season)}/${two(season + 1)}`;
+    for (const title of [`EFL ${current}: Lincoln City v Norwich`, `EFL ${current}: Blackburn v Derby`, `Live EFL ${current}: Lincoln City v Stoke`,
+        `EFL ${current}:Blackburn v Norwich`]) {
+        assert.equal(league(title), 'Championship', title);
+    }
+    assert.deepEqual(sportsEvents.classify({ title: `EFL ${current}: Lincoln City v Norwich` }, follow), { rule: 'keyword', match: 'Championship', league: 'Championship' });
+    // an earlier season's game (the channel's archive, "EFL 12/13" included), a whip-around, a youth or women's game: neither roster path
+    for (const title of [`EFL ${two(season - 1)}/${two(season)}: Lincoln City v Norwich`, 'EFL 17/18: Blackburn v Derby', 'EFL 12/13: Lincoln City v Norwich',
+        'EFL 17/18: Arsenal v Man City', `EFL ${current}: Goal Rush - Blackburn v Derby`, `EFL ${current}: Lincoln City U21 v Norwich U21`,
+        `EFL ${current}: Lincoln City v Norwich [W]`, `EFL ${current}: Blackburn v Derby [Rugby]`]) {
+        assert.equal(league(title), null, title);
+    }
+    assert.notEqual(league(`EFL ${current}: Arsenal v Chelsea`), 'Championship', 'Premier League clubs are not a Championship game');
+    assert.equal(league(`EFL ${current}: Lincoln City v Bolton`), 'FA Cup', 'one club outside the league: read as without the prefix');
+    assert.equal(league(`EFL ${current}: Lincoln City v Norwich`, { categories: ['FA Cup'] }), 'FA Cup');
+    assert.notEqual(league(`EFL ${current}: Lincoln City v Norwich`, { channelName: "Women's Football 1" }), 'Championship');
+    assert.equal(classify.detectLeague(`EFL ${current}: Lincoln City v Norwich`), null, 'the title alone still names no league');
+    // a club word left out ("Norwich" for Norwich City) is read only after the prefix, and only where one club fits
+    assert.equal(league(`EFL ${current}: Norwich v Stoke`), 'Championship');
+    assert.equal(league('Lincoln v Norwich'), null, 'no prefix: no shortened name');
+    assert.equal(league(`EFL ${current}: Sheffield v Norwich`), null, 'two Sheffield clubs');
+    assert.equal(league(`EFL ${two(season - 1)}/${two(season)}: Norwich v Stoke`), null);
+});
+
+test('1041 #377: a club pairing two football rosters fit is the league whose ESPN fixture the airing covers live, and only then', () => {
+    const fixturesApi = load('services/sportsFixtures');
+    const club = (displayName) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName });
+    const championship = [club('Lincoln City'), club('Norwich City')];
+    const follow = sportsEvents.compileFollow(['Championship', 'FA Cup'], new Map([['Championship', championship], ['FA Cup', [...championship, club('Bolton Wanderers')]]]));
+    const kickOff = Date.parse('2026-12-13T14:00Z');
+    const H = 3600000;
+    const fixture = { start: kickOff, end: null, teamsAliases: championship.map(c => fixturesApi.teamAliasSides(c)), session: null, location: [] };
+    const snapshot = (...leagues) => new Map(leagues.map(l => [l, { fixtures: [fixture], teamsAliases: [], coverage: { from: kickOff - 96 * H, to: kickOff + 96 * H, at: kickOff - 5 * H } }]));
+    const channel = (n, name) => ({ key: `1:${n}`, tvgId: `club${n}`, name, sportChannel: false, sourceId: 1, id: n, stableId: `s${n}`, order: n });
+    const channels = [channel(1, 'Lincoln City'), channel(2, 'Norwich City')];
+    const listing = (title, start, end) => channels.map(c => ({ channel_id: c.tvgId, title, categories: null, start_time: start, end_time: end }));
+    const progs = [...listing('Next Game: Norwich City @ Lincoln City FC on 2026-12-13 at 09:00AM EST', kickOff - 4 * H, kickOff),
+        ...listing('Norwich City @ Lincoln City FC', kickOff, kickOff + 2.25 * H), ...listing('Norwich City @ Lincoln City FC', kickOff + 6 * H, kickOff + 8 * H)];
+    const games = (snap, list = channels) => sportsEvents.eventsFromProgrammes(list, progs.filter(p => list.some(c => c.tvgId === p.channel_id)), follow, snap)
+        .map(e => `${e.league} ${e.kind} ${new Date(e.start).toISOString().slice(11, 16)} ${e.channels.map(c => c.name).join('+')}`);
+    assert.deepEqual(games(snapshot('Championship')), ['Championship event 14:00 Lincoln City+Norwich City'], 'both club channels, the live airing only');
+    assert.deepEqual(games(snapshot('Championship'), [channels[1]]), ['Championship event 14:00 Norwich City'], 'one channel alone');
+    assert.deepEqual(games(undefined), [], 'no ESPN fixtures: still nothing');
+    assert.deepEqual(games(new Map()), [], 'no fixture of the pairing');
+    assert.deepEqual(games(snapshot('Championship', 'FA Cup')), [], 'a fixture in both: ESPN does not choose');
+    const women = [channel(3, "Women's Football 1")];
+    assert.deepEqual(sportsEvents.eventsFromProgrammes(women, [{ channel_id: 'club3', title: 'Norwich City @ Lincoln City FC', categories: null, start_time: kickOff, end_time: kickOff + 2 * H }], follow, snapshot('Championship')), [], "a women's channel");
+    assert.equal(sportsEvents.classify({ title: 'Norwich City @ Lincoln City FC' }, follow), null, 'the title alone still names no league');
+});

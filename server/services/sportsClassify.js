@@ -907,6 +907,19 @@ function fixtureLiveVerdict(a, best, kind) {
  * kickoff time, once seen, rarely moves, but "ESPN found nothing" is only as good as how recently
  * and how widely ESPN was actually asked.
  */
+/**
+ * #377 (1041): an ESPN fixture of exactly these two teams (fixtureTeamsExact) that an airing from start to end covers live:
+ * starting from two hours before kick-off to a quarter of an hour after it, and still on at kick-off. Null when none.
+ */
+const FIXTURE_LEAD_MS = 2 * 3600000;
+const FIXTURE_LATE_MS = 15 * 60000;
+function fixtureAt(leagueData, teams, start, end) {
+    if (!leagueData || !teams || !Number.isFinite(start) || !Number.isFinite(end)) return null;
+    return (leagueData.fixtures || []).find(f => f.teamsAliases && Number.isFinite(f.start)
+        && start >= f.start - FIXTURE_LEAD_MS && start <= f.start + FIXTURE_LATE_MS && end > f.start
+        && fixtureTeamsExact(f.teamsAliases[0], f.teamsAliases[1], teams)) || null;
+}
+
 function fixtureVerdict(a, leagueData, now) {
     if (!leagueData || !leagueData.coverage) return null;
     const { from, to, at } = leagueData.coverage;
@@ -1109,6 +1122,7 @@ module.exports = {
     // 0161: exported so services/sportsFixtures.js can build a snapshot resolveLive understands,
     // and so tests can exercise the matching/wording directly without a live ESPN fetch.
     sessionMatch, locationMatch, fixtureVerdict, espnWhen,
+    fixtureAt, // #377 (1041): sportsEvents lets the ESPN fixture choose between rosters a club pairing fits
     foldText, // 0491: the dashboard compares places without accents
     samePlace, // 0496 (#259): one F1 place rule for the card's join and ESPN's live check (#377: and the F1 season guard's)
     f1PlaceWords, // #377: samePlace's own sponsor cleanup

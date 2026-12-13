@@ -154,6 +154,24 @@ const OTHER_CODE_RE = /\b(?:rugby|aussie rules|australian (?:rules )?football|af
 // #377: Sky and Sky NZ title a Premier League game "Live PL: Arsenal v Bournemouth". Weak evidence ("PL" is Poland's prefix
 // and other sports' too, and "PL: Goal Rush: ..." is a whip-around), so it only picks between rosters two clubs fit.
 const PL_PREFIX_RE = /^\s*(?:live\s+)?pl\s*:/i;
+// #377 (1041): Sky Sports Football titles a Championship game "EFL 26/27: Lincoln City v Norwich". "EFL" is League One's, League
+// Two's and the League Cup's too, so it only picks the Championship between rosters two clubs fit; and the channel repeats
+// earlier seasons' games under their own season ("EFL 12/13: Bradford v Arsenal"), so only this season's is a game.
+const EFL_PREFIX_RE = /^\s*(?:live\s+)?efl\s+(\d{2})\s*\/\s*(\d{2})\s*:/i;
+const PAST_SEASON = Symbol('past season');
+// ESPN gives some clubs no short name ("Norwich City" both ways) where Sky writes "Norwich": after a prefix (and only then),
+// a side may be its league's one club whose name is the side's with a club word added.
+const CLUB_WORDS = new Set(['city', 'town', 'county', 'united', 'athletic', 'rovers', 'wanderers', 'albion', 'fc', 'afc']);
+const clubStem = key => key.split(' ').filter(t => !CLUB_WORDS.has(t)).join(' ');
+// The league a title's competition prefix names, PAST_SEASON for an earlier season's, or null for no prefix
+function prefixLeague(text, now = Date.now()) {
+    if (PL_PREFIX_RE.test(text)) return 'EPL';
+    const efl = EFL_PREFIX_RE.exec(text);
+    if (!efl) return null;
+    const d = new Date(now);
+    const thisSeason = d.getUTCFullYear() - (d.getUTCMonth() < 6 ? 1 : 0);
+    return Number(efl[1]) === thisSeason % 100 && Number(efl[2]) === (thisSeason + 1) % 100 ? 'Championship' : PAST_SEASON;
+}
 const WOMEN_RE = /\b(?:wom[ae]n|ladies|wsl)/i;
 const RESERVES_RE = /\bpremier league (?:2|two|cup)\b/i;
 const WHIP_AROUND_RE = /\b(?:goal\s*rush|multi-?\s*view)\b/i;
@@ -267,7 +285,7 @@ function leagueFromCategories(categories) {
  * Whether it is an event, a replay, a show or a placeholder is sportsClassify.classifyKind's question (0150; before,
  * news/highlights/preview/replay/classic/magazine were dropped here).
  */
-function classify({ title, categories = [], sportChannel = false, channelName = '' }, follow) {
+function classify({ title, categories = [], sportChannel = false, channelName = '' }, follow, reading = {}) {
     const text = String(title || '');
     const titleLeague = sportsClassify.detectLeague(text)
         || (/\bcricket\b/i.test(channelName) && sportsClassify.parseMatchup(text) ? (/\bwomen\b/i.test(text) ? "Women's Cricket" : 'Cricket') : null);
@@ -294,15 +312,35 @@ function classify({ title, categories = [], sportChannel = false, channelName = 
             }
             // 0449 (0448 Codex round 2, high): the title and the slot's name too ("Rugby: Toulouse v Lyon", "Rugby 4: ...").
             const otherCode = clubFootball(matches[0]) && [text, channelName, ...categories].some(c => OTHER_CODE_RE.test(String(c)));
-            const prefixed = PL_PREFIX_RE.test(text);
-            // Codex fix checks: a "PL:" title that is not a senior first-team game is read by neither roster path
-            const notTheGame = prefixed && (WHIP_AROUND_RE.test(text) || archiveSeason(text) || pair.some(side => side.squad)
+            const prefix = prefixLeague(text);
+            const prefixed = prefix !== null;
+            // Codex fix checks: a prefixed title that is not a senior first-team game of this season is read by neither roster path
+            const notTheGame = prefixed && (prefix === PAST_SEASON || WHIP_AROUND_RE.test(text) || archiveSeason(text) || pair.some(side => side.squad)
                 || [text, channelName, ...categories].some(c => [WOMEN_RE, RESERVES_RE].some(re => re.test(String(c)))));
-            const premierLeague = prefixed && !notTheGame && /^[^:]*:[^:]*$/.test(text) && matches.includes('EPL')
+            const prefixTeams = typeof prefix === 'string' ? follow.rosters.get(prefix) || [] : [];
+            // and no other club's name has the side's words in it ("Sheffield": United's, and Wednesday's too)
+            const within = (k, alias) => k.split(' ').every(t => alias.split(' ').includes(t));
+            const stemHits = keys.map(k => {
+                const exact = prefixTeams.map((aliases, i) => aliases.includes(k) ? i : -1).filter(i => i >= 0);
+                if (exact.length) return exact;
+                const stems = prefixTeams.map((aliases, i) => aliases.some(a => clubStem(a) === k) ? i : -1).filter(i => i >= 0);
+                const near = prefixTeams.map((aliases, i) => aliases.some(a => within(k, a)) ? i : -1).filter(i => i >= 0);
+                return stems.length === 1 && near.length === 1 ? stems : [];
+            });
+            const prefixFits = stemHits.every(h => h.length === 1) && stemHits[0][0] !== stemHits[1][0];
+            const named = prefixed && !notTheGame && /^[^:]*:[^:]*$/.test(text) && (matches.includes(prefix) || prefixFits)
                 && ![text, channelName, ...categories].some(c => OTHER_CODE_RE.test(String(c)))
-                && !categories.some(c => ![null, 'EPL'].includes(sportsClassify.detectLeague(c)));
-            if (premierLeague && follow.leagues.has('EPL')) leagues.unshift('EPL');
+                && !categories.some(c => ![null, prefix].includes(sportsClassify.detectLeague(c)));
+            if (named && follow.leagues.has(prefix)) leagues.unshift(prefix);
             else if (!notTheGame && matches.length === 1 && possible.size === 1 && !otherCode && follow.leagues.has(matches[0])) leagues.unshift(matches[0]);
+            // #377 (1041): the FA Cup's roster holds every Championship and Premier League club, so a plain "Norwich City @ Lincoln
+            // City FC" (a club's own channel) fits two rosters and names neither. Which it is, is ESPN's to say: these are the
+            // followed club football leagues between which eventsFromProgrammes lets an ESPN fixture at the airing's time choose.
+            else if (matches.length > 1 && possible.size === matches.length && matches.every(l => clubFootball(l) && follow.leagues.has(l))
+                && !prefixed && !WHIP_AROUND_RE.test(text) && !archiveSeason(text) && !pair.some(side => side.squad)
+                && ![text, channelName, ...categories].some(c => [WOMEN_RE, RESERVES_RE, OTHER_CODE_RE].some(re => re.test(String(c))))) {
+                reading.leagues = matches;
+            }
         }
     }
     // The first followed league (in list order) the title, a category or the rosters name
@@ -314,6 +352,17 @@ function classify({ title, categories = [], sportChannel = false, channelName = 
         return { rule: 'sportChannel', match: 'Sport category + live title', league: leagueFromCategories(categories) };
     }
     return null;
+}
+
+/**
+ * #377 (1041): classify() found nothing, but the title's two clubs fit several followed club football rosters (reading.leagues).
+ * The one league among them with an ESPN fixture of those two clubs that this airing covers from its start (live, not a
+ * replay: from two hours before kick-off to a quarter of an hour after it) is the airing's verdict; none, or more than one, is null.
+ */
+function fixtureLeague(leagues, teams, start, end, fixturesByLeague) {
+    if (!leagues?.length || !teams || !fixturesByLeague) return null;
+    const found = leagues.filter(league => sportsClassify.fixtureAt(fixturesByLeague.get(league), teams, start, end));
+    return found.length === 1 ? { rule: 'keyword', match: found[0], league: found[0] } : null;
 }
 
 // ---- normalisation -----------------------------------------------------------
@@ -504,11 +553,17 @@ function eventsFromProgrammes(channels, progs, follow, fixturesByLeague) {
             const vkey = `${p.title}\u0001${p.categories || ''}\u0001${ch.sportChannel ? 1 : 0}\u0001${channelTraits(ch.name)}`;
             let verdict = verdicts.get(vkey);
             if (verdict === undefined) {
-                verdict = classify({ title: p.title, categories, sportChannel: ch.sportChannel, channelName: ch.name }, follow);
+                const reading = {};
+                verdict = classify({ title: p.title, categories, sportChannel: ch.sportChannel, channelName: ch.name }, follow, reading);
+                if (!verdict && reading.leagues) verdict = { leagues: reading.leagues };
                 verdicts.set(vkey, verdict);
             }
-            if (!verdict) continue;
             let parsed = parsedTitles.get(p.title);
+            if (verdict?.leagues) { // per airing: the ESPN fixture at this time decides (not cached by title)
+                if (!parsed) { parsed = sportsClassify.parseTitle(p.title); parsedTitles.set(p.title, parsed); }
+                verdict = fixtureLeague(verdict.leagues, parsed.teams, p.start_time, p.end_time, fixturesByLeague);
+            }
+            if (!verdict) continue;
             if (!parsed) { parsed = sportsClassify.parseTitle(p.title); parsedTitles.set(p.title, parsed); }
             let chTokens = channelTokens.get(ch.key);
             if (!chTokens) { chTokens = sportsClassify.channelTokens(ch.name); channelTokens.set(ch.key, chTokens); }
