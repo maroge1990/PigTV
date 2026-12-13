@@ -27,7 +27,11 @@ age, until its first fixture pass (the first look at Sport, or a sport recording
 A table an earlier build writes never changes shape (#272: 0549–0552 added a column to `sports_score_history`, which every
 earlier build inserts into positionally, so a rollback from those builds loses the score store; 0553 moves the column to
 `sports_score_confirmed` and drops it at open). Roll back from 0553 or later, never from 0549–0552 straight to an older build.
-Rolling back below server 3.8.0 removes game rules saved more than 8 days earlier for games not yet in the catalogue (Record on a banner game weeks ahead): make them again after the rollback.
+Rolling back below server 3.8.0 drops game rules made from a team schedule for games not yet in the catalogue (Record on a
+banner game weeks ahead), and the older server refuses to make them again. Before rolling back, list them:
+`docker exec PigTV node -e "const d=new (require('better-sqlite3'))('/app/data/content.db',{readonly:true});console.table(d.prepare(\"SELECT id,game_id,match,datetime(game_start/1000,'unixepoch') AS start FROM recording_rules WHERE kind='game' AND game_start IS NOT NULL\").all())"`.
+Back on 3.8.0 or later, press Record on each again. On the older server, Record on each only once its game is on the Sport page
+(the catalogue holds it, a week or so ahead).
 
 **Stream renewal (D-81):** on by default since 0924. To turn it off without a rollback: Settings → Playback → Stream
 recovery → untick "Renew timeline after a reconnect" (applies to new plays; plays then recover as at 0903). On an upgrade it goes by the stored value only: a stored off
