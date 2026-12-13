@@ -631,6 +631,7 @@ They answer `Cache-Control: private, no-store`; no shared response cache or clie
   clients retain empty named shelves and rolling-72h filters rather than implying the sport was unfollowed. A game has `{id, league, title, start, end, session, circuit, format, competitors, status, freshness,
   observedAt, progress, availability, broadcastStatus, channels, events, canWatch}`. `end`, `session`, `circuit`, `format`
   and `observedAt` may be null. `competitors` are `{id,name,logo}`, plus `abbreviation` (ESPN's team code, `"ARI"`; since 0788, #334, absent when unknown); logos use the existing cached `/api/logo/<key>` route.
+  `competitors[].shortName` (1.6.2, build 1075): ESPN short team name; absent when none; client falls back to abbreviation, then name.
   Since 1.4.0 a card may carry `stage`: the game's stage in ESPN's words (`"Round 20"`, `"3rd Test"`, a cup's
   `"Semifinals - 1st Leg"`), absent when ESPN gives none (C-Z's `stage` rules).
   Since 1.4.3 (O4, additive, no flag) every card carries `venue`: `{ name ("Lambeau Field"), city ("Green Bay") | null }`

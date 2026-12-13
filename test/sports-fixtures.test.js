@@ -721,6 +721,10 @@ test('#282: the schedule read\'s games carry the collector\'s ids, teams with id
     const nfl = games.find(g => g.league === 'NFL');
     assert.equal(nfl.competitors.length, 2);
     assert.ok(nfl.competitors.every(c => /^\d+$/.test(c.id) && c.name && c.aliases.length));
+    // L5 (1.6.2): ESPN's short team name rides along as `shortName`, as the score collector's cards carry it.
+    const collected = scores.normalize(readFx('nfl-20260927'), 'NFL', 'football/nfl').find(g => g.id === nfl.id);
+    assert.ok(nfl.competitors.every(c => typeof c.shortName === 'string' && c.shortName), 'the fixture gives every side one');
+    assert.deepEqual(nfl.competitors.map(c => c.shortName), collected.competitors.map(c => c.shortName));
     assert.ok(games.filter(g => g.league === 'F1').every(g => g.session && g.competitors.length === 0));
     assert.ok(games.every(g => !('snapshot' in g) && !('scores' in g)), 'no state');
     const store = fixtures.scheduleStore(db, new Set(['NFL']));

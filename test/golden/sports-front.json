@@ -40,7 +40,8 @@
           "abbreviation": "GB",
           "id": "9",
           "logo": null,
-          "name": "Packers"
+          "name": "Packers",
+          "shortName": "Packers"
         },
         {
           "id": "3",

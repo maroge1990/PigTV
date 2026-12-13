@@ -532,7 +532,9 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
         const card={id:g.id,league:g.league,title:g.title,start:g.start,end:g.end,session:g.session,circuit:g.circuit,
             venue:venueOf(g.venue),format:g.format || null,...(g.stage ? {stage:g.stage} : {}),
             // #334 (C-O additive): `abbreviation`, ESPN's team code, only when the catalogue has a plausible one.
-            competitors:g.competitors.map(({id,name,logo,abbreviation,record})=>({id,name,logo,...(teamCode(abbreviation) ? {abbreviation:teamCode(abbreviation)} : {}),
+            // L5 (C-O additive, 1.6.2): `shortName`, ESPN's short team name, only when the catalogue has one.
+            competitors:g.competitors.map(({id,name,logo,abbreviation,shortName,record})=>({id,name,logo,...(teamCode(abbreviation) ? {abbreviation:teamCode(abbreviation)} : {}),
+                ...(typeof shortName==='string' && shortName.trim() ? {shortName:shortName.trim().slice(0,40)} : {}),
                 ...(recordShown && typeof record==='string' && record && !heldTeams.has(teamKey(g,id)) ? {record} : {})})),
             status:projectedState, ...(fresh && selected.data.breakLabel ? {breakLabel:selected.data.breakLabel}:{}),
             // 0464 (#235): a final from today is fresh: its result does not change, and clients draw scores only when fresh.

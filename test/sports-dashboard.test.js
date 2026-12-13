@@ -584,6 +584,26 @@ test('#334: competitors carry ESPN\'s abbreviation from the feed to the card, an
     assert.ok(!('abbreviation' in plain.competitors[0]), 'absent when ESPN gives none');
 });
 
+// L5 (C-O additive, 1.6.2): a card's competitors carry ESPN's short team name ("Eagles", "Man City"), what the Apple live
+// switcher shows; absent (no key) when ESPN gives none.
+test('L5: competitors carry ESPN\'s shortDisplayName as shortName from the feed to the card, and no key when ESPN gives none', () => {
+    const p = structuredClone(sample('NFL-final'));
+    const [a, b] = p.events[0].competitions[0].competitors;
+    a.team.shortDisplayName = 'Cardinals';
+    delete b.team.shortDisplayName;
+    const [g] = espn.normalize(p, 'NFL', 'football/nfl');
+    assert.equal(g.competitors[0].shortName, 'Cardinals');
+    assert.ok(!('shortName' in g.competitors[1]), 'absent in the catalogue when ESPN gives none');
+    const s = store();
+    s.ingest([{ ...g, start: NOW - H }], NOW - 1000);
+    const card = dashboard.buildDashboard(s, { now: NOW, userId: '1', events: [] }).games.find(x => x.id === g.id);
+    assert.ok(card, 'the game is on the dashboard');
+    assert.equal(card.competitors[0].shortName, 'Cardinals');
+    assert.ok(!('shortName' in card.competitors[1]), 'no key on the card when ESPN gives none');
+    b.team.shortDisplayName = '   ';
+    assert.ok(!('shortName' in espn.normalize(p, 'NFL', 'football/nfl')[0].competitors[1]), 'a blank one is none');
+});
+
 // O4 (C-O/C-R additive): a card's ground from ESPN's competition venue, and each side's record as ESPN words it; the record
 // never reaches an account that avoids spoilers, nor a card still behind a final the collector has seen.
 test('O4: a card carries ESPN\'s venue and each side\'s ESPN record; no record with spoilers avoided or behind a final', () => {

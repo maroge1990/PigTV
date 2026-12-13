@@ -87,6 +87,8 @@ function normalize(json, league, source) {
                 aliases: teamAliases(t.team),
                 // #334 (C-O additive): ESPN's team code ("ARI"), what a score bug shows; absent when ESPN gives none
                 ...(text(t.team.abbreviation, 12) ? { abbreviation: text(t.team.abbreviation, 12) } : {}),
+                // L5 (C-O additive, 1.6.2): ESPN's short team name ("Eagles", "Man City"); absent when ESPN gives none
+                ...(text(t.team.shortDisplayName, 40) ? { shortName: text(t.team.shortDisplayName, 40) } : {}),
                 // #223: a team schedule's competitors carry `logos`, not `logo`
                 logo: logo(t.team.logo) || (Array.isArray(t.team.logos) ? logo(t.team.logos[0]?.href) : null),
                 // O4 (C-O/C-R additive): ESPN's own record line ("7-6"), absent when ESPN gives none
