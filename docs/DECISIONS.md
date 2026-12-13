@@ -1054,3 +1054,15 @@ reviews.
   gains source checks for LIVE words, red recording marks and outlined controls; the rollout outside Sport is
   `APP-STANDARDS-ROLLOUT.md`. D-84's LIVE badge, D-67's channel-list look for the games list and the outline wording in
   DESIGN.md are superseded.
+
+### D-86. Parity order: iPad first, then web and iPhone in parallel (13 Dec 2026; Mark)
+
+- **Context:** the Apple TV was redesigned one area at a time (1.1.0 to 1.6.0); iPhone, iPad and web had no design
+  pass since 1.0. Claude proposed one device at a time, iPad first. The Mac is the bottleneck: one build at a time.
+- **Choice:** iPad first, as the baseline with the Apple TV. Then web and iPhone in parallel: web needs no Mac (server
+  releases, GitHub CI), so its build runs while the iPhone's design and builds use the Mac. Each device: audit, design
+  rounds for the gaps only, builds by area, close ([`../ROADMAP.md`](../ROADMAP.md) › Parity).
+- **Consequence:** [`PARITY.md`](PARITY.md) is the per-element ledger every build updates. The web's narrow layout
+  (under 768 px) is the iPhone layout, so it follows the iPhone's design for each area.
+- **Priority:** Apple TV, then iPad, then iPhone, then web. When the lanes clash, the higher one goes first; minor web
+  gaps that fall through are acceptable.
