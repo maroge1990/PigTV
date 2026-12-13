@@ -1294,29 +1294,30 @@ else
 fi
 
 # 1.4.3 item 25: every server release bumps package.json's version by semver (AGENTS.md › How changes ship, step 2).
-# A warning only, never a failure: `build` in server/version.js has moved since the last release tag (vNNNN) but the
-# version has not. No tag in reach (a shallow clone): skipped.
-echo "=== Server version since the last release (warnings only) ==="
+# A warning only, never a failure. Production follows `:latest` (no tags), so the last release is origin/main, what
+# was last pushed: warn when `build` in server/version.js is higher than origin/main's while package.json's version
+# still equals origin/main's. No origin/main (a fresh or detached checkout): skipped.
+echo "=== Server version against the last pushed release (warnings only) ==="
 python3 - <<'PY'
 import json, re, subprocess
 def git(*a):
     r = subprocess.run(['git', *a], capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else None
+    return r.stdout if r.returncode == 0 else None
 build_re = re.compile(r"const BUILD = '(\d{4})';")
-tag = git('describe', '--tags', '--abbrev=0', '--match', 'v[0-9][0-9][0-9][0-9]', 'HEAD')
-then_js, then_pkg = (git('show', f'{tag}:server/version.js'), git('show', f'{tag}:package.json')) if tag else (None, None)
-if not tag or then_js is None or then_pkg is None:
-    print("  ✓ no release tag (vNNNN) in reach: version check skipped")
+then_js, then_pkg = git('show', 'origin/main:server/version.js'), git('show', 'origin/main:package.json')
+if then_js is None or then_pkg is None:
+    print("  ✓ no origin/main in this checkout: version check skipped")
 else:
-    build_then = (build_re.search(then_js) or [None, None])[1]
-    build_now = (build_re.search(open('server/version.js').read()) or [None, None])[1]
+    num = lambda m: int(m[1]) if m else None
+    build_then = num(build_re.search(then_js))
+    build_now = num(build_re.search(open('server/version.js').read()))
     version_then = json.loads(then_pkg).get('version')
     version_now = json.load(open('package.json')).get('version')
-    if build_then != build_now and version_then == version_now:
-        print(f"  ⚠ WARNING (not a failure): build moved {build_then} -> {build_now} since {tag}, package.json version still {version_now}: "
+    if None not in (build_then, build_now) and build_now > build_then and version_now == version_then:
+        print(f"  ⚠ WARNING (not a failure): build {build_then:04d} -> {build_now:04d} since origin/main, package.json version still {version_now}: "
               "a release bumps it by semver (patch fixes, minor features, major a client break)")
     else:
-        print(f"  ✓ since {tag}: build {build_then} -> {build_now}, version {version_then} -> {version_now}")
+        print(f"  ✓ against origin/main: build {build_then} -> {build_now}, version {version_then} -> {version_now}")
 PY
 
 # Documentation size budgets (30 Oct reset, decision D-22): warnings only, never a failure. A warning means
