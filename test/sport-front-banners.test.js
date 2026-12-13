@@ -881,6 +881,29 @@ test('Mark 9 Dec: an NFL follow\'s table, its colour, and a guard that a place n
     }
 });
 
+test('1.4.3 item 16: an NFL division comes in standing order (win %, ties half, then seed, then name), whatever order ESPN lists it in; the banner ladder agrees', async () => {
+    const { standingsOf } = load('services/sportPageNFL');
+    const entry = (abbr, name, wins, losses, ties, seed) => ({ team: { abbreviation: abbr, shortDisplayName: name, displayName: name },
+        stats: [{ name: 'wins', value: wins }, { name: 'losses', value: losses }, { name: 'ties', value: ties },
+            { name: 'playoffSeed', value: seed }, { name: 'overall', displayValue: `${wins}-${losses}${ties ? `-${ties}` : ''}` }] });
+    // ESPN's feed, unsorted: the Cardinals (4-9) first
+    const feed = { children: [{ abbreviation: 'NFC', children: [{ name: 'NFC West', standings: { entries: [
+        entry('ARI', 'Cardinals', 4, 9, 0, 14), entry('SF', '49ers', 11, 1, 0, 1), entry('LAR', 'Rams', 7, 5, 0, 9),
+        entry('SEA', 'Seahawks', 7, 5, 0, 7)] } }] },
+    { abbreviation: 'AFC', children: [{ name: 'AFC East', standings: { entries: [
+        entry('NYJ', 'Jets', 6, 6, 1, null), entry('MIA', 'Dolphins', 6, 6, 1, null), entry('BUF', 'Bills', 6, 7, 0, 10)] } }] }] };
+    const teams = new Map();
+    const divisions = standingsOf(feed, teams, (u) => u);
+    assert.deepEqual(divisions[0].teams.map(t => t.abbr), ['SF', 'SEA', 'LAR', 'ARI'], 'win %, then the better seed (7 before 9)');
+    assert.deepEqual(divisions[1].teams.map(t => t.abbr), ['MIA', 'NYJ', 'BUF'], 'a tie is half a win (6-6-1 above 6-7); no seed: by name');
+    const nfl = { available: true, season: { year: 2026, type: 'regular' }, teams: Object.fromEntries(teams), standings: { divisions } };
+    const s = sources({ follows: [{ name: 'Seahawks', league: 'NFL', sport: 'American Football', logo: null }], nflPage: async () => nfl });
+    s.schedule = async () => ({ json: { events: [] }, path: 'football/nfl', teamId: '26', league: 'NFL' });
+    s.follows = () => ({ spoilerFree: false, sports: [{ sport: 'American Football', leagues: ['NFL'], teams: ['Seahawks'] }] });
+    const out = (await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: s })).banners[0];
+    assert.deepEqual(out.ladder.rows.map(r => [r.pos, r.name, r.value]), [[1, '49ers', '11-1'], [2, 'Seahawks', '7-5'], [3, 'Rams', '7-5']]);
+});
+
 test('Codex round 47 (medium): a coming F1 weekend from the calendar has no watch state, whatever F1 recording is near it', async () => {
     const page = () => { const p = f1Page(); p.facts.ahead = [{ eventId: '601', name: 'Australian Grand Prix', start: NOW + 90 * DAY }]; return p; };
     const near = NOW + 90 * DAY - 4 * DAY;

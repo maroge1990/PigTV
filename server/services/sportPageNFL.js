@@ -132,10 +132,23 @@ function standingsOf(json, teams, registerImage) {
                     record: str(stat('overall')?.displayValue) || null, seed: value('playoffSeed'),
                     streak: str(stat('streak')?.displayValue), pointsFor: value('pointsFor'), pointsAgainst: value('pointsAgainst') });
             }
-            if (rows.length) out.push({ name: str(div?.name), conference, teams: rows });
+            // 1.4.3 item 16: ESPN's entries are not in standing order (Cardinals 4-9 above 49ers 11-1): order the division
+            // here, the one place, so the banner ladder and the page's tables agree (their positions are this order)
+            if (rows.length) out.push({ name: str(div?.name), conference, teams: divisionOrder(rows, teams) });
         }
     }
     return out.length ? out : null;
+}
+
+/** A division's rows by win % (a tie counts half a win), then playoff seed (none last), then team name. */
+function divisionOrder(rows, teams) {
+    const pct = (t) => {
+        const games = (t.wins ?? 0) + (t.losses ?? 0) + (t.ties ?? 0);
+        return games ? ((t.wins ?? 0) + (t.ties ?? 0) / 2) / games : -1;
+    };
+    const seed = (t) => (Number.isFinite(t.seed) && t.seed > 0 ? t.seed : Infinity);
+    const name = (t) => teams.get(t.abbr)?.name || t.abbr;
+    return [...rows].sort((a, b) => (pct(b) - pct(a)) || (seed(a) - seed(b)) || name(a).localeCompare(name(b)));
 }
 
 /**

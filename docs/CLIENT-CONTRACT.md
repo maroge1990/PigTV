@@ -888,7 +888,8 @@ The NFL page (mock-up "NFL · Apple TV", DESIGN.md › Sport pages), built like 
   - `teams`: by abbreviation, `{ abbr, name ("Packers"), full, location, color (hex or null), logo (a logo-cache path
     or null) }`, every team in the games and standings.
   - `standings`: `{ divisions: [{ name ("AFC East"), conference ("AFC" | "NFC"), teams: [{ abbr, wins, losses, ties,
-    record ("5-1"), seed, streak ("W2"), pointsFor, pointsAgainst }] }] }` in ESPN's division order, or null. The
+    record ("5-1"), seed, streak ("W2"), pointsFor, pointsAgainst }] }] }` in ESPN's division order, or null; a
+    division's `teams` are in standing order (win %, a tie half a win, then `seed`, then name; 1.4.3), not the feed's. The
     Conference view orders a conference by `seed`; Overall orders all 32 by win share.
 - Spoilers are the client's, as C-P: with the household's spoiler-free switch on, scores, `detail` after kick-off,
   `situation`, records, seeds and streaks are hidden. Watch/Record use a channel's own times (C-I, #20).
