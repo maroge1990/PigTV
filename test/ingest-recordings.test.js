@@ -566,3 +566,31 @@ test('#329: moved to B on the same position (a sync reassigned it) while A\'s fe
         d.prepare('DELETE FROM playlist_items WHERE id = ?').run(`${A.id}:pos_7`);
     }
 });
+
+// 1077 (#329, Codex round 1 on 1.6.2, high): a due start of an unresolvable channel awaits the coordinator; meanwhile the
+// schedule moves to a channel that resolves. The stale start's resolve then fails: that must not fail the moved row, which
+// the next tick starts on its new channel.
+test('1077: moved while a start of an unresolvable channel awaits admission: not failed, the next tick records the new channel', async () => {
+    const real = coordinator.requestForRecording;
+    const held = {};
+    coordinator.requestForRecording = () => new Promise(resolve => Object.assign(held, { resolve, asked: true }));
+    try {
+        const s = due('pos_99', 'gone'); // no such channel: routeFor fails
+        const ticking = engine.tick();
+        for (let i = 0; i < 200 && !held.asked; i++) await sleep(5);
+        assert.ok(held.asked, 'the start is waiting for admission');
+        const moved = engine.moveScheduled(s.id, { sourceId: A.id, channelItemId: 'pos_2', channelName: 'Fox League',
+            programStart: s.program_start, programEnd: s.program_end });
+        assert.ok(moved.row, JSON.stringify(moved));
+        coordinator.requestForRecording = real;
+        held.resolve({ allowed: true, reason: 'test', lease: null });
+        await ticking;
+        const row = scheduled.getById(s.id);
+        assert.notEqual(row.status, 'failed', `the moved schedule is not failed (${row.error})`);
+        assert.equal(row.channel_item_id, 'pos_2');
+        await until(() => connections['/fl.ts'] >= 1 && rowOf(s), 'the next tick records the new channel');
+        assert.equal(scheduled.getById(s.id).status, 'recording');
+    } finally {
+        coordinator.requestForRecording = real;
+    }
+});

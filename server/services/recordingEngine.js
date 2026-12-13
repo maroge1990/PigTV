@@ -603,9 +603,17 @@ async function startRecording(schedule, choice = null) {
         try {
             route = await routeFor(schedule);
         } catch (err) {
-            console.error(`[Recordings] Could not resolve stream for schedule ${schedule.id}:`, err.message);
-            setScheduleStatus(schedule.id, 'failed', { error: err.message });
             coordinator.releaseLease(lease);
+            // 1077 (#329, Codex round 1 on 1.6.2, high): the schedule may have moved (or been cancelled) while this start
+            // awaited admission; a failure to resolve the channel it no longer names is not its failure: the next tick
+            // starts the moved row.
+            const now = stillPending(schedule.id);
+            if (!now || movedFrom(now, schedule)) {
+                console.log(`[Recordings] Schedule #${schedule.id}: moved or cancelled while it got ready; its old channel's failure is dropped`);
+                return;
+            }
+            console.error(`[Recordings] Could not resolve stream for schedule ${schedule.id}:`, err.message);
+            setScheduleStatus(now, 'failed', { error: err.message }, { pendingOnly: true });
             return;
         }
     }
@@ -661,8 +669,7 @@ function startStillWanted(schedule, owner) {
     if (!now || (now.status !== 'scheduled' && now.status !== 'waiting') || now.cancelling) return false; // #347: nor one being cancelled
     // #329: moved to another channel or programme while it got ready (moveScheduled): the next tick starts the new one.
     // The stable identity too (Codex sign-off, high): a sync can hand A's pos_N to B, so a move to B can keep the item.
-    if (now.source_id !== schedule.source_id || now.channel_item_id !== schedule.channel_item_id || now.program_start !== schedule.program_start
-        || (now.channel_stable_id ?? null) !== (schedule.channel_stable_id ?? null)) {
+    if (movedFrom(now, schedule)) {
         console.log(`[Recordings] Schedule #${schedule.id}: moved while it got ready; started again from the new channel`);
         return false;
     }
@@ -672,6 +679,12 @@ function startStillWanted(schedule, owner) {
         return false;
     }
     return true;
+}
+
+/** #329: does the schedule row as it is now name another channel or programme than the one a start began for? */
+function movedFrom(now, schedule) {
+    return now.source_id !== schedule.source_id || now.channel_item_id !== schedule.channel_item_id || now.program_start !== schedule.program_start
+        || (now.channel_stable_id ?? null) !== (schedule.channel_stable_id ?? null);
 }
 
 /** DVR-4: an abandoned start gives back the feed it was handed (the caller releases its lease). */
