@@ -682,9 +682,10 @@ test('1.6.1 A8: a senior listing merged with a [W] listing at the same time keep
     for (const titles of [
         ['Ligue 1: Olympique Lyonnais v Paris Saint-Germain', 'Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]'],
         ['Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]', 'Ligue 1: Olympique Lyonnais v Paris Saint-Germain']]) {
-        const { events, joined } = run(titles);
-        assert.equal(events.length, 1, 'the two listings are one event');
+        const { joined } = run(titles);
         assert.equal(joined.length, 1, `${titles[0]}: the senior card keeps its join`);
+        // Codex round 1 (high): and only the senior listing's channel (the two listings are two events now)
+        assert.deepEqual(joined[0].channels.map(c => c.name), [`beIN Sports ${titles.findIndex(t => !t.includes('[W]')) + 1}`], titles[0]);
     }
     // the [W] listing alone (or twice) still never joins the senior card
     assert.deepEqual(run(['Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]', '(W) Ligue 1: Olympique Lyonnais v Paris Saint-Germain']).joined, []);
@@ -784,6 +785,31 @@ test('1040 #377: a women\'s or other-code channel never joins the "PL:" game, wh
             const picks = await rules.gameCandidates({ kind: 'game', game_id: id, match: game.title, sport: 'Football', created_by: null }, now, { games: [game], events });
             assert.deepEqual(picks.map(p => p.channelName), ['Sky Sports Main Event'], label);
         }
+    }
+});
+
+// 1.6.1 A8 Codex round 1 (high): a senior listing and a "[W]" listing of the same clubs at the same time were one event, so
+// the senior game took both channels and its recording rule could pick the "[W]" one
+test('1.6.1 A8 Codex round 1: a [W] listing at the senior game\'s time never lends its channel to the senior card or its rule', async () => {
+    const rules = load('services/recordingRules');
+    const dashboard = load('services/sportsDashboard');
+    const club = (displayName) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName });
+    const follow = sportsEvents.compileFollow(['EPL'], new Map([['EPL', [club('Arsenal'), club('Chelsea')]]]));
+    const kickOff = Date.parse('2026-12-12T15:00Z');
+    const now = kickOff - 5 * 3600000;
+    const id = 'espn:soccer/eng.1:1';
+    const game = { id, league: 'EPL', title: 'Arsenal v Chelsea', start: kickOff, end: null, format: null, session: null,
+        competitors: [{ id: 'a', name: 'Arsenal', aliases: ['Arsenal'] }, { id: 'b', name: 'Chelsea', aliases: ['Chelsea'] }] };
+    const listings = [['Sky Sports Main Event', 'Arsenal v Chelsea'], ['Sky Sports Mix', '[W] Arsenal v Chelsea']];
+    for (const order of [listings, [...listings].reverse()]) {
+        const channels = order.map(([name], i) => ({ key: `1:${i}`, tvgId: `guide${i}`, name, sportChannel: false, sourceId: 1, id: String(i), stableId: `s${i}`, order: i }));
+        const progs = order.map(([, title], i) => ({ channel_id: `guide${i}`, title, categories: null, start_time: kickOff, end_time: kickOff + 2 * 3600000 }));
+        const events = sportsEvents.eventsFromProgrammes(channels, progs, follow, undefined, now);
+        const label = `${order[0][0]} first`;
+        const joined = dashboard.matchBroadcasts([game], events).get(id);
+        assert.deepEqual(joined.flatMap(e => e.channels.map(c => c.name)), ['Sky Sports Main Event'], `${label}: the card's channels`);
+        const picks = await rules.gameCandidates({ kind: 'game', game_id: id, match: game.title, sport: 'Football', created_by: null }, now, { games: [game], events });
+        assert.deepEqual(picks.map(p => p.channelName), ['Sky Sports Main Event'], `${label}: the rule's pick`);
     }
 });
 

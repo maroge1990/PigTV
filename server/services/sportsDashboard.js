@@ -168,7 +168,7 @@ function sameGame(prepared, parsed) {
 }
 // 1.6.1 (#377, A8): the leagues whose every game is a women's side's, though ESPN names its teams as the clubs ("Arsenal")
 const BRACKET_W_RE = /[[(]\s*w\s*[\])]/i, BRACKET_W = '[w]'; // parseMatchup's bracketed women's mark (sportsClassify)
-const WOMENS_LEAGUES = new Set(['WSL', 'A-League Women', "Women's Internationals", 'AFLW', 'NRLW', 'WNBA', 'WBBL', 'WNCL', "Women's Cricket"]);
+const WOMENS_LEAGUES = classify.WOMENS_LEAGUES; // the one list, which the guide merge (mergeAirings) reads too
 const squadWords = (squads) => [...new Set(squads.flatMap(s => String(s || '').split(' ')).filter(Boolean))].sort().join(' ');
 /** A guide pair's squad, as parseMatchup reads it ("women", "u21", "reserves"…; "" for none named). */
 const pairSquad = (pair) => squadWords(pair.map(side => side.squad));

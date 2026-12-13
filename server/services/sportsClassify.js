@@ -133,7 +133,9 @@ const LEAGUES = [
     ['A-League Women', ['a league women', 'a leagues women', 'aleague women', 'liberty a league', 'alw']],
     ['A-League', ['a league', 'aleague', 'a leagues', 'a league men']]
 ].map(([name, aliases, not]) => ({ name, aliases, re: words(aliases), not: not || null }));
-const ALL_ALIASES_RE = new RegExp(`(?:^| )(?:${LEAGUES.flatMap(l => l.aliases).sort((a, b) => b.length - a.length).join('|')})(?= |$)`, 'g');
+// 1.6.1 (#377, A8): the leagues whose every game is a women's side's, though ESPN names its teams as the clubs ("Arsenal")
+const WOMENS_LEAGUES = new Set(['WSL', 'A-League Women', "Women's Internationals", 'AFLW', 'NRLW', 'WNBA', 'WBBL', 'WNCL', "Women's Cricket"]);
+const ALL_ALIASES_RE =new RegExp(`(?:^| )(?:${LEAGUES.flatMap(l => l.aliases).sort((a, b) => b.length - a.length).join('|')})(?= |$)`, 'g');
 const MOTOR = new Set(['F1', 'MotoGP', 'NASCAR', 'IndyCar', 'Supercars']);
 
 /** The canonical league a followed keyword names ("Formula 1" -> "F1"), or null. */
@@ -1001,18 +1003,25 @@ function mergeAirings(airings, normalise) {
     for (const a of sorted) {
         if (!gameKind(a) || !a.parsed.teams) continue;
         const b = bucket(a);
-        const key = pairKey(a.parsed.teams);
+        const teamsKey = pairKey(a.parsed.teams);
+        // 1.6.1 (#377, A8 Codex round 1, high): a listing's squad ("[W]", "Women", "U21": parseMatchup's) is part of its
+        // identity: a senior and a "[W]" listing of the same clubs at the same time stay two items, so a game joined by one
+        // never takes the other's channels (cards, recording rules)
+        // (in a women's league, women's is the league's own squad: "Live AFLW: Carlton v Richmond" leaves it out)
+        const squad = [...new Set(a.parsed.teams.flatMap(t => String(t.squad || '').split(' '))
+            .filter(w => w && !(w === 'women' && WOMENS_LEAGUES.has(a.league))))].sort().join(' ');
+        const key = `${teamsKey}\u0002${squad}`;
         let item = b.exact.get(key);
         if (!(item && item.end > a.start && sessionMatch(a.parsed.session, item.session))) {
             b.active = b.active.filter(c => c.end > a.start);
-            item = b.active.find(c => sessionMatch(a.parsed.session, c.session) && c.pairs.some(p => pairMatch(p, a.parsed.teams)));
+            item = b.active.find(c => c.squad === squad && sessionMatch(a.parsed.session, c.session) && c.pairs.some(p => pairMatch(p, a.parsed.teams)));
         }
         if (item) {
             join(item, a);
-            if (!item.pairs.some(p => pairKey(p) === key)) item.pairs.push(a.parsed.teams);
+            if (!item.pairs.some(p => pairKey(p) === teamsKey)) item.pairs.push(a.parsed.teams);
             item.session = item.session || a.parsed.session;
         } else {
-            item = newItem(a, { type: 'matchup', pairs: [a.parsed.teams], session: a.parsed.session, location: [] });
+            item = newItem(a, { type: 'matchup', pairs: [a.parsed.teams], session: a.parsed.session, location: [], squad });
             b.active.push(item);
             b.all.push(item);
         }
@@ -1118,7 +1127,7 @@ function finishItem(item) {
 module.exports = {
     LEAGUES, normText, canonicalLeague, detectLeague, teamFollow,
     parseTitle, parseSession, parseMatchup, parseSide, parseDates, teamMatch, pairMatch, clubNameMatch,
-    classifyKind, channelTokens, loopedProgrammes, mergeAirings, cleanTitle,
+    classifyKind, channelTokens, loopedProgrammes, mergeAirings, cleanTitle, WOMENS_LEAGUES,
     // 0152
     FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock, resolveLive,
     // 0161: exported so services/sportsFixtures.js can build a snapshot resolveLive understands,
