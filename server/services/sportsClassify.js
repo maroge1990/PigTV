@@ -268,6 +268,16 @@ function parseSide(raw) {
     return { tokens, abbr, mask, name: parts.join(' '), squad };
 }
 
+/**
+ * The squad a whole title names (Codex 504 round 2: words of two letters or more, never "Serie B"; a bracketed "[W]" /
+ * "(W)" is the women's): "women", "u21", "reserves"…, or "" for none. 1.6.1 (#377, A8 Codex fix check): shared with
+ * mergeAirings, which reads it for a listing with no match-up too ("AFL: Grand Final [W]").
+ */
+function titleSquad(title) {
+    return squadOf(normText(foldText(String(title || ''))).split(' ').filter(w => w.length > 1 && w !== 'ii')
+        .concat(/[[(]\s*w\s*[\])]/i.test(String(title || '')) ? ['women'] : []));
+}
+
 /** [sideA, sideB] of the first segment that reads "A v B" (v, vs, vs., at, @, x), or null. */
 function parseMatchup(title) {
     const cleaned = String(title || '')
@@ -291,8 +301,7 @@ function parseMatchup(title) {
             // Codex 504 round 2 (high): a squad the title names outside the match-up ("[Women]", "Womens Football: ...") is
             // both sides' (words of two letters or more only: never "Serie B")
             // independent review of Codex's fix check: a bracketed single "W" ("[W]", "(W)") is the women's squad too
-            const squad = squadOf(normText(foldText(String(title || ''))).split(' ').filter(w => w.length > 1 && w !== 'ii')
-                .concat(/[[(]\s*w\s*[\])]/i.test(String(title || '')) ? ['women'] : []));
+            const squad = titleSquad(title);
             if (squad) for (const side of [a, b]) if (!side.squad) side.squad = squad;
             return [a, b];
         }
@@ -1000,6 +1009,11 @@ function mergeAirings(airings, normalise) {
         return games.get(k);
     };
     const gameKind = (a) => a.kind === 'event' || a.kind === 'replay';
+    // 1.6.1 (#377, A8): a listing's squad: its match-up's sides' (parseMatchup), else its whole title's (titleSquad: a
+    // listing with no match-up, "AFL: Grand Final [W]"). In a women's league, women's is the league's own squad ("Live
+    // AFLW: Carlton v Richmond" leaves it out).
+    const squadFor = (a) => [...new Set((a.parsed.teams ? a.parsed.teams.map(t => t.squad) : [titleSquad(a.title)])
+        .flatMap(s => String(s || '').split(' ')).filter(w => w && !(w === 'women' && WOMENS_LEAGUES.has(a.league))))].sort().join(' ');
     for (const a of sorted) {
         if (!gameKind(a) || !a.parsed.teams) continue;
         const b = bucket(a);
@@ -1007,9 +1021,7 @@ function mergeAirings(airings, normalise) {
         // 1.6.1 (#377, A8 Codex round 1, high): a listing's squad ("[W]", "Women", "U21": parseMatchup's) is part of its
         // identity: a senior and a "[W]" listing of the same clubs at the same time stay two items, so a game joined by one
         // never takes the other's channels (cards, recording rules)
-        // (in a women's league, women's is the league's own squad: "Live AFLW: Carlton v Richmond" leaves it out)
-        const squad = [...new Set(a.parsed.teams.flatMap(t => String(t.squad || '').split(' '))
-            .filter(w => w && !(w === 'women' && WOMENS_LEAGUES.has(a.league))))].sort().join(' ');
+        const squad = squadFor(a);
         const key = `${teamsKey}\u0002${squad}`;
         let item = b.exact.get(key);
         if (!(item && item.end > a.start && sessionMatch(a.parsed.session, item.session))) {
@@ -1033,7 +1045,10 @@ function mergeAirings(airings, normalise) {
     for (const a of sorted) {
         if (!gameKind(a) || a.parsed.teams || !a.parsed.session) continue;
         const b = bucket(a);
-        const withTeams = b.all.filter(c => overlaps(a, c));
+        // 1.6.1 (#377, A8 Codex fix check, high): only a match-up of the listing's own squad ("AFL: Grand Final [W]" never
+        // joins the senior "Carlton v Richmond · Grand Final"), as the match-ups themselves merge
+        const squad = squadFor(a);
+        const withTeams = b.all.filter(c => overlaps(a, c) && c.squad === squad);
         let item = withTeams.find(c => c.session && c.session.id === a.parsed.session.id);
         if (!item && withTeams.length === 1 && !withTeams[0].session) item = withTeams[0];
         if (item) {
@@ -1044,12 +1059,12 @@ function mergeAirings(airings, normalise) {
         const k = `${a.kind}\u0001${a.league}`;
         if (!sessions.has(k)) sessions.set(k, []);
         const list = sessions.get(k);
-        item = list.find(c => c.end > a.start && c.session.id === a.parsed.session.id && locationMatch(c.location, a.parsed.location));
+        item = list.find(c => c.end > a.start && c.squad === squad && c.session.id === a.parsed.session.id && locationMatch(c.location, a.parsed.location));
         if (item) {
             join(item, a);
             if (a.parsed.location.length && (!item.location.length || a.parsed.location.length < item.location.length)) item.location = a.parsed.location;
         } else {
-            list.push(newItem(a, { type: 'session', session: a.parsed.session, location: a.parsed.location }));
+            list.push(newItem(a, { type: 'session', session: a.parsed.session, location: a.parsed.location, squad }));
         }
     }
 

@@ -813,6 +813,30 @@ test('1.6.1 A8 Codex round 1: a [W] listing at the senior game\'s time never len
     }
 });
 
+// 1.6.1 A8 Codex fix check (high): a "[W]" listing with no match-up ("AFL: Grand Final [W]") still joined the senior
+// match-up of its session, so the senior card took its channel and the game rule picked it (its start nearer kick-off)
+test('1.6.1 A8 Codex fix check: a [W] session listing with no match-up never joins the senior game\'s event', async () => {
+    const rules = load('services/recordingRules');
+    const dashboard = load('services/sportsDashboard');
+    const follow = sportsEvents.compileFollow(['AFL']);
+    const kickOff = Date.parse('2026-09-26T04:30Z');
+    const now = kickOff - 5 * 3600000;
+    const id = 'espn:australian-football/afl:1';
+    const game = { id, league: 'AFL', title: 'Carlton v Richmond', start: kickOff, end: null, format: null, session: null,
+        competitors: [{ id: 'a', name: 'Carlton Blues', aliases: ['Carlton Blues', 'Carlton'] }, { id: 'b', name: 'Richmond Tigers', aliases: ['Richmond Tigers', 'Richmond'] }] };
+    const listings = [['Fox Footy', 'AFL: Carlton v Richmond - Grand Final', kickOff - 15 * 60000], ['Fox Sports 503', 'AFL: Grand Final [W]', kickOff]];
+    for (const order of [listings, [...listings].reverse()]) {
+        const channels = order.map(([name], i) => ({ key: `1:${i}`, tvgId: `guide${i}`, name, sportChannel: true, sourceId: 1, id: String(i), stableId: `s${i}`, order: i }));
+        const progs = order.map(([, title, start], i) => ({ channel_id: `guide${i}`, title, categories: null, start_time: start, end_time: kickOff + 3 * 3600000 }));
+        const events = sportsEvents.eventsFromProgrammes(channels, progs, follow, undefined, now);
+        const label = `${order[0][0]} first`;
+        const joined = dashboard.matchBroadcasts([game], events).get(id);
+        assert.deepEqual(joined.flatMap(e => e.channels.map(c => c.name)), ['Fox Footy'], `${label}: the card's channels`);
+        const picks = await rules.gameCandidates({ kind: 'game', game_id: id, match: game.title, sport: 'AFL', created_by: null }, now, { games: [game], events });
+        assert.deepEqual(picks.map(p => p.channelName), ['Fox Footy'], `${label}: the rule's pick`);
+    }
+});
+
 test('1041 #377: an "EFL" prefix with this season on two Championship clubs is the Championship, and on nothing else', () => {
     const club = (displayName, shortDisplayName = displayName) => ({ displayName, shortDisplayName, name: displayName, location: displayName });
     const championship = [club('Lincoln City', 'Lincoln'), club('Norwich City', 'Norwich'), club('Blackburn Rovers', 'Blackburn'),
