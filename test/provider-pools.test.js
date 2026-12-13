@@ -286,6 +286,29 @@ test('GET /conflict shows a viewer only the prompts for the provider it is watch
     assert.equal((await fetch(`${base}/api/playback/conflict`)).status, 401);
 });
 
+// 1081 (#329): a schedule moved from A's pool to B's is asked about afresh on B (1079). A late "Keep watching" from A's
+// viewer, answering the old prompt, must not decline the new one: a viewer declines only a prompt it could be shown.
+test('1081: a late decline from the old pool\'s viewer does not decline a moved schedule\'s prompt on another pool', async () => {
+    const token = (deviceId) => {
+        sqlite.getDb().prepare('INSERT OR IGNORE INTO devices (id, user_id, name, platform, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run(deviceId, String(userId), deviceId, 'test', Date.now(), Date.now());
+        return jwt.sign({ id: userId, username: 'owner', role: 'admin', deviceId }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    };
+    await session('device:tv', 5, A.id);
+    await session('device:ipad', 5, B.id);
+    const onA = { ...due(95, 'Grand Final'), source_id: A.id, channel_item_id: '505', channel_stable_id: 'fox' };
+    assert.equal((await coordinator.requestForRecording(onA, S, A.id)).prompted, true);
+    const onB = { ...onA, source_id: B.id, channel_item_id: '9', channel_stable_id: 'kayo' };
+    assert.equal((await coordinator.requestForRecording(onB, S, B.id)).prompted, true, 'moved: asked afresh on B');
+    const decline = async (t) => (await fetch(`${base}/api/playback/conflict/decline`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` }, body: JSON.stringify({ scheduleId: 95 }) })).json();
+    assert.deepEqual(await decline(token('tv')), { success: false }, 'A\'s viewer could not have been shown B\'s prompt');
+    assert.equal(coordinator._prompts.get(95).declinedAt, null, 'B\'s prompt stays undeclined');
+    assert.equal(coordinator.pendingPrompt(S, B.id)?.scheduleId, 95, 'B\'s viewer is asked');
+    assert.deepEqual(await decline(token('ipad')), { success: true }, 'B\'s viewer can answer it');
+    assert.ok(coordinator._prompts.get(95).declinedAt);
+});
+
 // ---------------------------------------------------------------- plumbing --
 
 test('resolve: a channel play carries its source as providerId; a bare url carries null (the primary pool)', async () => {

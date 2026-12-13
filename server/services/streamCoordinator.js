@@ -871,9 +871,17 @@ function pendingPrompt(settings = {}, providerId = undefined) {
     return null;
 }
 
-function declinePrompt(scheduleId) {
+/**
+ * "Keep watching". 1081 (#329): with `providerId` (the decliner's pool, as GET /conflict filters by it), only a prompt that
+ * viewer could have been shown: a late answer to a moved schedule's old prompt never declines its new one on another pool.
+ */
+function declinePrompt(scheduleId, providerId = undefined) {
     const entry = prompts.get(Number(scheduleId));
     if (!entry) return false;
+    if (providerId !== undefined) {
+        const dir = providerDirectory();
+        if (poolKey(entry.providerId, dir) !== poolKey(providerId, dir)) return false;
+    }
     entry.declinedAt = Date.now();
     console.log(`[Coordinator] Viewer declined to release the stream for recording #${scheduleId}`);
     return true;
