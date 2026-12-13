@@ -113,6 +113,10 @@ async function sendInfo(req, res) {
             // 1046: PUT /api/recordings/:id/position with `{ watched }` alone sets only the flag (the
             // stored position is kept); the Apple app's Watched / Unwatched uses it when listed.
             recordingWatchedFlag: true,
+            // 1080/1083 (#329): POST /api/recordings/scheduled/:id/move takes `stableId` (resolved inside the move; 409 when
+            // the channel is gone), refuses an airing already over, and a move onto where it already is writes nothing.
+            // The Apple app moves a recording only when this is listed.
+            recordingMoveStableId: true,
             // R5: GET/POST/PUT/DELETE /api/recordings/rules ("record my team", "record this series");
             // scheduled rows carry `rule_id`.
             recordingRules: true,

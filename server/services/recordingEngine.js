@@ -331,6 +331,10 @@ function moveScheduled(id, target = {}, { settings = null } = {}) {
             if (!listed) return { status: 409, error: `${target.channelName || 'That channel'} is no longer in the channel list, so it cannot be moved there. It still records on ${where}.` };
             channelItemId = String(listed.item_id);
         }
+        // 1083 (Apple Codex round 2, medium): already there (a retry whose answer was lost, or a stale page): nothing is
+        // written, so the rule link, the clash choice and the waiting state stay.
+        if (Number(row.source_id) === sourceId && String(row.channel_item_id) === channelItemId
+            && Number(row.program_start) === programStart && Number(row.program_end) === programEnd) return { same: row };
         const there = scheduledDb.findByProgram(sourceId, channelItemId, programStart);
         if (there && there.id !== id) return { status: 409, error: `Something else is already set to record on ${there.channel_name || 'that channel'} at that time.` };
         // #347 (Codex sign-off): one game, one active schedule per airing, as POST /recordings/schedule: never moved onto an
@@ -346,6 +350,7 @@ function moveScheduled(id, target = {}, { settings = null } = {}) {
         return { from: row, to: scheduledDb.getById(id) };
     })();
     if (result.error) return result;
+    if (result.same) return { row: listScheduled({ settings }).find(r => r.id === id) || withImage(result.same) };
     coordinator.clearPrompt(id); // a viewer asked for the old channel's connection is asked no more
     choiceEpoch++; // a start under way re-checks (startStillWanted: the row no longer names its channel)
     console.log(`[Recordings] Schedule #${id} "${result.to.title}" moved from ${result.from.channel_name || '?'} to ${result.to.channel_name || '?'}`);

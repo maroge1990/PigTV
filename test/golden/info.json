@@ -32,6 +32,7 @@
     "recordingThumbnails": true,
     "recordingWatchLive": true,
     "recordingWatchedFlag": true,
+    "recordingMoveStableId": true,
     "recordings": true,
     "scheduleHistory": true,
     "scheduledWaiting": true,

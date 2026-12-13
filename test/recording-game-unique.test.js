@@ -283,6 +283,20 @@ test('#347: a slot recording another game answers with its schedule (201, its ow
     assert.deepEqual(ofGame('g:slot-b'), []);
 });
 
+// 1083 (Apple Codex round 2, medium): a move onto where the schedule already is (a retry whose answer was lost, a stale
+// page) writes nothing: its rule link and clash choice stay.
+test('1083 move: onto the airing it is already on changes nothing', async () => {
+    const a = await call('POST', '/api/recordings/schedule', on('pos_1', 'Fox Footy', NOW + 46 * H, { gameId: 'g:same' }));
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET clash_winner = 1, chosen_at = 123 WHERE id = ?').run(a.body.id);
+    const was = row(a.body.id);
+    const again = await call('POST', `/api/recordings/scheduled/${a.body.id}/move`, on('pos_1', 'Fox Footy', NOW + 46 * H));
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.id, a.body.id);
+    assert.deepEqual(row(a.body.id), was, 'nothing written');
+    assert.deepEqual(sqlite.getDb().prepare('SELECT clash_winner, chosen_at FROM scheduled_recordings WHERE id = ?').get(a.body.id),
+        { clash_winner: 1, chosen_at: 123 }, 'the clash choice stays');
+});
+
 // 1080 (Apple Codex review, high): a move onto an airing that has already ended is refused (409), the schedule kept.
 test('1080 move: onto an airing already over: 409 and the schedule as it was', async () => {
     const a = await call('POST', '/api/recordings/schedule', on('pos_1', 'Fox Footy', NOW + 44 * H, { gameId: 'g:over' }));

@@ -248,4 +248,5 @@ test('/api/info advertises recordingPositions and recordingWatchedFlag', () => {
     const info = fs.readFileSync(path.join(__dirname, '../server/routes/info.js'), 'utf8');
     assert.match(info, /recordingPositions: true/);
     assert.match(info, /recordingWatchedFlag: true/);
+    assert.match(info, /recordingMoveStableId: true/); // 1083
 });
