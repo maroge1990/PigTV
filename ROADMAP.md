@@ -6,13 +6,14 @@ pick them up. Per-element parity status is in [`docs/PARITY.md`](docs/PARITY.md)
 
 ## Current state
 
-*Overwritten whenever the plan changes. 13 Dec 2026, 7:45 pm Sydney.*
+*Overwritten whenever the plan changes. 14 Dec 2026, early morning Sydney.*
 
-- **Server:** main is **1046** (version 3.7.0), live in production. From the next release every server push that
-  reaches production also bumps `package.json` by semver (Mark, 13 Dec; first is 3.8.0 in the 1.6.0 batch).
-- **App (TestFlight):** 1.4.2 is the newest tested build. **1.5.0** (recording actions, app 573) passed its gates and
-  is being uploaded from the Mac. **1.6.0** is building (below). Xcode Cloud's monthly limit is used up until 18 Dec,
-  so uploads go from the Mac (gate-checked `pigtv-testflight`) until then.
+- **Server:** main is **1074** (version 3.8.1), its image published; production takes it at Mark's next Force Update
+  (3.8.0's own CI run failed on a timing flake, fixed in 1074, so 3.8.1 is the first image with 3.8.0's changes).
+  Every server release bumps `package.json` by semver (Mark, 13 Dec).
+- **App (TestFlight):** **1.5.0** (app 573), **1.6.0** (app 587) and **1.6.1** (app 596, tech debt) are uploaded from the
+  Mac; 1.4.2 is the newest Mark has tested. Xcode Cloud's monthly limit is used up until 18 Dec, so uploads go from the
+  Mac (gate-checked `pigtv-testflight`) until then.
 - **Apple TV redesign:** 1.1.0 (Sport, no header, Search tab), 1.2.0 (Guide categories), 1.3.0 (players), 1.4.0 (Sport
   home tiles), 1.5.0 (recording actions) and their patches. iPhone, iPad and web have not had a design pass since
   1.0; [`docs/PARITY.md`](docs/PARITY.md) lists every element they must match.
@@ -25,8 +26,8 @@ new server). Each build gets its own thread with its scope frozen when it starts
 
 | Build | What | State |
 |---|---|---|
-| **1.6.0** (server 3.8.0) | 1.4.3 fixes (NFL ladder order, switcher close speed, record far-off banner games, Coming up follows the filter, no "All 0" rows, house dates, no-ladder banners), the Sport open game tile, Choose a channel as a pop-up, server semver (#382) | building |
-| **1.6.1** (server patch) | Tech debt, scope below | queued after 1.6.0 |
+| **1.6.0** (server 3.8.0) | 1.4.3 fixes (NFL ladder order, switcher close speed, record far-off banner games, Coming up follows the filter, no "All 0" rows, house dates, no-ladder banners), the Sport open game tile, Choose a channel as a pop-up, server semver (#382) | on TestFlight (587) |
+| **1.6.1** (server 3.8.1) | Tech debt, scope below | on TestFlight (596); server pushed |
 | **1.6.2** | Bugs Mark sees on tonight's builds (1.5.0 and 1.6.0), logged with causes in the project's fixes log; frozen when he says he is done testing | collecting |
 | **1.7.0 onwards** | Parity: iPad, then web and iPhone in parallel (below) | planned |
 
@@ -44,6 +45,10 @@ new server). Each build gets its own thread with its scope frozen when it starts
 - **Clean-up before parity:** remove Sport generations 1 and 2 and other unused Apple code (#277); server dead code
   (#291); close or re-scope the issues that are built but still open (#21, #197, #229, #233, #234, #262, #282, #301,
   #330, #332, #345, #354, #359, #361, #362, #372 and others; D-78).
+- **Shipped (14 Dec):** all of the above. The Guide category line had already gone in 1.2.0 (the Category button
+  replaced it), so A4 became a regression test. Closed with evidence: #21, #229, #233, #234, #262, #277, #301, #332,
+  #345 (two mediums split to #384), #354; re-scoped: #197, #282, #330, #372. Left on #377: a shared club-name fragment
+  counting as both sides of a recording (medium), and unsure schedule pairing records rather than drops (by policy).
 
 ## Parity: Apple TV's design on iPad, iPhone and web
 
