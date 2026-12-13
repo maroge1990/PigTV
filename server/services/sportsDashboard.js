@@ -158,9 +158,25 @@ function sameGame(prepared, parsed) {
     }
     if (prepared.sides.length !== 2) return false;
     return (parsed.pairs || (parsed.pair ? [parsed.pair] : [])).some(pair => {
+        // 1.6.1 (#377, A8): a title naming a squad ("[W]", "Women", "U21": parseMatchup's reading, as 1041's) joins by
+        // the exact names only a game of that squad (gameSquad: its league's and its sides' names'); one naming none as before
+        const squad = pairSquad(pair);
+        if (squad && squad !== gameSquad(prepared)) return false;
         const a = pair[0].tokens.join(' '), b = pair[1].tokens.join(' ');
         return (prepared.sides[0].has(a) && prepared.sides[1].has(b)) || (prepared.sides[0].has(b) && prepared.sides[1].has(a));
     }) || (!isCricket(game.league) && (namedByClubNames(prepared, parsed) || namedByNickname(prepared, parsed)));
+}
+// 1.6.1 (#377, A8): the leagues whose every game is a women's side's, though ESPN names its teams as the clubs ("Arsenal")
+const BRACKET_W_RE = /[[(]\s*w\s*[\])]/i, BRACKET_W = '[w]'; // parseMatchup's bracketed women's mark (sportsClassify)
+const WOMENS_LEAGUES = new Set(['WSL', 'A-League Women', "Women's Internationals", 'AFLW', 'NRLW', 'WNBA', 'WBBL', 'WNCL', "Women's Cricket"]);
+const squadWords = (squads) => [...new Set(squads.flatMap(s => String(s || '').split(' ')).filter(Boolean))].sort().join(' ');
+/** A guide pair's squad, as parseMatchup reads it ("women", "u21", "reserves"…; "" for none named). */
+const pairSquad = (pair) => squadWords(pair.map(side => side.squad));
+/** A game's squad, parseMatchup's words: its league's (a women's league) and its sides' names' ("England U21"). */
+function gameSquad(prepared) {
+    if (prepared.pairSquad === undefined) prepared.pairSquad = squadWords([WOMENS_LEAGUES.has(prepared.game.league) ? 'women' : '',
+        ...prepared.game.competitors.map(c => (typeof c.name === 'string' ? classify.parseSide(c.name)?.squad : ''))]);
+    return prepared.pairSquad;
 }
 // 504 S6: failing the exact names, each guide side one team's long or short club name (sportsClassify.clubNameMatch:
 // "Olympique Lyonnais vs. Union SG" is ESPN's "Lyon" v "Union St.-Gilloise"); matchBroadcasts still joins one game only.
@@ -207,8 +223,11 @@ function leagueNames(games) {
 function guideTexts(parsed) {
     if (!parsed.texts) {
         const { event } = parsed;
-        parsed.texts = [event.title, ...(Array.isArray(event.aliases) ? event.aliases.slice(0, 20) : [])]
-            .filter(t => typeof t === 'string' && t).map(t => ` ${nameFold(t)} `)
+        // 1.6.1 (#377, A8): the listings' own titles where there are any (the display title is one of them reworded, and can
+        // drop "[W]"), and a bracketed "[W]" / "(W)" (parseMatchup's women's mark) kept as a mark no name can be
+        const listed = (Array.isArray(event.aliases) ? event.aliases.slice(0, 20) : []).filter(t => typeof t === 'string' && t);
+        parsed.texts = (listed.length ? listed : [event.title])
+            .filter(t => typeof t === 'string' && t).map(t => ` ${nameFold(t)} ${BRACKET_W_RE.test(t) ? `${BRACKET_W} ` : ''}`)
             // Opus review of #296: the word lists on the folded title, not parseTitle on up to 21 titles an airing
             .filter(t => !classify.replayOrHighlights(t.trim()));
     }
@@ -231,6 +250,8 @@ function namedByNickname(prepared, parsed) {
         // a squad must name the game's
         const squad = squadOf(text);
         if (squad && squad !== prepared.squad) return false;
+        // 1.6.1 (#377, A8): a listing marked "[W]" joins only a women's game (gameSquad: by its league or its names)
+        if (says(text, BRACKET_W) && !gameSquad(prepared).split(' ').includes('women')) return false;
         let rest = text;
         for (const k of longestFirst) while (says(rest, k)) rest = rest.replace(` ${k} `, ' | ');
         return !names.all.some(o => !ids.includes(o.id) && says(rest, o.k));

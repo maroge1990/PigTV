@@ -690,6 +690,33 @@ test('1.6.1 A8: a senior listing merged with a [W] listing at the same time keep
     assert.deepEqual(run(['Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]', '(W) Ligue 1: Olympique Lyonnais v Paris Saint-Germain']).joined, []);
 });
 
+// 1.6.1 A8 (#377): the exact team-name join never read the title's squad, so "[W] Arsenal v Chelsea" (ESPN's exact names)
+// joined the senior Premier League card at the same time; the game's squad is its league's (WSL: women's) and its names'
+test('1.6.1 A8: the exact-name join keeps a squad\'s listing off another squad\'s card, by the league\'s squad', () => {
+    const dashboard = load('services/sportsDashboard');
+    const { teamAliases } = load('services/sportsScoresEspn');
+    const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
+    const kickOff = Date.parse('2026-12-10T20:00Z');
+    const game = (id, league, a, b) => ({ id, league, title: `${a} v ${b}`, start: kickOff, end: null, format: null, session: null,
+        competitors: [{ id: `${id}a`, name: a, aliases: teamAliases(club(a, a.slice(0, 3).toUpperCase())) },
+            { id: `${id}b`, name: b, aliases: teamAliases(club(b, b.slice(0, 3).toUpperCase())) }] });
+    // `shown`: the merged event's display title (the guide pipeline's, which drops "[W]")
+    const joins = (card, title, shown = title) => dashboard.matchBroadcasts([card], [{ id: 'e1', kind: 'event', league: card.league, title: shown, aliases: [title],
+        start: kickOff - 5 * 60000, end: kickOff + 2 * 3600000, channels: [] }]).get(card.id).length === 1;
+    const senior = game('epl1', 'EPL', 'Arsenal', 'Chelsea');
+    assert.equal(joins(senior, '[W] Arsenal v Chelsea'), false, 'a [W] listing: not the senior card');
+    assert.equal(joins(senior, '[W] Arsenal v Chelsea', 'Arsenal v Chelsea'), false, 'nor through its display title');
+    assert.equal(joins(senior, 'Women\'s Football: Arsenal v Chelsea'), false);
+    assert.equal(joins(senior, 'Arsenal v Chelsea (U21)'), false, 'an U21 listing: not the senior card');
+    assert.equal(joins(senior, 'Arsenal v Chelsea'), true, 'no squad named: as before');
+    const women = game('wsl1', 'WSL', 'Arsenal', 'Chelsea');
+    assert.equal(joins(women, '[W] Arsenal v Chelsea'), true, 'a [W] listing joins the women\'s league card');
+    assert.equal(joins(women, 'Arsenal v Chelsea'), true, 'no squad named: as before');
+    assert.equal(joins(women, 'Arsenal v Chelsea (U21)'), false);
+    const youth = game('int1', 'Internationals', 'England U21', 'France U21');
+    assert.equal(joins(youth, 'England U21 v France U21'), true, 'a squad the game\'s own names carry');
+});
+
 // #377: Sky and Sky NZ write the Premier League as a "PL:" prefix. The clubs alone fit other rosters too (the FA Cup's), so
 // "Live PL: Arsenal v Bournemouth" had no league, was no event, and a recording rule for the game never found it. The prefix
 // only settles which roster two of the league's own clubs are read from (Codex round 1): on its own it proves nothing.
