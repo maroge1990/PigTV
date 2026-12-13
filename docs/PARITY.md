@@ -11,7 +11,7 @@ this repo); the specs there (`*/SPEC.md`) are the detail behind each row.
 iPhone and web are not checked against code: each device's parity audit (ROADMAP › Parity, step 1) confirms them.
 The iPad column was checked against PigTV-Swift main 2a4807b on 14 Dec (code only; see the iPad audit below); "check on
 screen" cells wait for the simulator screenshots.
-**iPad note:** iPad landscape reuses the Apple TV Sport page, so Sport items follow it once built there (still checked).
+**iPad note:** iPad landscape reuses the Apple TV Sport page in code, but it is a different screen size: every area still gets a design check at iPad sizes, landscape included (Mark, 14 Dec), and may take its own approach.
 
 ## Rules for build threads
 A build that ships a design change updates this file in its own commit: flip the status cells, add any element it
@@ -180,8 +180,11 @@ recording actions' rules) already apply.
 3. Centred pop-ups (R1 Resume/Start again, R4 record, CC chooser) versus iOS sheets and popovers.
 4. Hold Select to reorder (C6, D10) becomes drag handles (Sport order already uses them).
 5. The TV player's Down/Up (info card, switcher) becomes taps and swipes; glass falls back to materials on iOS 17.
+6. Screen size: landscape is not the TV. Each area is mocked at iPad sizes (11" and 13", both orientations) and may
+   need its own layout, even where the code reuses the TV page.
 
-**Gaps by build** (straight translations go to the build without boards; the rest wait for the round above):
+**Gaps by build** (each area is mocked at iPad sizes before its build; a straight translation is shown for a check, not
+as a choice; the rest wait for the round above):
 - **1.8.0 standards + Sport:** N2 capitals (many iOS kickers), S15 grey unavailable dot, S12 fills, S11 ✓, T1/O1-O3
   touch tile, D2-D4 structure, portrait Sport home against the landscape rules.
 - **1.9.0 Guide:** C1-C10 (categories hidden per account, Category button + list, Settings page, reorder), F2/C10
