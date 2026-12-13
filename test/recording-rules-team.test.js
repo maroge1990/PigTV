@@ -417,3 +417,25 @@ test('Codex round 2 (medium): a postponed game\'s pending rule schedule is cance
     assert.ok(scheduled.listUpcoming().some(s => s.sport_game_id === gid && s.program_start === moved && s.rule_id === made.id), 'the new slot is scheduled');
     rules.remove(made.id);
 });
+
+// Codex round 2 on 1.4.3 (medium): the collector stopped reading a schedule-made rule's league 36 h after the start the
+// schedule gave, while evaluate kept the rule by the catalogue's newer start: a kickoff moved later lost its league's
+// reads (and so its catalogue updates) while the rule still waited. Both now use one start and one expiry.
+test('Codex round 2 (medium): a kickoff moved past the original cutoff keeps its league read as long as its rule', async (t) => {
+    const rules = load('services/recordingRules');
+    const fixtures = load('services/sportsFixtures');
+    prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
+    const gid = 'espn:soccer/eng.fa:740003', first = NOW + 30 * H, moved = first + 72 * H;
+    const made = rules.create({ kind: 'game', gameId: gid }, user.id, { scheduled: { id: gid, league: 'FA Cup', start: first, status: 'scheduled',
+        title: 'Arsenal v Chelsea' } });
+    assert.ok(made.rule, JSON.stringify(made));
+    dashboard.store().ingest([game(gid, 'FA Cup', moved, 'Arsenal', 'Chelsea')], Date.now()); // the catalogue: moved three days on
+    const later = first + 40 * H; // past the original start's cutoff, before the new one's
+    t.mock.timers.enable({ apis: ['Date'], now: later });
+    try {
+        await rules.evaluate({ now: later });
+        assert.ok(rules.get(made.rule.id), 'the rule is kept (its game is still ahead)');
+        assert.equal(fixtures.neededLeagues().has('FA Cup'), true, 'and its league is still read');
+        assert.equal(fixtures.neededLeagues(undefined, { now: moved + 37 * H }).has('FA Cup'), false, 'until the rule is spent');
+    } finally { t.mock.timers.reset(); rules.remove(made.rule.id); }
+});

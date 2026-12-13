@@ -142,13 +142,18 @@ function categoryLeagues(db = getDb()) {
 /**
  * 1.4.3 item 19 (Codex round 1, high): the leagues of enabled 'game' rules made from a team schedule (game_league):
  * a followed team's cup tie (an EPL follow's FA Cup game) is in a league nobody follows, and its rule waits for the
- * catalogue, so the collector must read that league. Only while the game is not long over.
+ * catalogue, so the collector must read that league. Only while the rule is not spent: Codex round 2 on 1.4.3 (medium),
+ * by the rule's own start and expiry (recordingRules.gameRuleSpent: the catalogue's newer start once it holds the game).
  */
 function ruleLeagues(db, now = Date.now()) {
     const out = new Set();
     try {
-        for (const r of db.prepare(`SELECT DISTINCT game_league FROM recording_rules WHERE kind = 'game' AND enabled = 1
-            AND game_league IS NOT NULL AND (game_start IS NULL OR game_start > ?)`).all(now - 36 * 3600 * 1000)) out.add(r.game_league);
+        const rows = db.prepare(`SELECT * FROM recording_rules WHERE kind = 'game' AND enabled = 1 AND game_league IS NOT NULL`).all();
+        if (!rows.length) return out;
+        const rules = require('./recordingRules');
+        let store = null;
+        try { store = require('./sportsDashboard').store(); } catch { store = null; }
+        for (const r of rows) if (!rules.gameRuleSpent(r, store && r.game_id ? store.game(r.game_id) : null, now)) out.add(r.game_league);
     } catch { /* no rules table (yet) or no such columns: none */ }
     return out;
 }
@@ -157,8 +162,8 @@ function ruleLeagues(db, now = Date.now()) {
  * The leagues to actually fetch: named by the follow list, a sport category or (`rules`, the default) a team-schedule
  * game rule, and ESPN-covered. The C-O dashboard's shelves pass `rules: false`: a rule's league is read, not followed.
  */
-function neededLeagues(db = getDb(), { rules = true } = {}) {
-    const wanted = new Set([...followedLeagues(db), ...categoryLeagues(db), ...(rules ? ruleLeagues(db) : [])]);
+function neededLeagues(db = getDb(), { rules = true, now = Date.now() } = {}) {
+    const wanted = new Set([...followedLeagues(db), ...categoryLeagues(db), ...(rules ? ruleLeagues(db, now) : [])]);
     const out = new Set();
     for (const l of wanted) if (ESPN_LEAGUE_PATHS[l] || CRICKET_GROUPS.includes(l) || require('./sportFeeds').has(l) || require('./sportIndividual').has(l)) out.add(l);
     return out;

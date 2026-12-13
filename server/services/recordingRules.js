@@ -71,6 +71,18 @@ function gameState(r, pending, now = Date.now()) {
     return { gameStart, gameEnd, waiting };
 }
 
+/**
+ * Codex round 2 on 1.4.3 (medium): a game rule's game's start, one for every reader: the catalogue's (the newer, once it
+ * holds the game: a kickoff moved later) else the team schedule's, and whether the rule is spent (a day and a half after
+ * that start; with neither, a week on from its making). evaluate removes a spent rule; sportsFixtures stops reading its
+ * league at the same moment.
+ */
+const gameRuleStart = (r, g) => (Number.isFinite(g?.start) ? g.start : Number.isFinite(r.game_start) ? r.game_start : null);
+function gameRuleSpent(r, g, now = Date.now()) {
+    const start = gameRuleStart(r, g);
+    return start !== null ? start < now - GAME_KEEP_MS : r.created_at < now - 8 * 24 * 3600 * 1000;
+}
+
 const OFF = ['cancelled', 'postponed'];
 const gameStateOf = (gameId) => { try { return require('./sportsDashboard').store().latest(gameId)?.data?.state ?? null; } catch (e) { return null; } };
 
@@ -587,9 +599,7 @@ function evaluate({ now = Date.now() } = {}) {
         // from its making, which would drop it before the catalogue reaches its game).
         const catalog = new Map(require('./sportsDashboard').store().catalog().map(g => [g.id, g]));
         for (const r of rules.filter(x => x.kind === 'game')) {
-            const g = catalog.get(r.game_id);
-            if (g ? g.start < now - GAME_KEEP_MS : Number.isFinite(r.game_start) ? r.game_start < now - GAME_KEEP_MS
-                : r.created_at < now - 8 * 24 * 3600 * 1000) {
+            if (gameRuleSpent(r, catalog.get(r.game_id), now)) {
                 db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(r.id);
                 db().prepare('DELETE FROM recording_rules WHERE id = ?').run(r.id);
                 console.log(`[Rules] Rule #${r.id} (one game, "${r.match}") is spent: removed`);
@@ -705,4 +715,4 @@ function evaluateIfDue(now = Date.now()) {
     return evaluate({ now });
 }
 
-module.exports = { list, get, gameRules, gameClosed, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+module.exports = { list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
