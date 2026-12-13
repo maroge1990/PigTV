@@ -37,3 +37,25 @@ test('PUT follows { order }: reorders what is stored now; follows and spoilerFre
     assert.equal(kept.spoilerFree, true);
     assert.deepEqual(kept.sports.map(s => s.sport), ['Cricket', 'Golf', 'Football']);
 });
+
+test("1.6.1 A3: an order-only or Hide-scores-only save starts no sport rebuild; a league or team change does", async () => {
+    console.log = () => {};
+    const prefs = load("services/sportPagePrefs");
+    const events = load("services/sportsEvents");
+    let rebuilds = 0;
+    const real = events.followsChanged;
+    events.followsChanged = () => { rebuilds++; };
+    try {
+        const user = await load("db").users.create({ username: "a3", role: "viewer" });
+        prefs.setFollows(user.id, { sports: [{ sport: "Football", leagues: ["EPL"] }, { sport: "Golf", leagues: ["PGA Tour"] }] });
+        assert.equal(rebuilds, 1, "the first follows change what is sport");
+        prefs.setFollows(user.id, { order: ["Golf", "Football"] });
+        prefs.setFollows(user.id, { spoilerFree: true });
+        prefs.setFollows(user.id, { sports: [{ sport: "Golf", leagues: ["PGA Tour"] }, { sport: "Football", leagues: ["EPL"] }] });
+        assert.equal(rebuilds, 1, "order and Hide scores leave the followed leagues as they were");
+        prefs.setFollows(user.id, { sports: [{ sport: "Golf", leagues: ["PGA Tour"] }, { sport: "Football", leagues: ["EPL"], teams: ["Arsenal"] }] });
+        assert.equal(rebuilds, 2, "a followed team is a change");
+        prefs.setFollows(user.id, { sports: [{ sport: "Golf", leagues: ["PGA Tour"] }] });
+        assert.equal(rebuilds, 3, "an unfollowed league is a change");
+    } finally { events.followsChanged = real; }
+});

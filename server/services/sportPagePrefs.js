@@ -49,11 +49,26 @@ function readRow(db, userId) {
     try { return db.prepare('SELECT value FROM sport_follows WHERE user_id = ?').get(userId)?.value ?? null; }
     catch { return null; } // no table yet (a read-only connection before the first write)
 }
+/** What decides sport in the guide (sportsEvents): the followed leagues and names, order-free. Null when unreadable. */
+function sportKey(state) {
+    try {
+        const pairs = [];
+        for (const s of state?.sports || []) for (const l of s.leagues || []) {
+            pairs.push(`L:${l}`);
+            for (const t of s.teams || []) pairs.push(`T:${l}:${String(t).toLowerCase()}`);
+        }
+        return [...new Set(pairs)].sort().join('\n');
+    } catch { return null; }
+}
 function write(db, userId, state) {
     ensureTable(db);
+    let before = null;
+    try { before = sportKey(JSON.parse(readRow(db, userId))); } catch { before = null; }
     db.prepare('INSERT INTO sport_follows (user_id, value) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET value = excluded.value')
         .run(userId, JSON.stringify(state));
-    // D-42: the followed leagues decide which guide programmes are sport (sportsEvents.getFollow).
+    // D-42: the followed leagues decide which guide programmes are sport (sportsEvents.getFollow). 1.6.1 (A3): a save
+    // that changes only the order or Hide scores leaves them as they were, so it starts no rebuild.
+    if (before !== null && before === sportKey(state)) return;
     try { require('./sportsEvents').followsChanged(); } catch { /* not loaded here (a worker, a test) */ }
 }
 
