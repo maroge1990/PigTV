@@ -359,7 +359,7 @@ function heldRecords(games, { rows = [], schedules = [], now = Date.now() } = {}
     if (!unresolved && untagged.length) {
         let byRule = new Set();
         try {
-            byRule = new Set(db.prepare(`SELECT s.id FROM scheduled_recordings s JOIN recording_rules r ON r.id = s.rule_id WHERE r.kind = 'game'`).all().map(x => x.id));
+            byRule = new Set(db.prepare(`SELECT s.id FROM scheduled_recordings s JOIN recording_rules r ON r.id = s.rule_id WHERE r.kind IN ('game', 'team', 'sport')`).all().map(x => x.id));
         } catch { byRule = new Set(); }
         const C = require('./sportsClassify');
         const sporty = (t) => { const text = String(t || ''); return Boolean(text && (C.detectLeague(text) || C.parseMatchup(text))); };
