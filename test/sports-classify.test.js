@@ -663,3 +663,73 @@ test('504 S6 Codex fix check: a [W] / (W) listing stays off the senior card thro
     assert.ok(control.events.length);
     assert.deepEqual(control.joined.map(e => e.title).length, 1, 'the senior listing still joins');
 });
+
+// #377: Sky and Sky NZ write the Premier League as a "PL:" prefix. The clubs alone fit other rosters too (the FA Cup's), so
+// "Live PL: Arsenal v Bournemouth" had no league, was no event, and a recording rule for the game never found it. The prefix
+// only settles which roster two of the league's own clubs are read from (Codex round 1): on its own it proves nothing.
+test('1040 #377: a "PL:" prefix on two Premier League clubs is the Premier League, and on nothing else', () => {
+    const club = (displayName, shortDisplayName = displayName) => ({ displayName, shortDisplayName, name: displayName, location: displayName });
+    const clubs = [club('Arsenal'), club('AFC Bournemouth', 'Bournemouth'), club('Chelsea'), club('Crystal Palace'),
+        club('Leeds United', 'Leeds'), club('Manchester United', 'Man Utd')];
+    const follow = sportsEvents.compileFollow(['EPL', 'FA Cup'], new Map([['EPL', clubs], ['FA Cup', [...clubs, club('Bolton Wanderers', 'Bolton')]]]));
+    const league = (title, extra = {}) => sportsEvents.classify({ title, ...extra }, follow)?.league ?? null;
+    for (const title of ['Live PL: Arsenal v Bournemouth', 'PL: Arsenal v Bournemouth', 'PL:Crystal Palace v Man Utd', 'PL : Arsenal v Chelsea']) {
+        assert.equal(league(title), 'EPL', title);
+    }
+    assert.deepEqual(sportsEvents.classify({ title: 'Live PL: Arsenal v Bournemouth' }, follow), { rule: 'keyword', match: 'EPL', league: 'EPL' });
+    for (const title of ['Arsenal v Bournemouth', 'PL: Match Of The Day', 'Live: PL Darts', 'PL: Premier League Darts: Humphries v Littler',
+        'Live PL: Legia Warszawa v Lech Poznań', 'PL: Arsenal v Chelsea [W]', 'PL: Arsenal Women v Chelsea Women',
+        'PL: Arsenal U21 v Chelsea U21', 'PL: Goal Rush: Leeds United v Manchester United', 'PL: Crystal Palace v United 17/18',
+        'PL: Crystal Palace v Manchester United 17/18', 'PL: Arsenal v Chelsea [17/18]', 'PL: Arsenal v Chelsea (2017-18)',
+        'PL: Goal Rush - Arsenal v Chelsea', 'PL: Arsenal v Chelsea Goal Rush', 'PL: Multiview - Arsenal v Chelsea',
+        'PL: Arsenal v Chelsea [2017-2018]', 'PL: Arsenal v Chelsea [17\u201318]', 'PL: Arsenal v Chelsea [1718]', 'PL: Arsenal v Chelsea [99/00]', 'PL: Arsenal v Chelsea [17\uFF0D18]', 'PL: Arsenal v Chelsea [2024/25]',
+        'PL: Arsenal v Chelsea [Rugby]', 'PL: Arsenal v Chelsea - Netball']) {
+        assert.equal(league(title), null, title);
+    }
+    const season = new Date().getUTCFullYear() - (new Date().getUTCMonth() < 6 ? 1 : 0); // this season, as the guide writes it
+    for (const title of ['Live PL: Arsenal v Chelsea | 12/12', 'Live PL: Arsenal v Chelsea | 11/12', 'Live PL: Arsenal v Chelsea | 12/13',
+        `Live PL: Arsenal v Chelsea [${season}/${String((season + 1) % 100).padStart(2, '0')}]`]) {
+        assert.equal(league(title), 'EPL', `${title}: a date or this season is not an archive game`);
+    }
+    // with one roster to read the clubs from, the older inference must not let the archive game or the whip-around in either
+    const only = sportsEvents.compileFollow(['EPL'], new Map([['EPL', clubs]]));
+    for (const title of ['PL: Arsenal v Chelsea [17/18]', 'PL: Goal Rush - Arsenal v Chelsea', 'PL: Arsenal v Chelsea [Women]',
+        'PL: Arsenal v Chelsea [Premier League 2]', 'PL: Arsenal U21 v Chelsea U21']) assert.equal(sportsEvents.classify({ title }, only), null, title);
+    assert.equal(sportsEvents.classify({ title: 'PL: Arsenal v Chelsea', channelName: "Women's Football 1" }, only), null, 'a women\'s channel');
+    assert.equal(sportsEvents.classify({ title: 'Arsenal v Chelsea' }, only).league, 'EPL');
+    for (const category of ['Premier League 2', 'Ladies Football']) {
+        assert.notEqual(sportsEvents.classify({ title: 'PL: Arsenal v Chelsea', categories: [category] }, follow)?.rule, 'keyword', category);
+    }
+    assert.equal(league('PL: Arsenal v Bolton'), 'FA Cup', 'one club outside the league: read as without the prefix');
+    assert.notEqual(league('PL: Arsenal v Chelsea', { categories: ["Women's Super League"] }), 'EPL');
+    assert.notEqual(league('PL: Arsenal v Chelsea', { categories: ["Women's Football"] }), 'EPL');
+    assert.equal(league('PL: Arsenal v Chelsea', { categories: ['FA Cup'] }), 'FA Cup');
+    assert.notEqual(league('PL: Arsenal v Chelsea', { categories: ['Netball'] }), 'EPL');
+    assert.equal(classify.detectLeague('PL: Arsenal v Bournemouth'), null, 'the title alone still names no league');
+});
+
+// Codex fix check (high): the verdict cache shared one verdict between channels whose names classify reads differently.
+test('1040 #377: a women\'s or other-code channel never joins the "PL:" game, whichever channel is read first', async () => {
+    const rules = load('services/recordingRules');
+    const club = (displayName) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName });
+    const clubs = [club('Arsenal'), club('Chelsea')];
+    const follow = sportsEvents.compileFollow(['EPL'], new Map([['EPL', clubs], ['FA Cup', clubs]]));
+    const kickOff = Date.parse('2026-12-12T15:00Z'); // a Saturday 3 pm: inside the league's live hours
+    const now = kickOff - 5 * 3600000;
+    const id = 'espn:soccer/eng.1:1';
+    const game = { id, league: 'EPL', title: 'Arsenal v Chelsea', start: kickOff, end: null, format: null, session: null,
+        competitors: [{ id: 'a', name: 'Arsenal', aliases: ['Arsenal'] }, { id: 'b', name: 'Chelsea', aliases: ['Chelsea'] }] };
+    const channel = (n, name) => ({ key: `1:${n}`, tvgId: `guide${n}`, name, sportChannel: false, sourceId: 1, id: n, stableId: `s${n}` });
+    for (const other of ["Women's Football 1", 'WSL TV', 'Rugby 4']) {
+        const pair = [channel('1', 'Sky Sports Main Event'), channel('2', other)];
+        for (const order of [pair, [...pair].reverse()]) {
+            const channels = order.map((c, i) => ({ ...c, order: i }));
+            const progs = channels.map(c => ({ channel_id: c.tvgId, title: 'PL: Arsenal v Chelsea', categories: null, start_time: kickOff, end_time: kickOff + 2 * 3600000 }));
+            const events = sportsEvents.eventsFromProgrammes(channels, progs, follow);
+            const label = `${other}, ${channels[0].name} first`;
+            assert.deepEqual(events.flatMap(e => e.channels.map(c => c.name)), ['Sky Sports Main Event'], label);
+            const picks = await rules.gameCandidates({ kind: 'game', game_id: id, match: game.title, sport: 'Football', created_by: null }, now, { games: [game], events });
+            assert.deepEqual(picks.map(p => p.channelName), ['Sky Sports Main Event'], label);
+        }
+    }
+});

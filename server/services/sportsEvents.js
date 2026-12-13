@@ -151,6 +151,31 @@ const OTHER_COMPETITION_RE = /\b(?:eredivisie|la ?liga|serie a|bundesliga|ligue 
 const ROUND_RE = /\b(?:round|rd)\s*\d{1,2}\b|\br\d{1,2}\b/i;
 // #222 (0447 Codex round 1): a programme the guide files under another code is never a club football league's by roster.
 const OTHER_CODE_RE = /\b(?:rugby|aussie rules|australian (?:rules )?football|afl|nrl|cricket|basketball|baseball|hockey|american football|nfl|netball)\b/i;
+// #377: Sky and Sky NZ title a Premier League game "Live PL: Arsenal v Bournemouth". Weak evidence ("PL" is Poland's prefix
+// and other sports' too, and "PL: Goal Rush: ..." is a whip-around), so it only picks between rosters two clubs fit.
+const PL_PREFIX_RE = /^\s*(?:live\s+)?pl\s*:/i;
+const WOMEN_RE = /\b(?:wom[ae]n|ladies|wsl)/i;
+const RESERVES_RE = /\bpremier league (?:2|two|cup)\b/i;
+const WHIP_AROUND_RE = /\b(?:goal\s*rush|multi-?\s*view)\b/i;
+// An archive game's season: two years in a row ("17/18", "2017-18", "[17–18]", "[1718]") before this season. Not the current
+// season, and not a two-digit pair that reads as a day and month ("11/12", "12/13"): a live listing writes those (Codex).
+const SEASON_RE = /(?<!\d)(\d{2})?(\d{2})\s*[/\p{Pd}]\s*(?:\d{2})?(\d{2})(?!\d)|[[(](\d{2})(\d{2})[\])]/gu;
+function archiveSeason(text, now = Date.now()) {
+    const d = new Date(now);
+    const thisSeason = d.getUTCFullYear() - (d.getUTCMonth() < 6 ? 1 : 0); // a season starts mid-year
+    return [...text.matchAll(SEASON_RE)].some(m => {
+        const [first, second] = m[2] !== undefined ? [m[2], m[3]] : [m[4], m[5]];
+        if ((Number(first) + 1) % 100 !== Number(second)) return false;
+        const century = m[1] !== undefined ? Number(m[1]) * 100 : null;
+        const [a, b] = [Number(first), Number(second)];
+        const dayMonth = (day, month) => day >= 1 && day <= 31 && month >= 1 && month <= 12;
+        if (century === null && m[2] !== undefined && (dayMonth(a, b) || dayMonth(b, a))) return false; // a date, either way round
+        const start = century !== null ? century + Number(first) : (Number(first) > thisSeason % 100 ? 1900 : 2000) + Number(first);
+        return start < thisSeason;
+    });
+}
+// What classify reads from a channel's name, for the verdict cache: two channels that differ here never share a verdict.
+const channelTraits = (name) => [/\bcricket\b/i, WOMEN_RE, RESERVES_RE, OTHER_CODE_RE].map(re => (re.test(String(name || '')) ? 1 : 0)).join('');
 const bareCode = side => side.abbr || /^[A-Z]{2,4}$/.test(String(side.name).replace(/[^\p{L}\p{N}]+$/u, ''));
 const rosterSideKey = side => side.tokens.filter(t => t !== 'de').sort().join(' ');
 // #222: a football club competition, whose clubs ESPN names by their place alone (Lille, Celtic, Bodø/Glimt). Never a
@@ -269,7 +294,15 @@ function classify({ title, categories = [], sportChannel = false, channelName = 
             }
             // 0449 (0448 Codex round 2, high): the title and the slot's name too ("Rugby: Toulouse v Lyon", "Rugby 4: ...").
             const otherCode = clubFootball(matches[0]) && [text, channelName, ...categories].some(c => OTHER_CODE_RE.test(String(c)));
-            if (matches.length === 1 && possible.size === 1 && !otherCode && follow.leagues.has(matches[0])) leagues.unshift(matches[0]);
+            const prefixed = PL_PREFIX_RE.test(text);
+            // Codex fix checks: a "PL:" title that is not a senior first-team game is read by neither roster path
+            const notTheGame = prefixed && (WHIP_AROUND_RE.test(text) || archiveSeason(text) || pair.some(side => side.squad)
+                || [text, channelName, ...categories].some(c => [WOMEN_RE, RESERVES_RE].some(re => re.test(String(c)))));
+            const premierLeague = prefixed && !notTheGame && /^[^:]*:[^:]*$/.test(text) && matches.includes('EPL')
+                && ![text, channelName, ...categories].some(c => OTHER_CODE_RE.test(String(c)))
+                && !categories.some(c => ![null, 'EPL'].includes(sportsClassify.detectLeague(c)));
+            if (premierLeague && follow.leagues.has('EPL')) leagues.unshift('EPL');
+            else if (!notTheGame && matches.length === 1 && possible.size === 1 && !otherCode && follow.leagues.has(matches[0])) leagues.unshift(matches[0]);
         }
     }
     // The first followed league (in list order) the title, a category or the rosters name
@@ -468,7 +501,7 @@ function eventsFromProgrammes(channels, progs, follow, fixturesByLeague) {
         // S4 (0247): a row made from a slot's name belongs to that slot only; guide rows to every channel of the id.
         const owners = p.channel_key ? (byKey.has(p.channel_key) ? [byKey.get(p.channel_key)] : []) : (byTvg.get(p.channel_id) || []);
         for (const ch of owners) {
-            const vkey = `${p.title}\u0001${p.categories || ''}\u0001${ch.sportChannel ? 1 : 0}\u0001${/\bcricket\b/i.test(ch.name) ? 1 : 0}`;
+            const vkey = `${p.title}\u0001${p.categories || ''}\u0001${ch.sportChannel ? 1 : 0}\u0001${channelTraits(ch.name)}`;
             let verdict = verdicts.get(vkey);
             if (verdict === undefined) {
                 verdict = classify({ title: p.title, categories, sportChannel: ch.sportChannel, channelName: ch.name }, follow);
