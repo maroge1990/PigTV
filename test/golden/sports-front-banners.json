@@ -97,6 +97,7 @@
           "logo": null,
           "name": "Collingwood v Carlton",
           "opponent": "Carlton",
+          "recordable": true,
           "result": null,
           "score": null,
           "sessions": [],
@@ -159,6 +160,7 @@
           "logo": "/api/logo/<key>?size=3840",
           "name": "Mexico City Grand Prix",
           "opponent": null,
+          "recordable": false,
           "result": null,
           "score": null,
           "sessions": [
@@ -210,6 +212,7 @@
           "logo": "/api/logo/<key>",
           "name": "São Paulo Grand Prix",
           "opponent": null,
+          "recordable": false,
           "result": null,
           "score": null,
           "sessions": [],

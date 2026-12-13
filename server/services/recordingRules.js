@@ -47,19 +47,30 @@ function makerName(id) {
     try { return db().prepare('SELECT username FROM app_users WHERE id = ?').get(id)?.username || null; } catch (e) { return null; }
 }
 
-/** #380 (Apple 1.4.2): the catalogue, read once for a list holding a 'game' rule (null when it holds none). */
-function catalogFor(rows) {
-    if (!rows.some(r => r && r.kind === 'game')) return null;
-    try { return require('./sportsDashboard').store().catalog(); } catch (e) { return []; }
+const CLOSED = ['finished', 'cancelled', 'postponed'];
+
+/**
+ * #380 (Apple 1.4.2): a 'game' rule's game's start and end (ms, null when the catalogue does not know them), and whether
+ * the rule is still waiting for its game's listing: on, nothing scheduled, never acted (a hit: a schedule made, which
+ * the viewer may since have cancelled and which is then not made again), and its game known, still to start and not
+ * cancelled or postponed. 1043 (Codex round 1, mediums): `waiting` is the server's word, so a cancelled game or a
+ * cancelled schedule is never shown as waiting; the game is read by its id, never the whole catalogue.
+ */
+function gameState(r, pending, now = Date.now()) {
+    let g = null, state = null;
+    try {
+        const store = require('./sportsDashboard').store();
+        g = r.game_id ? store.game(r.game_id) : null;
+        state = g ? store.latest(r.game_id)?.data?.state ?? null : null;
+    } catch (e) { g = null; }
+    const gameStart = Number.isFinite(g?.start) ? g.start : null;
+    const gameEnd = Number.isFinite(g?.end) ? g.end : null;
+    const acted = Boolean(db().prepare('SELECT 1 FROM recording_rule_hits WHERE rule_id = ? LIMIT 1').get(r.id));
+    const waiting = r.enabled === 1 && pending === 0 && !acted && gameStart !== null && gameStart > now && !CLOSED.includes(state);
+    return { gameStart, gameEnd, waiting };
 }
 
-/** #380: a 'game' rule's game's start and end (ms), null when the catalogue does not know them. */
-function gameTimes(gameId, catalog) {
-    const g = gameId ? (catalog || []).find(x => x.id === gameId) : null;
-    return { gameStart: Number.isFinite(g?.start) ? g.start : null, gameEnd: Number.isFinite(g?.end) ? g.end : null };
-}
-
-function shape(r, catalog = catalogFor([r])) {
+function shape(r) {
     if (!r) return null;
     const pending = db().prepare(`SELECT COUNT(*) AS n FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'recording')`).get(r.id).n;
     return {
@@ -70,16 +81,20 @@ function shape(r, catalog = catalogFor([r])) {
         newOnly: r.new_only === 1, enabled: r.enabled === 1, createdAt: r.created_at, upcoming: pending,
         // #198 (additive): a team rule's sport, and who set the rule (shown in Recordings)
         sport: r.sport ?? null, createdBy: r.created_by ?? null, createdByName: makerName(r.created_by),
-        // #234 (additive): a 'game' rule's game (the C-R card id); #380 (additive): its start and end, so a game waiting
-        // for its listing shows in the app's Coming up at the game's time
-        ...(r.kind === 'game' ? { gameId: r.game_id ?? null, ...gameTimes(r.game_id, catalog) } : {})
+        // #234 (additive): a 'game' rule's game (the C-R card id); #380 (additive): its start and end, and whether it is
+        // waiting for its listing, so the app's Coming up lists it at the game's time as "Waiting for a channel"
+        ...(r.kind === 'game' ? { gameId: r.game_id ?? null, ...gameState(r, pending) } : {})
     };
 }
 
 function list() {
-    const rows = db().prepare('SELECT * FROM recording_rules ORDER BY created_at ASC, id ASC').all();
-    const catalog = catalogFor(rows);
-    return rows.map(r => shape(r, catalog));
+    return db().prepare('SELECT * FROM recording_rules ORDER BY created_at ASC, id ASC').all().map(r => shape(r));
+}
+
+/** #380 (1043): the game rules by their game, as the Sport banners show them ({ id, waiting }). */
+function gameRules() {
+    return new Map(db().prepare(`SELECT * FROM recording_rules WHERE kind = 'game'`).all()
+        .map(r => shape(r)).map(r => [r.gameId, { id: r.id, waiting: r.waiting }]));
 }
 
 function get(id) {
@@ -99,7 +114,7 @@ function validate(body = {}) {
         // #234 (Mark, 4 Nov): Record on a game the guide does not list yet: that one game, scheduled once it is listed,
         // as "Record every game" does. `match` is its readable name (what any client shows), from the card.
         if (typeof body.gameId !== 'string' || !GAME_ID_RE.test(body.gameId)) return { error: 'a game rule needs gameId, a sport card\'s id' };
-        game = require('./sportsDashboard').store().catalog().find(g => g.id === body.gameId) || null;
+        game = require('./sportsDashboard').store().game(body.gameId); // 1043: by its id
         if (!game) return { error: 'that game is not known (yet): try again once it is on the Sport page' };
         // 0467 (0465 Codex round 1, medium): always the catalogue's title; a game is one rule (by game_id, below)
         match = String(game.title || game.id).replace(/\s+/g, ' ').trim().slice(0, MAX_MATCH);
@@ -606,4 +621,4 @@ function evaluateIfDue(now = Date.now()) {
     return evaluate({ now });
 }
 
-module.exports = { list, get, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+module.exports = { list, get, gameRules, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };

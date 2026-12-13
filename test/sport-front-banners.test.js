@@ -1303,3 +1303,23 @@ test('Codex fix check 3, 1.4.0: with the opponent ids in conflict the card\'s sc
     for (const headline of ['[2001:db8::1]', '2001:db8::1', 'scores。公司', 'scores．com'])
         assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, { notes: [{ headline }] }, 'football/nfl'), 'Week 5', headline);
 });
+
+// #380 (1043, Codex round 1 high on Apple 1.4.2): a game ahead with no recording says whether Record can make its rule
+// (the catalogue holds it) and the rule it has; any other event carries neither.
+test('#380: a game ahead says whether Record can save its rule, and the rule it has', () => {
+    const { finish, watchIndex } = load('services/sportFrontBanners');
+    const ev = (n, start, status, extra = {}) => ({ id: `espn:soccer/eng.1:${n}`, name: 'Arsenal v Brentford', start, end: null, status,
+        sessions: [], ...extra, match: { id: `espn:soccer/eng.1:${n}`, start, end: null, status, names: [] } });
+    const events = [ev(901, NOW + DAY, 'scheduled'), ev(902, NOW + 2 * DAY, 'scheduled'), ev(903, NOW + 3 * DAY, 'scheduled'),
+        ev(904, NOW + 4 * DAY, 'scheduled', { recording: { scheduleId: 7, status: 'scheduled', ruleId: null } }), ev(905, NOW - DAY, 'finished')];
+    const known = new Set(['espn:soccer/eng.1:901', 'espn:soccer/eng.1:903', 'espn:soccer/eng.1:904', 'espn:soccer/eng.1:905']);
+    const out = finish({ name: 'Arsenal' }, { events, ladder: null }, { spoilerFree: false, watches: watchIndex([]), now: NOW, schedules: [],
+        catalog: (gid) => (known.has(gid) ? { start: 0 } : null), catalogNames: () => [], catalogWords: () => [],
+        gameRules: new Map([['espn:soccer/eng.1:903', { id: 12, waiting: true }]]) });
+    const by = (n) => out.events.find(e => e.id === `espn:soccer/eng.1:${n}`);
+    assert.deepEqual([by(901).recordable, 'gameRule' in by(901)], [true, false]);
+    assert.equal(by(902).recordable, false, 'not in the catalogue: the rule could not be saved');
+    assert.deepEqual(by(903).gameRule, { id: 12, waiting: true });
+    assert.deepEqual(['recordable' in by(904), 'gameRule' in by(904)], [false, false], 'it has its recording');
+    assert.deepEqual(['recordable' in by(905), 'gameRule' in by(905)], [false, false], 'over');
+});

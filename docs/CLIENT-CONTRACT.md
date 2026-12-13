@@ -436,8 +436,11 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     judged against the league's whole catalogue (0467). It removes itself 36 h after the game's start (its recording
     stays). Since 1042 (#380, additive, no flag) a `game` rule also carries `gameStart` and `gameEnd`: its game's start
     and end (ms) from the catalogue, each null when not known (an end often is), so a client can list a game waiting
-    for its listing (`upcoming` 0) at the game's time (Apple 1.4.2's Coming up: "Waiting for a channel"). Other kinds
-    never carry them.
+    for its listing (`upcoming` 0) at the game's time (Apple 1.4.2's Coming up: "Waiting for a channel"). Since 1043
+    (additive) it also carries `waiting` (Bool): true only while the rule is on, has nothing scheduled, has never acted
+    (a schedule it made and the viewer cancelled is not made again) and its game is known, still to start and not
+    cancelled or postponed. A client lists a game as waiting by `waiting`, never by `upcoming` 0 alone. Other kinds
+    never carry these.
 - `PUT /api/recordings/rules/:id` `{enabled?, newOnly?, preBufferMin?, postBufferMin?}` → the rule; 404 unknown.
 - `DELETE /api/recordings/rules/:id` → `{success, cancelled}`: its schedules that have not started are cancelled; one
   recording now, and everything recorded, stays.
@@ -1411,6 +1414,11 @@ Everything else the front page draws (live and starting soon, sport chips) stays
                            competition|null, venue|null, channel|null, result|null, score|null,
                            watch: { state: "none"|"unwatched"|"partial"|"watched", recordingId|null, positionSec|null, durationSec|null },
                            recording?,                                // C-R's card `recording`, absent when none
+                           recordable?, gameRule?,                    // 1043 (#380): a game still to come with no `recording`
+                                                                      // only: recordable (Bool) whether Record can make its
+                                                                      // `game` rule (the catalogue holds it: POST rules
+                                                                      // answers 400 otherwise); gameRule { id, waiting }
+                                                                      // when it has one
                            sessions: [ { id, name, start, end|null, status, watch } ] } ] } ] }
 ```
 

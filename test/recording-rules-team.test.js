@@ -183,7 +183,8 @@ test('#234: a game rule waits for its game\'s listing, then schedules that game 
     assert.equal(made.body.gameStart, NOW + 50 * H);
     assert.equal(made.body.gameEnd, null, 'the catalogue has no end for it');
     const listed = (await call('GET', '/api/recordings/rules')).body.find(r => r.id === made.body.id);
-    assert.deepEqual([listed.gameStart, listed.gameEnd, listed.upcoming], [NOW + 50 * H, null, 0]);
+    assert.deepEqual([listed.gameStart, listed.gameEnd, listed.upcoming, listed.waiting], [NOW + 50 * H, null, 0, true]);
+    assert.equal(made.body.waiting, true, 'waiting for its listing');
     assert.ok((await call('GET', '/api/recordings/rules')).body.filter(r => r.kind !== 'game').every(r => !('gameStart' in r)),
         'only a game rule carries it');
     // the guide lists it
@@ -196,6 +197,7 @@ test('#234: a game rule waits for its game\'s listing, then schedules that game 
     assert.deepEqual(mine.map(s => [s.title, s.channel_name, s.program_start]), [['Collingwood v Essendon', 'Fox Footy 2', NOW + 50 * H]]);
     await rules.evaluate();
     assert.equal(scheduled.listUpcoming().filter(s => s.sport_game_id === id).length, 1, 'once');
+    assert.equal(rules.get(made.body.id).waiting, false, 'scheduled: no longer waiting');
     // a day and a half after the game it is spent: the rule goes, the recording stays
     await rules.evaluate({ now: NOW + 50 * H + 37 * H });
     assert.equal(rules.get(made.body.id), null);
@@ -223,4 +225,26 @@ test('#234: a game rule joins against the whole catalogue (never a later same-te
     assert.equal(again.status, 200, 'the same game: the same rule');
     assert.equal(again.body.id, made.body.id);
     rules.remove(made.body.id);
+});
+
+// #380 (1043, Codex round 1 mediums on 1042): `waiting` is the server's word: a game the collector has cancelled, or one
+// whose schedule the viewer cancelled (the rule's hit keeps it from being made again), is not waiting for a channel.
+test('#380: a game rule waits only while its game can still be scheduled (cancelled game, cancelled schedule: not waiting)', async () => {
+    const rules = load('services/recordingRules');
+    const store = dashboard.store();
+    const off = 'espn:australian-football/afl:31', gone = 'espn:australian-football/afl:32';
+    store.ingest([game(off, 'AFL', NOW + 55 * H, 'Gold Coast', 'Fremantle'), game(gone, 'AFL', NOW + 56 * H, 'St Kilda', 'Melbourne')], NOW);
+    const a = (await call('POST', '/api/recordings/rules', { kind: 'game', gameId: off })).body;
+    const b = (await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gone })).body;
+    assert.deepEqual([a.waiting, b.waiting], [true, true]);
+    // the collector hears the game is cancelled
+    const cancelled = game(off, 'AFL', NOW + 55 * H, 'Gold Coast', 'Fremantle');
+    cancelled.snapshot = { ...cancelled.snapshot, state: 'cancelled' };
+    store.ingest([cancelled], NOW + 60000);
+    assert.equal(rules.get(a.id).waiting, false, 'a cancelled game is not waiting');
+    assert.equal(rules.get(a.id).gameStart, NOW + 55 * H, 'its time is still said');
+    // the rule acted (its hit), and the viewer cancelled what it made: never made again, so not waiting
+    sqlite.getDb().prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, ?)').run(b.id, `game:${gone}`, null, NOW);
+    assert.equal(rules.get(b.id).waiting, false, 'acted on: not waiting');
+    assert.deepEqual([...rules.gameRules().entries()].filter(([g]) => g === off || g === gone), [[off, { id: a.id, waiting: false }], [gone, { id: b.id, waiting: false }]]);
 });

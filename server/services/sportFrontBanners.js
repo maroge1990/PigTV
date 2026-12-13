@@ -150,6 +150,8 @@ function defaultSources({ userId, now, events, ended }) {
         // the DVR's active schedules (sportDue; a failure throws: fail closed) and the score collector's catalogue
         schedules: () => require('./sportDue').readSchedules(),
         catalog: (id) => require('./sportDue').catalogRow(id),
+        // #380 (1043): the game rules by game ({ id, waiting })
+        gameRules: () => require('./recordingRules').gameRules(),
         catalogNames: (id) => require('./sportDue').catalogNames(id),
         catalogWords: (prefixes) => require('./sportDue').catalogWords(prefixes),
         schedule: (leagues, name) => (fixturesOn() ? teamSchedule(leagues, name, now) : null),
@@ -707,7 +709,7 @@ function competitionUnwatched(index, { prefixes = [], words = [], since = null, 
  * history is incomplete, any event or session that is live or finished is unwatched or partial, or any recording of
  * the competition in its season is not fully watched.
  */
-function finish(rawFollow, { events, ladder, guard = null, color = null, seriesLogo = null, seasonKnown = false, nextSeasonStart: nextStart = null }, { spoilerFree, watches, now, schedules = [], catalog = null, catalogNames = null, catalogWords = null }) {
+function finish(rawFollow, { events, ladder, guard = null, color = null, seriesLogo = null, seasonKnown = false, nextSeasonStart: nextStart = null }, { spoilerFree, watches, now, schedules = [], catalog = null, catalogNames = null, catalogWords = null, gameRules = null }) {
     const follow = { ...rawFollow, ...(color ? { color } : {}), ...(seriesLogo ? { seriesLogo } : {}) };
     const failed = watches === null;
     // Codex on r50-mainfix (high): the DVR's side, as on the sport pages (sportDue): every active schedule of a begun
@@ -735,7 +737,8 @@ function finish(rawFollow, { events, ladder, guard = null, color = null, seriesL
         const blocked = failed || seasonBlocked || BLOCKING.has(watch.state) || withWatch.some(s => BLOCKING.has(s.watch.state));
         const spoils = (x) => ['finished', 'live'].includes(x.status) && BLOCKING.has(x.watch.state);
         const ladderBlocked = failed || spoils({ ...e, watch }) || withWatch.some(spoils);
-        return { event: { ...e, result: spoilerFree || blocked ? null : e.result, score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, ladderBlocked };
+        return { event: { ...e, ...recordOf(e, { catalog, gameRules, now }), result: spoilerFree || blocked ? null : e.result,
+            score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, ladderBlocked };
     });
     const hideLadder = !ladder || spoilerFree || failed || !guard || !guard.complete || out.some(o => o.ladderBlocked)
         || competition;
@@ -749,6 +752,22 @@ function finish(rawFollow, { events, ladder, guard = null, color = null, seriesL
     const offSeason = seasonKnown && list.length > 0 && !list.some(e => e.status === 'live' || e.status === 'scheduled');
     return { follow, featured: featured >= 0 ? featured : null, ladder: hideLadder ? null : ladder, events: list,
         ...(offSeason ? { offSeason: true, nextSeasonStart: Number.isFinite(nextStart) ? nextStart : null } : {}) };
+}
+
+const GAME_ID_RE = /^espn:[a-z-]+\/[a-z0-9._-]+:\d{1,15}$/; // recordingRules' (#234: a C-R card id)
+
+/**
+ * #380 (1043, Codex round 1 high on Apple 1.4.2): a game still to come with no recording of its own says whether Record
+ * can make its 'game' rule (`recordable`: the score collector's catalogue holds it, as recordingRules.validate requires;
+ * a team schedule's later games often are not there yet) and the rule it already has (`gameRule`: { id, waiting }), so
+ * the app never offers a Record that cannot save and shows a rule made from the banner. Nothing on any other event.
+ */
+function recordOf(e, { catalog, gameRules, now }) {
+    if (e.status !== 'scheduled' || e.recording || !(e.start > now)) return {};
+    let known = false;
+    try { known = GAME_ID_RE.test(e.id || '') && Boolean((catalog || require('./sportDue').catalogRow)(e.id)); } catch { known = false; }
+    const rule = gameRules?.get?.(e.id) || null;
+    return { recordable: known, ...(rule ? { gameRule: { id: rule.id, waiting: rule.waiting === true } } : {}) };
 }
 
 /**
@@ -782,7 +801,9 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
         console.warn('[Sports] banners: recordings or schedules unreadable, results withheld:', err.message);
         watches = null;
     }
-    const out = built.map(({ follow, parts }) => finish(follow, parts, { spoilerFree, watches, now, schedules, catalog: src.catalog, catalogNames: src.catalogNames, catalogWords: src.catalogWords }));
+    let gameRules = null;
+    try { gameRules = await src.gameRules?.(); } catch (err) { console.warn('[Sports] banners: recording rules:', err.message); }
+    const out = built.map(({ follow, parts }) => finish(follow, parts, { spoilerFree, watches, now, schedules, catalog: src.catalog, catalogNames: src.catalogNames, catalogWords: src.catalogWords, gameRules }));
     return { now, spoilerFree, scores: front?.scores || 'unavailable', banners: out };
 }
 
