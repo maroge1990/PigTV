@@ -380,7 +380,7 @@ function fromSchedule(answer, now, registerImage) {
         // a final within the last 12 hours that C-R does not hold may be ahead of the account's score delay: no result
         const recent = status === 'finished' && start > now - 12 * HOUR_MS;
         out.push({ id, league: leagueOfPath(path) || (football ? null : answer.league), start, end: null, status, title: null, sides, side,
-            venue: str(c.venue?.fullName) || null, card: null, scoresKnown: !recent,
+            venue: str(c.venue?.fullName) || null, card: null, scoresKnown: !recent, fromSchedule: true,
             // 1.4.0 (C-Z, D2/D3): the followed side's ground (null on a neutral one) and the game's stage, ESPN's words
             homeAway: homeAwayOf(c, raw[side]), stage: stageOf(e, c, path) });
     }
@@ -468,6 +468,7 @@ function gameEvent(game, { competition, team }) {
         ...(card?.recording ? { recording: card.recording } : {}),
         sessions: [],
         match: { id: game.id, card, start: game.start, end: game.end, status: game.status,
+            ...(game.fromSchedule === true && !card ? { fromSchedule: true } : {}), // 1.4.3 item 19 (recordOf)
             // Codex sign-off round 12 (high): a card's sides by their codes too, and the schedule's aliases kept
             names: [...new Set((game.sides || []).flatMap(x => [x.name, x.abbr, ...(x.aliases || [])]).filter(Boolean))] }
     };
@@ -737,7 +738,9 @@ function finish(rawFollow, { events, ladder, guard = null, color = null, seriesL
         const blocked = failed || seasonBlocked || BLOCKING.has(watch.state) || withWatch.some(s => BLOCKING.has(s.watch.state));
         const spoils = (x) => ['finished', 'live'].includes(x.status) && BLOCKING.has(x.watch.state);
         const ladderBlocked = failed || spoils({ ...e, watch }) || withWatch.some(spoils);
-        return { event: { ...e, ...recordOf(e, { catalog, gameRules, gameClosed, now }), result: spoilerFree || blocked ? null : e.result,
+        // 1.4.3 item 19: a team schedule's game no card holds (fromSchedule: `card` null; a card's game is the catalogue's)
+        const listed = Boolean(match && match.card === null && match.fromSchedule === true);
+        return { event: { ...e, ...recordOf(e, { catalog, gameRules, gameClosed, now, listed }), result: spoilerFree || blocked ? null : e.result,
             score: spoilerFree || blocked ? null : e.score, watch, sessions: withWatch }, ladderBlocked };
     });
     const hideLadder = !ladder || spoilerFree || failed || !guard || !guard.complete || out.some(o => o.ladderBlocked)
@@ -758,15 +761,16 @@ const GAME_ID_RE = /^espn:[a-z-]+\/[a-z0-9._-]+:\d{1,15}$/; // recordingRules' (
 
 /**
  * #380 (1043, Codex round 1 high on Apple 1.4.2): a game still to come with no recording of its own says whether Record
- * can make its 'game' rule (`recordable`: the score collector's catalogue holds it, as recordingRules.validate requires;
- * a team schedule's later games often are not there yet) and the rule it already has (`gameRule`: { id, waiting }), so
- * the app never offers a Record that cannot save and shows a rule made from the banner. Nothing on any other event.
+ * can make its 'game' rule (`recordable`, as recordingRules.validate decides it) and the rule it already has (`gameRule`:
+ * { id, waiting }), so the app never offers a Record that cannot save and shows a rule made from the banner. Nothing on
+ * any other event. 1.4.3 item 19: a game the score collector's catalogue holds, or (`listed`) one the followed team's
+ * ESPN schedule lists and no card holds, which the catalogue reaches only days before (the rule waits for it).
  */
-function recordOf(e, { catalog, gameRules, gameClosed = null, now }) {
+function recordOf(e, { catalog, gameRules, gameClosed = null, now, listed = false }) {
     if (e.status !== 'scheduled' || e.recording || !(e.start > now)) return {};
     let known = false;
     try {
-        known = GAME_ID_RE.test(e.id || '') && Boolean((catalog || require('./sportDue').catalogRow)(e.id))
+        known = GAME_ID_RE.test(e.id || '') && (listed || Boolean((catalog || require('./sportDue').catalogRow)(e.id)))
             // fix check (medium): a cached team schedule can still list a game the collector says is off
             && !(gameClosed || require('./recordingRules').gameClosed)(e.id);
     } catch { known = false; }
@@ -812,7 +816,31 @@ async function banners({ userId, now = Date.now(), events, ended = null, sources
     return { now, spoilerFree, scores: front?.scores || 'unavailable', banners: out };
 }
 
+/**
+ * 1.4.3 item 19: game `gameId` as one of this account's followed teams' ESPN schedules lists it (the schedules its
+ * banners read, through the same cache), for a 'game' rule on a game the catalogue does not hold yet:
+ * { id, league, start, status, title ("Crystal Palace v Arsenal") }, or null when no followed team's schedule lists it.
+ */
+async function scheduleGame({ userId, gameId, now = Date.now(), sources = null }) {
+    if (userId === null || userId === undefined || !GAME_ID_RE.test(String(gameId || ''))) return null;
+    const src = { ...defaultSources({ userId, now }), ...(sources || {}) };
+    const prefs = src.follows();
+    for (const s of prefs?.sports || []) {
+        const leagues = [...new Set(s.leagues || [])].filter(teamLeague);
+        if (!leagues.length) continue;
+        for (const name of s.teams || []) {
+            let answer = null;
+            try { answer = await src.schedule(leagues, name); } catch (err) { console.warn('[Sports] banners: team schedule:', err.message); }
+            if (!answer) continue;
+            const g = fromSchedule(answer, now, () => null).find(x => x.id === gameId);
+            if (g) return { id: g.id, league: g.league, start: g.start, status: g.status,
+                title: g.sides ? `${g.sides[0].name} v ${g.sides[1].name}` : null };
+        }
+    }
+    return null;
+}
+
 /** Tests: forget the cached schedules. */
 function reset() { schedules.reset(); }
 
-module.exports = { banners, finish, cardTarget, watchIndex, watchOf, airingOf, teamAliases, nflAliases, competitionUnwatched, F1_GUIDE_WORDS, fromSchedule, around, pick, reset, fetcher, WAIT_MS };
+module.exports = { banners, scheduleGame, finish, cardTarget, watchIndex, watchOf, airingOf, teamAliases, nflAliases, competitionUnwatched, F1_GUIDE_WORDS, fromSchedule, around, pick, reset, fetcher, WAIT_MS };

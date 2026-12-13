@@ -442,7 +442,12 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     (a schedule it made and the viewer cancelled is not made again) and its game is known, still to start and not
     cancelled or postponed. A client lists a game as waiting by `waiting`, never by `upcoming` 0 alone (C-R's
     `recordWhenListed` follows it too since 1043). A POST for a game whose rule is off switches it on; a game the
-    collector says is cancelled or postponed answers 400. Other kinds never carry these.
+    collector says is cancelled or postponed answers 400. Other kinds never carry these. Since 1.4.3 (additive, no
+    flag) `gameId` may also be a game the catalogue does not hold yet that one of the asking account's followed teams'
+    ESPN schedules lists, still to come (a C-Z banner event with `recordable: true`; anything else still answers 400):
+    `match` is then its sides ("Crystal Palace v Arsenal"), `gameStart` the schedule's start until the catalogue holds
+    the game, and the rule waits (`waiting` true) and fills in, as any `game` rule, once the catalogue and guide reach
+    it; it removes itself 36 h after that start.
 - `PUT /api/recordings/rules/:id` `{enabled?, newOnly?, preBufferMin?, postBufferMin?}` → the rule; 404 unknown.
 - `DELETE /api/recordings/rules/:id` → `{success, cancelled}`: its schedules that have not started are cancelled; one
   recording now, and everything recorded, stays.
@@ -1429,7 +1434,8 @@ Everything else the front page draws (live and starting soon, sport chips) stays
                            recording?,                                // C-R's card `recording`, absent when none
                            recordable?, gameRule?,                    // 1043 (#380): a game still to come with no `recording`
                                                                       // only: recordable (Bool) whether Record can make its
-                                                                      // `game` rule (the catalogue holds it: POST rules
+                                                                      // `game` rule (the catalogue holds it, or since 1.4.3
+                                                                      // the followed team's schedule lists it; POST rules
                                                                       // answers 400 otherwise); gameRule { id, waiting }
                                                                       // when it has one
                            sessions: [ { id, name, start, end|null, status, watch } ] } ] } ] }

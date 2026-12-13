@@ -63,7 +63,8 @@ function gameState(r, pending, now = Date.now()) {
         g = r.game_id ? store.game(r.game_id) : null;
         state = g ? store.latest(r.game_id)?.data?.state ?? null : null;
     } catch (e) { g = null; }
-    const gameStart = Number.isFinite(g?.start) ? g.start : null;
+    // 1.4.3 item 19: a rule made from the team schedule has the schedule's start until the catalogue holds its game
+    const gameStart = Number.isFinite(g?.start) ? g.start : !g && Number.isFinite(r.game_start) ? r.game_start : null;
     const gameEnd = Number.isFinite(g?.end) ? g.end : null;
     const acted = Boolean(db().prepare('SELECT 1 FROM recording_rule_hits WHERE rule_id = ? LIMIT 1').get(r.id));
     const waiting = r.enabled === 1 && pending === 0 && !acted && gameStart !== null && gameStart > now && !CLOSED.includes(state);
@@ -109,30 +110,48 @@ function get(id) {
 const minutes = (v, max) => (v === undefined || v === null ? null
     : Number.isInteger(v) && v >= 0 && v <= max ? v : undefined);
 
-/** A rule from a request body, or { error } (a 400). */
-function validate(body = {}) {
+/** A 'game' rule's game id, if the body names a well-formed one (the route reads the team schedule only for these). */
+const gameIdOf = (body) => (body && body.kind === 'game' && typeof body.gameId === 'string' && GAME_ID_RE.test(body.gameId) ? body.gameId : null);
+
+/**
+ * A rule from a request body, or { error } (a 400). `scheduled` (1.4.3 item 19): the game as a followed team's ESPN
+ * schedule lists it ({ id, league, start, status, title }, sportFrontBanners.scheduleGame), for a game the catalogue
+ * does not hold yet.
+ */
+function validate(body = {}, { scheduled = null, now = Date.now() } = {}) {
     const kind = body.kind;
     if (!KINDS.includes(kind)) return { error: 'kind must be "sport", "series", "team" or "game"' };
     let match = typeof body.match === 'string' ? body.match.replace(/\s+/g, ' ').trim() : '';
-    let game = null;
+    let game = null, fromSchedule = null;
     if (kind === 'game') {
         // #234 (Mark, 4 Nov): Record on a game the guide does not list yet: that one game, scheduled once it is listed,
         // as "Record every game" does. `match` is its readable name (what any client shows), from the card.
-        if (typeof body.gameId !== 'string' || !GAME_ID_RE.test(body.gameId)) return { error: 'a game rule needs gameId, a sport card\'s id' };
+        if (!gameIdOf(body)) return { error: 'a game rule needs gameId, a sport card\'s id' };
         game = require('./sportsDashboard').store().game(body.gameId); // 1043: by its id
-        if (!game) return { error: 'that game is not known (yet): try again once it is on the Sport page' };
+        if (!game) {
+            // 1.4.3 item 19 (Mark, on 1.4.2: Record on a banner game weeks ahead said "Not yet"): a game the catalogue
+            // does not reach yet may be one a followed team's schedule lists, still to come; the rule waits for the
+            // catalogue and guide as any game rule does. Nothing else: an id in neither source is refused.
+            const s = scheduled && scheduled.id === body.gameId ? scheduled : null;
+            if (!s) return { error: 'that game is not known (yet): try again once it is on the Sport page' };
+            if (s.status !== 'scheduled' || !Number.isFinite(s.start) || !(s.start > now)) return { error: 'that game is not still to come' };
+            fromSchedule = s;
+        }
         // 1043 (Codex fix check, medium): never a rule for a game the collector says is off
-        if (gameClosed(game.id)) return { error: 'that game is cancelled or postponed' };
-        // 0467 (0465 Codex round 1, medium): always the catalogue's title; a game is one rule (by game_id, below)
-        match = String(game.title || game.id).replace(/\s+/g, ' ').trim().slice(0, MAX_MATCH);
+        if (gameClosed(body.gameId)) return { error: 'that game is cancelled or postponed' };
+        // 0467 (0465 Codex round 1, medium): always the catalogue's title (or the schedule's sides); a game is one rule
+        // (by game_id, below)
+        match = String((game ? game.title : fromSchedule.title) || body.gameId).replace(/\s+/g, ' ').trim().slice(0, MAX_MATCH);
     }
     if (!match || match.length > MAX_MATCH) return { error: `match must be 1 to ${MAX_MATCH} characters` };
     const pre = minutes(body.preBufferMin, 60);
     const post = minutes(body.postBufferMin, 180);
     if (pre === undefined || post === undefined) return { error: 'preBufferMin (0-60) and postBufferMin (0-180) must be whole minutes' };
     const rule = { kind, match, pre_buffer_min: pre, post_buffer_min: post, new_only: body.newOnly === true ? 1 : 0,
-        source_id: null, channel_item_id: null, channel_stable_id: null, channel_name: null, sport: null, game_id: game ? game.id : null };
-    if (game) rule.sport = require('./sportCatalog').sportOf(game.league);
+        source_id: null, channel_item_id: null, channel_stable_id: null, channel_name: null, sport: null,
+        game_id: game ? game.id : fromSchedule ? fromSchedule.id : null,
+        game_start: fromSchedule ? fromSchedule.start : null, game_league: fromSchedule ? fromSchedule.league ?? null : null };
+    if (game || fromSchedule) rule.sport = require('./sportCatalog').sportOf((game || fromSchedule).league);
     if (kind === 'team') {
         const sport = require('./sportCatalog').sport(body.sport);
         if (!sport) return { error: 'a team rule needs sport, a catalogue sport' };
@@ -154,8 +173,8 @@ function validate(body = {}) {
 /** #272: a rule schedules from the sport event list and fixtures: if they sat idle, refresh them now. */
 function wakeSportLoops() { try { require('./sportDemand').wake('a recording rule is on'); } catch (e) { /* best-effort */ } }
 
-function create(body, userId = null) {
-    const { rule, error } = validate(body);
+function create(body, userId = null, { scheduled = null, now = Date.now() } = {}) {
+    const { rule, error } = validate(body, { scheduled, now });
     if (error) return { error };
     if (rule.kind === 'game') {
         const one = db().prepare(`SELECT id FROM recording_rules WHERE kind = 'game' AND game_id = ?`).get(rule.game_id);
@@ -180,9 +199,9 @@ function create(body, userId = null) {
         .get(rule.kind, rule.match, rule.source_id, rule.channel_stable_id, rule.channel_item_id, rule.sport, rule.game_id);
     if (same) return { rule: get(same.id), existing: true };
     const info = db().prepare(`INSERT INTO recording_rules (kind, match, source_id, channel_item_id, channel_stable_id, channel_name,
-            pre_buffer_min, post_buffer_min, new_only, enabled, created_by, created_at, sport, game_id)
+            pre_buffer_min, post_buffer_min, new_only, enabled, created_by, created_at, sport, game_id, game_start, game_league)
         VALUES (@kind, @match, @source_id, @channel_item_id, @channel_stable_id, @channel_name, @pre_buffer_min, @post_buffer_min,
-            @new_only, 1, @created_by, @created_at, @sport, @game_id)`).run({ ...rule, created_by: userId, created_at: Date.now() });
+            @new_only, 1, @created_by, @created_at, @sport, @game_id, @game_start, @game_league)`).run({ ...rule, created_by: userId, created_at: Date.now() });
     wakeSportLoops();
     console.log(`[Rules] Rule #${info.lastInsertRowid} added: ${rule.kind} "${rule.match}"${rule.channel_name ? ` on ${rule.channel_name}` : ''}`);
     return { rule: get(info.lastInsertRowid) };
@@ -527,11 +546,14 @@ function evaluate({ now = Date.now() } = {}) {
         let rules = [];
         try { rules = db().prepare('SELECT * FROM recording_rules WHERE enabled = 1 ORDER BY id').all(); } catch (e) { return made; }
         // #234: a game rule is spent once its game is long over (or gone from the catalogue a week on): removed, its
-        // recording kept (nothing pending is left by then).
+        // recording kept (nothing pending is left by then). 1.4.3 item 19: a rule made from the team schedule, weeks
+        // ahead of the catalogue, is kept until a day and a half after the start the schedule gave (never the week
+        // from its making, which would drop it before the catalogue reaches its game).
         const catalog = new Map(require('./sportsDashboard').store().catalog().map(g => [g.id, g]));
         for (const r of rules.filter(x => x.kind === 'game')) {
             const g = catalog.get(r.game_id);
-            if (g ? g.start < now - GAME_KEEP_MS : r.created_at < now - 8 * 24 * 3600 * 1000) {
+            if (g ? g.start < now - GAME_KEEP_MS : Number.isFinite(r.game_start) ? r.game_start < now - GAME_KEEP_MS
+                : r.created_at < now - 8 * 24 * 3600 * 1000) {
                 db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(r.id);
                 db().prepare('DELETE FROM recording_rules WHERE id = ?').run(r.id);
                 console.log(`[Rules] Rule #${r.id} (one game, "${r.match}") is spent: removed`);
@@ -640,4 +662,4 @@ function evaluateIfDue(now = Date.now()) {
     return evaluate({ now });
 }
 
-module.exports = { list, get, gameRules, gameClosed, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+module.exports = { list, get, gameRules, gameClosed, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };

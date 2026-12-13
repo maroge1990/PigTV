@@ -215,6 +215,11 @@ function initSchema() {
     try {
         db.exec('ALTER TABLE recording_rules ADD COLUMN game_id TEXT');
     } catch (e) { /* already present */ }
+    // 1.4.3 item 19: a 'game' rule made from a followed team's ESPN schedule (a game the catalogue does not hold yet):
+    // its start and league as the schedule gave them (null for a rule made from the catalogue, which is read instead).
+    for (const col of ['game_start INTEGER', 'game_league TEXT']) {
+        try { db.exec(`ALTER TABLE recording_rules ADD COLUMN ${col}`); } catch (e) { /* already present */ }
+    }
     // #12 (D-42): when someone chose this schedule over the ones it clashes with (null: never chosen).
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN chosen_at INTEGER');

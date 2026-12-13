@@ -258,3 +258,56 @@ test('#380: a game rule waits only while its game can still be scheduled (cancel
     sqlite.getDb().prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, ?)').run(b.id, `game:${gone}`, null, NOW);
     assert.deepEqual([...rules.gameRules().entries()].filter(([g]) => g === off || g === gone), [[off, { id: a.id, waiting: false }], [gone, { id: b.id, waiting: false }]]);
 });
+
+// 1.4.3 item 19 (Mark, on 1.4.2): Record on a banner game weeks ahead said "Not yet": a game rule could only be made for a
+// game the score collector's short catalogue holds. A game a followed team's ESPN schedule lists, still to come, now makes
+// its rule too (start and league as the schedule gives them); it waits, survives until its game, and fills in once the
+// catalogue and guide reach the game.
+test('1.4.3 item 19: a game rule from a followed team\'s schedule alone waits, is kept until its game, and records once listed', async () => {
+    const rules = load('services/recordingRules');
+    const banners = load('services/sportFrontBanners');
+    const near = 'espn:australian-football/afl:77', far = 'espn:australian-football/afl:78', done = 'espn:australian-football/afl:79';
+    const listed = {
+        [near]: { id: near, league: 'AFL', start: NOW + 66 * H, status: 'scheduled', title: 'Port Adelaide v West Coast' },
+        [far]: { id: far, league: 'AFL', start: NOW + 20 * 24 * H, status: 'scheduled', title: 'Richmond v Carlton' },
+        [done]: { id: done, league: 'AFL', start: NOW - 3 * H, status: 'finished', title: 'Essendon v Hawthorn' } };
+    const asked = [];
+    const original = banners.scheduleGame;
+    banners.scheduleGame = async ({ userId, gameId }) => { asked.push([userId, gameId]); return listed[gameId] || null; };
+    try {
+        assert.equal(dashboard.store().game(far), null, 'the catalogue does not hold it');
+        const made = await call('POST', '/api/recordings/rules', { kind: 'game', gameId: far, match: 'anything' });
+        assert.equal(made.status, 201, JSON.stringify(made.body));
+        assert.deepEqual(asked.at(-1), [user.id, far], 'the asking account\'s followed teams\' schedules');
+        assert.deepEqual([made.body.kind, made.body.gameId, made.body.match, made.body.sport, made.body.gameStart, made.body.gameEnd,
+            made.body.upcoming, made.body.waiting, made.body.scheduled],
+        ['game', far, 'Richmond v Carlton', 'Australian football', NOW + 20 * 24 * H, null, 0, true, 0]);
+        assert.equal(rules.gameRules().get(far).waiting, true, 'the banner shows it waiting');
+        // one rule per game
+        const again = await call('POST', '/api/recordings/rules', { kind: 'game', gameId: far });
+        assert.deepEqual([again.status, again.body.id], [200, made.body.id]);
+        // an id in neither the catalogue nor a followed team's schedule, and a schedule's game that is over: refused
+        assert.equal((await call('POST', '/api/recordings/rules', { kind: 'game', gameId: 'espn:australian-football/afl:80' })).status, 400);
+        assert.equal((await call('POST', '/api/recordings/rules', { kind: 'game', gameId: done })).status, 400);
+        assert.equal(rules.validate({ kind: 'game', gameId: far }).error !== undefined, true, 'no schedule answer: refused');
+        // a week and more on, still not in the catalogue: kept (its game is still ahead)
+        await rules.evaluate({ now: NOW + 9 * 24 * H });
+        assert.ok(rules.get(made.body.id), 'kept until its game');
+
+        // the near game: a rule made from the schedule, then the catalogue and guide reach it and it records
+        const soon = await call('POST', '/api/recordings/rules', { kind: 'game', gameId: near });
+        assert.equal(soon.status, 201, JSON.stringify(soon.body));
+        assert.deepEqual([soon.body.scheduled, soon.body.waiting], [0, true]);
+        dashboard.store().ingest([game(near, 'AFL', NOW + 66 * H, 'Port Adelaide', 'West Coast')], NOW);
+        sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run('ff', source.id, NOW + 66 * H, NOW + 69 * H, 'AFL: Port Adelaide v West Coast', '["Sport"]', 8, null);
+        sportsEvents.reset();
+        await rules.evaluate();
+        assert.deepEqual(scheduled.listUpcoming().filter(s => s.sport_game_id === near).map(s => [s.title, s.channel_name, s.program_start]),
+            [['Port Adelaide v West Coast', 'Fox Footy', NOW + 66 * H]]);
+        assert.equal(rules.get(soon.body.id).waiting, false, 'scheduled: no longer waiting');
+        // spent a day and a half after the schedule's start, as any game rule
+        await rules.evaluate({ now: NOW + 20 * 24 * H + 37 * H });
+        assert.equal(rules.get(made.body.id), null);
+    } finally { banners.scheduleGame = original; }
+});

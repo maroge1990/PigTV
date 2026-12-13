@@ -1327,6 +1327,28 @@ test('Codex fix check 3, 1.4.0: with the opponent ids in conflict the card\'s sc
         assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, { notes: [{ headline }] }, 'football/nfl'), 'Week 5', headline);
 });
 
+// 1.4.3 item 19 (Mark, on 1.4.2): a banner game weeks ahead (no card, not in the catalogue) answered Record with "Not yet".
+test('1.4.3 item 19: a team schedule\'s game weeks ahead is recordable, and scheduleGame finds it for the rule', async () => {
+    const far = schedEvent(8, NOW + 20 * DAY, { state: 'pre' });
+    far.competitions[0].id = '7408'; // an ESPN game id (a C-R card id's form)
+    const farId = 'espn:soccer/eng.1:7408';
+    const out = arsenal(await banners({ schedule: [...sixFinals(), far] }));
+    const e = out.events.find(x => x.id === farId);
+    assert.ok(e, 'listed on the banner');
+    assert.equal(e.recordable, true);
+    assert.equal(e.name, 'Arsenal v Opponent 8');
+    const { scheduleGame } = load('services/sportFrontBanners');
+    const s = sources({ schedule: [...sixFinals(), far] });
+    assert.deepEqual(await scheduleGame({ userId: 1, gameId: farId, now: NOW, sources: s }),
+        { id: farId, league: 'EPL', start: NOW + 20 * DAY, status: 'scheduled', title: 'Arsenal v Opponent 8' });
+    const final = schedEvent(1, NOW - 40 * DAY, { home: 3, away: 0 });
+    final.competitions[0].id = '7401';
+    assert.equal((await scheduleGame({ userId: 1, gameId: 'espn:soccer/eng.1:7401', now: NOW, sources: sources({ schedule: [final, far] }) })).status,
+        'finished', 'a final says so (the rule refuses it)');
+    assert.equal(await scheduleGame({ userId: 1, gameId: 'espn:soccer/eng.1:7499', now: NOW, sources: s }), null, 'not in a followed team\'s schedule');
+    assert.equal(await scheduleGame({ userId: 1, gameId: farId, now: NOW, sources: { ...s, follows: () => prefs({ sports: [] }) } }), null, 'no followed team');
+});
+
 // #380 (1043, Codex round 1 high on Apple 1.4.2): a game ahead with no recording says whether Record can make its rule
 // (the catalogue holds it) and the rule it has; any other event carries neither.
 test('#380: a game ahead says whether Record can save its rule, and the rule it has', () => {
@@ -1346,6 +1368,16 @@ test('#380: a game ahead says whether Record can save its rule, and the rule it 
     assert.deepEqual(['recordable' in by(904), 'gameRule' in by(904)], [false, false], 'it has its recording');
     assert.deepEqual(['recordable' in by(905), 'gameRule' in by(905)], [false, false], 'over');
     // a cached schedule still listing a game the collector says is off: not recordable (fix check, medium)
+    // 1.4.3 item 19: a game only the team schedule lists (no card) is recordable too: its rule waits for the catalogue
+    const listed = (n, start) => { const e = ev(n, start, 'scheduled'); e.match = { ...e.match, card: null, fromSchedule: true }; return e; };
+    const ahead = finish({ name: 'Arsenal' }, { events: [listed(906, NOW + 20 * DAY)], ladder: null }, { spoilerFree: false,
+        watches: watchIndex([]), now: NOW, schedules: [], catalog: () => null, catalogNames: () => [], catalogWords: () => [],
+        gameRules: new Map(), gameClosed: () => false });
+    assert.equal(ahead.events[0].recordable, true);
+    const aheadOff = finish({ name: 'Arsenal' }, { events: [listed(906, NOW + 20 * DAY)], ladder: null }, { spoilerFree: false,
+        watches: watchIndex([]), now: NOW, schedules: [], catalog: () => null, catalogNames: () => [], catalogWords: () => [],
+        gameRules: new Map(), gameClosed: () => true });
+    assert.equal(aheadOff.events[0].recordable, false, 'the collector says it is off');
     const off = finish({ name: 'Arsenal' }, { events: [ev(901, NOW + DAY, 'scheduled')], ladder: null }, { spoilerFree: false,
         watches: watchIndex([]), now: NOW, schedules: [], catalog: () => ({ start: 0 }), catalogNames: () => [], catalogWords: () => [],
         gameRules: new Map(), gameClosed: () => true });

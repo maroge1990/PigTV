@@ -890,7 +890,16 @@ router.get('/rules', (req, res) => {
 router.post('/rules', async (req, res) => {
     try {
         const rules = require('../services/recordingRules');
-        const result = rules.create(req.body || {}, req.user?.id ?? null);
+        const body = req.body || {};
+        // 1.4.3 item 19: a game the catalogue does not hold yet is looked for in the asking account's followed teams'
+        // ESPN schedules (the ones its Sport banners show), so Record works on a banner game weeks ahead
+        const gameId = rules.gameIdOf(body);
+        let scheduled = null;
+        if (gameId && !require('../services/sportsDashboard').store().game(gameId)) {
+            try { scheduled = await require('../services/sportFrontBanners').scheduleGame({ userId: req.user?.id ?? null, gameId }); }
+            catch (err) { console.warn('[Rules] team schedule unreadable:', err.message); scheduled = null; }
+        }
+        const result = rules.create(body, req.user?.id ?? null, { scheduled });
         if (result.error) return res.status(400).json({ error: result.error });
         // Acted on at once, so the answer can say what it scheduled.
         const made = await rules.evaluate();
