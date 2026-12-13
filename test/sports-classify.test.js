@@ -664,6 +664,32 @@ test('504 S6 Codex fix check: a [W] / (W) listing stays off the senior card thro
     assert.deepEqual(control.joined.map(e => e.title).length, 1, 'the senior listing still joins');
 });
 
+// 1.6.1 A8 (#377): a senior listing and a "[W]" listing of the same clubs at the same time merge into one event; the "[W]"
+// squad was given to every pair, so the senior listing lost its join to the senior card
+test('1.6.1 A8: a senior listing merged with a [W] listing at the same time keeps its join to the senior card', () => {
+    const dashboard = load('services/sportsDashboard');
+    const { teamAliases } = load('services/sportsScoresEspn');
+    const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
+    const kickOff = Date.parse('2026-12-10T20:00Z');
+    const card = { id: 'espn:soccer/fra.1:1', league: 'Ligue 1', title: 'Lyon v Paris Saint-Germain', start: kickOff, end: null, format: null, session: null,
+        competitors: [{ id: 'a', name: 'Lyon', aliases: teamAliases(club('Lyon', 'LYON')) }, { id: 'b', name: 'Paris Saint-Germain', aliases: teamAliases(club('Paris Saint-Germain', 'PSG')) }] };
+    const run = (titles) => {
+        const channels = titles.map((t, i) => ({ key: `1:${i}`, tvgId: `ch${i}`, name: `beIN Sports ${i + 1}`, order: i, sportChannel: true, sourceId: 1, id: `1:${i}` }));
+        const progs = titles.map((title, i) => ({ channel_id: `ch${i}`, title, categories: '["Sport","Soccer"]', start_time: kickOff - 5 * 60000, end_time: kickOff + 2 * 3600000 }));
+        const events = sportsEvents.eventsFromProgrammes(channels, progs, []).filter(e => e.kind === 'event').map(e => ({ ...e, league: 'Ligue 1' }));
+        return { events, joined: dashboard.matchBroadcasts([card], events).get(card.id) };
+    };
+    for (const titles of [
+        ['Ligue 1: Olympique Lyonnais v Paris Saint-Germain', 'Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]'],
+        ['Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]', 'Ligue 1: Olympique Lyonnais v Paris Saint-Germain']]) {
+        const { events, joined } = run(titles);
+        assert.equal(events.length, 1, 'the two listings are one event');
+        assert.equal(joined.length, 1, `${titles[0]}: the senior card keeps its join`);
+    }
+    // the [W] listing alone (or twice) still never joins the senior card
+    assert.deepEqual(run(['Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]', '(W) Ligue 1: Olympique Lyonnais v Paris Saint-Germain']).joined, []);
+});
+
 // #377: Sky and Sky NZ write the Premier League as a "PL:" prefix. The clubs alone fit other rosters too (the FA Cup's), so
 // "Live PL: Arsenal v Bournemouth" had no league, was no event, and a recording rule for the game never found it. The prefix
 // only settles which roster two of the league's own clubs are read from (Codex round 1): on its own it proves nothing.

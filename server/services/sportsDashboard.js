@@ -93,15 +93,20 @@ function prepareGame(game) {
 function prepareEvent(event) {
     // #231: the merged event's display title can be one listing's wording (RDS's "Jaguars de Jacksonville"); its other
     // listings' titles (aliases) may name the teams as ESPN does. Each distinct pair is tried.
-    const titles = [event.title, ...(Array.isArray(event.aliases) ? event.aliases.slice(0, 20) : [])];
+    const aliases = (Array.isArray(event.aliases) ? event.aliases.slice(0, 20) : []).filter(t => typeof t === 'string');
     const pairs = [], seen = new Set();
-    const parsed = titles.map(t => (typeof t === 'string' ? classify.parseMatchup(t) : null)).filter(Boolean);
-    // Codex fix check of 1015 (high): the display title can drop a listing's squad marker ("[W]"): a squad any of the
-    // airing's titles names is every pair's, so no unmarked pair lets the club-name rule join the first team's card
+    const teamsKey = (pair) => pair.map(side => side.tokens.join(' ')).join('\u0001');
+    const listed = aliases.map(t => classify.parseMatchup(t)).filter(Boolean);
+    const shown = typeof event.title === 'string' ? classify.parseMatchup(event.title) : null;
+    // Codex fix check of 1015 (high): the display title can drop a listing's squad marker ("[W]"): it is one of the
+    // listings' pairs reworded, so it is left out where a listing (an alias) has its teams; with none, it takes a squad any
+    // listing names. 1.6.1 (#377, A8): each listing keeps its own squad, so a senior listing merged with a "[W]" one at
+    // the same time (the same clubs) still joins the senior card, and the "[W]" listing never does
+    const parsed = shown && !listed.some(p => teamsKey(p) === teamsKey(shown)) ? [shown, ...listed] : listed;
     const squad = parsed.flat().map(side => side.squad).find(Boolean) || '';
+    if (squad && parsed[0] === shown) for (const side of shown) if (!side.squad) side.squad = squad;
     for (const pair of parsed) {
-        if (squad) for (const side of pair) if (!side.squad) side.squad = squad;
-        const key = pair.map(side => side.tokens.join(' ')).join('\u0001');
+        const key = `${teamsKey(pair)}\u0002${pair.map(side => side.squad || '').join('\u0001')}`;
         if (!seen.has(key)) { seen.add(key); pairs.push(pair); }
     }
     return { event, pair: pairs[0] || null, pairs,
