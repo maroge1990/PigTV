@@ -59,6 +59,8 @@ function timezone() {
 const norm = v => classify.parseSide(v)?.tokens.join(' ') || '';
 /** #334: a team code as a score bug shows it ("ARI", "BRI-W"), or null. */
 const teamCode = v => typeof v === 'string' && /^[A-Za-z0-9&.'-]{1,8}$/.test(v.trim()) ? v.trim() : null;
+/** O4: a stored game's ground as a card sends it, { name, city|null }, or null (a game stored before O4 has none). */
+const venueOf = v => (v && typeof v.name === 'string' && v.name ? { name: v.name, city: typeof v.city === 'string' && v.city ? v.city : null } : null);
 // 0404 (#206): MotoGP's sessions as its own feed names them. F1's reader folds "Qualifying 1" and "2" into one (they are
 // 25 minutes apart, so the window can't tell them apart) and reads "Grand Prix - Warm Up" as the race.
 const MOTOGP_QUALIFYING_RE = /(?:^| )(?:qualifying|q) ?([12])(?= |$)/;
@@ -481,9 +483,15 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
         const liveChannels=terminal ? [] : channelsFor(airings,now,false,channelTimes,extend,endedMatches.get(g.id));
         const channels=liveChannels.length ? liveChannels : terminal ? [] : channelsFor(airings,now,true,channelTimes);
         const slots=channelTimes && channels.length ? slotsFor(channels,airings,now) : null;
-        const card={id:g.id,league:g.league,title:g.title,start:g.start,end:g.end,session:g.session,circuit:g.circuit,format:g.format || null,...(g.stage ? {stage:g.stage} : {}),
+        // O4 (C-O/C-R additive): a side's ESPN record, never for an account that avoids spoilers. The catalogue's record
+        // is ESPN's latest, which counts this game once it ends: so not while the card (the delayed view) is behind a
+        // final the collector has already seen (finishedAt), nor on a card whose state is not known.
+        const recordShown=!hidden && projectedState!=='unknown' && (projectedState==='finished' || g.finishedAt==null);
+        const card={id:g.id,league:g.league,title:g.title,start:g.start,end:g.end,session:g.session,circuit:g.circuit,
+            venue:venueOf(g.venue),format:g.format || null,...(g.stage ? {stage:g.stage} : {}),
             // #334 (C-O additive): `abbreviation`, ESPN's team code, only when the catalogue has a plausible one.
-            competitors:g.competitors.map(({id,name,logo,abbreviation})=>({id,name,logo,...(teamCode(abbreviation) ? {abbreviation:teamCode(abbreviation)} : {})})),
+            competitors:g.competitors.map(({id,name,logo,abbreviation,record})=>({id,name,logo,...(teamCode(abbreviation) ? {abbreviation:teamCode(abbreviation)} : {}),
+                ...(recordShown && typeof record==='string' && record ? {record} : {})})),
             status:projectedState, ...(fresh && selected.data.breakLabel ? {breakLabel:selected.data.breakLabel}:{}),
             // 0464 (#235): a final from today is fresh: its result does not change, and clients draw scores only when fresh.
             freshness:!selected ? 'buffering' : shown ? 'fresh' : 'stale',observedAt:at,

@@ -308,6 +308,8 @@ const HELD = new WeakSet(); // the cards withheld here (safeFollows)
 function withheld(g) {
     HELD.add(g);
     delete g.scores; delete g.situation;
+    // O4: a side's record counts this game once it is over: withheld with the score
+    for (const c of Array.isArray(g.competitors) ? g.competitors : []) if (c && typeof c === 'object') delete c.record;
     if (g.progress && typeof g.progress === 'object') g.progress = require('./sportsDashboard').progressFor(g, g.progress, true);
 }
 

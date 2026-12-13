@@ -584,6 +584,54 @@ test('#334: competitors carry ESPN\'s abbreviation from the feed to the card, an
     assert.ok(!('abbreviation' in plain.competitors[0]), 'absent when ESPN gives none');
 });
 
+// O4 (C-O/C-R additive): a card's ground from ESPN's competition venue, and each side's record as ESPN words it; the record
+// never reaches an account that avoids spoilers, nor a card still behind a final the collector has seen.
+test('O4: a card carries ESPN\'s venue and each side\'s ESPN record; no record with spoilers avoided or behind a final', () => {
+    const p = structuredClone(sample('NFL-final'));
+    const c = p.events[0].competitions[0];
+    c.status.type = { state: 'pre' };
+    c.venue = { fullName: 'Lambeau Field', address: { city: 'Green Bay', state: 'WI' } };
+    const [a, b] = c.competitors;
+    a.records = [{ name: 'Home', type: 'home', summary: '4-2' }, { name: 'Overall', type: 'total', summary: '7-6' }];
+    b.records = [{ name: 'Home', type: 'home', summary: '3-3' }];
+    const [g] = espn.normalize(p, 'NFL', 'football/nfl');
+    assert.deepEqual(g.venue, { name: 'Lambeau Field', city: 'Green Bay' });
+    assert.deepEqual(g.competitors.map(x => x.record), ['7-6', '3-3'], 'the total entry, else the first');
+    // absent: no records (never a 0-0 made up), no city, no venue
+    delete a.records; b.records = [{ type: 'total', summary: '' }];
+    delete c.venue.address;
+    const [bare] = espn.normalize(p, 'NFL', 'football/nfl');
+    assert.deepEqual(bare.competitors.map(x => 'record' in x), [false, false]);
+    assert.deepEqual(bare.venue, { name: 'Lambeau Field', city: null });
+    delete c.venue;
+    assert.equal(espn.normalize(p, 'NFL', 'football/nfl')[0].venue, null);
+
+    const s = store();
+    s.ingest([{ ...g, start: NOW + H }], NOW - 3 * H);
+    const cardFor = (opts = {}) => dashboard.buildDashboard(s, { now: NOW, userId: '1', events: [], league: 'NFL', ...opts }).games.find(x => x.id === g.id);
+    const shown = cardFor();
+    assert.deepEqual(shown.venue, { name: 'Lambeau Field', city: 'Green Bay' });
+    assert.deepEqual(shown.competitors.map(x => x.record), ['7-6', '3-3']);
+    s.updatePreferences('1', { avoidSpoilers: true, revision: 0 });
+    const avoided = cardFor();
+    assert.deepEqual(avoided.competitors.map(x => 'record' in x), [false, false], 'Avoid spoilers: no record');
+    assert.deepEqual(avoided.venue, { name: 'Lambeau Field', city: 'Green Bay' }, 'the venue is no spoiler');
+    assert.deepEqual(cardFor({ spoilerFree: false }).competitors.map(x => x.record), ['7-6', '3-3'], 'the household switch off');
+    s.updatePreferences('1', { avoidSpoilers: false, revision: 1 });
+    // the game is played and ends: the record ESPN now gives counts it, so a delayed card still live shows none
+    const live = { ...g, start: NOW - 2 * H, snapshot: { state: 'live', progress: { period: 4 }, scores: ['20', '17'], situation: null } };
+    s.ingest([live], NOW - 100000);
+    assert.deepEqual(cardFor().competitors.map(x => x.record), ['7-6', '3-3'], 'live, nothing final seen: the record before the game');
+    const ended = structuredClone(live);
+    ended.snapshot = { state: 'finished', progress: {}, scores: ['27', '17'], situation: null };
+    ended.competitors = ended.competitors.map((x, i) => ({ ...x, record: ['8-6', '3-4'][i] }));
+    s.ingest([ended], NOW - 30000);
+    const behind = cardFor(); // the account's 90 s delay: still live
+    assert.equal(behind.status, 'live');
+    assert.deepEqual(behind.competitors.map(x => 'record' in x), [false, false]);
+    assert.deepEqual(cardFor({ now: NOW + 5 * 60000 }).competitors.map(x => x.record), ['8-6', '3-4'], 'once final on the card');
+});
+
 // A final that started on the household's yesterday (Melbourne) and ended within the hour was drawn `unknown`, with no
 // result, from local midnight until it dropped off (the #235 vanishing result, kept only for games that started today).
 test('#235: just after local midnight, a final from last evening keeps its result while it is recent', () => {

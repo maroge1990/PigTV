@@ -74,7 +74,8 @@
       },
       "start": 1793487300000,
       "status": "live",
-      "title": "Packers v Bears"
+      "title": "Packers v Bears",
+      "venue": null
     },
     {
       "availability": "matched",
@@ -131,7 +132,8 @@
       "session": null,
       "start": 1793491500000,
       "status": "scheduled",
-      "title": "Kansas City Chiefs v Buffalo Bills"
+      "title": "Kansas City Chiefs v Buffalo Bills",
+      "venue": null
     },
     {
       "availability": "matched",
@@ -160,12 +162,14 @@
         {
           "id": "1",
           "logo": null,
-          "name": "Collingwood"
+          "name": "Collingwood",
+          "record": "10-3"
         },
         {
           "id": "2",
           "logo": null,
-          "name": "Carlton"
+          "name": "Carlton",
+          "record": "6-7"
         }
       ],
       "end": null,
@@ -199,7 +203,11 @@
       "stage": "Round 20",
       "start": 1793502000000,
       "status": "scheduled",
-      "title": "Collingwood v Carlton"
+      "title": "Collingwood v Carlton",
+      "venue": {
+        "city": "Melbourne",
+        "name": "Melbourne Cricket Ground"
+      }
     },
     {
       "availability": "unmatched",
@@ -221,7 +229,8 @@
       "session": "Race",
       "start": 1793584500000,
       "status": "scheduled",
-      "title": "Grand Prix"
+      "title": "Grand Prix",
+      "venue": null
     }
   ],
   "hero": {

@@ -677,6 +677,32 @@ test('front: the recording schedules unreadable: no game carries scores or a sit
     } finally { engine.listScheduled = real; }
 });
 
+// O4 (C-R additive): a card's venue and each side's ESPN record; the record never with spoilers avoided (the account's
+// spoiler-free switch) nor on a card whose result is withheld (here: the schedules unreadable).
+test('front: O4 venue and records on a card; no record when spoiler-free or when the result is withheld', async () => {
+    clearGames();
+    const now = Date.now(), gid = 'espn:football/nfl:521';
+    const sides = [{ ...team('9', 'Packers'), record: '7-6' }, { ...team('3', 'Bears'), record: '4-9' }];
+    dashboard.store().ingest([game(gid, 'NFL', now + 2 * H, sides, { state: 'scheduled', progress: {}, scores: null, situation: null },
+        { venue: { name: 'Lambeau Field', city: 'Green Bay' } })], now - 100000);
+    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
+    const engine = load('services/recordingEngine');
+    const real = engine.listScheduled;
+    try {
+        const shown = (await front()).games.find(g => g.id === gid);
+        assert.deepEqual(shown.venue, { name: 'Lambeau Field', city: 'Green Bay' });
+        assert.deepEqual(shown.competitors.map(c => c.record), ['7-6', '4-9']);
+        assert.equal((await call('/api/sports/pages/preferences', { spoilerFree: true })).status, 200);
+        const avoided = (await front()).games.find(g => g.id === gid);
+        assert.deepEqual(avoided.competitors.map(c => 'record' in c), [false, false], 'spoiler-free: no record');
+        assert.deepEqual(avoided.venue, { name: 'Lambeau Field', city: 'Green Bay' });
+        assert.equal((await call('/api/sports/pages/preferences', { spoilerFree: false })).status, 200);
+        engine.listScheduled = () => { throw new Error('database is locked'); };
+        const held = (await front()).games.find(g => g.id === gid);
+        assert.deepEqual(held.competitors.map(c => 'record' in c), [false, false], 'withheld: no record');
+    } finally { engine.listScheduled = real; }
+});
+
 // Codex on r50-mainfix (high): a finished game whose linked replay is inside its pre-padding, on a channel the card does
 // not show, with no recording: the card carries the recording and no score (sportDue, as the pages and banners).
 test('front: a due linked replay on another channel, no recording: the final card has no score and carries the recording', async () => {

@@ -627,6 +627,13 @@ They answer `Cache-Control: private, no-store`; no shared response cache or clie
   and `observedAt` may be null. `competitors` are `{id,name,logo}`, plus `abbreviation` (ESPN's team code, `"ARI"`; since 0788, #334, absent when unknown); logos use the existing cached `/api/logo/<key>` route.
   Since 1.4.0 a card may carry `stage`: the game's stage in ESPN's words (`"Round 20"`, `"3rd Test"`, a cup's
   `"Semifinals - 1st Leg"`), absent when ESPN gives none (C-Z's `stage` rules).
+  Since 1.4.3 (O4, additive, no flag) every card carries `venue`: `{ name ("Lambeau Field"), city ("Green Bay") | null }`
+  from ESPN's scoreboard, or null when ESPN names none (a guide-only card, a feed with no venue, a game stored before);
+  and a competitor may carry `record`: ESPN's overall record string as ESPN words it (`"7-6"`, `"5-2-3"`; its `total`
+  entry, else its first), absent when ESPN gives none (never one made up, never `"0-0"` of ours). `record` is absent
+  for an account that avoids spoilers (`avoidSpoilers`; C-R: the household's `spoilerFree`), on a card whose result is
+  withheld (C-R's recordings rule), and while the card is behind a final the server has already seen or its state is
+  not known (ESPN's record counts the game once it ends). Clients show it as given and need no spoiler check of their own.
   F1 competitors are empty: its title/session/circuit identify the event; it never carries positions, scores or timing.
 - Source-qualified game IDs remain stable across score updates; they are not playback handles. `events` contains
   matched C-I `{id,start,end}` references for the existing details/record workflow. `channels` uses C-I's channel shape,
@@ -938,7 +945,8 @@ turns it off) and C-I's guide events. The legacy C-O routes and `features.sports
     is (names, aliases, abbreviations); absent for a driver or a game with no followed side. Clients star those sides.
 - Badges: `competitors[].logo` is a logo-cache path when the feed has one; the client shows it beside every score and
   team name, the monogram disc only as a fallback. `competitors[].abbreviation` (C-O, #334) is the team code a score bug
-  shows; absent when unknown, when a client uses the name's first three letters. The hero band's backdrop is the F1 circuit map (C-P `info.map`) for a
+  shows; absent when unknown, when a client uses the name's first three letters. A card's `venue` and
+  `competitors[].record` are C-O's (1.4.3, O4: the record absent when spoiler-free or the result withheld). The hero band's backdrop is the F1 circuit map (C-P `info.map`) for a
   race, else the hero team's badge, faded.
 - Following (0381): `GET/PUT /api/sports/pages/preferences` becomes `{ spoilerFree, sports: [league, …], teams: {
   [league]: [name, …] }, following: { F1, NFL } }`. `sports` is the ordered list of followed sports (canonical league

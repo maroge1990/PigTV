@@ -47,6 +47,21 @@ function misfiledIds(json, league, source) {
     return json.events.slice(0, 1000).flatMap(e => (Array.isArray(e?.competitions) ? e.competitions.slice(0, 12) : [])
         .filter(c => c && id(c.id) && misfiled(c, league)).map(c => `espn:${source}:${c.id}`));
 }
+/** O4: an ESPN venue as { name, city } (city null when ESPN gives none), or null with no name. */
+function venueOf(v) {
+    const name = text(v?.fullName, 120);
+    return name ? { name, city: text(v?.address?.city, 80) || null } : null;
+}
+/**
+ * O4: a competitor's record as ESPN words it (`records[]`' overall entry, type "total", else the first one's
+ * `summary`: "7-6", "5-2-3"), or null. Only ESPN's string, never one made here.
+ */
+function recordOf(t) {
+    const list = Array.isArray(t?.records) ? t.records.filter(r => r && typeof r === 'object') : [];
+    const entry = list.find(r => r.type === 'total') || list[0];
+    const summary = text(entry?.summary, 24);
+    return /^\d{1,3}(?:-\d{1,3}){1,3}$/.test(summary) ? summary : null;
+}
 /** The event as sportStage reads it: its own week and season type, else the scoreboard's (its root). */
 const stageEvent = (e, json) => ({ ...e, week: e.week ?? json?.week, seasonType: e.seasonType ?? e.season ?? json?.season });
 function normalize(json, league, source) {
@@ -73,7 +88,9 @@ function normalize(json, league, source) {
                 // #334 (C-O additive): ESPN's team code ("ARI"), what a score bug shows; absent when ESPN gives none
                 ...(text(t.team.abbreviation, 12) ? { abbreviation: text(t.team.abbreviation, 12) } : {}),
                 // #223: a team schedule's competitors carry `logos`, not `logo`
-                logo: logo(t.team.logo) || (Array.isArray(t.team.logos) ? logo(t.team.logos[0]?.href) : null)
+                logo: logo(t.team.logo) || (Array.isArray(t.team.logos) ? logo(t.team.logos[0]?.href) : null),
+                // O4 (C-O/C-R additive): ESPN's own record line ("7-6"), absent when ESPN gives none
+                ...(recordOf(t) ? { record: recordOf(t) } : {})
             }));
             if (competitors.some(t => !t.name) || (competitors.length && competitors[0].id === competitors[1].id)) continue;
             const [state, breakLabel] = statusOf(c, league);
@@ -130,6 +147,8 @@ function normalize(json, league, source) {
                 ...(league !== 'F1' && stageOf(stageEvent(e, json), c, source) ? { stage: stageOf(stageEvent(e, json), c, source) } : {}),
                 format, title:league === 'F1' ? text(e.name) : competitors.map(t => t.name).join(' v '), competitors, session,
                 circuit:league === 'F1' ? { name:text(e.circuit?.fullName), city:text(e.circuit?.address?.city), country:text(e.circuit?.address?.country) } : null,
+                // O4 (C-O/C-R additive): the competition's ground, ESPN's words: { name, city|null }, null when ESPN names none
+                venue:venueOf(c.venue),
                 snapshot:{ state, ...(breakLabel ? { breakLabel } : {}), progress, scores, situation:Object.keys(situation).length ? situation : null,
                     espn:pageFacts(c, league, source, sides) }
             });
