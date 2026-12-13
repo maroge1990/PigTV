@@ -253,5 +253,8 @@ test('#380: a game rule waits only while its game can still be scheduled (cancel
     assert.equal((await call('PUT', `/api/recordings/rules/${b.id}`, { enabled: false })).body.enabled, false);
     const on = await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gone });
     assert.deepEqual([on.body.id, on.body.enabled], [b.id, true]);
+    // 1045: Record again after the viewer cancelled what the rule made: re-armed (its hits cleared), waiting again
+    assert.equal(on.body.waiting, true, 'asked for again: it waits, and records, as it says');
+    sqlite.getDb().prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, ?)').run(b.id, `game:${gone}`, null, NOW);
     assert.deepEqual([...rules.gameRules().entries()].filter(([g]) => g === off || g === gone), [[off, { id: a.id, waiting: false }], [gone, { id: b.id, waiting: false }]]);
 });

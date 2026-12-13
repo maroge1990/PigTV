@@ -163,6 +163,11 @@ function create(body, userId = null) {
             // 1043 (Codex round 2 on Apple 1.4.2): Record on a game whose rule was switched off switches it on, never a
             // success that leaves it off
             db().prepare(`UPDATE recording_rules SET enabled = 1 WHERE id = ? AND enabled = 0`).run(one.id);
+            // 1045 (Apple 1.4.2 Codex fix check, high): Record again on a game whose schedule the viewer cancelled is
+            // the viewer asking for it again: the rule's hits (which keep a cancelled schedule from being made again)
+            // are cleared while nothing is scheduled, so the rule waits, and records, as it says
+            const active = db().prepare(`SELECT COUNT(*) AS n FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'recording')`).get(one.id).n;
+            if (active === 0) db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(one.id);
             return { rule: get(one.id), existing: true };
         }
     }
