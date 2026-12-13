@@ -311,3 +311,31 @@ test('1.4.3 item 19: a game rule from a followed team\'s schedule alone waits, i
         assert.equal(rules.get(made.body.id), null);
     } finally { banners.scheduleGame = original; }
 });
+
+// 1.4.3 item 19, Codex round 1 (high): an EPL-only Arsenal follow can make a rule for an FA Cup tie from the soccer/all
+// team schedule, but the collector read only the followed leagues, so the catalogue never got the game and the rule
+// waited until it expired. An enabled schedule-made rule's league is now collected (sportsFixtures.neededLeagues).
+test('1.4.3 item 19 (Codex high): a schedule-made rule\'s cup tie is collected, so the catalogue reaches its game', async () => {
+    const rules = load('services/recordingRules');
+    const fixtures = load('services/sportsFixtures');
+    prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
+    const start = NOW + 30 * H, gid = 'espn:soccer/eng.fa:740001';
+    assert.equal(fixtures.neededLeagues().has('FA Cup'), false, 'nobody follows the FA Cup');
+    const made = rules.create({ kind: 'game', gameId: gid }, user.id, { scheduled: { id: gid, league: 'FA Cup', start, status: 'scheduled',
+        title: 'Arsenal v Crystal Palace' } });
+    assert.ok(made.rule, JSON.stringify(made));
+    assert.equal(dashboard.store().game(gid), null);
+    const tie = { id: '740001', date: new Date(start).toISOString(), status: { type: { state: 'pre' } },
+        competitors: [{ homeAway: 'home', team: { id: '359', displayName: 'Arsenal' } }, { homeAway: 'away', team: { id: '384', displayName: 'Crystal Palace' } }] };
+    const asked = [];
+    const collector = dashboard.createCollector({ store: dashboard.store(), enabled: () => true, every: () => null, busy: () => false,
+        windowDemand: () => false, recordFeed: () => {}, feedGames: async () => ({ ok: true, observedAt: Date.now(), games: [] }),
+        fetchJson: async (url) => { asked.push(url); return url.includes('/soccer/eng.fa/') ? { events: [{ id: '740001', date: tie.date, competitions: [tie] }] } : { events: [] }; } });
+    try { await collector.refresh(); } finally { collector.stop(); }
+    assert.ok(asked.some(u => u.includes('/soccer/eng.fa/')), 'the FA Cup is read');
+    assert.equal(dashboard.store().game(gid)?.start, start, 'the catalogue holds the tie');
+    assert.equal(rules.get(made.rule.id).gameStart, start);
+    assert.equal(fixtures.neededLeagues(undefined, { rules: false }).has('FA Cup'), false, 'the C-O shelves: followed leagues only');
+    rules.remove(made.rule.id);
+    assert.equal(fixtures.neededLeagues().has('FA Cup'), false, 'no rule: not read');
+});

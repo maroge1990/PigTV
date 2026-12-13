@@ -73,7 +73,7 @@ router.get('/dashboard', dashboardEnabled, async (req, res) => {
         const now = Date.now();
         const cached = await sportsEvents.eventsResponse({ hours: 72, userId: req.user.id, now, decorateChannels });
         const fixtures = require('../services/sportsFixtures');
-        const leagues = fixtures.neededLeagues();
+        const leagues = fixtures.neededLeagues(undefined, { rules: false }); // the followed leagues' shelves, never a rule's
         // #191: a live game's airings that ended within the overrun window (sportOverrun.js) keep its channels.
         const endedEvents = await sportsEvents.endedEvents({ leagues, userId: req.user.id, now, decorateChannels });
         const response = await dashboard.response({ eventsBody: cached.body, options: { now,
