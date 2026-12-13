@@ -8,8 +8,10 @@ elements are in [`DESIGN.md`](DESIGN.md) and [`DECISIONS.md`](DECISIONS.md) (D-8
 first). "Spec'd" = decided but unbuilt. **Boards** name the mock-up files in the project's shared design folder (not in
 this repo); the specs there (`*/SPEC.md`) are the detail behind each row.
 **Basis:** the specs and each build's shipping notes, moved here from the project ledger on 13 Dec 2026. Statuses for
-iPhone, iPad and web are not checked against code: each device's parity audit (ROADMAP › Parity, step 1) confirms them.
-**iPad note:** iPad landscape reuses the Apple TV Sport page, so Sport items follow it once built there (still checked).
+iPhone and web are not checked against code: each device's parity audit (ROADMAP › Parity, step 1) confirms them.
+The iPad column was checked against PigTV-Swift main 2a4807b on 14 Dec (code only; see the iPad audit below); "check on
+screen" cells wait for the simulator screenshots.
+**iPad note:** iPad landscape reuses the Apple TV Sport page in code, but it is a different screen size: every area still gets a design check at iPad sizes, landscape included (Mark, 14 Dec), and may take its own approach.
 
 ## Rules for build threads
 A build that ships a design change updates this file in its own commit: flip the status cells, add any element it
@@ -21,23 +23,23 @@ touched that is not listed, and append to the deviations log (bottom) anything t
 
 | # | Element | Source / build | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|---|
-| S1 | Live = red dot + red text, no "LIVE" badges anywhere | round 49 | spec'd (Sport build, 504/510 era) | to audit: Sport rows' red LIVE, banner live tiles | same | web search `.search-badge-live`; web Sport already complies | sport-pages-review/round49/ |
-| S2 | Off-screen peeks narrow (28 px), dimmed 45 % | round 49 | spec'd | follow-card peeks: not started | not started | N/A (no peeks) | round49/ |
+| S1 | Live = red dot + red text, no "LIVE" badges anywhere | round 49 | spec'd (Sport build, 504/510 era) | to audit: Sport rows' red LIVE, banner live tiles | shipped in shared code (programme tags, Sport rows); portrait cards: check on screen | web search `.search-badge-live`; web Sport already complies | sport-pages-review/round49/ |
+| S2 | Off-screen peeks narrow (28 px), dimmed 45 % | round 49 | spec'd | follow-card peeks: not started | check on screen (portrait follow cards) | N/A (no peeks) | round49/ |
 | S3 | Sport chips keep league colours; red = live only | round 49 | kept | kept | kept | kept | round49/ |
-| S4 | Follow = pink fill/tint + ★ after the name, no outline | round 49 | spec'd | cards and rows: not started (rows partly) | not started | DESIGN.md D-43/D-84 still say outline: not started | round49/ |
+| S4 | Follow = pink fill/tint + ★ after the name, no outline | round 49 | spec'd | cards and rows: not started (rows partly) | partly: Sport cards, rows, sport pages and portrait cards have tint + ★ (shared); follow cards: check | DESIGN.md D-43/D-84 still say outline: not started | round49/ |
 | S5 | tvOS buttons translucent white at rest, rose only focused (PigPrimaryButtonStyle) | round 49 | spec'd | N/A (touch keeps one rose button) | N/A | N/A | round49/ |
-| S6 | Text on coloured banners solid white | round 49 | spec'd | to audit | to audit | to audit | round49/ |
-| S7 | Only focus draws a ring; state via fill, dots, stars | round 49 | spec'd | iPad "pink outline selection" becomes rose tint: not started | same | check hover outlines | round49/ |
-| S8 | Spare height becomes even section gaps | round 49 | spec'd | N/A | follows TV | not started | round49/ |
-| S9 | Favourite channels wear tint + ★ | round 54 | spec'd | not started | not started | not started | N-RULES-VERDICT.md |
+| S6 | Text on coloured banners solid white | round 49 | spec'd | to audit | check on screen | to audit | round49/ |
+| S7 | Only focus draws a ring; state via fill, dots, stars | round 49 | spec'd | iPad "pink outline selection" becomes rose tint: not started | complies in code: rings only on keyboard/pointer focus, selection is the rose tint | check hover outlines | round49/ |
+| S8 | Spare height becomes even section gaps | round 49 | spec'd | N/A | landscape Sport follows TV; other tabs: check on screen | not started | round49/ |
+| S9 | Favourite channels wear tint + ★ | round 54 | spec'd | not started | Guide rows shipped (shared tint + ★); other channel lists: check | not started | N-RULES-VERDICT.md |
 | S10 | TV player pills rose when focused | round 54 | shipped 1.3.0 | N/A | N/A | N/A | player-review/round2/PFinal.png |
-| S11 | Nav rows show the open item with rose tint; list choices use ✓ | round 54 | spec'd | not started | not started | not started | N-RULES-VERDICT.md |
-| S12 | Translucent fill 10 % white dark / 6 % black light (player rest fill is 18 % today) | round 54 | spec'd; 1.3.0 uses 18 % in buttons: confirm | not started | not started | not started | — |
+| S11 | Nav rows show the open item with rose tint; list choices use ✓ | round 54 | spec'd | not started | partly: Settings rows tint when chosen; ✓ in lists not checked | not started | N-RULES-VERDICT.md |
+| S12 | Translucent fill 10 % white dark / 6 % black light (player rest fill is 18 % today) | round 54 | spec'd; 1.3.0 uses 18 % in buttons: confirm | not started | not started (check fills on screen) | not started | — |
 | S13 | Web Guide copies the TV: rose now-pill, darker elapsed part | round 54 | N/A (is the source) | N/A | N/A | not started | N-RULES-VERDICT.md |
-| S14 | Any list of games (incl. the player's) uses the Sport game row | round 54 | shipped 1.3.0 (player) | not started | not started | not started | player-review/round2/PAgreed2.png |
-| S15 | Unavailable channel = grey dot + words | round 54 | spec'd | not started | not started | not started | N-RULES-VERDICT.md |
-| R | Recording dots rose (ring/filled/half), not red | consistency rules | spec'd | not started | not started | web Sport `.rmark` + DESIGN.md say red: not started | consistency-rules.md |
-| St | Standing rule: visual cues over words, no hint text (12 Dec) | Mark 12 Dec | applies to all new screens; BUILD2 §5 hint line "Hold Select…" is superseded | apply when each screen is mocked | same | same | — |
+| S14 | Any list of games (incl. the player's) uses the Sport game row | round 54 | shipped 1.3.0 (player) | not started | shipped: the touch player's Live games panel uses the shared `PlayerGameRow` | not started | player-review/round2/PAgreed2.png |
+| S15 | Unavailable channel = grey dot + words | round 54 | spec'd | not started | not started: no grey-dot unavailable state in the iOS code | not started | N-RULES-VERDICT.md |
+| R | Recording dots rose (ring/filled/half), not red | consistency rules | spec'd | not started | shipped: shared `PigRecordingMark`; check each screen | web Sport `.rmark` + DESIGN.md say red: not started | consistency-rules.md |
+| St | Standing rule: visual cues over words, no hint text (12 Dec) | Mark 12 Dec | applies to all new screens; BUILD2 §5 hint line "Hold Select…" is superseded | apply when each screen is mocked | check each screen for hint lines | same | — |
 
 ## B. TV Guide, Recordings, Settings rules N1–N12 (tv-pages-review/TV-TABS-DECISIONS.md)
 Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md win (N1, N3, N6, N9, N11, N12 changed; none dropped).
@@ -45,66 +47,66 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
 | F1 | Header: pig 66 + Sport-style header on tab roots. **Superseded in 1.1.0 by D2/D3: no header row, pig in the corner.** | superseded | unchanged | unchanged | unchanged | tv-pages-review/round53/ |
-| F2 | Guide: display-only details panel above the grid (x 1270–1840) | 1.2.0 restyles (C8/C10) | N/A (not mocked) | not mocked | not mocked | round53/R53F2* |
-| F3 | Guide time: day strip chips (Now, Tonight, Tomorrow…), rec dots (REMOVED 1.4.2: labels only) | 1.2.0 (C8: one-line chips 206x62) | not mocked | not mocked | not mocked | GC7Symmetry.png |
-| F4 | Recordings: 116 pt two-line rows, 2 columns, status column, rec mark top-right, "All N ›", banner hero | shipped 1.1.0 (hero at y 140) | not mocked | not mocked | not mocked | round53/R53F4* |
+| F2 | Guide: display-only details panel above the grid (x 1270–1840) | 1.2.0 restyles (C8/C10) | N/A (not mocked) | not started (details panel is tvOS only) | not mocked | round53/R53F2* |
+| F3 | Guide time: day strip chips (Now, Tonight, Tomorrow…), rec dots (REMOVED 1.4.2: labels only) | 1.2.0 (C8: one-line chips 206x62) | not mocked | not started (day strip is tvOS only) | not mocked | GC7Symmetry.png |
+| F4 | Recordings: 116 pt two-line rows, 2 columns, status column, rec mark top-right, "All N ›", banner hero | shipped 1.1.0 (hero at y 140) | not mocked | not started (iPad keeps the 1.0 Recordings home) | not mocked | round53/R53F4* |
 | F5 | Settings: summary on focus, Select opens | shipped | N/A | N/A | N/A | round53/R53F5* |
 | F6 | Record page: centred card, rose-tint chosen option, no Cancel on TV | shipped | N/A (Cancel stays on touch) | N/A | N/A | round53/R53F6* |
-| N2 | Sentence case, no tracking, no capital labels | spec'd | to audit | to audit | to audit | — |
-| N7 | Red only while on air; future "live" flag = grey, no dot | spec'd | to audit | to audit | to audit | — |
-| N9 | State in status column, never a pill after a title | spec'd | to audit | to audit | to audit | — |
+| N2 | Sentence case, no tracking, no capital labels | spec'd | to audit | not started: iOS kickers and eyebrows are still capitals with tracking (Recordings, On now, Scheduled, Record page, detail eyebrow, sign-in, cricket) | to audit | — |
+| N7 | Red only while on air; future "live" flag = grey, no dot | spec'd | to audit | partly: programme tags shared (grey words before air); rest: check | to audit | — |
+| N9 | State in status column, never a pill after a title | spec'd | to audit | check on screen | to audit | — |
 | N10 | One TV button size: 26 semibold, 56 high | spec'd | N/A | N/A | N/A | — |
-| N11 | Empty/error states = hero-slot card (title, one line, one button) | spec'd | not started | not started | not started | AgreedStTV*.png |
-| N3/N4/N5/N8/N12 | Row heights, arrival focus, no drawn Back, one route per action, nothing twice | TV-specific | N/A mostly; N8/N12 check on touch | check | check | — |
-| UHD/SD | Badges neutral (white 10 % fill), not solid rose | spec'd | not started | not started | not started | TV-TABS-DECISIONS.md |
+| N11 | Empty/error states = hero-slot card (title, one line, one button) | spec'd | not started | check on screen | not started | AgreedStTV*.png |
+| N3/N4/N5/N8/N12 | Row heights, arrival focus, no drawn Back, one route per action, nothing twice | TV-specific | N/A mostly; N8/N12 check on touch | check on screen | check | — |
+| UHD/SD | Badges neutral (white 10 % fill), not solid rose | spec'd | not started | check on screen | not started | TV-TABS-DECISIONS.md |
 
 ## C. 1.1.0 (build 2 design, shipped on Apple TV) — sport-504/build2/BUILD2-SPEC.md
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| D1 | Sport home sections rule 48: live sports first, then qualifying (live or within 12 h) in priority order, rest in More with next date, max 4. **All platforms.** | shipped (server `sportFront` order) | server order: done by server; client check not started | follows | server order: web check not started | Q1Order.png |
-| D2 | No page header row on main pages; content at y 140 | shipped | N/A (unchanged) | N/A | N/A | — |
-| D3/D4 | Pig in the top-left corner (PigCornerMark); splash lands on it | shipped | N/A | N/A | N/A | — |
-| D5 | Search is its own tab (Sport · Guide · Recordings · Search · Settings) | shipped | iPhone has its own search: N/A | N/A | web keeps top-bar search | Q5Search.png |
-| D6 | Sport home games: one taller row, live first, divider, then starting soon; tiles 170 | shipped | not started | follows TV (check) | N/A | Q3Rows.png |
-| D7 | Scores control removed from Sport home; Settings › Sport › Scores only | shipped | remove the Scores pill if present: not started | follows | remove if present: not started | Q4Scores.png (superseded) |
-| D8 | Search tab: keyboard, filter pills with counts, ranked 84 rows, recents | shipped | N/A | N/A | optional later: pills on web results | Q5Search.png |
-| D9/D12 | Banner carousel = one strip of solid cards moved as one piece | shipped | not started | iPad keeps swipe: check solid-card feel | N/A | motion/M2Banner.* |
-| D10/D14 | Reorder sports on TV Settings: hold Select, Up/Down, Select drops, Menu cancels | shipped (hint line superseded by standing rule) | iPhone already has sport-order API: N/A | N/A | N/A | motion/M4Reorder.* |
+| D1 | Sport home sections rule 48: live sports first, then qualifying (live or within 12 h) in priority order, rest in More with next date, max 4. **All platforms.** | shipped (server `sportFront` order) | server order: done by server; client check not started | free from the server: landscape is the TV page; portrait phone page keeps server order | server order: web check not started | Q1Order.png |
+| D2 | No page header row on main pages; content at y 140 | shipped | N/A (unchanged) | not started: iPad keeps its header row (`SportTabHeader`, `PigPageHeader`); needs a decision | N/A | — |
+| D3/D4 | Pig in the top-left corner (PigCornerMark); splash lands on it | shipped | N/A | not started: corner pig is tvOS only; decide with D2 | N/A | — |
+| D5 | Search is its own tab (Sport · Guide · Recordings · Search · Settings) | shipped | iPhone has its own search: N/A | not started: Search is the header magnifier page, no Search tab; needs a decision | web keeps top-bar search | Q5Search.png |
+| D6 | Sport home games: one taller row, live first, divider, then starting soon; tiles 170 | shipped | not started | landscape shipped (shared row, rest tiles); portrait = phone page (3 games, live first) | N/A | Q3Rows.png |
+| D7 | Scores control removed from Sport home; Settings › Sport › Scores only | shipped | remove the Scores pill if present: not started | shipped (no Scores chip) | remove if present: not started | Q4Scores.png (superseded) |
+| D8 | Search tab: keyboard, filter pills with counts, ranked 84 rows, recents | shipped | N/A | not started (with D5) | optional later: pills on web results | Q5Search.png |
+| D9/D12 | Banner carousel = one strip of solid cards moved as one piece | shipped | not started | check on screen (swipe kept) | N/A | motion/M2Banner.* |
+| D10/D14 | Reorder sports on TV Settings: hold Select, Up/Down, Select drops, Menu cancels | shipped (hint line superseded by standing rule) | iPhone already has sport-order API: N/A | N/A: iOS Settings › Sport reorders with drag handles | N/A | motion/M4Reorder.* |
 | D11 | Tab switches: full-page push, 0.5 s; pig/bar/background still | shipped | N/A | N/A | N/A | motion/M1Nav.* |
 | D13 | Tile focus lift in place — **replaced by 1.4.0 D1 on Sport home** | superseded | N/A | N/A | N/A | motion/M3Tiles.* |
-| Srch | Search tab filter pills (All/Teams/Games/Recordings/Channels) | shipped | not started | N/A | optional | Q5Search.png |
+| Srch | Search tab filter pills (All/Teams/Games/Recordings/Channels) | shipped | not started | not started (with D5) | optional | Q5Search.png |
 
 ## D. 1.2.0 Guide categories — guide-categories/SPEC.md (shipped on Apple TV, TestFlight 1.2.0 (411) from tf/535, server 1025-1028)
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| C1 | Hide = hide from my Guide (Search/Sport/favourites/recordings ignore it) | shipped | menu picker reads hidden set: not started | not started | not started | round1/GC1Remove.png |
-| C2 | Per-account, synced to all devices (server table + `PUT /api/me/guide-categories`) | shipped (server + TV) | server serves it; client not started | same | same | GC2Whose.png |
+| C1 | Hide = hide from my Guide (Search/Sport/favourites/recordings ignore it) | shipped | menu picker reads hidden set: not started | not started: iOS keeps every category (`setCategories` ignores hidden) | not started | round1/GC1Remove.png |
+| C2 | Per-account, synced to all devices (server table + `PUT /api/me/guide-categories`) | shipped (server + TV) | server serves it; client not started | not started (server ready) | same | GC2Whose.png |
 | C3 | TV only shows/hides; adding stays web admin Sources | shipped | same | same | admin unchanged | GC3Add.png |
-| C4 | Category button + list card replaces the pill line | shipped | keeps Menu picker (+ "Edit categories…" at bottom): not mocked | Category button + popover: not mocked | not mocked | GC4Look.png |
-| C5 | Settings › TV Guide › Categories page; "Edit categories…" jumps to it | shipped | not mocked | not mocked | web account settings beside Sport: not mocked | GC5Where.png |
-| C6 | Full reorder (hold Select); All and Favourites stay first | shipped | not mocked (touch drag) | not mocked | not mocked | GC6Order.png |
+| C4 | Category button + list card replaces the pill line | shipped | keeps Menu picker (+ "Edit categories…" at bottom): not mocked | not started, not mocked | not mocked | GC4Look.png |
+| C5 | Settings › TV Guide › Categories page; "Edit categories…" jumps to it | shipped | not mocked | not started, not mocked (Settings page is tvOS only) | web account settings beside Sport: not mocked | GC5Where.png |
+| C6 | Full reorder (hold Select); All and Favourites stay first | shipped | not mocked (touch drag) | not mocked (touch drag) | not mocked | GC6Order.png |
 | C8 | Top band: two equal halves, rows 62 high, grid from 374 | shipped | N/A | N/A | N/A | round2/GC7Symmetry.png |
 | C10 | Details panel = artwork + story (16:9 fill, 3:4 poster over blurred copy, logo tile fallback) | shipped | not mocked | not mocked | web Guide not mocked | round2/GC9Content.png, GCArtExamples.png |
 | C9 | No hint text on these screens | shipped | — | — | — | — |
-| Fil | Stored guide filter falls back to All when its category is hidden | shipped | on every device | same | same | — |
-| Dup | "Sport" chip: one row after Favourites, members not listed twice | shipped | check | check | check | — |
+| Fil | Stored guide filter falls back to All when its category is hidden | shipped | on every device | not started | same | — |
+| Dup | "Sport" chip: one row after Favourites, members not listed twice | shipped | check | not started | check | — |
 | Agreed | Agreed screens | — | — | — | — | guide-categories/agreed/GCBoardAgreed.png |
 
 ## E. 1.3.0 Players — player-review/SPEC.md (shipped on Apple TV, TestFlight 1.3.0 (412) from tf/536, server 1029)
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| P-D1 | Switcher: short stack bottom-left, ring + lift cursor, one peek each side (scores on game peeks if Scores on) | shipped | not mocked | not mocked | not mocked | round1/PQ1bSwitch.png |
-| P-D2 | Sport player: only "Live games" + "This game"; Live TV: channel stack; Recordings: none | shipped | not mocked | not mocked | not mocked | round2/PAgreed2.png |
+| P-D1 | Switcher: short stack bottom-left, ring + lift cursor, one peek each side (scores on game peeks if Scores on) | shipped | not mocked | not mocked: iPad has the touch chrome and a side Channels panel | not mocked | round1/PQ1bSwitch.png |
+| P-D2 | Sport player: only "Live games" + "This game"; Live TV: channel stack; Recordings: none | shipped | not mocked | partly: Sport plays already have Live games and Other channels (#334, #348) | not mocked | round2/PAgreed2.png |
 | P-D3 | 3 rows (open question: 5 when many live) — Mark: always 3 | shipped | — | — | — | — |
-| P-D4 | Liquid Glass surfaces (regular/clear), no black fades | shipped (tvOS 26 `glassEffect`) | iOS 17 target: materials fallback via PigBackDeploy; not mocked | not mocked | web: not mocked | round1/PQ2Glass.png |
+| P-D4 | Liquid Glass surfaces (regular/clear), no black fades | shipped (tvOS 26 `glassEffect`) | iOS 17 target: materials fallback via PigBackDeploy; not mocked | not started: `ultraThinMaterial` panels, no glass | web: not mocked | round1/PQ2Glass.png |
 | P-D5 | Info card sport/general/recordings versions, 290 high, shared grid | shipped | not mocked | not mocked | not mocked | round2/PFinal.png, FinalInfo*.png |
-| P-D6 | Apple-style FF/RW + scrub thumbnails; extras: auto-skip, Go to live | shipped | iOS drags its own bar; gets thumbnails later: not started | same | not started | round1/PQ3Scrub.png |
+| P-D6 | Apple-style FF/RW + scrub thumbnails; extras: auto-skip, Go to live | shipped | iOS drags its own bar; gets thumbnails later: not started | not started: own drag scrub bar, no thumbnails | not started | round1/PQ3Scrub.png |
 | P-D7 | Switcher motion: rises from bottom; sections push sideways | shipped | N/A | N/A | N/A | round2/PQ4Motion.png |
 | Rem | Remote map: Down = info card (Mark's pick), Up = switcher | shipped | N/A | N/A | N/A | — |
-| Thumb | Server recording thumbnail strips (made on finish; old ones on first play) + CLIENT-CONTRACT | shipped (server 1029) | consumes later | consumes later | consumes later | — |
+| Thumb | Server recording thumbnail strips (made on finish; old ones on first play) + CLIENT-CONTRACT | shipped (server 1029) | consumes later | not started: iPad does not request strips | consumes later | — |
 | Rec | Recordings buttons/layout and spoiler "v" slot | shipped | not mocked | not mocked | not mocked | PFinal.png |
 
 ## F. 1.3.1 fixes — testflight-110/FIXES-1.3.1.md (shipped 13 Dec, app 551, server 1034; Apple TV unless noted)
@@ -112,7 +114,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | # | Fix | Apple TV | iPhone | iPad | Web |
 |---|---|---|---|---|---|
 | F1 | Recordings team-logo discs fit the 116 row (disc 44) | shipped | check Recordings rows | check | check |
-| F2 | Recording `teams[{name,logo}]` from the server (missing Real Madrid logo) | shipped (server+client) | benefits via server: client use not started | same | same |
+| F2 | Recording `teams[{name,logo}]` from the server (missing Real Madrid logo) | shipped (server+client) | benefits via server: client use not started | not started (client use) | same |
 | F3 | Sport buttons show "Next …" when sport is in `sections` | shipped | check the same chip logic | follows | check |
 | F4 | Cricket live count uses same associates filter as the row (server predicate) | shipped (server) | gets it free | gets it free | gets it free |
 | F5 | Scores shown on followed cricket game; current innings at rest | shipped | check `miniScores` equivalent | follows | check |
@@ -125,39 +127,72 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| T1 | Game tiles open in place on focus (580 wide); at rest time/clock + coloured competition badge; day only via divider; replaces 1.1.0 D13 | shipped | not started | follows TV | N/A (web unchanged) | testflight-110/T1Tiles.png |
-| Badge | Competition badge 34 pt, 19 heavy, button colour | shipped (check on real TV) | not started | follows | N/A | T3Badge.png |
-| D2 | Banner event wording: "v / at North Melbourne" over "when · where"; competition only if not the usual league | shipped | **decided: same wording on iPhone** | **same on iPad** | **web unchanged** | T2Banner.png |
-| D3 | Banner hero names the stage ("Round 20 · …"); cups/finals only on open tile | shipped | same wording on iPhone | same on iPad | web unchanged | T2Banner.png |
-| Srv | Banner events gain `opponent`, `homeAway`, `stage` (CLIENT-CONTRACT C-Z + golden) | shipped (server) | consumed by iPhone | consumed by iPad | web ignores | — |
-| Clip | Open tile clipped; side column tied to width change (504 item 36) | shipped | N/A | follows | N/A | — |
+| T1 | Game tiles open in place on focus (580 wide); at rest time/clock + coloured competition badge; day only via divider; replaces 1.1.0 D13 | shipped | not started | partly: landscape draws the rest tile; a tile opens only on focus, so on touch it never opens (full names never show): needs a touch translation | N/A (web unchanged) | testflight-110/T1Tiles.png |
+| Badge | Competition badge 34 pt, 19 heavy, button colour | shipped (check on real TV) | not started | shipped at iOS size (22 pt) | N/A | T3Badge.png |
+| D2 | Banner event wording: "v / at North Melbourne" over "when · where"; competition only if not the usual league | shipped | **decided: same wording on iPhone** | shipped (shared banner, 1.4.0) | **web unchanged** | T2Banner.png |
+| D3 | Banner hero names the stage ("Round 20 · …"); cups/finals only on open tile | shipped | same wording on iPhone | shipped (shared banner, 1.4.0) | web unchanged | T2Banner.png |
+| Srv | Banner events gain `opponent`, `homeAway`, `stage` (CLIENT-CONTRACT C-Z + golden) | shipped (server) | consumed by iPhone | consumed | web ignores | — |
+| Clip | Open tile clipped; side column tied to width change (504 item 36) | shipped | N/A | N/A while tiles never open | N/A | — |
 
 ## H. 1.5.0 recording actions — recording-actions/SPEC.md (R1–R6; app 573, server 1042–1046)
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| R1 | One Watch button; asks Resume / Start again (centred card) only when partly watched | shipped | not started | not started | not started | RQ1Ask.png |
-| R2 | Watched / Unwatched on Recordings, the recording page and the Sport banner (flag only, server 1046) | shipped | not started | not started | not started | RFinal.png |
+| R1 | One Watch button; asks Resume / Start again (centred card) only when partly watched | shipped | not started | not started: Play/Resume and Watch from start, with icons | not started | RQ1Ask.png |
+| R2 | Watched / Unwatched on Recordings, the recording page and the Sport banner (flag only, server 1046) | shipped | not started | not started: lists show a "Watched" label only, no toggle | not started | RFinal.png |
 | R3 | Delete on the Sport banner; Find breaks removed | shipped | not started | not started | not started | RFinal.png |
-| R4 | Record pop-up = today's card restyled as a centred pop-up | shipped | N/A (sheet) | check | not started | RQ2Record.png |
+| R4 | Record pop-up = today's card restyled as a centred pop-up | shipped | N/A (sheet) | not started: Record page is a sheet; pop-up or sheet needs a decision | not started | RQ2Record.png |
 | R5 | Programme details buttons: Watch live · Record only (favourite stays on the channel page) | shipped | not started | not started | not started | RQ3Details.png |
-| R6 | The verb is "Watch" everywhere ("Watch from live") | shipped | to audit | to audit | to audit | — |
-| Btn | Buttons in a group are one size and carry no icons (Mark, 13 Dec) | shipped | to audit | to audit | to audit | — |
+| R6 | The verb is "Watch" everywhere ("Watch from live") | shipped | to audit | not started: iOS says Play/Resume | to audit | — |
+| Btn | Buttons in a group are one size and carry no icons (Mark, 13 Dec) | shipped | to audit | not started: iOS action buttons carry icons | to audit | — |
 
 ## I. 1.6.0 Sport open tile, channel chooser and 1.4.3 fixes — sport-open-tile/SPEC.md, channel-chooser/SPEC.md (building)
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| O1 | Open game tile: full names, "stadium · channel" line, rest tile's bottom line kept | building | not started | follows TV | N/A | GC2OpenTileB2.png |
-| O2 | Competition badge and time stay in the same corners at rest and open (no flicker) | building | — | follows | N/A | — |
-| O3 | W-L records where scores sit; hidden live, finished and under Avoid spoilers | building | not started | follows | not started | — |
-| O4 | Server cards gain `venue` and competitor `record` (CLIENT-CONTRACT) | building (server 3.8.0) | consumes later | consumes later | consumes later | — |
-| CC | "Choose a channel" as a pop-up card: equal rows, word-only quality buttons in columns, recommended first with a rose tint | building | N/A (sheet) | check | not started | CC1Chooser.png |
+| O1 | Open game tile: full names, "stadium · channel" line, rest tile's bottom line kept | building | not started | waits on T1's touch translation (tile never opens) | N/A | GC2OpenTileB2.png |
+| O2 | Competition badge and time stay in the same corners at rest and open (no flicker) | building | — | waits on T1 | N/A | — |
+| O3 | W-L records where scores sit; hidden live, finished and under Avoid spoilers | building | not started | not started (open tile only) | not started | — |
+| O4 | Server cards gain `venue` and competitor `record` (CLIENT-CONTRACT) | building (server 3.8.0) | consumes later | server ready | consumes later | — |
+| CC | "Choose a channel" as a pop-up card: equal rows, word-only quality buttons in columns, recommended first with a rose tint | building | N/A (sheet) | check: iOS shows the chooser as a sheet | not started | CC1Chooser.png |
 | 16 | NFL ladder sorted by record, then seed, then name (server) | building | gets it free | gets it free | gets it free | — |
 | 22 | No "All 0" rows; empty state instead | building | check | check | check | — |
-| 23 | House date format "Mon 21 Dec" everywhere | building | to audit | to audit | to audit | — |
+| 23 | House date format "Mon 21 Dec" everywhere | building | to audit | partly: Recordings uses the house date; others: check | to audit | — |
 
 ---
+
+## iPad audit (code, 14 Dec 2026, PigTV-Swift main 2a4807b)
+
+Step 1 of ROADMAP › Parity for the iPad, first half: read from the code. The second half (simulator screenshots of
+every screen, portrait and landscape, against the fake provider) settles the "check on screen" cells.
+
+**What the iPad draws today.** Sport home in landscape is the Apple TV page (`SportFrontTVPage`) at iOS sizes, under
+the iOS header row; in portrait it is the iPhone page widened (`SportFrontPhonePage`). Sport pages are shared with the
+TV. The Guide, Recordings, players, Settings and Search are the iOS (1.0-era) screens: every 1.2.0, 1.3.0 and 1.5.0
+element is behind `#if os(tvOS)`. The shared models (programme tags, recording marks, `PlayerGameRow`, banner words,
+recording actions' rules) already apply.
+
+**Touch translations to settle once (one design round before the builds):**
+1. Focus becomes touch: what replaces "opens on focus" (T1, O1-O3: the game tile never opens on the iPad, so full
+   names, stadium and records never show): tap opens, long-press opens, or the tile is always open in landscape.
+2. Structure: does the iPad take D2-D5 (no header row, pig in the corner, a Search tab with filter pills) or keep its
+   header with the magnifier?
+3. Centred pop-ups (R1 Resume/Start again, R4 record, CC chooser) versus iOS sheets and popovers.
+4. Hold Select to reorder (C6, D10) becomes drag handles (Sport order already uses them).
+5. The TV player's Down/Up (info card, switcher) becomes taps and swipes; glass falls back to materials on iOS 17.
+6. Screen size: landscape is not the TV. Each area is mocked at iPad sizes (11" and 13", both orientations) and may
+   need its own layout, even where the code reuses the TV page.
+
+**Gaps by build** (each area is mocked at iPad sizes before its build; a straight translation is shown for a check, not
+as a choice; the rest wait for the round above):
+- **1.8.0 standards + Sport:** N2 capitals (many iOS kickers), S15 grey unavailable dot, S12 fills, S11 ✓, T1/O1-O3
+  touch tile, D2-D4 structure, portrait Sport home against the landscape rules.
+- **1.9.0 Guide:** C1-C10 (categories hidden per account, Category button + list, Settings page, reorder), F2/C10
+  details panel, F3 day strip (labels only, 1.4.2).
+- **1.10.0 players:** P-D1 switcher, P-D4 glass/materials, P-D5 info card, P-D6 scrub thumbnails (the iPad must start
+  requesting strips), recording player buttons.
+- **1.11.0 Recordings, Search, Settings:** F4 Recordings layout, R1-R6 and one-size text-only buttons, D5/D8 Search,
+  C5 Settings › TV Guide, N11 empty states.
 
 ## Open parity gaps with no mock yet (need Mark's design pass before building)
 1. iPhone/iPad/web Guide category management and picker (D: C4/C5/C6).
