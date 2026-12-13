@@ -221,6 +221,18 @@ as a choice; the rest wait for the round above):
 - **1.11.0 Recordings, Search, Settings:** F4 Recordings layout, R1-R6 and one-size text-only buttons, D5/D8 Search,
   C5 Settings › TV Guide, N11 empty states.
 
+## Back-port to Apple TV (iPad and iPhone decisions the TV should adopt)
+
+Mark (14 Dec 2026): when an iPad or iPhone design changes something the TV also draws, it goes on this list, and the TV is brought into
+line in a later build. Each entry names the decision, where it was made, and what the TV changes. Remove an entry once its TV build has shipped.
+
+| # | Change | Decided | What the TV changes |
+|---|---|---|---|
+| T1 | The F1 weekend name moves onto the session strip row | 1.8.0, option A (iPad Sport home banner) | The Sport banner's motorsport layout follows the iPad's |
+| T2 | One programme details pop-up everywhere | 1.9.0 G1 (Mark 14 Dec 10:33 am) | The programme page becomes the centred programme card (art, story, Watch live, Record, Channel) |
+| T3 | Channel schedule as a pop-up: on now with progress, then later today; the list scrolls inside a fixed-size card | 1.9.0 G2 = B (10:39 am) | `ChannelPageView` becomes that card |
+| T4 | Other screens that still open as full pages become centred cards | [#389](https://github.com/maroge1990/PigTV/issues/389) | Search / Jump to, recording page, Scheduled, sport event details, sport full lists |
+
 ## Open parity gaps with no mock yet (need Mark's design pass before building)
 1. iPhone/iPad/web Guide category management and picker (D: C4/C5/C6).
 2. iPad/iPhone/web player redesign (E).
