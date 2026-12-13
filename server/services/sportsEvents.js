@@ -1169,6 +1169,36 @@ async function eventsFor({ hours, userId, now = Date.now(), withRule = false, in
     return { now, events };
 }
 
+/**
+ * Codex round 2 on 1.4.3 (high): the DVR's own reading of the guide, for 'game' rules: the follow list plus `leagues`
+ * (the enabled game rules' leagues), so an uncategorised "FA Cup: Arsenal v Crystal Palace" on an unmarked channel is an
+ * event for a household that follows only the EPL. Built apart from C-I's cache (same worker, same key, plus the extra
+ * leagues), so the public shelves never change; no extra league is C-I's own list. -> { now, events } as eventsFor.
+ */
+let dvrCache = null; // { key, promise } of the one extra-league build
+async function dvrEvents({ hours, now = Date.now(), leagues = [] } = {}) {
+    const follow = getFollow();
+    const extra = [...new Set(leagues)].filter(l => typeof l === 'string' && l && !follow.includes(l)).sort();
+    if (!extra.length) return eventsFor({ hours, now });
+    const { bucket, key } = buildKeyFor(now);
+    const wanted = `${key}|${extra.join('\u0001')}`;
+    if (!dvrCache || dvrCache.key !== wanted) {
+        const entry = { key: wanted };
+        entry.promise = (async () => {
+            const { built } = await computeBuild(bucket, [...follow, ...extra].sort());
+            await decorateBuilt(built, lastDecorateChannels);
+            return built;
+        })();
+        entry.promise.catch(() => { if (dvrCache === entry) dvrCache = null; });
+        dvrCache = entry;
+    }
+    const built = await dvrCache.promise;
+    const span = clampHours(hours) * HOUR_MS, after = keptFrom(built), isFav = favouriteTest(null);
+    const events = built.events.filter(ev => DEFAULT_KINDS.has(ev.kind) && ev.end > now && ev.start < now + span && ev.end > after)
+        .map(ev => eventOut(ev, now, isFav));
+    return { now, events };
+}
+
 // ---- the serialised answer (a request costs the serving loop a few ms, not 100-200) ----------
 //
 // eventsFor() above is the reference: it filters ~10,000 cached events by `hours`, marks `live`,
@@ -1396,6 +1426,7 @@ function categoryCounts({ now = Date.now() } = {}) {
 function reset() {
     categoryCache = null;
     cache = null;
+    dvrCache = null;
     responses.clear();
     responseBytes = 0;
     followCache = null;
@@ -1417,7 +1448,7 @@ module.exports = {
     liveAirings,
     // #348: the live game a placeholder channel's play moves to
     liveEventFor, _useBuilt,
-    getFollow, followsChanged, eventsFor, leagueEvents, endedEvents, buildEvents, clampHours, stats, eventsResponse,
+    getFollow, followsChanged, eventsFor, dvrEvents, leagueEvents, endedEvents, buildEvents, clampHours, stats, eventsResponse,
     // for tests: what the response cache holds, and an empty one
     responseCacheSize: () => ({ entries: responses.size, bytes: responseBytes }),
     clearResponses: () => { responses.clear(); responseBytes = 0; },

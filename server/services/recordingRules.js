@@ -270,6 +270,21 @@ async function sportCandidates(rule, now) {
  * #198 Team: the team's games in the fixture, each on the channel the guide airs it on. Leagues: those of the rule's
  * sport its maker follows, else all of the sport's. A game without a matched airing yet is left for a later evaluation.
  */
+/**
+ * Codex round 2 on 1.4.3 (high): the leagues of the enabled 'game' rules (the catalogue's league for the game, else the
+ * one the team schedule gave), which the DVR reads the guide for (sportsEvents.dvrEvents) though nobody follows them.
+ */
+function gameRuleLeagues() {
+    const out = new Set();
+    let store = null;
+    try { store = require('./sportsDashboard').store(); } catch (e) { store = null; }
+    for (const r of db().prepare(`SELECT game_id, game_league FROM recording_rules WHERE kind = 'game' AND enabled = 1`).all()) {
+        const league = (store && r.game_id ? store.game(r.game_id)?.league : null) || r.game_league;
+        if (league) out.add(league);
+    }
+    return out;
+}
+
 /** #234: a 'game' rule's one game, joined to its listings exactly as a team rule's games are (teamCandidates). */
 async function gameCandidates(rule, now, { games = null, events = null } = {}) {
     const all = games || require('./sportsDashboard').store().catalog();
@@ -280,7 +295,8 @@ async function gameCandidates(rule, now, { games = null, events = null } = {}) {
     if (gameClosed(game.id)) return [];
     // 0467 (0465 Codex round 1, high): joined against its league's whole catalogue (the matcher rejects ambiguous joins
     // and gives a listing to the nearest game only when it sees the others), then only this game is kept.
-    return teamCandidates(rule, now, { games: all.filter(g => g.league === game.league), events, only: game.id });
+    const airings = events || (await require('./sportsEvents').dvrEvents({ hours: SPORT_HOURS, now, leagues: [...gameRuleLeagues(), game.league] })).events;
+    return teamCandidates(rule, now, { games: all.filter(g => g.league === game.league), events: airings, only: game.id });
 }
 
 async function teamCandidates(rule, now, { games = null, events = null, only = null } = {}) {

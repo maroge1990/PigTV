@@ -362,3 +362,23 @@ test('Codex round 1 (medium): a waiting game rule never schedules a game the col
     assert.equal(scheduled.listUpcoming().filter(s => s.sport_game_id === gid).length, 0, 'nothing scheduled');
     rules.remove(made.id);
 });
+
+// Codex round 2 on 1.4.3 (high): a game rule took its airings from C-I's event list, which drops an uncategorised
+// "FA Cup: Arsenal v Crystal Palace" on an unmarked channel for a household that follows only the EPL: the rule waited
+// for a listing it could never see. The DVR now reads the guide for the enabled game rules' leagues too; C-I does not.
+test('Codex round 2 (high): an EPL-only follow\'s FA Cup game rule schedules the tie from raw guide data; the public list is unchanged', async () => {
+    const rules = load('services/recordingRules');
+    prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
+    const gid = 'espn:soccer/eng.fa:740002', start = NOW + 34 * H;
+    dashboard.store().ingest([game(gid, 'FA Cup', start, 'Arsenal', 'Crystal Palace')], Date.now());
+    sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run('ff2', source.id, start, start + 2 * H, 'FA Cup: Arsenal v Crystal Palace', null, 0, null);
+    sportsEvents.reset();
+    const made = await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gid });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    assert.deepEqual(scheduled.listUpcoming().filter(s => s.sport_game_id === gid).map(s => [s.channel_name, s.program_start]),
+        [['Fox Footy 2', start]], 'the tie is scheduled on its listing');
+    assert.equal((await sportsEvents.eventsFor({ hours: 72, now: Date.now() })).events.some(e => /Crystal Palace/.test(e.title)), false,
+        'the public event list still follows the EPL alone');
+    rules.remove(made.body.id);
+});
