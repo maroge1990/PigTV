@@ -131,3 +131,24 @@ test('default recordingPromptTimeoutMin is 3 when a setting is not supplied', as
     backdateDueSince(s.id, 3.1);
     assert.equal((await coordinator.requestForRecording(s, {})).allowed, true, 'just over 3 minutes: takes the stream');
 });
+
+// 1079 (#329, Codex round 2 on 1.6.2, high): a prompt and its decline belong to the channel the schedule named. Moved to
+// another channel (same schedule id), it is asked about afresh: an old "Keep watching" never blocks the new channel.
+test('1079: a schedule moved to another channel gets a fresh prompt; the old channel\'s decline does not carry over', async () => {
+    await liveSession('device:tv');
+    const onA = schedule({ source_id: 1, channel_item_id: 'pos_1', channel_stable_id: 'a', program_start: 1000 });
+    assert.equal((await coordinator.requestForRecording(onA, SETTINGS)).prompted, true);
+    coordinator.declinePrompt(onA.id);
+    assert.equal((await coordinator.requestForRecording(onA, SETTINGS)).reason, 'Viewer declined; waiting for playback to stop');
+    const onB = { ...onA, channel_item_id: 'pos_2', channel_stable_id: 'b', channel_name: 'Channel B' };
+    const verdict = await coordinator.requestForRecording(onB, SETTINGS);
+    assert.equal(verdict.prompted, true, 'asked again, for the new channel');
+    assert.equal(verdict.reason, 'Waiting: a viewer is using the provider\'s connection', 'never the old channel\'s decline');
+    assert.equal(coordinator._prompts.get(onA.id).declinedAt, null);
+    assert.equal(coordinator._prompts.get(onA.id).schedule.channel_name, 'Channel B', 'the prompt names the new channel');
+    // An early notice for the moved row replaces the old channel's prompt too.
+    coordinator.declinePrompt(onA.id);
+    coordinator.announceUpcoming({ ...onA, channel_stable_id: 'c' }, SETTINGS);
+    assert.equal(coordinator._prompts.get(onA.id).declinedAt, null);
+    assert.equal(coordinator._prompts.get(onA.id).schedule.channel_stable_id, 'c');
+});

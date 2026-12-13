@@ -567,6 +567,36 @@ test('#329: moved to B on the same position (a sync reassigned it) while A\'s fe
     }
 });
 
+// 1079 (#329, Codex round 2 on 1.6.2, high): the tick lists its due rows once, then awaits each start in turn. A later row
+// moved while an earlier start awaits its feed is admitted (asked about, prompted for, marked waiting) as it is now, never
+// as the listing had it.
+test('1079: a due schedule moved while an earlier start awaits its feed is admitted on its new channel, never the old one', async () => {
+    await db.settings.update({ maxProviderStreams: 2 }); // no clash between the two: both reach admission
+    const held = holdSubscribe();
+    const real = coordinator.requestForRecording;
+    const asked = [];
+    coordinator.requestForRecording = (schedule, ...rest) => { asked.push({ id: schedule.id, item: schedule.channel_item_id }); return real(schedule, ...rest); };
+    try {
+        const first = due('pos_1', 'ff');
+        const second = due('pos_2', 'fl');
+        const { ticking } = await startsWaiting(first, held);
+        const moved = engine.moveScheduled(second.id, { sourceId: A.id, channelItemId: 'pos_6', channelName: 'Bursty',
+            programStart: second.program_start, programEnd: second.program_end });
+        assert.ok(moved.row, JSON.stringify(moved));
+        await engine.cancelScheduled(first.id); // the first gives its (fake, endless) feed back; the tick goes on to the second
+        held.restore();
+        held.resolve(fakeFeed());
+        await ticking;
+        const forSecond = asked.filter(a => a.id === second.id).map(a => a.item);
+        assert.ok(!forSecond.includes('pos_2'), `the old channel is never asked about (${forSecond})`);
+        assert.equal(scheduled.getById(second.id).channel_item_id, 'pos_6');
+    } finally {
+        coordinator.requestForRecording = real;
+        held.restore();
+        await db.settings.update({ maxProviderStreams: 1 });
+    }
+});
+
 // 1077 (#329, Codex round 1 on 1.6.2, high): a due start of an unresolvable channel awaits the coordinator; meanwhile the
 // schedule moves to a channel that resolves. The stale start's resolve then fails: that must not fail the moved row, which
 // the next tick starts on its new channel.

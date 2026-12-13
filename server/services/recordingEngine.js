@@ -1387,7 +1387,11 @@ async function tick() {
         const due = scheduledDb.findDueToStart(now);
         // #12 (D-42): who wins each clash, once per tick (only when something is due).
         let outcome = null;
-        for (const schedule of due) {
+        for (const listed of due) {
+            // 1079 (#329, Codex round 2 on 1.6.2, high): the row as it is now, not as listed before the earlier starts of
+            // this tick were awaited: one moved meanwhile is admitted on its new channel (or not yet, if no longer due).
+            const schedule = stillPending(listed.id);
+            if (!schedule || recordingWindow(schedule).startsAt > Date.now()) continue;
             try {
                 // Skip if its window already fully passed (findMissed handles the log/status)
                 if (recordingWindow(schedule).stopsAt < now) continue;
@@ -1399,7 +1403,9 @@ async function tick() {
                 // #133: only when the start really reads that recording's ingest (checked again once the feed is had).
                 const joins = await sharedRecordingKey(schedule, settings);
                 // #347 (Codex, high): cancelled (or being cancelled) while this tick awaited: nothing more for it here
-                if (!stillPending(schedule.id)) continue;
+                // 1079: nor moved: the next tick admits it on its new channel
+                const pending = stillPending(schedule.id);
+                if (!pending || movedFrom(pending, schedule)) continue;
                 // D-42: a schedule that loses its clash waits for the winner, even when a connection is free now (it would
                 // otherwise hold the connection the winner needs later). Joining a running recording costs no connection.
                 const epoch = choiceEpoch;
@@ -1424,9 +1430,16 @@ async function tick() {
                 // used without asking; the prompt is only for when every one is busy.
                 const choice = await chooseProvider(schedule, settings, joins);
                 const verdict = choice.verdict;
+                const current = stillPending(schedule.id);
+                // 1079: moved (or cancelled) while admission was awaited: its verdict is about the old channel. The lease
+                // goes back and a prompt about the old channel goes; the next tick asks about the row as it is now.
+                if (!current || movedFrom(current, schedule)) {
+                    coordinator.releaseLease(verdict.lease || null);
+                    coordinator.clearPrompt(schedule.id, schedule);
+                    continue;
+                }
                 if (!verdict.allowed) {
-                    const current = stillPending(schedule.id);
-                    if (current && current.status !== 'waiting') {
+                    if (current.status !== 'waiting') {
                         setScheduleStatus(current, 'waiting', { error: verdict.reason }, { pendingOnly: true });
                     }
                     continue;

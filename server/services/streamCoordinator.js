@@ -782,9 +782,12 @@ async function requestForRecording(schedule, settings = {}, providerId = undefin
     // stream itself, the same as it would if it had been forced. An explicit
     // "Keep watching" (declinedAt set) always keeps today's behaviour: wait.
     const now = Date.now();
-    const existing = prompts.get(schedule.id);
+    const key = promptKey(schedule);
+    let existing = prompts.get(schedule.id);
+    // 1079 (#329): a prompt (and its "Keep watching") is for the channel the schedule named; a moved schedule is asked afresh
+    if (existing && existing.key !== key) { prompts.delete(schedule.id); existing = null; }
     if (!existing) {
-        prompts.set(schedule.id, { issuedAt: now, dueSince: now, declinedAt: null, schedule, providerId: providerId ?? null });
+        prompts.set(schedule.id, { issuedAt: now, dueSince: now, declinedAt: null, schedule, providerId: providerId ?? null, key });
         console.log(`[Coordinator] Recording #${schedule.id} is waiting for the stream; asking the viewer`);
         return { allowed: false, prompted: true, reason: VIEWER_USING };
     }
@@ -876,8 +879,19 @@ function declinePrompt(scheduleId) {
     return true;
 }
 
-function clearPrompt(scheduleId) {
-    prompts.delete(Number(scheduleId));
+/**
+ * 1079 (#329): which channel and airing a prompt is about: a schedule moved to another channel (same id) is a new
+ * question, so an old prompt or decline never stands for it.
+ */
+function promptKey(schedule) {
+    return `${schedule?.source_id ?? ''}:${schedule?.channel_stable_id || schedule?.channel_item_id || ''}:${schedule?.program_start ?? ''}`;
+}
+
+/** Forget a schedule's prompt; with `onlyFor` (a schedule as it was), only the prompt about that channel and airing. */
+function clearPrompt(scheduleId, onlyFor = null) {
+    const id = Number(scheduleId);
+    if (onlyFor && prompts.get(id)?.key !== promptKey(onlyFor)) return;
+    prompts.delete(id);
 }
 
 /**
@@ -890,11 +904,12 @@ function announceUpcoming(schedule, settings = {}, providerId = undefined) {
     const limit = providerLimit(providerId, settings, dir);
     // 0189 / R12: a standby or a warm session is not a viewer to warn; it gives way when the recording starts.
     if (streamsInPool(poolKey(providerId, dir), dir).filter(s => !s.standby && !s.warm).length < limit) return;
-    if (prompts.has(schedule.id)) return;
+    const key = promptKey(schedule);
+    if (prompts.get(schedule.id)?.key === key) return; // 1079: one about another channel (moved since) is replaced
     // dueSince stays null: the answer-timeout (0158) counts from when the recording
     // is actually due and still blocked (requestForRecording, above), not from this
     // early lead-time notice.
-    prompts.set(schedule.id, { issuedAt: Date.now(), dueSince: null, declinedAt: null, schedule, providerId: providerId ?? null });
+    prompts.set(schedule.id, { issuedAt: Date.now(), dueSince: null, declinedAt: null, schedule, providerId: providerId ?? null, key });
 }
 
 /**
