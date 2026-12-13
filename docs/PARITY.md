@@ -9,8 +9,7 @@ first). "Spec'd" = decided but unbuilt. **Boards** name the mock-up files in the
 this repo); the specs there (`*/SPEC.md`) are the detail behind each row.
 **Basis:** the specs and each build's shipping notes, moved here from the project ledger on 13 Dec 2026. Statuses for
 iPhone and web are not checked against code: each device's parity audit (ROADMAP › Parity, step 1) confirms them.
-The iPad column was checked against PigTV-Swift main 2a4807b on 14 Dec (code only; see the iPad audit below); "check on
-screen" cells wait for the simulator screenshots.
+The iPad column was checked against PigTV-Swift main 2a4807b on 14 Dec (code, then 164 simulator screenshots; see the iPad audit below); the 14 Dec screenshots settled most "check on screen" cells.
 **iPad note:** iPad landscape reuses the Apple TV Sport page in code, but it is a different screen size: every area still gets a design check at iPad sizes, landscape included (Mark, 14 Dec), and may take its own approach.
 
 ## Rules for build threads
@@ -23,14 +22,14 @@ touched that is not listed, and append to the deviations log (bottom) anything t
 
 | # | Element | Source / build | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|---|
-| S1 | Live = red dot + red text, no "LIVE" badges anywhere | round 49 | spec'd (Sport build, 504/510 era) | to audit: Sport rows' red LIVE, banner live tiles | shipped in shared code (programme tags, Sport rows); portrait cards: check on screen | web search `.search-badge-live`; web Sport already complies | sport-pages-review/round49/ |
-| S2 | Off-screen peeks narrow (28 px), dimmed 45 % | round 49 | spec'd | follow-card peeks: not started | check on screen (portrait follow cards) | N/A (no peeks) | round49/ |
+| S1 | Live = red dot + red text, no "LIVE" badges anywhere | round 49 | spec'd (Sport build, 504/510 era) | to audit: Sport rows' red LIVE, banner live tiles | shipped: no LIVE badges in the shots (14 Dec) | web search `.search-badge-live`; web Sport already complies | sport-pages-review/round49/ |
+| S2 | Off-screen peeks narrow (28 px), dimmed 45 % | round 49 | spec'd | follow-card peeks: not started | not started: the next Sport banner peeks full height at the right edge, undimmed (both orientations) | N/A (no peeks) | round49/ |
 | S3 | Sport chips keep league colours; red = live only | round 49 | kept | kept | kept | kept | round49/ |
 | S4 | Follow = pink fill/tint + ★ after the name, no outline | round 49 | spec'd | cards and rows: not started (rows partly) | partly: Sport cards, rows, sport pages and portrait cards have tint + ★ (shared); follow cards: check | DESIGN.md D-43/D-84 still say outline: not started | round49/ |
 | S5 | tvOS buttons translucent white at rest, rose only focused (PigPrimaryButtonStyle) | round 49 | spec'd | N/A (touch keeps one rose button) | N/A | N/A | round49/ |
-| S6 | Text on coloured banners solid white | round 49 | spec'd | to audit | check on screen | to audit | round49/ |
+| S6 | Text on coloured banners solid white | round 49 | spec'd | to audit | shipped (Sport banners) | to audit | round49/ |
 | S7 | Only focus draws a ring; state via fill, dots, stars | round 49 | spec'd | iPad "pink outline selection" becomes rose tint: not started | complies in code: rings only on keyboard/pointer focus, selection is the rose tint | check hover outlines | round49/ |
-| S8 | Spare height becomes even section gaps | round 49 | spec'd | N/A | landscape Sport follows TV; other tabs: check on screen | not started | round49/ |
+| S8 | Spare height becomes even section gaps | round 49 | spec'd | N/A | not started: 13" landscape Sport home and sport pages leave a third of the screen empty below | not started | round49/ |
 | S9 | Favourite channels wear tint + ★ | round 54 | spec'd | not started | Guide rows shipped (shared tint + ★); other channel lists: check | not started | N-RULES-VERDICT.md |
 | S10 | TV player pills rose when focused | round 54 | shipped 1.3.0 | N/A | N/A | N/A | player-review/round2/PFinal.png |
 | S11 | Nav rows show the open item with rose tint; list choices use ✓ | round 54 | spec'd | not started | partly: Settings rows tint when chosen; ✓ in lists not checked | not started | N-RULES-VERDICT.md |
@@ -39,7 +38,7 @@ touched that is not listed, and append to the deviations log (bottom) anything t
 | S14 | Any list of games (incl. the player's) uses the Sport game row | round 54 | shipped 1.3.0 (player) | not started | shipped: the touch player's Live games panel uses the shared `PlayerGameRow` | not started | player-review/round2/PAgreed2.png |
 | S15 | Unavailable channel = grey dot + words | round 54 | spec'd | not started | not started: no grey-dot unavailable state in the iOS code | not started | N-RULES-VERDICT.md |
 | R | Recording dots rose (ring/filled/half), not red | consistency rules | spec'd | not started | shipped: shared `PigRecordingMark`; check each screen | web Sport `.rmark` + DESIGN.md say red: not started | consistency-rules.md |
-| St | Standing rule: visual cues over words, no hint text (12 Dec) | Mark 12 Dec | applies to all new screens; BUILD2 §5 hint line "Hold Select…" is superseded | apply when each screen is mocked | check each screen for hint lines | same | — |
+| St | Standing rule: visual cues over words, no hint text (12 Dec) | Mark 12 Dec | applies to all new screens; BUILD2 §5 hint line "Hold Select…" is superseded | apply when each screen is mocked | not started: hint lines on empty/error states (F1 unavailable, Can't reach, Search's "Type two letters…") | same | — |
 
 ## B. TV Guide, Recordings, Settings rules N1–N12 (tv-pages-review/TV-TABS-DECISIONS.md)
 Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md win (N1, N3, N6, N9, N11, N12 changed; none dropped).
@@ -52,13 +51,13 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | F4 | Recordings: 116 pt two-line rows, 2 columns, status column, rec mark top-right, "All N ›", banner hero | shipped 1.1.0 (hero at y 140) | not mocked | not started (iPad keeps the 1.0 Recordings home) | not mocked | round53/R53F4* |
 | F5 | Settings: summary on focus, Select opens | shipped | N/A | N/A | N/A | round53/R53F5* |
 | F6 | Record page: centred card, rose-tint chosen option, no Cancel on TV | shipped | N/A (Cancel stays on touch) | N/A | N/A | round53/R53F6* |
-| N2 | Sentence case, no tracking, no capital labels | spec'd | to audit | not started: iOS kickers and eyebrows are still capitals with tracking (Recordings, On now, Scheduled, Record page, detail eyebrow, sign-in, cricket) | to audit | — |
+| N2 | Sentence case, no tracking, no capital labels | spec'd | to audit | not started: shots show ON NOW, UP NEXT, CONTINUE · YESTERDAY, RECORD · NRL, COMING UP · 1, SERVER | to audit | — |
 | N7 | Red only while on air; future "live" flag = grey, no dot | spec'd | to audit | partly: programme tags shared (grey words before air); rest: check | to audit | — |
-| N9 | State in status column, never a pill after a title | spec'd | to audit | check on screen | to audit | — |
+| N9 | State in status column, never a pill after a title | spec'd | to audit | not started: Scheduled rows carry "Failed" and "Series" pills after the title | to audit | — |
 | N10 | One TV button size: 26 semibold, 56 high | spec'd | N/A | N/A | N/A | — |
-| N11 | Empty/error states = hero-slot card (title, one line, one button) | spec'd | not started | check on screen | not started | AgreedStTV*.png |
-| N3/N4/N5/N8/N12 | Row heights, arrival focus, no drawn Back, one route per action, nothing twice | TV-specific | N/A mostly; N8/N12 check on touch | check on screen | check | — |
-| UHD/SD | Badges neutral (white 10 % fill), not solid rose | spec'd | not started | check on screen | not started | TV-TABS-DECISIONS.md |
+| N11 | Empty/error states = hero-slot card (title, one line, one button) | spec'd | not started | not started: full-page placeholders with hint text | not started | AgreedStTV*.png |
+| N3/N4/N5/N8/N12 | Row heights, arrival focus, no drawn Back, one route per action, nothing twice | TV-specific | N/A mostly; N8/N12 check on touch | not started: channel, programme and schedule pages run below the screen; Football table on 11" too (#387) | check | — |
+| UHD/SD | Badges neutral (white 10 % fill), not solid rose | spec'd | not started | partly: outline chips (HD, 4K); the picker's best quality is a rose chip | not started | TV-TABS-DECISIONS.md |
 
 ## C. 1.1.0 (build 2 design, shipped on Apple TV) — sport-504/build2/BUILD2-SPEC.md
 
@@ -71,7 +70,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | D6 | Sport home games: one taller row, live first, divider, then starting soon; tiles 170 | shipped | not started | landscape shipped (shared row, rest tiles); portrait = phone page (3 games, live first) | N/A | Q3Rows.png |
 | D7 | Scores control removed from Sport home; Settings › Sport › Scores only | shipped | remove the Scores pill if present: not started | shipped (no Scores chip) | remove if present: not started | Q4Scores.png (superseded) |
 | D8 | Search tab: keyboard, filter pills with counts, ranked 84 rows, recents | shipped | N/A | not started (with D5) | optional later: pills on web results | Q5Search.png |
-| D9/D12 | Banner carousel = one strip of solid cards moved as one piece | shipped | not started | check on screen (swipe kept) | N/A | motion/M2Banner.* |
+| D9/D12 | Banner carousel = one strip of solid cards moved as one piece | shipped | not started | partly: swipe with a full-height peek of the next card | N/A | motion/M2Banner.* |
 | D10/D14 | Reorder sports on TV Settings: hold Select, Up/Down, Select drops, Menu cancels | shipped (hint line superseded by standing rule) | iPhone already has sport-order API: N/A | N/A: iOS Settings › Sport reorders with drag handles | N/A | motion/M4Reorder.* |
 | D11 | Tab switches: full-page push, 0.5 s; pig/bar/background still | shipped | N/A | N/A | N/A | motion/M1Nav.* |
 | D13 | Tile focus lift in place — **replaced by 1.4.0 D1 on Sport home** | superseded | N/A | N/A | N/A | motion/M3Tiles.* |
@@ -141,7 +140,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | R1 | One Watch button; asks Resume / Start again (centred card) only when partly watched | shipped | not started | not started: Play/Resume and Watch from start, with icons | not started | RQ1Ask.png |
 | R2 | Watched / Unwatched on Recordings, the recording page and the Sport banner (flag only, server 1046) | shipped | not started | not started: lists show a "Watched" label only, no toggle | not started | RFinal.png |
 | R3 | Delete on the Sport banner; Find breaks removed | shipped | not started | not started | not started | RFinal.png |
-| R4 | Record pop-up = today's card restyled as a centred pop-up | shipped | N/A (sheet) | not started: Record page is a sheet; pop-up or sheet needs a decision | not started | RQ2Record.png |
+| R4 | Record pop-up = today's card restyled as a centred pop-up | shipped | N/A (sheet) | partly: Record is already a centred card over the page (with Cancel); the card keeps a fixed tall height with an empty lower half | not started | RQ2Record.png |
 | R5 | Programme details buttons: Watch live · Record only (favourite stays on the channel page) | shipped | not started | not started | not started | RQ3Details.png |
 | R6 | The verb is "Watch" everywhere ("Watch from live") | shipped | to audit | not started: iOS says Play/Resume | to audit | — |
 | Btn | Buttons in a group are one size and carry no icons (Mark, 13 Dec) | shipped | to audit | not started: iOS action buttons carry icons | to audit | — |
@@ -154,7 +153,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | O2 | Competition badge and time stay in the same corners at rest and open (no flicker) | building | — | waits on T1 | N/A | — |
 | O3 | W-L records where scores sit; hidden live, finished and under Avoid spoilers | building | not started | not started (open tile only) | not started | — |
 | O4 | Server cards gain `venue` and competitor `record` (CLIENT-CONTRACT) | building (server 3.8.0) | consumes later | server ready | consumes later | — |
-| CC | "Choose a channel" as a pop-up card: equal rows, word-only quality buttons in columns, recommended first with a rose tint | building | N/A (sheet) | check: iOS shows the chooser as a sheet | not started | CC1Chooser.png |
+| CC | "Choose a channel" as a pop-up card: equal rows, word-only quality buttons in columns, recommended first with a rose tint | building | N/A (sheet) | not started: Choose a channel is a full page with Done | not started | CC1Chooser.png |
 | 16 | NFL ladder sorted by record, then seed, then name (server) | building | gets it free | gets it free | gets it free | — |
 | 22 | No "All 0" rows; empty state instead | building | check | check | check | — |
 | 23 | House date format "Mon 21 Dec" everywhere | building | to audit | partly: Recordings uses the house date; others: check | to audit | — |
@@ -182,6 +181,18 @@ recording actions' rules) already apply.
 5. The TV player's Down/Up (info card, switcher) becomes taps and swipes; glass falls back to materials on iOS 17.
 6. Screen size: landscape is not the TV. Each area is mocked at iPad sizes (11" and 13", both orientations) and may
    need its own layout, even where the code reuses the TV page.
+
+**Screenshots (14 Dec, 164 shots: iPad Pro 13" and iPad Air 11", both orientations, offline fixtures, main 2a4807b;
+contact sheets in the project's `ipad-parity/` folder).** What the code read could not say:
+- **Pages that should become pop-ups** (Mark, 14 Dec: one screen, pop-ups in place of new windows): programme,
+  programme later, channel, channel schedule, the sport event, Choose a channel, Search and Jump to, the recording page
+  and Scheduled are all full pages (Done or Back). Record is already a centred card.
+- **Content past the screen:** channel, programme and schedule lists; the Football table on 11"; the Recordings row
+  and the Sport banner peek past the right edge. 13" landscape leaves the lower third empty on Sport home and the sport
+  pages (room the single-screen layouts can use).
+- **Bugs:** #387 (Recordings hero buttons collapse on 11" portrait; tables cut at the foot or truncated).
+- **Not captured:** the players (the fixture stays on Tuning without a media file) and the Live games panel; the
+  next screenshot pass needs `PIGTV_UI_TEST_MEDIA`.
 
 **Gaps by build** (each area is mocked at iPad sizes before its build; a straight translation is shown for a check, not
 as a choice; the rest wait for the round above):
