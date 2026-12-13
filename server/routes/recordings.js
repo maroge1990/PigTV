@@ -620,9 +620,10 @@ router.get('/:id/position', (req, res) => {
 // Last write wins. `watched` is worked out here unless the client forces it: finished means
 // within the last 10 minutes or 5% of the recording, whichever is less (a 4 h film is done
 // with 10 minutes left, a 30 min programme only inside the last 90 s).
-// 1046 (`recordingWatchedFlag`): `{ watched }` alone, with no `position_sec`, sets only the flag and
-// keeps the stored position (0 when there is none), in one statement: Watched / Unwatched never
-// overwrites a newer position another device saved.
+// 1046 (`recordingWatchedFlag`): `{ watched: true }` alone, with no `position_sec`, sets only the flag
+// and keeps the stored position (0 when there is none), in one statement: Watched never overwrites a
+// newer position another device saved. 1076: `{ watched: false }` alone (Unwatched) also resets the
+// position to 0, so Resume starts from the beginning rather than the old spot.
 router.put('/:id/position', (req, res) => {
     try {
         const rec = recordingsDb.getById(parseInt(req.params.id));
@@ -630,7 +631,9 @@ router.put('/:id/position', (req, res) => {
         const body = req.body || {};
         const { position_sec: position, watched: forced } = body;
         if (!('position_sec' in body) && typeof forced === 'boolean') {
-            return res.json(recordingsDb.setWatched(rec.id, req.user.id, forced));
+            return res.json(forced
+                ? recordingsDb.setWatched(rec.id, req.user.id, true)
+                : recordingsDb.setPosition(rec.id, req.user.id, 0, false));
         }
         if (typeof position !== 'number' || !Number.isFinite(position) || position < 0) {
             return res.status(400).json({ error: 'position_sec must be a number, 0 or more' });
