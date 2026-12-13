@@ -133,12 +133,17 @@ test("1.6.1 (Codex check of the [W] split): a senior airing never takes its [W] 
     const w = row.run("Lyon v PSG", source.id, "pos_2", "k2", "Kayo 2", at, at + 2 * H, "cancelled", 99, NOW).lastInsertRowid;
     const cand = (channelId, stableId) => ({ identity: `event:${channelId}`, title: "Lyon v PSG", titles: ["Lyon v PSG"], anyChannel: true,
         start: at, end: at + 2 * H, sourceId: source.id, channelId, stableId });
-    for (const order of [["pos_1", "pos_2"], ["pos_2", "pos_1"]]) {
-        const list = order.map(id => cand(id, id === "pos_1" ? "ff" : "k2"));
-        const { pairs } = rules()._pairEvents(list, NOW);
-        const senior = list.find(c => c.channelId === "pos_1"), women = list.find(c => c.channelId === "pos_2");
-        assert.equal(pairs.get(women)?.id, Number(w), `${order}: the [W] airing keeps its cancelled schedule`);
-        assert.equal(pairs.has(senior), false, `${order}: the senior airing is new, never the [W] cancellation`);
+    // the lineup as stored, and after a refresh moved both channels down a line (the senior now sits on the
+    // [W] channel s old line number, so only the stable id tells them apart)
+    for (const lineup of [{ ff: "pos_1", k2: "pos_2" }, { ff: "pos_2", k2: "pos_3" }]) {
+        for (const order of [["ff", "k2"], ["k2", "ff"]]) {
+            const list = order.map(stable => cand(lineup[stable], stable));
+            const { pairs } = rules()._pairEvents(list, NOW);
+            const senior = list.find(c => c.stableId === "ff"), women = list.find(c => c.stableId === "k2");
+            const tag = `${JSON.stringify(lineup)} ${order}`;
+            assert.equal(pairs.get(women)?.id, Number(w), `${tag}: the [W] airing keeps its cancelled schedule`);
+            assert.equal(pairs.has(senior), false, `${tag}: the senior airing is new, never the [W] cancellation`);
+        }
     }
     d.prepare("DELETE FROM scheduled_recordings WHERE id = ?").run(w);
 });

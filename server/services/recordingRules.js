@@ -283,7 +283,7 @@ async function sportCandidates(rule, now) {
         if (!pick) continue; // only what is still to start
         const { ch } = pick;
         out.push({ identity: `event:${ev.id}`, title: ev.title, titles: [ev.title, ...(ev.aliases || [])], anyChannel: true, start: pick.start, end: pick.end,
-            sourceId: ch.sourceId, channelId: String(ch.id), channelName: ch.name, channelLogo: ch.logo || null, description: null });
+            sourceId: ch.sourceId, channelId: String(ch.id), stableId: ch.stableId || null, channelName: ch.name, channelLogo: ch.logo || null, description: null });
     }
     return out;
 }
@@ -468,8 +468,8 @@ function pairInstances(candidates, now, { horizonMs, maxMoveMs = Infinity, sameG
     // one time (a senior game and its "[W]" twin, merged into one event before 1.6.1) each keep their own schedule; then
     // on any channel only where one candidate alone could be that schedule (an ambiguous one is left to step 2).
     const present = (c, o) => !used.has(o.id) && sameGroup(c, o) && titlesOf(c).has(fold(o.title)) && Math.abs(o.program_start - c.start) <= NEAR_MS;
-    const onItsChannel = (c, o) => o.source_id === c.sourceId && (String(o.channel_item_id) === String(c.channelId)
-        || Boolean(o.channel_stable_id && c.stableId && o.channel_stable_id === c.stableId));
+    // Its own channel goes by the stable id when the schedule has one: line numbers drift between refreshes.
+    const onItsChannel = (c, o) => sameChannel(c, o);
     for (const c of candidates) {
         const s = olds.find(o => present(c, o) && onItsChannel(c, o));
         if (s) { pairs.set(c, s); used.add(s.id); }
