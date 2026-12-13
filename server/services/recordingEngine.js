@@ -333,8 +333,13 @@ function moveScheduled(id, target = {}, { settings = null } = {}) {
         }
         // 1083 (Apple Codex round 2, medium): already there (a retry whose answer was lost, or a stale page): nothing is
         // written, so the rule link, the clash choice and the waiting state stay.
-        if (Number(row.source_id) === sourceId && String(row.channel_item_id) === channelItemId
-            && Number(row.program_start) === programStart && Number(row.program_end) === programEnd) return { same: row };
+        // Codex fix check of 1083: the same feed by its identity (a position can be recycled to another feed, or the feed
+        // listed elsewhere), the position only for a row without one; the same airing by its start (the guide may have
+        // moved its end since: that is kept).
+        const identity = stableId || channelIdentity(sourceId, channelItemId);
+        const sameFeed = Number(row.source_id) === sourceId
+            && (row.channel_stable_id ? row.channel_stable_id === identity : String(row.channel_item_id) === channelItemId);
+        if (sameFeed && Number(row.program_start) === programStart) return { same: row };
         const there = scheduledDb.findByProgram(sourceId, channelItemId, programStart);
         if (there && there.id !== id) return { status: 409, error: `Something else is already set to record on ${there.channel_name || 'that channel'} at that time.` };
         // #347 (Codex sign-off): one game, one active schedule per airing, as POST /recordings/schedule: never moved onto an

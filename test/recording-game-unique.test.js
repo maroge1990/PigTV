@@ -297,6 +297,36 @@ test('1083 move: onto the airing it is already on changes nothing', async () => 
         { clash_winner: 1, chosen_at: 123 }, 'the clash choice stays');
 });
 
+// Codex fix check of 1083: the same airing is told by the feed's identity and the start. A position recycled to another
+// feed still moves (high); a retry after the guide moved the end, or after the feed was listed elsewhere, writes nothing.
+test('1083 move: a recycled position still moves; a retry after a guide or lineup change writes nothing', async () => {
+    const d = sqlite.getDb();
+    const item = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden, stream_url)
+                            VALUES (?, ?, ?, 'live', ?, 'Sport', ?, ?, ?, 0, ?)`);
+    try {
+        const a = await call('POST', '/api/recordings/schedule', on('pos_7', 'Feed A', NOW + 48 * H, { gameId: 'g:recycled' }));
+        d.prepare("UPDATE scheduled_recordings SET channel_stable_id = 'fa' WHERE id = ?").run(a.body.id);
+        // a sync lists feed A at pos_6 and gives pos_7 to feed B; the client asks for feed B
+        item.run(`${source.id}:pos_7`, source.id, 'pos_7', 'Feed B', 7, 'fb', 'fb', 'http://provider.invalid/7.ts');
+        item.run(`${source.id}:pos_6`, source.id, 'pos_6', 'Feed A', 6, 'fa', 'fa', 'http://provider.invalid/6.ts');
+        const toB = await call('POST', `/api/recordings/scheduled/${a.body.id}/move`, on('pos_7', 'Feed B', NOW + 48 * H, { stableId: 'fb' }));
+        assert.equal(toB.status, 200, JSON.stringify(toB.body));
+        assert.equal(d.prepare('SELECT channel_stable_id FROM scheduled_recordings WHERE id = ?').get(a.body.id).channel_stable_id, 'fb',
+            'moved to feed B, not left on A');
+
+        // the guide moves the end on 10 min; a retry with the old end (and feed B now listed at pos_5) writes nothing
+        d.prepare("UPDATE playlist_items SET stable_id = 'fx', tvg_id = 'fx', name = 'Other' WHERE id = ?").run(`${source.id}:pos_7`);
+        item.run(`${source.id}:pos_5`, source.id, 'pos_5', 'Feed B', 5, 'fb', 'fb', 'http://provider.invalid/5.ts');
+        d.prepare("UPDATE scheduled_recordings SET program_end_original = program_end, program_end = program_end + 600000, status = 'waiting', clash_winner = 1 WHERE id = ?").run(a.body.id);
+        const before = d.prepare('SELECT * FROM scheduled_recordings WHERE id = ?').get(a.body.id);
+        const retry = await call('POST', `/api/recordings/scheduled/${a.body.id}/move`, on('pos_7', 'Feed B', NOW + 48 * H, { stableId: 'fb' }));
+        assert.equal(retry.status, 200, JSON.stringify(retry.body));
+        assert.deepEqual(d.prepare('SELECT * FROM scheduled_recordings WHERE id = ?').get(a.body.id), before, 'every field kept');
+    } finally {
+        d.prepare('DELETE FROM playlist_items WHERE id IN (?, ?, ?)').run(`${source.id}:pos_5`, `${source.id}:pos_6`, `${source.id}:pos_7`);
+    }
+});
+
 // 1080 (Apple Codex review, high): a move onto an airing that has already ended is refused (409), the schedule kept.
 test('1080 move: onto an airing already over: 409 and the schedule as it was', async () => {
     const a = await call('POST', '/api/recordings/schedule', on('pos_1', 'Fox Footy', NOW + 44 * H, { gameId: 'g:over' }));
