@@ -633,7 +633,8 @@ They answer `Cache-Control: private, no-store`; no shared response cache or clie
   entry, else its first), absent when ESPN gives none (never one made up, never `"0-0"` of ours). `record` is absent
   for an account that avoids spoilers (`avoidSpoilers`; C-R: the household's `spoilerFree`), on a card whose result is
   withheld (C-R's recordings rule), and while the card is behind a final the server has already seen or its state is
-  not known (ESPN's record counts the game once it ends). Clients show it as given and need no spoiler check of their own.
+  not known (ESPN's record counts the game once it ends); and on every card of a side with any such held result (a
+  final under the score delay, or held for a recording not fully watched), since the record counts all its games. Clients show it as given and need no spoiler check of their own.
   F1 competitors are empty: its title/session/circuit identify the event; it never carries positions, scores or timing.
 - Source-qualified game IDs remain stable across score updates; they are not playback handles. `events` contains
   matched C-I `{id,start,end}` references for the existing details/record workflow. `channels` uses C-I's channel shape,

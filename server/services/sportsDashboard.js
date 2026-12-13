@@ -59,6 +59,15 @@ function timezone() {
 const norm = v => classify.parseSide(v)?.tokens.join(' ') || '';
 /** #334: a team code as a score bug shows it ("ARI", "BRI-W"), or null. */
 const teamCode = v => typeof v === 'string' && /^[A-Za-z0-9&.'-]{1,8}$/.test(v.trim()) ? v.trim() : null;
+/** O4: a side across competitions: its ESPN sport and team id (Arsenal is one side in the EPL and the FA Cup), else league and id. */
+const teamKey = (g, id) => `${/^espn:([a-z-]+)\//.exec(g?.id || '')?.[1] || g?.league}|${id}`;
+/** O4 (Codex round 2): the sides of every game whose final the collector has seen and the delayed view does not show. */
+function heldTeamsOf(catalog, selected) {
+    const out = new Set();
+    for (const g of catalog) if (g.finishedAt != null && selected.get(g.id)?.data.state !== 'finished')
+        for (const c of g.competitors || []) if (c?.id != null) out.add(teamKey(g, c.id));
+    return out;
+}
 /** O4: a stored game's ground as a card sends it, { name, city|null }, or null (a game stored before O4 has none). */
 const venueOf = v => (v && typeof v.name === 'string' && v.name ? { name: v.name, city: typeof v.city === 'string' && v.city ? v.city : null } : null);
 // 0404 (#206): MotoGP's sessions as its own feed names them. F1's reader folds "Qualifying 1" and "2" into one (they are
@@ -439,6 +448,10 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
     const endedMatches=matchBroadcasts(catalog,endedEvents.filter(e=>e.end<=now),new Set(),new Set(),endedAt);
     const rounds=upcomingHours>0 && !league ? new Set([...nextRounds(catalog,view.selected,now,upcomingHours),...followNext(catalog,view.selected,now,upcomingHours,teams)]) : new Set();
     const fixedSeries=fixedCricketSeries();
+    // O4 (Codex round 2 on 1.4.3, high): a side's record is ESPN's latest, cumulative over its games, so it is left out
+    // on every card of a team with a result this account cannot see yet: a final the collector has seen (finishedAt)
+    // that the delayed view does not show final (a score delay), wherever that game is (listed here or not)
+    const heldTeams=heldTeamsOf(catalog,view.selected);
     for(const g of catalog) {
         if(league && league!==g.league || leagues && !leagues.has(g.league) || strayGroupCard(g,fixedSeries)) continue;
         if(narrowed.has(g.league) && !isTournament(g) && !followMatchesFor(g,teams,listedBy,withheld).length) continue;
@@ -491,7 +504,7 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
             venue:venueOf(g.venue),format:g.format || null,...(g.stage ? {stage:g.stage} : {}),
             // #334 (C-O additive): `abbreviation`, ESPN's team code, only when the catalogue has a plausible one.
             competitors:g.competitors.map(({id,name,logo,abbreviation,record})=>({id,name,logo,...(teamCode(abbreviation) ? {abbreviation:teamCode(abbreviation)} : {}),
-                ...(recordShown && typeof record==='string' && record ? {record} : {})})),
+                ...(recordShown && typeof record==='string' && record && !heldTeams.has(teamKey(g,id)) ? {record} : {})})),
             status:projectedState, ...(fresh && selected.data.breakLabel ? {breakLabel:selected.data.breakLabel}:{}),
             // 0464 (#235): a final from today is fresh: its result does not change, and clients draw scores only when fresh.
             freshness:!selected ? 'buffering' : shown ? 'fresh' : 'stale',observedAt:at,
@@ -951,4 +964,4 @@ function store() {
 // give (cricket; sportsFixtures.refreshRoster), rather than up to 30 minutes later.
 function start(options = {}) { if(collectorEnabled() && !runtime) {runtime=createCollector({store:store(),onCoverage:()=>fixtures.scheduleRefresh(),...options});runtime.start();} } // options: tests only
 function stop() {runtime?.stop();runtime=null;require('./sportsDashboardResponse').close();}
-module.exports={progressFor,playersFor,followMatchesFor,BREAK_POLL,enabled,collectorEnabled,dashboardEnabled,localDay,timezone,matchBroadcasts,placeJoinTitles,buildDashboard,createCollector,store,start,stop,noteLook,cadence,response: options => require('./sportsDashboardResponse').response(options)};
+module.exports={teamKey,progressFor,playersFor,followMatchesFor,BREAK_POLL,enabled,collectorEnabled,dashboardEnabled,localDay,timezone,matchBroadcasts,placeJoinTitles,buildDashboard,createCollector,store,start,stop,noteLook,cadence,response: options => require('./sportsDashboardResponse').response(options)};

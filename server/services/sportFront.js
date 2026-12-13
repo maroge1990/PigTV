@@ -314,6 +314,17 @@ function withheld(g) {
 }
 
 /**
+ * O4 (Codex round 2 on 1.4.3, high): a side's record is ESPN's latest, counting every game it has played, so a side with
+ * a result withheld here (a card held for a recording not fully watched) has no record on any card, not only that one.
+ */
+function heldRecords(games) {
+    const { teamKey } = require('./sportsDashboard');
+    const held = new Set(games.filter(g => HELD.has(g)).flatMap(g => (g.competitors || []).map(c => teamKey(g, c?.id))));
+    if (!held.size) return;
+    for (const g of games) for (const c of g.competitors || []) if (c && held.has(teamKey(g, c.id))) delete c.record;
+}
+
+/**
  * 0999 (Codex round 2 on 0998, H3): a tennis card whose result is withheld here (an unwatched or partial recording, or
  * the recordings unreadable), spoilers shown and no delay, still tied a followed player to the tournament by every name
  * in its current draw (`followed`, the follow's card and the banners' matches). Such a card is followed only by the
@@ -373,6 +384,7 @@ async function withRecordings(games, { userId = null, now = Date.now() } = {}) {
         const D = require('./sportDue');
         annotateRecordings(games, listed.filter(s => !ACTIVE.has(s.status) || D.active(s, now)));
         if (userId !== null && userId !== undefined) dueOnCards(games, listed.filter(s => D.active(s, now)), userId, now);
+        heldRecords(games);
     } catch (err) {
         // #334 (D-66, Codex high): which games record is unknown, so any of them may be recording: fail closed, no game
         // in this answer carries a score or a situation (as spoiler-free), whichever client reads it.
