@@ -270,7 +270,8 @@ function parseSide(raw) {
 function parseMatchup(title) {
     const cleaned = String(title || '')
         .replace(/\[[^\]]*\]/g, ' ')
-        .replace(/\b(?:19|20)\d{2}\/\d{2,4}\b/g, ' ')
+        // 1.6.1 (#377, A9 Codex round 1): a fullwidth slash ("2026／27") is a season's slash too
+        .replace(/\b(?:19|20)\d{2}[/／]\d{2,4}\b/g, ' ')
         .replace(/\b(?:start|stop):\s*\S+(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?/gi, ' ')
         // #222: an event slot's kick-off time ("Lille 8:00pm", "20:00", "7pm") is not part of a team's name, and its
         // colon would split the match-up in two.

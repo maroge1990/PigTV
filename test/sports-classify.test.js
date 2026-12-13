@@ -841,6 +841,23 @@ test('1.6.1 A9: a fullwidth slash ("17／18") is a season\'s slash', () => {
     assert.equal(league(`EFL ${two(season)}／${two(season + 1)}: Lincoln City v Norwich`), 'Championship', 'this season, fullwidth');
     assert.equal(league('EFL 17／18: Lincoln City v Norwich'), null);
 });
+// Codex round 1 (medium): parseMatchup stripped a "2026/27" suffix but left "2026／27" in the second side's name
+test('1.6.1 A9 Codex round 1: a fullwidth season suffix ("2026／27") leaves the match-up readable', () => {
+    const follow = a9Follow();
+    const at = Date.UTC(2026, 9, 1); // the 2026/27 season
+    const league = (title) => sportsEvents.classify({ title }, follow, {}, at)?.league ?? null;
+    assert.equal(classify.parseMatchup('Arsenal v Chelsea 2026／27')?.[1]?.name, 'Chelsea');
+    assert.equal(league('PL: Arsenal v Chelsea 2026/27'), 'EPL');
+    assert.equal(league('PL: Arsenal v Chelsea 2026／27'), 'EPL');
+    assert.equal(league('EFL 26／27: Lincoln City v Norwich 2026／27'), 'Championship');
+    const kickOff = Date.UTC(2026, 9, 3, 14);
+    const channels = [{ key: '1:a', tvgId: 'ch', name: 'Sky Sports Football', order: 0, sportChannel: false, sourceId: 1, id: '1:a' }];
+    for (const [title, want] of [['PL: Arsenal v Chelsea 2026／27', 'EPL'], ['EFL 26／27: Lincoln City v Norwich 2026／27', 'Championship']]) {
+        const progs = [{ channel_id: 'ch', title, categories: null, start_time: kickOff, end_time: kickOff + 2 * 3600000 }];
+        assert.deepEqual(sportsEvents.eventsFromProgrammes(channels, progs, follow, undefined, kickOff - 3600000).map(e => e.league), [want], title);
+    }
+});
+
 test('1.6.1 A9: the archive and EFL season checks judge the season at the caller\'s time, not the system clock\'s', () => {
     const follow = a9Follow();
     const league = (title, now) => sportsEvents.classify({ title }, follow, {}, now)?.league ?? null;
