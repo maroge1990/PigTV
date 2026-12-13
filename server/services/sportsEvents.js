@@ -159,10 +159,9 @@ const PL_PREFIX_RE = /^\s*(?:live\s+)?pl\s*:/i;
 // earlier seasons' games under their own season ("EFL 12/13: Bradford v Arsenal"), so only this season's is a game.
 const EFL_PREFIX_RE = /^\s*(?:live\s+)?efl\s+(\d{2})\s*\/\s*(\d{2})\s*:/i;
 const PAST_SEASON = Symbol('past season');
-// ESPN gives some clubs no short name ("Norwich City" both ways) where Sky writes "Norwich": after a prefix (and only then),
-// a side may be its league's one club whose name is the side's with a club word added.
-const CLUB_WORDS = new Set(['city', 'town', 'county', 'united', 'athletic', 'rovers', 'wanderers', 'albion', 'fc', 'afc']);
-const clubStem = key => key.split(' ').filter(t => !CLUB_WORDS.has(t)).join(' ');
+const REPLAY_CATEGORY_RE = /\b(?:replays?|classics?|repeats?|highlights?|rerun)\b/i;
+// Codex 1041 round 1 (high): a youth or reserve side named by the channel or a category ("Norwich City U21", "Reserves")
+const SQUAD_TEXT_RE = /\b(?:u-?\s?\d{2}s?|under[\s-]?\d{2}s?|reserves?|youth|academy)\b/i;
 // The league a title's competition prefix names, PAST_SEASON for an earlier season's, or null for no prefix
 function prefixLeague(text, now = Date.now()) {
     if (PL_PREFIX_RE.test(text)) return 'EPL';
@@ -193,7 +192,7 @@ function archiveSeason(text, now = Date.now()) {
     });
 }
 // What classify reads from a channel's name, for the verdict cache: two channels that differ here never share a verdict.
-const channelTraits = (name) => [/\bcricket\b/i, WOMEN_RE, RESERVES_RE, OTHER_CODE_RE].map(re => (re.test(String(name || '')) ? 1 : 0)).join('');
+const channelTraits = (name) => [/\bcricket\b/i, WOMEN_RE, RESERVES_RE, OTHER_CODE_RE, SQUAD_TEXT_RE].map(re => (re.test(String(name || '')) ? 1 : 0)).join('');
 const bareCode = side => side.abbr || /^[A-Z]{2,4}$/.test(String(side.name).replace(/[^\p{L}\p{N}]+$/u, ''));
 const rosterSideKey = side => side.tokens.filter(t => t !== 'de').sort().join(' ');
 // #222: a football club competition, whose clubs ESPN names by their place alone (Lille, Celtic, Bodø/Glimt). Never a
@@ -315,30 +314,22 @@ function classify({ title, categories = [], sportChannel = false, channelName = 
             const prefix = prefixLeague(text);
             const prefixed = prefix !== null;
             // Codex fix checks: a prefixed title that is not a senior first-team game of this season is read by neither roster path
-            const notTheGame = prefixed && (prefix === PAST_SEASON || WHIP_AROUND_RE.test(text) || archiveSeason(text) || pair.some(side => side.squad)
-                || [text, channelName, ...categories].some(c => [WOMEN_RE, RESERVES_RE].some(re => re.test(String(c)))));
-            const prefixTeams = typeof prefix === 'string' ? follow.rosters.get(prefix) || [] : [];
-            // and no other club's name has the side's words in it ("Sheffield": United's, and Wednesday's too)
-            const within = (k, alias) => k.split(' ').every(t => alias.split(' ').includes(t));
-            const stemHits = keys.map(k => {
-                const exact = prefixTeams.map((aliases, i) => aliases.includes(k) ? i : -1).filter(i => i >= 0);
-                if (exact.length) return exact;
-                const stems = prefixTeams.map((aliases, i) => aliases.some(a => clubStem(a) === k) ? i : -1).filter(i => i >= 0);
-                const near = prefixTeams.map((aliases, i) => aliases.some(a => within(k, a)) ? i : -1).filter(i => i >= 0);
-                return stems.length === 1 && near.length === 1 ? stems : [];
-            });
-            const prefixFits = stemHits.every(h => h.length === 1) && stemHits[0][0] !== stemHits[1][0];
-            const named = prefixed && !notTheGame && /^[^:]*:[^:]*$/.test(text) && (matches.includes(prefix) || prefixFits)
+            // not a senior first-team game: by the title's words, or the channel's or a category's (1041: youth and reserves too)
+            const notSenior = WHIP_AROUND_RE.test(text) || archiveSeason(text) || pair.some(side => side.squad)
+                || [text, channelName, ...categories].some(c => [WOMEN_RE, RESERVES_RE, SQUAD_TEXT_RE].some(re => re.test(String(c))));
+            const notTheGame = prefixed && (prefix === PAST_SEASON || notSenior);
+            // Codex 1041 round 1 (medium): another competition the channel names ("EFL Cup 1") outweighs the prefix too
+            const named = prefixed && !notTheGame && /^[^:]*:[^:]*$/.test(text) && matches.includes(prefix)
                 && ![text, channelName, ...categories].some(c => OTHER_CODE_RE.test(String(c)))
-                && !categories.some(c => ![null, prefix].includes(sportsClassify.detectLeague(c)));
+                && ![channelName, ...categories].some(c => ![null, prefix].includes(sportsClassify.detectLeague(String(c || ''))));
             if (named && follow.leagues.has(prefix)) leagues.unshift(prefix);
             else if (!notTheGame && matches.length === 1 && possible.size === 1 && !otherCode && follow.leagues.has(matches[0])) leagues.unshift(matches[0]);
             // #377 (1041): the FA Cup's roster holds every Championship and Premier League club, so a plain "Norwich City @ Lincoln
             // City FC" (a club's own channel) fits two rosters and names neither. Which it is, is ESPN's to say: these are the
             // followed club football leagues between which eventsFromProgrammes lets an ESPN fixture at the airing's time choose.
             else if (matches.length > 1 && possible.size === matches.length && matches.every(l => clubFootball(l) && follow.leagues.has(l))
-                && !prefixed && !WHIP_AROUND_RE.test(text) && !archiveSeason(text) && !pair.some(side => side.squad)
-                && ![text, channelName, ...categories].some(c => [WOMEN_RE, RESERVES_RE, OTHER_CODE_RE].some(re => re.test(String(c))))) {
+                && !prefixed && !notSenior && ![text, channelName, ...categories].some(c => OTHER_CODE_RE.test(String(c)))
+                && ![channelName, ...categories].some(c => sportsClassify.detectLeague(String(c || '')) && !matches.includes(sportsClassify.detectLeague(String(c || ''))))) {
                 reading.leagues = matches;
             }
         }
@@ -357,7 +348,7 @@ function classify({ title, categories = [], sportChannel = false, channelName = 
 /**
  * #377 (1041): classify() found nothing, but the title's two clubs fit several followed club football rosters (reading.leagues).
  * The one league among them with an ESPN fixture of those two clubs that this airing covers from its start (live, not a
- * replay: from two hours before kick-off to a quarter of an hour after it) is the airing's verdict; none, or more than one, is null.
+ * replay: from 90 minutes before kick-off, the dashboard's own join window, to a quarter of an hour after it) is the airing's verdict; none, or more than one, is null.
  */
 function fixtureLeague(leagues, teams, start, end, fixturesByLeague) {
     if (!leagues?.length || !teams || !fixturesByLeague) return null;
@@ -560,8 +551,11 @@ function eventsFromProgrammes(channels, progs, follow, fixturesByLeague) {
             }
             let parsed = parsedTitles.get(p.title);
             if (verdict?.leagues) { // per airing: the ESPN fixture at this time decides (not cached by title)
+                // Codex 1041 round 1 (high): never an airing the guide marks as shown before, or a replay or highlights
+                const marked = (p.flags & sportsClassify.FLAGS.PREVIOUSLY_SHOWN)
+                    || [p.title, ...categories].some(c => sportsClassify.replayOrHighlights(sportsClassify.normText(String(c || ''))) || REPLAY_CATEGORY_RE.test(String(c || '')));
                 if (!parsed) { parsed = sportsClassify.parseTitle(p.title); parsedTitles.set(p.title, parsed); }
-                verdict = fixtureLeague(verdict.leagues, parsed.teams, p.start_time, p.end_time, fixturesByLeague);
+                verdict = marked ? null : fixtureLeague(verdict.leagues, parsed.teams, p.start_time, p.end_time, fixturesByLeague);
             }
             if (!verdict) continue;
             if (!parsed) { parsed = sportsClassify.parseTitle(p.title); parsedTitles.set(p.title, parsed); }

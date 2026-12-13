@@ -909,9 +909,10 @@ function fixtureLiveVerdict(a, best, kind) {
  */
 /**
  * #377 (1041): an ESPN fixture of exactly these two teams (fixtureTeamsExact) that an airing from start to end covers live:
- * starting from two hours before kick-off to a quarter of an hour after it, and still on at kick-off. Null when none.
+ * starting from 90 minutes before kick-off (sportsDashboard.sameGame's own limit) to a quarter of an hour after it, and
+ * still on at kick-off. Null when none.
  */
-const FIXTURE_LEAD_MS = 2 * 3600000;
+const FIXTURE_LEAD_MS = 90 * 60000;
 const FIXTURE_LATE_MS = 15 * 60000;
 function fixtureAt(leagueData, teams, start, end) {
     if (!leagueData || !teams || !Number.isFinite(start) || !Number.isFinite(end)) return null;

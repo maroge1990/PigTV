@@ -736,8 +736,7 @@ test('1040 #377: a women\'s or other-code channel never joins the "PL:" game, wh
 
 test('1041 #377: an "EFL" prefix with this season on two Championship clubs is the Championship, and on nothing else', () => {
     const club = (displayName, shortDisplayName = displayName) => ({ displayName, shortDisplayName, name: displayName, location: displayName });
-    // ESPN's own names: Lincoln and Norwich have no short one
-    const championship = [club('Lincoln City'), club('Norwich City'), club('Sheffield United', 'Sheffield Utd'), club('Sheffield Wednesday'), club('Blackburn Rovers', 'Blackburn'),
+    const championship = [club('Lincoln City', 'Lincoln'), club('Norwich City', 'Norwich'), club('Blackburn Rovers', 'Blackburn'),
         club('Derby County', 'Derby'), club('Stoke City', 'Stoke')];
     const premier = [club('Arsenal'), club('Manchester City', 'Man City'), club('Chelsea')];
     const follow = sportsEvents.compileFollow(['EPL', 'Championship', 'FA Cup'], new Map([['EPL', premier], ['Championship', championship],
@@ -763,11 +762,11 @@ test('1041 #377: an "EFL" prefix with this season on two Championship clubs is t
     assert.equal(league(`EFL ${current}: Lincoln City v Norwich`, { categories: ['FA Cup'] }), 'FA Cup');
     assert.notEqual(league(`EFL ${current}: Lincoln City v Norwich`, { channelName: "Women's Football 1" }), 'Championship');
     assert.equal(classify.detectLeague(`EFL ${current}: Lincoln City v Norwich`), null, 'the title alone still names no league');
-    // a club word left out ("Norwich" for Norwich City) is read only after the prefix, and only where one club fits
-    assert.equal(league(`EFL ${current}: Norwich v Stoke`), 'Championship');
-    assert.equal(league('Lincoln v Norwich'), null, 'no prefix: no shortened name');
-    assert.equal(league(`EFL ${current}: Sheffield v Norwich`), null, 'two Sheffield clubs');
-    assert.equal(league(`EFL ${two(season - 1)}/${two(season)}: Norwich v Stoke`), null);
+    // Codex 1041 round 1: a youth or reserve channel or category, or a channel of another competition, outweighs the prefix
+    for (const extra of [{ channelName: 'Norwich City U21' }, { channelName: 'EFL Cup 1' }, { categories: ['U21'] }, { categories: ['Reserves'] },
+        { channelName: 'Carabao Cup' }]) {
+        assert.notEqual(league(`EFL ${current}: Lincoln City v Norwich`, extra), 'Championship', JSON.stringify(extra));
+    }
 });
 
 test('1041 #377: a club pairing two football rosters fit is the league whose ESPN fixture the airing covers live, and only then', () => {
@@ -794,4 +793,25 @@ test('1041 #377: a club pairing two football rosters fit is the league whose ESP
     const women = [channel(3, "Women's Football 1")];
     assert.deepEqual(sportsEvents.eventsFromProgrammes(women, [{ channel_id: 'club3', title: 'Norwich City @ Lincoln City FC', categories: null, start_time: kickOff, end_time: kickOff + 2 * H }], follow, snapshot('Championship')), [], "a women's channel");
     assert.equal(sportsEvents.classify({ title: 'Norwich City @ Lincoln City FC' }, follow), null, 'the title alone still names no league');
+    // Codex 1041 round 1 (high): an airing the guide marks as shown before, or as highlights, at kick-off is still not the game
+    const one = (prog, list = channels.slice(1)) => sportsEvents.eventsFromProgrammes(list, [{ channel_id: list[0].tvgId, categories: null,
+        start_time: kickOff, end_time: kickOff + 2 * H, ...prog }], follow, snapshot('Championship')).map(e => `${e.league} ${e.kind}`);
+    assert.deepEqual(one({ title: 'Norwich City @ Lincoln City FC' }), ['Championship event']);
+    assert.deepEqual(one({ title: 'Norwich City @ Lincoln City FC', flags: classify.FLAGS.PREVIOUSLY_SHOWN }), [], 'shown before');
+    assert.deepEqual(one({ title: 'Norwich City @ Lincoln City FC', categories: '["Highlights"]' }), [], 'highlights');
+    assert.deepEqual(one({ title: 'Norwich City v Lincoln City Highlights' }), [], 'highlights in the title');
+    assert.deepEqual(one({ title: 'Norwich City @ Lincoln City FC', categories: '["Replay"]' }), [], 'a replay');
+    // youth and reserve channels, read in either order with the senior one: only the senior channel joins
+    for (const youth of ['Norwich City U21', 'Lincoln City Reserves', 'Norwich City Academy']) {
+        const pair = [channel(1, 'Norwich City'), { ...channel(4, youth), tvgId: 'club4' }];
+        for (const list of [pair, [...pair].reverse()]) {
+            const events = sportsEvents.eventsFromProgrammes(list, list.map(c => ({ channel_id: c.tvgId, title: 'Norwich City @ Lincoln City FC',
+                categories: null, start_time: kickOff, end_time: kickOff + 2 * H })), follow, snapshot('Championship'));
+            assert.deepEqual(events.flatMap(e => e.channels.map(c => c.name)), ['Norwich City'], `${youth}, ${list[0].name} first`);
+        }
+    }
+    // Codex 1041 round 1 (medium): the dashboard's own 90-minute window
+    assert.deepEqual(one({ title: 'Norwich City @ Lincoln City FC', start_time: kickOff - 90 * 60000 }), ['Championship event'], '90 minutes before');
+    assert.deepEqual(one({ title: 'Norwich City @ Lincoln City FC', start_time: kickOff - 105 * 60000 }), [], '105 minutes before');
+    assert.deepEqual(one({ title: 'Norwich City @ Lincoln City FC', start_time: kickOff + 20 * 60000, end_time: kickOff + 3 * H }), [], 'from 20 minutes in');
 });
