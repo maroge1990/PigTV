@@ -269,6 +269,8 @@ line in a later build. Each entry names the decision, where it was made, and wha
 | T8 | "All N games ›" (and a sport page's "All N ›") is a rose link below its section, never a tile or row slot, and opens the full list as a centred card | 1.8.0 B4, C8 (Mark 14 Dec 10:11 am) | The Sport home's and sport pages' "All N" slots become the link and card |
 | T9 | A split table (two columns of 10) has no "Table" heading: the header row is enough | 1.8.0 C5 | The TV sport pages' table heading |
 | T10 | Live sport player: the Quality button's circle shows the playing feed's quality (4K/HD/SD); each row says how that feed differs ("4K · 50 fps", "HD 720") | 1.10.0 P2 | The "This game" rows in the TV stack use the same quality words |
+| T11 | Player lists (Quality, Live games, channels): no channel number in a row | iPad 1.11.1 (Mark 14 Dec, 1.9.0/1.10.0 feedback) | The TV player's switcher and channel rows drop the number too |
+| T12 | Quality list: quality is the main line, the channel name the sub text ("4K · 50 fps" over "BBC One HD") | iPad 1.11.1 (Mark 14 Dec) | The TV stack's "This game" / Quality rows use the same order, with T10's quality words |
 
 ## Open parity gaps with no mock yet (need Mark's design pass before building)
 1. iPhone/iPad/web Guide category management and picker (D: C4/C5/C6).
