@@ -353,7 +353,7 @@ line in a later build. Each entry names the decision, where it was made, and wha
 | 1.8.0 | 14 Dec | NASCAR and IndyCar pages | one screen (A1) | still the scrolling page: the race skeleton has no iPad fit yet (Codex round 2; #377) | iPad |
 | 1.8.0 | 14 Dec | Tennis All matches card | the card shows the round it was opened on | it closes if the page moves its selected round on while it is open (Codex fix check 2; #377) | iPad |
 
-## 1.10.0 iPad players (PigTV-Swift branch claude/ipad-1100-players, building 14 Dec)
+## 1.10.0 iPad players (shipped 14 Dec, TestFlight build 626 from PigTV-Swift 70dfe75)
 - One player chrome for live sport, live TV and recordings on iPad (both size classes regular; a narrow split keeps the touch chrome). One tap shows the card, the top pills (Close, PiP) and the ±10 s / Pause transport; a second tap hides them.
 - Live sport card: Audio & subtitles, Record, Last channel, Live games, Quality from x824; no Favourite, no Next; bar centred between the start time and Live + clock (T5, T6). Quality's circle shows the playing feed's quality (T10).
 - Lists rise above their button with a caret over a light dim; rows fit between the card and the transport (5 on 13" landscape, 8 on 11" portrait, cap 8), scroll bar visible, one tap switches, rose ring on the playing row.
