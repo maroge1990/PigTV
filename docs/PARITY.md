@@ -80,17 +80,17 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| C1 | Hide = hide from my Guide (Search/Sport/favourites/recordings ignore it) | shipped | menu picker reads hidden set: not started | not started: iOS keeps every category (`setCategories` ignores hidden) | not started | round1/GC1Remove.png |
+| C1 | Hide = hide from my Guide (Search/Sport/favourites/recordings ignore it) | shipped | menu picker reads hidden set: not started | shipped (1.9.0 G3: the iPad leaves hidden categories out, as the TV) | not started | round1/GC1Remove.png |
 | C2 | Per-account, synced to all devices (server table + `PUT /api/me/guide-categories`) | shipped (server + TV) | server serves it; client not started | not started (server ready) | same | GC2Whose.png |
 | C3 | TV only shows/hides; adding stays web admin Sources | shipped | same | same | admin unchanged | GC3Add.png |
-| C4 | Category button + list card replaces the pill line | shipped | keeps Menu picker (+ "Edit categories…" at bottom): not mocked | not started, not mocked | not mocked | GC4Look.png |
-| C5 | Settings › TV Guide › Categories page; "Edit categories…" jumps to it | shipped | not mocked | not started, not mocked (Settings page is tvOS only) | web account settings beside Sport: not mocked | GC5Where.png |
-| C6 | Full reorder (hold Select); All and Favourites stay first | shipped | not mocked (touch drag) | not mocked (touch drag) | not mocked | GC6Order.png |
-| C8 | Top band: two equal halves, rows 62 high, grid from 374 | shipped | N/A | N/A | N/A | round2/GC7Symmetry.png |
-| C10 | Details panel = artwork + story (16:9 fill, 3:4 poster over blurred copy, logo tile fallback) | shipped | not mocked | not mocked | web Guide not mocked | round2/GC9Content.png, GCArtExamples.png |
+| C4 | Category button + list card replaces the pill line | shipped | keeps Menu picker (+ "Edit categories…" at bottom): not mocked | shipped (1.9.0 G3: category button in the band, 420-wide list card under it) | not mocked | GC4Look.png |
+| C5 | Settings › TV Guide › Categories page; "Edit categories…" jumps to it | shipped | not mocked | shipped (1.9.0: touch page, a switch per row; ahead of 1.11.0's Settings pass) | web account settings beside Sport: not mocked | GC5Where.png |
+| C6 | Full reorder (hold Select); All and Favourites stay first | shipped | not mocked (touch drag) | shipped (1.9.0: drag handles on the Settings page; All and Favourites stay first) | not mocked | GC6Order.png |
+| C8 | Top band: two equal halves, rows 62 high, grid from 374 | shipped | N/A | 1.9.0 G1 instead: one 44-pt band (category + four day chips) at 80, times at 140, grid from 168 | N/A | round2/GC7Symmetry.png |
+| C10 | Details panel = artwork + story (16:9 fill, 3:4 poster over blurred copy, logo tile fallback) | shipped | not mocked | shipped (1.9.0 G1: no panel; the programme card carries art and story) | web Guide not mocked | round2/GC9Content.png, GCArtExamples.png |
 | C9 | No hint text on these screens | shipped | — | — | — | — |
-| Fil | Stored guide filter falls back to All when its category is hidden | shipped | on every device | not started | same | — |
-| Dup | "Sport" chip: one row after Favourites, members not listed twice | shipped | check | not started | check | — |
+| Fil | Stored guide filter falls back to All when its category is hidden | shipped | on every device | shipped (1.9.0) | same | — |
+| Dup | "Sport" chip: one row after Favourites, members not listed twice | shipped | check | check (1.9.0 keeps the iOS chip rule; see the deviations log) | check | — |
 | Agreed | Agreed screens | — | — | — | — | guide-categories/agreed/GCBoardAgreed.png |
 
 ## E. 1.3.0 Players — player-review/SPEC.md (shipped on Apple TV, TestFlight 1.3.0 (412) from tf/536, server 1029)
@@ -193,6 +193,18 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | C9 | The sport event page and Choose a channel as centred cards | T4 below | N/A | shipped (the details card scrolls inside itself: deviation) | N/A | — |
 | #387 | Recordings hero buttons keep one line each (two rows, then a column, before a label wraps) | unchanged | unchanged | shipped | N/A | — |
 
+## L. 1.9.0 iPad TV Guide — ipad-190/spec/SPEC-1.9.0.md (app 1.9.0, build 625; iPad only; the TV changes are T2/T3 below)
+
+| # | Element | Apple TV | iPhone | iPad | Web | Board |
+|---|---|---|---|---|---|---|
+| G1 | One screen: band (category + Now / Tonight-or-Tomorrow / two days) at 80, times at 140, grid from 168; cells 96 per half hour, rows 62; 2 h across in landscape, 90 min in portrait; channel column 102 | N/A (own layout) | N/A | shipped | N/A | 190 board |
+| G1 | Programme card (520 wide): art 200×112, status line, story, Watch live / Record / Channel, "Next on …"; tap a live cell plays, tap a later one or hold opens the card | T2 (back-port) | not mocked | shipped | not mocked | 190 board |
+| G2 | Channel card (560 wide, ~70 % of the screen high): logo, Watch live, Favourite, on now with progress, then Later today / Tomorrow / days, scrolling inside | T3 (back-port) | not mocked | shipped | not mocked | 190 board |
+| G3 | Category list card (420 wide, rows 44, ✓ on the chosen one, "Edit categories…" pinned at the foot) and Settings › TV Guide › Categories on touch | shipped (C4/C5) | not mocked | shipped | not mocked | 190 board |
+| G4 | Search tab on the iPad (results open the cards; no Jump to); the header magnifier switches to it | shipped (D5) | N/A | shipped | N/A | 190 board |
+| Now | Rose "now" pill on the time strip, the now line behind the cells | shipped | — | shipped | — | — |
+| Pig | The pig in the corner (1.8.0 A4) on the Guide and Search | N/A | N/A | shipped | N/A | — |
+
 ---
 
 ## iPad audit (code, 14 Dec 2026, PigTV-Swift main 2a4807b)
@@ -287,6 +299,18 @@ line in a later build. Each entry names the decision, where it was made, and wha
 | 1.4.0 (552) | 12 Dec | Day divider | "Sun" divider where the row crosses midnight | when the first upcoming game is already tomorrow, the row heading says "Starting soon · Sun" (label would collide) | Apple TV, iPad L |
 | 1.4.0 (552) | 12 Dec | iPhone banner boxes | when · where | narrow box: stage and time on separate lines, ground dropped; 4-5 boxes don't scale with text size; "Championship" may clip at narrowest width (Codex low) | iPhone |
 | 1.4.0 (552) | 12 Dec | Older server | n/a | without the new fields, the tile falls back to opponent code, else "Next/Last/Live game"; never the followed team | all Apple |
+
+| 1.9.0 (iPad) | 14 Dec | Day chips | rose recording marks "as on the TV" | labels only (the TV dropped the marks in 1.4.2) | iPad |
+| 1.9.0 (iPad) | 14 Dec | Category button | name, flag and chevron | name and chevron (categories carry no flag) | iPad |
+| 1.9.0 (iPad) | 14 Dec | Card on a later programme | first button not named | "Watch", greyed until it starts; Record beside it | iPad |
+| 1.9.0 (iPad) | 14 Dec | Card widths | A2's three widths | 520 (programme) and 560 (channel), as the 1.9.0 spec gives them | iPad |
+| 1.9.0 (iPad) | 14 Dec | Panning the grid | not specified | settles on the half hour when the pan ends (build 29 behaviour kept) | iPad |
+| 1.9.0 (iPad) | 14 Dec | Category list width | TV card 640 | 420 on every iPad size | iPad |
+| 1.9.0 (iPad) | 14 Dec | Search tab | 1.8.0 D5 spec'd it for the Sport screens only | added with 1.9.0; no Jump to in it (the band's day chips do that) | iPad |
+| 1.9.0 (iPad) | 14 Dec | Settings › TV Guide › Categories | 1.11.0 | a plain touch page now (switches, drag handles), so "Edit categories…" has somewhere to go; restyled in 1.11.0 | iPad |
+| 1.9.0 (iPad) | 14 Dec | Sport row in the category list | as the TV | the iOS chip rule kept (GuideChips unchanged); to check on screen at the Mac gate | iPad |
+| 1.9.0 (iPad) | 14 Dec | Stale-guide notice | not specified | a line at the foot of the page | iPad |
+| 1.9.0 (iPad) | 14 Dec | Narrow window (split, Slide Over) | not specified | the Category button shrinks to 140; past that the band keeps 88-wide day chips and scrolls sideways (a fade and a flashed indicator show more) | iPad |
 
 ### 1.4.1 and 1.4.2 notes (testflight-141/FIXES.md)
 - Settings › TV Guide row: 1.2.0 shipped it with no summary line (C9 read too widely); 1.4.1 proposes "N categories shown" like the other rows. iPhone/iPad/web: apply when their Settings get the TV Guide page.
