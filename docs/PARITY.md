@@ -29,7 +29,7 @@ touched that is not listed, and append to the deviations log (bottom) anything t
 | S5 | tvOS buttons translucent white at rest, rose only focused (PigPrimaryButtonStyle) | round 49 | spec'd | N/A (touch keeps one rose button) | N/A | N/A | round49/ |
 | S6 | Text on coloured banners solid white | round 49 | spec'd | to audit | shipped (Sport banners) | to audit | round49/ |
 | S7 | Only focus draws a ring; state via fill, dots, stars | round 49 | spec'd | iPad "pink outline selection" becomes rose tint: not started | complies in code: rings only on keyboard/pointer focus, selection is the rose tint | check hover outlines | round49/ |
-| S8 | Spare height becomes even section gaps | round 49 | spec'd | N/A | not started: 13" landscape Sport home and sport pages leave a third of the screen empty below | not started | round49/ |
+| S8 | Spare height becomes even section gaps | round 49 | spec'd | N/A | shipped 1.8.0 for Sport (A1: spare height goes to more rows, then taller tiles up to 108, then stays empty on a quiet day); other tabs with their builds | not started | round49/ |
 | S9 | Favourite channels wear tint + ★ | round 54 | spec'd | not started | Guide rows shipped (shared tint + ★); other channel lists: check | not started | N-RULES-VERDICT.md |
 | S10 | TV player pills rose when focused | round 54 | shipped 1.3.0 | N/A | N/A | N/A | player-review/round2/PFinal.png |
 | S11 | Nav rows show the open item with rose tint; list choices use ✓ | round 54 | spec'd | not started | partly: Settings rows tint when chosen; ✓ in lists not checked | not started | N-RULES-VERDICT.md |
@@ -64,9 +64,9 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
 | D1 | Sport home sections rule 48: live sports first, then qualifying (live or within 12 h) in priority order, rest in More with next date, max 4. **All platforms.** | shipped (server `sportFront` order) | server order: done by server; client check not started | free from the server: landscape is the TV page; portrait phone page keeps server order | server order: web check not started | Q1Order.png |
-| D2 | No page header row on main pages; content at y 140 | shipped | N/A (unchanged) | not started: iPad keeps its header row (`SportTabHeader`, `PigPageHeader`); needs a decision | N/A | — |
+| D2 | No page header row on main pages; content at y 140 | shipped | N/A (unchanged) | shipped 1.8.0 for Sport only (A3, Mark: "Sport only now"): no header row, the pig on the tab line (x margin, y 28, 36 pt), content at y 80; the other tabs keep their headers until their builds | N/A | — |
 | D3/D4 | Pig in the top-left corner (PigCornerMark); splash lands on it | shipped | N/A | not started: corner pig is tvOS only; decide with D2 | N/A | — |
-| D5 | Search is its own tab (Sport · Guide · Recordings · Search · Settings) | shipped | iPhone has its own search: N/A | not started: Search is the header magnifier page, no Search tab; needs a decision | web keeps top-bar search | Q5Search.png |
+| D5 | Search is its own tab (Sport · Guide · Recordings · Search · Settings) | shipped | iPhone has its own search: N/A | decided: four tabs until 1.11.0, where Search lands (A3, Mark 14 Dec) | web keeps top-bar search | Q5Search.png |
 | D6 | Sport home games: one taller row, live first, divider, then starting soon; tiles 170 | shipped | not started | landscape shipped (shared row, rest tiles); portrait = phone page (3 games, live first) | N/A | Q3Rows.png |
 | D7 | Scores control removed from Sport home; Settings › Sport › Scores only | shipped | remove the Scores pill if present: not started | shipped (no Scores chip) | remove if present: not started | Q4Scores.png (superseded) |
 | D8 | Search tab: keyboard, filter pills with counts, ranked 84 rows, recents | shipped | N/A | not started (with D5) | optional later: pills on web results | Q5Search.png |
@@ -126,7 +126,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| T1 | Game tiles open in place on focus (580 wide); at rest time/clock + coloured competition badge; day only via divider; replaces 1.1.0 D13 | shipped | not started | partly: landscape draws the rest tile; a tile opens only on focus, so on touch it never opens (full names never show): needs a touch translation | N/A (web unchanged) | testflight-110/T1Tiles.png |
+| T1 | Game tiles open in place on focus (580 wide); at rest time/clock + coloured competition badge; day only via divider; replaces 1.1.0 D13 | shipped | not started | shipped 1.8.0 (A4, B1): tiles are always open on touch (both teams, scores or records, venue · channel, time and badge); tap = Watch, hold = the card menu | N/A (web unchanged) | testflight-110/T1Tiles.png |
 | Badge | Competition badge 34 pt, 19 heavy, button colour | shipped (check on real TV) | not started | shipped at iOS size (22 pt) | N/A | T3Badge.png |
 | D2 | Banner event wording: "v / at North Melbourne" over "when · where"; competition only if not the usual league | shipped | **decided: same wording on iPhone** | shipped (shared banner, 1.4.0) | **web unchanged** | T2Banner.png |
 | D3 | Banner hero names the stage ("Round 20 · …"); cups/finals only on open tile | shipped | same wording on iPhone | shipped (shared banner, 1.4.0) | web unchanged | T2Banner.png |
@@ -173,6 +173,25 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | 29 | Record on another channel or quality of a game already set to record moves it ("Now recording on B instead of A"), never "Already set"; can't move once recording | building | not started | not started | shipped (web, #329) | — |
 | 31 | Recordings hero: one exact height for the banner, the empty pill and the empty tab | building | N/A | check | N/A | — |
 | Spl | Splash: the still pig holds until start-up, the opening page and the first guide refresh are done (capped), then bloom, name and flight play whole on Core Animation; Home is never disabled under it; focus lands on the tab bar at the landing | building | building (same code) | building (same code) | N/A | — |
+
+## K. 1.8.0 iPad parity, part 1 — ipad-parity/SPEC-1.8.0.md (app 1.8.0; iPad only, the Apple TV and iPhone unchanged)
+
+| # | Element | Apple TV | iPhone | iPad | Web | Board |
+|---|---|---|---|---|---|---|
+| A1 | One screen: nothing scrolls to reach a part; spare height to more content, then parts grow to their cap, then even gaps | the source | N/A | shipped for Sport (home and sport pages); other tabs with their builds | N/A | round1/IP7SportHomeSpacing.png |
+| A2 | Pop-ups not pages: centred cards in three widths (420/640/960) over the dimmed page, never stacking, columns before scrolling, closed by a tap outside | T4 below | N/A | shipped for Sport: All N games, sport page full lists, event details, Choose a channel; a hold menu inside a list closes the list first | N/A | round1/IP6SportHomeAgreed.png |
+| A3 | Apple TV structure: no header row, the pig on the tab line | the source | N/A | shipped for Sport only; four tabs until 1.11.0 | N/A | — |
+| A4 | Touch translations: tap = Select, focus-only content always shown, hold = long press | the source | N/A | shipped for Sport | N/A | — |
+| A5 | "‹ Sport" (rose, 14 pt semibold) above a page's title | N/A | N/A | shipped (kept from 1.0) | N/A | round1/IP11BackOptions.png |
+| A6 | Metrics: margin 24/20, gaps 8, 16 above and 8 below a label, type ≥ 12 pt, targets ≥ 44 pt | N/A | N/A | shipped for Sport (`PadMetrics`, `PigPadType`) | N/A | — |
+| B | Sport home on one screen: banner y 80 (220/196 high), "● N live", 4 (L) or 3 (P) tiles across growing to 108, sport buttons 48 pt at H − 68 | the source | N/A | shipped (`SportFrontPadPage`) | N/A | IP7, IP8QuietDay, IP9PortraitHome |
+| B4 | "All N games ›": rose link only when games are hidden, opening the full list as a wide card | T8 below | N/A | shipped | N/A | IP7 |
+| C1–C2 | Sport page title with league pills; week or round strip of five 48 pt cells 12 below the title (F1: the weekend name at the strip row's left) | T1 below | N/A | shipped | N/A | round1/IP10FootballPage.png |
+| C3–C5 | Games in two columns of five at 72 pt; table beside (landscape, ending on the games' foot) or below in two columns of 10 (portrait), no "Table" heading | T9 below | N/A | shipped | N/A | IP10 |
+| C7 | Other sports' skeletons follow C1, C2 and A1; their tables split into columns before they would scroll | the source | N/A | shipped (F1, cricket, golf, tennis, combat, AFL, NFL) | N/A | — |
+| C8 | "All N ›" on sport pages: a link below its section, never a slot, opening a centred card | T8 below | N/A | shipped | N/A | — |
+| C9 | The sport event page and Choose a channel as centred cards | T4 below | N/A | shipped (the details card scrolls inside itself: deviation) | N/A | — |
+| #387 | Recordings hero buttons keep one line each (two rows, then a column, before a label wraps) | unchanged | unchanged | shipped | N/A | — |
 
 ---
 
@@ -235,6 +254,8 @@ line in a later build. Each entry names the decision, where it was made, and wha
 | T5 | Live sport player: Favourite leaves the info card; Live games and Quality join its button row (Quality opens this match on its other feeds, labelled by quality) | 1.10.0 P1b/P1c (Mark 14 Dec 11:10-11:15 am) | The TV's single stack keeps both lists, but "This game" is renamed to match Quality (Fable: keep one stack on the TV) |
 | T6 | Live sport player: no "Next …" in the progress row; the bar is centred between the start time and Live + clock, like the recordings card | 1.10.0 (Mark 11:15 am) | The TV sport info card's progress row |
 | T7 | Recordings has no Continue banner: a full-width Continue row of part-watched recordings (the TV recording rows, same width as Latest, with a progress bar) above Latest; Coming up level with Latest and ending on the same line; "All N recordings ›" and "All N scheduled ›" are the Sport pages' rose link; Unwatched moves a recording back to Latest | 1.11.0 (Mark 14 Dec 1:24-1:30 pm) | The TV Recordings home and its banner |
+| T8 | "All N games ›" (and a sport page's "All N ›") is a rose link below its section, never a tile or row slot, and opens the full list as a centred card | 1.8.0 B4, C8 (Mark 14 Dec 10:11 am) | The Sport home's and sport pages' "All N" slots become the link and card |
+| T9 | A split table (two columns of 10) has no "Table" heading: the header row is enough | 1.8.0 C5 | The TV sport pages' table heading |
 
 ## Open parity gaps with no mock yet (need Mark's design pass before building)
 1. iPhone/iPad/web Guide category management and picker (D: C4/C5/C6).
@@ -292,3 +313,17 @@ line in a later build. Each entry names the decision, where it was made, and wha
 - Go to live keeps its cell for the whole of a still-recording file, so Pause, Auto-skip and Audio never move during a play.
 - The splash now waits for the first guide refresh as well as the opening page, so on a slow start the still pig holds longer before the animation; the categories load can still finish during it.
 - Sport home tiles still read "Q2 0:00" at a break (they don't use the switcher's break words): next build.
+
+## 1.8.0 (iPad parity part 1, 14 Dec): deviations from SPEC-1.8.0
+| Build | Date | Element | Spec said | Shipped | Platforms affected |
+|---|---|---|---|---|---|
+| 1.8.0 | 14 Dec | B tile height, 13" landscape | 90 (board) | 96.7: A1 gives the spare height to taller tiles (six rows of four fill the screen) | iPad |
+| 1.8.0 | 14 Dec | C4 landscape table rows | the board draws ~34 pt rows | rows sized so all 20 end on the games' foot (~21 pt on the 11-inch), per C4's text | iPad |
+| 1.8.0 | 14 Dec | C9 event details card | a card that splits into columns before it would scroll | a 640 card the screen's height less its margins, scrolling inside itself, until the event page is split into columns | iPad |
+| 1.8.0 | 14 Dec | Leagues without a skeleton | A1 one screen | still scroll (no skeleton to fit) | iPad |
+| 1.8.0 | 14 Dec | A2 All games card, past 24 games | split into columns before it would scroll | up to four columns (each ≥ 200 pt), rows shrink to 72 pt, then the card scrolls | iPad |
+| 1.8.0 | 14 Dec | Golf full field card | columns before scrolling | never narrower than a golf row (five scores): one 640 column that scrolls a full field | iPad |
+| 1.8.0 | 14 Dec | A3 tabs | five tabs with Search | four tabs until 1.11.0 (Mark: "Sport only now") | iPad |
+| 1.8.0 | 14 Dec | B5 banner result strip, 11-inch portrait | one screen (A1) | a banner with a standings column and eight or nine events scrolls its result strip sideways (Codex round 2; #377) | iPad |
+| 1.8.0 | 14 Dec | NASCAR and IndyCar pages | one screen (A1) | still the scrolling page: the race skeleton has no iPad fit yet (Codex round 2; #377) | iPad |
+| 1.8.0 | 14 Dec | Tennis All matches card | the card shows the round it was opened on | it closes if the page moves its selected round on while it is open (Codex fix check 2; #377) | iPad |

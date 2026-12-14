@@ -33,6 +33,29 @@ app's `public/css/`.
   cover layer; stacked covers can strand focus (W6, the client's `docs/ARCHITECTURE.md` › Known limitations).
 - tvOS text is read from ten feet: check sizes on the TV, not only in the simulator (#116).
 
+### iPad standards, chosen 14 Dec (iPad parity round 1; app 1.8.0)
+
+Every iPad screen follows these (`userInterfaceIdiom == .pad`, both orientations, the 13-inch 1376×1032 and the
+11-inch 1180×820). Sport has them from 1.8.0; the Guide (1.9.0), the players (1.10.0) and Recordings, Search and
+Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetrics` (`PadLayout.swift`).
+
+- **A1 One screen.** No part of a page sits below or beside the screen: nothing scrolls to reach a part. Spare height
+  goes first to more content, then parts grow up to their cap, then the gaps even out. Empty space is fine when there is
+  little content.
+- **A2 Pop-ups, not pages.** What opened a new page opens a centred card over the dimmed page (`PadCard`): three widths
+  (420, 640, 960, never wider than the screen less its margins), the card hugs its content, cards never stack (a second
+  replaces the first), a list in a card splits into columns before it would scroll, and a tap outside closes it. The
+  Record card is the model. 1.8.0 moves the sport event, Choose a channel and the full games list.
+- **A3 Apple TV structure.** No header row; the pig sits top-left on the tab line (x = page margin, y 28, 36 pt); the tab
+  bar is the system's (y 24, 44 high, centred). Five tabs (Search as a tab) come with Search in 1.11.0; until then the
+  iPad keeps four tabs and the tabs not yet rebuilt keep their header (Mark, 14 Dec).
+- **A4 Touch translations.** Tap is the TV's Select; what the TV shows only on focus is always shown (game tiles are
+  always open); touch and hold is the TV's long press.
+- **A5 Back.** A page reached from a tab shows "‹ Sport" (rose, 14 pt semibold) on its own line above its title; tapping
+  the tab and swiping from the left edge also go back.
+- **A6 Metrics.** Page margin 24 pt (13-inch) and 20 pt (11-inch); grid gaps 8 pt; 16 pt above a section label, 8 below;
+  type at least 12 pt; touch targets at least 44 pt (the visible pill may be 36). S1–S15 and N1–N12 apply as on the TV.
+
 ## Web patterns
 
 - Navigation, in this order: Live TV · TV Guide · Sport · Recordings · Status · Settings (Status and Settings for admins).
@@ -167,8 +190,14 @@ Replaces the D-43 banner on the front page (sport pages keep it for now). Built 
   pink tint and a star right after the name, no outline (D-85); the focused one widens), then equal sport chips with "N live". Apple TV fits one screen.
 - **Missing logos** show nothing; empty, loading and error use the shared state components (#280).
 - **iPhone:** stacked follow cards that swipe (featured game, then the last five as equal boxes to pick from), then one
-  section per sport with three games each and a More sports grid. **iPad:** landscape is the TV layout at touch size,
-  portrait the iPhone card widened; both on one screen.
+  section per sport with three games each and a More sports grid. **iPad (1.8.0, boards IP7, IP8, IP9):** one page in
+  both orientations on one screen: the banner at y 80 (220 high on the 13-inch, 196 on the 11-inch, never slimmer; the
+  TV's content, title 30 or 26 pt, a 56 pt last-result strip), 12 below it the live count ("● 10 live"), then a grid of
+  always-open game tiles (4 across in landscape, 3 in portrait; both sides with disc, name and score or record,
+  "venue · channel", the clock or start and the competition badge) in the TV's order. Rows fit at the tile's hug height
+  (90 pt on the 13-inch, 95 on the 11-inch), then tiles grow to 108; "All N games ›" (rose, 14 pt semibold,
+  right-aligned) shows only when some games don't fit and opens them all as a card. The sport buttons sit at the foot,
+  six across, 48 high (portrait drops "Next").
 
 ### Apple TV sport pages, chosen 1 Nov (D-43)
 
