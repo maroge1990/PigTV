@@ -247,7 +247,7 @@ line in a later build. Each entry names the decision, where it was made, and wha
 
 | # | Change | Decided | What the TV changes |
 |---|---|---|---|
-| T1 | The F1 weekend name moves onto the session strip row | 1.8.0, option A (iPad Sport home banner) | The Sport banner's motorsport layout follows the iPad's |
+| T1 | The F1 weekend name moves onto the session strip row | 1.8.0 C2, option A (built on the iPad F1 sport page strip; the iPad Sport home banner is unchanged) | The TV F1 page strip, and the Sport banner if the iPad banner later follows |
 | T2 | One programme details pop-up everywhere | 1.9.0 G1 (Mark 14 Dec 10:33 am) | The programme page becomes the centred programme card (art, story, Watch live, Record, Channel) |
 | T3 | Channel schedule as a pop-up: on now with progress, then later today; the list scrolls inside a fixed-size card | 1.9.0 G2 = B (10:39 am) | `ChannelPageView` becomes that card |
 | T4 | Other screens that still open as full pages become centred cards | [#389](https://github.com/maroge1990/PigTV/issues/389) | Search / Jump to, recording page, Scheduled, sport event details, sport full lists |
