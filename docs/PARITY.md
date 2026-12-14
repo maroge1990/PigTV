@@ -232,6 +232,8 @@ line in a later build. Each entry names the decision, where it was made, and wha
 | T2 | One programme details pop-up everywhere | 1.9.0 G1 (Mark 14 Dec 10:33 am) | The programme page becomes the centred programme card (art, story, Watch live, Record, Channel) |
 | T3 | Channel schedule as a pop-up: on now with progress, then later today; the list scrolls inside a fixed-size card | 1.9.0 G2 = B (10:39 am) | `ChannelPageView` becomes that card |
 | T4 | Other screens that still open as full pages become centred cards | [#389](https://github.com/maroge1990/PigTV/issues/389) | Search / Jump to, recording page, Scheduled, sport event details, sport full lists |
+| T5 | Live sport player: Favourite leaves the info card; Live games and Quality join its button row (Quality opens this match on its other feeds, labelled by quality) | 1.10.0 P1b/P1c (Mark 14 Dec 11:10-11:15 am) | The TV's single stack keeps both lists, but "This game" is renamed to match Quality (Fable: keep one stack on the TV) |
+| T6 | Live sport player: no "Next …" in the progress row; the bar is centred between the start time and Live + clock, like the recordings card | 1.10.0 (Mark 11:15 am) | The TV sport info card's progress row |
 
 ## Open parity gaps with no mock yet (need Mark's design pass before building)
 1. iPhone/iPad/web Guide category management and picker (D: C4/C5/C6).
