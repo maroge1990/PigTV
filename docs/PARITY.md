@@ -97,16 +97,16 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| P-D1 | Switcher: short stack bottom-left, ring + lift cursor, one peek each side (scores on game peeks if Scores on) | shipped | not mocked | not mocked: iPad has the touch chrome and a side Channels panel | not mocked | round1/PQ1bSwitch.png |
+| P-D1 | Switcher: short stack bottom-left, ring + lift cursor, one peek each side (scores on game peeks if Scores on) | shipped | not mocked | shipped 1.10.0 (iPad touch translation): Live games, Quality and Channels lists open above their card button (cap 8, scroll bar); no side panel | not mocked | round1/PQ1bSwitch.png |
 | P-D2 | Sport player: only "Live games" + "This game"; Live TV: channel stack; Recordings: none | shipped | not mocked | partly: Sport plays already have Live games and Other channels (#334, #348) | not mocked | round2/PAgreed2.png |
 | P-D3 | 3 rows (open question: 5 when many live) — Mark: always 3 | shipped | — | — | — | — |
-| P-D4 | Liquid Glass surfaces (regular/clear), no black fades | shipped (tvOS 26 `glassEffect`) | iOS 17 target: materials fallback via PigBackDeploy; not mocked | not started: `ultraThinMaterial` panels, no glass | web: not mocked | round1/PQ2Glass.png |
-| P-D5 | Info card sport/general/recordings versions, 290 high, shared grid | shipped | not mocked | not mocked | not mocked | round2/PFinal.png, FinalInfo*.png |
-| P-D6 | Apple-style FF/RW + scrub thumbnails; extras: auto-skip, Go to live | shipped | iOS drags its own bar; gets thumbnails later: not started | not started: own drag scrub bar, no thumbnails | not started | round1/PQ3Scrub.png |
+| P-D4 | Liquid Glass surfaces (regular/clear), no black fades | shipped (tvOS 26 `glassEffect`) | iOS 17 target: materials fallback via PigBackDeploy; not mocked | shipped 1.10.0: iOS 26 glass (regular card, clear pills/transport); materials before iOS 26 | web: not mocked | round1/PQ2Glass.png |
+| P-D5 | Info card sport/general/recordings versions, 290 high, shared grid | shipped | not mocked | shipped 1.10.0: card at the foot (sport, general, recordings), 192 high landscape / 280 portrait two-tier, 80 pt cells at 96 pt pitch | not mocked | round2/PFinal.png, FinalInfo*.png |
+| P-D6 | Apple-style FF/RW + scrub thumbnails; extras: auto-skip, Go to live | shipped | iOS drags its own bar; gets thumbnails later: not started | shipped 1.10.0: drag bar kept; ±10 s glass circles mid-picture; scrub thumbnails on recordings | not started | round1/PQ3Scrub.png |
 | P-D7 | Switcher motion: rises from bottom; sections push sideways | shipped | N/A | N/A | N/A | round2/PQ4Motion.png |
 | Rem | Remote map: Down = info card (Mark's pick), Up = switcher | shipped | N/A | N/A | N/A | — |
-| Thumb | Server recording thumbnail strips (made on finish; old ones on first play) + CLIENT-CONTRACT | shipped (server 1029) | consumes later | not started: iPad does not request strips | consumes later | — |
-| Rec | Recordings buttons/layout and spoiler "v" slot | shipped | not mocked | not mocked | not mocked | PFinal.png |
+| Thumb | Server recording thumbnail strips (made on finish; old ones on first play) + CLIENT-CONTRACT | shipped (server 1029) | consumes later | shipped 1.10.0: iPad requests strips (iPhone still does not) | consumes later | — |
+| Rec | Recordings buttons/layout and spoiler "v" slot | shipped | not mocked | shipped 1.10.0: Auto-skip + Audio & subtitles; fixed slots for Skip break and Go to live; spoiler card shared | not mocked | PFinal.png |
 
 ## F. 1.3.1 fixes — testflight-110/FIXES-1.3.1.md (shipped 13 Dec, app 551, server 1034; Apple TV unless noted)
 
@@ -268,6 +268,7 @@ line in a later build. Each entry names the decision, where it was made, and wha
 | T7 | Recordings has no Continue banner: a full-width Continue row of part-watched recordings (the TV recording rows, same width as Latest, with a progress bar) above Latest; Coming up level with Latest and ending on the same line; "All N recordings ›" and "All N scheduled ›" are the Sport pages' rose link; Unwatched moves a recording back to Latest | 1.11.0 (Mark 14 Dec 1:24-1:30 pm) | The TV Recordings home and its banner |
 | T8 | "All N games ›" (and a sport page's "All N ›") is a rose link below its section, never a tile or row slot, and opens the full list as a centred card | 1.8.0 B4, C8 (Mark 14 Dec 10:11 am) | The Sport home's and sport pages' "All N" slots become the link and card |
 | T9 | A split table (two columns of 10) has no "Table" heading: the header row is enough | 1.8.0 C5 | The TV sport pages' table heading |
+| T10 | Live sport player: the Quality button's circle shows the playing feed's quality (4K/HD/SD); each row says how that feed differs ("4K · 50 fps", "HD 720") | 1.10.0 P2 | The "This game" rows in the TV stack use the same quality words |
 
 ## Open parity gaps with no mock yet (need Mark's design pass before building)
 1. iPhone/iPad/web Guide category management and picker (D: C4/C5/C6).
@@ -351,3 +352,27 @@ line in a later build. Each entry names the decision, where it was made, and wha
 | 1.8.0 | 14 Dec | B5 banner result strip, 11-inch portrait | one screen (A1) | a banner with a standings column and eight or nine events scrolls its result strip sideways (Codex round 2; #377) | iPad |
 | 1.8.0 | 14 Dec | NASCAR and IndyCar pages | one screen (A1) | still the scrolling page: the race skeleton has no iPad fit yet (Codex round 2; #377) | iPad |
 | 1.8.0 | 14 Dec | Tennis All matches card | the card shows the round it was opened on | it closes if the page moves its selected round on while it is open (Codex fix check 2; #377) | iPad |
+
+## 1.10.0 iPad players (PigTV-Swift branch claude/ipad-1100-players, building 14 Dec)
+- One player chrome for live sport, live TV and recordings on iPad (both size classes regular; a narrow split keeps the touch chrome). One tap shows the card, the top pills (Close, PiP) and the ±10 s / Pause transport; a second tap hides them.
+- Live sport card: Audio & subtitles, Record, Last channel, Live games, Quality from x824; no Favourite, no Next; bar centred between the start time and Live + clock (T5, T6). Quality's circle shows the playing feed's quality (T10).
+- Lists rise above their button with a caret over a light dim; rows fit between the card and the transport (5 on 13" landscape, 8 on 11" portrait, cap 8), scroll bar visible, one tap switches, rose ring on the playing row.
+- Live TV general card (straight translation, Claude's call): Audio & subtitles, Favourite, Record, Last channel, Channels; Next stays on the progress row.
+- Recordings card (straight translation, Claude's call): Auto-skip, Audio & subtitles; Skip break and Go to live keep fixed slots; the iPad now requests thumbnail strips for scrubbing.
+- Removed on iPad: top-bar pills, side Channels panel, Go to number, chevrons, Start over, ±15 s.
+- 11" landscape and 13" portrait: card pinned to the foot with the same margins, stretched to the width; portrait is two-tier (approved 14 Dec).
+
+Deviations (1.10.0):
+
+| Build | Date | Element | Spec said | Shipped | Platforms affected |
+|---|---|---|---|---|---|
+| 1.10.0 | 14 Dec | Grey line on the sport card | white 80% | solid media text (brand S6 bans translucent text over video; same as the TV) | iPad |
+| 1.10.0 | 14 Dec | List corner radius | not specified | PigRadius.hero (22) | iPad |
+| 1.10.0 | 14 Dec | Transport while a list is open | not specified | fades out, so the list can use the room down to the transport top (that rule gives the spec's 5 / 8 rows) | iPad |
+| 1.10.0 | 14 Dec | Quality rows | how each feed differs (quality, commentary) | quality and frame rate only: the server does not say which feed has which commentary | iPad |
+| 1.10.0 | 14 Dec | Quality with no other feeds | not specified | button stays; the playing channel is the only row | iPad |
+| 1.10.0 | 14 Dec | Audio & subtitles, Last channel | always shown | shown only when there is a choice / a last channel | iPad |
+| 1.10.0 | 14 Dec | Quality circle source | the playing quality | the decoded picture first, then the server's measure, then the channel name (Codex: a "4K" channel playing 720p says HD) | iPad |
+| 1.10.0 | 14 Dec | Record while rewound | not specified | disabled while the card shows an earlier programme than the one on air (Record takes what is on air) | iPad |
+| 1.10.0 | 14 Dec | Last channel from a play from Sport | not specified | puts back the game and its channels with the channel, so the card, Live games and Quality follow (iPad only; TV and iPhone unchanged) | iPad |
+| 1.10.0 | 14 Dec | Live sport card's game | not specified | with the Sport event known, only that event is the game playing (never another game on the same channel) | iPad |
