@@ -48,7 +48,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | F1 | Header: pig 66 + Sport-style header on tab roots. **Superseded in 1.1.0 by D2/D3: no header row, pig in the corner.** | superseded | unchanged | unchanged | unchanged | tv-pages-review/round53/ |
 | F2 | Guide: display-only details panel above the grid (x 1270–1840) | 1.2.0 restyles (C8/C10) | N/A (not mocked) | not started (details panel is tvOS only) | not mocked | round53/R53F2* |
 | F3 | Guide time: day strip chips (Now, Tonight, Tomorrow…), rec dots (REMOVED 1.4.2: labels only) | 1.2.0 (C8: one-line chips 206x62) | not mocked | not started (day strip is tvOS only) | not mocked | GC7Symmetry.png |
-| F4 | Recordings: 116 pt two-line rows, 2 columns, status column, rec mark top-right, "All N ›", banner hero | shipped 1.1.0 (hero at y 140) | not mocked | not started (iPad keeps the 1.0 Recordings home) | not mocked | round53/R53F4* |
+| F4 | Recordings: 116 pt two-line rows, 2 columns, status column, rec mark top-right, "All N ›", banner hero | shipped 1.1.0 (hero at y 140) | not mocked | shipped 1.11.0, without the banner (a full-width Continue row instead; T7) | not mocked | round53/R53F4* |
 | F5 | Settings: summary on focus, Select opens | shipped | N/A | N/A | N/A | round53/R53F5* |
 | F6 | Record page: centred card, rose-tint chosen option, no Cancel on TV | shipped | N/A (Cancel stays on touch) | N/A | N/A | round53/R53F6* |
 | N2 | Sentence case, no tracking, no capital labels | spec'd | to audit | not started: shots show ON NOW, UP NEXT, CONTINUE · YESTERDAY, RECORD · NRL, COMING UP · 1, SERVER | to audit | — |
@@ -66,7 +66,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | D1 | Sport home sections rule 48: live sports first, then qualifying (live or within 12 h) in priority order, rest in More with next date, max 4. **All platforms.** | shipped (server `sportFront` order) | server order: done by server; client check not started | free from the server: landscape is the TV page; portrait phone page keeps server order | server order: web check not started | Q1Order.png |
 | D2 | No page header row on main pages; content at y 140 | shipped | N/A (unchanged) | shipped 1.8.0 for Sport only (A3, Mark: "Sport only now"): no header row, the pig on the tab line (x margin, y 28, 36 pt), content at y 80; the other tabs keep their headers until their builds | N/A | — |
 | D3/D4 | Pig in the top-left corner (PigCornerMark); splash lands on it | shipped | N/A | not started: corner pig is tvOS only; decide with D2 | N/A | — |
-| D5 | Search is its own tab (Sport · Guide · Recordings · Search · Settings) | shipped | iPhone has its own search: N/A | decided: four tabs until 1.11.0, where Search lands (A3, Mark 14 Dec) | web keeps top-bar search | Q5Search.png |
+| D5 | Search is its own tab (Sport · Guide · Recordings · Search · Settings) | shipped | iPhone has its own search: N/A | shipped 1.11.0: five tabs, Search is the 5th (pills with counts, one action per row) | web keeps top-bar search | Q5Search.png |
 | D6 | Sport home games: one taller row, live first, divider, then starting soon; tiles 170 | shipped | not started | landscape shipped (shared row, rest tiles); portrait = phone page (3 games, live first) | N/A | Q3Rows.png |
 | D7 | Scores control removed from Sport home; Settings › Sport › Scores only | shipped | remove the Scores pill if present: not started | shipped (no Scores chip) | remove if present: not started | Q4Scores.png (superseded) |
 | D8 | Search tab: keyboard, filter pills with counts, ranked 84 rows, recents | shipped | N/A | not started (with D5) | optional later: pills on web results | Q5Search.png |
@@ -84,7 +84,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | C2 | Per-account, synced to all devices (server table + `PUT /api/me/guide-categories`) | shipped (server + TV) | server serves it; client not started | not started (server ready) | same | GC2Whose.png |
 | C3 | TV only shows/hides; adding stays web admin Sources | shipped | same | same | admin unchanged | GC3Add.png |
 | C4 | Category button + list card replaces the pill line | shipped | keeps Menu picker (+ "Edit categories…" at bottom): not mocked | shipped (1.9.0 G3: category button in the band, 420-wide list card under it) | not mocked | GC4Look.png |
-| C5 | Settings › TV Guide › Categories page; "Edit categories…" jumps to it | shipped | not mocked | shipped (1.9.0: touch page, a switch per row; ahead of 1.11.0's Settings pass) | web account settings beside Sport: not mocked | GC5Where.png |
+| C5 | Settings › TV Guide › Categories page; "Edit categories…" jumps to it | shipped | not mocked | shipped (1.9.0 touch page; 1.11.0: two columns, a switch and ≡ per category, edited in place inside Settings) | web account settings beside Sport: not mocked | GC5Where.png |
 | C6 | Full reorder (hold Select); All and Favourites stay first | shipped | not mocked (touch drag) | shipped (1.9.0: drag handles on the Settings page; All and Favourites stay first) | not mocked | GC6Order.png |
 | C8 | Top band: two equal halves, rows 62 high, grid from 374 | shipped | N/A | 1.9.0 G1 instead: one 44-pt band (category + four day chips) at 80, times at 140, grid from 168 | N/A | round2/GC7Symmetry.png |
 | C10 | Details panel = artwork + story (16:9 fill, 3:4 poster over blurred copy, logo tile fallback) | shipped | not mocked | shipped (1.9.0 G1: no panel; the programme card carries art and story) | web Guide not mocked | round2/GC9Content.png, GCArtExamples.png |
@@ -271,6 +271,10 @@ line in a later build. Each entry names the decision, where it was made, and wha
 | T10 | Live sport player: the Quality button's circle shows the playing feed's quality (4K/HD/SD); each row says how that feed differs ("4K · 50 fps", "HD 720") | 1.10.0 P2 | The "This game" rows in the TV stack use the same quality words |
 | T11 | Player lists (Quality, Live games, channels): no channel number in a row | iPad 1.11.1 (Mark 14 Dec, 1.9.0/1.10.0 feedback) | The TV player's switcher and channel rows drop the number too |
 | T12 | Quality list: quality is the main line, the channel name the sub text ("4K · 50 fps" over "BBC One HD") | iPad 1.11.1 (Mark 14 Dec) | The TV stack's "This game" / Quality rows use the same order, with T10's quality words |
+| T13 | Red only for live and Recording: Delete, Failed, Sign out and Stop following are in the text colour | iPad 1.11.0 | The TV's Delete, Failed chip and confirmation buttons drop `pigDangerText` |
+| T14 | Scheduled and Coming up strip a provider "LIVE:" prefix from titles and rule names; long rule names wrap to two lines | iPad 1.11.0 | The TV's Scheduled page and Coming up rows |
+| T15 | Search: no hint before typing (recent searches instead) and no "nothing found" sentence; one action per row (Follow/Following, Record, Watch) | iPad 1.11.0 (R8) | The TV Search tab's hint and empty-result lines |
+| T16 | Settings: TV Guide categories in two columns; Score delay edited in place; buttons text only, one width per group | iPad 1.11.0 (R9) | The TV Settings › TV Guide and Sport pages |
 
 ## Open parity gaps with no mock yet (need Mark's design pass before building)
 1. iPhone/iPad/web Guide category management and picker (D: C4/C5/C6).
@@ -378,3 +382,12 @@ Deviations (1.10.0):
 | 1.10.0 | 14 Dec | Record while rewound | not specified | disabled while the card shows an earlier programme than the one on air (Record takes what is on air) | iPad |
 | 1.10.0 | 14 Dec | Last channel from a play from Sport | not specified | puts back the game and its channels with the channel, so the card, Live games and Quality follow (iPad only; TV and iPhone unchanged) | iPad |
 | 1.10.0 | 14 Dec | Live sport card's game | not specified | with the Sport event known, only that event is the game playing (never another game on the same channel) | iPad |
+
+## 1.11.0 (iPad parity part 4, 15 Dec): deviations from SPEC-1.11.0
+| Build | Date | Element | Spec said | Shipped | Platforms affected |
+|---|---|---|---|---|---|
+| 1.11.0 | 15 Dec | Downloads | not drawn on the boards | a rose "Downloads ›" link at the top right of Recordings, in every state | iPad |
+| 1.11.0 | 15 Dec | Scheduled card at 11-inch portrait | three columns | the columns stack below 860 pt wide so titles are not cut | iPad |
+| 1.11.0 | 15 Dec | Scheduled card actions | not specified | Cancel, Remove and Delete close the card so the Undo toast shows | iPad |
+| 1.11.0 | 15 Dec | Settings › TV Guide | a step before the categories | the TV Guide step is the categories page itself; menu rows keep their icons and chevrons | iPad |
+| 1.11.0 | 15 Dec | Search rows | one action per row | team and game rows open nothing on a tap (the action button is the only target) | iPad |
