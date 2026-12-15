@@ -207,6 +207,15 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 
 ---
 
+## M. Tuning card: the game, not the channel — tuning-screen/SPEC.md (decided 15 Dec 2026, not in a build yet)
+
+| # | Element | Apple TV | iPhone | iPad | Web | Board |
+|---|---|---|---|---|---|---|
+| TC1 | One tuning card, rows in one order (identity, middle, timing, grey line, Tuning…); no "Next" / "Up next" | spec'd | not mocked (iPhone parity review) | spec'd | not mocked (spinner only today) | T2NonSport.png |
+| TC2 | Sport play: competition badge + round, team logos and names with "v" (score only when Scores allows), red live state, channel only as the grey line; event name + session when there are no two teams | spec'd | not mocked | spec'd | not mocked | T1Tuning.png (A), T2NonSport.png |
+| TC3 | Non-sport play (and a sport play with no cached game): channel badge + name, programme art + title, start · bar · end, episode as the grey line | spec'd | not mocked | spec'd | not mocked | T2NonSport.png |
+| TC4 | Reconnecting uses the same card; Close player and Back unchanged | spec'd | not mocked | spec'd | not mocked | — |
+
 ## iPad audit (code, 14 Dec 2026, PigTV-Swift main 2a4807b)
 
 Step 1 of ROADMAP › Parity for the iPad, first half: read from the code. The second half (simulator screenshots of
@@ -275,6 +284,7 @@ line in a later build. Each entry names the decision, where it was made, and wha
 | T14 | Scheduled and Coming up strip a provider "LIVE:" prefix from titles and rule names; long rule names wrap to two lines | iPad 1.11.0 | The TV's Scheduled page and Coming up rows |
 | T15 | Search: no hint before typing (recent searches instead) and no "nothing found" sentence; one action per row (Follow/Following, Record, Watch) | iPad 1.11.0 (R8) | The TV Search tab's hint and empty-result lines |
 | T16 | Settings: TV Guide categories in two columns; Score delay edited in place; buttons text only, one width per group | iPad 1.11.0 (R9) | The TV Settings › TV Guide and Sport pages |
+| T17 | Tuning card shows the game, not the channel, and never "Next" (section M) | Decided for the TV and iPad together (Mark 15 Dec 03:00Z, tuning-screen/SPEC.md) | `TuningCard` gets the sport and lined-up non-sport contents; build it with the iPad change |
 
 ## Open parity gaps with no mock yet (need Mark's design pass before building)
 1. iPhone/iPad/web Guide category management and picker (D: C4/C5/C6).
@@ -283,6 +293,7 @@ line in a later build. Each entry names the decision, where it was made, and wha
 4. Web Guide copying the TV (S13) and rose recording dots.
 5. S1/S4/S7 audits on iPhone/iPad/web (search for "LIVE" strings, pink outlines).
 6. iPhone/iPad/web recording actions (H) and the Sport open tile (I) on touch.
+7. iPhone and web tuning card (M): reviewed in the iPhone parity build.
 
 ## Deviations log (build threads append here when they ship)
 | Build | Date | Element | Spec said | Shipped | Platforms affected |
