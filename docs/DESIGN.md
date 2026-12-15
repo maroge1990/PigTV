@@ -31,6 +31,16 @@ app's `public/css/`.
   recording marks; their layouts stay.
 - tvOS: prefer an in-page choice (`confirmationDialog`, or the page switching its own state) over another full-screen
   cover layer; stacked covers can strand focus (W6, the client's `docs/ARCHITECTURE.md` › Known limitations).
+- **Pop-ups (S16, 1.12.0 on the Apple TV, 1.11.1 on the iPad):** a centred card over the page it came from, never a
+  page and never stacked (a second replaces the first). The page behind is blurred 6 pt under a 15 % scrim, no frost;
+  Reduce Transparency gives a solid dim. The card fades and grows from 94 % to 100 %; Reduce Motion fades only. The
+  Apple TV keeps the system full-screen cover (its focus containment, Menu and focus return) and blurs a capture of
+  the page taken as the pop-up opens; the iPad hosts its cards in one overlay over the real page.
+- **Quality, not channel (S17):** wherever a feed is chosen, to watch or to record, the choice is labelled Quality and
+  each option reads quality first ("4K · 50 fps", "HD 1080", "SD", "Quality unknown") with the channel's name under
+  it and no channel numbers, a ✓ on the one chosen. Places that name a real channel and choose nothing keep the
+  channel. On the Apple TV, Select on a game plays its best feed at once and the player's Quality list is the only
+  watch-side choice (a feed picked there is kept for that game).
 - tvOS text is read from ten feet: check sizes on the TV, not only in the simulator (#116).
 
 ### iPad standards, chosen 14 Dec (iPad parity round 1; app 1.8.0)
@@ -45,7 +55,8 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
 - **A2 Pop-ups, not pages.** What opened a new page opens a centred card over the dimmed page (`PadCard`): three widths
   (420, 640, 960, never wider than the screen less its margins), the card hugs its content, cards never stack (a second
   replaces the first), a list in a card splits into columns before it would scroll, and a tap outside closes it. The
-  Record card is the model. 1.8.0 moves the sport event, Choose a channel and the full games list.
+  Record card is the model. 1.8.0 moved Choose a channel and the full games list (the sport event page is gone since
+  1.12.0).
 - **A3 Apple TV structure.** No header row; the pig sits top-left on the tab line (x = page margin, y 28, 36 pt); the tab
   bar is the system's (y 24, 44 high, centred). Five tabs (Search as a tab) come with Search in 1.11.0; until then the
   iPad keeps four tabs and the tabs not yet rebuilt keep their header (Mark, 14 Dec).
@@ -248,15 +259,21 @@ focus; only the Sport pages and the long-press menu on a Sport card use the bann
 - **One long-press menu** everywhere: a card beside the focused item, Record first (this one; every episode or every
   game; More options…), then Watch from start, details, Channel schedule, favourites. More options… opens the
   **record page**, a centred sheet: What · When it stops (ESPN for sport, else the guide plus Start early / Finish
-  late) · Record on (only when several channels carry it).
-- **TV Guide:** the full grid, a slim focus strip above it, chips and Now / Earlier / Later / Search / Jump to.
-  Programme details (hero card) and the channel page (hero, favourite, Up next, then the days) are pages. Search and
-  Jump to share one page, side by side.
+  late) · Record on (only when several channels carry it). On the Apple TV since 1.12.0 a game's card has no What
+  (one Record: every game of a team is the team's row in Settings › Sport, on the iPad too) and Record on is
+  **Quality** (S17).
+- **TV Guide:** the full grid. Above it on the Apple TV the Category button over the day chips (C8; no Jump to and no
+  Search entry since 1.12.0), on the iPad the Category button and four day chips (1.9.0, Search is a tab), on the
+  iPhone the chips and Now / Earlier / Later / Search / Jump to (Jump to sideways only; Search and Jump to share one
+  page). Programme details and the channel (on now, then the days) are pop-up cards on the Apple TV (1.12.0, the
+  Record card's family) and the iPad (1.9.0), pages on the iPhone.
 - **Recordings:** no library. A featured recording across the top, the rest as large cards, Coming up as a slim strip
   at the bottom whose "All ›" opens Scheduled (coming up with clash choices, rules, needs attention; two columns).
   View recording is full-screen art with an info bar, team logos for sport.
 - **Destructive actions** happen at once with a 10-second Undo; only Sign out confirms, inside its row.
-- **Settings:** a menu beside the page; Sport holds Hide scores, Score delay and your sports. Sign in: server, then two
+- **Settings:** a menu beside the page; Sport holds Hide scores, Score delay and your sports. On the Apple TV and iPad
+  (1.12.0) a followed team's row is its "Record every game" switch: the rose recording mark, filled or a ring; Select
+  toggles it, hold unfollows, no buttons and no star on the row. Sign in: server, then two
   big tiles (Pair with browser, Username and password). Offline: the pig in a retry ring.
 - **iPad and iPhone:** the iPad is the Apple TV layout at touch size (top tabs, a rose tint for the selection on pills and
   chips only, never on rows (D-85), split view in Settings). The iPhone is one column with bottom tabs; Recordings is a swipeable card stack with Coming up in a
