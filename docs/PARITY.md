@@ -181,11 +181,11 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 |---|---|---|---|---|---|---|
 | A1 | One screen: nothing scrolls to reach a part; spare height to more content, then parts grow to their cap, then even gaps | the source | N/A | shipped for Sport (home and sport pages); other tabs with their builds | N/A | round1/IP7SportHomeSpacing.png |
 | A2 | Pop-ups not pages: centred cards in three widths (420/640/960) over the dimmed page, never stacking, columns before scrolling, closed by a tap outside | T4 below | N/A | shipped for Sport: All N games, sport page full lists, event details, Choose a channel; a hold menu inside a list closes the list first | N/A | round1/IP6SportHomeAgreed.png |
-| A3 | Apple TV structure: no header row, the pig on the tab line | the source | N/A | shipped for Sport only; four tabs until 1.11.0 | N/A | — |
+| A3 | Apple TV structure: no header row, the pig on the tab line | the source | N/A | shipped for Sport only; four tabs until 1.11.0; 1.11.1 R1: the pig (44 pt, centred on the measured tab bar, y 31–75) on every tab | N/A | — |
 | A4 | Touch translations: tap = Select, focus-only content always shown, hold = long press | the source | N/A | shipped for Sport | N/A | — |
 | A5 | "‹ Sport" (rose, 14 pt semibold) above a page's title | N/A | N/A | shipped (kept from 1.0) | N/A | round1/IP11BackOptions.png |
 | A6 | Metrics: margin 24/20, gaps 8, 16 above and 8 below a label, type ≥ 12 pt, targets ≥ 44 pt | N/A | N/A | shipped for Sport (`PadMetrics`, `PigPadType`) | N/A | — |
-| B | Sport home on one screen: banner y 80 (220/196 high), "● N live", 4 (L) or 3 (P) tiles across growing to 108, sport buttons 48 pt at H − 68 | the source | N/A | shipped (`SportFrontPadPage`) | N/A | IP7, IP8QuietDay, IP9PortraitHome |
+| B | Sport home on one screen: banner y 80 (220/196 high), "● N live", 4 (L) or 3 (P) tiles across growing to 108, sport buttons 48 pt at H − 68 | the source | N/A | shipped (`SportFrontPadPage`); 1.11.1 R1/R2: banner y 100, 264/240 high | N/A | IP7, IP8QuietDay, IP9PortraitHome |
 | B4 | "All N games ›": rose link only when games are hidden, opening the full list as a wide card | T8 below | N/A | shipped | N/A | IP7 |
 | C1–C2 | Sport page title with league pills; week or round strip of five 48 pt cells 12 below the title (F1: the weekend name at the strip row's left) | T1 below | N/A | shipped | N/A | round1/IP10FootballPage.png |
 | C3–C5 | Games in two columns of five at 72 pt; table beside (landscape, ending on the games' foot) or below in two columns of 10 (portrait), no "Table" heading | T9 below | N/A | shipped | N/A | IP10 |
@@ -198,12 +198,12 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| G1 | One screen: band (category + Now / Tonight-or-Tomorrow / two days) at 80, times at 140, grid from 168; cells 96 per half hour, rows 62; 2 h across in landscape, 90 min in portrait; channel column 102 | N/A (own layout) | N/A | shipped | N/A | 190 board |
+| G1 | One screen: band (category + Now / Tonight-or-Tomorrow / two days) at 80, times at 140, grid from 168; cells 96 per half hour, rows 62; 2 h across in landscape, 90 min in portrait; channel column 102 | N/A (own layout) | N/A | shipped; 1.11.1 R1: band at 100, times at 160, grid from 188 | N/A | 190 board |
 | G1 | Programme card (520 wide): art 200×112, status line, story, Watch live / Record / Channel, "Next on …"; tap a live cell plays, tap a later one or hold opens the card | T2 (back-port) | not mocked | shipped | not mocked | 190 board |
 | G2 | Channel card (560 wide, ~70 % of the screen high): logo, Watch live, Favourite, on now with progress, then Later today / Tomorrow / days, scrolling inside | T3 (back-port) | not mocked | shipped | not mocked | 190 board |
 | G3 | Category list card (420 wide, rows 44, ✓ on the chosen one, "Edit categories…" pinned at the foot) and Settings › TV Guide › Categories on touch | shipped (C4/C5) | not mocked | shipped | not mocked | 190 board |
 | G4 | Search tab on the iPad (results open the cards; no Jump to); the header magnifier switches to it | shipped (D5) | N/A | shipped | N/A | 190 board |
-| Now | Rose "now" pill on the time strip, the now line behind the cells | shipped | — | shipped | — | — |
+| Now | Rose "now" pill on the time strip, the now line above the cells | shipped | — | shipped; 1.11.1 (item 12): the line moved from behind the cells to above them, as on the TV | — | — |
 | Pig | The pig in the corner (1.8.0 A4) on the Guide and Search | N/A | N/A | shipped | N/A | — |
 
 ---
@@ -216,6 +216,23 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | TC2 | Sport play: competition badge + round, team logos and names with "v" (score only when Scores allows), red live state, channel only as the grey line; event name + session when there are no two teams | spec'd | not mocked | spec'd | not mocked | T1Tuning.png (A), T2NonSport.png |
 | TC3 | Non-sport play (and a sport play with no cached game): channel badge + name, programme art + title, start · bar · end, episode as the grey line | spec'd | not mocked | spec'd | not mocked | T2NonSport.png |
 | TC4 | Reconnecting uses the same card; Close player and Back unchanged | spec'd | not mocked | spec'd | not mocked | — |
+
+## N. 1.11.1 iPad fixes — testflight-171/FIXES.md (1.11.1), RESPACE-SPEC.md, POPUP-MOTION-SPEC.md (app 1.11.1, build 628 from PigTV-Swift da26bce; iPad only, the Apple TV and iPhone unchanged)
+
+| # | Element | Apple TV | iPhone | iPad | Web | Board |
+|---|---|---|---|---|---|---|
+| R1 | Top band: system tab bar y 31–75 (centre 53); the pig 44×44 at x = margin (24/20), centred on the measured bar (fallback centre 53), on every tab; content from y 100 on every tab; cards at most the screen less 200 | the source (`PigCornerMarkLayout`) | N/A | shipped 1.11.1 | N/A | R1TopBand A |
+| 1 | The splash pig lands on the corner pig | the source | unchanged (lands on the header mark) | shipped 1.11.1 | N/A | — |
+| R2 | Sport banner: 264 (13-inch) / 240 (11-inch) high, bar 88; ladder 240 wide (180 under 900 pt), three 24 pt rows at 14 pt semibold, position column 20, full short names, highlight bleeding 6 pt left; bar tiles 64, logos 36, open tile 280 (200 narrow), one past game fewer when narrow; W/L chip 12 pt; banner recording mark 7 pt on a 16 pt disc; buttons 44 high, 12 above the head's foot | the source (bar scaled) | N/A | shipped 1.11.1 | N/A | R2Banner C |
+| R2.7 | Game grid tiles without the venue/channel line (still in the tile's pop-up): hug 72 (13-inch) / 76 (11-inch), cap 108; 24/16 games landscape, 33/24 portrait | N/A | N/A | shipped 1.11.1 | N/A | R2Banner C |
+| 2 | The banner pages with the finger (a paging scroll), settling on a team; the tile strip keeps its own scroll | own focus model | unchanged | shipped 1.11.1 | N/A | — |
+| 5 | A game whose recording waits for the guide listing (no channel known yet, this device's own Record included) shows the scheduled mark on banner tiles and cards | unchanged | banner tile follows (shared); the phone row card unchanged | shipped 1.11.1 | N/A | — |
+| 7 | International and Women's Cricket pages keep only the games the Sport row keeps (server inRow, else a followed side, else two ICC full members) | unchanged: every match the server names (question for Mark) | unchanged | shipped 1.11.1 | N/A | — |
+| 8 | F1 page: Constructors heading level with Last race and Drivers | same structure (side column starts at the strip's top): question for Mark | N/A | shipped 1.11.1 (landscape) | N/A | — |
+| 9 | Banner second button (From start): words solid white on the team colour (S6) | already white | follows (shared touch style) | shipped 1.11.1 | N/A | — |
+| 11 | Guide day chip lights the day at the grid's left edge while scrolling | N/A (no chips) | N/A | shipped 1.11.1 | N/A | — |
+| 15–16 | Player lists without channel numbers; Quality rows lead with the quality ("4K · 50 fps", else "Quality unknown"), the channel name below | T11, T12 | not started | shipped 1.11.1 | N/A | — |
+| 13–14 | Every centred pop-up in one root overlay (no sheets, nothing slides up): S16 backdrop and Fade and grow; Reduce Motion fades only; modal for VoiceOver; Escape / ⌘. close; a second pop-up replaces the first | T18 | later | shipped 1.11.1 | N/A | — |
 
 ## iPad audit (code, 14 Dec 2026, PigTV-Swift main 2a4807b)
 
@@ -286,6 +303,7 @@ line in a later build. Each entry names the decision, where it was made, and wha
 | T15 | Search: no hint before typing (recent searches instead) and no "nothing found" sentence; one action per row (Follow/Following, Record, Watch) | iPad 1.11.0 (R8) | The TV Search tab's hint and empty-result lines |
 | T16 | Settings: TV Guide categories in two columns; Score delay edited in place; buttons text only, one width per group | iPad 1.11.0 (R9) | The TV Settings › TV Guide and Sport pages |
 | T17 | Tuning card shows the game, not the channel, and never "Next" (section M) | Decided for the TV and iPad together (Mark 15 Dec 03:00Z, tuning-screen/SPEC.md) | `TuningCard` gets the sport and lined-up non-sport contents; build it with the iPad change |
+| T18 | Pop-ups: one backdrop (the page blurred 6 pt, no frost, 15 % media-canvas scrim) and the "Fade and grow" motion (scale 94 %→100 %, 97 % for the 960 card; spring, no overshoot; Reduce Motion fades only) | iPad 1.11.1 (POPUP-MOTION-SPEC B, S16) | The TV keeps its cover fade and `PigPopUpBackdrop` (ultra-thin frost + 40 % scrim) until its pop-ups move to a root overlay; then adopt S16 and the motion |
 
 ## Open parity gaps with no mock yet (need Mark's design pass before building)
 1. iPhone/iPad/web Guide category management and picker (D: C4/C5/C6).
