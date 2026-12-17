@@ -946,6 +946,10 @@ turns it off) and C-I's guide events. The legacy C-O routes and `features.sports
   - Since 1006: a multi-day cricket match (Test, first-class) between days, which the collector draws `unknown` once
     stale, counts as next up: `sports[].next.start`, a follow's `start` (`state: "next"`) and the hero's `follow-next` are its
     next day's start (the first day's hour), or `now` while the day's play may still be on; never past its last day.
+  - Since 1085 (order only, no shape change): a multi-day match at stumps (`status: "break"`, `breakLabel: "Stumps"`,
+    which ESPN keeps "in" play overnight) is not playing now for the `follows[]` order or the hero: its follow reads
+    `state: "next"` with `start` the next day's first ball, and the hero's `follow-live`/`league-live` skip it. During
+    play (live, or Lunch/Tea) it leads as before. Its card, `sports[].live` and the rails' live-first order are unchanged.
   - `hero`: `{ reason, followIndex, gameId }`. `reason`: `"follow-live"` (a follow is live; the one closest to
     finishing wins a tie: the card's `end`, else its start plus a typical duration for the sport) | `"league-live"` (a live game in the highest-ranked followed sport) | `"follow-next"` (the
     next start for a follow) | `"none"` (`"guide"` is no longer sent since 0390, #194). The client keeps

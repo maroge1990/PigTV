@@ -522,6 +522,46 @@ test('504 S3: a Test between days (stale, drawn unknown) counts as starting at i
     }
 });
 
+// 1085 (FIXES 1.12.1 item H): ESPN keeps a Test "in" play at stumps, so it led the Sport home's follows for five days
+// around the clock. At stumps it counts as next, at the next day's first ball; in play it still leads.
+test('1085: a Test at stumps is next (the next day\'s first ball), not live, on the follows order and the hero; in play it leads', () => {
+    const { arrange } = load('services/sportFront');
+    const now = Date.parse('2026-12-17T08:00:00Z'); // 7 pm in Melbourne: day 3 is over
+    const start = Date.parse('2026-12-14T23:30:00Z'); // day 1 at 10:30 am in Melbourne
+    const card = (id, league, status, from, extra) => ({ id, league, start: from, end: null, status, followed: true, freshness: 'fresh',
+        competitors: [], channels: [], canWatch: false, ...extra });
+    const prefs = { spoilerFree: false, sports: [{ sport: 'Cricket', leagues: ['Cricket'], teams: ['Australia'] },
+        { sport: 'Basketball', leagues: ['NBA'], teams: ['Chicago Bulls'] }] };
+    const followMatches = { 'espn:cricket/1:1085': [{ name: 'Australia', competitor: null }], 'nba:1085': [{ name: 'Chicago Bulls', competitor: null }] };
+    const stumps = card('espn:cricket/1:1085', 'Cricket', 'break', start, { format: 'test', breakLabel: 'Stumps', progress: { day: 'Day 3' } });
+    const bulls = card('nba:1085', 'NBA', 'scheduled', now + H);
+    const day4 = Date.parse('2026-12-17T23:30:00Z');
+    const f = arrange({ now, timezone: 'Etc/GMT', games: [stumps, bulls], followMatches }, prefs);
+    assert.deepEqual(f.follows.map(x => [x.name, x.state, x.start]), [['Chicago Bulls', 'next', now + H], ['Australia', 'next', day4]],
+        'the Bulls in an hour lead the Test resuming tomorrow at 10:30');
+    assert.deepEqual(f.hero, { reason: 'follow-next', followIndex: 0, gameId: 'nba:1085' },
+        'a Test at stumps is neither a follow nor a league game playing now');
+    assert.equal(f.sports.find(s => s.league === 'Cricket').live, 1, 'the LIVE count is as it was');
+    // A first-class match at stumps with no day from the feed: the day counted from its start
+    const shield = { ...stumps, format: 'first-class', progress: {} };
+    assert.deepEqual(arrange({ now, timezone: 'Etc/GMT', games: [shield, bulls], followMatches }, prefs).follows.map(x => [x.name, x.start]),
+        [['Chicago Bulls', now + H], ['Australia', day4]]);
+    // In play (live, or a break inside the day such as Tea), the Test leads and is the hero
+    for (const playing of [{ ...stumps, status: 'live', breakLabel: undefined }, { ...stumps, breakLabel: 'Tea' }]) {
+        const p = arrange({ now, timezone: 'Etc/GMT', games: [playing, bulls], followMatches }, prefs);
+        assert.deepEqual(p.follows.map(x => [x.name, x.state]), [['Australia', 'live'], ['Chicago Bulls', 'next']], `${playing.status} ${playing.breakLabel}`);
+        assert.deepEqual(p.hero, { reason: 'follow-live', followIndex: 0, gameId: 'espn:cricket/1:1085' });
+    }
+    // A stale Test (drawn unknown): before the day's first ball (09:00, play at 10:30) it is ordered by that real start,
+    // so the Bulls at 09:30 lead; at 13:00, inside the day's play, it keeps now and leads
+    const stale = { ...stumps, status: 'unknown', freshness: 'stale', breakLabel: undefined, progress: {} };
+    const at9 = Date.parse('2026-12-17T22:00:00Z'), at13 = Date.parse('2026-12-18T02:00:00Z');
+    const early = arrange({ now: at9, timezone: 'Etc/GMT', games: [stale, { ...bulls, start: at9 + 30 * MIN }], followMatches }, prefs);
+    assert.deepEqual(early.follows.map(x => [x.name, x.state, x.start]), [['Chicago Bulls', 'next', at9 + 30 * MIN], ['Australia', 'next', day4]]);
+    const midday = arrange({ now: at13, timezone: 'Etc/GMT', games: [stale, { ...bulls, start: at13 + 30 * MIN }], followMatches }, prefs);
+    assert.deepEqual(midday.follows.map(x => [x.name, x.start]), [['Australia', at13], ['Chicago Bulls', at13 + 30 * MIN]]);
+});
+
 test('#215: follows run live (account order), then soonest next start, then no fixture, ties and the last group by name', () => {
     const { arrange } = load('services/sportFront');
     const now = Date.now();

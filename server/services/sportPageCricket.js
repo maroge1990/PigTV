@@ -184,10 +184,16 @@ function daysOf(m, n, now) {
     return out;
 }
 
+/**
+ * The first ball of the day after the one in play or last played (`m`: `{ start, dayNumber? }`, `n` days); null after
+ * the last day. 1085: also the Sport home's next play for a multi-day match at stumps (sportFront.nextPlayAt).
+ */
+function nextDayStart(m, n, now) { const d = currentDay(m, n, now); return d < n ? dayStart(m, d + 1) : null; }
+
 /** When play next starts: the first ball of a scheduled match, the next day's at stumps; null while in play or done. */
 function nextStartOf(m, n, now) {
     if (m.status === 'scheduled') return m.start;
-    if (m.status === 'break' && m.breakLabel === 'Stumps') { const d = currentDay(m, n, now); return d < n ? dayStart(m, d + 1) : null; }
+    if (m.status === 'break' && m.breakLabel === 'Stumps') return nextDayStart(m, n, now);
     return null;
 }
 
@@ -618,4 +624,4 @@ function reset() { caches.reset(); pastDays.clear(); }
 /** The span of the airings, for asking C-I for the events around them. */
 const spanOf = (airings) => ({ from: Math.min(...airings.map(a => a.start)), to: Math.max(...airings.map(a => a.end)) });
 
-module.exports = { page, build, reset, fetcher, prefs, matchOf, statusOf, formatOf, channelsForMatches, ttlOf, spanOf, airingsOf: (v) => AIRINGS.get(v) || [], LEAGUES };
+module.exports = { page, build, reset, fetcher, prefs, matchOf, statusOf, formatOf, channelsForMatches, ttlOf, spanOf, nextDayStart, airingsOf: (v) => AIRINGS.get(v) || [], LEAGUES };

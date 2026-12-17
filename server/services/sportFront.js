@@ -40,22 +40,38 @@ function finishEstimate(card) {
 const byFinish = (a, b) => finishEstimate(a) - finishEstimate(b) || byStart(a, b);
 const DAY = 24 * HOUR, PLAY_WINDOW = 8 * HOUR;
 const MATCH_DAYS = { test: 5, 'first-class': 4 };
+const multiDay = g => ['test', 'first-class'].includes(g.format) && require('./sportCatalog').isCricket(g.league) && Number.isFinite(g.start);
+/**
+ * 1085 (Mark, 17 Dec): ESPN keeps a Test "in" play at stumps, so `isLive` (badges, live counts) holds it live for all
+ * five days. What plays now on the Sport home's order (`follows`, the hero's live picks) leaves stumps out, as the
+ * Cricket page and the overrun rule do (sportPageCricket inPlay, sportOverrun): overnight, whoever plays soonest leads.
+ */
+const atStumps = g => g.status === 'break' && g.breakLabel === 'Stumps' && multiDay(g);
+const playingNow = g => isLive(g) && !atStumps(g);
 /**
  * 504: when a card's play next starts, for what counts as next up (tiles' `next`, follows, the hero's follow-next, the
  * sections' "soon"): a scheduled card's start; a multi-day cricket match (Test, first-class) between days, which is not
  * polled hot and so is drawn `unknown` once stale, its next day's start (days at the first day's hour), or `now` while
- * the current day's play window (8 h from its start) is still open. Never past its last day; null for anything else
- * (live and breaks, Stumps included, count as live; finished, abandoned or postponed cards never count).
+ * the current day's play window (8 h from its start) is still open; 1085: one at stumps, its next day's first ball. Never
+ * past its last day; null for anything else (live and other breaks count as live; finished, abandoned or postponed cards
+ * never count).
  */
 function nextPlayAt(g, now) {
     if (g.status === 'scheduled') return g.start;
-    if (g.status !== 'unknown' || !['test', 'first-class'].includes(g.format) ||
-        !require('./sportCatalog').isCricket(g.league) || !Number.isFinite(g.start) || g.start > now) return null;
-    const day = Math.floor((now - g.start) / DAY);
-    const at = now < g.start + day * DAY + PLAY_WINDOW ? now : g.start + (day + 1) * DAY;
     // Codex 504 round 1 (medium): a first-class match has four days, a Test five (sportPageCricket's DAYS); the card's own
     // count first when it has one
     const days = Number.isInteger(g.days) && g.days > 0 ? g.days : MATCH_DAYS[g.format];
+    // 1085: a multi-day match at stumps is not in play: its next play is the next day's first ball (the Cricket page's day)
+    if (atStumps(g)) {
+        const dayNumber = Number(/^Day (\d{1,2})$/i.exec(g.progress?.day || '')?.[1]) || null;
+        return require('./sportPageCricket').nextDayStart({ start: g.start, dayNumber }, days, now);
+    }
+    if (g.status !== 'unknown' || !multiDay(g) || g.start > now) return null;
+    const day = Math.floor((now - g.start) / DAY);
+    // 1085: inside a day's play window, that day's first ball clamped to now (the window opens at the first ball, so
+    // before it the card is between days and takes that real start); after the window, the next day's first ball
+    const dayStart = g.start + day * DAY;
+    const at = now < dayStart + PLAY_WINDOW ? Math.max(dayStart, now) : dayStart + DAY;
     return at < g.start + (days - 1) * DAY + PLAY_WINDOW ? at : null;
 }
 /**
@@ -156,7 +172,7 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     let follows = [], followed = [];
     for (const { sport, leagues, teams } of prefs.sports) for (const name of teams) {
         const cards = games.filter(g => leagues.includes(g.league) && (matches[g.id] || []).some(m => m.name === name));
-        const pick = cards.filter(isLive).sort(byFinish)[0] || firstScheduled(cards);
+        const pick = cards.filter(playingNow).sort(byFinish)[0] || firstScheduled(cards);
         const logoOf = card => {
             const index = (matches[card.id] || []).find(m => m.name === name)?.competitor;
             return Number.isInteger(index) ? card.competitors[index]?.logo || null : null;
@@ -166,8 +182,8 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
         // catalogue or the league's roster (`logoFor`, front()); a card's own badge comes first.
         const logo = ['F1', 'MotoGP', 'Supercars'].includes(league) ? null
             : (pick && logoOf(pick)) || cards.map(logoOf).find(Boolean) || logoFor(leagues, name) || null;
-        follows.push({ league, sport, name, logo, state: !pick ? 'none' : isLive(pick) ? 'live' : 'next',
-            gameId: pick?.id ?? null, start: !pick ? null : isLive(pick) ? pick.start : at.get(pick.id) });
+        follows.push({ league, sport, name, logo, state: !pick ? 'none' : playingNow(pick) ? 'live' : 'next',
+            gameId: pick?.id ?? null, start: !pick ? null : playingNow(pick) ? pick.start : at.get(pick.id) });
         followed.push(new Set(cards.map(g => g.id)));
     }
     // 0427 (D-43): a follow playing now moves to the top, in the account's order; #215: then the rest by their next
@@ -185,8 +201,8 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     const followIndexOf = card => { const i = followed.findIndex(ids => ids.has(card.id)); return i >= 0 ? i : null; };
 
     let hero = { reason: 'none', followIndex: null, gameId: null };
-    const followLive = games.filter(g => g.followed && isLive(g)).sort(byFinish)[0];
-    const leagueLive = order.map(l => inLeague(l).filter(counted).sort(byFinish)[0]).find(Boolean);
+    const followLive = games.filter(g => g.followed && playingNow(g)).sort(byFinish)[0];
+    const leagueLive = order.map(l => inLeague(l).filter(g => counted(g) && playingNow(g)).sort(byFinish)[0]).find(Boolean);
     const followNext = firstScheduled(games.filter(g => g.followed));
     if (followLive) hero = { reason: 'follow-live', followIndex: followIndexOf(followLive), gameId: followLive.id };
     else if (leagueLive) hero = { reason: 'league-live', followIndex: null, gameId: leagueLive.id };
