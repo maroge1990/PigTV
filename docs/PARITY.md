@@ -437,3 +437,11 @@ Deviations (1.10.0):
 | 1.12.0 | 15 Dec | Item 11, TV Guide | only Jump to… goes; Now, Earlier, Later and Search stay | the TV's band is the Category button and the day chips, as before; the Jump to chip goes with nothing in its place, so the TV Guide has no way into Search (Mark's decision, 15 Dec 10:50Z) | Apple TV |
 | 1.12.0 | 15 Dec | S16 backdrop | the page behind blurred | a still capture of the page, taken as the pop-up opens, blurred (a full-screen cover cannot blur the live page); a video under a pop-up shows frozen | Apple TV |
 | 1.12.0 | 15 Dec | The Guide's Watch on… | not specified | a pop-up card of the shared Quality rows (S17), the feed list scrolling inside, in place of a system dialog | Apple TV, iPad, iPhone |
+
+## 1.13.0 (Apple TV + iPad, 17 Dec): deviations from team-recording/SPEC.md (B)
+| Build | Date | Element | Spec said | Shipped | Platforms affected |
+|---|---|---|---|---|---|
+| 1.13.0 | 17 Dec | Item 5, no teams | "Follow a team in Settings > Sport to record all its games." | the same words with the app's › ("Settings › Sport"), as every other place the app names a Settings page | Apple TV, iPad |
+| 1.13.0 | 17 Dec | Menu value line / TV summary | not specified | the menu row's line is the number of teams listed ("3 teams", "No teams"); the TV's summary beside the menu lists each sport with its teams (no ★) | Apple TV, iPad |
+| 1.13.0 | 17 Dec | Sport with no teams | person sports are left out, with no empty heading | a team sport with no followed teams has no heading either | Apple TV, iPad |
+| 1.13.0 | 17 Dec | Item 5, rules not loaded | the existing status/error line, rows without marks | the rules' own error line (the one Scheduled shows) above the rows; until the rules first answer, the rows have no mark and no line | Apple TV, iPad |
