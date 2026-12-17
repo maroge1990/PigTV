@@ -162,7 +162,7 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     // Codex 1085 R1 and its check: a multi-day match whose next day is due (its first ball now or past), unconfirmed by the
     // feed (stale, or stumps still showing), ranks after every start still to come, then by its time, from the first ball.
     // Other sports are as before.
-    const late = g => !!g && multiDay(g) && !playingNow(g) && at.get(g.id) !== null && at.get(g.id) <= response.now;
+    const late = g => !!g && multiDay(g) && (g.status === 'unknown' || atStumps(g)) && at.get(g.id) !== null && at.get(g.id) <= response.now;
     // Build 2 D1: per league, the earliest next start that is not more than a minute past (the sections' "soon"); 504: a
     // multi-day day that is due (`late`) is soon, as now
     const upcomingOf = keep => new Map(order.map(league => {

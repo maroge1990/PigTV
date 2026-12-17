@@ -587,6 +587,17 @@ test('1085: a Test at stumps is next (the next day\'s first ball), not live, on 
         assert.equal(atBall.hero.gameId, 'nba:1085', `${due.status}: the confirmed start is the hero at the first ball`);
         assert.deepEqual(atBall.follows.map(x => x.name), ['Chicago Bulls', 'Australia']);
     }
+    // Codex 1087 check: a fresh Test still marked scheduled, due 30 s ago, is a confirmed start: it leads a stale day due
+    // 2 min ago (only unknown and stumps cards are unconfirmed)
+    const prefs2 = { spoilerFree: false, sports: [{ sport: 'Cricket', leagues: ['Cricket'], teams: ['Australia', 'India'] }] };
+    const t = day4 + 2 * MIN;
+    const staleDay = { ...stale, start: day4 - 3 * 24 * H };
+    const freshTest = card('espn:cricket/2:1087', 'Cricket', 'scheduled', t - 30000, { format: 'test' });
+    const mixed = arrange({ now: t, timezone: 'Etc/GMT', games: [staleDay, freshTest],
+        followMatches: { [staleDay.id]: [{ name: 'Australia', competitor: null }], [freshTest.id]: [{ name: 'India', competitor: null }] } }, prefs2);
+    assert.equal(mixed.hero.gameId, freshTest.id, 'the fresh fixture is the hero');
+    assert.deepEqual(mixed.follows.map(x => x.name), ['India', 'Australia']);
+    assert.equal(mixed.sports.find(s => s.league === 'Cricket').next.gameId, freshTest.id);
 });
 
 test('#215: follows run live (account order), then soonest next start, then no fixture, ties and the last group by name', () => {
