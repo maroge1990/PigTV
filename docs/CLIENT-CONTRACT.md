@@ -950,6 +950,9 @@ turns it off) and C-I's guide events. The legacy C-O routes and `features.sports
     which ESPN keeps "in" play overnight) is not playing now for the `follows[]` order or the hero: its follow reads
     `state: "next"` with `start` the next day's first ball, and the hero's `follow-live`/`league-live` skip it. During
     play (live, or Lunch/Tea) it leads as before. Its card, `sports[].live` and the rails' live-first order are unchanged.
+    A stale (`unknown`) multi-day match inside a day's play window has `start` that day's first ball, never the time of
+    the answer; a day that is due but unconfirmed (stale, or stumps still showing after the first ball) ranks after every
+    start still to come. Clients: a hero at stumps is not kept as under way (web and Apple 1.12.1 hold it no longer).
   - `hero`: `{ reason, followIndex, gameId }`. `reason`: `"follow-live"` (a follow is live; the one closest to
     finishing wins a tie: the card's `end`, else its start plus a typical duration for the sport) | `"league-live"` (a live game in the highest-ranked followed sport) | `"follow-next"` (the
     next start for a follow) | `"none"` (`"guide"` is no longer sent since 0390, #194). The client keeps

@@ -385,7 +385,9 @@ const SportView = (() => {
             for (const j of wentLive) if (game(front, follows[j].gameId)) return follows[j].gameId;
         }
         const cur = game(front, current);
-        if (cur && underWay(cur.status)) return current;
+        // Server 1085 (Codex R1): a Test or first-class match at stumps is not playing now, so it no longer holds the hero
+        const atStumps = g => g.status === 'break' && g.breakLabel === 'Stumps' && ['test', 'first-class'].includes(g.format);
+        if (cur && underWay(cur.status) && !atStumps(cur)) return current;
         const h = game(front, front.hero && front.hero.gameId);
         return h ? h.id : null;
     }

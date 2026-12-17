@@ -140,6 +140,13 @@ test('the hero: kept while its game is under way, a follow gone live takes it, a
     assert.deepEqual(V.followsGoneLive(before, after), [1]);
     assert.equal(V.resolveHero({ current: 'ars', front: after, wentLive: [1] }), 'f1', 'a follow gone live takes it');
     assert.equal(V.heroFollowIndex(a, 'f1', null), 1);
+    // Server 1085 (Codex R1): a Test at stumps no longer holds the hero against the server's pick; Tea still does
+    const stumps = answer({ hero: { reason: 'league-live', followIndex: null, gameId: 'nfl' } });
+    Object.assign(stumps.games.find(g => g.id === 'ars'), { status: 'break', breakLabel: 'Stumps', format: 'test' });
+    assert.equal(V.resolveHero({ current: 'ars', front: stumps }), 'nfl', 'the server\'s pick at stumps');
+    assert.equal(V.resolveHero({ current: 'ars', front: stumps, pinned: 'ars' }), 'ars', 'a pin still wins');
+    stumps.games.find(g => g.id === 'ars').breakLabel = 'Tea';
+    assert.equal(V.resolveHero({ current: 'ars', front: stumps }), 'ars', 'a break inside the day still holds');
 });
 
 test('states: loading, the error with Try again, nothing followed (Choose your sport for an admin only)', async () => {

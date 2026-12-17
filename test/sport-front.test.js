@@ -507,9 +507,11 @@ test('504 S3: a Test between days (stale, drawn unknown) counts as starting at i
     // With nothing live, the followed Test leads as the follow's next game
     assert.deepEqual(arrange({ now, timezone: 'Etc/GMT', games: [test4], followMatches }, prefs).hero,
         { reason: 'follow-next', followIndex: 0, gameId: 'espn:cricket/1:504' });
-    // Stale within the day's play window (3 h into day 4): next up now
+    // Stale within the day's play window (3 h into day 4): next up at that day's real start (1085, Codex R1: not now), and
+    // cricket keeps its section (the day is due)
     const midDay = arrange({ now, timezone: 'Etc/GMT', followMatches, games: [...others, { ...test4, start: now - (3 * 24 + 3) * H }] }, prefs);
-    assert.equal(midDay.sports.find(s => s.league === 'Cricket').next.start, now);
+    assert.equal(midDay.sports.find(s => s.league === 'Cricket').next.start, now - 3 * H);
+    assert.ok(midDay.sections.some(s => s.sport === 'Cricket'), 'cricket keeps its section');
     // Never: a finished, abandoned or postponed Test, a stale one past its last day, or a stale ODI
     for (const g of [{ ...test4, status: 'finished' }, { ...test4, status: 'cancelled' }, { ...test4, status: 'postponed' },
         { ...test4, start: now - (4 * 24 + 19) * H }, { ...test4, format: 'odi', start: now - 19 * H },
@@ -553,13 +555,26 @@ test('1085: a Test at stumps is next (the next day\'s first ball), not live, on 
         assert.deepEqual(p.hero, { reason: 'follow-live', followIndex: 0, gameId: 'espn:cricket/1:1085' });
     }
     // A stale Test (drawn unknown): before the day's first ball (09:00, play at 10:30) it is ordered by that real start,
-    // so the Bulls at 09:30 lead; at 13:00, inside the day's play, it keeps now and leads
+    // so the Bulls at 09:30 lead; Codex R1: at 13:00, inside the day's play but unconfirmed by the feed, it keeps that
+    // real start (never now) and ranks behind the Bulls' confirmed 13:30 start
     const stale = { ...stumps, status: 'unknown', freshness: 'stale', breakLabel: undefined, progress: {} };
     const at9 = Date.parse('2026-12-17T22:00:00Z'), at13 = Date.parse('2026-12-18T02:00:00Z');
     const early = arrange({ now: at9, timezone: 'Etc/GMT', games: [stale, { ...bulls, start: at9 + 30 * MIN }], followMatches }, prefs);
     assert.deepEqual(early.follows.map(x => [x.name, x.state, x.start]), [['Chicago Bulls', 'next', at9 + 30 * MIN], ['Australia', 'next', day4]]);
     const midday = arrange({ now: at13, timezone: 'Etc/GMT', games: [stale, { ...bulls, start: at13 + 30 * MIN }], followMatches }, prefs);
-    assert.deepEqual(midday.follows.map(x => [x.name, x.start]), [['Australia', at13], ['Chicago Bulls', at13 + 30 * MIN]]);
+    assert.deepEqual(midday.follows.map(x => [x.name, x.start]), [['Chicago Bulls', at13 + 30 * MIN], ['Australia', day4]]);
+    assert.equal(midday.hero.gameId, 'nba:1085', 'the confirmed start is the hero');
+    const alone = arrange({ now: at13, timezone: 'Etc/GMT', games: [stale], followMatches }, prefs);
+    assert.deepEqual(alone.follows.map(x => [x.name, x.state, x.start]), [['Australia', 'next', day4], ['Chicago Bulls', 'none', null]],
+        'with nothing else, the Test still leads');
+    // Codex R1: stumps still showing after the next day's first ball (11:00, play due at 10:30), with and without the
+    // feed's day: that day, already due, behind the Bulls at 11:30; never the day after (a whole day skipped)
+    const at11 = Date.parse('2026-12-18T00:00:00Z');
+    for (const late of [stumps, { ...stumps, progress: {} }]) {
+        const f11 = arrange({ now: at11, timezone: 'Etc/GMT', games: [late, { ...bulls, start: at11 + 30 * MIN }], followMatches }, prefs);
+        assert.deepEqual(f11.follows.map(x => [x.name, x.start]), [['Chicago Bulls', at11 + 30 * MIN], ['Australia', day4]],
+            `day ${late.progress.day || 'from the clock'}`);
+    }
 });
 
 test('#215: follows run live (account order), then soonest next start, then no fixture, ties and the last group by name', () => {

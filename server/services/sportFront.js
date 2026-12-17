@@ -63,15 +63,21 @@ function nextPlayAt(g, now) {
     const days = Number.isInteger(g.days) && g.days > 0 ? g.days : MATCH_DAYS[g.format];
     // 1085: a multi-day match at stumps is not in play: its next play is the next day's first ball (the Cricket page's day)
     if (atStumps(g)) {
-        const dayNumber = Number(/^Day (\d{1,2})$/i.exec(g.progress?.day || '')?.[1]) || null;
+        let dayNumber = Number(/^Day (\d{1,2})$/i.exec(g.progress?.day || '')?.[1]) || null;
+        // Codex 1085 R1: with no day from the feed, stumps seen inside a day's play window is still the day before's
+        // (the day counted from the start would move on at the first ball and skip a whole day)
+        if (!dayNumber && now > g.start) {
+            const d = Math.floor((now - g.start) / DAY) + 1;
+            dayNumber = d > 1 && now < g.start + (d - 1) * DAY + PLAY_WINDOW ? d - 1 : d;
+        }
         return require('./sportPageCricket').nextDayStart({ start: g.start, dayNumber }, days, now);
     }
     if (g.status !== 'unknown' || !multiDay(g) || g.start > now) return null;
     const day = Math.floor((now - g.start) / DAY);
-    // 1085: inside a day's play window, that day's first ball clamped to now (the window opens at the first ball, so
-    // before it the card is between days and takes that real start); after the window, the next day's first ball
+    // 1085: inside a day's play window, that day's first ball, the real start (Codex R1: never `now`: an unconfirmed day
+    // that should have started ranks behind every confirmed start to come, `ranked`); after the window, the next day's
     const dayStart = g.start + day * DAY;
-    const at = now < dayStart + PLAY_WINDOW ? Math.max(dayStart, now) : dayStart + DAY;
+    const at = now < dayStart + PLAY_WINDOW ? dayStart : dayStart + DAY;
     return at < g.start + (days - 1) * DAY + PLAY_WINDOW ? at : null;
 }
 /**
@@ -152,14 +158,21 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     const inLeague = league => games.filter(g => g.league === league);
     // 504: what plays next, by when its play next starts (nextPlayAt: a multi-day match between days counts too).
     const at = new Map(games.map(g => [g.id, nextPlayAt(g, response.now)]));
-    // Build 2 D1: per league, the earliest next start that is not more than a minute past (the sections' "soon")
+    // Codex 1085 R1: a multi-day match whose next day should have started more than a minute ago, unconfirmed by the feed
+    // (stale, or stumps still showing), ranks after every start still to come, then by its time. Other sports are as before.
+    const late = g => !!g && multiDay(g) && !playingNow(g) && at.get(g.id) !== null && at.get(g.id) < response.now - 60000;
+    // Build 2 D1: per league, the earliest next start that is not more than a minute past (the sections' "soon"); 504: a
+    // multi-day day that is due (`late`) is soon, as now
     const upcomingOf = keep => new Map(order.map(league => {
-        const starts = inLeague(league).filter(keep).map(g => at.get(g.id)).filter(v => v !== null && v >= response.now - 60000);
+        const starts = inLeague(league).filter(keep).map(g => (late(g) ? response.now : at.get(g.id)))
+            .filter(v => v !== null && v >= response.now - 60000);
         return [league, starts.length ? Math.min(...starts) : null];
     }));
     const upcoming = upcomingOf(() => true), upcomingInRow = upcomingOf(g => g.inRow);
+    const ranked = (a, b) => (late(a) - late(b)) || at.get(a.id) - at.get(b.id);
+    const gameById = new Map(games.map(g => [g.id, g]));
     const firstScheduled = list => list.filter(g => at.get(g.id) !== null)
-        .sort((a, b) => at.get(a.id) - at.get(b.id) || byStart(a, b))[0] || null;
+        .sort((a, b) => ranked(a, b) || byStart(a, b))[0] || null;
 
     const sports = playingFirst(order.map(league => {
         const list = inLeague(league);
@@ -193,7 +206,8 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     const soonest = (i, j) => {
         const a = follows[i], b = follows[j];
         if ((a.state === 'none') !== (b.state === 'none')) return a.state === 'none' ? 1 : -1;
-        return (a.state === 'none' ? 0 : a.start - b.start) || byName(a, b) || i - j;
+        const lateOf = f => late(gameById.get(f.gameId));
+        return (a.state === 'none' ? 0 : (lateOf(a) - lateOf(b)) || a.start - b.start) || byName(a, b) || i - j;
     };
     const all = follows.map((f, i) => i), isOn = i => follows[i].state === 'live';
     const moved = [...all.filter(isOn), ...all.filter(i => !isOn(i)).sort(soonest)];
