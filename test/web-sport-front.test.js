@@ -147,6 +147,10 @@ test('the hero: kept while its game is under way, a follow gone live takes it, a
     assert.equal(V.resolveHero({ current: 'ars', front: stumps, pinned: 'ars' }), 'ars', 'a pin still wins');
     stumps.games.find(g => g.id === 'ars').breakLabel = 'Tea';
     assert.equal(V.resolveHero({ current: 'ars', front: stumps }), 'ars', 'a break inside the day still holds');
+    // Codex 1086 check: the same rule lets a follow chosen in the list go when its Test reaches stumps (SportsPage.apply)
+    assert.equal(V.holdsHero({ status: 'break', breakLabel: 'Tea', format: 'test' }), true);
+    assert.equal(V.holdsHero({ status: 'break', breakLabel: 'Stumps', format: 'test' }), false);
+    assert.equal(V.holdsHero({ status: 'break', breakLabel: 'Stumps', format: 't20' }), true, 'only a multi-day match');
 });
 
 test('states: loading, the error with Try again, nothing followed (Choose your sport for an admin only)', async () => {

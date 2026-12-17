@@ -38,7 +38,7 @@ function finishEstimate(card) {
     return card.start + hours * HOUR;
 }
 const byFinish = (a, b) => finishEstimate(a) - finishEstimate(b) || byStart(a, b);
-const DAY = 24 * HOUR, PLAY_WINDOW = 8 * HOUR;
+const DAY = 24 * HOUR, PLAY_WINDOW = 8 * HOUR, DAY_OF_PLAY = 6.5 * HOUR; // a Test day, as sportPageCricket DAY_HOURS
 const MATCH_DAYS = { test: 5, 'first-class': 4 };
 const multiDay = g => ['test', 'first-class'].includes(g.format) && require('./sportCatalog').isCricket(g.league) && Number.isFinite(g.start);
 /**
@@ -64,11 +64,12 @@ function nextPlayAt(g, now) {
     // 1085: a multi-day match at stumps is not in play: its next play is the next day's first ball (the Cricket page's day)
     if (atStumps(g)) {
         let dayNumber = Number(/^Day (\d{1,2})$/i.exec(g.progress?.day || '')?.[1]) || null;
-        // Codex 1085 R1: with no day from the feed, stumps seen inside a day's play window is still the day before's
-        // (the day counted from the start would move on at the first ball and skip a whole day)
+        // Codex 1085 R1 and its check: with no day from the feed, stumps seen before a full day's play (6.5 h) after a day's
+        // first ball is still the day before's (the day counted from the start would move on at the first ball and skip a
+        // whole day); from then on it is that day's. Stumps called early that day reads as the day before's until then.
         if (!dayNumber && now > g.start) {
             const d = Math.floor((now - g.start) / DAY) + 1;
-            dayNumber = d > 1 && now < g.start + (d - 1) * DAY + PLAY_WINDOW ? d - 1 : d;
+            dayNumber = d > 1 && now < g.start + (d - 1) * DAY + DAY_OF_PLAY ? d - 1 : d;
         }
         return require('./sportPageCricket').nextDayStart({ start: g.start, dayNumber }, days, now);
     }
@@ -158,9 +159,10 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     const inLeague = league => games.filter(g => g.league === league);
     // 504: what plays next, by when its play next starts (nextPlayAt: a multi-day match between days counts too).
     const at = new Map(games.map(g => [g.id, nextPlayAt(g, response.now)]));
-    // Codex 1085 R1: a multi-day match whose next day should have started more than a minute ago, unconfirmed by the feed
-    // (stale, or stumps still showing), ranks after every start still to come, then by its time. Other sports are as before.
-    const late = g => !!g && multiDay(g) && !playingNow(g) && at.get(g.id) !== null && at.get(g.id) < response.now - 60000;
+    // Codex 1085 R1 and its check: a multi-day match whose next day is due (its first ball now or past), unconfirmed by the
+    // feed (stale, or stumps still showing), ranks after every start still to come, then by its time, from the first ball.
+    // Other sports are as before.
+    const late = g => !!g && multiDay(g) && !playingNow(g) && at.get(g.id) !== null && at.get(g.id) <= response.now;
     // Build 2 D1: per league, the earliest next start that is not more than a minute past (the sections' "soon"); 504: a
     // multi-day day that is due (`late`) is soon, as now
     const upcomingOf = keep => new Map(order.map(league => {

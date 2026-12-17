@@ -575,6 +575,18 @@ test('1085: a Test at stumps is next (the next day\'s first ball), not live, on 
         assert.deepEqual(f11.follows.map(x => [x.name, x.start]), [['Chicago Bulls', at11 + 30 * MIN], ['Australia', day4]],
             `day ${late.progress.day || 'from the clock'}`);
     }
+    // Codex 1086 check: stumps with no day from the feed seven hours after a day's first ball is that day's (the next
+    // day is tomorrow), not the day before's
+    const day5 = day4 + 24 * H, at1730 = day4 + 7 * H;
+    const fresh = arrange({ now: at1730, timezone: 'Etc/GMT', games: [{ ...stumps, progress: {} }, { ...bulls, start: at1730 + 30 * MIN }],
+        followMatches }, prefs);
+    assert.deepEqual(fresh.follows.map(x => [x.name, x.start]), [['Chicago Bulls', at1730 + 30 * MIN], ['Australia', day5]]);
+    // Codex 1086 check: from the first ball itself (30 s after it), an unconfirmed day ranks behind a confirmed start
+    for (const due of [stale, stumps]) {
+        const atBall = arrange({ now: day4 + 30000, timezone: 'Etc/GMT', games: [due, { ...bulls, start: day4 + 30 * MIN }], followMatches }, prefs);
+        assert.equal(atBall.hero.gameId, 'nba:1085', `${due.status}: the confirmed start is the hero at the first ball`);
+        assert.deepEqual(atBall.follows.map(x => x.name), ['Chicago Bulls', 'Australia']);
+    }
 });
 
 test('#215: follows run live (account order), then soonest next start, then no fixture, ties and the last group by name', () => {

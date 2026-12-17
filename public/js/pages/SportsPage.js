@@ -302,7 +302,7 @@ class SportsPage {
             const index = follows.findIndex(f => V.followKey(f) === this.selectedFollowKey);
             const was = previous && V.game(previous, this.heroId), is = V.game(answer, this.heroId);
             const finished = index >= 0 && V.game(answer, follows[index].gameId) && V.terminal(V.game(answer, follows[index].gameId));
-            if (index < 0 || (was && V.underWay(was.status) && !(is && V.underWay(is.status))) || finished) this.selectedFollowKey = null;
+            if (index < 0 || (was && V.holdsHero(was) && !(is && V.holdsHero(is))) || finished) this.selectedFollowKey = null;
         }
         const selected = this.selectedFollowKey ? (answer.follows || []).findIndex(f => V.followKey(f) === this.selectedFollowKey) : -1;
         this.heroId = V.resolveHero({ current: this.heroId, front: answer, wentLive, selectedFollow: selected >= 0 ? selected : null, pinned: this.pinned });

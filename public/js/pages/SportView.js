@@ -375,6 +375,10 @@ const SportView = (() => {
         const before = new Map((previous.follows || []).map(f => [followKey(f), f.state]));
         return (front.follows || []).map((f, i) => (f.state === 'live' && before.get(followKey(f)) !== 'live' ? i : -1)).filter(i => i >= 0);
     }
+    // Server 1085 (Codex R1): a Test or first-class match at stumps is not playing now, so it holds neither the hero nor a
+    // follow chosen in the list (SportsPage.apply); its LIVE badge is unchanged
+    const atStumps = g => g.status === 'break' && g.breakLabel === 'Stumps' && ['test', 'first-class'].includes(g.format);
+    const holdsHero = g => underWay(g.status) && !atStumps(g);
     function resolveHero({ current, front, wentLive = [], selectedFollow = null, pinned = null }) {
         const follows = front.follows || [];
         if (pinned && game(front, pinned)) return pinned;
@@ -385,9 +389,7 @@ const SportView = (() => {
             for (const j of wentLive) if (game(front, follows[j].gameId)) return follows[j].gameId;
         }
         const cur = game(front, current);
-        // Server 1085 (Codex R1): a Test or first-class match at stumps is not playing now, so it no longer holds the hero
-        const atStumps = g => g.status === 'break' && g.breakLabel === 'Stumps' && ['test', 'first-class'].includes(g.format);
-        if (cur && underWay(cur.status) && !atStumps(cur)) return current;
+        if (cur && holdsHero(cur)) return current;
         const h = game(front, front.hero && front.hero.gameId);
         return h ? h.id : null;
     }
@@ -2341,7 +2343,7 @@ const SportView = (() => {
         ICON, splitScore, shortScore, hidden, family, terminal, underWay, isOnAir, showsLive, isNextRound, logo, statusWord, capitalized, progressLabel, situationLabel,
         scores, situation, when, headerDate, startLine, channelLine, cardClock, event, action, actionLabel, followedSides,
         followedSide, sections, alsoInYourSports, headerLine, followTrailing, hero, NO_HERO, followKey, followsGoneLive,
-        resolveHero, heroFollowIndex, fastRefresh, monogram, badge, leagueBadge, header, scoresChip, card, banner, heroButtons,
+        resolveHero, holdsHero, heroFollowIndex, fastRefresh, monogram, badge, leagueBadge, header, scoresChip, card, banner, heroButtons,
         followItems, front, frontDesktop, placeholder, frontPhone, row, rowHtml, phoneCard, dots, position, isEmpty, game, sportOf, label,
         railGames, railHtml, staleNote, scoresNote, star, dot, recordMark, kickerWord, yours, availabilityWord, onAirLine, e, gameCard,
         sportLeagues, sportGames, leagueGames, sportHero, openingLeague, leagueItems, leagueGroups, leagueCards, leagueContent,
