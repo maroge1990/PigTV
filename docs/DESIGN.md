@@ -82,7 +82,7 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
 - A destructive action, bulk or single, either has Undo or confirms (#16). One that can be put back, or held back
   until the notice ends (stopping a sport, a team or a recording rule; unfollowing a team or a person, Apple TV and iPad
   since 1.16.0, with "Unfollowed Arsenal · Undo" in place of the "Unfollow Arsenal?" question; switching off a sport's
-  last competition, which stops following it and switches off your team rules for it, one Undo for both; approving every pending link, which is sent only
+  last competition, which stops following it (its team rules then book nothing until you follow one of its competitions again); approving every pending link, which is sent only
   when the notice ends), happens at once with the 10-second Undo (`UI.undoable`: what waits is sent once, also when the
   page is left or hidden or before sign-out; never after Undo; focus goes to Undo for a keyboard user). One that cannot
   (delete a provider or a user, sign a device out, stop every stream, stop a recording in progress) asks first, and the
