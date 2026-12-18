@@ -519,3 +519,18 @@ The mock PNGs were not on the build machine: built and checked against the coord
 | 1.17.0 | 18 Dec | iPad hold menu | Start again / Watched / Delete / Select several | adds Download / Remove download for one finished recording (Remove acts at once with Undo, Q4) | iPad |
 | 1.17.0 | 18 Dec | Coming up column | — | gone from the Recorded page; Scheduled N in the strip opens today's Scheduled page (TV) or card (iPad), Recurring N today's rules page | Apple TV, iPad |
 | 1.17.0 | 18 Dec | Empty library | keep today's screen, drop the hint | the title and Open the TV Guide under the header; the iPhone keeps its hint line | Apple TV, iPad |
+
+## 1.18.0 (Apple TV + iPad, 18 Dec): Recordings › Scheduled and Recurring, deviations from BRIEF-1.18.0 / Mocks 20-22 (maroge1990/PigTV#415)
+| Build | Date | Element | Spec said | Shipped | Platforms affected |
+|---|---|---|---|---|---|
+| 1.18.0 | 18 Dec | Stop on a recording in progress | Stop keeps today's confirmation | today's Stop (old Scheduled page) acts at once with Undo, so the pop-up's "Stop recording" does the same: "Recording of X stopped · Undo"; nothing new asks first | Apple TV, iPad |
+| 1.18.0 | 18 Dec | Booking action words | team/rule booking "Skip this game", one-off "Cancel recording" | a series rule's booking "Skip this episode"; a rule this device can't read "Skip this recording"; a one-game rule's booking reads "One-off" and offers "Cancel recording"; a game waiting for a channel cancels its rule (today's behaviour) | Apple TV, iPad |
+| 1.18.0 | 18 Dec | Clash choice | "Record X instead?" reachable from the row's press | the pop-up adds "Record this one instead" under its one action for a booking that loses its clash; it keeps today's "Record X instead?" confirmation | Apple TV, iPad |
+| 1.18.0 | 18 Dec | Scheduled by | "Series · New episodes", "One-off", "Team · Arsenal" | adds "Series · Every episode", "Sport · X" (keyword rules) and "From a rule" (a rule this device can't read) | Apple TV, iPad |
+| 1.18.0 | 18 Dec | Recurring rows | Sports teams + TV series | only rules that are on; off, dormant and one-game rules are not listed; keyword (sport) rules go under Sports teams with coverage "Every game"; a series recording every episode reads "Every episode" | Apple TV, iPad |
+| 1.18.0 | 18 Dec | Next recording | the rule's next booking | the earliest booking it made that is still to come or recording ("Recording now", "Today 3:00 pm", "Tomorrow …", "Mon 14 Dec 3:00 pm"); none: "No upcoming games" / "No new episodes" | Apple TV, iPad |
+| 1.18.0 | 18 Dec | Scheduled N | count of bookings | every row Scheduled shows (recording now and games waiting for a channel included); while a Stop recording waits on its Undo, that rule's bookings still to start are hidden and not counted | Apple TV, iPad |
+| 1.18.0 | 18 Dec | Day headings | Today / Tomorrow / Weekday D Month | a booking that started before today (recording now) sits under Today | Apple TV, iPad |
+| 1.18.0 | 18 Dec | Column heads | columns Start, art, Programme, Channel, Scheduled by (Recurring: Recording rule / Coverage / Next recording) | shown once above each list | Apple TV, iPad |
+| 1.18.0 | 18 Dec | Needs attention | — (not in the mocks) | no longer shown on the TV and iPad (the old Scheduled page and card are retired); the iPhone keeps it; follow-up maroge1990/PigTV#416 | Apple TV, iPad |
+| 1.18.0 | 18 Dec | iPad Scheduled | — | the section shows in the page's place, as on the TV; 1.17.0's Scheduled card is gone | iPad |
