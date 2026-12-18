@@ -121,7 +121,7 @@ const APPLE_CLIENT_ROUTES = [
     ['GET', '/api/recordings/1/playback'], ['GET', '/api/recordings/1/media.mp4'], ['GET', '/api/recordings/1/markers'],
     // #48: what Apple 149 calls that the list had missed (resume position, ad detection, removals, warming, recents).
     ['GET', '/api/library/recent'], ['GET', '/api/recordings/1/position'], ['PUT', '/api/recordings/1/position'],
-    ['POST', '/api/recordings/1/detect-ads'], ['DELETE', '/api/recordings/scheduled/1'], ['DELETE', '/api/recordings/1'],
+    ['POST', '/api/recordings/1/detect-ads'], ['DELETE', '/api/recordings/scheduled/1'], ['POST', '/api/recordings/scheduled/1/cancel'], ['POST', '/api/recordings/scheduled/1/choose/checked'], ['DELETE', '/api/recordings/1'],
     ['POST', '/api/playback/warm'],
     // #37 (0468): the player says a live play is paused or resumed.
     ['POST', '/api/playback/abc/pause'],
