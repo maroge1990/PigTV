@@ -17,7 +17,7 @@ The mock PNGs weren't on this machine, so the work follows the coordinator's tex
   - on 1093 → 1094; on 1094 → 1095; on 1095: approved;
   - Apple-side highs → 1096/1097; on 1097 → 1098; on 1098 → 1099; on 1099 → 1100;
   - on 1100 → 1101; on 1101: approved.
-- Apple Codex: R1 had 3 high and 3 medium; R2 had 2 high and 2 medium. Fix checks → e3a74a7 → c5b3805 → 9c80f76 → fadf706.
+- Apple Codex: R1 had 3 high and 3 medium; R2 had 2 high and 2 medium. Fix checks → e3a74a7 → c5b3805 → 9c80f76 → fadf706 → ecba5ac → 4f4b31f (last: 1 medium, #410 filed).
 - An independent Opus review of the new highs gave 1 high (NBA/WNBA id overlap) and 2 medium, all fixed in 1099/9c80f76. Its low item is #409.
 
 ## Defaults taken (no ask, overnight)
