@@ -857,9 +857,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
                         const next = listed.filter(g => g.snapshot.state === 'scheduled' && g.start > now).sort((a, b) => a.start - b.start)[0];
                         const ids = new Set(listed.map(g => g.id));
                         // a window day's or the round's answer is fresher, so it always wins
-                        // 1.14.0 (C-R): a team schedule names no competition logo; a game already known keeps the scoreboard's
-                        const keep = g => (!g.competitionLogo && known.get(g.id)?.competitionLogo ? {...g, competitionLogo: known.get(g.id).competitionLogo} : g);
-                        for (const g of listed) if ((g === next || known.has(g.id)) && !candidates.has(g.id)) candidates.set(g.id, {game: keep(g), priority: windowDays.length, observedAt: data.observedAt});
+                        for (const g of listed) if ((g === next || known.has(g.id)) && !candidates.has(g.id)) candidates.set(g.id, {game: g, priority: windowDays.length, observedAt: data.observedAt});
                         for (const g of catalog) if (g.league === league && g.id.startsWith(`espn:${source}:`) && g.start > now + 72 * H && !ids.has(g.id) && !candidates.has(g.id) && mine(g)) dropped.add(g.id);
                     }
                 }

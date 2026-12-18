@@ -83,6 +83,34 @@ test('C-R: a card from a scoreboard with leagues[0].logos carries its logo-cache
     assert.equal(row?.url, AFL_DEFAULT);
 });
 
+test('Codex R1 on 1089 (medium): a newer observation without logos keeps the stored logo; a newer valid logo replaces it', async () => {
+    const espn = load('services/sportsScoresEspn');
+    const { keyForUrl } = load('services/logoCache');
+    const OTHER = 'https://a.espncdn.com/i/leaguelogos/australian-football/500/afl-2027.png';
+    const now = Date.now();
+    const observe = logos => {
+        const afl = fx('afl-20260926.json');
+        afl.leagues = [{ ...(afl.leagues?.[0] || {}), ...(logos ? { logos } : {}) }];
+        if (!logos) delete afl.leagues[0].logos;
+        return espn.normalize(afl, 'AFL', 'australian-football/afl').map(g => ({ ...g, start: now + 2 * H, end: null, snapshot: scheduled }));
+    };
+    const aflLogo = async () => {
+        const r = await call('/api/sports/front');
+        assert.equal(r.status, 200, r.text);
+        assert.ok(!/espncdn/i.test(r.text));
+        const cards = JSON.parse(r.text).games.filter(g => g.league === 'AFL');
+        assert.ok(cards.length);
+        return cards.map(g => g.competitionLogo);
+    };
+    assert.equal((await call('/api/sports/follows', { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: [] }] })).status, 200);
+    dashboard.store().ingest(observe([{ href: AFL_DEFAULT, rel: ['full', 'default'] }]), now - 30000);
+    assert.deepEqual([...new Set(await aflLogo())], [`/api/logo/${keyForUrl(AFL_DEFAULT)}`]);
+    dashboard.store().ingest(observe(null), now - 20000); // newer, accepted, no leagues[0].logos
+    assert.deepEqual([...new Set(await aflLogo())], [`/api/logo/${keyForUrl(AFL_DEFAULT)}`], 'the stored logo is kept');
+    dashboard.store().ingest(observe([{ href: OTHER, rel: ['full', 'default'] }]), now - 10000);
+    assert.deepEqual([...new Set(await aflLogo())], [`/api/logo/${keyForUrl(OTHER)}`], 'a newer valid logo replaces it');
+});
+
 test('leagueLogo: default light first, else the first with an href; only https a.espncdn.com; else null', () => {
     const { leagueLogo } = load('services/sportsFixturesEspn');
     assert.equal(leagueLogo({ leagues: [{ logos: [{ href: AFL_DARK, rel: ['full', 'dark'] }, { href: AFL_DEFAULT, rel: ['full', 'default'] }] }] }), AFL_DEFAULT);

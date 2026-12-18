@@ -157,7 +157,15 @@ function createStore(db, { readOnly = false } = {}) {
     };
     if (readOnly) return result;
     const updatePref = db.prepare('INSERT OR REPLACE INTO sports_user_preferences VALUES(?,?,?,?)');
-    const previousStmt = db.prepare('SELECT observed_at,finished_at FROM sports_dashboard_catalog WHERE id=?');
+    const previousStmt = db.prepare('SELECT observed_at,finished_at,data FROM sports_dashboard_catalog WHERE id=?');
+    // 1.14.0 (Codex R1 on 1089, medium): an accepted observation without a competition logo (a scoreboard answer that
+    // lists none, a team schedule) keeps the row's last valid one; a newer valid logo replaces it. Every collector path.
+    const keptLogo = (game, previous) => {
+        if (typeof game.competitionLogo === 'string' && game.competitionLogo) return game;
+        let old = null;
+        try { old = previous ? JSON.parse(previous.data).competitionLogo : null; } catch { old = null; }
+        return typeof old === 'string' && old ? { ...game, competitionLogo: old } : game;
+    };
     const putCatalog = db.prepare('INSERT OR REPLACE INTO sports_dashboard_catalog VALUES(?,?,?,?,?,?)');
     const putHistory = db.prepare('INSERT INTO sports_score_history(game_id,observed_at,data) VALUES(?,?,?)');
     const putAlias = db.prepare(`INSERT INTO sports_competition_aliases (prefix, alias, seen_at) VALUES (?, ?, ?)
@@ -187,7 +195,7 @@ function createStore(db, { readOnly = false } = {}) {
             if (game.snapshot.state === 'unknown' && old && old.data.state !== 'unknown') continue;
             const finishedAt = game.snapshot.state === 'finished'
                 ? previous?.finished_at ?? (old && old.data.state !== 'finished' ? at : null) : null;
-            const { snapshot, ...metadata } = game;
+            const { snapshot, ...metadata } = keptLogo(game, previous);
             const record = JSON.stringify({ ...snapshot, finishedAt });
             // #272 (0549): a row only when the state changed, or after a silence longer than the freshness allowance; the
             // superseded row keeps the last fetch that saw it (the catalogue's time until now).
