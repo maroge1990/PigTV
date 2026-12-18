@@ -232,6 +232,9 @@ Apple TV was reviewed on screen.
 | H5 | All live games: a centred pop-up (3 columns, scrolls), with the sport and order pills | shipped 1.14.0 | not started | shipped 1.14.0 | not started | mock5/M5b* |
 | H6 | Clock at the top right of every tab | shipped 1.14.0 | N/A | N/A (keeps the page header) | N/A | mock4/ |
 | H7 | Marks: will-record = rose ring, unwatched = pink word, followed = ★ after the name, live = red dot + red text | shipped 1.14.0 (Sport home) | to audit | shipped 1.14.0 (Sport home) | to audit | SPEC Q1-Q5 |
+| H8 | Upcoming: "Coming up N ›" opens a centred pop-up (real range + account zone, Following / All events, sport / league / team menus, rows with no status column and no buttons, rose ring when it will record) | 1.15.0 | not started | 1.15.0 | not started | mock6/ |
+| H9 | Sessions panel: a multi-session row (F1 weekend, a Test's days, tennis/UFC broadcasts) opens a right panel in the pop-up; press records that session, on a set one cancels with Undo | 1.15.0 | not started | 1.15.0 | not started | mock7/ |
+| H10 | Search game results: the Upcoming row, no Watch/Record words or buttons (press acts, hold = menu); programme/channel rows unchanged | 1.15.0 | not started (phase 2) | 1.15.0 | not started (phase 2) | review/Q3Board.png |
 
 ## N. 1.12.0 Apple TV build — apple-tv-1120/SPEC-1.12.0.md (fixes and back-ports, decided 15 Dec 2026)
 
@@ -467,3 +470,12 @@ Deviations (1.10.0):
 | 1.14.0 | 18 Dec | Card tint | team colours | the league colour (the front page sends no team colours) | Apple TV, iPad |
 | 1.14.0 | 18 Dec | Several sessions of one event | "N sessions" | each session is its own card until the sessions panel (1.15.0) | Apple TV, iPad |
 | 1.14.0 | 18 Dec | In-progress recording, Select | not specified | plays from the start, as the Recordings banner does (no From start / Live ask) | Apple TV, iPad |
+
+## 1.15.0 (Apple TV + iPad, 18 Dec): deviations from sport-home/SPEC-sport-home.md (maroge1990/PigTV#406)
+| Build | Date | Element | Spec said | Shipped | Platforms affected |
+|---|---|---|---|---|---|
+| 1.15.0 | 18 Dec | Following scope | followed games | the front page's games to come (the household's sports), followed teams starred; the home's Coming up count stays the card count | Apple TV, iPad |
+| 1.15.0 | 18 Dec | Session names (Test days, tennis/UFC broadcasts) | "Order of play" / "Prelims · Main card" | "Day N" when each airing is on its own day, else "Part N" (the feeds carry no session titles); panel heading "Days" (cricket) or "Coverage" | Apple TV, iPad |
+| 1.15.0 | 18 Dec | Row sub-line | e.g. "Practice 1 · Oscar Piastri" | the stage and session only (no followed driver's name) | Apple TV, iPad |
+| 1.15.0 | 18 Dec | Search hold menu (games) | Record, Choose quality | Watch (live) and Record, as Search's menu had | Apple TV, iPad |
+| 1.15.0 | 18 Dec | iPad header | one line | the controls drop below the title when the card is too narrow (portrait) | iPad |
