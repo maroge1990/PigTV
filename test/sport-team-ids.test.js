@@ -574,3 +574,72 @@ test('Apple fix check: Record on for a team adopts the asker\'s switched-off nam
     assert.equal(made.rule.enabled, true);
     assert.equal(made.rule.espnId, '359');
 });
+
+// ---- Independent review and the 1098 fix check ------------------------------------------------------------------------
+
+test('review high: basketball ids are per league (NBA 5 Cavaliers, WNBA 5 Fever); soccer ids span competitions', () => {
+    const rules = load('services/recordingRules');
+    const cavs = side('5', 'Cleveland Cavaliers', 'Cavaliers'), fever = side('5', 'Indiana Fever', 'Fever'), bulls = side('4', 'Chicago Bulls', 'Bulls');
+    const nba = game('espn:basketball/nba:1', 'NBA', NOW, cavs, bulls), wnba = game('espn:basketball/wnba:2', 'WNBA', NOW, fever, side('3', 'Dallas Wings', 'Wings'));
+    const m = rules.teamMatcher({ match: 'Cleveland Cavaliers', espn_id: '5', espn_source: 'chosen', sport: 'Basketball', espn_league: 'NBA' });
+    assert.equal(m(cavs, nba), true);
+    assert.equal(m(fever, wnba), false, 'never the WNBA team of the same number');
+    const ars = rules.teamMatcher({ match: 'Arsenal', espn_id: '359', espn_source: 'chosen', sport: 'Football', espn_league: 'EPL' });
+    assert.equal(ars(side('359', 'Arsenal FC', 'Arsenal'), game('espn:soccer/eng.fa:9', 'FA Cup', NOW, side('359', 'Arsenal FC', 'Arsenal'), WOK)), true, 'one Arsenal across competitions');
+});
+
+test('review high: a Fever rule is its own rule beside a Cavaliers rule of the same number', () => {
+    const d = sqlite.getDb();
+    const rules = load('services/recordingRules');
+    d.prepare('DELETE FROM recording_rules').run();
+    prefs.setFollows(user.id, { sports: [FOLLOW, { sport: 'Basketball', leagues: ['NBA', 'WNBA'], teams: ['Cleveland Cavaliers', 'Indiana Fever'] }] });
+    const a = rules.create({ kind: 'team', match: 'Cleveland Cavaliers', sport: 'Basketball', espnId: '5', league: 'NBA' }, user.id);
+    const b = rules.create({ kind: 'team', match: 'Indiana Fever', sport: 'Basketball', espnId: '5', league: 'WNBA' }, user.id);
+    assert.ok(a.rule && b.rule, JSON.stringify([a, b]));
+    assert.notEqual(a.rule.id, b.rule.id);
+    assert.equal(b.existing, undefined);
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+});
+
+test('review medium: a team rule says when it books nothing (its maker follows none of its sport)', async () => {
+    const d = sqlite.getDb();
+    const rules = load('services/recordingRules');
+    d.prepare('DELETE FROM recording_rules').run();
+    const other = await db.users.create({ username: `dormant-${Date.now()}`, role: 'user' });
+    prefs.setFollows(other.id, { sports: [{ sport: 'Tennis', leagues: ['ATP'], teams: [] }] });
+    const ins = d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', ?, 1, ?, ?, 'Football')`);
+    const theirs = Number(ins.run('Arsenal', other.id, NOW).lastInsertRowid);
+    const mine = Number(ins.run('Chelsea', user.id, NOW).lastInsertRowid);
+    assert.equal(rules.get(theirs).dormant, true);
+    assert.equal(rules.get(mine).dormant, false);
+});
+
+test('1098 fix check: a rule handed to another account mid-pass books nothing that pass; a dormant disabled rule taken over is on', async () => {
+    const d = sqlite.getDb();
+    const rules = load('services/recordingRules');
+    d.prepare('DELETE FROM recording_rules').run();
+    clearBookings();
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+    const other = await db.users.create({ username: `handed-${Date.now()}`, role: 'user' });
+    prefs.setFollows(other.id, { sports: [{ sport: 'Football', leagues: ['FA Cup'], teams: [] }] });
+    const id = Number(d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', 'Arsenal', 1, ?, ?, 'Football')`)
+        .run(user.id, NOW).lastInsertRowid);
+    const real = sportsEvents.eventsFor;
+    sportsEvents.reset();
+    sportsEvents.eventsFor = async (...args) => {
+        const out = await real.apply(sportsEvents, args);
+        d.prepare('UPDATE recording_rules SET created_by = ? WHERE id = ?').run(other.id, id);
+        return out;
+    };
+    try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.eventsFor = real; }
+    assert.equal(booked()[id], undefined, 'no EPL game booked from the former maker\'s follows');
+
+    d.prepare('DELETE FROM recording_rules').run();
+    prefs.setFollows(other.id, { sports: [{ sport: 'Tennis', leagues: ['ATP'], teams: [] }] });
+    const off = Number(d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport, espn_id, espn_league, espn_source)
+        VALUES ('team', 'Arsenal', 0, ?, ?, 'Football', '359', 'EPL', 'chosen')`).run(other.id, NOW).lastInsertRowid);
+    const made = rules.create({ kind: 'team', match: 'Arsenal', sport: 'Football', espnId: '359', league: 'EPL' }, user.id);
+    assert.equal(made.rule.id, off);
+    assert.equal(made.rule.enabled, true);
+    assert.equal(made.rule.dormant, false);
+});

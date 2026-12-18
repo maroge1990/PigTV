@@ -1307,10 +1307,14 @@ account follows nothing; only the server's owner (its first admin account) takes
   - Team recording rules (`POST /api/recordings/rules` `kind: "team"`) take optional `espnId` with `league` (a league
     of the rule's `sport`; an id without one is a 400). Such a rule books the games where a side has that id (a side
     without an id is matched by name), in its followed competitions as before; a rule without one matches by name.
-    A team is one rule per sport and id, whatever its name; an id rule asked for by the maker of a rule of that name
-    with no id (or an inferred one) takes it over; another account's rule is left as it is. A request without `espnId`
-    is answered by a rule that books by name, never by a one-team rule. Rules answer `espnId` (string or null) for
-    `kind: "team"`.
+    ESPN numbers a team once across Football, Cricket and Rugby union competitions, and each league apart in every
+    other sport (NBA 5 and WNBA 5 are two teams): there an id is its `league`'s only, and games of other leagues are
+    matched by name. A team is one rule per sport and id (and league, where ids are per league), whatever its name; an
+    id rule asked for by the maker of a rule of that name with no id (or an inferred one) takes it over and switches it
+    on; another account's rule is left as it is, unless it is dormant (below): then the asker takes it over, on. A
+    request without `espnId` is answered by a rule that books by name, never by a one-team rule. Rules answer `espnId`
+    (string or null) and `dormant` (boolean) for `kind: "team"`: `dormant` is true while the rule's maker follows none
+    of its sport's competitions, when it books nothing (C-M); an app shows another account's dormant rule as no rule.
   - The server adds ids to older follows and team rules at start-up where a roster names exactly the team (a follow:
     every team of that name in its followed leagues; a rule: only a name that is one team, when no other rule of the
     sport has the id); the names stay. An inferred rule id is kept on the server only (the rule answers `espnId: null`

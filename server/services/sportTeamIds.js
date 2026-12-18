@@ -54,9 +54,9 @@ const covered = (leagues, rosterOf) => leagues.length > 0 && leagues.every(l => 
  * Whether booking by `espnId` takes exactly the collector's games that booking by name takes now, in `leagues`
  * (recordingRules.teamMatcher on today's catalogue): an id that would add or drop a game is not added.
  */
-function sameGames(match, espnId, leagues, games) {
+function sameGames(match, espnId, leagues, games, sport = null, league = null) {
     const { teamMatcher } = require('./recordingRules');
-    const byName = teamMatcher({ match }), byId = teamMatcher({ match, espn_id: espnId, espn_source: 'chosen' });
+    const byName = teamMatcher({ match }), byId = teamMatcher({ match, espn_id: espnId, espn_source: 'chosen', sport, espn_league: league });
     const pick = (m) => games.filter(g => leagues.includes(g.league) && (g.competitors || []).some(c => m(c, g))).map(g => g.id).sort().join('\n');
     return pick(byName) === pick(byId);
 }
@@ -80,7 +80,7 @@ function plan(db, rosterOf, games = null) {
         const leagues = ruleLeagues(r, (id) => prefs.follows(id, db));
         const ids = idsFor(r.match, leagues, rosterOf);
         const distinct = [...new Set(ids.map(x => x.espnId))];
-        if (distinct.length === 1 && covered(leagues, rosterOf) && sameGames(r.match, distinct[0], leagues, games)) {
+        if (distinct.length === 1 && covered(leagues, rosterOf) && sameGames(r.match, distinct[0], leagues, games, r.sport, ids[0].league)) {
             rules.push({ id: r.id, match: r.match, espnId: distinct[0], league: ids[0].league }); counts.matched++;
         } else counts.unmatched++;
     }
@@ -123,7 +123,10 @@ function apply(db, { rules, follows }) {
         for (const r of rules) {
             // (Codex R2 medium) one rule per team and sport: an id another rule already has is left off (the row stays by name)
             const sport = db.prepare('SELECT sport FROM recording_rules WHERE id = ?').get(r.id)?.sport ?? null;
-            if (db.prepare(`SELECT 1 FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ? LIMIT 1`).get(sport, r.espnId)) continue;
+            // (independent review, high) per league where ESPN numbers each league apart
+            const shared = require('./recordingRules').sharedIds(sport);
+            if (db.prepare(`SELECT 1 FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ?${shared ? '' : ' AND espn_league IS ?'} LIMIT 1`)
+                .get(sport, r.espnId, ...(shared ? [] : [r.league]))) continue;
             written += db.prepare(`UPDATE recording_rules SET espn_id = ?, espn_league = ?, espn_source = 'migrated' WHERE id = ? AND kind = 'team' AND espn_id IS NULL AND match = ?`)
                 .run(r.espnId, r.league, r.id, r.match).changes;
         }

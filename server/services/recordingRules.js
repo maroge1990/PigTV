@@ -113,6 +113,9 @@ function shape(r) {
         // 1.16.0 (additive): a team rule's ESPN team id, when it books by it (one a client chose); null: by name, as
         // before (also one the migration inferred, kept on the server only: Codex Apple fix check, high)
         ...(r.kind === 'team' ? { espnId: r.espn_source === 'chosen' ? r.espn_id ?? null : null } : {}),
+        // (independent review, medium; additive) a team rule that books nothing now: its maker follows none of its
+        // sport's competitions. Another account's dormant rule is no rule to an app (Record on asks, and takes it over)
+        ...(r.kind === 'team' ? { dormant: r.created_by !== null && r.created_by !== undefined && teamLeagues(r).length === 0 } : {}),
         // #234 (additive): a 'game' rule's game (the C-R card id); #380 (additive): its start and end, and whether it is
         // waiting for its listing, so the app's Coming up lists it at the game's time as "Waiting for a channel"
         ...(r.kind === 'game' ? { gameId: r.game_id ?? null, ...gameState(r, pending) } : {})
@@ -238,13 +241,16 @@ function create(body, userId = null, { scheduled = null, now = Date.now() } = {}
     // migration inferred), never by a rule for one of the teams of that name.
     // (1094 fix check, medium) the lookups, the cap and the write are one transaction, and an id let go on another
     // account's rule is let go only when this create succeeds
+    // (independent review, high) one id space: sport-wide where ESPN shares ids, else that league's
+    const space = sharedIds(rule.sport) ? '' : ' AND espn_league IS ?';
+    const spaceArgs = sharedIds(rule.sport) ? [] : [rule.espn_league ?? null];
     const outcome = db().transaction(() => {
         // one stored rule per sport and id: an id the migration inferred on another rule is let go (it books by name
         // either way, so what it records is unchanged); `keep` is the rule that holds the id
         const release = (keep) => db().prepare(`UPDATE recording_rules SET espn_id = NULL, espn_league = NULL, espn_source = NULL WHERE kind = 'team'
-            AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ? AND espn_source = 'migrated' AND id IS NOT ?`).run(rule.sport, rule.espn_id, keep);
+            AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ?${space} AND espn_source = 'migrated' AND id IS NOT ?`).run(rule.sport, rule.espn_id, ...spaceArgs, keep);
         const same = rule.espn_id
-            ? db().prepare(`SELECT id FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ? AND espn_source = 'chosen'`).get(rule.sport, rule.espn_id)
+            ? db().prepare(`SELECT id FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ?${space} AND espn_source = 'chosen'`).get(rule.sport, rule.espn_id, ...spaceArgs)
             : db().prepare(`${sameSql} AND (kind != 'team' OR espn_id IS NULL OR COALESCE(espn_source, '') != 'chosen')`).get(...sameArgs);
         if (same) {
             if (rule.espn_id) release(same.id);
@@ -253,7 +259,8 @@ function create(body, userId = null, { scheduled = null, now = Date.now() } = {}
             if (rule.kind === 'team') {
                 const held = db().prepare('SELECT * FROM recording_rules WHERE id = ?').get(same.id);
                 if (held.created_by !== null && held.created_by !== userId && !teamLeagues(held).length && teamLeagues({ ...held, created_by: userId }).length) {
-                    db().prepare('UPDATE recording_rules SET created_by = ? WHERE id = ?').run(userId, same.id);
+                    // (1098 fix check, medium) and on: it was asked to record
+                    db().prepare('UPDATE recording_rules SET created_by = ?, enabled = 1 WHERE id = ?').run(userId, same.id);
                 }
             }
             return { existing: same.id };
@@ -263,8 +270,8 @@ function create(body, userId = null, { scheduled = null, now = Date.now() } = {}
             // competitions. (1093 fix check, medium) its own rule that still books by name, of this name whatever id the
             // migration inferred, else one the migration matched to this id under another name.
             const named = db().prepare(`SELECT id FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND created_by IS ?
-                AND COALESCE(espn_source, '') != 'chosen' AND (lower(match) = lower(?) OR espn_id = ?)
-                ORDER BY (lower(match) = lower(?)) DESC, id LIMIT 1`).get(rule.sport, userId, rule.match, rule.espn_id, rule.match);
+                AND COALESCE(espn_source, '') != 'chosen' AND (lower(match) = lower(?) OR (espn_id = ?${space}))
+                ORDER BY (lower(match) = lower(?)) DESC, id LIMIT 1`).get(rule.sport, userId, rule.match, rule.espn_id, ...spaceArgs, rule.match);
             if (named) {
                 release(named.id);
                 // (Apple e3a74a7 fix check, high) a Record on that adopts a rule switched off turns it on: it is asked to record
@@ -386,6 +393,14 @@ async function gameCandidates(rule, now, { games = null, events = null } = {}) {
  * another feed (AFLW, NRLW, Super Netball: their own ids, sportFeeds.js) and a rule with no id: by name as before (the
  * side's name or an alias, folded as a person's name).
  */
+/**
+ * 1.16.0 (independent review, high): ESPN numbers a team once across these sports' competitions (soccer, cricket, rugby
+ * union: Arsenal is 359 in the EPL and the FA Cup); every other sport numbers each league apart (basketball: NBA 5 is
+ * the Cavaliers, WNBA 5 the Indiana Fever), so there an id is that league's only.
+ */
+const SHARED_IDS = ['Football', 'Cricket', 'Rugby union'];
+const sharedIds = (sport) => SHARED_IDS.includes(sport);
+
 function teamMatcher(rule) {
     const person = require('./textFold').personKey;
     const wanted = person(rule.match);
@@ -393,7 +408,9 @@ function teamMatcher(rule) {
     // (Codex R2 high) only an id a client chose: an inferred one ('migrated') is kept beside the name, which still books
     const id = typeof rule.espn_id === 'string' && rule.espn_id && rule.espn_source === 'chosen' ? rule.espn_id : null;
     if (!id) return (c) => byName(c);
+    const shared = sharedIds(rule.sport);
     return (c, g) => (typeof g?.id === 'string' && g.id.startsWith('espn:') && c?.id !== undefined && c?.id !== null && String(c.id) !== ''
+        && (shared || g.league === rule.espn_league)
         ? String(c.id) === id : byName(c));
 }
 
@@ -729,7 +746,10 @@ function evaluate({ now, fresh = false } = {}) {
             // 1.16.0 (Codex 1096 fix check, high): a rule switched off or removed while this pass awaited its reads makes
             // no schedule from them. (1097 fix check, high) checked before pairing, which can cancel a booking to make it
             // again on another channel; and a team rule books only from the competitions its maker follows now
-            if (!db().prepare('SELECT 1 FROM recording_rules WHERE id = ? AND enabled = 1').get(rule.id)) continue;
+            // (1098 fix check, high) and a rule whose maker changed meanwhile is left to the next pass (its candidates
+            // came from the former maker's competitions)
+            const live = db().prepare('SELECT enabled, created_by FROM recording_rules WHERE id = ?').get(rule.id);
+            if (!live || live.enabled !== 1 || (live.created_by ?? null) !== (rule.created_by ?? null)) continue;
             if (rule.kind === 'team') {
                 const now2 = teamLeagues(rule);
                 candidates = candidates.filter(c => !c.league || now2.includes(c.league));
@@ -820,4 +840,4 @@ function evaluateIfDue(now = Date.now()) {
     return evaluate({ now });
 }
 
-module.exports = { teamMatcher, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+module.exports = { teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };

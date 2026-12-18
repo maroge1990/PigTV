@@ -41,6 +41,7 @@
     "createdAt": 1793490900000,
     "createdBy": 2,
     "createdByName": "owner",
+    "dormant": true,
     "enabled": true,
     "espnId": null,
     "id": 3,
