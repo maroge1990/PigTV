@@ -497,3 +497,19 @@ The mock PNGs were not on the build machine: built and checked against the coord
 | 1.16.0 | 19 Dec | Add favourite on an older server | one search | the per-sport name picker (no `sportTeamIds`) | Apple TV, iPad |
 | 1.16.0 | 19 Dec | Last competition off on an older server | stops the sport | refused while its teams record ("Update the PigTV server…") | Apple TV, iPad |
 | 1.16.0 | 19 Dec | A name rule shared by two cards (two ids) | not specified | one setting shown on both cards; Record off on either turns it off | Apple TV, iPad |
+
+## 1.17.0 (Apple TV + iPad, 18 Dec): Recordings › Recorded, deviations from BRIEF-1.17.0 / Mocks 12-18
+| Build | Date | Element | Spec said | Shipped | Platforms affected |
+|---|---|---|---|---|---|
+| 1.17.0 | 18 Dec | Grouping | event = one game or event's parts; series = a programme's episodes | event: same gameId, else (sport only) the same title without its session words ("Practice 1", "Day 2", "Prelims"…) on consecutive days; series: same title on the same channel (no series id in the rows) | Apple TV, iPad |
+| 1.17.0 | 18 Dec | Part names | part name (Test days, GP sessions, prelims/main card) | the session words in the title when every part has distinct ones, else "Day N" by distinct days, else the channel, else "Part N" | Apple TV, iPad |
+| 1.17.0 | 18 Dec | Series panel | episode title (from guide) or "Episode N"; meta channel · season · N episodes | "Episode N" (the recording rows carry no episode title) and "channel · N episodes" (no season) | Apple TV, iPad |
+| 1.17.0 | 18 Dec | Hold menu on a group | Start again / Watched / Delete / Select several | no Start again; Watched / Unwatched and Delete act on every part (Delete with one Undo) | Apple TV, iPad |
+| 1.17.0 | 18 Dec | Press with nothing to play yet | play by context | a recording still preparing (or recording with no start to play from) opens its page (TV) or card (iPad) | Apple TV, iPad |
+| 1.17.0 | 18 Dec | Filter rows | row › value | a row opens its options in the panel, a choice applies at once and goes back to the rows; Sort: Newest first / Oldest first / A to Z; "In progress" includes recordings still being made; the filter lasts for the app session, also across the tab's home request | Apple TV, iPad |
+| 1.17.0 | 18 Dec | Continue watching with a filter | — | hidden while a filter is active or Select several is on (the full grid shows the results) | Apple TV, iPad |
+| 1.17.0 | 18 Dec | Hold on the remote | hold opens the menu | a Select release within 1.5 s of the hold is swallowed (the press does not also play) | Apple TV |
+| 1.17.0 | 18 Dec | iPad header | today's PigPageHeader (Q5) | the iPad keeps today's top (pig on the tab line, no title row); the section strip and filter pill are the first content line; Downloads › stays at the right | iPad |
+| 1.17.0 | 18 Dec | iPad hold menu | Start again / Watched / Delete / Select several | adds Download / Remove download for one finished recording (Remove acts at once with Undo, Q4) | iPad |
+| 1.17.0 | 18 Dec | Coming up column | — | gone from the Recorded page; Scheduled N in the strip opens today's Scheduled page (TV) or card (iPad), Recurring N today's rules page | Apple TV, iPad |
+| 1.17.0 | 18 Dec | Empty library | keep today's screen, drop the hint | the title and Open the TV Guide under the header; the iPhone keeps its hint line | Apple TV, iPad |
