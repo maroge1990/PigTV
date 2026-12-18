@@ -1306,10 +1306,14 @@ account follows nothing; only the server's owner (its first admin account) takes
   - Team recording rules (`POST /api/recordings/rules` `kind: "team"`) take optional `espnId` with `league` (a league
     of the rule's `sport`; an id without one is a 400). Such a rule books the games where a side has that id (a side
     without an id is matched by name), in its followed competitions as before; a rule without one matches by name.
-    A team is one rule per id; an id rule asked for a name whose rule has no id yet takes that rule over. Rules answer
-    `espnId` (string or null) for `kind: "team"`.
+    A team is one rule per sport and id, whatever its name; an id rule asked for by the maker of a rule of that name
+    with no id (or an inferred one) takes it over; another account's rule is left as it is. A request without `espnId`
+    is answered by a rule that books by name, never by a one-team rule. Rules answer `espnId` (string or null) for
+    `kind: "team"`.
   - The server adds ids to older follows and team rules at start-up where a roster names exactly the team (a follow:
-    every team of that name in its followed leagues; a rule: only a name that is one team); the names stay.
+    every team of that name in its followed leagues; a rule: only a name that is one team, when no other rule of the
+    sport has the id); the names stay. An inferred rule id is answered as `espnId` but the rule still books by name, so
+    a change of follows or rosters never narrows it.
 
 ### C-V. Sport pages: events. Flag: `sportPageEvents` (0428, #197, D-43)
 

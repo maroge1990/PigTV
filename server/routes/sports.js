@@ -387,9 +387,10 @@ router.get('/names/search', async (req, res) => {
             if (!hit) return;
             const id = espnId !== undefined && espnId !== null && /^\d{1,20}$/.test(String(espnId)) ? String(espnId) : null;
             const k = `${league}\n${id ?? `n:${key}`}`;
-            // one row per team: a card's side joins its roster row by name (two roster teams of one name stay two)
+            // one row per team: rows of one name in a league join only when their ids agree or one has none (Codex R2:
+            // two ids are two teams, whichever source listed them)
             const had = found.get(k) || [...found.values()].find(r => r.league === league && personKey(r.name) === key
-                && !(fromRoster && r.fromRoster && r.espnId && id && r.espnId !== id));
+                && (!r.espnId || !id || r.espnId === id));
             if (had) {
                 if (!had.espnId && id) { found.delete(`${league}\nn:${key}`); found.set(k, { ...had, espnId: id, logo: had.logo || logo || null }); }
                 else if (!had.logo && logo) had.logo = logo;

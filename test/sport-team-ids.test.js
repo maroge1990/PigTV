@@ -204,13 +204,14 @@ test('a team rule with an espnId books that team only: the A-League Sydney FC, n
     const adopt = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Arsenal', sport: 'Football', espnId: '359', league: 'EPL' });
     assert.equal(adopt.body.id, named.body.id);
     assert.equal(adopt.body.espnId, '359');
-    assert.equal((await call('POST', '/api/recordings/rules', { kind: 'team', match: 'arsenal', sport: 'Football' })).body.id, named.body.id,
-        'an older app asking again by name finds the same rule');
+    const again = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'arsenal', sport: 'Football' });
+    assert.notEqual(again.body.id, named.body.id, 'an older app asking by name gets a rule that books by name, never the one-team rule');
+    assert.equal(again.body.espnId, null);
 });
 
 test('teamMatcher: by id (a side without one falls back to its name); without an id by name, as before', () => {
     const { teamMatcher } = load('services/recordingRules');
-    const byId = teamMatcher({ match: 'Sydney FC', espn_id: '11001' });
+    const byId = teamMatcher({ match: 'Sydney FC', espn_id: '11001', espn_source: 'chosen' });
     assert.equal(byId({ name: 'Sydney FC', aliases: [] }, { id: 'espn:soccer/aus.1:5' }), true, 'a side with no id: by name');
     assert.equal(byId(SYDW, { id: 'espn:soccer/aus.w.1:6' }), false, 'the other Sydney FC, in an ESPN game');
     assert.equal(byId(SYD, { id: 'espn:soccer/aus.1:5' }), true);
@@ -326,4 +327,53 @@ test('Codex R1 medium: ids a client cleared stay cleared at the next start', asy
     await teamIds.migrate({ db: d, log: () => {} });
     assert.equal(prefs.follows(user.id).sports[0].teamIds, undefined);
     assert.equal('idsChosen' in prefs.follows(user.id).sports[0], false, 'the marker is stored, never answered');
+});
+
+// ---- Codex round 2 on 1092 -------------------------------------------------------------------------------------------
+
+test('Codex R2 high: an inferred id never narrows a rule: it still books by name after its follows or the teams change', async () => {
+    const d = sqlite.getDb();
+    oldRules();
+    d.prepare('DELETE FROM sport_follows').run();
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+    await teamIds.migrate({ db: d, log: () => {} });
+    const r = d.prepare('SELECT * FROM recording_rules WHERE match = ?').get('Man United');
+    assert.deepEqual([r.espn_id, r.espn_source], ['360', 'migrated'], 'kept for the apps');
+    const { teamMatcher } = load('services/recordingRules');
+    assert.equal(teamMatcher(r)({ id: '999', name: 'Man United', aliases: [] }, { id: 'espn:soccer/eng.1:77' }), true,
+        'a side of the name under another id is still the rule\'s (an unseen team of the name, a league added later)');
+    assert.equal(load('services/recordingRules').get(r.id).espnId, '360');
+    // the migration leaves off an id another rule of the sport already has
+    oldRules();
+    d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport, espn_id, espn_league, espn_source)
+        VALUES ('team', 'Manchester United', 1, ?, ?, 'Football', '360', 'EPL', 'chosen')`).run(user.id, NOW);
+    await teamIds.migrate({ db: d, log: () => {} });
+    assert.equal(d.prepare('SELECT espn_id FROM recording_rules WHERE match = ?').get('Man United').espn_id, null, 'one rule per team');
+    // an id rule asked by its maker takes over their migrated rule of that team, whatever its name
+    oldRules();
+    await teamIds.migrate({ db: d, log: () => {} });
+    const migrated = d.prepare('SELECT id FROM recording_rules WHERE match = ?').get('Man United').id;
+    const chosen = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Manchester United', sport: 'Football', espnId: '360', league: 'EPL' });
+    assert.equal(chosen.body.id, migrated);
+    assert.equal(d.prepare('SELECT espn_source FROM recording_rules WHERE id = ?').get(migrated).espn_source, 'chosen');
+});
+
+test('Codex R2 medium: a name-only request is never answered by a one-team rule (one or two Sydney FCs)', async () => {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM recording_rules').run();
+    const men = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football', espnId: '11001', league: 'A-League' });
+    const byName1 = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football' });
+    assert.notEqual(byName1.body.id, men.body.id);
+    assert.equal(byName1.body.espnId, null);
+    const women = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football', espnId: '21001', league: 'A-League Women' });
+    const byName2 = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football' });
+    assert.ok(![men.body.id, women.body.id].includes(byName2.body.id), 'with two Sydney FC rules, still a rule by name');
+    assert.equal(byName2.body.espnId, null);
+});
+
+test('Codex R2 medium: search keeps two ids of one name in one league as two rows (a roster team and a card side)', async () => {
+    keepRoster('FA Cup', [...roster(MU, MC, ARS, CHE), { id: '101', displayName: 'United FC', shortDisplayName: 'United' }]);
+    dashboard.store().ingest([game('espn:soccer/eng.fa:50', 'FA Cup', NOW + 50 * H, side('202', 'United FC', 'United'), CHE)], Date.now());
+    const r = await call('GET', '/api/sports/names/search?q=united%20fc');
+    assert.deepEqual(r.body.results.filter(x => x.league === 'FA Cup').map(x => x.espnId).sort(), ['101', '202']);
 });

@@ -173,7 +173,7 @@ function validate(body = {}, { scheduled = null, now = Date.now() } = {}) {
     const post = minutes(body.postBufferMin, 180);
     if (pre === undefined || post === undefined) return { error: 'preBufferMin (0-60) and postBufferMin (0-180) must be whole minutes' };
     const rule = { kind, match, pre_buffer_min: pre, post_buffer_min: post, new_only: body.newOnly === true ? 1 : 0,
-        source_id: null, channel_item_id: null, channel_stable_id: null, channel_name: null, sport: null, espn_id: null, espn_league: null,
+        source_id: null, channel_item_id: null, channel_stable_id: null, channel_name: null, sport: null, espn_id: null, espn_league: null, espn_source: null,
         game_id: game ? game.id : fromSchedule ? fromSchedule.id : null,
         game_start: fromSchedule ? fromSchedule.start : null, game_league: fromSchedule ? fromSchedule.league ?? null : null };
     if (game || fromSchedule) rule.sport = require('./sportCatalog').sportOf((game || fromSchedule).league);
@@ -188,6 +188,7 @@ function validate(body = {}, { scheduled = null, now = Date.now() } = {}) {
             if (!league || !sport.leagues.includes(league)) return { error: 'a team rule with espnId needs league, one of its sport\'s leagues' };
             rule.espn_id = body.espnId;
             rule.espn_league = league;
+            rule.espn_source = 'chosen';
         }
     }
     if (kind === 'series') {
@@ -231,25 +232,30 @@ function create(body, userId = null, { scheduled = null, now = Date.now() } = {}
     const sameArgs = [rule.kind, rule.match, rule.source_id, rule.channel_stable_id, rule.channel_item_id, rule.sport, rule.game_id];
     // 1.16.0: a team is one rule per ESPN id (two teams of one name, Sydney FC in two leagues, are two rules). A team rule
     // of that name with no id yet becomes this team's (it matched every team of the name; now the chosen one).
-    // (Codex R1 medium) an id rule is that team's, whatever name it was made under ("Man United", "Manchester United")
+    // (Codex R1 medium) a chosen-id rule is that team's, whatever name it was made under ("Man United", "Manchester
+    // United"). (Codex R2 medium) a name-only request is answered only by a rule that books by name (no id, or one the
+    // migration inferred), never by a rule for one of the teams of that name.
     const same = rule.espn_id
-        ? db().prepare(`SELECT id FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ?`).get(rule.sport, rule.espn_id)
-        : db().prepare(`${sameSql} AND (kind != 'team' OR espn_id IS NULL)`).get(...sameArgs)
-            || (rule.kind === 'team' ? db().prepare(sameSql).get(...sameArgs) : null);
+        ? db().prepare(`SELECT id FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ? AND espn_source = 'chosen'`).get(rule.sport, rule.espn_id)
+        : db().prepare(`${sameSql} AND (kind != 'team' OR espn_id IS NULL OR COALESCE(espn_source, '') != 'chosen')`).get(...sameArgs);
     if (same) return { rule: get(same.id), existing: true };
     if (rule.espn_id) {
-        // (Codex R1 high) only the asker's own: another viewer's rule books from that viewer's competitions
-        const named = db().prepare(`${sameSql} AND espn_id IS NULL AND created_by IS ?`).get(...sameArgs, userId);
+        // (Codex R1 high) only the asker's own name rule becomes this team's: another viewer's books from that viewer's
+        // competitions. Its own name rule, or one the migration matched to this id under another name.
+        const named = db().prepare(`SELECT id FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND created_by IS ?
+            AND COALESCE(espn_source, '') != 'chosen' AND ((espn_id IS NULL AND lower(match) = lower(?)) OR espn_id = ?) ORDER BY id LIMIT 1`)
+            .get(rule.sport, userId, rule.match, rule.espn_id);
         if (named) {
-            db().prepare('UPDATE recording_rules SET espn_id = ?, espn_league = ? WHERE id = ? AND espn_id IS NULL').run(rule.espn_id, rule.espn_league, named.id);
+            db().prepare(`UPDATE recording_rules SET espn_id = ?, espn_league = ?, espn_source = 'chosen' WHERE id = ? AND COALESCE(espn_source, '') != 'chosen'`)
+                .run(rule.espn_id, rule.espn_league, named.id);
             return { rule: get(named.id), existing: true };
         }
     }
     if (db().prepare('SELECT COUNT(*) AS n FROM recording_rules').get().n >= MAX_RULES) return { error: `at most ${MAX_RULES} rules` };
     const info = db().prepare(`INSERT INTO recording_rules (kind, match, source_id, channel_item_id, channel_stable_id, channel_name,
-            pre_buffer_min, post_buffer_min, new_only, enabled, created_by, created_at, sport, game_id, game_start, game_league, espn_id, espn_league)
+            pre_buffer_min, post_buffer_min, new_only, enabled, created_by, created_at, sport, game_id, game_start, game_league, espn_id, espn_league, espn_source)
         VALUES (@kind, @match, @source_id, @channel_item_id, @channel_stable_id, @channel_name, @pre_buffer_min, @post_buffer_min,
-            @new_only, 1, @created_by, @created_at, @sport, @game_id, @game_start, @game_league, @espn_id, @espn_league)`).run({ ...rule, created_by: userId, created_at: Date.now() });
+            @new_only, 1, @created_by, @created_at, @sport, @game_id, @game_start, @game_league, @espn_id, @espn_league, @espn_source)`).run({ ...rule, created_by: userId, created_at: Date.now() });
     wakeSportLoops();
     console.log(`[Rules] Rule #${info.lastInsertRowid} added: ${rule.kind} "${rule.match}"${rule.channel_name ? ` on ${rule.channel_name}` : ''}`);
     return { rule: get(info.lastInsertRowid) };
@@ -348,7 +354,7 @@ async function gameCandidates(rule, now, { games = null, events = null } = {}) {
 }
 
 /**
- * 1.16.0: which side of a game is a team rule's team: `(side, game) -> bool`. With an ESPN id, in an ESPN game (id
+ * 1.16.0: which side of a game is a team rule's team: `(side, game) -> bool`. With an ESPN id a client chose, in an ESPN game (id
  * `espn:…`, whose sides carry ESPN's team ids): the side of that id, or by name for a side with no id. A game from
  * another feed (AFLW, NRLW, Super Netball: their own ids, sportFeeds.js) and a rule with no id: by name as before (the
  * side's name or an alias, folded as a person's name).
@@ -357,7 +363,8 @@ function teamMatcher(rule) {
     const person = require('./textFold').personKey;
     const wanted = person(rule.match);
     const byName = (c) => [c?.name, ...(c?.aliases || [])].some(a => typeof a === 'string' && person(a) === wanted);
-    const id = typeof rule.espn_id === 'string' && rule.espn_id ? rule.espn_id : null;
+    // (Codex R2 high) only an id a client chose: an inferred one ('migrated') is kept beside the name, which still books
+    const id = typeof rule.espn_id === 'string' && rule.espn_id && rule.espn_source === 'chosen' ? rule.espn_id : null;
     if (!id) return (c) => byName(c);
     return (c, g) => (typeof g?.id === 'string' && g.id.startsWith('espn:') && c?.id !== undefined && c?.id !== null && String(c.id) !== ''
         ? String(c.id) === id : byName(c));
