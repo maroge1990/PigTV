@@ -466,3 +466,111 @@ test('a rule switched off while its evaluation awaited the guide makes no schedu
     await rules.evaluate({ fresh: true });
     assert.ok(booked()[id]?.length, 'the same rule left on books (the guard, not the fixture, held it back)');
 });
+
+// ---- Codex fix check on 1097 --------------------------------------------------------------------------------------------
+
+test('1097 fix check: a one-game request books its game for an account that follows none of the sport (old 1097: nothing)', async () => {
+    const d = sqlite.getDb();
+    const rules = load('services/recordingRules');
+    d.prepare('DELETE FROM recording_rules').run();
+    clearBookings();
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
+    sportsEvents.reset();
+    const made = rules.create({ kind: 'game', gameId: 'espn:soccer/eng.1:2' }, user.id);
+    assert.ok(made.rule, JSON.stringify(made));
+    await rules.evaluate({ fresh: true });
+    assert.deepEqual(booked()[made.rule.id], ['espn:soccer/eng.1:2']);
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+});
+
+test('1097 fix check: a pass that awaited the guide while its maker stopped the sport books nothing; one league off, none of it', async () => {
+    const d = sqlite.getDb();
+    const rules = load('services/recordingRules');
+    const real = sportsEvents.eventsFor;
+    const run = async (id, follows) => {
+        sportsEvents.reset();
+        sportsEvents.eventsFor = async (...args) => {
+            const out = await real.apply(sportsEvents, args);
+            prefs.setFollows(user.id, follows); // another device, mid-pass
+            return out;
+        };
+        try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.eventsFor = real; }
+        return booked()[id];
+    };
+    const ins = d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', ?, 1, ?, ?, 'Football')`);
+    d.prepare('DELETE FROM recording_rules').run();
+    clearBookings();
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+    let id = Number(ins.run('Arsenal', user.id, NOW).lastInsertRowid);
+    assert.equal(await run(id, { sports: [{ sport: 'Tennis', leagues: ['ATP'], teams: [] }] }), undefined);
+    d.prepare('DELETE FROM recording_rules').run();
+    clearBookings();
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+    id = Number(ins.run('Manchester United', user.id, NOW).lastInsertRowid);
+    assert.deepEqual(await run(id, { sports: [{ sport: 'Football', leagues: ['FA Cup'], teams: ['Manchester United'] }] }), ['espn:soccer/eng.fa:4'],
+        'the EPL game is dropped, the FA Cup one booked');
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+});
+
+test('1097 fix check: a rule switched off mid-pass keeps its booking when the guide moved the game to another channel', async () => {
+    const d = sqlite.getDb();
+    const rules = load('services/recordingRules');
+    d.prepare('DELETE FROM recording_rules').run();
+    clearBookings();
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+    sportsEvents.reset();
+    const id = Number(d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', 'Arsenal', 1, ?, ?, 'Football')`)
+        .run(user.id, NOW).lastInsertRowid);
+    await rules.evaluate({ fresh: true });
+    const first = scheduled.listUpcoming().find(s => s.rule_id === id && s.sport_game_id === 'espn:soccer/eng.1:2');
+    assert.ok(first);
+    d.prepare(`UPDATE scheduled_recordings SET channel_item_id = 'pos_2', channel_stable_id = 'ff2' WHERE id = ?`).run(first.id); // the guide moved it
+    const real = sportsEvents.eventsFor;
+    sportsEvents.reset();
+    sportsEvents.eventsFor = async (...args) => {
+        const out = await real.apply(sportsEvents, args);
+        d.prepare('UPDATE recording_rules SET enabled = 0 WHERE id = ?').run(id);
+        return out;
+    };
+    try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.eventsFor = real; }
+    const kept = d.prepare('SELECT status, rule_id FROM scheduled_recordings WHERE id = ?').get(first.id);
+    assert.equal(kept.status, 'scheduled');
+    assert.equal(kept.rule_id, id);
+});
+
+test('1097 fix check: another account\'s team rule that books nothing becomes the asker\'s when the asker follows the sport', async () => {
+    const d = sqlite.getDb();
+    const rules = load('services/recordingRules');
+    d.prepare('DELETE FROM recording_rules').run();
+    clearBookings();
+    const other = await db.users.create({ username: `away-${Date.now()}`, role: 'user' });
+    prefs.setFollows(other.id, { sports: [{ sport: 'Tennis', leagues: ['ATP'], teams: [] }] }); // stopped football
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+    const theirs = Number(d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', 'Arsenal', 1, ?, ?, 'Football')`)
+        .run(other.id, NOW).lastInsertRowid);
+    const made = rules.create({ kind: 'team', match: 'Arsenal', sport: 'Football' }, user.id);
+    assert.equal(made.rule.id, theirs);
+    assert.equal(d.prepare('SELECT created_by FROM recording_rules WHERE id = ?').get(theirs).created_by, user.id);
+    sportsEvents.reset();
+    await rules.evaluate({ fresh: true });
+    assert.deepEqual(booked()[theirs], ['espn:soccer/eng.1:2', 'espn:soccer/eng.1:3']);
+    // a rule whose maker still follows the sport stays theirs
+    prefs.setFollows(other.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
+    d.prepare('UPDATE recording_rules SET created_by = ? WHERE id = ?').run(other.id, theirs);
+    rules.create({ kind: 'team', match: 'Arsenal', sport: 'Football' }, user.id);
+    assert.equal(d.prepare('SELECT created_by FROM recording_rules WHERE id = ?').get(theirs).created_by, other.id);
+});
+
+test('Apple fix check: Record on for a team adopts the asker\'s switched-off name rule and turns it on (old: stayed off)', async () => {
+    const d = sqlite.getDb();
+    const rules = load('services/recordingRules');
+    d.prepare('DELETE FROM recording_rules').run();
+    clearBookings();
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+    const id = Number(d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', 'Arsenal', 0, ?, ?, 'Football')`)
+        .run(user.id, NOW).lastInsertRowid);
+    const made = rules.create({ kind: 'team', match: 'Arsenal', sport: 'Football', espnId: '359', league: 'EPL' }, user.id);
+    assert.equal(made.rule.id, id);
+    assert.equal(made.rule.enabled, true);
+    assert.equal(made.rule.espnId, '359');
+});

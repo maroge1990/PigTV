@@ -246,7 +246,18 @@ function create(body, userId = null, { scheduled = null, now = Date.now() } = {}
         const same = rule.espn_id
             ? db().prepare(`SELECT id FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ? AND espn_source = 'chosen'`).get(rule.sport, rule.espn_id)
             : db().prepare(`${sameSql} AND (kind != 'team' OR espn_id IS NULL OR COALESCE(espn_source, '') != 'chosen')`).get(...sameArgs);
-        if (same) { if (rule.espn_id) release(same.id); return { existing: same.id }; }
+        if (same) {
+            if (rule.espn_id) release(same.id);
+            // (1097 fix check, medium) another account's team rule that books nothing (its maker follows none of the
+            // sport) becomes the asker's, so it books from the asker's competitions
+            if (rule.kind === 'team') {
+                const held = db().prepare('SELECT * FROM recording_rules WHERE id = ?').get(same.id);
+                if (held.created_by !== null && held.created_by !== userId && !teamLeagues(held).length && teamLeagues({ ...held, created_by: userId }).length) {
+                    db().prepare('UPDATE recording_rules SET created_by = ? WHERE id = ?').run(userId, same.id);
+                }
+            }
+            return { existing: same.id };
+        }
         if (rule.espn_id) {
             // (Codex R1 high) only the asker's own rule becomes this team's: another viewer's books from that viewer's
             // competitions. (1093 fix check, medium) its own rule that still books by name, of this name whatever id the
@@ -256,7 +267,8 @@ function create(body, userId = null, { scheduled = null, now = Date.now() } = {}
                 ORDER BY (lower(match) = lower(?)) DESC, id LIMIT 1`).get(rule.sport, userId, rule.match, rule.espn_id, rule.match);
             if (named) {
                 release(named.id);
-                db().prepare(`UPDATE recording_rules SET espn_id = ?, espn_league = ?, espn_source = 'chosen' WHERE id = ?`)
+                // (Apple e3a74a7 fix check, high) a Record on that adopts a rule switched off turns it on: it is asked to record
+                db().prepare(`UPDATE recording_rules SET espn_id = ?, espn_league = ?, espn_source = 'chosen', enabled = 1 WHERE id = ?`)
                     .run(rule.espn_id, rule.espn_league, named.id);
                 return { existing: named.id };
             }
@@ -385,19 +397,25 @@ function teamMatcher(rule) {
         ? String(c.id) === id : byName(c));
 }
 
-async function teamCandidates(rule, now, { games = null, events = null, only = null } = {}) {
+/**
+ * 1.16.0 (SPEC Q2: a team rule covers its maker's followed competitions only, never all of them; Codex 1096 fix check,
+ * high): the competitions a team rule books from now. A maker who follows none of the sport's competitions (the sport
+ * stopped) gets none until they follow one again; a rule with no maker keeps every competition of its sport; follows
+ * that cannot be read give none this pass (never every competition).
+ */
+function teamLeagues(rule) {
     const offered = require('./sportCatalog').sport(rule.sport)?.leagues || [];
-    let leagues = offered;
-    // 1.16.0 (SPEC Q2: a team rule covers its maker's followed competitions only, never all of them; Codex 1096 fix
-    // check, high): a maker who follows none of the sport's competitions (the sport stopped) gets no games until they
-    // follow one again; a rule with no maker keeps every competition of its sport.
-    if (rule.created_by !== null && rule.created_by !== undefined) {
-        let mine = [];
-        try { mine = require('./sportPagePrefs').follows(rule.created_by).sports.find(s => s.sport === rule.sport)?.leagues || []; }
-        catch (e) { return []; } // follows unreadable: nothing booked this pass (never every competition)
-        leagues = mine.filter(l => offered.includes(l));
-        if (!leagues.length) return [];
-    }
+    if (rule.created_by === null || rule.created_by === undefined) return offered;
+    try {
+        const mine = require('./sportPagePrefs').follows(rule.created_by).sports.find(s => s.sport === rule.sport)?.leagues || [];
+        return mine.filter(l => offered.includes(l));
+    } catch (e) { return []; }
+}
+
+async function teamCandidates(rule, now, { games = null, events = null, only = null } = {}) {
+    // (1097 fix check, high) one game asked for by id (gameCandidates) is that game, whatever its asker follows
+    const leagues = only ? [] : teamLeagues(rule);
+    if (!only && !leagues.length) return [];
     const dashboard = require('./sportsDashboard');
     const isTeam = teamMatcher(rule);
     const catalogue = games || (only ? [] : dashboard.store().catalog());
@@ -421,7 +439,7 @@ async function teamCandidates(rule, now, { games = null, events = null, only = n
             .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start))[0];
         if (!pick) continue;
         const { e: on, ch } = pick;
-        out.push({ identity: `game:${g.id}`, gameId: g.id, title: on.title, titles: [on.title, g.title], anyChannel: false, start: pick.start, end: pick.end,
+        out.push({ identity: `game:${g.id}`, gameId: g.id, league: g.league || null, title: on.title, titles: [on.title, g.title], anyChannel: false, start: pick.start, end: pick.end,
             sourceId: ch.sourceId, channelId: bareChannelId(ch.id), stableId: ch.stableId || null,
             channelName: ch.name, channelLogo: ch.logo || null, description: null });
     }
@@ -708,11 +726,17 @@ function evaluate({ now, fresh = false } = {}) {
             // Episodes first (their identity), then everything else by instance (pairInstances).
             const episodes = rule.kind === 'series' ? resolveEpisodes(rule.id, candidates, now) : { resolved: new Map(), taken: new Set(), ownerOf: new Map(), namedBy: new Map() };
             const byEvent = rule.kind === 'sport' || rule.kind === 'team' || rule.kind === 'game';
+            // 1.16.0 (Codex 1096 fix check, high): a rule switched off or removed while this pass awaited its reads makes
+            // no schedule from them. (1097 fix check, high) checked before pairing, which can cancel a booking to make it
+            // again on another channel; and a team rule books only from the competitions its maker follows now
+            if (!db().prepare('SELECT 1 FROM recording_rules WHERE id = ? AND enabled = 1').get(rule.id)) continue;
+            if (rule.kind === 'team') {
+                const now2 = teamLeagues(rule);
+                candidates = candidates.filter(c => !c.league || now2.includes(c.league));
+            }
             const { pairs: events, declined } = rule.kind === 'team' || rule.kind === 'game' ? await pairGames(rule, candidates, priorHit)
                 : byEvent ? pairEvents(candidates, now) : pairAirings(candidates, now, episodes.taken);
             const paired = (c) => (byEvent || !c.episode);
-            // 1.16.0 (Codex 1096 fix check, high): a rule switched off or removed while this pass awaited its reads makes
-            // no schedule from them
             if (!db().prepare('SELECT 1 FROM recording_rules WHERE id = ? AND enabled = 1').get(rule.id)) continue;
             for (const c of candidates) {
                 // D3 (0253): an existing schedule is reconciled first, so a correction back to a time
