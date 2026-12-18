@@ -1312,8 +1312,8 @@ account follows nothing; only the server's owner (its first admin account) takes
     matched by name. A team is one rule per sport and id (and league, where ids are per league), whatever its name; an
     id rule asked for by the maker of a rule of that name with no id (or an inferred one) takes it over and switches it
     on; another account's rule is left as it is, unless it is dormant (below): then the asker takes it over, on. A
-    request without `espnId` is answered by a rule that books by name, never by a one-team rule. Rules answer `espnId`
-    (string or null) and `dormant` (boolean) for `kind: "team"`: `dormant` is true while the rule's maker follows none
+    request without `espnId` is answered by a rule that books by name, never by a one-team rule. Rules answer `espnId` and
+    `espnLeague` (strings or null; set only on a rule that books by that id) and `dormant` (boolean) for `kind: "team"`: `dormant` is true while the rule's maker follows none
     of its sport's competitions, when it books nothing (C-M); an app shows another account's dormant rule as no rule.
   - The server adds ids to older follows and team rules at start-up where a roster names exactly the team (a follow:
     every team of that name in its followed leagues; a rule: only a name that is one team, when no other rule of the

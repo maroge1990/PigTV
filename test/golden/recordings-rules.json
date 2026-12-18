@@ -44,6 +44,7 @@
     "dormant": true,
     "enabled": true,
     "espnId": null,
+    "espnLeague": null,
     "id": 3,
     "kind": "team",
     "match": "Green Bay Packers",

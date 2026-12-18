@@ -113,6 +113,9 @@ function shape(r) {
         // 1.16.0 (additive): a team rule's ESPN team id, when it books by it (one a client chose); null: by name, as
         // before (also one the migration inferred, kept on the server only: Codex Apple fix check, high)
         ...(r.kind === 'team' ? { espnId: r.espn_source === 'chosen' ? r.espn_id ?? null : null } : {}),
+        // (1099 fix check, high; additive) and its league, which tells apart two teams of one id outside the sports that
+        // share ids (NBA 5, WNBA 5)
+        ...(r.kind === 'team' ? { espnLeague: r.espn_source === 'chosen' ? r.espn_league ?? null : null } : {}),
         // (independent review, medium; additive) a team rule that books nothing now: its maker follows none of its
         // sport's competitions. Another account's dormant rule is no rule to an app (Record on asks, and takes it over)
         ...(r.kind === 'team' ? { dormant: r.created_by !== null && r.created_by !== undefined && teamLeagues(r).length === 0 } : {}),
@@ -748,8 +751,14 @@ function evaluate({ now, fresh = false } = {}) {
             // again on another channel; and a team rule books only from the competitions its maker follows now
             // (1098 fix check, high) and a rule whose maker changed meanwhile is left to the next pass (its candidates
             // came from the former maker's competitions)
-            const live = db().prepare('SELECT enabled, created_by FROM recording_rules WHERE id = ?').get(rule.id);
-            if (!live || live.enabled !== 1 || (live.created_by ?? null) !== (rule.created_by ?? null)) continue;
+            // (1099 fix check, high) checked again right before each new schedule and after it is made (the engine awaits
+            // its settings before writing): one made for a rule no longer eligible is cancelled at once
+            const eligible = (c = null) => {
+                const live = db().prepare('SELECT enabled, created_by FROM recording_rules WHERE id = ?').get(rule.id);
+                if (!live || live.enabled !== 1 || (live.created_by ?? null) !== (rule.created_by ?? null)) return false;
+                return !(c && rule.kind === 'team' && c.league && !teamLeagues(rule).includes(c.league));
+            };
+            if (!eligible()) continue;
             if (rule.kind === 'team') {
                 const now2 = teamLeagues(rule);
                 candidates = candidates.filter(c => !c.league || now2.includes(c.league));
@@ -757,7 +766,7 @@ function evaluate({ now, fresh = false } = {}) {
             const { pairs: events, declined } = rule.kind === 'team' || rule.kind === 'game' ? await pairGames(rule, candidates, priorHit)
                 : byEvent ? pairEvents(candidates, now) : pairAirings(candidates, now, episodes.taken);
             const paired = (c) => (byEvent || !c.episode);
-            if (!db().prepare('SELECT 1 FROM recording_rules WHERE id = ? AND enabled = 1').get(rule.id)) continue;
+            if (!eligible()) continue;
             for (const c of candidates) {
                 // D3 (0253): an existing schedule is reconciled first, so a correction back to a time
                 // seen before (A -> B -> A, its identity already a hit) still moves it; the hit only
@@ -804,6 +813,7 @@ function evaluate({ now, fresh = false } = {}) {
                 if (prior && !(declined.get(c)?.has(prior.schedule_id)) && !othersNow) continue;
                 // 0269: an episode's new schedule is never the one another episode has in that slot.
                 const exclude = c.episode ? new Set([...episodes.ownerOf.keys(), ...episodes.namedBy.keys()].filter(another)) : null;
+                if (!eligible(c)) continue;
                 try {
                     const schedule = await engine.scheduleFromProgram({
                         sourceId: c.sourceId, channelItemId: c.channelId, channelName: c.channelName, channelLogo: c.channelLogo,
@@ -816,6 +826,11 @@ function evaluate({ now, fresh = false } = {}) {
                     if (schedule.alreadyScheduled) {
                         hit(rule.id, c.identity, schedule.id);
                         console.log(`[Rules] Rule #${rule.id}: "${c.title}" is already set to record (#${schedule.id})`);
+                        continue;
+                    }
+                    if (!eligible(c)) {
+                        await engine.cancelScheduled(schedule.id).catch(() => {});
+                        console.log(`[Rules] Rule #${rule.id} changed while "${c.title}" was scheduled: #${schedule.id} cancelled`);
                         continue;
                     }
                     db().prepare('UPDATE scheduled_recordings SET rule_id = ? WHERE id = ? AND rule_id IS NULL').run(rule.id, schedule.id);
