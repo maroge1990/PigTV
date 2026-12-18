@@ -18,7 +18,7 @@ are unchanged, and the iPhone keeps ScheduledPage. T3 screenshots against the mo
   choice" and the flags table). DELETE and `/choose` are unchanged from 1.17.0. It needs a build bump at push time.
 
 ## Tests
-- Pure rules (ScheduledRules): 22 XCTest cases pass in a Linux SwiftPM harness. They cover day grouping and titles,
+- Pure rules (ScheduledRules): 23 XCTest cases pass in a Linux SwiftPM harness. They cover day grouping and titles,
   start times, "Scheduled by", status lines, actions and their words, Undo words, Recurring groups, coverage, next
   recording and its words, stop words, focus after a removal, and a stopped rule's bookings. Each fails on b1170 (the
   type did not exist).
@@ -31,6 +31,8 @@ are unchanged, and the iPhone keeps ScheduledPage. T3 screenshots against the mo
     SportPageCardTests, RecordAfterHeldCancelTests) now expect `POST …/cancel` (and `choose/checked`) where they
     expected the DELETE. This change is mechanical, but it has not run yet.
 - UI tests (rewritten, Mac only):
+  - Stop on a recording in progress asks first (RecordingsUITests and IPadRecordingsUITests, fixture
+    `PIGTV_UI_TEST_SCHEDULES=recording`): the question, Keep recording or Menu changing nothing, then Stop with no Undo.
   - RecordingsUITests (TV): day headings and Scheduled by; Skip + Undo with counts; Cancel then focus on the next row;
     the clash choice still reachable and confirmed; Recurring groups, coverage and next; Stop + Undo with both counts;
     empty sections.
@@ -69,8 +71,12 @@ are unchanged, and the iPhone keeps ScheduledPage. T3 screenshots against the mo
 - No NEW high came up while validating fixes, so no Opus reviewer was needed.
 
 ## Defaults taken (no ask; Mark offline). Also in docs/PARITY.md § 1.18.0 and #415
-- Stop on a recording now: the brief says it keeps today's confirmation, but today's Stop on Scheduled acts at once
-  with Undo and never asked. So the pop-up's "Stop recording" acts at once with Undo ("Recording of X stopped · Undo").
+- Stop on a recording now asks first, by Mark's decision (SPEC Q4, 18 Dec, relayed by the coordinator): Stop in
+  progress and Sign out keep a confirmation. Today's Stop on Scheduled had none, so one is added. The pop-up's "Stop
+  recording" turns the card into "Stop recording X?" ("What it has recorded so far is kept."), with Stop recording
+  focused, as 1.17.0's Stop and delete is, and Keep recording. Back or Keep recording changes nothing. Once answered it
+  stops at once, with no Undo toast. Skip, Cancel and Recurring's Stop recording still act at once with Undo. Stop
+  elsewhere (the Guide's Record pop-up) is unchanged in this build.
 - Action words: a series rule's booking says "Skip this episode", and a rule this device can't read "Skip this
   recording". A one-game rule's booking reads "One-off" and offers "Cancel recording". A game waiting for its channel
   cancels its rule, as today.
