@@ -8,7 +8,7 @@ are unchanged, and the iPhone keeps ScheduledPage. T3 screenshots against the mo
 
 ## Commits (no build-number bump; numbered from main in Phase B)
 - Apple b1180 (from b1170 2193345): 42cbd6a (feature), 123d3d8 (Codex R1), 3873ba7 (Codex R2), 63e6f27 (fix check 1),
-  aa3bc0e (fix check 2).
+  aa3bc0e (fix check 2); then Stop asks first: e161701, bb960d7, c74b112 and fb0f032 (its validation fixes).
   Not compiled yet: every changed Swift file passes `swift-frontend -parse`. MARKETING_VERSION is still the project's
   (1.14.0 on this branch, as in 1.17.0 Phase A). It is set to 1.18.0 with the build number from main in Phase B.
 - Server b1180 (from b1170 9c7f67f0): 2cdd9ee5 (PARITY), 43087f50 (R1), 2965dcab (R2), 70c770f3 (fix check 1), aa58b6f0
@@ -18,7 +18,7 @@ are unchanged, and the iPhone keeps ScheduledPage. T3 screenshots against the mo
   choice" and the flags table). DELETE and `/choose` are unchanged from 1.17.0. It needs a build bump at push time.
 
 ## Tests
-- Pure rules (ScheduledRules): 23 XCTest cases pass in a Linux SwiftPM harness. They cover day grouping and titles,
+- Pure rules (ScheduledRules): 24 XCTest cases pass in a Linux SwiftPM harness. They cover day grouping and titles,
   start times, "Scheduled by", status lines, actions and their words, Undo words, Recurring groups, coverage, next
   recording and its words, stop words, focus after a removal, and a stopped rule's bookings. Each fails on b1170 (the
   type did not exist).
@@ -32,7 +32,9 @@ are unchanged, and the iPhone keeps ScheduledPage. T3 screenshots against the mo
     expected the DELETE. This change is mechanical, but it has not run yet.
 - UI tests (rewritten, Mac only):
   - Stop on a recording in progress asks first (RecordingsUITests and IPadRecordingsUITests, fixture
-    `PIGTV_UI_TEST_SCHEDULES=recording`): the question, Keep recording or Menu changing nothing, then Stop with no Undo.
+    `PIGTV_UI_TEST_SCHEDULES=recording`): the question, Keep recording or Menu sending nothing, then exactly one cancel
+    with no Undo (`fixture.cancels`). RecordingCancelCommittedTests drives the confirmed stop: one cancel-only POST
+    after a change in flight, still sent when every cover closes meanwhile, and no Undo.
   - RecordingsUITests (TV): day headings and Scheduled by; Skip + Undo with counts; Cancel then focus on the next row;
     the clash choice still reachable and confirmed; Recurring groups, coverage and next; Stop + Undo with both counts;
     empty sections.
@@ -69,6 +71,11 @@ are unchanged, and the iPhone keeps ScheduledPage. T3 screenshots against the mo
 - Fix check 3: **approve** in both repos, with no material findings and no new high. Its only note (add the routes to
   api-404's APPLE_CLIENT_ROUTES) is done.
 - No NEW high came up while validating fixes, so no Opus reviewer was needed.
+- Stop asks first (Mark, SPEC Q4), validated on its own. Check 1 found 2 medium: the confirmed stop ran only after the
+  pop-up closed, so playback elsewhere could drop it, and the tests didn't see the request. Fixes: bb960d7 starts it at
+  once with `cancelCommitted`; c74b112 adds `ScheduledRules.outcome`; fb0f032 adds a DEBUG-only fixture cancel count
+  (`fixture.cancels`), asserted by the TV and iPad UI tests. The final check **approved**, with no high or medium, and
+  confirmed release builds compile the fixture path out.
 
 ## Defaults taken (no ask; Mark offline). Also in docs/PARITY.md § 1.18.0 and #415
 - Stop on a recording now asks first, by Mark's decision (SPEC Q4, 18 Dec, relayed by the coordinator): Stop in
