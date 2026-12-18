@@ -478,4 +478,5 @@ Deviations (1.10.0):
 | 1.15.0 | 18 Dec | Session names (Test days, tennis/UFC broadcasts) | "Order of play" / "Prelims · Main card" | "Day N" when each airing is on its own day, else "Part N" (the feeds carry no session titles); panel heading "Days" (cricket) or "Coverage" | Apple TV, iPad |
 | 1.15.0 | 18 Dec | Row sub-line | e.g. "Practice 1 · Oscar Piastri" | the stage and session only (no followed driver's name) | Apple TV, iPad |
 | 1.15.0 | 18 Dec | Search hold menu (games) | Record, Choose quality | Watch (live) and Record, as Search's menu had | Apple TV, iPad |
+| 1.15.0 | 18 Dec | Sessions panel, press on a set session | cancel with Undo inside the panel | Upcoming closes first, then the cancel starts with its 10 s Undo on the page (the Undo toast cannot show over the pop-up: Codex R1 high) | Apple TV, iPad |
 | 1.15.0 | 18 Dec | iPad header | one line | the controls drop below the title when the card is too narrow (portrait) | iPad |
