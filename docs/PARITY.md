@@ -221,6 +221,18 @@ Apple TV was reviewed on screen.
 | TC3 | Non-sport play (and a sport play with no cached game): channel badge + name, programme art + title, start · bar · end, episode as the grey line | shipped 1.12.0 | shared card, not reviewed | shipped 1.12.0 (shared card) | not mocked | T2NonSport.png |
 | TC4 | Reconnecting uses the same card; Close player and Back unchanged | shipped 1.12.0, except no Close player on the TV: the card holds focus and Menu closes the player (Mark 05:49Z) | Close kept | shipped 1.12.0 (Close kept) | not mocked | — |
 
+## N. 1.14.0 Sport home — sport-home/SPEC-sport-home.md (Apple TV + iPad, 18 Dec 2026)
+
+| # | Element | Apple TV | iPhone | iPad | Web | Board |
+|---|---|---|---|---|---|---|
+| H1 | Sport home: three columns Catch up / Live now / Coming up, 3 cards each, headings with a count and ›; no banners, no live row, no sport chips | shipped 1.14.0 | not started (keeps banners, live row and chips) | shipped 1.14.0 (portrait: the three sections stacked) | not started | mock4/ |
+| H2 | Cards have no buttons: Select acts by context (play live, play the recording, or the Record pop-up), hold opens the card's menu | shipped 1.14.0 | not started | shipped 1.14.0 (tap; touch and hold for the menu) | N/A | mock4/ |
+| H3 | Live now = scoreboard rows; Catch up and Coming up = pack cards with a badge row; F1 and UFC show the competition logo (server `competitionLogo`) | shipped 1.14.0 | not started | shipped 1.14.0 | not started | mock4/, f1.png, ufc.png |
+| H4 | Catch up is built from the recordings list (unwatched sport recordings, newest first); its top line falls back to the recording's own title | shipped 1.14.0 | not started | shipped 1.14.0 | not started | mock4/ |
+| H5 | All live games: a centred pop-up (3 columns, scrolls), with the sport and order pills | shipped 1.14.0 | not started | shipped 1.14.0 | not started | mock5/M5b* |
+| H6 | Clock at the top right of every tab | shipped 1.14.0 | N/A | N/A (keeps the page header) | N/A | mock4/ |
+| H7 | Marks: will-record = rose ring, unwatched = pink word, followed = ★ after the name, live = red dot + red text | shipped 1.14.0 (Sport home) | to audit | shipped 1.14.0 (Sport home) | to audit | SPEC Q1-Q5 |
+
 ## N. 1.12.0 Apple TV build — apple-tv-1120/SPEC-1.12.0.md (fixes and back-ports, decided 15 Dec 2026)
 
 Elements of the build not listed above (S16, S17, TC1-TC4, the programme and channel cards and the full-list cards
@@ -445,3 +457,13 @@ Deviations (1.10.0):
 | 1.13.0 | 17 Dec | Menu value line / TV summary | not specified | the menu row's line is the number of teams listed ("3 teams", "No teams"); the TV's summary beside the menu lists each sport with its teams (no ★) | Apple TV, iPad |
 | 1.13.0 | 17 Dec | Sport with no teams | person sports are left out, with no empty heading | a team sport with no followed teams has no heading either | Apple TV, iPad |
 | 1.13.0 | 17 Dec | Item 5, rules not loaded | the existing status/error line, rows without marks | the rules' own error line (the one Scheduled shows) above the rows; until the rules first answer, the rows have no mark and no line | Apple TV, iPad |
+
+## 1.14.0 (Apple TV + iPad, 18 Dec): deviations from sport-home/SPEC-sport-home.md
+| Build | Date | Element | Spec said | Shipped | Platforms affected |
+|---|---|---|---|---|---|
+| 1.14.0 | 18 Dec | Coming up › | the Upcoming page (1.15.0) | until 1.15.0, the same centred pop-up as All live games, listing the games to come | Apple TV, iPad |
+| 1.14.0 | 18 Dec | Catch up › | not specified for 1.14.0 | opens the Recordings tab | Apple TV, iPad |
+| 1.14.0 | 18 Dec | Empty column | not specified | one line: "Nothing to catch up on" / "Nothing live right now" / "Nothing coming up" | Apple TV, iPad |
+| 1.14.0 | 18 Dec | Card tint | team colours | the league colour (the front page sends no team colours) | Apple TV, iPad |
+| 1.14.0 | 18 Dec | Several sessions of one event | "N sessions" | each session is its own card until the sessions panel (1.15.0) | Apple TV, iPad |
+| 1.14.0 | 18 Dec | In-progress recording, Select | not specified | plays from the start, as the Recordings banner does (no From start / Live ask) | Apple TV, iPad |
