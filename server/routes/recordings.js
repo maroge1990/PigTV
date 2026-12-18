@@ -533,11 +533,25 @@ router.get('/scheduled', async (req, res) => {
 router.post('/scheduled/:id/choose', async (req, res) => {
     try {
         const settings = await require('../db').settings.get();
-        // 1.18.0 (flag `recordingChooseChecked`, additive): `{ beatenBy: [ids] }`, the winners the viewer was asked
-        // about; if they changed meanwhile nothing is chosen: 409 `{ error, code: "clashChanged", beatenBy }`.
-        const asked = req.body && Array.isArray(req.body.beatenBy) && req.body.beatenBy.every(Number.isInteger) ? req.body.beatenBy : null;
-        const chosen = recordingEngine.chooseScheduled(parseInt(req.params.id), settings, { expectBeatenBy: asked });
+        const chosen = recordingEngine.chooseScheduled(parseInt(req.params.id), settings);
         if (!chosen) return res.status(404).json({ error: 'No upcoming schedule with that id' });
+        res.json(chosen);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 1.18.0 (C-M, flag `recordingChooseChecked`; Codex fix checks): the choice with `{ beatenBy: [ids] }`, the winners
+// the viewer was asked about. If they changed meanwhile nothing is chosen: 409 `{ error, code: "clashChanged",
+// beatenBy }` (the current winners). Its own route, so an older server (which would ignore the body) answers 404 and
+// chooses nothing; "not started or gone" here is 410 `gone`.
+router.post('/scheduled/:id/choose/checked', async (req, res) => {
+    try {
+        const asked = req.body && Array.isArray(req.body.beatenBy) && req.body.beatenBy.every(Number.isInteger) ? req.body.beatenBy : null;
+        if (!asked) return res.status(400).json({ error: 'beatenBy must be a list of schedule ids' });
+        const settings = await require('../db').settings.get();
+        const chosen = recordingEngine.chooseScheduled(parseInt(req.params.id), settings, { expectBeatenBy: asked });
+        if (!chosen) return res.status(410).json({ error: 'No upcoming schedule with that id', code: 'gone' });
         if (chosen.changed) return res.status(409).json({ error: 'That clash has changed. Look at it again, then choose.', code: 'clashChanged', beatenBy: chosen.beatenBy });
         res.json(chosen);
     } catch (err) {
@@ -585,16 +599,26 @@ router.post('/scheduled/:id/move', async (req, res) => {
 // Cancel (or stop, if currently recording) a scheduled recording. 0207: for a failed or
 // missed one (the "Recent problems" list) this deletes it instead, with its failed
 // recordings and their files, and answers { deleted: true }.
-// 1.18.0 (Codex R1, high): `?cancelOnly=1` (an app's Cancel / Skip / Stop, sent after its Undo) never takes that
-// delete path: one that has failed or been missed meanwhile answers 409 `{ error, code: "ended", status }` and nothing
-// is deleted. Additive: without it the route is unchanged.
 router.delete('/scheduled/:id', async (req, res) => {
     try {
-        const result = await recordingEngine.cancelScheduled(parseInt(req.params.id), { cancelOnly: req.query.cancelOnly === '1' });
+        const result = await recordingEngine.cancelScheduled(parseInt(req.params.id));
         res.json(result);
     } catch (err) {
-        if (err.status === 409) return res.status(409).json({ error: err.message, code: err.code, status: err.scheduleStatus });
         res.status(err.status === 404 ? 404 : 500).json({ error: err.message });
+    }
+});
+
+// 1.18.0 (C-M "Cancel only", flag `recordingCancelOnly`; Codex R1, R2 and fix checks, high): a cancel (or stop) that
+// never deletes. An app sends it after its Undo (and replays it later); one that has failed or been missed meanwhile
+// answers 409 `{ error, code: "ended", status }` and nothing changes, where the DELETE above would remove it with its
+// failed files. Its own route, so an older or rolled-back server answers 404 and changes nothing. Unknown: 410 `gone`.
+router.post('/scheduled/:id/cancel', async (req, res) => {
+    try {
+        res.json(await recordingEngine.cancelScheduled(parseInt(req.params.id), { cancelOnly: true }));
+    } catch (err) {
+        if (err.status === 409) return res.status(409).json({ error: err.message, code: err.code, status: err.scheduleStatus });
+        if (err.status === 404) return res.status(410).json({ error: err.message, code: 'gone' });
+        res.status(500).json({ error: err.message });
     }
 });
 

@@ -68,8 +68,8 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `recordingArtwork` | 0220 | `recordings` and `recordings/scheduled` rows carry `image` (C-N) | Programme artwork on recording tiles |
 | `librarySearch` | #57 | `GET /api/library/search` (C-Y) | Search from the top bar's magnifier (D-66) |
 | `guideCategories` | 1025 | Per-account Guide categories (C-AB): `library/categories` in the account's order without its hidden ones, `?all=1`, `PUT /api/me/guide-categories` | Category list card in the Guide; Settings › TV Guide › Categories |
-| `recordingCancelOnly` | 1.18.0 | `DELETE /api/recordings/scheduled/:id?cancelOnly=1` cancels or stops but never deletes: a failed or missed one answers 409 `ended` (C-M, Cancel only) | Apple 1.18.0: a cancel after its Undo is sent with it; without the flag it is sent only while a read just before still lists the schedule active |
-| `recordingChooseChecked` | 1.18.0 | `POST /api/recordings/scheduled/:id/choose` takes `{ beatenBy: [ids] }`, the winners the viewer was asked about; if they changed, nothing is chosen: **409** `{ error, code: "clashChanged", beatenBy }` (the current winners) | Apple 1.18.0 sends it with every "Record this one instead" and asks again on 409 |
+| `recordingCancelOnly` | 1.18.0 | `POST /api/recordings/scheduled/:id/cancel`: cancels or stops but never deletes; a failed or missed one answers 409 `ended`, unknown 410 (C-M, Cancel only) | Apple 1.18.0 sends every cancel there; a 404 (no such route) changes nothing |
+| `recordingChooseChecked` | 1.18.0 | `POST /api/recordings/scheduled/:id/choose/checked { beatenBy }`: chosen only over the winners named, else 409 `clashChanged` with the current ones; 410 gone (C-M, Checked choice) | Apple 1.18.0 sends every "Record this one instead" there and asks again on 409 |
 | `recordingThumbnails` | #378 | `GET /api/recordings/:id/thumbnails` and its sheets (§2) | Preview above the knob while scrubbing a finished recording |
 
 Never sent since 0204 (the tuner model was removed): `timeshift`, `recordingHls`. The client still decodes them as absent.
@@ -501,13 +501,19 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   scores off the fixture schedule's card (#282); the server keeps a copy (badges included) so it outlives the catalogue's
   8 days, and a badge the feed drops later stays. Clients draw these sides and badges (the
   recording's art) before matching the title against loaded games. Decode it as optional.
-- **Cancel only (1.18.0, additive, flag `recordingCancelOnly`).** `DELETE /api/recordings/scheduled/:id?cancelOnly=1`
-  cancels (or stops) as before, but never deletes: a schedule that is `failed` or `missed` answers **409**
-  `{ "error": "That recording has already ended.", "code": "ended", "status": "failed" | "missed" }` and nothing changes.
-  Without the parameter the route is unchanged (a failed or missed one is deleted with its failed recordings, 0207).
-  An older server ignores the parameter (and would delete), so a client asks for the flag first. The Apple app from
-  1.18.0 sends every Cancel / Skip / Stop with it (also after its Undo, and replayed later); a server without the flag
-  is told nothing and the app says the server must be updated first.
+- **Cancel only (1.18.0, additive, flag `recordingCancelOnly`).** `POST /api/recordings/scheduled/:id/cancel` cancels
+  (or stops) as the DELETE does, but never deletes: a schedule that is `failed` or `missed` answers **409**
+  `{ "error": "That recording has already ended.", "code": "ended", "status": "failed" | "missed" }` and nothing changes;
+  an unknown id answers **410** `{ error, code: "gone" }`; otherwise the row, as the DELETE answers it. The DELETE is
+  unchanged (a failed or missed one is deleted with its failed recordings, 0207: Needs attention's Delete). The Apple
+  app from 1.18.0 sends every Cancel / Skip / Stop here (also after its Undo, and replayed later). It is its own route
+  so that an older or rolled-back server answers 404 and changes nothing (the app then says the server needs updating).
+- **Checked choice (1.18.0, additive, flag `recordingChooseChecked`).** `POST /api/recordings/scheduled/:id/choose/checked`
+  `{ "beatenBy": [ids] }` (required, 400 without) is "Record this one instead" over exactly the winners the viewer was
+  asked about: if the current winners differ, nothing is chosen and it answers **409**
+  `{ "error": "That clash has changed. Look at it again, then choose.", "code": "clashChanged", "beatenBy": [current] }`;
+  not upcoming or unknown: **410** `gone`. `POST .../choose` is unchanged. The Apple app from 1.18.0 uses the checked route
+  (an older server answers 404 and chooses nothing).
 - **Cancelling (#347, additive, no flag).** While a cancel (`DELETE /api/recordings/scheduled/:id`) is under way (a
   recording stopping first can take seconds), `GET /api/recordings/scheduled` lists that row with `status: "cancelling"`;
   once the cancel ends it is `cancelled` (gone from the list), a cancel that fails leaves it with its status before, and

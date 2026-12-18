@@ -127,9 +127,9 @@ async function sendInfo(req, res) {
             // R6: /api/recordings and /api/recordings/scheduled rows carry `image` (the programme's
             // artwork from the guide, /api/logo/<key>, or null).
             recordingArtwork: true,
-            // 1.18.0 (C-M): DELETE /api/recordings/scheduled/:id?cancelOnly=1 never deletes a failed or missed one (409 ended).
+            // 1.18.0 (C-M): POST /api/recordings/scheduled/:id/cancel, a cancel that never deletes (409 ended, 410 gone).
             recordingCancelOnly: true,
-            // 1.18.0 (C-M): POST /api/recordings/scheduled/:id/choose takes { beatenBy } and answers 409 clashChanged.
+            // 1.18.0 (C-M): POST /api/recordings/scheduled/:id/choose/checked { beatenBy } (409 clashChanged, 410 gone).
             recordingChooseChecked: true,
             recordingThumbnails: true, // #378: GET /api/recordings/:id/thumbnails (sprite sheets for the scrubbing preview)
             librarySearch: true // #57 (C-Y): GET /api/library/search

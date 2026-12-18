@@ -387,7 +387,7 @@ test('D-42: POST /api/recordings/scheduled/:id/choose answers the schedule, 404 
 
 // 1.18.0 (Codex fix check, medium): the choice names the winners the viewer was asked about; if another device changed
 // them meanwhile nothing is chosen (409 clashChanged with the current winners), and the right ones are chosen at once.
-test('1.18.0: POST choose with { beatenBy } chooses only over the winners named; changed winners answer 409 clashChanged', async () => {
+test('1.18.0: POST choose/checked { beatenBy } chooses only over the winners named; changed winners answer 409 clashChanged', async () => {
     const express = require(path.join(sandbox, 'node_modules', 'express'));
     const app = express();
     app.use(express.json());
@@ -398,7 +398,7 @@ test('1.18.0: POST choose with { beatenBy } chooses only over the winners named;
     try {
         const first = schedule('pos_1', 'ff', { startIn: 3600000 });
         const later = schedule('pos_2', 'fl', { startIn: 3600000 });
-        const post = (id, beatenBy) => fetch(`http://127.0.0.1:${web.address().port}/api/recordings/scheduled/${id}/choose`, {
+        const post = (id, beatenBy) => fetch(`http://127.0.0.1:${web.address().port}/api/recordings/scheduled/${id}/choose/checked`, {
             method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ beatenBy }) });
         const stale = await post(later.id, [first.id + 1000]);
         assert.equal(stale.status, 409);
@@ -408,6 +408,7 @@ test('1.18.0: POST choose with { beatenBy } chooses only over the winners named;
         const ok = await post(later.id, [first.id]);
         assert.equal(ok.status, 200);
         assert.deepEqual(engine.listScheduled({ settings }).find(x => x.id === first.id).beatenBy, [later.id], 'chosen over the one named');
+        assert.equal((await post(999999, [])).status, 410, 'unknown: gone');
     } finally {
         web.close();
     }
