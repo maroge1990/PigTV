@@ -215,3 +215,23 @@ test('a restart finishes a cancel it interrupted (what it recorded kept, no resu
     assert.deepEqual([again.status, again.body.id], [200, replacement.body.id], 'the game\'s one active schedule is the replacement');
     await engine.cancelScheduled(replacement.body.id);
 });
+
+// 1.18.0 (Codex R1, high): an app's Cancel / Skip / Stop is sent after its 10 s Undo (or replayed later). One that has
+// failed or been missed meanwhile must not be deleted with its failed files: `?cancelOnly=1` answers 409 `ended`.
+test('cancelOnly: a failed or missed schedule answers 409 ended and nothing is deleted; an active one is cancelled as before', async () => {
+    const failed = await call('POST', '/api/recordings/schedule', on('pos_3', 'Kayo 3', NOW + 20 * H));
+    assert.equal(failed.status, 201);
+    sqlite.getDb().prepare(`UPDATE scheduled_recordings SET status = 'failed' WHERE id = ?`).run(failed.body.id);
+    const refused = await call('DELETE', `/api/recordings/scheduled/${failed.body.id}?cancelOnly=1`);
+    assert.deepEqual([refused.status, refused.body], [409, { error: 'That recording has already ended.', code: 'ended', status: 'failed' }]);
+    assert.equal(status(failed.body.id), 'failed', 'kept');
+    sqlite.getDb().prepare(`UPDATE scheduled_recordings SET status = 'missed' WHERE id = ?`).run(failed.body.id);
+    assert.equal((await call('DELETE', `/api/recordings/scheduled/${failed.body.id}?cancelOnly=1`)).status, 409, 'missed too');
+    assert.equal(status(failed.body.id), 'missed');
+    const deleted = await call('DELETE', `/api/recordings/scheduled/${failed.body.id}`);
+    assert.deepEqual([deleted.status, deleted.body], [200, { deleted: true }], 'without it: deleted, as before (0207)');
+    const active = await call('POST', '/api/recordings/schedule', on('pos_3', 'Kayo 3', NOW + 30 * H));
+    const cancelled = await call('DELETE', `/api/recordings/scheduled/${active.body.id}?cancelOnly=1`);
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.body.status, 'cancelled');
+});

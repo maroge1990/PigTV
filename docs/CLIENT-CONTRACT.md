@@ -499,6 +499,12 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   scores off the fixture schedule's card (#282); the server keeps a copy (badges included) so it outlives the catalogue's
   8 days, and a badge the feed drops later stays. Clients draw these sides and badges (the
   recording's art) before matching the title against loaded games. Decode it as optional.
+- **Cancel only (1.18.0, additive, no flag).** `DELETE /api/recordings/scheduled/:id?cancelOnly=1` cancels (or stops)
+  as before, but never deletes: a schedule that is `failed` or `missed` answers **409**
+  `{ "error": "That recording has already ended.", "code": "ended", "status": "failed" | "missed" }` and nothing changes.
+  Without the parameter the route is unchanged (a failed or missed one is deleted with its failed recordings, 0207).
+  Apps send it for every Cancel / Skip / Stop committed after its Undo (and replayed later), so a booking that failed in
+  the meantime keeps its files. An older server ignores the parameter.
 - **Cancelling (#347, additive, no flag).** While a cancel (`DELETE /api/recordings/scheduled/:id`) is under way (a
   recording stopping first can take seconds), `GET /api/recordings/scheduled` lists that row with `status: "cancelling"`;
   once the cancel ends it is `cancelled` (gone from the list), a cancel that fails leaves it with its status before, and

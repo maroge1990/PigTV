@@ -581,11 +581,15 @@ router.post('/scheduled/:id/move', async (req, res) => {
 // Cancel (or stop, if currently recording) a scheduled recording. 0207: for a failed or
 // missed one (the "Recent problems" list) this deletes it instead, with its failed
 // recordings and their files, and answers { deleted: true }.
+// 1.18.0 (Codex R1, high): `?cancelOnly=1` (an app's Cancel / Skip / Stop, sent after its Undo) never takes that
+// delete path: one that has failed or been missed meanwhile answers 409 `{ error, code: "ended", status }` and nothing
+// is deleted. Additive: without it the route is unchanged.
 router.delete('/scheduled/:id', async (req, res) => {
     try {
-        const result = await recordingEngine.cancelScheduled(parseInt(req.params.id));
+        const result = await recordingEngine.cancelScheduled(parseInt(req.params.id), { cancelOnly: req.query.cancelOnly === '1' });
         res.json(result);
     } catch (err) {
+        if (err.status === 409) return res.status(409).json({ error: err.message, code: err.code, status: err.scheduleStatus });
         res.status(err.status === 404 ? 404 : 500).json({ error: err.message });
     }
 });

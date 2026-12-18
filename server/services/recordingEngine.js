@@ -472,9 +472,17 @@ const notFound = (message) => Object.assign(new Error(message), { status: 404 })
  * (never this one, which the cancel then ends), and nothing starts it; a cancel that fails clears the mark (its status is
  * unchanged), as does one that finishes.
  */
-async function cancelScheduled(id) {
+async function cancelScheduled(id, { cancelOnly = false } = {}) {
     const schedule = scheduledDb.getById(id);
     if (!schedule) throw notFound('Scheduled recording not found');
+    // 1.18.0 (Codex R1, high): a cancel only (an app's held Undo) never deletes a problem and its failed files.
+    if (cancelOnly && (schedule.status === 'failed' || schedule.status === 'missed')) {
+        const err = new Error('That recording has already ended.');
+        err.status = 409;
+        err.code = 'ended';
+        err.scheduleStatus = schedule.status;
+        throw err;
+    }
     const marked = ['scheduled', 'waiting', 'recording'].includes(schedule.status) && scheduledDb.setCancelling(id, true);
     try {
         return await cancelMarked(id, schedule);
