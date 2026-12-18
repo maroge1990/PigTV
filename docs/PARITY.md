@@ -235,6 +235,11 @@ Apple TV was reviewed on screen.
 | H8 | Upcoming: "Coming up N ›" opens a centred pop-up (real range + account zone, Following / All events, sport / league / team menus, rows with no status column and no buttons, rose ring when it will record) | 1.15.0 | not started | 1.15.0 | not started | mock6/ |
 | H9 | Sessions panel: a multi-session row (F1 weekend, a Test's days, tennis/UFC broadcasts) opens a right panel in the pop-up; press records that session, on a set one cancels with Undo | 1.15.0 | not started | 1.15.0 | not started | mock7/ |
 | H10 | Search game results: the Upcoming row, no Watch/Record words or buttons (press acts, hold = menu); programme/channel rows unchanged | 1.15.0 | not started (phase 2) | 1.15.0 | not started (phase 2) | review/Q3Board.png |
+| H11 | Settings › Sport: one page of followed teams and people as cards (disc, name, the competitions, the rose ring when Record every game is on, Next recording); a sport's competitions pill; "+ Add favourite" | 1.16.0 | not started (keeps per-sport rows) | 1.16.0 | not started | mock8 (text) |
+| H12 | Team pop-up: Record every game (on/off), Next recording, Unfollow as act-then-Undo ("Unfollowed Arsenal · Undo") | 1.16.0 | not started (asks "Unfollow Arsenal?") | 1.16.0 | not started | mock9 (text) |
+| H13 | Choose competitions pop-up: the sport's competitions as ✓ rows; the last one off stops following the sport (Undo) | 1.16.0 | not started | 1.16.0 | not started | mock10 (text) |
+| H14 | Add favourite: one search across every sport (server names/search, teams before people), Follow from the result | 1.16.0 | not started (per-sport name picker) | 1.16.0 | not started | mock11 (text) |
+| H15 | ESPN team ids: follows and team rules hold the chosen team's id (Sydney FC in the A-League and the A-League Women are two teams; NBA 5 and WNBA 5 too); a name with two ids is two cards | 1.16.0 (server 1101) | partly: Record every game sends an id for a one-team name only; shows a one-id name rule as before | 1.16.0 | not started (server keeps names) | — |
 
 ## N. 1.12.0 Apple TV build — apple-tv-1120/SPEC-1.12.0.md (fixes and back-ports, decided 15 Dec 2026)
 
@@ -480,3 +485,15 @@ Deviations (1.10.0):
 | 1.15.0 | 18 Dec | Search hold menu (games) | Record, Choose quality | Watch (live) and Record, as Search's menu had | Apple TV, iPad |
 | 1.15.0 | 18 Dec | Sessions panel, press on a set session | cancel with Undo inside the panel | Upcoming closes first, then the cancel starts with its 10 s Undo on the page (the Undo toast cannot show over the pop-up: Codex R1 high) | Apple TV, iPad |
 | 1.15.0 | 18 Dec | iPad header | one line | the controls drop below the title when the card is too narrow (portrait) | iPad |
+
+## 1.16.0 (Apple TV + iPad, 19 Dec): deviations from the mock 8–11 descriptions (maroge1990/PigTV#408)
+The mock PNGs were not on the build machine: built and checked against the coordinator's written descriptions.
+| Build | Date | Element | Spec said | Shipped | Platforms affected |
+|---|---|---|---|---|---|
+| 1.16.0 | 19 Dec | Stopping a sport (last competition off) | stops following and switches off its team rules, one Undo | stops following only: its team rules stay on but book nothing (dormant) until a competition of the sport is followed again; Undo restores the follow | Apple TV, iPad (server rule: every platform) |
+| 1.16.0 | 19 Dec | iPhone "keep the rule after unfollow" | the rule keeps recording every competition | the kept rule is dormant while its maker follows none of the sport (server 1097, SPEC Q2) | iPhone, web |
+| 1.16.0 | 19 Dec | Another account's dormant rule | not specified | shown as no rule; Record on takes it over, switched on | Apple TV, iPad |
+| 1.16.0 | 19 Dec | Unfollow from the team pop-up | Undo toast in the pop-up | the pop-up closes first, then the 10 s Undo on the page (TV) | Apple TV |
+| 1.16.0 | 19 Dec | Add favourite on an older server | one search | the per-sport name picker (no `sportTeamIds`) | Apple TV, iPad |
+| 1.16.0 | 19 Dec | Last competition off on an older server | stops the sport | refused while its teams record ("Update the PigTV server…") | Apple TV, iPad |
+| 1.16.0 | 19 Dec | A name rule shared by two cards (two ids) | not specified | one setting shown on both cards; Record off on either turns it off | Apple TV, iPad |
