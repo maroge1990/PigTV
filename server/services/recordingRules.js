@@ -751,8 +751,8 @@ function evaluate({ now, fresh = false } = {}) {
             // again on another channel; and a team rule books only from the competitions its maker follows now
             // (1098 fix check, high) and a rule whose maker changed meanwhile is left to the next pass (its candidates
             // came from the former maker's competitions)
-            // (1099 fix check, high) checked again right before each new schedule and after it is made (the engine awaits
-            // its settings before writing): one made for a rule no longer eligible is cancelled at once
+            // (1099 fix check, high) checked again right before each new schedule, and (1100 fix check, high) inside the
+            // engine's write transaction, after its settings await: a rule no longer eligible finds and writes nothing
             const eligible = (c = null) => {
                 const live = db().prepare('SELECT enabled, created_by FROM recording_rules WHERE id = ?').get(rule.id);
                 if (!live || live.enabled !== 1 || (live.created_by ?? null) !== (rule.created_by ?? null)) return false;
@@ -819,18 +819,14 @@ function evaluate({ now, fresh = false } = {}) {
                         sourceId: c.sourceId, channelItemId: c.channelId, channelName: c.channelName, channelLogo: c.channelLogo,
                         title: c.title, description: c.description, programStart: c.start, programEnd: c.end,
                         preBufferMin: rule.pre_buffer_min ?? undefined, postBufferMin: rule.post_buffer_min ?? undefined,
-                        createdBy: rule.created_by, exclude, gameId: c.gameId || null
+                        createdBy: rule.created_by, exclude, gameId: c.gameId || null, guard: () => eligible(c)
                     });
+                    if (schedule.refused) continue;
                     // #329: the game already records on another schedule (a viewer's, or another rule's): that one is the
                     // hit, left as it is (adopting it would let this rule move or cancel someone else's pick).
                     if (schedule.alreadyScheduled) {
                         hit(rule.id, c.identity, schedule.id);
                         console.log(`[Rules] Rule #${rule.id}: "${c.title}" is already set to record (#${schedule.id})`);
-                        continue;
-                    }
-                    if (!eligible(c)) {
-                        await engine.cancelScheduled(schedule.id).catch(() => {});
-                        console.log(`[Rules] Rule #${rule.id} changed while "${c.title}" was scheduled: #${schedule.id} cancelled`);
                         continue;
                     }
                     db().prepare('UPDATE scheduled_recordings SET rule_id = ? WHERE id = ? AND rule_id IS NULL').run(rule.id, schedule.id);

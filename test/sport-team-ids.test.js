@@ -644,7 +644,7 @@ test('1098 fix check: a rule handed to another account mid-pass books nothing th
     assert.equal(made.rule.dormant, false);
 });
 
-test('1099 fix check: a rule handed over while the engine writes a schedule keeps nothing from the former maker; rules answer espnLeague', async () => {
+test('1099 + 1100 fix checks: a rule handed over while the engine writes books nothing and leaves a viewer\'s recording; rules answer espnLeague', async () => {
     const d = sqlite.getDb();
     const rules = load('services/recordingRules');
     const engine = load('services/recordingEngine');
@@ -656,16 +656,21 @@ test('1099 fix check: a rule handed over while the engine writes a schedule keep
     const id = Number(d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport, espn_id, espn_league, espn_source)
         VALUES ('team', 'Arsenal', 1, ?, ?, 'Football', '359', 'EPL', 'chosen')`).run(user.id, NOW).lastInsertRowid);
     assert.equal(rules.get(id).espnLeague, 'EPL');
+    // a viewer's own recording of the EPL game's listing (no game id): never touched by the rule's pass
+    const ep = d.prepare(`SELECT start_time, end_time FROM epg_programs WHERE title = 'EPL: Arsenal v Chelsea'`).get();
+    const manual = await engine.scheduleFromProgram({ sourceId: source.id, channelItemId: 'pos_1', channelName: 'Optus 1', title: 'EPL: Arsenal v Chelsea',
+        programStart: ep.start_time, programEnd: ep.end_time, createdBy: user.id });
     const real = engine.scheduleFromProgram;
     let moved = false;
-    engine.scheduleFromProgram = async (...args) => {
-        const out = await real.apply(engine, args);
-        if (!moved) { moved = true; d.prepare('UPDATE recording_rules SET created_by = ? WHERE id = ?').run(other.id, id); }
-        return out;
-    };
+    engine.scheduleFromProgram = async (args) => real.call(engine, { ...args, guard: () => {
+        if (!moved) { moved = true; d.prepare('UPDATE recording_rules SET created_by = ? WHERE id = ?').run(other.id, id); } // during the settings await
+        return args.guard ? args.guard() : true;
+    } });
     sportsEvents.reset();
     try { await rules.evaluate({ fresh: true }); } finally { engine.scheduleFromProgram = real; }
     assert.equal(booked()[id], undefined);
     assert.equal(scheduled.listUpcoming().filter(x => x.sport_game_id?.startsWith('espn:soccer/eng.1') && x.status === 'scheduled' && !x.rule_id).length, 0,
-        'the schedule made for the former maker is cancelled');
+        'nothing made for the former maker');
+    assert.equal(d.prepare('SELECT status FROM scheduled_recordings WHERE id = ?').get(manual.id).status, 'scheduled', 'the viewer\'s recording stays');
+    d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(manual.id);
 });

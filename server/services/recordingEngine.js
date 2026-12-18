@@ -118,7 +118,7 @@ function hasFreeSpace(dir, minGB, factor = 1) {
 async function scheduleFromProgram({
     sourceId, channelItemId, channelName, channelLogo: channelLogoUrl,
     title, description, programStart, programEnd,
-    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null
+    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null
 }) {
     if (!sourceId || !channelItemId) throw new Error('sourceId and channelItemId are required');
     // Store the bare item_id, not the client's composite m3u_<source>_<item>
@@ -135,6 +135,9 @@ async function scheduleFromProgram({
     // #329: the check and the insert are one synchronous transaction (no await in it), so two requests for one game
     // never both insert, whichever path (the route, a rule) makes them.
     return getDb().transaction(() => {
+        // 1.16.0 (Codex 1100 fix check, high): `guard` (recordingRules: is the rule still eligible?) is asked inside the
+        // transaction, after the settings await: false finds and writes nothing
+        if (guard && !guard()) return { refused: true };
         // #329: one game, one active schedule (household-wide, as schedules are): a schedule for a fixture game that one
         // already records (or will) answers with that one, marked `alreadyScheduled`, and creates nothing. #347: per
         // airing: an active schedule of the game whose airing overlaps this one (a Test's next day is its own).
