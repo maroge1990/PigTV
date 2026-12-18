@@ -47,6 +47,20 @@ function ruleLeagues(rule, followsOf) {
     return offered;
 }
 
+/** Every league of `leagues` has a roster (a missing or failed read could hide a second team of the name). */
+const covered = (leagues, rosterOf) => leagues.length > 0 && leagues.every(l => (rosterOf(l) || []).length > 0);
+
+/**
+ * Whether booking by `espnId` takes exactly the collector's games that booking by name takes now, in `leagues`
+ * (recordingRules.teamMatcher on today's catalogue): an id that would add or drop a game is not added.
+ */
+function sameGames(match, espnId, leagues, games) {
+    const { teamMatcher } = require('./recordingRules');
+    const byName = teamMatcher({ match }), byId = teamMatcher({ match, espn_id: espnId });
+    const pick = (m) => games.filter(g => leagues.includes(g.league) && (g.competitors || []).some(c => m(c, g))).map(g => g.id).sort().join('\n');
+    return pick(byName) === pick(byId);
+}
+
 function parse(value) {
     try { const v = JSON.parse(value); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
 }
@@ -55,17 +69,20 @@ function parse(value) {
  * Work out the ids (reads only). `rosterOf(league)` -> roster array. Returns { rules: [{ id, match, espnId, league }],
  * follows: [{ userId, value, next }], counts }.
  */
-function plan(db, rosterOf) {
+function plan(db, rosterOf, games = null) {
     const prefs = require('./sportPagePrefs');
+    if (!games) { try { games = require('./sportsDashboard').store().catalog(); } catch { games = []; } }
     const counts = { matched: 0, unmatched: 0 };
     const rules = [];
     let ruleRows = [];
     try { ruleRows = db.prepare(`SELECT * FROM recording_rules WHERE kind = 'team' AND espn_id IS NULL`).all(); } catch { ruleRows = []; }
     for (const r of ruleRows) {
-        const ids = idsFor(r.match, ruleLeagues(r, (id) => prefs.follows(id, db)), rosterOf);
+        const leagues = ruleLeagues(r, (id) => prefs.follows(id, db));
+        const ids = idsFor(r.match, leagues, rosterOf);
         const distinct = [...new Set(ids.map(x => x.espnId))];
-        if (distinct.length === 1) { rules.push({ id: r.id, match: r.match, espnId: distinct[0], league: ids[0].league }); counts.matched++; }
-        else counts.unmatched++;
+        if (distinct.length === 1 && covered(leagues, rosterOf) && sameGames(r.match, distinct[0], leagues, games)) {
+            rules.push({ id: r.id, match: r.match, espnId: distinct[0], league: ids[0].league }); counts.matched++;
+        } else counts.unmatched++;
     }
     const follows = [];
     let rows = [];
@@ -78,12 +95,13 @@ function plan(db, rosterOf) {
         try { view = prefs.follows(row.user_id, db).sports; } catch { view = []; }
         let changed = false;
         next.sports.forEach((s, i) => {
-            if (!s || typeof s !== 'object' || !Array.isArray(s.teams) || !s.teams.length) return;
+            if (!s || typeof s !== 'object' || !Array.isArray(s.teams) || !s.teams.length || s.idsChosen === true) return;
             // its followed leagues as the server reads them (sanitised: canonical names, an old name's new leagues)
             const sport = require('./sportCatalog').sport(s.sport)?.sport;
             const leagues = view.find(x => x.sport === sport)?.leagues || [];
             const have = Array.isArray(s.teamIds) ? s.teamIds.filter(t => t && typeof t === 'object') : [];
             const add = [];
+            if (!covered(leagues, rosterOf)) { counts.unmatched += s.teams.length; return; }
             for (const name of s.teams) {
                 if (typeof name !== 'string' || !name.trim()) continue;
                 if (have.some(t => typeof t.name === 'string' && t.name.toLowerCase() === name.toLowerCase())) continue;

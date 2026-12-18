@@ -231,13 +231,15 @@ function create(body, userId = null, { scheduled = null, now = Date.now() } = {}
     const sameArgs = [rule.kind, rule.match, rule.source_id, rule.channel_stable_id, rule.channel_item_id, rule.sport, rule.game_id];
     // 1.16.0: a team is one rule per ESPN id (two teams of one name, Sydney FC in two leagues, are two rules). A team rule
     // of that name with no id yet becomes this team's (it matched every team of the name; now the chosen one).
+    // (Codex R1 medium) an id rule is that team's, whatever name it was made under ("Man United", "Manchester United")
     const same = rule.espn_id
-        ? db().prepare(`${sameSql} AND espn_id = ?`).get(...sameArgs, rule.espn_id)
+        ? db().prepare(`SELECT id FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ?`).get(rule.sport, rule.espn_id)
         : db().prepare(`${sameSql} AND (kind != 'team' OR espn_id IS NULL)`).get(...sameArgs)
             || (rule.kind === 'team' ? db().prepare(sameSql).get(...sameArgs) : null);
     if (same) return { rule: get(same.id), existing: true };
     if (rule.espn_id) {
-        const named = db().prepare(`${sameSql} AND espn_id IS NULL`).get(...sameArgs);
+        // (Codex R1 high) only the asker's own: another viewer's rule books from that viewer's competitions
+        const named = db().prepare(`${sameSql} AND espn_id IS NULL AND created_by IS ?`).get(...sameArgs, userId);
         if (named) {
             db().prepare('UPDATE recording_rules SET espn_id = ?, espn_league = ? WHERE id = ? AND espn_id IS NULL').run(rule.espn_id, rule.espn_league, named.id);
             return { rule: get(named.id), existing: true };

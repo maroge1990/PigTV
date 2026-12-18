@@ -129,7 +129,8 @@ function sanitise(stored) {
         for (const n of Array.isArray(s.teams) ? s.teams : []) {
             if (typeof n === 'string' && teams.length < MAX_TEAMS) addName(teams, cleanName(n).slice(0, MAX_NAME));
         }
-        state.sports.push({ sport: def.sport, leagues, teams, teamIds: keptIds(s.teamIds, teams, def) });
+        // idsChosen (stored only): a client sent this sport's ids, so the start-up migration leaves them as sent
+        state.sports.push({ sport: def.sport, leagues, teams, teamIds: keptIds(s.teamIds, teams, def), ...(s.idsChosen === true ? { idsChosen: true } : {}) });
     }
     return state;
 }
@@ -303,16 +304,20 @@ function setFollows(userId, patch, db = getDb()) {
             if (!leagues.length && def.leagues.length === 1) leagues.push(def.leagues[0]);
             if (!leagues.length) throw bad('Choose at least one league');
             const teams = 'teams' in s ? checkNames(s.teams) : [];
-            sports.push({ sport: def.sport, leagues, teams, teamIds: 'teamIds' in s ? checkIds(s.teamIds, teams, def) : null });
+            sports.push({ sport: def.sport, leagues, teams, teamIds: 'teamIds' in s ? checkIds(s.teamIds, teams, def) : null, idsChosen: 'teamIds' in s });
         }
     }
     return db.transaction(() => {
         const next = readState(db, userId);
         if ('spoilerFree' in patch) next.spoilerFree = patch.spoilerFree;
         // 1.16.0: a sport sent without teamIds keeps the stored ids of the names it still follows (an older app's save)
-        if (sports) next.sports = sports.map(s => ({ ...s, teamIds: s.teamIds
-            ?? (next.sports.find(x => x.sport === s.sport)?.teamIds || []).filter(t => s.teams.some(n => sameName(n, t.name)))
-                .map(t => ({ ...t, name: s.teams.find(n => sameName(n, t.name)) })) }));
+        if (sports) next.sports = sports.map(({ idsChosen, ...s }) => {
+            const was = next.sports.find(x => x.sport === s.sport);
+            const chosen = idsChosen || was?.idsChosen === true;
+            return { ...s, teamIds: s.teamIds
+                ?? (was?.teamIds || []).filter(t => s.teams.some(n => sameName(n, t.name)))
+                    .map(t => ({ ...t, name: s.teams.find(n => sameName(n, t.name)) })), ...(chosen ? { idsChosen: true } : {}) };
+        });
         if (order) {
             const named = order.map(name => next.sports.find(s => s.sport === name)).filter(Boolean);
             next.sports = [...named, ...next.sports.filter(s => !named.includes(s))];
@@ -374,6 +379,7 @@ function update(userId, patch, db = getDb()) {
                 const was = before.find(b => b.sport === s.sport);
                 s.teams = was?.teams || [];
                 s.teamIds = was?.teamIds || [];
+                if (was?.idsChosen) s.idsChosen = true;
             }
         }
         for (const [league, names] of teams || []) {

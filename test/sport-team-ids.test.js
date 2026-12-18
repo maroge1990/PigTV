@@ -275,3 +275,55 @@ test('GET /names/search: people after teams, capped at 40; tennis players withhe
     const shown = (await call('GET', '/api/sports/names/search?q=sinner')).body.results.map(x => x.name);
     for (const n of shown) assert.ok(t1.competitors.some(c => c.name === n) || withheld.includes(n), 'never a name /names would withhold');
 });
+
+// ---- Codex round 1 on 1091 -------------------------------------------------------------------------------------------
+
+test('Codex R1 high: a roster that is missing (or an id that would change the games booked) never narrows a name rule', async () => {
+    const d = sqlite.getDb();
+    oldRules();
+    d.prepare('DELETE FROM sport_follows').run(); // ids kept from the tests above would stay (a names-only save keeps them)
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+    const rosterRow = (league) => JSON.parse(d.prepare('SELECT data FROM sport_fixture_teams WHERE league = ?').get(league)?.data || '[]');
+    const women = d.prepare('SELECT data FROM sport_fixture_teams WHERE league = ?').get('A-League Women').data;
+    d.prepare('DELETE FROM sport_fixture_teams WHERE league = ?').run('A-League Women'); // unreadable for now
+    await teamIds.migrate({ db: d, log: () => {}, fetchRoster: async () => [] });
+    const idOf = (m) => d.prepare('SELECT espn_id FROM recording_rules WHERE match = ?').get(m).espn_id;
+    assert.equal(idOf('Sydney FC'), null, 'one Sydney FC in the rosters it could read is no proof: both teams stay, by name');
+    assert.equal(idOf('Arsenal'), null, 'a rule whose competitions are not all covered waits for a later run');
+    assert.equal(prefs.follows(user.id).sports[0].teamIds, undefined, 'nor a follow');
+    d.prepare('INSERT INTO sport_fixture_teams (league, data, updated_at) VALUES (?, ?, ?)').run('A-League Women', women, Date.now());
+    await teamIds.migrate({ db: d, log: () => {} });
+    assert.equal(idOf('Arsenal'), '359', 'migrated once covered');
+    // an id that would drop a game the name books today (a side of the name under another id) is not added
+    oldRules();
+    const g = game('espn:soccer/eng.1:9', 'EPL', NOW + 40 * H, { ...ARS, id: '77777' }, CHE);
+    const plan = teamIds.plan(d, rosterRow, [...GAMES.map(x => x[0]), g]);
+    assert.ok(!plan.rules.some(r => r.match === 'Arsenal'), 'Arsenal by id would lose a game: kept by name');
+    assert.ok(plan.rules.some(r => r.match === 'Man United'));
+});
+
+test('Codex R1 high + medium: an id rule never takes over another viewer\'s rule; one rule per id whatever its name', async () => {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM recording_rules').run();
+    const other = await db.users.create({ username: 'jo', role: 'user' });
+    d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', 'Sydney FC', 1, ?, ?, 'Football')`).run(other.id, NOW);
+    const mine = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football', espnId: '21001', league: 'A-League Women' });
+    assert.equal(mine.status, 201, 'a rule of its own');
+    assert.equal(d.prepare('SELECT espn_id FROM recording_rules WHERE created_by = ?').get(other.id).espn_id, null, 'the other viewer\'s rule is untouched');
+    const full = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney Football Club', sport: 'Football', espnId: '21001', league: 'A-League Women' });
+    assert.equal(full.body.id, mine.body.id, 'the same ESPN team under another name is the same rule');
+});
+
+test('Codex R1 medium: ids a client cleared stay cleared at the next start', async () => {
+    const d = sqlite.getDb();
+    oldRules();
+    const put = await call('PUT', '/api/sports/follows', { sports: [{ ...FOLLOW, teamIds: [] }] });
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    await teamIds.migrate({ db: d, log: () => {} });
+    assert.equal(prefs.follows(user.id).sports[0].teamIds, undefined, 'the chosen (empty) list is kept');
+    // an older app saving names only keeps the choice too
+    await call('PUT', '/api/sports/follows', { sports: [FOLLOW] });
+    await teamIds.migrate({ db: d, log: () => {} });
+    assert.equal(prefs.follows(user.id).sports[0].teamIds, undefined);
+    assert.equal('idsChosen' in prefs.follows(user.id).sports[0], false, 'the marker is stored, never answered');
+});
