@@ -385,6 +385,34 @@ test('D-42: POST /api/recordings/scheduled/:id/choose answers the schedule, 404 
     }
 });
 
+// 1.18.0 (Codex fix check, medium): the choice names the winners the viewer was asked about; if another device changed
+// them meanwhile nothing is chosen (409 clashChanged with the current winners), and the right ones are chosen at once.
+test('1.18.0: POST choose with { beatenBy } chooses only over the winners named; changed winners answer 409 clashChanged', async () => {
+    const express = require(path.join(sandbox, 'node_modules', 'express'));
+    const app = express();
+    app.use(express.json());
+    app.use('/api/recordings', load('routes/recordings'));
+    const token = load('auth').generateToken(await db.users.create({ username: `checker${n}`, role: 'admin' }));
+    const web = app.listen(0, '127.0.0.1');
+    await once(web, 'listening');
+    try {
+        const first = schedule('pos_1', 'ff', { startIn: 3600000 });
+        const later = schedule('pos_2', 'fl', { startIn: 3600000 });
+        const post = (id, beatenBy) => fetch(`http://127.0.0.1:${web.address().port}/api/recordings/scheduled/${id}/choose`, {
+            method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ beatenBy }) });
+        const stale = await post(later.id, [first.id + 1000]);
+        assert.equal(stale.status, 409);
+        assert.deepEqual(await stale.json(), { error: 'That clash has changed. Look at it again, then choose.', code: 'clashChanged', beatenBy: [first.id] });
+        const settings = await db.settings.get();
+        assert.deepEqual(engine.listScheduled({ settings }).find(x => x.id === later.id).beatenBy, [first.id], 'nothing chosen');
+        const ok = await post(later.id, [first.id]);
+        assert.equal(ok.status, 200);
+        assert.deepEqual(engine.listScheduled({ settings }).find(x => x.id === first.id).beatenBy, [later.id], 'chosen over the one named');
+    } finally {
+        web.close();
+    }
+});
+
 // 0411 (0410 Codex round 1, three high).
 test('0411: with a backup enabled, the provider limit alone never holds a recording (a backup may carry it)', async () => {
     await db.settings.update({ maxConcurrentRecordings: 2, maxProviderStreams: 1 });

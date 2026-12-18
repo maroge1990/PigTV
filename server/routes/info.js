@@ -129,6 +129,8 @@ async function sendInfo(req, res) {
             recordingArtwork: true,
             // 1.18.0 (C-M): DELETE /api/recordings/scheduled/:id?cancelOnly=1 never deletes a failed or missed one (409 ended).
             recordingCancelOnly: true,
+            // 1.18.0 (C-M): POST /api/recordings/scheduled/:id/choose takes { beatenBy } and answers 409 clashChanged.
+            recordingChooseChecked: true,
             recordingThumbnails: true, // #378: GET /api/recordings/:id/thumbnails (sprite sheets for the scrubbing preview)
             librarySearch: true // #57 (C-Y): GET /api/library/search
         },

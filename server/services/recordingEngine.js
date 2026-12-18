@@ -241,9 +241,16 @@ async function sharedRecordingKey(schedule, settings) {
  * #12 (D-42): choose a schedule over the ones it clashes with ("Record this one instead"). Only one that has not
  * started; a running recording is never stopped by a choice. -> the schedule as listed, or null (unknown or started).
  */
-function chooseScheduled(id, settings = null) {
+function chooseScheduled(id, settings = null, { expectBeatenBy = null } = {}) {
     const row = scheduledDb.getById(id);
     if (!row || !['scheduled', 'waiting'].includes(row.status)) return null;
+    // 1.18.0 (Codex fix check, medium): the winners the viewer was asked about. Checked here, with no await before the
+    // choice is stored, so another device's change in between is never displaced unseen: { changed, beatenBy } instead.
+    if (Array.isArray(expectBeatenBy)) {
+        const now = (listScheduled({ settings }).find(r => r.id === id)?.beatenBy || []).slice().sort((a, b) => a - b);
+        const asked = [...new Set(expectBeatenBy)].sort((a, b) => a - b);
+        if (now.length !== asked.length || now.some((v, i) => v !== asked[i])) return { changed: true, beatenBy: now };
+    }
     scheduledDb.choose(id);
     choiceEpoch++; // 0411: a start already under way re-checks that it still wins (startStillWanted)
     if (row.status === 'waiting' && String(row.error || '').startsWith(CLASH_PREFIX)) setScheduleStatus(id, 'scheduled', { error: null });

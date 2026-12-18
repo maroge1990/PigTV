@@ -69,6 +69,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `librarySearch` | #57 | `GET /api/library/search` (C-Y) | Search from the top bar's magnifier (D-66) |
 | `guideCategories` | 1025 | Per-account Guide categories (C-AB): `library/categories` in the account's order without its hidden ones, `?all=1`, `PUT /api/me/guide-categories` | Category list card in the Guide; Settings › TV Guide › Categories |
 | `recordingCancelOnly` | 1.18.0 | `DELETE /api/recordings/scheduled/:id?cancelOnly=1` cancels or stops but never deletes: a failed or missed one answers 409 `ended` (C-M, Cancel only) | Apple 1.18.0: a cancel after its Undo is sent with it; without the flag it is sent only while a read just before still lists the schedule active |
+| `recordingChooseChecked` | 1.18.0 | `POST /api/recordings/scheduled/:id/choose` takes `{ beatenBy: [ids] }`, the winners the viewer was asked about; if they changed, nothing is chosen: **409** `{ error, code: "clashChanged", beatenBy }` (the current winners) | Apple 1.18.0 sends it with every "Record this one instead" and asks again on 409 |
 | `recordingThumbnails` | #378 | `GET /api/recordings/:id/thumbnails` and its sheets (§2) | Preview above the knob while scrubbing a finished recording |
 
 Never sent since 0204 (the tuner model was removed): `timeshift`, `recordingHls`. The client still decodes them as absent.
@@ -500,13 +501,13 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   scores off the fixture schedule's card (#282); the server keeps a copy (badges included) so it outlives the catalogue's
   8 days, and a badge the feed drops later stays. Clients draw these sides and badges (the
   recording's art) before matching the title against loaded games. Decode it as optional.
-- **Cancel only (1.18.0, additive, flag `recordingCancelOnly`).** `DELETE /api/recordings/scheduled/:id?cancelOnly=1` cancels (or stops)
-  as before, but never deletes: a schedule that is `failed` or `missed` answers **409**
+- **Cancel only (1.18.0, additive, flag `recordingCancelOnly`).** `DELETE /api/recordings/scheduled/:id?cancelOnly=1`
+  cancels (or stops) as before, but never deletes: a schedule that is `failed` or `missed` answers **409**
   `{ "error": "That recording has already ended.", "code": "ended", "status": "failed" | "missed" }` and nothing changes.
   Without the parameter the route is unchanged (a failed or missed one is deleted with its failed recordings, 0207).
-  Apps send it for every Cancel / Skip / Stop committed after its Undo (and replayed later), so a booking that failed in
-  the meantime keeps its files. An older server ignores the parameter (and would delete), so a client checks the flag
-  first; without it the Apple app re-reads the schedules just before and sends nothing for one no longer active.
+  An older server ignores the parameter (and would delete), so a client asks for the flag first. The Apple app from
+  1.18.0 sends every Cancel / Skip / Stop with it (also after its Undo, and replayed later); a server without the flag
+  is told nothing and the app says the server must be updated first.
 - **Cancelling (#347, additive, no flag).** While a cancel (`DELETE /api/recordings/scheduled/:id`) is under way (a
   recording stopping first can take seconds), `GET /api/recordings/scheduled` lists that row with `status: "cancelling"`;
   once the cancel ends it is `cancelled` (gone from the list), a cancel that fails leaves it with its status before, and

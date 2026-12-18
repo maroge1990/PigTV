@@ -27,6 +27,7 @@
     "recordGameRules": true,
     "recordingArtwork": true,
     "recordingCancelOnly": true,
+    "recordingChooseChecked": true,
     "recordingMoveStableId": true,
     "recordingPlaybackPolling": true,
     "recordingPositions": true,

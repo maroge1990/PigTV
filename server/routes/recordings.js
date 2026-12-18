@@ -533,8 +533,12 @@ router.get('/scheduled', async (req, res) => {
 router.post('/scheduled/:id/choose', async (req, res) => {
     try {
         const settings = await require('../db').settings.get();
-        const chosen = recordingEngine.chooseScheduled(parseInt(req.params.id), settings);
+        // 1.18.0 (flag `recordingChooseChecked`, additive): `{ beatenBy: [ids] }`, the winners the viewer was asked
+        // about; if they changed meanwhile nothing is chosen: 409 `{ error, code: "clashChanged", beatenBy }`.
+        const asked = req.body && Array.isArray(req.body.beatenBy) && req.body.beatenBy.every(Number.isInteger) ? req.body.beatenBy : null;
+        const chosen = recordingEngine.chooseScheduled(parseInt(req.params.id), settings, { expectBeatenBy: asked });
         if (!chosen) return res.status(404).json({ error: 'No upcoming schedule with that id' });
+        if (chosen.changed) return res.status(409).json({ error: 'That clash has changed. Look at it again, then choose.', code: 'clashChanged', beatenBy: chosen.beatenBy });
         res.json(chosen);
     } catch (err) {
         res.status(500).json({ error: err.message });
