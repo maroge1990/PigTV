@@ -342,7 +342,7 @@ test('Codex R2 high: an inferred id never narrows a rule: it still books by name
     const { teamMatcher } = load('services/recordingRules');
     assert.equal(teamMatcher(r)({ id: '999', name: 'Man United', aliases: [] }, { id: 'espn:soccer/eng.1:77' }), true,
         'a side of the name under another id is still the rule\'s (an unseen team of the name, a league added later)');
-    assert.equal(load('services/recordingRules').get(r.id).espnId, '360');
+    assert.equal(load('services/recordingRules').get(r.id).espnId, null, 'an inferred id is the server\'s only: the rule books by name');
     // the migration leaves off an id another rule of the sport already has
     oldRules();
     d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport, espn_id, espn_league, espn_source)
@@ -420,4 +420,37 @@ test('1094 fix check: a refused create leaves another account\'s id as it was; a
     assert.equal(again.body.id, chosen);
     assert.equal(d.prepare('SELECT espn_id FROM recording_rules WHERE id = ?').get(theirs).espn_id, null);
     assert.equal(d.prepare(`SELECT COUNT(*) AS n FROM recording_rules WHERE espn_id = '359'`).get().n, 1);
+});
+
+// ---- Codex fix check on the Apple 1.16.0 R2 fixes (b582bb7): stopping a sport is one server transaction ---------------
+
+test('PUT /follows stopTeamRules: the sport and this account\'s team rules for it go off together; resumeRules brings both back', async () => {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM recording_rules').run();
+    d.prepare('DELETE FROM sport_follows').run();
+    const jo = d.prepare('SELECT id FROM app_users WHERE id != ? ORDER BY id LIMIT 1').get(user.id).id;
+    const afl = { sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] };
+    await call('PUT', '/api/sports/follows', { sports: [FOLLOW, afl] });
+    const ins = d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', ?, ?, ?, ?, ?)`);
+    const mine = Number(ins.run('Arsenal', 1, user.id, NOW, 'Football').lastInsertRowid);
+    const off = Number(ins.run('Chelsea', 0, user.id, NOW, 'Football').lastInsertRowid);
+    const pies = Number(ins.run('Collingwood', 1, user.id, NOW, 'Australian football').lastInsertRowid);
+    const theirs = Number(ins.run('Arsenal', 1, jo, NOW, 'Football').lastInsertRowid);
+    assert.equal((await call('PUT', '/api/sports/follows', { stopTeamRules: true })).status, 400, 'with sports only');
+    assert.equal((await call('PUT', '/api/sports/follows', { sports: [afl], resumeRules: ['x'] })).status, 400);
+    const stop = await call('PUT', '/api/sports/follows', { sports: [afl], stopTeamRules: true });
+    assert.equal(stop.status, 200, JSON.stringify(stop.body));
+    assert.deepEqual(stop.body.stoppedRules, [mine], 'only this account\'s enabled rules of the sport it stopped');
+    const on = (id) => d.prepare('SELECT enabled FROM recording_rules WHERE id = ?').get(id).enabled;
+    assert.deepEqual([on(mine), on(off), on(pies), on(theirs)], [0, 0, 1, 1]);
+    assert.deepEqual(stop.body.sports.map(x => x.sport), ['Australian football']);
+    // Undo: the sport back and its rules on, in one call; a rule of a sport still not followed stays off
+    const undo = await call('PUT', '/api/sports/follows', { sports: [FOLLOW, afl], resumeRules: [mine, off, theirs] });
+    assert.deepEqual(undo.body.resumedRules.sort(), [mine, off].sort(), 'never another account\'s');
+    assert.deepEqual([on(mine), on(off), on(theirs)], [1, 1, 1]);
+    // a refused change switches nothing
+    d.prepare('UPDATE recording_rules SET enabled = 1').run();
+    const bad = await call('PUT', '/api/sports/follows', { sports: [afl, { sport: 'Nope' }], stopTeamRules: true });
+    assert.equal(bad.status, 400);
+    assert.equal(on(mine), 1);
 });

@@ -1312,8 +1312,14 @@ account follows nothing; only the server's owner (its first admin account) takes
     `kind: "team"`.
   - The server adds ids to older follows and team rules at start-up where a roster names exactly the team (a follow:
     every team of that name in its followed leagues; a rule: only a name that is one team, when no other rule of the
-    sport has the id); the names stay. An inferred rule id is answered as `espnId` but the rule still books by name, so
-    a change of follows or rosters never narrows it.
+    sport has the id); the names stay. An inferred rule id is kept on the server only (the rule answers `espnId: null`
+    and still books by name), so a change of follows or rosters never narrows it; `espnId` is set only on a rule that
+    books by that id.
+  - `PUT /follows` with `sports` may add `stopTeamRules: true`: in the same transaction, this account's enabled team
+    rules of every sport the change stops following are switched off, listed in the answer's `stoppedRules: [id]`.
+    `resumeRules: [id]` (with `sports`; Undo) switches back on those of the ids that are this account's team rules of
+    a sport followed after the change (`resumedRules: [id]`). Either without `sports` is a 400. A rule's maker who follows
+    none of its sport's competitions still gets every competition (C-M), so a client stopping a sport sends this.
 
 ### C-V. Sport pages: events. Flag: `sportPageEvents` (0428, #197, D-43)
 

@@ -110,8 +110,9 @@ function shape(r) {
         newOnly: r.new_only === 1, enabled: r.enabled === 1, createdAt: r.created_at, upcoming: pending,
         // #198 (additive): a team rule's sport, and who set the rule (shown in Recordings)
         sport: r.sport ?? null, createdBy: r.created_by ?? null, createdByName: makerName(r.created_by),
-        // 1.16.0 (additive): a team rule's ESPN team id (null: matched by name, as before)
-        ...(r.kind === 'team' ? { espnId: r.espn_id ?? null } : {}),
+        // 1.16.0 (additive): a team rule's ESPN team id, when it books by it (one a client chose); null: by name, as
+        // before (also one the migration inferred, kept on the server only: Codex Apple fix check, high)
+        ...(r.kind === 'team' ? { espnId: r.espn_source === 'chosen' ? r.espn_id ?? null : null } : {}),
         // #234 (additive): a 'game' rule's game (the C-R card id); #380 (additive): its start and end, and whether it is
         // waiting for its listing, so the app's Coming up lists it at the game's time as "Waiting for a channel"
         ...(r.kind === 'game' ? { gameId: r.game_id ?? null, ...gameState(r, pending) } : {})

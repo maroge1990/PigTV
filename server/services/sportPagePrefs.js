@@ -272,7 +272,20 @@ function checkObject(patch) {
  */
 function setFollows(userId, patch, db = getDb()) {
     checkObject(patch);
-    if (Object.keys(patch).some(k => !['spoilerFree', 'sports', 'order'].includes(k))) throw bad('Unknown preference');
+    if (Object.keys(patch).some(k => !['spoilerFree', 'sports', 'order', 'stopTeamRules', 'resumeRules'].includes(k))) throw bad('Unknown preference');
+    // 1.16.0 (C-U sportTeamIds; Codex Apple fix check, high): a sport stopped and its team rules switched off in one
+    // transaction (`stopTeamRules: true`), and Undo's sport restored with them back on (`resumeRules: [id]`), so no lost
+    // answer or other device can leave a rule on while its maker follows none of its sport's competitions.
+    const stopRules = patch.stopTeamRules === true;
+    if ('stopTeamRules' in patch && typeof patch.stopTeamRules !== 'boolean') throw bad('stopTeamRules must be true or false');
+    let resume = [];
+    if ('resumeRules' in patch) {
+        if (!Array.isArray(patch.resumeRules) || patch.resumeRules.length > 100 || patch.resumeRules.some(id => !Number.isInteger(id) || id <= 0)) {
+            throw bad('resumeRules must be a list of rule ids');
+        }
+        resume = [...new Set(patch.resumeRules)];
+    }
+    if ((stopRules || resume.length) && !('sports' in patch)) throw bad('stopTeamRules and resumeRules go with sports');
     let order = null;
     if ('order' in patch) {
         if (Object.keys(patch).length !== 1) throw bad('order is sent alone');
@@ -309,6 +322,7 @@ function setFollows(userId, patch, db = getDb()) {
     }
     return db.transaction(() => {
         const next = readState(db, userId);
+        const before = copy(next);
         if ('spoilerFree' in patch) next.spoilerFree = patch.spoilerFree;
         // 1.16.0: a sport sent without teamIds keeps the stored ids of the names it still follows (an older app's save)
         if (sports) next.sports = sports.map(({ idsChosen, ...s }) => {
@@ -323,8 +337,30 @@ function setFollows(userId, patch, db = getDb()) {
             next.sports = [...named, ...next.sports.filter(s => !named.includes(s))];
         }
         write(db, userId, next);
-        return copy(next);
+        const answer = copy(next);
+        if (stopRules || resume.length) Object.assign(answer, teamRulesFor(db, userId, before, next, stopRules, resume));
+        return answer;
     })();
+}
+
+/**
+ * 1.16.0: within setFollows' transaction. `stop`: this account's enabled team rules of a sport it followed before and not
+ * now are switched off (-> stoppedRules). `resume`: those of the ids that are this account's team rules of a sport it
+ * follows now are switched on (-> resumedRules). Only rules switched by this call are listed.
+ */
+function teamRulesFor(db, userId, before, next, stop, resume) {
+    require('../db/recordingsDb').initSchema();
+    const had = new Set(before.sports.map(s => s.sport)), has = new Set(next.sports.map(s => s.sport));
+    const stoppedRules = [], resumedRules = [];
+    for (const r of db.prepare(`SELECT id, sport, enabled FROM recording_rules WHERE kind = 'team' AND created_by = ?`).all(userId)) {
+        if (stop && r.enabled === 1 && had.has(r.sport) && !has.has(r.sport)) {
+            db.prepare('UPDATE recording_rules SET enabled = 0 WHERE id = ?').run(r.id); stoppedRules.push(r.id);
+        } else if (resume.includes(r.id) && r.enabled === 0 && has.has(r.sport)) {
+            db.prepare('UPDATE recording_rules SET enabled = 1 WHERE id = ?').run(r.id); resumedRules.push(r.id);
+        }
+    }
+    if (resumedRules.length) { try { require('./sportDemand').wake('a recording rule is on'); } catch { /* best-effort */ } }
+    return { stoppedRules, resumedRules };
 }
 
 /**
