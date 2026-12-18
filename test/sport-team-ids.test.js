@@ -377,3 +377,24 @@ test('Codex R2 medium: search keeps two ids of one name in one league as two row
     const r = await call('GET', '/api/sports/names/search?q=united%20fc');
     assert.deepEqual(r.body.results.filter(x => x.league === 'FA Cup').map(x => x.espnId).sort(), ['101', '202']);
 });
+
+// ---- Codex fix check on 1093 -----------------------------------------------------------------------------------------
+
+test('1093 fix check: choosing a team lets another account\'s inferred id go; a same-name rule is adopted whatever id was inferred', async () => {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM recording_rules').run();
+    const jo = d.prepare('SELECT id FROM app_users WHERE id != ? ORDER BY id LIMIT 1').get(user.id)?.id ?? (await db.users.create({ username: 'jo2', role: 'user' })).id;
+    const ins = d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport, espn_id, espn_league, espn_source)
+        VALUES ('team', ?, 1, ?, ?, 'Football', ?, ?, 'migrated')`);
+    const theirs = Number(ins.run('Arsenal', jo, NOW, '359', 'EPL').lastInsertRowid);
+    const mine = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Arsenal', sport: 'Football', espnId: '359', league: 'EPL' });
+    assert.equal(mine.status, 201);
+    assert.deepEqual(d.prepare('SELECT match, espn_id, espn_source FROM recording_rules WHERE id = ?').get(theirs), { match: 'Arsenal', espn_id: null, espn_source: null },
+        'their rule still books by name; the id is stored once');
+    assert.equal(d.prepare(`SELECT COUNT(*) AS n FROM recording_rules WHERE espn_id = '359'`).get().n, 1);
+    // the migration inferred the A-League Sydney FC; its maker then chooses the A-League Women one under the same name
+    const broad = Number(ins.run('Sydney FC', user.id, NOW, '11001', 'A-League').lastInsertRowid);
+    const women = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football', espnId: '21001', league: 'A-League Women' });
+    assert.equal(women.body.id, broad, 'that rule becomes the chosen team\'s, no second rule left booking both');
+    assert.equal(women.body.espnId, '21001');
+});
