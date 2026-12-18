@@ -398,3 +398,26 @@ test('1093 fix check: choosing a team lets another account\'s inferred id go; a 
     assert.equal(women.body.id, broad, 'that rule becomes the chosen team\'s, no second rule left booking both');
     assert.equal(women.body.espnId, '21001');
 });
+
+// ---- Codex fix check on 1094 -----------------------------------------------------------------------------------------
+
+test('1094 fix check: a refused create leaves another account\'s id as it was; asking again for a chosen team tidies an older duplicate', async () => {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM recording_rules').run();
+    const jo = d.prepare('SELECT id FROM app_users WHERE id != ? ORDER BY id LIMIT 1').get(user.id).id;
+    const ins = d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport, espn_id, espn_league, espn_source)
+        VALUES ('team', ?, 1, ?, ?, 'Football', ?, ?, ?)`);
+    const theirs = Number(ins.run('Arsenal', jo, NOW, '359', 'EPL', 'migrated').lastInsertRowid);
+    const filler = d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at) VALUES ('sport', ?, 1, ?, ?)`);
+    for (let i = 0; d.prepare('SELECT COUNT(*) AS n FROM recording_rules').get().n < 100; i++) filler.run(`word ${i}`, jo, NOW);
+    const refused = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Arsenal', sport: 'Football', espnId: '359', league: 'EPL' });
+    assert.equal(refused.status, 400, 'at the cap');
+    assert.equal(d.prepare('SELECT espn_id FROM recording_rules WHERE id = ?').get(theirs).espn_id, '359', 'nothing changed');
+    d.prepare(`DELETE FROM recording_rules WHERE kind = 'sport'`).run();
+    // a chosen rule beside another account's migrated one of the same id (as 1093 could leave them): asking again tidies it
+    const chosen = Number(ins.run('Arsenal', user.id, NOW, '359', 'EPL', 'chosen').lastInsertRowid);
+    const again = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Arsenal', sport: 'Football', espnId: '359', league: 'EPL' });
+    assert.equal(again.body.id, chosen);
+    assert.equal(d.prepare('SELECT espn_id FROM recording_rules WHERE id = ?').get(theirs).espn_id, null);
+    assert.equal(d.prepare(`SELECT COUNT(*) AS n FROM recording_rules WHERE espn_id = '359'`).get().n, 1);
+});

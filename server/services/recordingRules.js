@@ -235,38 +235,41 @@ function create(body, userId = null, { scheduled = null, now = Date.now() } = {}
     // (Codex R1 medium) a chosen-id rule is that team's, whatever name it was made under ("Man United", "Manchester
     // United"). (Codex R2 medium) a name-only request is answered only by a rule that books by name (no id, or one the
     // migration inferred), never by a rule for one of the teams of that name.
-    const same = rule.espn_id
-        ? db().prepare(`SELECT id FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ? AND espn_source = 'chosen'`).get(rule.sport, rule.espn_id)
-        : db().prepare(`${sameSql} AND (kind != 'team' OR espn_id IS NULL OR COALESCE(espn_source, '') != 'chosen')`).get(...sameArgs);
-    if (same) return { rule: get(same.id), existing: true };
-    if (rule.espn_id) {
-        const adopted = db().transaction(() => {
-            // (1093 fix check, medium) one stored rule per sport and id: an id the migration inferred on another account's
-            // rule is let go (that rule books by name either way, so what it records is unchanged)
-            db().prepare(`UPDATE recording_rules SET espn_id = NULL, espn_league = NULL, espn_source = NULL WHERE kind = 'team'
-                AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ? AND espn_source = 'migrated' AND created_by IS NOT ?`)
-                .run(rule.sport, rule.espn_id, userId);
+    // (1094 fix check, medium) the lookups, the cap and the write are one transaction, and an id let go on another
+    // account's rule is let go only when this create succeeds
+    const outcome = db().transaction(() => {
+        // one stored rule per sport and id: an id the migration inferred on another rule is let go (it books by name
+        // either way, so what it records is unchanged); `keep` is the rule that holds the id
+        const release = (keep) => db().prepare(`UPDATE recording_rules SET espn_id = NULL, espn_league = NULL, espn_source = NULL WHERE kind = 'team'
+            AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ? AND espn_source = 'migrated' AND id IS NOT ?`).run(rule.sport, rule.espn_id, keep);
+        const same = rule.espn_id
+            ? db().prepare(`SELECT id FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ? AND espn_source = 'chosen'`).get(rule.sport, rule.espn_id)
+            : db().prepare(`${sameSql} AND (kind != 'team' OR espn_id IS NULL OR COALESCE(espn_source, '') != 'chosen')`).get(...sameArgs);
+        if (same) { if (rule.espn_id) release(same.id); return { existing: same.id }; }
+        if (rule.espn_id) {
             // (Codex R1 high) only the asker's own rule becomes this team's: another viewer's books from that viewer's
             // competitions. (1093 fix check, medium) its own rule that still books by name, of this name whatever id the
             // migration inferred, else one the migration matched to this id under another name.
             const named = db().prepare(`SELECT id FROM recording_rules WHERE kind = 'team' AND COALESCE(sport, '') = COALESCE(?, '') AND created_by IS ?
                 AND COALESCE(espn_source, '') != 'chosen' AND (lower(match) = lower(?) OR espn_id = ?)
                 ORDER BY (lower(match) = lower(?)) DESC, id LIMIT 1`).get(rule.sport, userId, rule.match, rule.espn_id, rule.match);
-            if (!named) return null;
-            // the asker's other migrated rule of this id (under another name) lets it go too: one rule per id
-            db().prepare(`UPDATE recording_rules SET espn_id = NULL, espn_league = NULL, espn_source = NULL WHERE kind = 'team'
-                AND COALESCE(sport, '') = COALESCE(?, '') AND espn_id = ? AND espn_source = 'migrated' AND id != ?`).run(rule.sport, rule.espn_id, named.id);
-            db().prepare(`UPDATE recording_rules SET espn_id = ?, espn_league = ?, espn_source = 'chosen' WHERE id = ?`)
-                .run(rule.espn_id, rule.espn_league, named.id);
-            return named.id;
-        })();
-        if (adopted) return { rule: get(adopted), existing: true };
-    }
-    if (db().prepare('SELECT COUNT(*) AS n FROM recording_rules').get().n >= MAX_RULES) return { error: `at most ${MAX_RULES} rules` };
-    const info = db().prepare(`INSERT INTO recording_rules (kind, match, source_id, channel_item_id, channel_stable_id, channel_name,
-            pre_buffer_min, post_buffer_min, new_only, enabled, created_by, created_at, sport, game_id, game_start, game_league, espn_id, espn_league, espn_source)
-        VALUES (@kind, @match, @source_id, @channel_item_id, @channel_stable_id, @channel_name, @pre_buffer_min, @post_buffer_min,
-            @new_only, 1, @created_by, @created_at, @sport, @game_id, @game_start, @game_league, @espn_id, @espn_league, @espn_source)`).run({ ...rule, created_by: userId, created_at: Date.now() });
+            if (named) {
+                release(named.id);
+                db().prepare(`UPDATE recording_rules SET espn_id = ?, espn_league = ?, espn_source = 'chosen' WHERE id = ?`)
+                    .run(rule.espn_id, rule.espn_league, named.id);
+                return { existing: named.id };
+            }
+        }
+        if (db().prepare('SELECT COUNT(*) AS n FROM recording_rules').get().n >= MAX_RULES) return { error: `at most ${MAX_RULES} rules` };
+        if (rule.espn_id) release(null);
+        return { info: db().prepare(`INSERT INTO recording_rules (kind, match, source_id, channel_item_id, channel_stable_id, channel_name,
+                pre_buffer_min, post_buffer_min, new_only, enabled, created_by, created_at, sport, game_id, game_start, game_league, espn_id, espn_league, espn_source)
+            VALUES (@kind, @match, @source_id, @channel_item_id, @channel_stable_id, @channel_name, @pre_buffer_min, @post_buffer_min,
+                @new_only, 1, @created_by, @created_at, @sport, @game_id, @game_start, @game_league, @espn_id, @espn_league, @espn_source)`).run({ ...rule, created_by: userId, created_at: Date.now() }) };
+    })();
+    if (outcome.error) return { error: outcome.error };
+    if (outcome.existing) return { rule: get(outcome.existing), existing: true };
+    const { info } = outcome;
     wakeSportLoops();
     console.log(`[Rules] Rule #${info.lastInsertRowid} added: ${rule.kind} "${rule.match}"${rule.channel_name ? ` on ${rule.channel_name}` : ''}`);
     return { rule: get(info.lastInsertRowid) };
