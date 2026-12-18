@@ -457,9 +457,26 @@ function dueOnCards(games, schedules, userId, now) {
     return rows;
 }
 
+/**
+ * 1.14.0 (C-R additive): each card's `competitionLogo` through the logo cache (`/api/logo/<key>`), null when none is known:
+ * F1's series logo (sportFrontBanners.F1_LOGO), else the competition's ESPN logo the card brought from its scoreboard
+ * (sportsFixturesEspn.leagueLogo). Never the address itself; a card that cannot register one gets null.
+ */
+function competitionLogos(games) {
+    const { registerLogo } = require('./logoCache');
+    const { F1_LOGO } = require('./sportFrontBanners');
+    for (const g of games) {
+        const raw = g.league === 'F1' ? F1_LOGO : typeof g.competitionLogo === 'string' ? g.competitionLogo : null;
+        let logo = null;
+        if (raw) { try { logo = registerLogo(raw); } catch { logo = null; } }
+        g.competitionLogo = typeof logo === 'string' && logo.startsWith('/api/logo/') ? logo : null;
+    }
+}
+
 /** Badges through the logo cache, and each card's recording (annotateRecordings) and waiting 'game' rule (#234). */
 async function withRecordings(games, { userId = null, now = Date.now() } = {}) {
     require('./logoCache').applyLogoCache(games.flatMap(g => g.competitors));
+    competitionLogos(games);
     try {
         const settings = await require('../db').settings.get();
         // every listed row to the card annotation (a `cancelling` one gives recordingCancelling), but an active one past

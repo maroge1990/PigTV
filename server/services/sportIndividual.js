@@ -172,10 +172,12 @@ function normalize(json, league, source) {
     const spec = LEAGUES[league];
     if (!spec || source !== spec.path || !Array.isArray(json?.events)) return [];
     const out = [];
+    // 1.14.0 (C-R): the tour's or promotion's logo (raw; the card registers it), absent when none
+    const competitionLogo = require('./sportsFixturesEspn').leagueLogo(json);
     for (const e of json.events.slice(0, 200)) {
         const eventId = id(e?.id), title = text(e?.name);
         if (!eventId || !title) continue;
-        const base = { id: `espn:${source}:${eventId}`, league, title };
+        const base = { id: `espn:${source}:${eventId}`, league, title, ...(competitionLogo ? { competitionLogo } : {}) };
         if (spec.kind === 'tennis') {
             if ((e.major === true) !== spec.major) continue;
             const start = time(e.date), end = time(e.endDate);

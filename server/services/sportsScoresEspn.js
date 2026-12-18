@@ -1,5 +1,5 @@
 const { isCricket, CRICKET_GROUPS } = require('./sportCatalog'); // #195: every cricket league, not only internationals
-const { cricketGroupOf } = require('./sportsFixturesEspn');
+const { cricketGroupOf, leagueLogo } = require('./sportsFixturesEspn');
 /** Dashboard-only ESPN adapter. Never changes the fixture/live-replay classifier. */
 const { f1Session } = require('./sportsFixtures');
 const { fetchFeed } = require('./sportFetch');
@@ -67,6 +67,7 @@ const stageEvent = (e, json) => ({ ...e, week: e.week ?? json?.week, seasonType:
 function normalize(json, league, source) {
     if (!Array.isArray(json?.events) || !/^[a-z-]+\/[a-z0-9._-]+$/i.test(source)) return [];
     const out = [];
+    const competitionLogo = leagueLogo(json); // 1.14.0 (C-R): the competition's logo (raw; the card registers it), absent when none
     for (const e of json.events.slice(0, 1000)) {
         if (!e || !Array.isArray(e.competitions)) continue;
         for (const c of e.competitions.slice(0, 12)) {
@@ -144,6 +145,7 @@ function normalize(json, league, source) {
             out.push({ id:`espn:${source}:${c.id}`, league, start, end:Number.isFinite(parsedEnd) ? parsedEnd : null, ...(players.length ? { players } : {}), fixture,
                 // #195: an International cricket group's series name, which says whether it is an ICC event (sportGroups.js).
                 ...(league === 'Cricket' || league === "Women's Cricket" || league === 'Other cricket' ? { competition: text(json.leagues?.[0]?.name, 120) || null } : {}),
+                ...(competitionLogo ? { competitionLogo } : {}),
                 // 1.4.0 (C-O/C-Z additive): the game's stage in ESPN's words ("3rd Test", "Round 20"), absent when none
                 // Codex round 1 on 1.4.0 (medium): a scoreboard gives its week and season at its root (NFL), the event's own first
                 ...(league !== 'F1' && stageOf(stageEvent(e, json), c, source) ? { stage: stageOf(stageEvent(e, json), c, source) } : {}),

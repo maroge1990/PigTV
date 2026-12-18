@@ -973,6 +973,12 @@ turns it off) and C-I's guide events. The legacy C-O routes and `features.sports
   shows; absent when unknown, when a client uses the name's first three letters. A card's `venue` and
   `competitors[].record` are C-O's (1.4.3, O4: the record absent when spoiler-free or the result withheld). The hero band's backdrop is the F1 circuit map (C-P `info.map`) for a
   race, else the hero team's badge, faded.
+- Since 1.14.0 (build 1089, additive, no flag): every card carries `competitionLogo`: the logo of the game's competition,
+  league, tour or series as an opaque logo-cache path (`/api/logo/<key>`, as `competitors[].logo`), or `null` when none is
+  known (always present). ESPN's competition logo from the scoreboard the game came from (the default light one); F1 always
+  its series logo (C-Z's). Null for the leagues with their own feed (AFLW, NRLW, netball, MotoGP, Supercars) and for a game
+  known only from a team's schedule, never yet from a scoreboard. Clients draw it on cards without team badges
+  (F1, UFC, tennis, golf); older clients ignore it. C-O `/dashboard` does not carry it.
 - Following (0381): `GET/PUT /api/sports/pages/preferences` becomes `{ spoilerFree, sports: [league, …], teams: {
   [league]: [name, …] }, following: { F1, NFL } }`. `sports` is the ordered list of followed sports (canonical league
   names, at most 20); `teams[league]` the followed teams or drivers inside a followed sport (at most 10 names of at most

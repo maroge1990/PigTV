@@ -531,6 +531,9 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
         const recordShown=!hidden && projectedState!=='unknown' && (projectedState==='finished' || (g.finishedAt==null && !view.finals?.has(g.id)));
         const card={id:g.id,league:g.league,title:g.title,start:g.start,end:g.end,session:g.session,circuit:g.circuit,
             venue:venueOf(g.venue),format:g.format || null,...(g.stage ? {stage:g.stage} : {}),
+            // 1.14.0 (C-R additive): the competition's ESPN logo, raw here: C-R registers it through the logo cache
+            // (sportFront.withRecordings), C-O leaves it out (routes/sports.js); null when the catalogue has none
+            competitionLogo:typeof g.competitionLogo==='string' && g.competitionLogo ? g.competitionLogo : null,
             // #334 (C-O additive): `abbreviation`, ESPN's team code, only when the catalogue has a plausible one.
             // L5 (C-O additive, 1.6.2): `shortName`, ESPN's short team name, only when the catalogue has one.
             competitors:g.competitors.map(({id,name,logo,abbreviation,shortName,record})=>({id,name,logo,...(teamCode(abbreviation) ? {abbreviation:teamCode(abbreviation)} : {}),
@@ -854,7 +857,9 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
                         const next = listed.filter(g => g.snapshot.state === 'scheduled' && g.start > now).sort((a, b) => a.start - b.start)[0];
                         const ids = new Set(listed.map(g => g.id));
                         // a window day's or the round's answer is fresher, so it always wins
-                        for (const g of listed) if ((g === next || known.has(g.id)) && !candidates.has(g.id)) candidates.set(g.id, {game: g, priority: windowDays.length, observedAt: data.observedAt});
+                        // 1.14.0 (C-R): a team schedule names no competition logo; a game already known keeps the scoreboard's
+                        const keep = g => (!g.competitionLogo && known.get(g.id)?.competitionLogo ? {...g, competitionLogo: known.get(g.id).competitionLogo} : g);
+                        for (const g of listed) if ((g === next || known.has(g.id)) && !candidates.has(g.id)) candidates.set(g.id, {game: keep(g), priority: windowDays.length, observedAt: data.observedAt});
                         for (const g of catalog) if (g.league === league && g.id.startsWith(`espn:${source}:`) && g.start > now + 72 * H && !ids.has(g.id) && !candidates.has(g.id) && mine(g)) dropped.add(g.id);
                     }
                 }

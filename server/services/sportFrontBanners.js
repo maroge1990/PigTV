@@ -933,4 +933,4 @@ async function scheduleGame({ userId, gameId, now = Date.now(), sources = null, 
 /** Tests: forget the cached schedules. */
 function reset() { schedules.reset(); }
 
-module.exports = { banners, scheduleGame, finish, cardTarget, watchIndex, watchOf, airingOf, teamAliases, nflAliases, competitionUnwatched, F1_GUIDE_WORDS, fromSchedule, around, pick, reset, fetcher, WAIT_MS };
+module.exports = { F1_LOGO, banners, scheduleGame, finish, cardTarget, watchIndex, watchOf, airingOf, teamAliases, nflAliases, competitionUnwatched, F1_GUIDE_WORDS, fromSchedule, around, pick, reset, fetcher, WAIT_MS };

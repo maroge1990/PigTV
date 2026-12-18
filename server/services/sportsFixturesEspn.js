@@ -54,6 +54,18 @@ function teamLogo(team) {
     return null;
 }
 
+/**
+ * 1.14.0 (C-R additive): a scoreboard answer's competition logo (`leagues[0].logos`): the first whose `rel` says "default"
+ * and not "dark", else the first with an href; only an https a.espncdn.com address, else null. Never sent raw to a client:
+ * the C-R card carries it through the logo cache (sportFront.withRecordings).
+ */
+function leagueLogo(json) {
+    const logos = Array.isArray(json?.leagues?.[0]?.logos) ? json.leagues[0].logos.filter(l => l && typeof l.href === 'string') : [];
+    const rel = l => (Array.isArray(l.rel) ? l.rel : []);
+    const pick = logos.find(l => rel(l).includes('default') && !rel(l).includes('dark')) || logos[0];
+    return pick ? teamLogo({ logo: pick.href }) : null;
+}
+
 /** A team/athlete-competitor's name fields, as far as they exist, (#213) its badge for a follow without a card and (#223) its id. */
 function teamFields(team) {
     if (!team || typeof team !== 'object') return null;
@@ -94,11 +106,12 @@ function competitionRecord(event, comp) {
 function recordsFromScoreboard(json) {
     const events = Array.isArray(json && json.events) ? json.events : [];
     const out = [];
+    const competitionLogo = leagueLogo(json); // 1.14.0 (C-R): the competition's logo, kept with each game when ESPN gives one
     for (const event of events) {
         const comps = Array.isArray(event && event.competitions) && event.competitions.length ? event.competitions : [event];
         for (const comp of comps) {
             const rec = competitionRecord(event, comp);
-            if (rec) out.push(rec);
+            if (rec) out.push(competitionLogo ? { ...rec, competitionLogo } : rec);
         }
     }
     return out;
@@ -221,4 +234,4 @@ async function discoverCricketSeries({ timeoutMs = TIMEOUT_MS } = {}) {
     return { ok: true, series: out, complete: true };
 }
 
-module.exports = { name: 'espn', getJson, fetchScoreboard, fetchTeams, discoverCricketSeries, cricketGroupOf, datesFor, recordsFromScoreboard, teamsFromScoreboard };
+module.exports = { name: 'espn', leagueLogo, getJson, fetchScoreboard, fetchTeams, discoverCricketSeries, cricketGroupOf, datesFor, recordsFromScoreboard, teamsFromScoreboard };

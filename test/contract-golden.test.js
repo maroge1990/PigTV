@@ -421,7 +421,8 @@ test('follows, catalog, names, suggestions and the front page (sports, follows, 
         game('espn:football/nfl:401', 'NFL', now - H, [packers, team('3', 'Bears')], liveSnap()),
         // 1.4.0: C-O stage; O4: its venue and each side's ESPN record
         game('espn:australian-football/afl:1', 'AFL', clashFirst.program_start, [{ ...pies, record: '10-3' }, { ...team('2', 'Carlton'), record: '6-7' }], scheduledSnap,
-            { stage: 'Round 20', venue: { name: 'Melbourne Cricket Ground', city: 'Melbourne' } }),
+            { stage: 'Round 20', venue: { name: 'Melbourne Cricket Ground', city: 'Melbourne' },
+                competitionLogo: 'https://a.espncdn.com/i/leaguelogos/australian-football/500/afl.png' }), // 1.14.0: C-R competitionLogo
         game('espn:football/nfl:406', 'NFL', now + 10 * MIN, [team('12', 'Kansas City Chiefs', ['Kansas City Chiefs', 'Chiefs', 'KC']),
             team('2', 'Buffalo Bills', ['Buffalo Bills', 'Bills', 'BUF'])], scheduledSnap),
         game('espn:racing/f1:1', 'F1', now + 26 * H, [], scheduledSnap),
@@ -453,6 +454,8 @@ test('follows, catalog, names, suggestions and the front page (sports, follows, 
         assert.equal(byId['espn:australian-football/afl:1']?.stage, 'Round 20', '1.4.0 (C-O): a card carries its stage');
         assert.deepEqual(byId['espn:australian-football/afl:1']?.venue, { name: 'Melbourne Cricket Ground', city: 'Melbourne' }, 'O4: its venue');
         assert.deepEqual(byId['espn:australian-football/afl:1']?.competitors.map(c => c.record), ['10-3', '6-7'], 'O4: each side\'s record');
+        assert.match(byId['espn:australian-football/afl:1']?.competitionLogo || '', /^\/api\/logo\//, '1.14.0 (C-R): competitionLogo through the logo cache');
+        assert.equal(byId['espn:football/nfl:406']?.competitionLogo, null, '1.14.0 (C-R): null when none is known');
     } finally { sportsEvents.eventsResponse = realEvents; }
 
     // Names: the AFL's stored roster (no ESPN asked) and the cards' sides.

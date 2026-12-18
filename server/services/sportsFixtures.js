@@ -714,7 +714,7 @@ function scheduleGames(db, leagues) {
             if (!session) continue;
             seen.add(id);
             out.push({ id, league: 'F1', start: rec.start, end, title: typeof rec.eventName === 'string' ? rec.eventName : 'Formula 1',
-                competitors: [], session, circuit: null, format: null });
+                competitors: [], session, circuit: null, format: null, ...competitionLogoOf(rec) });
             continue;
         }
         if (!Array.isArray(rec.teams) || rec.teams.length !== 2 || !rec.teams.every(t => /^\d{1,12}$/.test(String(t?.id ?? '')))) continue;
@@ -724,9 +724,15 @@ function scheduleGames(db, leagues) {
         if (competitors.some(c => !c.name) || competitors[0].id === competitors[1].id) continue;
         seen.add(id);
         out.push({ id, league: row.league, start: rec.start, end, title: competitors.map(c => c.name).join(' v '), competitors,
-            session: null, circuit: null, format: null });
+            session: null, circuit: null, format: null, ...competitionLogoOf(rec) });
     }
     return out;
+}
+
+/** 1.14.0 (C-R): a stored record's competition logo (sportsFixturesEspn.leagueLogo, re-checked), as a game field; else none. */
+function competitionLogoOf(rec) {
+    const logo = require('./sportsFixturesEspn').leagueLogo({ leagues: [{ logos: [{ href: rec?.competitionLogo }] }] });
+    return logo ? { competitionLogo: logo } : {};
 }
 
 /** #282: what buildDashboard reads of a store, from the schedule read alone: its games, no state, no score delay. */

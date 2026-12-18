@@ -80,6 +80,7 @@ router.get('/dashboard', dashboardEnabled, async (req, res) => {
             userId: req.user.id, league, timezone: dashboard.timezone(), leagues,
             broadLeagues: fixtures.categoryLeagues(), follow: sportsEvents.getFollow(), endedEvents } });
         applyLogoCache(response.games.flatMap(g => g.competitors));
+        for (const g of response.games) delete g.competitionLogo; // C-R's only (sportFront), never a raw address here
         res.json(response);
     } catch { res.status(500).json({ error: 'Could not list the sports dashboard' }); }
 });
