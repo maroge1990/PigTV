@@ -38,15 +38,13 @@ function idsFor(name, leagues, rosterOf) {
     return out;
 }
 
-/** The leagues a team rule books from: its maker's followed leagues of its sport, else all of the sport's (teamCandidates). */
+/** The leagues a team rule books from (teamCandidates): its maker's followed leagues of its sport (none while they follow
+ * none), every league of the sport for a rule with no maker. */
 function ruleLeagues(rule, followsOf) {
     const offered = require('./sportCatalog').sport(rule.sport)?.leagues || [];
-    try {
-        const mine = rule.created_by === null || rule.created_by === undefined ? null
-            : followsOf(rule.created_by)?.sports?.find(s => s.sport === rule.sport)?.leagues;
-        if (mine && mine.length) return mine.filter(l => offered.includes(l));
-    } catch { /* every league of the sport */ }
-    return offered;
+    if (rule.created_by === null || rule.created_by === undefined) return offered;
+    try { return (followsOf(rule.created_by)?.sports?.find(s => s.sport === rule.sport)?.leagues || []).filter(l => offered.includes(l)); }
+    catch { return []; }
 }
 
 /** Every league of `leagues` has a roster (a missing or failed read could hide a second team of the name). */

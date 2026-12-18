@@ -8,8 +8,8 @@
  *   series  a programme title on one channel: every airing of it there in the guide (7 days),
  *           or only the ones not flagged "previously shown" (new_only).
  *   team    #198 (D-41 point 11, "Record every game"): a followed team's games from the fixture (the score
- *           collector's cards, never guide titles) in the leagues of `sport` its maker follows (every league of
- *           the sport once they follow none), each recorded on the channel the guide airs it on (the dashboard's
+ *           collector's cards, never guide titles) in the leagues of `sport` its maker follows (none while they
+ *           follow none, since 1.16.0; every league for a rule with no maker), each recorded on the channel the guide airs it on (the dashboard's
  *           game-to-airing join: never a replay) in the next 72 h. Kept until deleted (D-42).
  *
  * De-duplicated three ways, because guides nudge times between syncs: by identity (the Sport
@@ -388,11 +388,16 @@ function teamMatcher(rule) {
 async function teamCandidates(rule, now, { games = null, events = null, only = null } = {}) {
     const offered = require('./sportCatalog').sport(rule.sport)?.leagues || [];
     let leagues = offered;
-    try {
-        const mine = rule.created_by === null || rule.created_by === undefined ? null
-            : require('./sportPagePrefs').follows(rule.created_by).sports.find(s => s.sport === rule.sport)?.leagues;
-        if (mine && mine.length) leagues = mine.filter(l => offered.includes(l));
-    } catch (e) { /* every league of the sport */ }
+    // 1.16.0 (SPEC Q2: a team rule covers its maker's followed competitions only, never all of them; Codex 1096 fix
+    // check, high): a maker who follows none of the sport's competitions (the sport stopped) gets no games until they
+    // follow one again; a rule with no maker keeps every competition of its sport.
+    if (rule.created_by !== null && rule.created_by !== undefined) {
+        let mine = [];
+        try { mine = require('./sportPagePrefs').follows(rule.created_by).sports.find(s => s.sport === rule.sport)?.leagues || []; }
+        catch (e) { return []; } // follows unreadable: nothing booked this pass (never every competition)
+        leagues = mine.filter(l => offered.includes(l));
+        if (!leagues.length) return [];
+    }
     const dashboard = require('./sportsDashboard');
     const isTeam = teamMatcher(rule);
     const catalogue = games || (only ? [] : dashboard.store().catalog());
@@ -706,6 +711,9 @@ function evaluate({ now, fresh = false } = {}) {
             const { pairs: events, declined } = rule.kind === 'team' || rule.kind === 'game' ? await pairGames(rule, candidates, priorHit)
                 : byEvent ? pairEvents(candidates, now) : pairAirings(candidates, now, episodes.taken);
             const paired = (c) => (byEvent || !c.episode);
+            // 1.16.0 (Codex 1096 fix check, high): a rule switched off or removed while this pass awaited its reads makes
+            // no schedule from them
+            if (!db().prepare('SELECT 1 FROM recording_rules WHERE id = ? AND enabled = 1').get(rule.id)) continue;
             for (const c of candidates) {
                 // D3 (0253): an existing schedule is reconciled first, so a correction back to a time
                 // seen before (A -> B -> A, its identity already a hit) still moves it; the hit only

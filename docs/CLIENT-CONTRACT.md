@@ -427,7 +427,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     guide's episode number or subtitle.
   - `team` (0414, #198, D-41 point 11, "Record every game"): `match` a followed team's name and `sport` its catalogue
     sport (required; 400 otherwise). Records the team's games from the fixture (never guide titles, never a replay),
-    in the leagues of that sport the rule's maker follows (all of them if none), each on the channel the guide airs it
+    in the leagues of that sport the rule's maker follows (since 1.16.0 none while they follow none: the rule waits
+    until they follow one again; every league for a rule with no maker), each on the channel the guide airs it
     on, once it appears in the next 72 h. Recordings are kept until deleted (D-42). Rules add `sport`, `createdBy` and
     `createdByName` (who set it, for Recordings). Unfollowing a team does not remove its rule: ask whether to keep it,
     then `DELETE` it if not.
@@ -1315,11 +1316,6 @@ account follows nothing; only the server's owner (its first admin account) takes
     sport has the id); the names stay. An inferred rule id is kept on the server only (the rule answers `espnId: null`
     and still books by name), so a change of follows or rosters never narrows it; `espnId` is set only on a rule that
     books by that id.
-  - `PUT /follows` with `sports` may add `stopTeamRules: true`: in the same transaction, this account's enabled team
-    rules of every sport the change stops following are switched off, listed in the answer's `stoppedRules: [id]`.
-    `resumeRules: [id]` (with `sports`; Undo) switches back on those of the ids that are this account's team rules of
-    a sport followed after the change (`resumedRules: [id]`). Either without `sports` is a 400. A rule's maker who follows
-    none of its sport's competitions still gets every competition (C-M), so a client stopping a sport sends this.
 
 ### C-V. Sport pages: events. Flag: `sportPageEvents` (0428, #197, D-43)
 

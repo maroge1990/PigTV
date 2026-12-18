@@ -422,35 +422,47 @@ test('1094 fix check: a refused create leaves another account\'s id as it was; a
     assert.equal(d.prepare(`SELECT COUNT(*) AS n FROM recording_rules WHERE espn_id = '359'`).get().n, 1);
 });
 
-// ---- Codex fix check on the Apple 1.16.0 R2 fixes (b582bb7): stopping a sport is one server transaction ---------------
+// ---- Codex fix checks on the Apple R2 fixes and on 1096: a stopped sport books nothing ----------------------------------
 
-test('PUT /follows stopTeamRules: the sport and this account\'s team rules for it go off together; resumeRules brings both back', async () => {
+test('a team rule whose maker follows none of its sport\'s competitions books nothing; following one again resumes it (old code: every competition)', async () => {
     const d = sqlite.getDb();
+    const rules = load('services/recordingRules');
     d.prepare('DELETE FROM recording_rules').run();
+    clearBookings();
     d.prepare('DELETE FROM sport_follows').run();
-    const jo = d.prepare('SELECT id FROM app_users WHERE id != ? ORDER BY id LIMIT 1').get(user.id).id;
-    const afl = { sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] };
-    await call('PUT', '/api/sports/follows', { sports: [FOLLOW, afl] });
-    const ins = d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', ?, ?, ?, ?, ?)`);
-    const mine = Number(ins.run('Arsenal', 1, user.id, NOW, 'Football').lastInsertRowid);
-    const off = Number(ins.run('Chelsea', 0, user.id, NOW, 'Football').lastInsertRowid);
-    const pies = Number(ins.run('Collingwood', 1, user.id, NOW, 'Australian football').lastInsertRowid);
-    const theirs = Number(ins.run('Arsenal', 1, jo, NOW, 'Football').lastInsertRowid);
-    assert.equal((await call('PUT', '/api/sports/follows', { stopTeamRules: true })).status, 400, 'with sports only');
-    assert.equal((await call('PUT', '/api/sports/follows', { sports: [afl], resumeRules: ['x'] })).status, 400);
-    const stop = await call('PUT', '/api/sports/follows', { sports: [afl], stopTeamRules: true });
-    assert.equal(stop.status, 200, JSON.stringify(stop.body));
-    assert.deepEqual(stop.body.stoppedRules, [mine], 'only this account\'s enabled rules of the sport it stopped');
-    const on = (id) => d.prepare('SELECT enabled FROM recording_rules WHERE id = ?').get(id).enabled;
-    assert.deepEqual([on(mine), on(off), on(pies), on(theirs)], [0, 0, 1, 1]);
-    assert.deepEqual(stop.body.sports.map(x => x.sport), ['Australian football']);
-    // Undo: the sport back and its rules on, in one call; a rule of a sport still not followed stays off
-    const undo = await call('PUT', '/api/sports/follows', { sports: [FOLLOW, afl], resumeRules: [mine, off, theirs] });
-    assert.deepEqual(undo.body.resumedRules.sort(), [mine, off].sort(), 'never another account\'s');
-    assert.deepEqual([on(mine), on(off), on(theirs)], [1, 1, 1]);
-    // a refused change switches nothing
-    d.prepare('UPDATE recording_rules SET enabled = 1').run();
-    const bad = await call('PUT', '/api/sports/follows', { sports: [afl, { sport: 'Nope' }], stopTeamRules: true });
-    assert.equal(bad.status, 400);
-    assert.equal(on(mine), 1);
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] }); // Football stopped
+    const ins = d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', ?, 1, ?, ?, 'Football')`);
+    const id = Number(ins.run('Arsenal', user.id, NOW).lastInsertRowid);
+    await rules.evaluate({ fresh: true });
+    assert.equal(booked()[id], undefined, 'nothing booked while the maker follows no football competition');
+    prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['FA Cup'], teams: ['Arsenal'] }] });
+    sportsEvents.reset();
+    await rules.evaluate({ fresh: true });
+    assert.deepEqual(booked()[id], undefined, 'Arsenal has no FA Cup game here: still nothing (never the EPL ones)');
+    prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
+    sportsEvents.reset();
+    await rules.evaluate({ fresh: true });
+    assert.deepEqual(booked()[id], ['espn:soccer/eng.1:2', 'espn:soccer/eng.1:3']);
+});
+
+test('a rule switched off while its evaluation awaited the guide makes no schedule', async () => {
+    const d = sqlite.getDb();
+    const rules = load('services/recordingRules');
+    d.prepare('DELETE FROM recording_rules').run();
+    clearBookings();
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+    sportsEvents.reset();
+    const id = Number(d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', 'Arsenal', 1, ?, ?, 'Football')`)
+        .run(user.id, NOW).lastInsertRowid);
+    const real = sportsEvents.eventsFor;
+    sportsEvents.eventsFor = async (...args) => {
+        const out = await real.apply(sportsEvents, args);
+        d.prepare('UPDATE recording_rules SET enabled = 0 WHERE id = ?').run(id); // another device, mid-pass
+        return out;
+    };
+    try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.eventsFor = real; }
+    assert.equal(booked()[id], undefined);
+    d.prepare('UPDATE recording_rules SET enabled = 1 WHERE id = ?').run(id);
+    await rules.evaluate({ fresh: true });
+    assert.ok(booked()[id]?.length, 'the same rule left on books (the guard, not the fixture, held it back)');
 });
