@@ -4,7 +4,9 @@
  * teams or individuals followed in that sport: each name once, highlighted in every followed league it plays in. The
  * spoiler-free switch is the account's too.
  *
- *   follows(userId)   { spoilerFree, sports: [{ sport, leagues: [league], teams: [name] }] }   (C-U)
+ *   follows(userId)   { spoilerFree, sports: [{ sport, leagues: [league], teams: [name], teamIds: [{ name, espnId, league }] }] }
+ *                     (C-U). 1.16.0: `teamIds` says which ESPN team (or teams: one name in two leagues) a followed name is;
+ *                     a name without one is matched by name, as before. Additive: older builds ignore the stored field.
  *   get(userId)       the C-P / C-R view the Apple apps up to 90 read: { spoilerFree, sports: [league], teams:
  *                     { [league]: [name] }, following: { F1, NFL } }, the leagues flattened in the account's order and a
  *                     sport's teams listed under each of its leagues; update(userId, patch) writes through it.
@@ -23,6 +25,8 @@ const PAGES = ['F1', 'NFL']; // C-P / C-Q: the pages whose followed name `follow
 const MAX_NAME = 80;
 const MAX_SPORTS = 20;
 const MAX_TEAMS = 20;
+const MAX_TEAM_IDS = 2 * MAX_TEAMS;
+const ESPN_ID_RE = /^\d{1,20}$/;
 
 // #195: "UEFA" (one league to 0394) is now the Champions League and the Europa League.
 const RENAMED = { uefa: ['Champions League', 'Europa League'] };
@@ -91,11 +95,25 @@ function addLeague(state, league) {
     let entry = state.sports.find(s => s.sport === sport);
     if (!entry) {
         if (state.sports.length >= MAX_SPORTS) return false;
-        entry = { sport, leagues: [], teams: [] };
+        entry = { sport, leagues: [], teams: [], teamIds: [] };
         state.sports.push(entry);
     }
     if (!entry.leagues.includes(league)) entry.leagues.push(league);
     return true;
+}
+
+/** 1.16.0: a stored or sent teamIds list, read defensively: entries for names in `teams`, in the sport's leagues, once each. */
+function keptIds(list, teams, def) {
+    const out = [];
+    for (const t of Array.isArray(list) ? list : []) {
+        if (!t || typeof t !== 'object' || typeof t.name !== 'string' || typeof t.espnId !== 'string' || !ESPN_ID_RE.test(t.espnId)) continue;
+        const name = teams.find(n => sameName(n, cleanName(t.name)));
+        const league = leaguesOf(t.league)[0];
+        if (!name || !league || !def.leagues.includes(league) || out.length >= MAX_TEAM_IDS) continue;
+        if (out.some(x => x.espnId === t.espnId && x.league === league)) continue;
+        out.push({ name, espnId: t.espnId, league });
+    }
+    return out;
 }
 
 /** A stored value read defensively: anything unreadable is dropped; a sport left without a league goes. */
@@ -111,7 +129,7 @@ function sanitise(stored) {
         for (const n of Array.isArray(s.teams) ? s.teams : []) {
             if (typeof n === 'string' && teams.length < MAX_TEAMS) addName(teams, cleanName(n).slice(0, MAX_NAME));
         }
-        state.sports.push({ sport: def.sport, leagues, teams });
+        state.sports.push({ sport: def.sport, leagues, teams, teamIds: keptIds(s.teamIds, teams, def) });
     }
     return state;
 }
@@ -161,7 +179,10 @@ function readState(db, userId, migrate = true) {
 }
 
 const copy = (state) => ({ spoilerFree: state.spoilerFree,
-    sports: state.sports.map(s => ({ sport: s.sport, leagues: [...s.leagues], teams: [...s.teams] })) });
+    sports: state.sports.map(s => {
+        const ids = (s.teamIds || []).filter(t => s.teams.includes(t.name)).map(t => ({ ...t }));
+        return { sport: s.sport, leagues: [...s.leagues], teams: [...s.teams], ...(ids.length ? { teamIds: ids } : {}) };
+    }) });
 
 /** The C-P / C-R view of a state. */
 function view(state) {
@@ -221,6 +242,20 @@ function checkNames(names) {
     if (list.length > MAX_TEAMS) throw bad('Too many teams for one sport');
     return list;
 }
+/** 1.16.0 (C-U): a sent teamIds list: [{ name, espnId, league }], each name one of the sport's `teams`; else a 400. */
+function checkIds(list, teams, def) {
+    if (!Array.isArray(list)) throw bad('teamIds must be a list');
+    if (list.length > MAX_TEAM_IDS) throw bad('Too many team ids for one sport');
+    for (const t of list) {
+        if (!t || typeof t !== 'object' || Array.isArray(t)) throw bad('Each team id must be an object');
+        if (Object.keys(t).some(k => !['name', 'espnId', 'league'].includes(k))) throw bad('Unknown team id field');
+        if (typeof t.espnId !== 'string' || !ESPN_ID_RE.test(t.espnId)) throw bad('espnId must be an ESPN team id (digits)');
+        if (typeof t.name !== 'string' || !teams.some(n => sameName(n, cleanName(t.name)))) throw bad('A team id must name one of the sport\'s teams');
+        const league = leaguesOf(t.league)[0];
+        if (!league || !def.leagues.includes(league)) throw bad('A team id\'s league is not part of its sport');
+    }
+    return keptIds(list, teams, def);
+}
 function checkObject(patch) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw bad('Expected an object');
     if (!Object.keys(patch).length) throw bad('Nothing to change');
@@ -252,7 +287,7 @@ function setFollows(userId, patch, db = getDb()) {
         sports = [];
         for (const s of patch.sports) {
             if (!s || typeof s !== 'object' || Array.isArray(s)) throw bad('Each sport must be an object');
-            if (Object.keys(s).some(k => !['sport', 'leagues', 'teams'].includes(k))) throw bad('Unknown sport field');
+            if (Object.keys(s).some(k => !['sport', 'leagues', 'teams', 'teamIds'].includes(k))) throw bad('Unknown sport field');
             const def = catalog.sport(s.sport);
             if (!def) throw bad('Unknown sport');
             if (sports.some(x => x.sport === def.sport)) throw bad('A sport is listed twice');
@@ -267,13 +302,17 @@ function setFollows(userId, patch, db = getDb()) {
             }
             if (!leagues.length && def.leagues.length === 1) leagues.push(def.leagues[0]);
             if (!leagues.length) throw bad('Choose at least one league');
-            sports.push({ sport: def.sport, leagues, teams: 'teams' in s ? checkNames(s.teams) : [] });
+            const teams = 'teams' in s ? checkNames(s.teams) : [];
+            sports.push({ sport: def.sport, leagues, teams, teamIds: 'teamIds' in s ? checkIds(s.teamIds, teams, def) : null });
         }
     }
     return db.transaction(() => {
         const next = readState(db, userId);
         if ('spoilerFree' in patch) next.spoilerFree = patch.spoilerFree;
-        if (sports) next.sports = sports;
+        // 1.16.0: a sport sent without teamIds keeps the stored ids of the names it still follows (an older app's save)
+        if (sports) next.sports = sports.map(s => ({ ...s, teamIds: s.teamIds
+            ?? (next.sports.find(x => x.sport === s.sport)?.teamIds || []).filter(t => s.teams.some(n => sameName(n, t.name)))
+                .map(t => ({ ...t, name: s.teams.find(n => sameName(n, t.name)) })) }));
         if (order) {
             const named = order.map(name => next.sports.find(s => s.sport === name)).filter(Boolean);
             next.sports = [...named, ...next.sports.filter(s => !named.includes(s))];
@@ -331,7 +370,11 @@ function update(userId, patch, db = getDb()) {
             const before = next.sports;
             next.sports = [];
             for (const league of leagues) if (!addLeague(next, league)) throw bad('Too many sports');
-            for (const s of next.sports) s.teams = before.find(b => b.sport === s.sport)?.teams || [];
+            for (const s of next.sports) {
+                const was = before.find(b => b.sport === s.sport);
+                s.teams = was?.teams || [];
+                s.teamIds = was?.teamIds || [];
+            }
         }
         for (const [league, names] of teams || []) {
             const entry = next.sports.find(s => s.leagues.includes(league));
@@ -343,9 +386,11 @@ function update(userId, patch, db = getDb()) {
             if (!next.sports.some(s => s.leagues.includes(page)) && !addLeague(next, page)) throw bad('Too many sports');
             next.sports.find(s => s.leagues.includes(page)).teams = [name];
         }
+        // 1.16.0: ids only for the names still followed (a C-P save replaces names; the ids of those kept stay)
+        for (const s of next.sports) s.teamIds = (s.teamIds || []).filter(t => s.teams.some(n => sameName(n, t.name)));
         write(db, userId, next);
         return view(next);
     })();
 }
 
-module.exports = { get, follows, update, setFollows, allLeagues, allTeams, view, PAGES, MAX_TEAMS };
+module.exports = { get, follows, update, setFollows, allLeagues, allTeams, view, readRow, ensureTable, PAGES, MAX_TEAMS, ESPN_ID_RE };

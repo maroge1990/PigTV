@@ -28,6 +28,7 @@ const { scheduled: scheduledDb, initSchema } = require('../db/recordingsDb');
 
 const KINDS = ['sport', 'series', 'team', 'game'];
 const GAME_ID_RE = /^espn:[a-z-]+\/[a-z0-9._-]+:\d{1,15}$/; // #234: a C-R card id
+const ESPN_ID_RE = /^\d{1,20}$/; // 1.16.0: an ESPN team id
 const { gameRuleSpent } = require('./gameRuleLife'); // #234: a game rule is spent 36 h after its game's start
 const SPORT_HOURS = 72;
 const SERIES_DAYS = 7;
@@ -109,6 +110,8 @@ function shape(r) {
         newOnly: r.new_only === 1, enabled: r.enabled === 1, createdAt: r.created_at, upcoming: pending,
         // #198 (additive): a team rule's sport, and who set the rule (shown in Recordings)
         sport: r.sport ?? null, createdBy: r.created_by ?? null, createdByName: makerName(r.created_by),
+        // 1.16.0 (additive): a team rule's ESPN team id (null: matched by name, as before)
+        ...(r.kind === 'team' ? { espnId: r.espn_id ?? null } : {}),
         // #234 (additive): a 'game' rule's game (the C-R card id); #380 (additive): its start and end, and whether it is
         // waiting for its listing, so the app's Coming up lists it at the game's time as "Waiting for a channel"
         ...(r.kind === 'game' ? { gameId: r.game_id ?? null, ...gameState(r, pending) } : {})
@@ -170,7 +173,7 @@ function validate(body = {}, { scheduled = null, now = Date.now() } = {}) {
     const post = minutes(body.postBufferMin, 180);
     if (pre === undefined || post === undefined) return { error: 'preBufferMin (0-60) and postBufferMin (0-180) must be whole minutes' };
     const rule = { kind, match, pre_buffer_min: pre, post_buffer_min: post, new_only: body.newOnly === true ? 1 : 0,
-        source_id: null, channel_item_id: null, channel_stable_id: null, channel_name: null, sport: null,
+        source_id: null, channel_item_id: null, channel_stable_id: null, channel_name: null, sport: null, espn_id: null, espn_league: null,
         game_id: game ? game.id : fromSchedule ? fromSchedule.id : null,
         game_start: fromSchedule ? fromSchedule.start : null, game_league: fromSchedule ? fromSchedule.league ?? null : null };
     if (game || fromSchedule) rule.sport = require('./sportCatalog').sportOf((game || fromSchedule).league);
@@ -178,6 +181,14 @@ function validate(body = {}, { scheduled = null, now = Date.now() } = {}) {
         const sport = require('./sportCatalog').sport(body.sport);
         if (!sport) return { error: 'a team rule needs sport, a catalogue sport' };
         rule.sport = sport.sport;
+        // 1.16.0: the team by its ESPN id (the name stays the rule's display name); an id needs its league
+        if (body.espnId !== undefined && body.espnId !== null) {
+            if (typeof body.espnId !== 'string' || !ESPN_ID_RE.test(body.espnId)) return { error: 'espnId must be an ESPN team id (digits)' };
+            const league = typeof body.league === 'string' ? require('./sportsClassify').canonicalLeague(body.league) : null;
+            if (!league || !sport.leagues.includes(league)) return { error: 'a team rule with espnId needs league, one of its sport\'s leagues' };
+            rule.espn_id = body.espnId;
+            rule.espn_league = league;
+        }
     }
     if (kind === 'series') {
         const sourceId = Number(body.sourceId);
@@ -214,16 +225,29 @@ function create(body, userId = null, { scheduled = null, now = Date.now() } = {}
             return { rule: get(one.id), existing: true };
         }
     }
-    if (db().prepare('SELECT COUNT(*) AS n FROM recording_rules').get().n >= MAX_RULES) return { error: `at most ${MAX_RULES} rules` };
-    const same = db().prepare(`SELECT id FROM recording_rules WHERE kind = ? AND lower(match) = lower(?) AND
+    const sameSql = `SELECT id FROM recording_rules WHERE kind = ? AND lower(match) = lower(?) AND
         COALESCE(source_id, 0) = COALESCE(?, 0) AND COALESCE(channel_stable_id, channel_item_id, '') = COALESCE(?, ?, '')
-        AND COALESCE(sport, '') = COALESCE(?, '') AND COALESCE(game_id, '') = COALESCE(?, '')`)
-        .get(rule.kind, rule.match, rule.source_id, rule.channel_stable_id, rule.channel_item_id, rule.sport, rule.game_id);
+        AND COALESCE(sport, '') = COALESCE(?, '') AND COALESCE(game_id, '') = COALESCE(?, '')`;
+    const sameArgs = [rule.kind, rule.match, rule.source_id, rule.channel_stable_id, rule.channel_item_id, rule.sport, rule.game_id];
+    // 1.16.0: a team is one rule per ESPN id (two teams of one name, Sydney FC in two leagues, are two rules). A team rule
+    // of that name with no id yet becomes this team's (it matched every team of the name; now the chosen one).
+    const same = rule.espn_id
+        ? db().prepare(`${sameSql} AND espn_id = ?`).get(...sameArgs, rule.espn_id)
+        : db().prepare(`${sameSql} AND (kind != 'team' OR espn_id IS NULL)`).get(...sameArgs)
+            || (rule.kind === 'team' ? db().prepare(sameSql).get(...sameArgs) : null);
     if (same) return { rule: get(same.id), existing: true };
+    if (rule.espn_id) {
+        const named = db().prepare(`${sameSql} AND espn_id IS NULL`).get(...sameArgs);
+        if (named) {
+            db().prepare('UPDATE recording_rules SET espn_id = ?, espn_league = ? WHERE id = ? AND espn_id IS NULL').run(rule.espn_id, rule.espn_league, named.id);
+            return { rule: get(named.id), existing: true };
+        }
+    }
+    if (db().prepare('SELECT COUNT(*) AS n FROM recording_rules').get().n >= MAX_RULES) return { error: `at most ${MAX_RULES} rules` };
     const info = db().prepare(`INSERT INTO recording_rules (kind, match, source_id, channel_item_id, channel_stable_id, channel_name,
-            pre_buffer_min, post_buffer_min, new_only, enabled, created_by, created_at, sport, game_id, game_start, game_league)
+            pre_buffer_min, post_buffer_min, new_only, enabled, created_by, created_at, sport, game_id, game_start, game_league, espn_id, espn_league)
         VALUES (@kind, @match, @source_id, @channel_item_id, @channel_stable_id, @channel_name, @pre_buffer_min, @post_buffer_min,
-            @new_only, 1, @created_by, @created_at, @sport, @game_id, @game_start, @game_league)`).run({ ...rule, created_by: userId, created_at: Date.now() });
+            @new_only, 1, @created_by, @created_at, @sport, @game_id, @game_start, @game_league, @espn_id, @espn_league)`).run({ ...rule, created_by: userId, created_at: Date.now() });
     wakeSportLoops();
     console.log(`[Rules] Rule #${info.lastInsertRowid} added: ${rule.kind} "${rule.match}"${rule.channel_name ? ` on ${rule.channel_name}` : ''}`);
     return { rule: get(info.lastInsertRowid) };
@@ -321,6 +345,22 @@ async function gameCandidates(rule, now, { games = null, events = null } = {}) {
     return teamCandidates(rule, now, { games: all.filter(g => g.league === game.league), events: airings, only: game.id });
 }
 
+/**
+ * 1.16.0: which side of a game is a team rule's team: `(side, game) -> bool`. With an ESPN id, in an ESPN game (id
+ * `espn:…`, whose sides carry ESPN's team ids): the side of that id, or by name for a side with no id. A game from
+ * another feed (AFLW, NRLW, Super Netball: their own ids, sportFeeds.js) and a rule with no id: by name as before (the
+ * side's name or an alias, folded as a person's name).
+ */
+function teamMatcher(rule) {
+    const person = require('./textFold').personKey;
+    const wanted = person(rule.match);
+    const byName = (c) => [c?.name, ...(c?.aliases || [])].some(a => typeof a === 'string' && person(a) === wanted);
+    const id = typeof rule.espn_id === 'string' && rule.espn_id ? rule.espn_id : null;
+    if (!id) return (c) => byName(c);
+    return (c, g) => (typeof g?.id === 'string' && g.id.startsWith('espn:') && c?.id !== undefined && c?.id !== null && String(c.id) !== ''
+        ? String(c.id) === id : byName(c));
+}
+
 async function teamCandidates(rule, now, { games = null, events = null, only = null } = {}) {
     const offered = require('./sportCatalog').sport(rule.sport)?.leagues || [];
     let leagues = offered;
@@ -330,12 +370,10 @@ async function teamCandidates(rule, now, { games = null, events = null, only = n
         if (mine && mine.length) leagues = mine.filter(l => offered.includes(l));
     } catch (e) { /* every league of the sport */ }
     const dashboard = require('./sportsDashboard');
-    const person = require('./textFold').personKey;
-    const wanted = person(rule.match);
+    const isTeam = teamMatcher(rule);
     const catalogue = games || (only ? [] : dashboard.store().catalog());
     const mine = only ? catalogue.filter(g => g.start > now - 12 * 3600 * 1000)
-        : catalogue.filter(g => leagues.includes(g.league) && g.start > now - 12 * 3600 * 1000 &&
-            (g.competitors || []).some(c => [c.name, ...(c.aliases || [])].some(a => person(a) === wanted)));
+        : catalogue.filter(g => leagues.includes(g.league) && g.start > now - 12 * 3600 * 1000 && (g.competitors || []).some(c => isTeam(c, g)));
     if (!mine.length) return [];
     const airings = events || (await require('./sportsEvents').eventsFor({ hours: SPORT_HOURS, now })).events;
     // Codex review of #296 (high): the nickname join sees the whole catalogue's teams, not only this team's games
@@ -726,4 +764,4 @@ function evaluateIfDue(now = Date.now()) {
     return evaluate({ now });
 }
 
-module.exports = { _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+module.exports = { teamMatcher, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };

@@ -139,6 +139,11 @@
     "route": "/api/sports/names?league=AFL",
     "status": 200
   },
+  "sports-names-search": {
+    "method": "GET",
+    "route": "/api/sports/names/search?q=coll",
+    "status": 200
+  },
   "sports-page-cricket": {
     "method": "GET",
     "route": "/api/sports/pages/cricket",

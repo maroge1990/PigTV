@@ -18,6 +18,7 @@
  *       account's own since 0391 (#193; the household's before)
  *   GET/PUT /api/sports/follows      (any user; 0391, C-U) -> { spoilerFree, sports: [{ sport, leagues, teams }] }, the account's
  *   GET /api/sports/catalog          (any user; 0391, C-U) -> { sports: [{ sport, leagues: [{ league, label, heading }] }] } what can be followed
+ *   GET /api/sports/names/search?q=  (any user; 1.16.0, C-U) -> { query, results: [{ name, espnId, league, sport, logo, kind }] }
  *   GET /api/sports/front            (any user; 0381, D-39) -> the Sport front page (services/sportFront.js)
  *   GET /api/sports/front/banners    (any user; #21, C-Z) -> a banner per follow (services/sportFrontBanners.js)
  *   GET /api/sports/pages/cricket    (any user; 0383, C-S) -> the Cricket page (services/sportPageCricket.js)
@@ -351,6 +352,71 @@ router.get('/names', async (req, res) => {
     } catch (err) {
         console.error('[Sports] names failed:', err.message);
         res.status(500).json({ error: 'Could not list the names' });
+    }
+});
+
+// 1.16.0 (C-U, Settings › Sport › Add favourite): names that can be followed across every catalogue league, from the
+// same sources as /names (the ESPN rosters the server keeps: every followed league's, kept by the fixture refresh, and
+// any /names has read; the collector's sides and players, with its spoiler rule), each with its ESPN team id where one
+// is known. Never asks ESPN itself: one search would otherwise ask for every catalogue league's roster. Teams first, then
+// people; a name starting with the text first.
+const SEARCH_MAX = 40;
+router.get('/names/search', async (req, res) => {
+    try {
+        const q = typeof req.query.q === 'string' ? req.query.q.replace(/\s+/g, ' ').trim() : '';
+        if (q.length < 2 || q.length > 60) return res.status(400).json({ error: 'q must be 2 to 60 characters' });
+        const catalog = require('../services/sportCatalog');
+        const fixtures = require('../services/sportsFixtures');
+        const { personKey } = require('../services/textFold');
+        const { registerLogo } = require('../services/logoCache');
+        const wanted = personKey(q);
+        if (!wanted) return res.json({ query: q, results: [] });
+        const leagues = catalog.SPORTS.flatMap(s => s.leagues);
+        const rosters = new Map(leagues.map(league => [league, fixtures.teamsOf(league)]));
+        let spoilerFree = true;
+        try { spoilerFree = require('../services/sportPagePrefs').follows(req.user.id).spoilerFree === true; } catch { spoilerFree = true; }
+        const withheld = spoilerFree || require('../services/sportPageState').delayOf(req.user.id) > 0;
+        const found = new Map(); // league + id (or name) -> result
+        const add = (league, name, espnId, logo, also = [], fromRoster = false) => {
+            if (typeof name !== 'string' || !name.trim() || name === 'TBD') return;
+            const clean = name.replace(/\s+/g, ' ').trim();
+            const key = personKey(clean);
+            // found by its name or ESPN's short name ("Man United"); listed by its name
+            const keys = [key, ...also.filter(a => typeof a === 'string').map(personKey)];
+            const hit = keys.find(k => k.startsWith(wanted)) || keys.find(k => k.includes(wanted));
+            if (!hit) return;
+            const id = espnId !== undefined && espnId !== null && /^\d{1,20}$/.test(String(espnId)) ? String(espnId) : null;
+            const k = `${league}\n${id ?? `n:${key}`}`;
+            // one row per team: a card's side joins its roster row by name (two roster teams of one name stay two)
+            const had = found.get(k) || [...found.values()].find(r => r.league === league && personKey(r.name) === key
+                && !(fromRoster && r.fromRoster && r.espnId && id && r.espnId !== id));
+            if (had) {
+                if (!had.espnId && id) { found.delete(`${league}\nn:${key}`); found.set(k, { ...had, espnId: id, logo: had.logo || logo || null }); }
+                else if (!had.logo && logo) had.logo = logo;
+                return;
+            }
+            const sport = catalog.sportOf(league);
+            found.set(k, { name: clean, espnId: id, league, sport, logo: logo || null, kind: catalog.followsOf(sport), _key: hit, fromRoster });
+        };
+        for (const [league, roster] of rosters) for (const t of roster || []) add(league, t?.displayName, t?.id, t?.logo, [t?.shortDisplayName], true);
+        const dashboard = require('../services/sportsDashboard');
+        for (const g of dashboard.store().catalog()) {
+            if (!catalog.sportOf(g.league)) continue;
+            // an ESPN game's sides carry ESPN team ids; another feed's (AFLW, NRLW...) are its own: no espnId
+            const espnGame = typeof g.id === 'string' && g.id.startsWith('espn:');
+            for (const c of g.competitors || []) add(g.league, c.name, espnGame ? c.id : null, c.logo, Array.isArray(c.aliases) ? c.aliases : []);
+            for (const p of dashboard.playersFor(g, withheld) || []) add(g.league, p, null, null);
+        }
+        const order = new Map(leagues.map((l, i) => [l, i]));
+        const results = [...found.values()].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'team' ? -1 : 1)
+            || (a._key.startsWith(wanted) ? 0 : 1) - (b._key.startsWith(wanted) ? 0 : 1)
+            || a.name.localeCompare(b.name) || (order.get(a.league) ?? 999) - (order.get(b.league) ?? 999))
+            .slice(0, SEARCH_MAX)
+            .map(({ _key, fromRoster, logo, ...r }) => ({ ...r, logo: logo ? registerLogo(logo) : null }));
+        res.json({ query: q, results });
+    } catch (err) {
+        console.error('[Sports] names search failed:', err.message);
+        res.status(500).json({ error: 'Could not search the names' });
     }
 });
 

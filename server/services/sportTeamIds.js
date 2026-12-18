@@ -1,0 +1,162 @@
+/**
+ * 1.16.0: ESPN team ids for the follows and team rules saved by name before 1.16.0. The name stays (display only, never
+ * rewritten or removed); the id is added beside it: `teamIds` in a sport_follows value (sportPagePrefs, C-U) and
+ * recording_rules.espn_id / espn_league for a 'team' rule (recordingRules.teamMatcher books the games of that id).
+ *
+ * A name gets an id only when a league roster (sportsFixtures.teamsOf, else rosterFor) names exactly the teams it
+ * stands for: a follow takes every roster team of that name in its followed leagues (one name in two leagues stays both,
+ * as its name match was); a rule takes the id only when the name is one team (one id) in the leagues it books from, else
+ * it keeps its name match. Unmatched rows are counted, never named, in the log.
+ *
+ * Safe to run at every start: it only fills what is missing (idempotent); the rosters are read first and every write is
+ * one transaction that re-reads each row and changes it only if it is still as read (rollback-safe: older builds ignore
+ * the new field and columns and keep matching by name).
+ */
+const { getDb } = require('../db/sqlite');
+
+const personKey = (s) => require('./textFold').personKey(s);
+
+/** The roster teams `name` stands for in one league's roster: by ESPN's display name or short display name. */
+function teamsNamed(roster, name) {
+    const key = personKey(name);
+    if (!key) return [];
+    return (roster || []).filter(t => t && t.id !== undefined && t.id !== null && /^\d{1,20}$/.test(String(t.id))
+        && [t.displayName, t.shortDisplayName].some(n => typeof n === 'string' && personKey(n) === key));
+}
+
+/** [{ espnId, league }] for `name` across `leagues` (each id once, in league order). */
+function idsFor(name, leagues, rosterOf) {
+    const out = [];
+    for (const league of leagues) {
+        for (const t of teamsNamed(rosterOf(league), name)) {
+            const espnId = String(t.id);
+            if (!out.some(x => x.espnId === espnId && x.league === league)) out.push({ espnId, league });
+        }
+    }
+    return out;
+}
+
+/** The leagues a team rule books from: its maker's followed leagues of its sport, else all of the sport's (teamCandidates). */
+function ruleLeagues(rule, followsOf) {
+    const offered = require('./sportCatalog').sport(rule.sport)?.leagues || [];
+    try {
+        const mine = rule.created_by === null || rule.created_by === undefined ? null
+            : followsOf(rule.created_by)?.sports?.find(s => s.sport === rule.sport)?.leagues;
+        if (mine && mine.length) return mine.filter(l => offered.includes(l));
+    } catch { /* every league of the sport */ }
+    return offered;
+}
+
+function parse(value) {
+    try { const v = JSON.parse(value); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
+}
+
+/**
+ * Work out the ids (reads only). `rosterOf(league)` -> roster array. Returns { rules: [{ id, match, espnId, league }],
+ * follows: [{ userId, value, next }], counts }.
+ */
+function plan(db, rosterOf) {
+    const prefs = require('./sportPagePrefs');
+    const counts = { matched: 0, unmatched: 0 };
+    const rules = [];
+    let ruleRows = [];
+    try { ruleRows = db.prepare(`SELECT * FROM recording_rules WHERE kind = 'team' AND espn_id IS NULL`).all(); } catch { ruleRows = []; }
+    for (const r of ruleRows) {
+        const ids = idsFor(r.match, ruleLeagues(r, (id) => prefs.follows(id, db)), rosterOf);
+        const distinct = [...new Set(ids.map(x => x.espnId))];
+        if (distinct.length === 1) { rules.push({ id: r.id, match: r.match, espnId: distinct[0], league: ids[0].league }); counts.matched++; }
+        else counts.unmatched++;
+    }
+    const follows = [];
+    let rows = [];
+    try { rows = db.prepare('SELECT user_id, value FROM sport_follows').all(); } catch { rows = []; }
+    for (const row of rows) {
+        const stored = parse(row.value);
+        if (!stored || !Array.isArray(stored.sports)) continue;
+        const next = JSON.parse(row.value);
+        let view = [];
+        try { view = prefs.follows(row.user_id, db).sports; } catch { view = []; }
+        let changed = false;
+        next.sports.forEach((s, i) => {
+            if (!s || typeof s !== 'object' || !Array.isArray(s.teams) || !s.teams.length) return;
+            // its followed leagues as the server reads them (sanitised: canonical names, an old name's new leagues)
+            const sport = require('./sportCatalog').sport(s.sport)?.sport;
+            const leagues = view.find(x => x.sport === sport)?.leagues || [];
+            const have = Array.isArray(s.teamIds) ? s.teamIds.filter(t => t && typeof t === 'object') : [];
+            const add = [];
+            for (const name of s.teams) {
+                if (typeof name !== 'string' || !name.trim()) continue;
+                if (have.some(t => typeof t.name === 'string' && t.name.toLowerCase() === name.toLowerCase())) continue;
+                const ids = idsFor(name, leagues, rosterOf);
+                if (ids.length) { for (const x of ids) add.push({ name, ...x }); counts.matched++; }
+                else counts.unmatched++;
+            }
+            if (add.length) { next.sports[i] = { ...s, teamIds: [...have, ...add] }; changed = true; }
+        });
+        if (changed) follows.push({ userId: row.user_id, value: row.value, next: JSON.stringify(next) });
+    }
+    return { rules, follows, counts };
+}
+
+/** Apply a plan in one transaction; a row changed since it was read is left for the next run. Returns rows written. */
+function apply(db, { rules, follows }) {
+    return db.transaction(() => {
+        let written = 0;
+        for (const r of rules) {
+            written += db.prepare(`UPDATE recording_rules SET espn_id = ?, espn_league = ? WHERE id = ? AND kind = 'team' AND espn_id IS NULL AND match = ?`)
+                .run(r.espnId, r.league, r.id, r.match).changes;
+        }
+        for (const f of follows) {
+            written += db.prepare('UPDATE sport_follows SET value = ? WHERE user_id = ? AND value = ?').run(f.next, f.userId, f.value).changes;
+        }
+        return written;
+    })();
+}
+
+/**
+ * Run once (start-up). `fetchRoster(league)` is asked only for a league with no kept roster (default rosterFor, which
+ * reads ESPN only while fixtures are on). Never throws.
+ */
+async function migrate({ db = getDb(), fetchRoster = null, log = console.log } = {}) {
+    try {
+        const fixtures = require('./sportsFixtures');
+        const fetch = fetchRoster || ((league) => fixtures.rosterFor(league, { db }));
+        // the leagues any unmigrated row needs, read first so the plan itself is synchronous
+        const first = plan(db, () => []);
+        if (!first.counts.unmatched) return { matched: 0, unmatched: 0, written: 0 };
+        const leagues = new Set(require('./sportCatalog').SPORTS.flatMap(s => s.leagues));
+        const rosters = new Map();
+        for (const league of leagues) {
+            let roster = fixtures.teamsOf(league, db);
+            if (!roster.length && fixtures.ESPN_LEAGUE_PATHS[league]) {
+                if (!neededLeague(db, league)) continue;
+                try { roster = await fetch(league) || []; } catch { roster = []; }
+            }
+            rosters.set(league, roster);
+        }
+        const p = plan(db, (league) => rosters.get(league) || []);
+        const written = apply(db, p);
+        if (p.counts.matched || p.counts.unmatched) log(`[Sports] Team ids: ${p.counts.matched} matched, ${p.counts.unmatched} kept by name`);
+        return { ...p.counts, written };
+    } catch (err) {
+        console.warn('[Sports] Team ids not added:', err.message);
+        return { matched: 0, unmatched: 0, written: 0, error: true };
+    }
+}
+
+/** Whether some unmigrated follow or team rule could read `league` (so its roster is worth fetching). */
+function neededLeague(db, league) {
+    const sport = require('./sportCatalog').sportOf(league);
+    try {
+        if (db.prepare(`SELECT 1 FROM recording_rules WHERE kind = 'team' AND espn_id IS NULL AND sport = ? LIMIT 1`).get(sport)) return true;
+    } catch { /* no rules table */ }
+    try {
+        for (const row of db.prepare('SELECT value FROM sport_follows').all()) {
+            const v = parse(row.value);
+            if ((v?.sports || []).some(s => Array.isArray(s?.leagues) && s.leagues.includes(league) && Array.isArray(s.teams) && s.teams.length)) return true;
+        }
+    } catch { /* no follows table */ }
+    return false;
+}
+
+module.exports = { migrate, plan, apply, idsFor, teamsNamed };

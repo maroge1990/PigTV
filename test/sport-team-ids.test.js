@@ -1,0 +1,277 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { once } = require('node:events');
+const express = require('express');
+
+// 1.16.0: follows and team rules carry ESPN team ids beside their names. A team rule with an id books the games of that
+// team only (two teams of one name, Sydney FC in the A-League and the A-League Women, are told apart); the start-up
+// migration (services/sportTeamIds.js) adds ids to older rows from the league rosters, and books exactly the same games as
+// before for every fixture here (the golden test). The old code has no ids: its Sydney FC rule books both teams' games.
+const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-team-ids-')));
+fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
+fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
+fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
+process.env.PIGTV_SPORT_FIXTURES = '0'; // no ESPN: rosters come from the kept table only
+process.chdir(sandbox);
+
+const load = p => require(path.join(sandbox, 'server', p));
+load('services/sportsEvents')._buildInline(true);
+const db = load('db');
+const auth = load('auth');
+const sqlite = load('db/sqlite');
+const sportsEvents = load('services/sportsEvents');
+const dashboard = load('services/sportsDashboard');
+const prefs = load('services/sportPagePrefs');
+const teamIds = load('services/sportTeamIds');
+const { scheduled, initSchema } = load('db/recordingsDb');
+
+const H = 60 * 60 * 1000;
+const NOW = Date.now();
+let source, server, base, token, user;
+
+const side = (id, name, short) => ({ id, name, aliases: [...new Set([name, short].filter(Boolean))], logo: null });
+const game = (id, league, start, a, b) => ({ id, league, start, end: null, title: `${a.name} v ${b.name}`, session: null, circuit: null, format: null,
+    competitors: [a, b], snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } });
+const MU = side('360', 'Manchester United', 'Man United');
+const MC = side('382', 'Manchester City', 'Man City');
+const ARS = side('359', 'Arsenal', 'Arsenal');
+const CHE = side('363', 'Chelsea', 'Chelsea');
+const SYD = side('11001', 'Sydney FC', 'Sydney');
+const MV = side('11002', 'Melbourne Victory', 'Melbourne V');
+const SYDW = side('21001', 'Sydney FC', 'Sydney');
+const WSW = side('21002', 'Western Sydney Wanderers', 'WS Wanderers');
+const WOK = side('99901', 'Woking', 'Woking'); // not in any roster: stays matched by name
+const roster = (...teams) => teams.map(t => ({ id: t.id, displayName: t.name, shortDisplayName: t.aliases[1] || t.name, name: t.name, logo: `https://a.espncdn.com/i/teamlogos/${t.id}.png` }));
+
+const GAMES = [
+    [game('espn:soccer/eng.1:1', 'EPL', NOW + 2 * H, MU, MC), 'EPL: Manchester United v Manchester City', 'ff'],
+    [game('espn:soccer/eng.1:2', 'EPL', NOW + 8 * H, ARS, CHE), 'EPL: Arsenal v Chelsea', 'ff'],
+    [game('espn:soccer/eng.1:3', 'EPL', NOW + 14 * H, MC, ARS), 'EPL: Manchester City v Arsenal', 'ff2'],
+    [game('espn:soccer/eng.fa:4', 'FA Cup', NOW + 20 * H, WOK, MU), 'FA Cup: Woking v Manchester United', 'ff'],
+    [game('espn:soccer/aus.1:5', 'A-League', NOW + 26 * H, SYD, MV), 'A-League: Sydney FC v Melbourne Victory', 'ff2'],
+    [game('espn:soccer/aus.w.1:6', 'A-League Women', NOW + 32 * H, SYDW, WSW), 'A-League Women: Sydney FC v Western Sydney Wanderers', 'ff']
+];
+
+async function call(method, url, body) {
+    const r = await fetch(base + url, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, body: await r.json().catch(() => null) };
+}
+function keepRoster(league, teams) {
+    sqlite.getDb().prepare('INSERT OR REPLACE INTO sport_fixture_teams (league, data, updated_at) VALUES (?, ?, ?)').run(league, JSON.stringify(teams), Date.now());
+}
+/** What each rule has booked: rule id -> its schedules' game ids, sorted. */
+function booked() {
+    const out = {};
+    for (const s of scheduled.listUpcoming().filter(x => x.rule_id)) (out[s.rule_id] ||= []).push(s.sport_game_id);
+    for (const k of Object.keys(out)) out[k].sort();
+    return out;
+}
+function clearBookings() {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM scheduled_recordings WHERE rule_id IS NOT NULL').run();
+    d.prepare('DELETE FROM recording_rule_hits').run();
+}
+const FOLLOW = { sport: 'Football', leagues: ['EPL', 'FA Cup', 'A-League', 'A-League Women'], teams: ['Man United', 'Manchester City', 'Arsenal', 'Woking', 'Sydney FC'] };
+
+before(async () => {
+    initSchema();
+    source = await db.sources.create({ type: 'm3u', name: 'Strong8K', url: 'http://provider.invalid/get.php?username=u&password=p' });
+    const d = sqlite.getDb();
+    const item = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden, stream_url)
+                            VALUES (?, ?, ?, 'live', ?, 'Sport', ?, ?, ?, 0, ?)`);
+    item.run(`${source.id}:pos_1`, source.id, 'pos_1', 'Optus 1', 1, 'ff', 'ff', 'http://provider.invalid/1.ts');
+    item.run(`${source.id}:pos_2`, source.id, 'pos_2', 'Optus 2', 2, 'ff2', 'ff2', 'http://provider.invalid/2.ts');
+    const prog = d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const [g, title, ch] of GAMES) prog.run(ch, source.id, g.start - 10 * 60000, g.start + 2 * H, title, '["Sport"]', 8, null);
+    user = await db.users.create({ username: 'mark', role: 'admin' });
+    token = auth.generateToken(user);
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+    dashboard.store().ingest(GAMES.map(x => x[0]), NOW - 1000);
+    keepRoster('EPL', roster(MU, MC, ARS, CHE));
+    keepRoster('FA Cup', roster(MU, MC, ARS, CHE));
+    keepRoster('A-League', roster(SYD, MV));
+    keepRoster('A-League Women', roster(SYDW, WSW));
+    sportsEvents.reset();
+    const app = express();
+    app.use(express.json());
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/sports', auth.streamAuth, load('routes/sports'));
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => {
+    server?.closeAllConnections?.();
+    server?.close();
+    try { sportsEvents.shutdown(); } catch { /* never started */ }
+    try { sqlite.getDb().close(); } catch { /* already closed */ }
+    process.chdir(os.tmpdir());
+    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
+    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+});
+
+/** Name-only team rules as an older server made them (no espn_id). */
+function oldRules() {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM recording_rules').run();
+    const ins = d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', ?, 1, ?, ?, 'Football')`);
+    return Object.fromEntries(['Man United', 'Manchester City', 'Arsenal', 'Woking', 'Sydney FC'].map(m => [m, Number(ins.run(m, user.id, NOW).lastInsertRowid)]));
+}
+
+test('GOLDEN: the migration adds ids and books exactly the same games for every fixture (similar names, an unmatched name)', async () => {
+    const rules = load('services/recordingRules');
+    const ids = oldRules();
+    clearBookings();
+    await rules.evaluate({ fresh: true });
+    const beforeMigration = booked();
+    assert.deepEqual(Object.values(beforeMigration).flat().sort(), GAMES.map(x => x[0].id).sort(), 'every fixture joined and booked once');
+    assert.ok(!(beforeMigration[ids['Manchester City']] || []).includes('espn:soccer/eng.fa:4'), 'Man City is not Man United');
+    const logs = [];
+    const result = await teamIds.migrate({ db: sqlite.getDb(), log: (l) => logs.push(l) });
+    const d = sqlite.getDb();
+    const row = (m) => d.prepare('SELECT match, espn_id, espn_league FROM recording_rules WHERE id = ?').get(ids[m]);
+    assert.deepEqual(row('Man United'), { match: 'Man United', espn_id: '360', espn_league: 'EPL' });
+    assert.deepEqual(row('Manchester City'), { match: 'Manchester City', espn_id: '382', espn_league: 'EPL' });
+    assert.equal(row('Woking').espn_id, null, 'in no roster: kept by name');
+    assert.equal(row('Sydney FC').espn_id, null, 'two teams of the name: kept by name (it books both, as before)');
+    assert.ok(result.matched >= 3 && result.unmatched >= 2, JSON.stringify(result));
+    assert.equal(logs.length, 1);
+    assert.match(logs[0], /^\[Sports\] Team ids: \d+ matched, \d+ kept by name$/, 'counts only, never a name');
+    clearBookings();
+    await rules.evaluate({ fresh: true });
+    assert.deepEqual(booked(), beforeMigration, 'the same games are booked after the migration');
+});
+
+test('migration: idempotent, names untouched, follows gain teamIds beside their names; a row changed meanwhile is left', async () => {
+    const d = sqlite.getDb();
+    oldRules();
+    prefs.setFollows(user.id, { sports: [FOLLOW] });
+    const rawBefore = JSON.parse(prefs.readRow(d, user.id));
+    await teamIds.migrate({ db: d, log: () => {} });
+    const once1 = { rules: d.prepare('SELECT * FROM recording_rules ORDER BY id').all(), follows: prefs.readRow(d, user.id) };
+    const second = await teamIds.migrate({ db: d, log: () => {} });
+    assert.equal(second.written, 0, 'a second run writes nothing');
+    assert.deepEqual({ rules: d.prepare('SELECT * FROM recording_rules ORDER BY id').all(), follows: prefs.readRow(d, user.id) }, once1);
+    const raw = JSON.parse(once1.follows);
+    assert.deepEqual(raw.sports[0].teams, rawBefore.sports[0].teams, 'names never rewritten or removed');
+    assert.deepEqual(raw.sports[0].leagues, rawBefore.sports[0].leagues);
+    const f = prefs.follows(user.id).sports[0];
+    assert.deepEqual(f.teamIds, [
+        { name: 'Man United', espnId: '360', league: 'EPL' }, { name: 'Man United', espnId: '360', league: 'FA Cup' },
+        { name: 'Manchester City', espnId: '382', league: 'EPL' }, { name: 'Manchester City', espnId: '382', league: 'FA Cup' },
+        { name: 'Arsenal', espnId: '359', league: 'EPL' }, { name: 'Arsenal', espnId: '359', league: 'FA Cup' },
+        { name: 'Sydney FC', espnId: '11001', league: 'A-League' }, { name: 'Sydney FC', espnId: '21001', league: 'A-League Women' }],
+        'a follow is every team of its name in its leagues (both Sydney FCs); Woking has none');
+    // rollback-safe: the stored value read as an older build reads it (sports/leagues/teams) is unchanged
+    const older = (v) => v.sports.map(s => ({ sport: s.sport, leagues: s.leagues, teams: s.teams }));
+    assert.deepEqual(older(raw), older(rawBefore));
+    // a plan whose row changed before it was applied leaves that row for the next run
+    oldRules();
+    const plan = teamIds.plan(d, (league) => JSON.parse(d.prepare('SELECT data FROM sport_fixture_teams WHERE league = ?').get(league)?.data || '[]'));
+    d.prepare(`UPDATE recording_rules SET match = 'Arsenal FC' WHERE match = 'Arsenal'`).run();
+    teamIds.apply(d, plan);
+    assert.equal(d.prepare(`SELECT espn_id FROM recording_rules WHERE match = 'Arsenal FC'`).get().espn_id, null);
+    assert.equal(d.prepare(`SELECT espn_id FROM recording_rules WHERE match = 'Man United'`).get().espn_id, '360');
+});
+
+test('a team rule with an espnId books that team only: the A-League Sydney FC, never the A-League Women one (old code: both)', async () => {
+    const rules = load('services/recordingRules');
+    sqlite.getDb().prepare('DELETE FROM recording_rules').run();
+    clearBookings();
+    const bad = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football', espnId: '11001' });
+    assert.equal(bad.status, 400, 'an id needs its league');
+    assert.equal((await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football', espnId: 'x1', league: 'A-League' })).status, 400);
+    assert.equal((await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football', espnId: '11001', league: 'NBA' })).status, 400);
+    const men = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football', espnId: '11001', league: 'A-League' });
+    assert.equal(men.status, 201, JSON.stringify(men.body));
+    assert.equal(men.body.espnId, '11001');
+    const women = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football', espnId: '21001', league: 'A-League Women' });
+    assert.equal(women.status, 201, 'another team of the same name is its own rule');
+    assert.notEqual(women.body.id, men.body.id);
+    await rules.evaluate({ fresh: true });
+    const b = booked();
+    assert.deepEqual(b[men.body.id], ['espn:soccer/aus.1:5']);
+    assert.deepEqual(b[women.body.id], ['espn:soccer/aus.w.1:6']);
+    // a name-only rule made by an older app is adopted by the first id rule of its name, not doubled
+    sqlite.getDb().prepare('DELETE FROM recording_rules').run();
+    const named = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Arsenal', sport: 'Football' });
+    assert.equal(named.body.espnId, null);
+    const adopt = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Arsenal', sport: 'Football', espnId: '359', league: 'EPL' });
+    assert.equal(adopt.body.id, named.body.id);
+    assert.equal(adopt.body.espnId, '359');
+    assert.equal((await call('POST', '/api/recordings/rules', { kind: 'team', match: 'arsenal', sport: 'Football' })).body.id, named.body.id,
+        'an older app asking again by name finds the same rule');
+});
+
+test('teamMatcher: by id (a side without one falls back to its name); without an id by name, as before', () => {
+    const { teamMatcher } = load('services/recordingRules');
+    const byId = teamMatcher({ match: 'Sydney FC', espn_id: '11001' });
+    assert.equal(byId({ name: 'Sydney FC', aliases: [] }, { id: 'espn:soccer/aus.1:5' }), true, 'a side with no id: by name');
+    assert.equal(byId(SYDW, { id: 'espn:soccer/aus.w.1:6' }), false, 'the other Sydney FC, in an ESPN game');
+    assert.equal(byId(SYD, { id: 'espn:soccer/aus.1:5' }), true);
+    assert.equal(byId({ id: '77', name: 'Sydney FC', aliases: [] }, { id: 'cd:123' }), true,
+        'another feed\'s game: its sides\' ids are not ESPN\'s, so by name');
+    const byName = teamMatcher({ match: 'Man United' });
+    assert.equal(byName(MU, { id: 'espn:soccer/eng.1:1' }), true);
+    assert.equal(byName(MC, { id: 'espn:soccer/eng.1:1' }), false);
+});
+
+test('PUT /follows: teamIds checked and saved; a save without teamIds keeps the ids of the names it still follows', async () => {
+    const put = (body) => call('PUT', '/api/sports/follows', body);
+    const sport = { sport: 'Football', leagues: ['A-League', 'A-League Women'], teams: ['Sydney FC'] };
+    assert.equal((await put({ sports: [{ ...sport, teamIds: [{ name: 'Arsenal', espnId: '359', league: 'EPL' }] }] })).status, 400, 'a name not followed');
+    assert.equal((await put({ sports: [{ ...sport, teamIds: [{ name: 'Sydney FC', espnId: '11001', league: 'NBA' }] }] })).status, 400, 'a league of another sport');
+    assert.equal((await put({ sports: [{ ...sport, teamIds: [{ name: 'Sydney FC', espnId: 'abc', league: 'A-League' }] }] })).status, 400);
+    assert.equal((await put({ sports: [{ ...sport, teamIds: [{ name: 'Sydney FC', espnId: '1', league: 'A-League', x: 1 }] }] })).status, 400);
+    const saved = await put({ sports: [{ ...sport, teamIds: [{ name: 'sydney fc', espnId: '11001', league: 'A-League' }] }] });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.deepEqual(saved.body.sports[0].teamIds, [{ name: 'Sydney FC', espnId: '11001', league: 'A-League' }]);
+    // an older app saves names only: the ids of the names kept stay; a name dropped loses its ids
+    const older = await put({ sports: [{ sport: 'Football', leagues: ['A-League'], teams: ['Sydney FC', 'Arsenal'] }] });
+    assert.deepEqual(older.body.sports[0].teamIds, [{ name: 'Sydney FC', espnId: '11001', league: 'A-League' }]);
+    const dropped = await put({ sports: [{ sport: 'Football', leagues: ['A-League'], teams: ['Arsenal'] }] });
+    assert.equal(dropped.body.sports[0].teamIds, undefined, 'no ids: the field is left out (older apps read the frozen shape)');
+    // the C-P view (apps up to 90) keeps the ids of kept names too
+    await put({ sports: [{ sport: 'Football', leagues: ['A-League'], teams: ['Sydney FC'], teamIds: [{ name: 'Sydney FC', espnId: '11001', league: 'A-League' }] }] });
+    prefs.update(user.id, { sports: ['A-League', 'EPL'] });
+    assert.deepEqual(prefs.follows(user.id).sports[0].teamIds, [{ name: 'Sydney FC', espnId: '11001', league: 'A-League' }]);
+});
+
+test('GET /names/search: 2-60 characters, across leagues, teams before people, one row per team (same name, two leagues), ids and logo handles', async () => {
+    assert.equal((await call('GET', '/api/sports/names/search?q=s')).status, 400);
+    assert.equal((await call('GET', '/api/sports/names/search?q=%20s%20')).status, 400, 'trimmed');
+    assert.equal((await call('GET', `/api/sports/names/search?q=${'x'.repeat(61)}`)).status, 400);
+    const r = await call('GET', '/api/sports/names/search?q=sydney');
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const rows = r.body.results.map(x => [x.name, x.league, x.espnId, x.kind, x.sport]);
+    assert.deepEqual(rows.slice(0, 3), [
+        ['Sydney FC', 'A-League', '11001', 'team', 'Football'],
+        ['Sydney FC', 'A-League Women', '21001', 'team', 'Football'],
+        ['Western Sydney Wanderers', 'A-League Women', '21002', 'team', 'Football']], 'names starting with the text first');
+    assert.match(r.body.results[0].logo, /^\/api\/logo\//, 'an opaque same-origin handle, never the ESPN address');
+    const man = await call('GET', '/api/sports/names/search?q=man%20u');
+    assert.deepEqual(man.body.results.map(x => [x.name, x.league]), [['Manchester United', 'EPL'], ['Manchester United', 'FA Cup']]);
+});
+
+test('GET /names/search: people after teams, capped at 40; tennis players withheld while results are hidden', async () => {
+    const t1 = { id: 'espn:tennis/atp:1', league: 'ATP Tour', start: NOW - H, end: null, title: 'Zverev v Sinner', session: null, circuit: null, format: null,
+        competitors: [{ id: '3001', name: 'Alexander Zverev', aliases: ['Alexander Zverev'] }, { id: '3002', name: 'Jannik Sinner', aliases: ['Jannik Sinner'] }],
+        snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } };
+    dashboard.store().ingest([t1], Date.now());
+    const many = Array.from({ length: 50 }, (_, i) => ({ id: String(500 + i), displayName: `Zed United ${String(i).padStart(2, '0')}`, shortDisplayName: `Zed ${i}` }));
+    keepRoster('Championship', many);
+    const r = await call('GET', '/api/sports/names/search?q=ze');
+    assert.equal(r.body.results.length, 40, 'capped');
+    assert.ok(r.body.results.every(x => x.kind === 'team'), 'teams fill the cap before people');
+    const p = await call('GET', '/api/sports/names/search?q=zverev');
+    assert.deepEqual(p.body.results.map(x => [x.name, x.kind]), [['Alexander Zverev', 'person']]);
+    // the same spoiler rule as /names: who a tennis card lists is only what was known before any result (playersFor)
+    const withheld = dashboard.playersFor(t1, true) || [];
+    const shown = (await call('GET', '/api/sports/names/search?q=sinner')).body.results.map(x => x.name);
+    for (const n of shown) assert.ok(t1.competitors.some(c => c.name === n) || withheld.includes(n), 'never a name /names would withhold');
+});

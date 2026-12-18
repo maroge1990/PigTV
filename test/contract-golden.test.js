@@ -404,7 +404,7 @@ const scheduledSnap = { state: 'scheduled', progress: {}, scores: null, situatio
 test('follows, catalog, names, suggestions and the front page (sports, follows, onAir, a recording that loses its clash)', async () => {
     const follows = { sports: [
         { sport: 'American football', leagues: ['NFL'], teams: ['Green Bay Packers'] },
-        { sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] },
+        { sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'], teamIds: [{ name: 'Collingwood', espnId: '1', league: 'AFL' }] }, // 1.16.0
         { sport: 'Motorsport', leagues: ['F1'], teams: ['Oscar Piastri'] },
         { sport: 'Rugby union', leagues: ['Six Nations'], teams: ['Ireland'] },
         { sport: 'Cricket', leagues: ['Cricket'], teams: ['Australia'] }] };
@@ -463,6 +463,9 @@ test('follows, catalog, names, suggestions and the front page (sports, follows, 
         .run('AFL', JSON.stringify((fx('espn/teams-afl.json').sports?.[0]?.leagues?.[0]?.teams || []).map(t => t.team || t)), Date.now());
     const names = await get('sports-names', '/api/sports/names?league=AFL');
     assert.ok(names.names.length > 1, JSON.stringify(names));
+    // 1.16.0 (C-U `sportTeamIds`): the cross-sport search Add favourite reads
+    const search = await get('sports-names-search', '/api/sports/names/search?q=coll');
+    assert.ok(search.results.some(r => r.name === 'Collingwood' && r.league === 'AFL' && r.espnId), JSON.stringify(search));
     const suggestions = await get('sports-suggestions', '/api/sports/suggestions');
     assert.ok(suggestions.suggestions.some(s => s.league === 'Rugby World Cup'), JSON.stringify(suggestions));
 });

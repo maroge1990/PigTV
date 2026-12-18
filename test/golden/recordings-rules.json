@@ -2,7 +2,7 @@
   {
     "channelId": "1010",
     "channelName": "AU| FOX FOOTY HD",
-    "createdAt": 1793491140000,
+    "createdAt": 1793490900000,
     "createdBy": 2,
     "createdByName": "owner",
     "enabled": true,
@@ -20,7 +20,7 @@
   {
     "channelId": null,
     "channelName": null,
-    "createdAt": 1793491140000,
+    "createdAt": 1793490900000,
     "createdBy": 2,
     "createdByName": "owner",
     "enabled": true,
@@ -38,10 +38,11 @@
   {
     "channelId": null,
     "channelName": null,
-    "createdAt": 1793491140000,
+    "createdAt": 1793490900000,
     "createdBy": 2,
     "createdByName": "owner",
     "enabled": true,
+    "espnId": null,
     "id": 3,
     "kind": "team",
     "match": "Green Bay Packers",

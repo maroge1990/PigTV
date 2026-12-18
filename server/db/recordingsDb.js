@@ -211,6 +211,12 @@ function initSchema() {
     try {
         db.exec('ALTER TABLE recording_rules ADD COLUMN sport TEXT');
     } catch (e) { /* already present */ }
+    // 1.16.0: a 'team' rule's ESPN team id and the league it was chosen in (the match name stays, display only): the
+    // rule books the games of that id (recordingRules.teamCandidates). Additive: older builds ignore both and keep
+    // matching by name. Filled for older rules by services/sportTeamIds.js where the name maps to one team.
+    for (const col of ['espn_id TEXT', 'espn_league TEXT']) {
+        try { db.exec(`ALTER TABLE recording_rules ADD COLUMN ${col}`); } catch (e) { /* already present */ }
+    }
     // #234: a 'game' rule's ESPN game (C-R card id): that one game, scheduled once the guide lists it.
     try {
         db.exec('ALTER TABLE recording_rules ADD COLUMN game_id TEXT');

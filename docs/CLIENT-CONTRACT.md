@@ -1287,6 +1287,29 @@ account follows nothing; only the server's owner (its first admin account) takes
   outside the catalogue). Football knows every competition a club has fixtures in; other sports only those some
   account follows.
 - A server before 0391 answers 404 to `/api/sports/follows` and `/catalog`: send them only with this flag.
+- **ESPN team ids (1.16.0). Flag: `sportTeamIds`.** Additive; a client without the flag sends none of the below.
+  - `GET /follows`: a sport entry carries `teamIds: [{ name, espnId, league }]` when any of its names has one (left out
+    otherwise; `teams` is unchanged). A name with entries is that ESPN team, or those teams (one name in two leagues:
+    Sydney FC in the A-League and the A-League Women are two entries); a name with none is matched by name, as before.
+    `espnId` is digits; `league` a catalogue league of that sport.
+  - `PUT /follows`: a sport in `sports` may send `teamIds` (same shape; each `name` one of that sport's `teams`, any
+    case); anything else in it is a 400 and changes nothing. A sport sent without `teamIds` keeps the stored ids of the
+    names it still follows (an older app's save never strips them); sent with it, the list replaces that sport's ids.
+  - `GET /api/sports/names/search?q=<text>` (any user; 2 to 60 characters after trimming, else 400 `{ error }`) →
+    `{ query, results: [{ name, espnId, league, sport, logo, kind }] }`: across every catalogue league, from the same
+    sources and spoiler rule as `/names` (the ESPN rosters the server keeps: every followed league's, and any `/names`
+    has read; the collector's sides and players; it never asks ESPN itself, so a league nobody follows lists only the
+    sides its cards show). A team is found by its name or ESPN's short name.
+    `espnId` digits or null; `logo` a logo handle (C-H `/api/logo/…`) or null; `kind` `team` or `person`. Teams first,
+    then people; names starting with the text first, then by name and catalogue order; one row per league (a club in
+    two leagues is two rows); at most 40.
+  - Team recording rules (`POST /api/recordings/rules` `kind: "team"`) take optional `espnId` with `league` (a league
+    of the rule's `sport`; an id without one is a 400). Such a rule books the games where a side has that id (a side
+    without an id is matched by name), in its followed competitions as before; a rule without one matches by name.
+    A team is one rule per id; an id rule asked for a name whose rule has no id yet takes that rule over. Rules answer
+    `espnId` (string or null) for `kind: "team"`.
+  - The server adds ids to older follows and team rules at start-up where a roster names exactly the team (a follow:
+    every team of that name in its followed leagues; a rule: only a name that is one team); the names stay.
 
 ### C-V. Sport pages: events. Flag: `sportPageEvents` (0428, #197, D-43)
 

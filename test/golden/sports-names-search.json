@@ -1,0 +1,13 @@
+{
+  "query": "coll",
+  "results": [
+    {
+      "espnId": "17",
+      "kind": "team",
+      "league": "AFL",
+      "logo": null,
+      "name": "Collingwood",
+      "sport": "Australian football"
+    }
+  ]
+}

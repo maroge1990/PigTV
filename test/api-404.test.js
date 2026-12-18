@@ -104,7 +104,7 @@ test('the web app itself is still served for everything that is not /api', async
 // `/api/version` or `/api/library/channels` (the web app still does), so they left this list; `/api/sources`,
 // `/api/library/recent` and `/api/sports/dashboard` stay while 101 or 149 is in use (Apple 193 stopped calling them).
 const APPLE_CLIENT_ROUTES = [
-    ['GET', '/api/info'], ['GET', '/api/sports/pages/f1'], ['GET', '/api/sports/pages/nfl'], ['GET', '/api/sports/pages/cricket'], ['GET', '/api/sports/pages/league/AFL'], ['GET', '/api/sports/pages/events?league=UFC'], ['GET', '/api/sports/pages/preferences'], ['PUT', '/api/sports/pages/preferences'], ['GET', '/api/sports/follows'], ['PUT', '/api/sports/follows'], ['GET', '/api/sports/catalog'],
+    ['GET', '/api/info'], ['GET', '/api/sports/pages/f1'], ['GET', '/api/sports/pages/nfl'], ['GET', '/api/sports/pages/cricket'], ['GET', '/api/sports/pages/league/AFL'], ['GET', '/api/sports/pages/events?league=UFC'], ['GET', '/api/sports/pages/preferences'], ['PUT', '/api/sports/pages/preferences'], ['GET', '/api/sports/follows'], ['PUT', '/api/sports/follows'], ['GET', '/api/sports/catalog'], ['GET', '/api/sports/names/search?q=sydney'],
     ['POST', '/api/auth/login'], ['GET', '/api/auth/me'],
     ['POST', '/api/devices/pair/start'], ['GET', '/api/devices/pair/poll'],
     ['GET', '/api/sources'],

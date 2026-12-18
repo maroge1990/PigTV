@@ -15,6 +15,13 @@
         "AFL"
       ],
       "sport": "Australian football",
+      "teamIds": [
+        {
+          "espnId": "1",
+          "league": "AFL",
+          "name": "Collingwood"
+        }
+      ],
       "teams": [
         "Collingwood"
       ]

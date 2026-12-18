@@ -276,6 +276,9 @@ app.listen(PORT, async (err) => {
     try { require('./services/sportsDashboard').start(); }
     catch { console.warn('Sports dashboard collection could not start'); }
 
+    // 1.16.0: ESPN team ids beside the names of older follows and team rules (idempotent, every start; never throws).
+    setTimeout(() => { require('./services/sportTeamIds').migrate().catch(() => {}); }, 30 * 1000).unref?.();
+
     // Bring up the parts that must not wait.
     //
     // These used to sit behind the sync in one sequential block, so a stale
