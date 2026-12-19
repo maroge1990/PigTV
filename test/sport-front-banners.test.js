@@ -1457,3 +1457,19 @@ test('#380: a game ahead says whether Record can save its rule, and the rule it 
         gameRules: new Map(), gameClosed: () => true });
     assert.equal(off.events[0].recordable, false);
 });
+
+// ---- Codex round 2 on 1.19.0 -------------------------------------------------------------------------------------------
+
+// medium: the banner's team-schedule parser took `logo || logos[0]`, so a schedule-only opponent kept the default crest
+// though ESPN sent its dark-background variant (#425). Fails before the fix: the event's logo is the default one.
+test('Codex R2 #425: a schedule-only opponent with both ESPN variants shows the dark one', async () => {
+    const events = sixFinals();
+    const last = events[events.length - 1];
+    last.competitions[0].competitors[1].team = { ...opp(9), logo: 'https://a.espncdn.com/i/teamlogos/soccer/500/default.png',
+        logos: [{ href: 'https://a.espncdn.com/i/teamlogos/soccer/500/default.png', rel: ['full', 'default'] },
+            { href: 'https://a.espncdn.com/i/teamlogos/soccer/500-dark/darkcrst.png', rel: ['full', 'dark'] }] };
+    const out = arsenal(await banners({ schedule: events }));
+    const e = out.events.find(x => typeof x.name === 'string' && x.name.includes('Opponent 9'));
+    assert.ok(e, JSON.stringify(out.events.map(x => x.name)));
+    assert.equal(e.logo, '/api/logo/crst.png', 'the dark variant (the stub keeps the last 8 characters)');
+});

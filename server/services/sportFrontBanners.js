@@ -402,7 +402,8 @@ function fromSchedule(answer, now, registerImage) {
         const path = football && slug ? `soccer/${slug}` : answer.path;
         const id = cardId(path, c.id);
         if (!id) continue;
-        const logoUrl = (t) => str(t.team.logo) || str(t.team.logos?.[0]?.href);
+        // Codex R2 on 1.19.0: the shared ESPN selector (#425: the dark-background variant first)
+        const logoUrl = (t) => require('./sportsFixturesEspn').teamLogo(t.team);
         const sides = raw.map(t => {
             const s = t.score && typeof t.score === 'object' ? (t.score.displayValue ?? t.score.value) : t.score;
             let logo = null;
