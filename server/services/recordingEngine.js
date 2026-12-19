@@ -147,7 +147,8 @@ async function scheduleFromProgram({
         // One schedule per programme - unless the caller says that one is not this programme's
         // (`exclude`: recordingRules, another episode's schedule in the same slot; 0269).
         const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart);
-        if (existing && !(exclude && exclude.has(existing.id))) return linkGame(existing, gameId);
+        // Codex on 1103 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
+        if (existing && !(exclude && exclude.has(existing.id))) return reused(linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it
         // has stopped (a replacement made now would race the stop)
         const going = scheduledDb.findCancellingFor({ gameId: validGameId(gameId) ? gameId : null, start: programStart, end: programEnd,
@@ -179,6 +180,12 @@ async function scheduleFromProgram({
         }
         return linkGame(created, gameId);
     })();
+}
+
+/** Codex on 1103: a schedule that was already there (found, not made). */
+function reused(schedule) {
+    if (schedule) Object.defineProperty(schedule, 'reused', { value: true, enumerable: false });
+    return schedule;
 }
 
 /** #347: POST /recordings/schedule's 409 `cancelling` (C-M): the schedule it is about, with words for people. */

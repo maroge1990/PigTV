@@ -95,6 +95,8 @@ async function cancelOffGame(rule) {
  * a file), left no longer the rule's and their hits cleared, so following it again books them afresh on the rules'
  * next pass. Only team rules the account made (created_by), never a viewer's booking, a series or a game rule. A
  * booking whose competition is not known is cancelled only when its rule now books from no competition at all.
+ * Codex on 1103: only a booking the rule made (never one it found), and not one another enabled rule still wants (that
+ * rule takes it over); a booking still waiting for a provider counts as pending until its recording window has passed.
  */
 async function followsStopped(userId, now = Date.now()) {
     if (userId === null || userId === undefined) return 0;
@@ -111,25 +113,52 @@ async function followsStopped(userId, now = Date.now()) {
         try { return (gameId && store?.game(gameId)?.league) || null; } catch (e) { return null; }
     };
     const engine = require('./recordingEngine');
-    let cancelled = 0;
+    // Codex on 1103 (high): another enabled rule whose hit names the booking and that still wants it (a team rule while
+    // the game's competition is one it books from; any other kind of rule, as long as it is on) keeps it
+    const othersOn = db().prepare(`SELECT r.* FROM recording_rule_hits h JOIN recording_rules r ON r.id = h.rule_id
+        WHERE h.schedule_id = ? AND h.rule_id <> ? AND r.enabled = 1 ORDER BY r.id`);
+    const wants = (other, league) => {
+        if (other.kind !== 'team') return true;
+        const l = teamLeagues(other);
+        return league ? l.includes(league) : l.length > 0;
+    };
+    let cancelled = 0, kept = 0;
     for (const rule of rules) {
         const offered = require('./sportCatalog').sport(rule.sport)?.leagues || [];
         const leagues = (follows.sports.find(s => s.sport === rule.sport)?.leagues || []).filter(l => offered.includes(l));
-        const pending = db().prepare(`SELECT * FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting')
-            AND COALESCE(cancelling, 0) = 0 AND program_start > ?`).all(rule.id, now);
+        // Codex on 1103 (high): only a booking this rule made (rule_id: the rule pass never takes one it found, an exact
+        // slot's included) under its present maker (created_by); (medium) not started: pending for the recorder (waiting
+        // for a provider too) until its recording window has passed, not by its nominal start
+        const pending = db().prepare(`SELECT * FROM scheduled_recordings WHERE rule_id = ? AND created_by IS ?
+            AND status IN ('scheduled', 'waiting') AND COALESCE(cancelling, 0) = 0
+            AND program_end + COALESCE(post_buffer_min, 0) * 60000 >= ?`).all(rule.id, rule.created_by, now);
         for (const s of pending) {
             const league = leagueOf(rule, s);
             if (league ? leagues.includes(league) : leagues.length > 0) continue;
+            // read again (an earlier cancel awaited): still pending, still this rule's. From here to cancelScheduled's
+            // own mark nothing awaits, so a capture cannot start in between
+            const live = scheduledDb.getById(s.id);
+            if (!live || !['scheduled', 'waiting'].includes(live.status) || live.cancelling || live.rule_id !== rule.id) continue;
+            const keeper = othersOn.all(s.id, rule.id).find(o => wants(o, league));
+            if (keeper) {
+                // still wanted: the booking becomes the keeper's (as if its rule had made it); this rule lets it go
+                db().prepare('UPDATE scheduled_recordings SET rule_id = ?, created_by = ? WHERE id = ? AND rule_id = ?')
+                    .run(keeper.id, keeper.created_by ?? null, s.id, rule.id);
+                db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?').run(rule.id, s.id);
+                kept++;
+                continue;
+            }
             try { await engine.cancelScheduled(s.id, { cancelOnly: true }); } catch (err) {
                 console.warn(`[Rules] Rule #${rule.id}: schedule #${s.id} not cancelled: ${err.message}`);
                 continue;
             }
             if (!db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ? AND status = 'cancelled'`).run(s.id).changes) continue;
-            db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?').run(rule.id, s.id);
+            // no viewer cancelled it: every team rule's hit on it goes, so one that wants the game again books it afresh
+            db().prepare(`DELETE FROM recording_rule_hits WHERE schedule_id = ? AND rule_id IN (SELECT id FROM recording_rules WHERE kind = 'team')`).run(s.id);
             cancelled++;
         }
     }
-    if (cancelled) console.log(`[Rules] Account ${userId} stopped following a sport or competition: ${cancelled} upcoming team-rule schedule(s) cancelled`);
+    if (cancelled || kept) console.log(`[Rules] Account ${userId} stopped following a sport or competition: ${cancelled} upcoming team-rule schedule(s) cancelled, ${kept} kept for another rule`);
     return cancelled;
 }
 
@@ -871,6 +900,14 @@ function evaluate({ now, fresh = false } = {}) {
                     if (schedule.alreadyScheduled) {
                         hit(rule.id, c.identity, schedule.id);
                         console.log(`[Rules] Rule #${rule.id}: "${c.title}" is already set to record (#${schedule.id})`);
+                        continue;
+                    }
+                    // Codex on 1103 (high): so is a booking already in this exact slot that is not this rule's (a viewer's,
+                    // another rule's): found, not made, so never taken (its rule_id says "this rule made it": #409's unfollow
+                    // cancels by it)
+                    if (schedule.reused && schedule.rule_id !== rule.id) {
+                        hit(rule.id, c.identity, schedule.id);
+                        console.log(`[Rules] Rule #${rule.id}: "${c.title}" is already set to record in its slot (#${schedule.id})`);
                         continue;
                     }
                     db().prepare('UPDATE scheduled_recordings SET rule_id = ? WHERE id = ? AND rule_id IS NULL').run(rule.id, schedule.id);

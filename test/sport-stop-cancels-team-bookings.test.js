@@ -51,6 +51,11 @@ before(async () => {
     prog.run('ff', source.id, NOW + 2 * H, NOW + 5 * H, 'AFL: Collingwood v Carlton', sport, 8, null);
     prog.run('ff', source.id, NOW + 40 * H, NOW + 43 * H, 'AFLW: Collingwood v Carlton', sport, 8, null);
     prog.run('ff2', source.id, NOW + 60 * H, NOW + 63 * H, 'AFL: Richmond v Geelong', sport, 8, null);
+    // Codex on 1103: a channel of their own for the three findings' games
+    item.run(`${source.id}:pos_3`, source.id, 'pos_3', 'Fox Footy 3', 3, 'ff3', 'ff3', 'http://provider.invalid/3.ts');
+    prog.run('ff3', source.id, NOW + 10 * H, NOW + 13 * H, 'AFL: Essendon v Hawthorn', sport, 8, null);
+    prog.run('ff3', source.id, NOW + 30 * H, NOW + 33 * H, 'AFL: Sydney v Fremantle', sport, 8, null);
+    prog.run('ff3', source.id, NOW + 50 * H, NOW + 53 * H, 'AFL: Adelaide v Brisbane', sport, 8, null);
 
     mark = await db.users.create({ username: 'mark', role: 'admin' });
     jo = await db.users.create({ username: 'jo', role: 'user' });
@@ -60,7 +65,10 @@ before(async () => {
     prefs.setFollows(jo.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Richmond'] }] });
     dashboard.store().ingest([game('espn:australian-football/afl:1', 'AFL', NOW + 2 * H + 10 * 60000, 'Collingwood', 'Carlton'),
         game('aflw:9', 'AFLW', NOW + 40 * H, 'Collingwood', 'Carlton'),
-        game('espn:australian-football/afl:3', 'AFL', NOW + 60 * H, 'Richmond', 'Geelong')], NOW - 1000);
+        game('espn:australian-football/afl:3', 'AFL', NOW + 60 * H, 'Richmond', 'Geelong'),
+        game('espn:australian-football/afl:4', 'AFL', NOW + 10 * H, 'Essendon', 'Hawthorn'),
+        game('espn:australian-football/afl:5', 'AFL', NOW + 30 * H, 'Sydney', 'Fremantle'),
+        game('espn:australian-football/afl:6', 'AFL', NOW + 50 * H, 'Adelaide', 'Brisbane')], NOW - 1000);
 
     const app = express();
     app.use(express.json());
@@ -145,4 +153,69 @@ test('#409: a recording under way is never stopped by stopping its sport', async
     await until(() => status(second.id) === 'cancelled', 'the pending one to be cancelled');
     assert.equal(status(first.id), 'recording');
     assert.equal(scheduled.getById(first.id).rule_id, markRule.id);
+});
+
+// Codex on 1103: an account that follows the AFL, with a token
+async function account(username, team) {
+    const u = await db.users.create({ username, role: 'user' });
+    u.token = auth.generateToken(u);
+    prefs.setFollows(u.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: [team] }] });
+    return u;
+}
+// stops following everything, then lets the sweep (the listener's, and one more run of it) finish
+async function stopAll(who) {
+    assert.equal((await call(who, 'PUT', '/api/sports/follows', { sports: [] })).status, 200);
+    await rules.followsStopped(who.id);
+    await new Promise(r => setTimeout(r, 100));
+}
+const activeOfGame = (gameId) => scheduled.listUpcoming().filter(s => s.sport_game_id === gameId && ['scheduled', 'waiting'].includes(s.status));
+
+test('Codex on 1103 (high): another account\'s booking in the exact slot, found (not made) by a team rule, is never cancelled by its maker\'s unfollow', async () => {
+    const kim = await account('kim', 'Hawthorn');
+    const sam = await account('sam', 'Essendon');
+    // Kim books the slot by hand, without the game
+    const manual = await call(kim, 'POST', '/api/recordings/schedule', { sourceId: source.id, channelItemId: 'pos_3', channelName: 'Fox Footy 3',
+        title: 'Kim\'s footy', programStart: NOW + 10 * H, programEnd: NOW + 13 * H });
+    assert.equal(manual.status, 201, JSON.stringify(manual.body));
+    const samRule = await call(sam, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Essendon', sport: 'Australian football' });
+    assert.equal(samRule.status, 201, JSON.stringify(samRule.body));
+    assert.equal(activeOfGame('espn:australian-football/afl:4').length, 1, 'one booking of the game: Kim\'s, found by Sam\'s rule');
+    await stopAll(sam);
+    assert.equal(status(manual.body.id), 'scheduled', 'Kim\'s booking stays');
+});
+
+test('Codex on 1103 (high): a booking another account\'s rule still wants stays (now that rule\'s) when its maker stops following', async () => {
+    const ann = await account('ann', 'Sydney');
+    const ben = await account('ben', 'Fremantle');
+    const annRule = await call(ann, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney', sport: 'Australian football' });
+    assert.equal(annRule.status, 201, JSON.stringify(annRule.body));
+    const benRule = await call(ben, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Fremantle', sport: 'Australian football' });
+    assert.equal(benRule.status, 201, JSON.stringify(benRule.body));
+    const [shared] = pendingOf(annRule.body.id);
+    assert.equal(shared?.sport_game_id, 'espn:australian-football/afl:5', 'Ann\'s rule books the game; Ben\'s finds it');
+    assert.equal(pendingOf(benRule.body.id).length, 0);
+
+    await stopAll(ann);
+    assert.equal(status(shared.id), 'scheduled', 'the game still records for Ben');
+    assert.equal(scheduled.getById(shared.id).rule_id, benRule.body.id, 'Ben\'s rule\'s now');
+    sportsEvents.reset();
+    await rules.evaluate({ fresh: true });
+    assert.equal(activeOfGame('espn:australian-football/afl:5').length, 1, 'one booking of the game after the next pass');
+
+    // and when Ben stops too, nobody wants it: cancelled
+    await stopAll(ben);
+    assert.equal(status(shared.id), 'cancelled');
+});
+
+test('Codex on 1103 (medium): a booking waiting for a provider past its nominal start, inside its window, is cancelled', async () => {
+    const lee = await account('lee', 'Adelaide');
+    const leeRule = await call(lee, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Adelaide', sport: 'Australian football' });
+    assert.equal(leeRule.status, 201, JSON.stringify(leeRule.body));
+    const [booked] = pendingOf(leeRule.body.id);
+    assert.ok(booked, 'Lee\'s rule books the game');
+    // the game has begun, and the recorder is still waiting for a free provider
+    sqlite.getDb().prepare(`UPDATE scheduled_recordings SET status = 'waiting', program_start = ?, program_end = ? WHERE id = ?`)
+        .run(NOW - 30 * 60000, NOW + 2 * H, booked.id);
+    await stopAll(lee);
+    assert.equal(status(booked.id), 'cancelled');
 });

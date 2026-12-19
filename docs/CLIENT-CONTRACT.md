@@ -437,7 +437,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     then `DELETE` it if not. Since #409 (no flag), when an account stops following a competition or a whole sport
     (C-U, C-P), the not-yet-started bookings its own team rules made there are cancelled (as Cancel only: never a
     recording under way, a viewer's booking or another account's rule's) and the rule stays; following it again books
-    them afresh on the rules' next pass.
+    them afresh on the rules' next pass. A booking another enabled rule still wants (another account's team rule on the
+    other side of the game) is kept, as that rule's; one waiting for a provider is cancelled until its window has passed.
   - `game` (0465, #234): `gameId` a C-R card's `id` (400 if malformed or not a known game); records that one game, as
     `team` does its games, once a listing joins it (the next 72 h): Record on a card with no `channels` yet. `match` is
     the game's title from the catalogue (what older clients show; a sent `match` is ignored); the rule carries `gameId`
