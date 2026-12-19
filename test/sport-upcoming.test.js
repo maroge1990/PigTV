@@ -402,6 +402,45 @@ for (const kind of ['team schedule (NFL)', 'calendar (PGA Tour)']) {
     });
 }
 
+// Codex check on 1110 (medium): a 200 without its season data (a scoreboard with no calendar, a team schedule with no
+// events) is a failed read: the last good read kept, complete false, retried after 15 minutes. An explicitly empty
+// calendar or events list is a good read: complete, nothing left.
+for (const kind of ['team schedule (NFL)', 'calendar (PGA Tour)']) {
+    test(`malformed refresh, ${kind}: a body without its list keeps the last good read; an empty list is a complete read`, async () => {
+        const nfl = kind.startsWith('team');
+        const state = { body: null };
+        const asked = espnSeam({
+            schedule: () => ({ ok: true, json: nfl && state.body ? state.body : JETS_SEASON() }),
+            scoreboard: (url) => (!url.endsWith('golf/pga/scoreboard') ? { ok: false, error: 'HTTP 404' }
+                : { ok: true, json: !nfl && state.body ? state.body : PGA_SCOREBOARD() })
+        });
+        const prefs = { spoilerFree: false, sports: [nfl ? PREFS().sports[0] : PREFS().sports[2]] };
+        const at = (now) => upcoming({ now, prefs, games: [], matches: {}, query: { limit: '100' } });
+        const mine = nfl ? 'espn:football/nfl:405' : 'cal:PGA Tour:401811900';
+        const reads = () => asked.filter(u => (nfl ? u.includes('/teams/20/schedule') : u.endsWith('golf/pga/scoreboard'))).length;
+        const good = await at(NOW);
+        assert.equal(good.complete, true);
+        assert.ok(ids(good).includes(mine));
+        // the refresh answers 200 but without the list: `{"events":[]}` for a scoreboard, `{}` for a schedule
+        state.body = nfl ? {} : { events: [] };
+        const t = NOW + 25 * H;
+        await at(t); await settle();
+        const n = reads();
+        const kept = await at(t + 60000);
+        assert.equal(kept.complete, false, 'a read without its list is not a complete read');
+        assert.ok(ids(kept).includes(mine), 'the last good read still answers');
+        assert.equal(reads(), n, 'not retried at once');
+        await at(t + 16 * 60000); await settle();
+        assert.equal(reads(), n + 1, 'retried after 15 minutes, not a day');
+        // an explicitly empty list is a good read: the season has nothing left
+        state.body = nfl ? { events: [] } : { events: [], leagues: [{ calendar: [] }] };
+        await at(t + 32 * 60000); await settle();
+        const empty = await at(t + 33 * 60000);
+        assert.equal(empty.complete, true, 'an empty list is a complete read');
+        assert.ok(!ids(empty).includes(mine));
+    });
+}
+
 // Codex on 1104 (medium): /front's next-round cards past the horizon are not the near window
 test('horizon: a front next-round card past the horizon gives way to its season card (one schedule card); one in no schedule is left out', async () => {
     espnSeam();

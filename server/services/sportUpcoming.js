@@ -120,11 +120,15 @@ function calendarId(league, e) {
     return `cal:${league}:d${day}-${norm(e.label).replace(/ /g, '-').slice(0, 40)}`;
 }
 
-/** Path `path`'s calendar ({ entries, logo }), from the day-long cache; null when unread (failed, or cold past the wait). */
+/**
+ * Path `path`'s calendar ({ entries, logo }), from the day-long cache; null when unread (failed, or cold past the wait).
+ * Codex check on 1110 (medium): a scoreboard answer with no `leagues[0].calendar` array is a failed read (the last good
+ * one kept, retried soon), not an empty season; an explicitly empty calendar is a good read.
+ */
 async function readCalendar(path, now, { waitMs = WAIT_MS } = {}) {
     const entry = await calendars.get(path, now, async () => {
         const r = await fetcher.get(`${require('./sportsScoresEspn').BASE}${path}/scoreboard`);
-        if (!r?.ok || !r.json || typeof r.json !== 'object') return null;
+        if (!r?.ok || !r.json || typeof r.json !== 'object' || !Array.isArray(r.json.leagues?.[0]?.calendar)) return null;
         return { entries: calendarOf(r.json), logo: require('./sportsFixturesEspn').leagueLogo(r.json) };
     }, { waitMs });
     return entry ? entry.value : null;
