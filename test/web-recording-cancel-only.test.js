@@ -114,6 +114,30 @@ test('Recordings: "Record this one instead" sends the winners shown to the check
     assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['POST', '/recordings/scheduled/2/choose/checked', { beatenBy: [1] }]]);
 });
 
+test('Recordings: a click after the scheduled list refreshes but before the redraw sends the winners the button showed', async () => {
+    // Codex R2 on 1105: the server now names winner 3, the page still shows winner 1; the click must send [1], so the
+    // server answers 409 clashChanged rather than displacing 3, which the viewer never saw.
+    const h = recordingsPage((url) => {
+        if (url.startsWith('/recordings/scheduled?')) return json([upcoming({ id: 1 }), upcoming({ id: 3 }), upcoming({ id: 2, conflictsWith: [3], beatenBy: [3] })]);
+        return json(url.endsWith('/choose/checked') ? { id: 2 } : []);
+    });
+    const buttons = [];
+    const list = h.context.document.getElementById('scheduled-recordings-list');
+    list.querySelectorAll = (selector) => {
+        if (selector !== '[data-action="choose"]') return [];
+        const ids = [...list.innerHTML.matchAll(/data-action="choose" data-id="(\d+)"/g)].map(m => m[1]);
+        return ids.map(id => ({ dataset: { id }, addEventListener: (type, fn) => buttons.push({ id, fn }) }));
+    };
+    h.page.renderScheduled([upcoming({ id: 1 }), upcoming({ id: 2, conflictsWith: [1], beatenBy: [1] })]);
+    assert.deepEqual(buttons.map(b => b.id), ['2']);
+    await h.page.fetchScheduled(); // the refresh's read lands; the page has not redrawn yet
+    assert.deepEqual([...h.page.data.upcoming.find(x => x.id === 2).beatenBy], [3]);
+    await buttons[0].fn();
+    await settle();
+    const sent = h.calls.filter(c => c[0] === 'POST');
+    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['POST', '/recordings/scheduled/2/choose/checked', { beatenBy: [1] }]]);
+});
+
 test('Recordings: 409 clashChanged chooses nothing, refreshes and shows the clash as it is now', async () => {
     let winners = [1];
     const h = recordingsPage((url) => {

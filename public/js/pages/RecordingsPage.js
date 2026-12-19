@@ -432,6 +432,7 @@ class RecordingsPage {
     drawComingUp() {
         const el = this.scheduledList;
         if (!el) return;
+        this.drawnWinners = new Map(); // what this draw shows; replaced below when it shows a "Record this one instead"
         const section = this.scheduledSection;
         const count = this.scheduledCount;
         const show = (on) => { if (section) section.hidden = !on; };
@@ -487,8 +488,13 @@ class RecordingsPage {
         el.querySelectorAll('[data-action="cancel"]').forEach(btn => {
             btn.addEventListener('click', () => this.cancelScheduled(btn.dataset.id));
         });
+        // #417 (Codex R2): each button keeps a copy of the winners it was drawn with. A refresh replaces
+        // `this.data.upcoming` before it redraws, so reading it at click time could send winners never shown.
+        const shown = new Map(items.filter(beaten).map(item => [String(item.id), this.winnerIds(item)]));
+        this.drawnWinners = shown;
         el.querySelectorAll('[data-action="choose"]').forEach(btn => {
-            btn.addEventListener('click', () => this.chooseScheduled(btn.dataset.id));
+            const winners = (shown.get(String(btn.dataset.id)) || []).slice();
+            btn.addEventListener('click', () => this.chooseScheduled(btn.dataset.id, winners));
         });
     }
 
@@ -857,10 +863,16 @@ class RecordingsPage {
 
     // #12 (D-42): this schedule wins its clashes; the one it beats waits instead. #417 (C-M "Checked choice"): only over
     // the winners the page shows; if they have changed (409 `clashChanged`) nothing is chosen and the page shows the
-    // clash as it is now, to be chosen again.
-    async chooseScheduled(id) {
+    // clash as it is now, to be chosen again. Codex R2: `shownWinners` is the copy bound to the button when it was drawn;
+    // without one, the winners last drawn for it, never the live list a refresh may have replaced before redrawing.
+    winnerIds(item) {
+        return item && Array.isArray(item.beatenBy) ? item.beatenBy.filter(Number.isInteger) : [];
+    }
+
+    async chooseScheduled(id, shownWinners) {
         const item = (this.data.upcoming || []).find(x => String(x.id) === String(id));
-        const beatenBy = item && Array.isArray(item.beatenBy) ? item.beatenBy.filter(Number.isInteger) : [];
+        const drawn = this.drawnWinners && this.drawnWinners.get(String(id));
+        const beatenBy = (Array.isArray(shownWinners) ? shownWinners : drawn || []).slice();
         try {
             await API.recordings.chooseScheduled(Number(id), beatenBy);
             await this.refresh();
