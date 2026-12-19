@@ -549,9 +549,17 @@ function followLogos(store, { catalogue: useCatalogue = true } = {}) {
         if (!catalogue) {
             catalogue = new Map();
             try {
+                const misnamed = new Map();
+                const fixtures = require('./sportsFixtures');
                 for (const g of store.catalog()) {
                     if (!catalogue.has(g.league)) catalogue.set(g.league, new Map());
-                    for (const c of g.competitors || []) add(catalogue.get(g.league), [c.name, ...(c.aliases || [])], c.logo);
+                    // Codex R2 on 1.19.0: an ESPN side with the misnamed roster entry's id and name lends no badge
+                    if (!misnamed.has(g.league)) { try { misnamed.set(g.league, fixtures.misnamed(fixtures.teamsOf(g.league))); } catch { misnamed.set(g.league, () => false); } }
+                    const espnGame = typeof g.id === 'string' && g.id.startsWith('espn:');
+                    for (const c of g.competitors || []) {
+                        if (espnGame && misnamed.get(g.league)(c.id, c.name)) continue;
+                        add(catalogue.get(g.league), [c.name, ...(c.aliases || [])], c.logo);
+                    }
                 }
             } catch (err) { console.warn('[Sports] follow logos (catalogue):', err.message); }
         }

@@ -659,6 +659,8 @@ They answer `Cache-Control: private, no-store`; no shared response cache or clie
   Since 1.19.0 (#425, no shape change) a side's `logo` is ESPN's dark-background variant of the badge where ESPN has one
   (its `/teams` roster, by ESPN team id, or the feed's own `logos`), else the default as before. The same holds for every
   other team badge the server takes from ESPN (rosters, C-R `follows[].logo`, C-U search). Clients still check contrast.
+  A side ESPN names with the id and name of its misnamed roster entry (C-U search, #430: the GCFC "Sydney Swans") has
+  `logo` null, since its badge is another club's (1.19.0, Codex R2); clients already handle a null `logo`.
   `competitors[].color` and `competitors[].alternateColor` (1.19.0, #421, additive, also on C-R cards): ESPN's team
   colours as six lower-case hex digits without `#` (`"97233f"`); each absent when ESPN gives none. Raw brand colours:
   a client darkens or mixes them before drawing text over them.
@@ -1318,6 +1320,8 @@ account follows nothing; only the server's owner (its first admin account) takes
     Football, Cricket and Rugby union of any of the sport's leagues) and `shortName` (ESPN's short name for the club, the
     one Sport cards show); each absent when the roster does not have that id. A client shows the club by `shortName`,
     else `name`, and never stores either: they are not part of the follow.
+    Since 1.19.0 (Codex R2) the server takes off, at start, an id an older build inferred from ESPN's misnamed roster entry
+    (below, #430) for a name no client chose ids for; ids a client chose stay.
   - `PUT /follows`: a sport in `sports` may send `teamIds` (same shape; each `name` one of that sport's `teams`, any
     case; since 1.19.0 an entry may also carry the `logo` and `shortName` GET gave it, which are ignored); anything else
     in it is a 400 and changes nothing. A sport sent without `teamIds` keeps the stored ids of the

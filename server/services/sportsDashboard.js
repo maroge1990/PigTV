@@ -470,16 +470,26 @@ const teamColor = v => typeof v==='string' && /^[0-9a-f]{6}$/.test(v) ? v : null
 
 function darkLogos(rosterOf) {
     const byLeague=new Map();
-    return (g,id)=>{
-        if(typeof rosterOf!=="function" || !id || typeof g.id!=='string' || !g.id.startsWith('espn:')) return null;
+    const of=(g)=>{
         if(!byLeague.has(g.league)) {
-            let map=new Map();
-            try { map=new Map((rosterOf(g.league) || []).filter(t=>t?.id && t.logoDark && typeof t.logo==='string').map(t=>[String(t.id),t.logo])); }
-            catch { map=new Map(); }
-            byLeague.set(g.league,map);
+            let map=new Map(), misnamed=()=>false;
+            try {
+                // Codex R2 on 1.19.0: by id, as before (the misnamed entry's id is a real club's under its own name), but a side
+                // under that entry's id and name (ESPN's GCFC "Sydney Swans") takes no badge at all (misnamed, below)
+                const fixtures=require('./sportsFixtures'), roster=rosterOf(g.league) || [];
+                map=new Map(roster.filter(t=>t?.id && t.logoDark && typeof t.logo==='string').map(t=>[String(t.id),t.logo]));
+                misnamed=fixtures.misnamed(roster);
+            }
+            catch { map=new Map(); misnamed=()=>false; }
+            byLeague.set(g.league,{map,misnamed});
         }
-        return byLeague.get(g.league).get(String(id)) || null;
+        return byLeague.get(g.league);
     };
+    const espnSide=(g,id)=>typeof rosterOf==="function" && !!id && typeof g.id==='string' && g.id.startsWith('espn:');
+    const dark=(g,id)=>espnSide(g,id) ? of(g).map.get(String(id)) || null : null;
+    /** Codex R2 on 1.19.0: a side ESPN names with the misnamed entry's id and name: its game feed badge is that entry's too */
+    dark.misnamed=(g,id,name)=>espnSide(g,id) && of(g).misnamed(id,name);
+    return dark;
 }
 
 function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagues=null,follow=null,broadLeagues=new Set(),timezone:zone=timezone(),
@@ -561,8 +571,9 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
             // #334 (C-O additive): `abbreviation`, ESPN's team code, only when the catalogue has a plausible one.
             // L5 (C-O additive, 1.6.2): `shortName`, ESPN's short team name, only when the catalogue has one.
             // #425 (1.19.0): a side's badge is its league roster's dark-background variant when the roster has one
+            // Codex R2 on 1.19.0: no badge for a side under ESPN's misnamed roster entry (its id and name; the Gold Coast crest)
             // #421 (C-O/C-R additive, 1.19.0): `color`, `alternateColor`, ESPN's team colours (six hex), only when known.
-            competitors:g.competitors.map(({id,name,logo,abbreviation,shortName,record,color,alternateColor})=>({id,name,logo:darkLogo(g,id) || logo,
+            competitors:g.competitors.map(({id,name,logo,abbreviation,shortName,record,color,alternateColor})=>({id,name,logo:darkLogo.misnamed(g,id,name) ? null : darkLogo(g,id) || logo,
                 ...(teamColor(color) ? {color:teamColor(color)} : {}),...(teamColor(alternateColor) ? {alternateColor:teamColor(alternateColor)} : {}),...(teamCode(abbreviation) ? {abbreviation:teamCode(abbreviation)} : {}),
                 ...(typeof shortName==='string' && shortName.trim() ? {shortName:shortName.trim().slice(0,40)} : {}),
                 ...(recordShown && typeof record==='string' && record && !heldTeams.has(teamKey(g,id)) ? {record} : {})})),

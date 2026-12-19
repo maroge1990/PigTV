@@ -781,3 +781,46 @@ test('Codex R1 #425: a follow tile with no card prefers the roster\'s dark badge
     keepRoster('Championship', [{ id: '318', displayName: 'Swansea City', abbreviation: 'SWA', logo: 'https://a.espncdn.com/i/teamlogos/soccer/500/x.png' }]);
     assert.equal(load('services/sportFront').followLogos(store)(['Championship'], 'Swansea City'), load('services/logoCache').registerLogo(DEFAULT));
 });
+
+// ---- Codex round 2 on 1.19.0 -------------------------------------------------------------------------------------------
+
+// medium: the start-up migration read the raw roster, so a name-only "Sydney Swans" follow gained ESPN's misnamed GCFC id
+// (19) beside the real one (9), and an id inferred that way by an earlier start stayed. Fails before the fix: teamIds holds
+// both ids, and the inferred 19 is never taken off.
+test('Codex R2 #430: the start-up migration infers no id from the misnamed entry and takes an inferred one off; chosen ids stay', async () => {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM recording_rules').run();
+    r1Roster();
+    const swans = { sport: 'Australian football', leagues: ['AFL'], teams: ['Sydney Swans'] };
+    const raw = value => {
+        prefs.setFollows(user.id, { sports: [swans] });
+        d.prepare('UPDATE sport_follows SET value = ? WHERE user_id = ?').run(JSON.stringify(value), user.id);
+    };
+    const ids = () => (JSON.parse(prefs.readRow(d, user.id)).sports[0].teamIds || []).map(t => t.espnId);
+    raw({ sports: [swans] });
+    await teamIds.migrate({ db: d, log: () => {} });
+    assert.deepEqual(ids(), ['9'], 'only the real Swans id is inferred');
+    // an earlier start inferred both: the misnamed one is taken off, the real one kept
+    raw({ sports: [{ ...swans, teamIds: [{ name: 'Sydney Swans', espnId: '9', league: 'AFL' }, { name: 'Sydney Swans', espnId: '19', league: 'AFL' }] }] });
+    const repaired = await teamIds.migrate({ db: d, log: () => {} });
+    assert.equal(repaired.repaired, 1);
+    assert.deepEqual(ids(), ['9']);
+    // a client's own choice is never rewritten
+    raw({ sports: [{ ...swans, idsChosen: true, teamIds: [{ name: 'Sydney Swans', espnId: '19', league: 'AFL' }] }] });
+    await teamIds.migrate({ db: d, log: () => {} });
+    assert.deepEqual(ids(), ['19'], 'a chosen id stays');
+});
+
+// medium: a follow tile with no card took its badge from any catalogue side of its name, so ESPN's misnamed side (id 19
+// as "Sydney Swans", the Gold Coast crest) lent its badge. Fails before the fix: the tile shows the Gold Coast crest.
+test('Codex R2 #430: a follow tile takes no badge from a catalogue side under the misnamed entry\'s id and name', () => {
+    r1Roster();
+    const store = { catalog: () => [game('espn:australian-football/afl:900', 'AFL', NOW - 2 * 24 * H,
+        { ...side('19', 'Sydney Swans', 'Swans'), logo: R1_SUNS }, side('4', 'Collingwood', 'Pies'))] };
+    const logoFor = load('services/sportFront').followLogos(store);
+    assert.equal(logoFor(['AFL'], 'Sydney Swans'), load('services/logoCache').registerLogo(R1_SWANS), 'the roster\'s Swans badge');
+    // the same id under its own name is a real club and keeps its catalogue badge
+    const suns = { catalog: () => [game('espn:australian-football/afl:901', 'AFL', NOW - 2 * 24 * H,
+        { ...side('19', 'Gold Coast Suns', 'Suns'), logo: R1_SUNS }, side('4', 'Collingwood', 'Pies'))] };
+    assert.equal(load('services/sportFront').followLogos(suns)(['AFL'], 'Gold Coast Suns'), load('services/logoCache').registerLogo(R1_SUNS));
+});

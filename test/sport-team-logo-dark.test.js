@@ -83,3 +83,28 @@ test('the dashboard worker passes the league rosters (read-only, its own databas
     assert.match(src, /rosterOf = league => require\('\.\/sportsFixtures'\)\.teamsOf\(league, db\)/);
     assert.match(src, /buildDashboard\(source, \{ \.\.\.options, events, rosterOf \}\)/);
 });
+
+// ---- Codex round 2 on 1.19.0 -------------------------------------------------------------------------------------------
+
+// medium: the dashboard read the raw roster by id, so a card side ESPN names with its misnamed entry (GCFC id under
+// "Sydney Swans") showed the Gold Coast crest. Fails before the fix: that side keeps the crest; the same id under its own
+// name (Gold Coast Suns) must still take the roster's dark badge.
+test('Codex R2 #425/#430: a card side under the misnamed roster entry\'s id and name gets no badge; the id under its own name does', () => {
+    const p = structuredClone(sample('EPL-final'));
+    const [a, b] = p.events[0].competitions[0].competitors;
+    const [g] = espn.normalize(p, 'EPL', 'soccer/eng.1');
+    const idA = String(a.team.id), idB = String(b.team.id);
+    const SUNS_DARK = 'https://a.espncdn.com/i/teamlogos/afl/500-dark/gcfc.png';
+    const rosterOf = league => league === 'EPL' ? [
+        { id: idA, displayName: 'Sydney Swans', abbreviation: 'GCFC', logo: SUNS_DARK, logoDark: true },
+        { id: '9', displayName: 'Sydney Swans', abbreviation: 'SYD', logo: 'https://a.espncdn.com/i/teamlogos/afl/500/syd.png' },
+        { id: idB, displayName: 'B', logo: 'https://a.espncdn.com/i/teamlogos/soccer/500/1.png' }] : [];
+    const card = name => {
+        const db = new Database(':memory:'); databases.push(db);
+        const s = createStore(db);
+        s.ingest([{ ...g, start: NOW - H, competitors: g.competitors.map((c, i) => i === 0 ? { ...c, name } : c) }], NOW - 1000);
+        return dashboard.buildDashboard(s, { now: NOW, userId: '1', events: [], rosterOf }).games.find(x => x.id === g.id);
+    };
+    assert.equal(card('Sydney Swans').competitors[0].logo, null, 'the misnamed side: no Gold Coast crest');
+    assert.equal(card('Gold Coast Suns').competitors[0].logo, SUNS_DARK, 'the same id under its own name keeps the dark badge');
+});

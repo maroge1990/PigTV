@@ -18,11 +18,12 @@ const { getDb } = require('../db/sqlite');
 
 const personKey = (s) => require('./textFold').personKey(s);
 
-/** The roster teams `name` stands for in one league's roster: by ESPN's display name or short display name. */
+/** The roster teams `name` stands for in one league's roster: by ESPN's display name or short display name. Codex R2 on
+ * 1.19.0: through sportsFixtures.soundTeams, so ESPN's misnamed entry (the GCFC "Sydney Swans", #281/#430) gives no id. */
 function teamsNamed(roster, name) {
     const key = personKey(name);
     if (!key) return [];
-    return (roster || []).filter(t => t && t.id !== undefined && t.id !== null && /^\d{1,20}$/.test(String(t.id))
+    return require('./sportsFixtures').soundTeams(roster || []).filter(t => t && t.id !== undefined && t.id !== null && /^\d{1,20}$/.test(String(t.id))
         && [t.displayName, t.shortDisplayName].some(n => typeof n === 'string' && personKey(n) === key));
 }
 
@@ -61,6 +62,19 @@ function sameGames(match, espnId, leagues, games, sport = null, league = null) {
     return pick(byName) === pick(byId);
 }
 
+/** The misnamed-entry test (sportsFixtures.misnamed) of `league`'s roster; never throws. */
+function misnamedIn(league, rosterOf) {
+    try { return require('./sportsFixtures').misnamed(typeof league === 'string' ? rosterOf(league) || [] : []); } catch { return () => false; }
+}
+
+/** Whether some follow holds ids no client chose (inferred at an earlier start), which a repair may need to read. */
+function inferredIds(db) {
+    try {
+        return db.prepare('SELECT value FROM sport_follows').all().some(row => (parse(row.value)?.sports || [])
+            .some(s => s && s.idsChosen !== true && Array.isArray(s.teamIds) && s.teamIds.length));
+    } catch { return false; }
+}
+
 function parse(value) {
     try { const v = JSON.parse(value); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
 }
@@ -72,7 +86,7 @@ function parse(value) {
 function plan(db, rosterOf, games = null) {
     const prefs = require('./sportPagePrefs');
     if (!games) { try { games = require('./sportsDashboard').store().catalog(); } catch { games = []; } }
-    const counts = { matched: 0, unmatched: 0 };
+    const counts = { matched: 0, unmatched: 0, repaired: 0 };
     const rules = [];
     let ruleRows = [];
     try { ruleRows = db.prepare(`SELECT * FROM recording_rules WHERE kind = 'team' AND espn_id IS NULL`).all(); } catch { ruleRows = []; }
@@ -99,7 +113,11 @@ function plan(db, rosterOf, games = null) {
             // its followed leagues as the server reads them (sanitised: canonical names, an old name's new leagues)
             const sport = require('./sportCatalog').sport(s.sport)?.sport;
             const leagues = view.find(x => x.sport === sport)?.leagues || [];
-            const have = Array.isArray(s.teamIds) ? s.teamIds.filter(t => t && typeof t === 'object') : [];
+            let have = Array.isArray(s.teamIds) ? s.teamIds.filter(t => t && typeof t === 'object') : [];
+            // Codex R2 on 1.19.0: an id an earlier start inferred from ESPN's misnamed entry (its id under that name) is
+            // taken off again; ids a client chose (idsChosen, returned above) are never touched
+            const bogus = have.filter(t => misnamedIn(t.league, rosterOf)(t.espnId, t.name));
+            if (bogus.length) { have = have.filter(t => !bogus.includes(t)); counts.repaired += bogus.length; next.sports[i] = { ...s, teamIds: have }; changed = true; }
             const add = [];
             if (!covered(leagues, rosterOf)) { counts.unmatched += s.teams.length; return; }
             for (const name of s.teams) {
@@ -147,7 +165,7 @@ async function migrate({ db = getDb(), fetchRoster = null, log = console.log } =
         const fetch = fetchRoster || ((league) => fixtures.rosterFor(league, { db }));
         // the leagues any unmigrated row needs, read first so the plan itself is synchronous
         const first = plan(db, () => []);
-        if (!first.counts.unmatched) return { matched: 0, unmatched: 0, written: 0 };
+        if (!first.counts.unmatched && !inferredIds(db)) return { matched: 0, unmatched: 0, repaired: 0, written: 0 };
         const leagues = new Set(require('./sportCatalog').SPORTS.flatMap(s => s.leagues));
         const rosters = new Map();
         for (const league of leagues) {
@@ -160,11 +178,11 @@ async function migrate({ db = getDb(), fetchRoster = null, log = console.log } =
         }
         const p = plan(db, (league) => rosters.get(league) || []);
         const written = apply(db, p);
-        if (p.counts.matched || p.counts.unmatched) log(`[Sports] Team ids: ${p.counts.matched} matched, ${p.counts.unmatched} kept by name`);
+        if (p.counts.matched || p.counts.unmatched || p.counts.repaired) log(`[Sports] Team ids: ${p.counts.matched} matched, ${p.counts.unmatched} kept by name${p.counts.repaired ? `, ${p.counts.repaired} misnamed removed` : ''}`);
         return { ...p.counts, written };
     } catch (err) {
         console.warn('[Sports] Team ids not added:', err.message);
-        return { matched: 0, unmatched: 0, written: 0, error: true };
+        return { matched: 0, unmatched: 0, repaired: 0, written: 0, error: true };
     }
 }
 

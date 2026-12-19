@@ -270,6 +270,23 @@ function soundTeams(roster) {
     }
     return list.filter(t => !misfits.has(t));
 }
+
+/**
+ * Codex R2 on 1.19.0: the (ESPN id, name) pairs soundTeams leaves out of `roster`, as a test `(id, name) -> boolean`.
+ * A game side or catalogue entry with that id under that name (ESPN's GCFC "Sydney Swans") takes no badge from anywhere;
+ * the same id under its own name (Gold Coast Suns) is untouched.
+ */
+function misnamed(roster) {
+    const { personKey } = require('./textFold');
+    const kept = new Set(soundTeams(roster));
+    const keys = new Set();
+    for (const t of Array.isArray(roster) ? roster : []) {
+        if (t && typeof t === 'object' && !kept.has(t) && t.id !== undefined && t.id !== null && typeof t.displayName === 'string')
+            keys.add(`${t.id}\n${personKey(t.displayName)}`);
+    }
+    return (id, name) => keys.size > 0 && id !== undefined && id !== null && typeof name === 'string'
+        && keys.has(`${id}\n${personKey(name)}`);
+}
 /**
  * 0185: a league's roster for the Sports tab's team list: the cached one, else read from ESPN
  * now and kept. [] for a league with no ESPN feed or no teams (F1, cricket), or when ESPN does
@@ -815,7 +832,7 @@ function reset() {
 module.exports = {
     enabled, neededLeagues, categoryLeagues, refreshAll, refreshLeague, refreshCricket, scheduleRefresh, refreshPass,
     startBackgroundRefresh, stopBackgroundRefresh, snapshot, statusSummary, reset,
-    ESPN_LEAGUE_PATHS, INTERNATIONAL_PATHS, teamsOf, soundTeams, rosterFor, recordFeed, refreshRoster, scheduleGames, scheduleStore,
+    ESPN_LEAGUE_PATHS, INTERNATIONAL_PATHS, teamsOf, soundTeams, misnamed, rosterFor, recordFeed, refreshRoster, scheduleGames, scheduleStore,
     // exposed for tests
     toFixture, cardFixture, teamAliasSides, f1Session
 };
