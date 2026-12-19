@@ -439,7 +439,9 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     recording under way, a viewer's booking or another account's rule's) and the rule stays; following it again books
     them afresh on the rules' next pass. A booking another enabled rule still wants (another account's team rule on the
     other side of the game) is kept, as that rule's; one waiting for a provider is cancelled until its window has passed.
-    Bookings made before 3.14.0 are never cancelled by an unfollow (they record as before).
+    Only a booking the rule's pass inserted on 3.14.0 or later is cancelled: bookings made before 3.14.0, or by an
+    older build after a rollback, record as before. A booking whose padding was edited, or that won a clash, is still
+    cancelled when it is the rule's own; one moved to another channel or programme is no longer the rule's.
   - `game` (0465, #234): `gameId` a C-R card's `id` (400 if malformed or not a known game); records that one game, as
     `team` does its games, once a listing joins it (the next 72 h): Record on a card with no `channels` yet. `match` is
     the game's title from the catalogue (what older clients show; a sent `match` is ignored); the rule carries `gameId`

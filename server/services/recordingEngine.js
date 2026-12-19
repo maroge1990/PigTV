@@ -118,7 +118,7 @@ function hasFreeSpace(dir, minGB, factor = 1) {
 async function scheduleFromProgram({
     sourceId, channelItemId, channelName, channelLogo: channelLogoUrl,
     title, description, programStart, programEnd,
-    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null
+    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null
 }) {
     if (!sourceId || !channelItemId) throw new Error('sourceId and channelItemId are required');
     // Store the bare item_id, not the client's composite m3u_<source>_<item>
@@ -170,7 +170,10 @@ async function scheduleFromProgram({
             pre_buffer_min: pre,
             post_buffer_min: post,
             created_by: createdBy || null,
-            created_at: Date.now()
+            created_at: Date.now(),
+            // #409 (Codex fix check on 1108, high): a rule's pass: its rule_id and its schedule_rule_made entry with the insert itself, never
+            // stamped afterwards (a later stamp could take a row it only found)
+            rule_id: Number.isInteger(ruleId) ? ruleId : null
         });
         // R6: the programme's artwork, when the guide has it.
         const image = programmeImage(sourceId, channelItemId, programStart);
@@ -369,6 +372,8 @@ function moveScheduled(id, target = {}, { settings = null } = {}) {
             chosen_at = NULL, clash_winner = NULL WHERE id = ?`)
             .run(sourceId, channelItemId, stableId || channelIdentity(sourceId, channelItemId), target.channelName || null,
                 channelLogo(target.channelLogo), programStart, programEnd, programmeImage(sourceId, channelItemId, programStart), id);
+        // #409: no longer the rule's, so no longer the rule's own making either (an unfollow leaves it)
+        getDb().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(id);
         return { from: row, to: scheduledDb.getById(id) };
     })();
     if (result.error) return result;

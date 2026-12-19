@@ -102,6 +102,8 @@ async function until(check, what) {
     assert.fail(`timed out waiting for ${what}`);
 }
 const status = (id) => scheduled.getById(id)?.status;
+// Codex fix check on 1108: which rule's pass inserted the booking (schedule_rule_made), or null
+const madeBy = (id) => sqlite.getDb().prepare('SELECT rule_id FROM schedule_rule_made WHERE schedule_id = ?').get(id)?.rule_id ?? null;
 const pendingOf = (ruleId) => scheduled.listUpcoming().filter(s => s.rule_id === ruleId && ['scheduled', 'waiting'].includes(s.status));
 
 test('#409: stopping a competition, then the sport, cancels the account\'s own team rules\' pending bookings there; following again rebooks', async () => {
@@ -117,6 +119,10 @@ test('#409: stopping a competition, then the sport, cancels the account\'s own t
     const manual = await call(mark, 'POST', '/api/recordings/schedule', { sourceId: source.id, channelItemId: 'pos_2', channelName: 'Fox Footy 2',
         title: 'Footy Classic', programStart: NOW + 20 * H, programEnd: NOW + 22 * H, gameId: 'espn:australian-football/afl:1' });
     assert.equal(manual.status, 201, JSON.stringify(manual.body));
+    // Codex fix check on 1108: the rule pass marks the bookings it inserts; a booking made by hand is not marked
+    assert.deepEqual([afl, aflw, joGame].map(s => madeBy(s.id)), [markRule.body.id, markRule.body.id, joRule.body.id]);
+    assert.equal(madeBy(manual.body.id), null);
+    assert.ok(!('rule_made' in scheduled.getById(afl.id)), 'no schedule row (so no answer) changes shape');
 
     // Mark stops following the AFL (keeps the AFLW)
     const one = await call(mark, 'PUT', '/api/sports/follows', { sports: [{ sport: 'Australian football', leagues: ['AFLW'], teams: ['Collingwood'] }] });
@@ -180,6 +186,7 @@ test('Codex on 1103 (high): another account\'s booking in the exact slot, found 
     const samRule = await call(sam, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Essendon', sport: 'Australian football' });
     assert.equal(samRule.status, 201, JSON.stringify(samRule.body));
     assert.equal(activeOfGame('espn:australian-football/afl:4').length, 1, 'one booking of the game: Kim\'s, found by Sam\'s rule');
+    assert.equal(madeBy(manual.body.id), null, 'found, not made: never marked');
     await stopAll(sam);
     assert.equal(status(manual.body.id), 'scheduled', 'Kim\'s booking stays');
 });
@@ -220,30 +227,35 @@ test('Codex on 1103 (medium): a booking waiting for a provider past its nominal 
     assert.equal(status(booked.id), 'cancelled');
 });
 
-// Codex R2 on 1106 (high): before 1106 a team rule that found a booking in the exact slot could take it (its rule_id),
-// so on a database upgraded to 3.14.0 a viewer's own booking can carry their own team rule's rule_id and created_by. The
-// sweep cannot tell such a row from one the rule made, so it never cancels a booking made before 3.14.0 (the first
-// schema run of 3.14.0 records the highest schedule id then: `rule_bookings_after` in meta). Runs last: it moves that mark.
-test('Codex R2 on 1106 (high): a viewer\'s booking taken by their own team rule before 3.14.0 is never cancelled by their unfollow', async () => {
+// Codex R2 on 1106 (high) and its fix check (high): a build before 1106 that found a booking in the exact slot could take
+// it (stamp its rule_id), so a viewer's own booking can carry their own team rule's rule_id and created_by: on a database
+// upgraded to 3.14.0, and again on one rolled back to an older build and upgraded once more. Only a row the rule pass
+// inserted has an entry in schedule_rule_made naming its rule (written with the insert; never backfilled, never written by
+// an older build), and only such a row is cancelled by an unfollow.
+test('Codex R2 on 1106 (high): a viewer\'s booking taken by their own team rule (before 3.14.0, or after a rollback) is never cancelled by their unfollow', async () => {
     const viv = await account('viv', 'Melbourne');
     const vivRule = await call(viv, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Melbourne', sport: 'Australian football' });
     assert.equal(vivRule.status, 201, JSON.stringify(vivRule.body));
-    const booking = (title, at) => {
+    // Viv's one-off booking (made by hand), then an older build's rule pass adopts it: rule_id stamped, nothing else
+    const adopted = (title, at) => {
         const s = scheduled.create({ title, description: null, source_id: source.id, channel_item_id: 'pos_3', channel_name: 'Fox Footy 3',
             channel_logo: null, program_start: at, program_end: at + 2 * H, pre_buffer_min: 0, post_buffer_min: 0,
             created_by: viv.id, created_at: Date.now() });
-        sqlite.getDb().prepare('UPDATE scheduled_recordings SET rule_id = ? WHERE id = ?').run(vivRule.body.id, s.id);
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET rule_id = ? WHERE id = ? AND rule_id IS NULL').run(vivRule.body.id, s.id);
         return s.id;
     };
-    // the old build: Viv's one-off booking, adopted by Viv's rule (rule_id stamped), then the upgrade's first start
-    const legacy = booking('Viv\'s footy', NOW + 15 * H);
-    sqlite.getDb().prepare(`DELETE FROM meta WHERE key = 'rule_bookings_after'`).run();
+    const beforeUpgrade = adopted('Viv\'s footy', NOW + 15 * H);
+    // the upgrade's first start (the schema step runs again: no backfill)
     const recordingsDb = load('db/recordingsDb');
     recordingsDb.__resetInitForTests();
     recordingsDb.initSchema();
-    // and one the rule makes on 3.14.0
-    const made = booking('Viv\'s rule\'s footy', NOW + 25 * H);
+    // a rollback to an older build: it adopts another of Viv's one-off bookings, made after the upgrade; then 3.14.0 again
+    const afterRollback = adopted('Viv\'s other footy', NOW + 18 * H);
+    recordingsDb.__resetInitForTests();
+    recordingsDb.initSchema();
+    assert.equal(madeBy(beforeUpgrade), null);
+    assert.equal(madeBy(afterRollback), null);
     await stopAll(viv);
-    assert.equal(status(legacy), 'scheduled', 'the booking made before 3.14.0 stays');
-    assert.equal(status(made), 'cancelled', 'one the rule made on 3.14.0 is cancelled');
+    assert.equal(status(beforeUpgrade), 'scheduled', 'the booking adopted before 3.14.0 stays');
+    assert.equal(status(afterRollback), 'scheduled', 'the booking adopted by an older build after a rollback stays');
 });

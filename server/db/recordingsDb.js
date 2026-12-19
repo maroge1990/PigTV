@@ -194,6 +194,18 @@ function initSchema() {
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN rule_id INTEGER');
     } catch (e) { /* already present */ }
+    // #409 (Codex R2 on 1106 and its fix check, high): which rule's pass inserted a schedule, written in the same
+    // transaction as the insert. A rule_id alone does not say so: before 1106, and on an older build after a rollback, a
+    // rule could stamp its rule_id on a viewer's booking it found in the exact slot. Never backfilled (older rows have no
+    // entry), dropped wherever this build clears a rule_id, and only counted while it names the row's present rule_id:
+    // an unfollow (recordingRules.followsStopped) cancels only such rows. A table of its own, so no schedule row (and so
+    // no answer the client sees) changes shape.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS schedule_rule_made (
+            schedule_id INTEGER PRIMARY KEY,
+            rule_id INTEGER NOT NULL
+        );
+    `);
     // 0276: 'partial' (a file being written) or 'published' (a finished file under its final name, not
     // yet recorded in the database): see recordingOwners.
     try {
@@ -275,16 +287,6 @@ function initSchema() {
         // playlist_items may not exist yet on a first run; the next start fills them.
     }
 
-    // Codex R2 on 1106 (high): before 3.14.0 a team rule could take a booking it found in the exact slot (its rule_id), so
-    // an older row's rule_id does not say the rule made it. The first schema run of 3.14.0 records the highest schedule
-    // id then (0 on a fresh database), once, never moved: an unfollow's sweep (recordingRules.followsStopped) cancels
-    // only rows above it. Before any schedule can be written by this build (scheduled.create runs this first).
-    // Fail-safe (some tests open a partial db): with no mark the sweep cancels nothing.
-    try {
-        db.prepare(`INSERT OR IGNORE INTO meta (key, value)
-            VALUES ('rule_bookings_after', (SELECT COALESCE(MAX(id), 0) FROM scheduled_recordings))`).run();
-    } catch (e) { /* no meta table: the sweep cancels nothing */ }
-
     initialized = true;
     console.log('[Recordings] Schema initialized');
 }
@@ -302,14 +304,22 @@ const scheduled = {
             INSERT INTO scheduled_recordings
                 (title, description, source_id, channel_item_id, channel_name, channel_logo,
                  program_start, program_end, pre_buffer_min, post_buffer_min, status, created_by, created_at,
-                 channel_stable_id)
+                 channel_stable_id, rule_id)
             VALUES (@title, @description, @source_id, @channel_item_id, @channel_name, @channel_logo,
                     @program_start, @program_end, @pre_buffer_min, @post_buffer_min, 'scheduled', @created_by, @created_at,
-                    @channel_stable_id)
+                    @channel_stable_id, @rule_id)
         `);
         // Resolved by the caller, which knows how to read the composite id the web
         // app sends; defaulted here so better-sqlite3 never sees a missing parameter.
-        const info = stmt.run({ channel_stable_id: null, ...data });
+        // #409: a rule's pass passes its rule_id: the row is the rule's, and made by it (schedule_rule_made), in one go.
+        const ruleId = Number.isInteger(data.rule_id) ? data.rule_id : null;
+        const info = db.transaction(() => {
+            const made = stmt.run({ channel_stable_id: null, ...data, rule_id: ruleId });
+            if (ruleId !== null) {
+                db.prepare('INSERT OR REPLACE INTO schedule_rule_made (schedule_id, rule_id) VALUES (?, ?)').run(made.lastInsertRowid, ruleId);
+            }
+            return made;
+        })();
         return this.getById(info.lastInsertRowid);
     },
 
