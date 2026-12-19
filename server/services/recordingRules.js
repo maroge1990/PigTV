@@ -96,10 +96,10 @@ async function cancelOffGame(rule) {
  * a file), left no longer the rule's and their hits cleared, so following it again books them afresh on the rules'
  * next pass. Only team rules the account made (created_by), never a viewer's booking, a series or a game rule. A
  * booking whose competition is not known is cancelled only when its rule now books from no competition at all.
- * Codex on 1103: only a booking the rule made (never one it found), and not one another enabled rule still wants (that
+ * Codex on 1113: only a booking the rule made (never one it found), and not one another enabled rule still wants (that
  * rule takes it over); a booking still waiting for a provider counts as pending until its recording window has passed.
- * Codex R2 on 1106 and its fix check: only a row the rule pass inserted (schedule_rule_made naming its rule_id, written with the insert): a rule_id
- * alone may be a find's (before 1106, or an older build's after a rollback).
+ * Codex R2 on 1116 and its fix check: only a row the rule pass inserted (schedule_rule_made naming its rule_id, written with the insert): a rule_id
+ * alone may be a find's (before 1116, or an older build's after a rollback).
  */
 async function followsStopped(userId, now = Date.now()) {
     if (userId === null || userId === undefined) return 0;
@@ -118,7 +118,7 @@ async function followsStopped(userId, now = Date.now()) {
         try { return (gameId && store?.game(gameId)?.league) || null; } catch (e) { return null; }
     };
     const engine = require('./recordingEngine');
-    // Codex on 1103 (high): another enabled rule whose hit names the booking and that still wants it (a team rule while
+    // Codex on 1113 (high): another enabled rule whose hit names the booking and that still wants it (a team rule while
     // the game's competition is one it books from; any other kind of rule, as long as it is on) keeps it
     const othersOn = db().prepare(`SELECT r.* FROM recording_rule_hits h JOIN recording_rules r ON r.id = h.rule_id
         WHERE h.schedule_id = ? AND h.rule_id <> ? AND r.enabled = 1 ORDER BY r.id`);
@@ -131,7 +131,7 @@ async function followsStopped(userId, now = Date.now()) {
     for (const rule of rules) {
         const offered = require('./sportCatalog').sport(rule.sport)?.leagues || [];
         const leagues = (follows.sports.find(s => s.sport === rule.sport)?.leagues || []).filter(l => offered.includes(l));
-        // Codex on 1103 (high): only a booking this rule made (rule_id: the rule pass never takes one it found, an exact
+        // Codex on 1113 (high): only a booking this rule made (rule_id: the rule pass never takes one it found, an exact
         // slot's included) under its present maker (created_by); (medium) not started: pending for the recorder (waiting
         // for a provider too) until its recording window has passed, not by its nominal start
         const pending = db().prepare(`SELECT * FROM scheduled_recordings WHERE rule_id = ? AND created_by IS ? AND EXISTS (SELECT 1 FROM schedule_rule_made m WHERE m.schedule_id = scheduled_recordings.id AND m.rule_id = scheduled_recordings.rule_id)
@@ -147,7 +147,7 @@ async function followsStopped(userId, now = Date.now()) {
             const keeper = othersOn.all(s.id, rule.id).find(o => wants(o, league));
             if (keeper) {
                 // still wanted: the booking becomes the keeper's (as if its rule had made it); this rule lets it go. Codex
-                // check on 1111 (medium): owner, made-by and hit in one transaction (the rule_id change drops the made-by
+                // check on 1121 (medium): owner, made-by and hit in one transaction (the rule_id change drops the made-by
                 // entry by trigger, written again for the keeper)
                 db().transaction(() => {
                     if (!db().prepare('UPDATE scheduled_recordings SET rule_id = ?, created_by = ? WHERE id = ? AND rule_id = ?')
@@ -915,7 +915,7 @@ function evaluate({ now, fresh = false } = {}) {
                         console.log(`[Rules] Rule #${rule.id}: "${c.title}" is already set to record (#${schedule.id})`);
                         continue;
                     }
-                    // Codex on 1103 (high): so is a booking already in this exact slot that is not this rule's (a viewer's,
+                    // Codex on 1113 (high): so is a booking already in this exact slot that is not this rule's (a viewer's,
                     // another rule's): found, not made, so never taken (its rule_id says "this rule made it": #409's unfollow
                     // cancels by it)
                     if (schedule.reused && schedule.rule_id !== rule.id) {
@@ -923,7 +923,7 @@ function evaluate({ now, fresh = false } = {}) {
                         console.log(`[Rules] Rule #${rule.id}: "${c.title}" is already set to record in its slot (#${schedule.id})`);
                         continue;
                     }
-                    // Codex fix check on 1108 (high): made here: its rule_id and its schedule_rule_made entry were written with the insert (a found row
+                    // Codex fix check on 1118 (high): made here: its rule_id and its schedule_rule_made entry were written with the insert (a found row
                     // that is already this rule's is left as it is; no row is ever stamped afterwards)
                     hit(rule.id, c.identity, schedule.id);
                     made.push({ ruleId: rule.id, scheduleId: schedule.id, title: c.title, start: c.start });

@@ -265,7 +265,7 @@ test('football: every competition the club plays in that the account follows, ea
     assert.equal(out.complete, true);
 });
 
-// Codex on 1104 (medium): a football read whose games ahead failed is retried soon, and never replaces a complete one
+// Codex on 1114 (medium): a football read whose games ahead failed is retried soon, and never replaces a complete one
 const ARSENAL = { id: '359', displayName: 'Arsenal', abbreviation: 'ARS', logos: [{ href: 'https://a.espncdn.com/i/teamlogos/soccer/500/359.png' }] };
 const arsenalGame = (n, start) => ({ id: String(n), date: iso(start), league: { slug: 'eng.1' },
     competitions: [{ id: String(n), date: iso(start), status: { type: { name: 'STATUS_SCHEDULED', state: 'pre' } },
@@ -354,7 +354,7 @@ test('filters: league and team together, the same name followed in two leagues, 
     assert.deepEqual(ids(await upcoming({ games, matches, prefs, query: { league: 'NFL', team: 'Seattle' } })), []);
 });
 
-// Codex R2 on 1107 (medium): a failed refresh of any season read (a team schedule, a calendar) says incomplete; the last
+// Codex R2 on 1117 (medium): a failed refresh of any season read (a team schedule, a calendar) says incomplete; the last
 // good read answers for up to 7 days from that read, then its items are dropped; a good read again is complete
 for (const kind of ['team schedule (NFL)', 'calendar (PGA Tour)']) {
     test(`failed refreshes, ${kind}: complete false with the last good read kept, retried every 15 minutes, dropped past 7 days, complete again on recovery`, async () => {
@@ -402,7 +402,7 @@ for (const kind of ['team schedule (NFL)', 'calendar (PGA Tour)']) {
     });
 }
 
-// Codex check on 1110 (medium): a 200 without its season data (a scoreboard with no calendar, a team schedule with no
+// Codex check on 1120 (medium): a 200 without its season data (a scoreboard with no calendar, a team schedule with no
 // events) is a failed read: the last good read kept, complete false, retried after 15 minutes. An explicitly empty
 // calendar or events list is a good read: complete, nothing left.
 for (const kind of ['team schedule (NFL)', 'calendar (PGA Tour)']) {
@@ -441,7 +441,7 @@ for (const kind of ['team schedule (NFL)', 'calendar (PGA Tour)']) {
     });
 }
 
-// Codex on 1104 (medium): /front's next-round cards past the horizon are not the near window
+// Codex on 1114 (medium): /front's next-round cards past the horizon are not the near window
 test('horizon: a front next-round card past the horizon gives way to its season card (one schedule card); one in no schedule is left out', async () => {
     espnSeam();
     const games = [near('espn:football/nfl:402', NOW + 4 * DAY), // the Jets' next round, a schedule game past the horizon

@@ -51,7 +51,7 @@ before(async () => {
     prog.run('ff', source.id, NOW + 2 * H, NOW + 5 * H, 'AFL: Collingwood v Carlton', sport, 8, null);
     prog.run('ff', source.id, NOW + 40 * H, NOW + 43 * H, 'AFLW: Collingwood v Carlton', sport, 8, null);
     prog.run('ff2', source.id, NOW + 60 * H, NOW + 63 * H, 'AFL: Richmond v Geelong', sport, 8, null);
-    // Codex on 1103: a channel of their own for the three findings' games
+    // Codex on 1113: a channel of their own for the three findings' games
     item.run(`${source.id}:pos_3`, source.id, 'pos_3', 'Fox Footy 3', 3, 'ff3', 'ff3', 'http://provider.invalid/3.ts');
     prog.run('ff3', source.id, NOW + 10 * H, NOW + 13 * H, 'AFL: Essendon v Hawthorn', sport, 8, null);
     prog.run('ff3', source.id, NOW + 30 * H, NOW + 33 * H, 'AFL: Sydney v Fremantle', sport, 8, null);
@@ -102,7 +102,7 @@ async function until(check, what) {
     assert.fail(`timed out waiting for ${what}`);
 }
 const status = (id) => scheduled.getById(id)?.status;
-// Codex fix check on 1108: which rule's pass inserted the booking (schedule_rule_made), or null
+// Codex fix check on 1118: which rule's pass inserted the booking (schedule_rule_made), or null
 const madeBy = (id) => sqlite.getDb().prepare('SELECT rule_id FROM schedule_rule_made WHERE schedule_id = ?').get(id)?.rule_id ?? null;
 const pendingOf = (ruleId) => scheduled.listUpcoming().filter(s => s.rule_id === ruleId && ['scheduled', 'waiting'].includes(s.status));
 
@@ -119,7 +119,7 @@ test('#409: stopping a competition, then the sport, cancels the account\'s own t
     const manual = await call(mark, 'POST', '/api/recordings/schedule', { sourceId: source.id, channelItemId: 'pos_2', channelName: 'Fox Footy 2',
         title: 'Footy Classic', programStart: NOW + 20 * H, programEnd: NOW + 22 * H, gameId: 'espn:australian-football/afl:1' });
     assert.equal(manual.status, 201, JSON.stringify(manual.body));
-    // Codex fix check on 1108: the rule pass marks the bookings it inserts; a booking made by hand is not marked
+    // Codex fix check on 1118: the rule pass marks the bookings it inserts; a booking made by hand is not marked
     assert.deepEqual([afl, aflw, joGame].map(s => madeBy(s.id)), [markRule.body.id, markRule.body.id, joRule.body.id]);
     assert.equal(madeBy(manual.body.id), null);
     assert.ok(!('rule_made' in scheduled.getById(afl.id)), 'no schedule row (so no answer) changes shape');
@@ -161,7 +161,7 @@ test('#409: a recording under way is never stopped by stopping its sport', async
     assert.equal(scheduled.getById(first.id).rule_id, markRule.id);
 });
 
-// Codex on 1103: an account that follows the AFL, with a token
+// Codex on 1113: an account that follows the AFL, with a token
 async function account(username, team) {
     const u = await db.users.create({ username, role: 'user' });
     u.token = auth.generateToken(u);
@@ -176,7 +176,7 @@ async function stopAll(who) {
 }
 const activeOfGame = (gameId) => scheduled.listUpcoming().filter(s => s.sport_game_id === gameId && ['scheduled', 'waiting'].includes(s.status));
 
-test('Codex on 1103 (high): another account\'s booking in the exact slot, found (not made) by a team rule, is never cancelled by its maker\'s unfollow', async () => {
+test('Codex on 1113 (high): another account\'s booking in the exact slot, found (not made) by a team rule, is never cancelled by its maker\'s unfollow', async () => {
     const kim = await account('kim', 'Hawthorn');
     const sam = await account('sam', 'Essendon');
     // Kim books the slot by hand, without the game
@@ -191,7 +191,7 @@ test('Codex on 1103 (high): another account\'s booking in the exact slot, found 
     assert.equal(status(manual.body.id), 'scheduled', 'Kim\'s booking stays');
 });
 
-test('Codex on 1103 (high): a booking another account\'s rule still wants stays (now that rule\'s) when its maker stops following', async () => {
+test('Codex on 1113 (high): a booking another account\'s rule still wants stays (now that rule\'s) when its maker stops following', async () => {
     const ann = await account('ann', 'Sydney');
     const ben = await account('ben', 'Fremantle');
     const annRule = await call(ann, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney', sport: 'Australian football' });
@@ -205,7 +205,7 @@ test('Codex on 1103 (high): a booking another account\'s rule still wants stays 
     await stopAll(ann);
     assert.equal(status(shared.id), 'scheduled', 'the game still records for Ben');
     assert.equal(scheduled.getById(shared.id).rule_id, benRule.body.id, 'Ben\'s rule\'s now');
-    assert.equal(madeBy(shared.id), benRule.body.id, 'made-by moves with it (Codex check on 1111: one transaction)');
+    assert.equal(madeBy(shared.id), benRule.body.id, 'made-by moves with it (Codex check on 1121: one transaction)');
     sportsEvents.reset();
     await rules.evaluate({ fresh: true });
     assert.equal(activeOfGame('espn:australian-football/afl:5').length, 1, 'one booking of the game after the next pass');
@@ -215,7 +215,7 @@ test('Codex on 1103 (high): a booking another account\'s rule still wants stays 
     assert.equal(status(shared.id), 'cancelled');
 });
 
-test('Codex on 1103 (medium): a booking waiting for a provider past its nominal start, inside its window, is cancelled', async () => {
+test('Codex on 1113 (medium): a booking waiting for a provider past its nominal start, inside its window, is cancelled', async () => {
     const lee = await account('lee', 'Adelaide');
     const leeRule = await call(lee, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Adelaide', sport: 'Australian football' });
     assert.equal(leeRule.status, 201, JSON.stringify(leeRule.body));
@@ -228,12 +228,12 @@ test('Codex on 1103 (medium): a booking waiting for a provider past its nominal 
     assert.equal(status(booked.id), 'cancelled');
 });
 
-// Codex R2 on 1106 (high) and its fix check (high): a build before 1106 that found a booking in the exact slot could take
+// Codex R2 on 1116 (high) and its fix check (high): a build before 1116 that found a booking in the exact slot could take
 // it (stamp its rule_id), so a viewer's own booking can carry their own team rule's rule_id and created_by: on a database
 // upgraded to 3.14.0, and again on one rolled back to an older build and upgraded once more. Only a row the rule pass
 // inserted has an entry in schedule_rule_made naming its rule (written with the insert; never backfilled, never written by
 // an older build), and only such a row is cancelled by an unfollow.
-test('Codex R2 on 1106 (high): a viewer\'s booking taken by their own team rule (before 3.14.0, or after a rollback) is never cancelled by their unfollow', async () => {
+test('Codex R2 on 1116 (high): a viewer\'s booking taken by their own team rule (before 3.14.0, or after a rollback) is never cancelled by their unfollow', async () => {
     const viv = await account('viv', 'Melbourne');
     const vivRule = await call(viv, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Melbourne', sport: 'Australian football' });
     assert.equal(vivRule.status, 201, JSON.stringify(vivRule.body));
@@ -256,7 +256,7 @@ test('Codex R2 on 1106 (high): a viewer\'s booking taken by their own team rule 
     recordingsDb.initSchema();
     assert.equal(madeBy(beforeUpgrade), null);
     assert.equal(madeBy(afterRollback), null);
-    // Codex check on 1111 (high): a booking this build's rule pass made (the insert writes its made-by entry); during a
+    // Codex check on 1121 (high): a booking this build's rule pass made (the insert writes its made-by entry); during a
     // rollback the viewer moves it (the older build clears rule_id) and the rule adopts it again (rule_id stamped back):
     // the database drops the entry on the first change, so it is not the rule's own making any more
     const insert = (title, at) => scheduled.create({ title, description: null, source_id: source.id, channel_item_id: 'pos_3',

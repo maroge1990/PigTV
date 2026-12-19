@@ -115,7 +115,7 @@ test('Recordings: "Record this one instead" sends the winners shown to the check
 });
 
 test('Recordings: a click after the scheduled list refreshes but before the redraw sends the winners the button showed', async () => {
-    // Codex R2 on 1105: the server now names winner 3, the page still shows winner 1; the click must send [1], so the
+    // Codex R2 on 1115: the server now names winner 3, the page still shows winner 1; the click must send [1], so the
     // server answers 409 clashChanged rather than displacing 3, which the viewer never saw.
     const h = recordingsPage((url) => {
         if (url.startsWith('/recordings/scheduled?')) return json([upcoming({ id: 1 }), upcoming({ id: 3 }), upcoming({ id: 2, conflictsWith: [3], beatenBy: [3] })]);

@@ -194,8 +194,8 @@ function initSchema() {
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN rule_id INTEGER');
     } catch (e) { /* already present */ }
-    // #409 (Codex R2 on 1106 and its fix check, high): which rule's pass inserted a schedule, written in the same
-    // transaction as the insert. A rule_id alone does not say so: before 1106, and on an older build after a rollback, a
+    // #409 (Codex R2 on 1116 and its fix check, high): which rule's pass inserted a schedule, written in the same
+    // transaction as the insert. A rule_id alone does not say so: before 1116, and on an older build after a rollback, a
     // rule could stamp its rule_id on a viewer's booking it found in the exact slot. Never backfilled (older rows have no
     // entry), dropped wherever this build clears a rule_id, and only counted while it names the row's present rule_id:
     // an unfollow (recordingRules.followsStopped) cancels only such rows. A table of its own, so no schedule row (and so
@@ -206,7 +206,7 @@ function initSchema() {
             rule_id INTEGER NOT NULL
         );
     `);
-    // Codex check on 1111 (high): the database itself drops the entry whenever a schedule's rule_id changes or the row
+    // Codex check on 1121 (high): the database itself drops the entry whenever a schedule's rule_id changes or the row
     // goes, whoever writes it: an older build after a rollback too (a viewer's move clears rule_id; a later adoption
     // stamps it again, which must not make the row the rule's own once more). Only this build's insert and its keeper
     // hand-over (in one transaction) write an entry.

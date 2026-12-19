@@ -39,10 +39,10 @@ const TENNIS_MAJOR = /^(?:Australian Open|Roland[- ]Garros|French Open|Wimbledon
 const fetcher = { get: (url) => require('./sportFetch').fetchFeed(url, { timeoutMs: TIMEOUT_MS, maxBytes: require('./sportIndividual').MAX_BYTES }) };
 /**
  * Upcoming's far-read cache (schedules and calendars), over sportPageCache. Every value stored carries `readAt`, when its
- * data was read from ESPN. Codex R2 on 1107 (medium): sportPageCache keeps the old value when a refresh fails, so a season
+ * data was read from ESPN. Codex R2 on 1117 (medium): sportPageCache keeps the old value when a refresh fails, so a season
  * read that kept failing still said `complete: true`. Here a refresh that fails (null, or throws) stores the last good
  * read marked `retry` (its `readAt` unchanged) while that read is under KEPT_MAX_MS old, else a `failed` marker with no
- * data; either is retried after PARTIAL_TTL_MS, not a day. Codex on 1104 (medium): a football read missing its games
+ * data; either is retried after PARTIAL_TTL_MS, not a day. Codex on 1114 (medium): a football read missing its games
  * ahead (`aheadKnown: false`) is retried after PARTIAL_TTL_MS too, and keeps the last complete read the same way.
  * farState says what a stored value gives the answer.
  */
@@ -122,7 +122,7 @@ function calendarId(league, e) {
 
 /**
  * Path `path`'s calendar ({ entries, logo }), from the day-long cache; null when unread (failed, or cold past the wait).
- * Codex check on 1110 (medium): a scoreboard answer with no `leagues[0].calendar` array is a failed read (the last good
+ * Codex check on 1120 (medium): a scoreboard answer with no `leagues[0].calendar` array is a failed read (the last good
  * one kept, retried soon), not an empty season; an explicitly empty calendar is a good read.
  */
 async function readCalendar(path, now, { waitMs = WAIT_MS } = {}) {
@@ -315,7 +315,7 @@ async function upcoming({ userId, now = Date.now(), events, ended = null, query 
         src.front(matches),
         src.fixturesOn() ? farItems(prefs, { now, horizon, src }) : Promise.resolve({ items: new Map(), complete: true })
     ]);
-    // Codex on 1104 (medium): only /front's cards before the horizon are the near window (its next-round cards can be
+    // Codex on 1114 (medium): only /front's cards before the horizon are the near window (its next-round cards can be
     // later); past it only the season schedules and calendars answer, so a card there in none of them is left out
     const frontGames = Array.isArray(front.games) ? front.games : [];
     const games = frontGames.filter(g => !(g.start >= horizon));

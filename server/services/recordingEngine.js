@@ -147,7 +147,7 @@ async function scheduleFromProgram({
         // One schedule per programme - unless the caller says that one is not this programme's
         // (`exclude`: recordingRules, another episode's schedule in the same slot; 0269).
         const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart);
-        // Codex on 1103 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
+        // Codex on 1113 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
         if (existing && !(exclude && exclude.has(existing.id))) return reused(linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it
         // has stopped (a replacement made now would race the stop)
@@ -171,7 +171,7 @@ async function scheduleFromProgram({
             post_buffer_min: post,
             created_by: createdBy || null,
             created_at: Date.now(),
-            // #409 (Codex fix check on 1108, high): a rule's pass: its rule_id and its schedule_rule_made entry with the insert itself, never
+            // #409 (Codex fix check on 1118, high): a rule's pass: its rule_id and its schedule_rule_made entry with the insert itself, never
             // stamped afterwards (a later stamp could take a row it only found)
             rule_id: Number.isInteger(ruleId) ? ruleId : null
         });
@@ -185,7 +185,7 @@ async function scheduleFromProgram({
     })();
 }
 
-/** Codex on 1103: a schedule that was already there (found, not made). */
+/** Codex on 1113: a schedule that was already there (found, not made). */
 function reused(schedule) {
     if (schedule) Object.defineProperty(schedule, 'reused', { value: true, enumerable: false });
     return schedule;
