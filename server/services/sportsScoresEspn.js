@@ -17,6 +17,12 @@ const number = v => Number.isFinite(v) && v >= 0 ? v : undefined;
 // A team's names as the dashboard's game↔guide join reads them (sportsDashboard.matchBroadcasts); a bare location is
 // not a name unless it is the display name. 0388: also the league page's join (sportPageLeague.js).
 const teamAliases = team => [...new Set(['displayName','shortDisplayName','name','abbreviation'].map(k => text(team?.[k])).filter(a => a && (a.toLowerCase() !== text(team?.location).toLowerCase() || a === text(team?.displayName))))];
+/** #421 (1.19.0): an ESPN team colour ("1d428a", any case, an optional "#") as six lower-case hex digits; else null. */
+function hexColor(v) {
+    if (typeof v !== 'string') return null;
+    const m = /^#?([0-9a-f]{6})$/i.exec(v.trim());
+    return m ? m[1].toLowerCase() : null;
+}
 function logo(v) {
     try { const u = new URL(v); return u.protocol === 'https:' && u.hostname === 'a.espncdn.com' ? u.href : null; } catch { return null; }
 }
@@ -94,7 +100,10 @@ function normalize(json, league, source) {
                 // variant first when `logos` has one (a scoreboard's `logo` is the default crest, black for some clubs)
                 logo: darkTeamLogo(t.team) || logo(t.team.logo) || (Array.isArray(t.team.logos) ? logo(t.team.logos[0]?.href) : null),
                 // O4 (C-O/C-R additive): ESPN's own record line ("7-6"), absent when ESPN gives none
-                ...(recordOf(t) ? { record: recordOf(t) } : {})
+                ...(recordOf(t) ? { record: recordOf(t) } : {}),
+                // #421 (C-O/C-R additive, 1.19.0): ESPN's team colours, six hex digits; absent when ESPN gives none
+                ...(hexColor(t.team.color) ? { color: hexColor(t.team.color) } : {}),
+                ...(hexColor(t.team.alternateColor) ? { alternateColor: hexColor(t.team.alternateColor) } : {})
             }));
             if (competitors.some(t => !t.name) || (competitors.length && competitors[0].id === competitors[1].id)) continue;
             const [state, breakLabel] = statusOf(c, league);

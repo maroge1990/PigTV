@@ -465,6 +465,9 @@ function strayGroupCard(g, fixed = fixedCricketSeries()) {
  * an ESPN game's sides carry ESPN ids. `rosterOf(league)` (the worker passes sportsFixtures.teamsOf on its own read-only
  * database; none: no change) is read once per league per call of buildDashboard.
  */
+/** #421 (1.19.0): a stored side colour, only six lower-case hex digits (what sportsScoresEspn keeps); else null. */
+const teamColor = v => typeof v==='string' && /^[0-9a-f]{6}$/.test(v) ? v : null;
+
 function darkLogos(rosterOf) {
     const byLeague=new Map();
     return (g,id)=>{
@@ -558,7 +561,9 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
             // #334 (C-O additive): `abbreviation`, ESPN's team code, only when the catalogue has a plausible one.
             // L5 (C-O additive, 1.6.2): `shortName`, ESPN's short team name, only when the catalogue has one.
             // #425 (1.19.0): a side's badge is its league roster's dark-background variant when the roster has one
-            competitors:g.competitors.map(({id,name,logo,abbreviation,shortName,record})=>({id,name,logo:darkLogo(g,id) || logo,...(teamCode(abbreviation) ? {abbreviation:teamCode(abbreviation)} : {}),
+            // #421 (C-O/C-R additive, 1.19.0): `color`, `alternateColor`, ESPN's team colours (six hex), only when known.
+            competitors:g.competitors.map(({id,name,logo,abbreviation,shortName,record,color,alternateColor})=>({id,name,logo:darkLogo(g,id) || logo,
+                ...(teamColor(color) ? {color:teamColor(color)} : {}),...(teamColor(alternateColor) ? {alternateColor:teamColor(alternateColor)} : {}),...(teamCode(abbreviation) ? {abbreviation:teamCode(abbreviation)} : {}),
                 ...(typeof shortName==='string' && shortName.trim() ? {shortName:shortName.trim().slice(0,40)} : {}),
                 ...(recordShown && typeof record==='string' && record && !heldTeams.has(teamKey(g,id)) ? {record} : {})})),
             status:projectedState, ...(fresh && selected.data.breakLabel ? {breakLabel:selected.data.breakLabel}:{}),

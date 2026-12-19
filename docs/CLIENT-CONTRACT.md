@@ -659,6 +659,9 @@ They answer `Cache-Control: private, no-store`; no shared response cache or clie
   Since 1.19.0 (#425, no shape change) a side's `logo` is ESPN's dark-background variant of the badge where ESPN has one
   (its `/teams` roster, by ESPN team id, or the feed's own `logos`), else the default as before. The same holds for every
   other team badge the server takes from ESPN (rosters, C-R `follows[].logo`, C-U search). Clients still check contrast.
+  `competitors[].color` and `competitors[].alternateColor` (1.19.0, #421, additive, also on C-R cards): ESPN's team
+  colours as six lower-case hex digits without `#` (`"97233f"`); each absent when ESPN gives none. Raw brand colours:
+  a client darkens or mixes them before drawing text over them.
   Since 1.4.0 a card may carry `stage`: the game's stage in ESPN's words (`"Round 20"`, `"3rd Test"`, a cup's
   `"Semifinals - 1st Leg"`), absent when ESPN gives none (C-Z's `stage` rules).
   Since 1.4.3 (O4, additive, no flag) every card carries `venue`: `{ name ("Lambeau Field"), city ("Green Bay") | null }`
