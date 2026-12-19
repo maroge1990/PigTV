@@ -301,7 +301,9 @@ function withTeamDetails(follows) {
     const catalog = require('../services/sportCatalog');
     const rosters = new Map();
     const rosterOf = league => {
-        if (!rosters.has(league)) { try { rosters.set(league, fixtures.teamsOf(league)); } catch { rosters.set(league, []); } }
+        // Codex R1: through soundTeams, so a favourite saved under ESPN's misnamed entry (the GCFC "Sydney Swans") gets no
+        // badge or name from it
+        if (!rosters.has(league)) { try { rosters.set(league, fixtures.soundTeams(fixtures.teamsOf(league))); } catch { rosters.set(league, []); } }
         return rosters.get(league);
     };
     for (const s of Array.isArray(follows?.sports) ? follows.sports : []) {
@@ -394,30 +396,6 @@ router.get('/names', async (req, res) => {
 // is known. Never asks ESPN itself: one search would otherwise ask for every catalogue league's roster. Teams first, then
 // people; a name starting with the text first.
 const SEARCH_MAX = 40;
-/**
- * #430 (1.19.0): ESPN's AFL roster lists a second "Sydney Swans" (abbreviation GCFC, the Gold Coast badge, #281), which
- * the search showed as its own row with the Gold Coast logo. When entries of one roster share a name under different ids,
- * one whose abbreviation does not fit the name (sportFeeds.abbreviationFits) is dropped, as long as one that fits is left;
- * with no abbreviation to judge by, both stay (two clubs of one name, e.g. two Sydney FCs, are two teams).
- */
-function soundRoster(roster) {
-    const { personKey } = require('../services/textFold');
-    const { abbreviationFits } = require('../services/sportFeeds');
-    const list = (Array.isArray(roster) ? roster : []).filter(t => t && typeof t === 'object');
-    const byName = new Map();
-    for (const t of list) {
-        const key = typeof t.displayName === 'string' ? personKey(t.displayName) : '';
-        if (key) byName.set(key, [...(byName.get(key) || []), t]);
-    }
-    const misfits = new Set();
-    for (const [, same] of byName) {
-        if (new Set(same.map(t => String(t.id ?? ''))).size < 2) continue;
-        const fits = same.filter(t => abbreviationFits(t.abbreviation, t.displayName));
-        if (!fits.length) continue;
-        for (const t of same) if (t.abbreviation && !fits.includes(t)) misfits.add(t);
-    }
-    return list.filter(t => !misfits.has(t));
-}
 router.get('/names/search', async (req, res) => {
     try {
         const q = typeof req.query.q === 'string' ? req.query.q.replace(/\s+/g, ' ').trim() : '';
@@ -434,6 +412,7 @@ router.get('/names/search', async (req, res) => {
         try { spoilerFree = require('../services/sportPagePrefs').follows(req.user.id).spoilerFree === true; } catch { spoilerFree = true; }
         const withheld = spoilerFree || require('../services/sportPageState').delayOf(req.user.id) > 0;
         const found = new Map(); // league + id (or name) -> result
+        const rosterLogo = new Map(); // league + ESPN id -> the roster's badge (filled below, before any row is added)
         const add = (league, name, espnId, logo, also = [], fromRoster = false) => {
             if (typeof name !== 'string' || !name.trim() || name === 'TBD') return;
             const clean = name.replace(/\s+/g, ' ').trim();
@@ -443,6 +422,7 @@ router.get('/names/search', async (req, res) => {
             const hit = keys.find(k => k.startsWith(wanted)) || keys.find(k => k.includes(wanted));
             if (!hit) return;
             const id = espnId !== undefined && espnId !== null && /^\d{1,20}$/.test(String(espnId)) ? String(espnId) : null;
+            if (id && rosterLogo.has(`${league}\n${id}`)) logo = rosterLogo.get(`${league}\n${id}`);
             const k = `${league}\n${id ?? `n:${key}`}`;
             // one row per team: rows of one name in a league join only when their ids agree or one has none (Codex R2:
             // two ids are two teams, whichever source listed them)
@@ -458,11 +438,15 @@ router.get('/names/search', async (req, res) => {
         };
         // a roster entry soundRoster left out (league, id, name): no row from a game naming that side so either
         const dropped = new Set();
+        const kept = new Map();
         for (const [league, roster] of rosters) {
-            const kept = soundRoster(roster);
-            for (const t of roster || []) if (t?.id != null && !kept.includes(t)) dropped.add(`${league}\n${t.id}\n${personKey(String(t.displayName))}`);
-            for (const t of kept) add(league, t?.displayName, t?.id, t?.logo, [t?.shortDisplayName], true);
+            kept.set(league, fixtures.soundTeams(roster));
+            for (const t of roster || []) if (t?.id != null && !kept.get(league).includes(t)) dropped.add(`${league}\n${t.id}\n${personKey(String(t.displayName))}`);
+            // Codex R1: each kept roster badge by league and ESPN id, before the text filters anything, so a row a game
+            // brings (found only by a game alias) still shows its roster badge rather than the game feed's
+            for (const t of kept.get(league)) if (t?.id != null && typeof t.logo === 'string' && t.logo) rosterLogo.set(`${league}\n${t.id}`, t.logo);
         }
+        for (const [league, list] of kept) for (const t of list) add(league, t?.displayName, t?.id, t?.logo, [t?.shortDisplayName], true);
         const dashboard = require('../services/sportsDashboard');
         for (const g of dashboard.store().catalog()) {
             if (!catalog.sportOf(g.league)) continue;

@@ -246,6 +246,31 @@ function teamsOf(league, db = getDb()) {
 }
 
 /**
+ * #430 (1.19.0): ESPN's AFL roster lists a second "Sydney Swans" (abbreviation GCFC, the Gold Coast badge, #281), which
+ * the search showed as its own row with the Gold Coast logo. When entries of one roster share a name under different ids,
+ * one whose abbreviation does not fit the name (sportFeeds.abbreviationFits) is dropped, as long as one that fits is left;
+ * with no abbreviation to judge by, both stay (two clubs of one name, e.g. two Sydney FCs, are two teams). Codex R1 on
+ * 1.19.0: every reader that takes a club's badge or name from a roster goes through this (search, follows, follow tiles).
+ */
+function soundTeams(roster) {
+    const { personKey } = require('./textFold');
+    const { abbreviationFits } = require('./sportFeeds');
+    const list = (Array.isArray(roster) ? roster : []).filter(t => t && typeof t === 'object');
+    const byName = new Map();
+    for (const t of list) {
+        const key = typeof t.displayName === 'string' ? personKey(t.displayName) : '';
+        if (key) byName.set(key, [...(byName.get(key) || []), t]);
+    }
+    const misfits = new Set();
+    for (const [, same] of byName) {
+        if (new Set(same.map(t => String(t.id ?? ''))).size < 2) continue;
+        const fits = same.filter(t => abbreviationFits(t.abbreviation, t.displayName));
+        if (!fits.length) continue;
+        for (const t of same) if (t.abbreviation && !fits.includes(t)) misfits.add(t);
+    }
+    return list.filter(t => !misfits.has(t));
+}
+/**
  * 0185: a league's roster for the Sports tab's team list: the cached one, else read from ESPN
  * now and kept. [] for a league with no ESPN feed or no teams (F1, cricket), or when ESPN does
  * not answer. Only an admin's request for the list calls this; nothing on the playback path does.
@@ -790,7 +815,7 @@ function reset() {
 module.exports = {
     enabled, neededLeagues, categoryLeagues, refreshAll, refreshLeague, refreshCricket, scheduleRefresh, refreshPass,
     startBackgroundRefresh, stopBackgroundRefresh, snapshot, statusSummary, reset,
-    ESPN_LEAGUE_PATHS, INTERNATIONAL_PATHS, teamsOf, rosterFor, recordFeed, refreshRoster, scheduleGames, scheduleStore,
+    ESPN_LEAGUE_PATHS, INTERNATIONAL_PATHS, teamsOf, soundTeams, rosterFor, recordFeed, refreshRoster, scheduleGames, scheduleStore,
     // exposed for tests
     toFixture, cardFixture, teamAliasSides, f1Session
 };

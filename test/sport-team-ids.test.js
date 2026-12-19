@@ -734,3 +734,50 @@ test('#431 GET/PUT /follows: each team id carries its roster badge and short nam
     assert.equal((await call('PUT', '/api/sports/follows', { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Sydney Swans'],
         teamIds: [{ name: 'Sydney Swans', espnId: '9', league: 'AFL', colour: 'red' }] }] })).status, 400, 'any other field is still a 400');
 });
+
+// ---- Codex round 1 on 1.19.0 -------------------------------------------------------------------------------------------
+
+const R1_SWANS = 'https://a.espncdn.com/i/teamlogos/afl/500/syd.png';
+const R1_SUNS = 'https://a.espncdn.com/i/teamlogos/afl/500/gcfc.png';
+const r1Roster = () => keepRoster('AFL', [
+    { id: '9', displayName: 'Sydney Swans', shortDisplayName: 'Swans', abbreviation: 'SYD', logo: R1_SWANS },
+    { id: '19', displayName: 'Sydney Swans', shortDisplayName: 'Swans', abbreviation: 'GCFC', logo: R1_SUNS }]);
+
+// medium: a favourite saved under ESPN's misnamed entry (id 19, before #430) got the Gold Coast badge from the follows answer.
+// Fails before the fix: the follows enrichment read the unfiltered roster.
+test('Codex R1 #431: a favourite saved under ESPN\'s misnamed entry gets no badge or name from it; its id stays', async () => {
+    sqlite.getDb().prepare('DELETE FROM sport_follows').run();
+    r1Roster();
+    const put = await call('PUT', '/api/sports/follows', { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Sydney Swans'],
+        teamIds: [{ name: 'Sydney Swans', espnId: '19', league: 'AFL' }] }] });
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    const [entry] = (await call('GET', '/api/sports/follows')).body.sports.find(s => s.sport === 'Australian football').teamIds;
+    assert.equal(entry.espnId, '19', 'the saved id is kept');
+    assert.ok(!('logo' in entry) && !('shortName' in entry), 'no Gold Coast badge, no name from the misnamed entry');
+});
+
+// medium: a game side found only by a game alias brought the game feed's badge though the roster has one for that id.
+// Fails before the fix: roster entries the text did not match never reached the results, so the game's logo stood.
+test('Codex R1 #430: a row found only by a game alias shows its roster badge, not the game feed\'s', async () => {
+    r1Roster();
+    dashboard.store().ingest([game('espn:australian-football/afl:431', 'AFL', NOW + 33 * H,
+        { ...side('9', 'Sydney Swans', 'Swans'), aliases: ['Sydney Swans', 'Bloods'], logo: R1_SUNS }, side('4', 'Collingwood', 'Pies'))], Date.now());
+    const r = await call('GET', '/api/sports/names/search?q=bloods');
+    const row = r.body.results.find(x => x.league === 'AFL' && x.espnId === '9');
+    assert.ok(row, JSON.stringify(r.body));
+    assert.equal(row.logo, load('services/logoCache').registerLogo(R1_SWANS));
+});
+
+// medium: a follow tile with no card in range took a catalogue game's default crest before the roster's dark one.
+// Fails before the fix: followLogos asked the catalogue first.
+test('Codex R1 #425: a follow tile with no card prefers the roster\'s dark badge to a catalogue game\'s default crest', () => {
+    const DEFAULT = 'https://a.espncdn.com/i/teamlogos/soccer/500/318.png', DARK = 'https://a.espncdn.com/i/teamlogos/soccer/500-dark/318.png';
+    keepRoster('Championship', [{ id: '318', displayName: 'Swansea City', shortDisplayName: 'Swansea', abbreviation: 'SWA', logo: DARK, logoDark: true }]);
+    const store = { catalog: () => [game('espn:soccer/eng.2:1', 'Championship', NOW - 3 * 24 * H,
+        { ...side('318', 'Swansea City', 'Swansea'), logo: DEFAULT }, side('331', 'Leeds United', 'Leeds'))] };
+    const logoFor = load('services/sportFront').followLogos(store);
+    assert.equal(logoFor(['Championship'], 'Swansea City'), load('services/logoCache').registerLogo(DARK));
+    // a roster badge that is not a dark one still comes after the catalogue's, as before
+    keepRoster('Championship', [{ id: '318', displayName: 'Swansea City', abbreviation: 'SWA', logo: 'https://a.espncdn.com/i/teamlogos/soccer/500/x.png' }]);
+    assert.equal(load('services/sportFront').followLogos(store)(['Championship'], 'Swansea City'), load('services/logoCache').registerLogo(DEFAULT));
+});

@@ -557,22 +557,31 @@ function followLogos(store, { catalogue: useCatalogue = true } = {}) {
         }
         return catalogue.get(league)?.get(key) || null;
     };
+    // Codex R1 on 1.19.0: the roster through soundTeams (never ESPN's misnamed entry's badge), and its dark-background
+    // badges (#425) kept apart, so they come before a catalogue game's default crest
     const rosters = new Map();
-    const fromRoster = (league, key) => {
+    const rosterOf = league => {
         if (!rosters.has(league)) {
-            const map = new Map();
+            const all = new Map(), dark = new Map();
             try {
-                for (const t of require('./sportsFixtures').teamsOf(league)) add(map, [t?.displayName, t?.name, t?.shortDisplayName, t?.abbreviation], t?.logo);
+                const fixtures = require('./sportsFixtures');
+                for (const t of fixtures.soundTeams(fixtures.teamsOf(league))) {
+                    const names = [t?.displayName, t?.name, t?.shortDisplayName, t?.abbreviation];
+                    add(all, names, t?.logo);
+                    if (t?.logoDark) add(dark, names, t?.logo);
+                }
             } catch (err) { console.warn('[Sports] follow logos (roster):', err.message); }
-            rosters.set(league, map);
+            rosters.set(league, { all, dark });
         }
-        return rosters.get(league).get(key) || null;
+        return rosters.get(league);
     };
+    const fromRoster = (league, key) => rosterOf(league).all.get(key) || null;
+    const fromDarkRoster = (league, key) => rosterOf(league).dark.get(key) || null;
     return (leagues, name) => {
         const key = norm(name);
         if (!key) return null;
         for (const league of leagues) {
-            const logo = fromCatalogue(league, key) || fromRoster(league, key);
+            const logo = fromDarkRoster(league, key) || fromCatalogue(league, key) || fromRoster(league, key);
             if (!logo) continue;
             try { return require('./logoCache').registerLogo(logo); } catch { return null; }
         }
