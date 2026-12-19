@@ -97,6 +97,7 @@ async function cancelOffGame(rule) {
  * booking whose competition is not known is cancelled only when its rule now books from no competition at all.
  * Codex on 1103: only a booking the rule made (never one it found), and not one another enabled rule still wants (that
  * rule takes it over); a booking still waiting for a provider counts as pending until its recording window has passed.
+ * Codex R2 on 1106: never a booking made before 3.14.0 (meta `rule_bookings_after`), whose rule_id may be a find's.
  */
 async function followsStopped(userId, now = Date.now()) {
     if (userId === null || userId === undefined) return 0;
@@ -104,6 +105,11 @@ async function followsStopped(userId, now = Date.now()) {
     try { follows = require('./sportPagePrefs').follows(userId); } catch (e) { return 0; } // unreadable: change nothing
     const rules = db().prepare(`SELECT * FROM recording_rules WHERE kind = 'team' AND created_by = ?`).all(userId);
     if (!rules.length) return 0;
+    // Codex R2 on 1106 (high): only a booking made on 3.14.0 or later (above the mark recordingsDb's schema step set on
+    // the first start of 3.14.0): before then a rule could take a viewer's booking it found. No mark: cancel nothing
+    let after;
+    try { after = Number(db().prepare(`SELECT value FROM meta WHERE key = 'rule_bookings_after'`).get()?.value); } catch (e) { after = NaN; }
+    if (!Number.isInteger(after) || after < 0) return 0;
     let store = null;
     try { store = require('./sportsDashboard').store(); } catch (e) { store = null; }
     const hitOf = db().prepare('SELECT identity FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?');
@@ -129,9 +135,9 @@ async function followsStopped(userId, now = Date.now()) {
         // Codex on 1103 (high): only a booking this rule made (rule_id: the rule pass never takes one it found, an exact
         // slot's included) under its present maker (created_by); (medium) not started: pending for the recorder (waiting
         // for a provider too) until its recording window has passed, not by its nominal start
-        const pending = db().prepare(`SELECT * FROM scheduled_recordings WHERE rule_id = ? AND created_by IS ?
+        const pending = db().prepare(`SELECT * FROM scheduled_recordings WHERE rule_id = ? AND created_by IS ? AND id > ?
             AND status IN ('scheduled', 'waiting') AND COALESCE(cancelling, 0) = 0
-            AND program_end + COALESCE(post_buffer_min, 0) * 60000 >= ?`).all(rule.id, rule.created_by, now);
+            AND program_end + COALESCE(post_buffer_min, 0) * 60000 >= ?`).all(rule.id, rule.created_by, after, now);
         for (const s of pending) {
             const league = leagueOf(rule, s);
             if (league ? leagues.includes(league) : leagues.length > 0) continue;

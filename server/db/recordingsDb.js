@@ -275,6 +275,16 @@ function initSchema() {
         // playlist_items may not exist yet on a first run; the next start fills them.
     }
 
+    // Codex R2 on 1106 (high): before 3.14.0 a team rule could take a booking it found in the exact slot (its rule_id), so
+    // an older row's rule_id does not say the rule made it. The first schema run of 3.14.0 records the highest schedule
+    // id then (0 on a fresh database), once, never moved: an unfollow's sweep (recordingRules.followsStopped) cancels
+    // only rows above it. Before any schedule can be written by this build (scheduled.create runs this first).
+    // Fail-safe (some tests open a partial db): with no mark the sweep cancels nothing.
+    try {
+        db.prepare(`INSERT OR IGNORE INTO meta (key, value)
+            VALUES ('rule_bookings_after', (SELECT COALESCE(MAX(id), 0) FROM scheduled_recordings))`).run();
+    } catch (e) { /* no meta table: the sweep cancels nothing */ }
+
     initialized = true;
     console.log('[Recordings] Schema initialized');
 }

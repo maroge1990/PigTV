@@ -219,3 +219,31 @@ test('Codex on 1103 (medium): a booking waiting for a provider past its nominal 
     await stopAll(lee);
     assert.equal(status(booked.id), 'cancelled');
 });
+
+// Codex R2 on 1106 (high): before 1106 a team rule that found a booking in the exact slot could take it (its rule_id),
+// so on a database upgraded to 3.14.0 a viewer's own booking can carry their own team rule's rule_id and created_by. The
+// sweep cannot tell such a row from one the rule made, so it never cancels a booking made before 3.14.0 (the first
+// schema run of 3.14.0 records the highest schedule id then: `rule_bookings_after` in meta). Runs last: it moves that mark.
+test('Codex R2 on 1106 (high): a viewer\'s booking taken by their own team rule before 3.14.0 is never cancelled by their unfollow', async () => {
+    const viv = await account('viv', 'Melbourne');
+    const vivRule = await call(viv, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Melbourne', sport: 'Australian football' });
+    assert.equal(vivRule.status, 201, JSON.stringify(vivRule.body));
+    const booking = (title, at) => {
+        const s = scheduled.create({ title, description: null, source_id: source.id, channel_item_id: 'pos_3', channel_name: 'Fox Footy 3',
+            channel_logo: null, program_start: at, program_end: at + 2 * H, pre_buffer_min: 0, post_buffer_min: 0,
+            created_by: viv.id, created_at: Date.now() });
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET rule_id = ? WHERE id = ?').run(vivRule.body.id, s.id);
+        return s.id;
+    };
+    // the old build: Viv's one-off booking, adopted by Viv's rule (rule_id stamped), then the upgrade's first start
+    const legacy = booking('Viv\'s footy', NOW + 15 * H);
+    sqlite.getDb().prepare(`DELETE FROM meta WHERE key = 'rule_bookings_after'`).run();
+    const recordingsDb = load('db/recordingsDb');
+    recordingsDb.__resetInitForTests();
+    recordingsDb.initSchema();
+    // and one the rule makes on 3.14.0
+    const made = booking('Viv\'s rule\'s footy', NOW + 25 * H);
+    await stopAll(viv);
+    assert.equal(status(legacy), 'scheduled', 'the booking made before 3.14.0 stays');
+    assert.equal(status(made), 'cancelled', 'one the rule made on 3.14.0 is cancelled');
+});
