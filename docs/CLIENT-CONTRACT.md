@@ -1319,7 +1319,8 @@ account follows nothing; only the server's owner (its first admin account) takes
     entry may carry `logo` (a logo handle, C-H `/api/logo/…`: the club's badge from the kept roster of its league, or for
     Football, Cricket and Rugby union of any of the sport's leagues) and `shortName` (ESPN's short name for the club, the
     one Sport cards show); each absent when the roster does not have that id. A client shows the club by `shortName`,
-    else `name`, and never stores either: they are not part of the follow.
+    else `name`. Both are display metadata: a client may keep them with its copy of this answer (an offline start shows
+    the same badges and names), but they are not part of the follow: the server ignores them on PUT and never stores them.
     Since 1.19.0 (Codex R2) the server takes off, at start, an id an older build inferred from ESPN's misnamed roster entry
     (below, #430) for a name no client chose ids for; ids a client chose stay.
   - `PUT /follows`: a sport in `sports` may send `teamIds` (same shape; each `name` one of that sport's `teams`, any
