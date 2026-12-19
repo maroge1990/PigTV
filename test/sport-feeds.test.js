@@ -232,3 +232,19 @@ test('0491: every listing of the Sao Paulo GP race joins it (accents, Brazil, Br
         ev('other', 'Formula 1: Mexico City Grand Prix - Race'), ev('quali', 'Formula 1 : Brazil Qualifying')]);
     assert.deepEqual(found.get(race.id).map(e => e.id).sort(), titles.map((t, i) => `e${i}`).sort());
 });
+
+// #425 (1.19.0): AFLW sides take ESPN's AFL badges; the dark-background variant first, as every other ESPN badge.
+// Fails before 1.19.0: aflBadges took `logos[0]`, the default crest.
+test('#425 aflBadges: the dark-background variant first, else logos[0]; #281 still holds', async () => {
+    const mk = (id, abbreviation, displayName, logos) => ({ team: { id, abbreviation, displayName, shortDisplayName: displayName, logos } });
+    const old = feeds.fetcher.get;
+    feeds.fetcher.get = async () => ({ ok: true, json: { sports: [{ leagues: [{ teams: [
+        mk('1', 'COLL', 'Collingwood', [{ href: 'https://a.espncdn.com/i/teamlogos/afl/500/coll.png', rel: ['full', 'default'] },
+            { href: 'https://a.espncdn.com/i/teamlogos/afl/500-dark/coll.png', rel: ['full', 'dark'] }]),
+        mk('2', 'HAW', 'Hawthorn', [{ href: 'https://a.espncdn.com/i/teamlogos/afl/500/haw.png', rel: ['full', 'default'] }])] }] }] } });
+    try {
+        const badges = await feeds.aflBadges();
+        assert.equal(badges.collingwood, 'https://a.espncdn.com/i/teamlogos/afl/500-dark/coll.png');
+        assert.equal(badges.hawthorn, 'https://a.espncdn.com/i/teamlogos/afl/500/haw.png');
+    } finally { feeds.fetcher.get = old; }
+});

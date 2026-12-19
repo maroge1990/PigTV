@@ -53,7 +53,8 @@ async function aflBadges() {
     const r = await fetcher.get('https://site.api.espn.com/apis/site/v2/sports/australian-football/afl/teams');
     const byName = new Map();
     for (const t of (r.ok ? r.json?.sports?.[0]?.leagues?.[0]?.teams : null) || []) {
-        const href = str(t?.team?.logos?.[0]?.href, 300);
+        // #425 (1.19.0): ESPN's dark-background badge first, as every other ESPN badge (AFLW cards are dark too)
+        const href = str(require('./sportsFixturesEspn').darkTeamLogo(t?.team), 300) || str(t?.team?.logos?.[0]?.href, 300);
         for (const n of [t?.team?.displayName, t?.team?.shortDisplayName]) {
             if (!href || !str(n)) continue;
             const key = n.toLowerCase();
