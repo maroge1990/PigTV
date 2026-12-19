@@ -85,6 +85,8 @@ function makeContext(elements, respond, { confirmAnswer = true } = {}) {
 const jsonResponse = (body) => ({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => body });
 const failResponse = (message, status = 500) => ({ ok: false, status, headers: { get: () => 'application/json' }, json: async () => ({ error: message }) });
 const deletes = (calls) => calls.filter(c => c[0] === 'DELETE').map(c => c[1]);
+const cancels = (calls) => calls.filter(c => c[0] === 'POST' && c[1].endsWith('/cancel')).map(c => c[1]); // #417: the cancel-only route
+const cancelCalls = (calls) => calls.filter(c => c[0] === 'POST' && c[1].endsWith('/cancel'));
 const lastToast = (context) => context.toasts[context.toasts.length - 1];
 
 test('0156: a recent failure is listed under "Recent problems", not among the upcoming schedule', async () => {
@@ -396,16 +398,17 @@ test('#276: Cancel a scheduled recording: Undo, no confirm; Stop on one recordin
     page.renderScheduled([{ id: 5, title: 'Later', status: 'scheduled', program_start: 1, program_end: 2 }, NOW]);
     page.cancelScheduled('5');
     assert.ok(!calls.some(c => c[0] === 'confirm'));
-    assert.deepEqual(deletes(calls), []);
+    assert.deepEqual(cancels(calls), []);
     assert.ok(!elements['scheduled-recordings-list'].innerHTML.includes('data-id="5"'));
     const [message, options] = lastToast(context);
     assert.equal(message, 'Recording cancelled');
     await options.onEnd('timeout');
-    assert.deepEqual(deletes(calls), ['/api/recordings/scheduled/5']);
+    assert.deepEqual(cancels(calls), ['/api/recordings/scheduled/5/cancel']);
+    assert.deepEqual(deletes(calls), [], 'never the DELETE');
 
     await page.cancelScheduled('6');
     assert.equal(calls.filter(c => c[0] === 'confirm').length, 1, 'Stop asks first');
-    assert.deepEqual(deletes(calls), ['/api/recordings/scheduled/5', '/api/recordings/scheduled/6'], 'and stops at once');
+    assert.deepEqual(cancels(calls), ['/api/recordings/scheduled/5/cancel', '/api/recordings/scheduled/6/cancel'], 'and stops at once');
 });
 
 // #276 review (Opus low 3): a schedule that starts recording inside the 10 s was stopped by the delayed cancel, without
@@ -422,7 +425,7 @@ test('#276 review: a cancel whose recording has started in the 10 s is not sent;
     const [, notice] = lastToast(context);
     status = 'recording'; // the server starts it while the notice is up
     await notice.onEnd('timeout');
-    assert.deepEqual(deletes(calls), [], 'nothing stopped');
+    assert.deepEqual(cancels(calls), [], 'nothing stopped');
     assert.ok(elements['scheduled-recordings-list'].innerHTML.includes('data-id="5"'), 'back on the page');
     assert.match(elements['scheduled-recordings-list'].innerHTML, />Stop</);
     assert.equal(lastToast(context)[0], 'Later has started recording, so it was not cancelled. Use Stop to end it.');
@@ -439,7 +442,7 @@ test('#276 review: leaving the page decides from what the page holds: the shared
         page.cancelScheduled('5');
         fire('window', 'pagehide');
         await new Promise(setImmediate);
-        assert.deepEqual(deletes(calls), [], how);
+        assert.deepEqual(cancels(calls), [], how);
     }
     // One not started is cancelled as before, with keepalive.
     const elements = makeElements();
@@ -450,11 +453,11 @@ test('#276 review: leaving the page decides from what the page holds: the shared
     page.cancelScheduled('5');
     fire('window', 'pagehide');
     await new Promise(setImmediate);
-    assert.deepEqual(calls.filter(c => c[0] === 'DELETE'), [['DELETE', '/api/recordings/scheduled/5', true]]);
+    assert.deepEqual(cancelCalls(calls), [['POST', '/api/recordings/scheduled/5/cancel', true]]);
 });
 
 // Codex sign-off (high): a cancel reading the list fresh before it sends was invisible to sign-out and pagehide.
-test('sign-out while a cancel is still reading the list: the DELETE is sent at once with the sign-in, and awaited', async () => {
+test('sign-out while a cancel is still reading the list: the cancel is sent at once with the sign-in, and awaited', async () => {
     const elements = makeElements();
     const start = Date.now() + 3600e3;
     let reads = 0;
@@ -465,19 +468,19 @@ test('sign-out while a cancel is still reading the list: the DELETE is sent at o
     Object.assign(context, { setTimeout, clearTimeout }); // the bound sign-out keeps
     const headers = [];
     const fetch = context.fetch;
-    context.fetch = (url, opts = {}) => { if (opts.method === 'DELETE') headers.push(opts.headers.Authorization); return fetch(url, opts); };
+    context.fetch = (url, opts = {}) => { if (opts.method === 'POST') headers.push(opts.headers.Authorization); return fetch(url, opts); };
     const page = new context.RecordingsPage({ recordingsFeed: { latest: [] } });
     await page.loadScheduled();
     page.cancelScheduled('5');
     lastToast(context)[1].onEnd('timeout'); // the commit starts its fresh read, which never answers
     await new Promise(setImmediate);
-    assert.deepEqual(deletes(calls), []);
+    assert.deepEqual(cancels(calls), []);
     await vm.runInContext('UI.flushPending(5000)', context); // what sign-out awaits
-    assert.deepEqual(calls.filter(c => c[0] === 'DELETE'), [['DELETE', '/api/recordings/scheduled/5', true]]);
+    assert.deepEqual(cancelCalls(calls), [['POST', '/api/recordings/scheduled/5/cancel', true]]);
     assert.deepEqual(headers, ['Bearer tok'], 'with the sign-in, before it is revoked');
 });
 
-test('pagehide while a cancel is reading the list: one keepalive DELETE, or none when it has started recording', async () => {
+test('pagehide while a cancel is reading the list: one keepalive cancel, or none when it has started recording', async () => {
     for (const started of [false, true]) {
         const elements = makeElements();
         const start = Date.now() + 3600e3;
@@ -494,7 +497,7 @@ test('pagehide while a cancel is reading the list: one keepalive DELETE, or none
         fire('window', 'pagehide');
         fire('window', 'pagehide');
         for (let i = 0; i < 5; i++) await new Promise(setImmediate);
-        assert.deepEqual(calls.filter(c => c[0] === 'DELETE'), started ? [] : [['DELETE', '/api/recordings/scheduled/5', true]], `started=${started}`);
+        assert.deepEqual(cancelCalls(calls), started ? [] : [['POST', '/api/recordings/scheduled/5/cancel', true]], `started=${started}`);
     }
 });
 

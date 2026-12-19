@@ -239,3 +239,32 @@ test('POST scheduled/:id/cancel: a failed or missed schedule answers 409 ended a
     assert.equal(cancelled.body.status, 'cancelled');
     assert.equal(status(active.body.id), 'cancelled');
 });
+
+// #417 (the web's cancels now go here too): a booking that failed during the Undo with a failed recording and its partial
+// file: the cancel-only route keeps the schedule, the recording row and the file; only the explicit DELETE removes them.
+test('POST scheduled/:id/cancel on one that failed during the Undo keeps its failed recording row and partial file', async () => {
+    const { recordings } = load('db/recordingsDb');
+    const booked = await call('POST', '/api/recordings/schedule', on('pos_3', 'Kayo 3', NOW + 40 * H));
+    assert.equal(booked.status, 201);
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-cancel-only-files-'));
+    const file = path.join(workDir, 'partial.ts');
+    fs.writeFileSync(file, 'partial capture');
+    const rec = recordings.create({ scheduled_id: booked.body.id, title: 'A game', channel_name: 'Kayo 3', channel_logo: null, source_id: source.id,
+        channel_item_id: 'pos_3', file_path: file, started_at: Date.now() - 60000 });
+    sqlite.getDb().prepare(`UPDATE recordings SET status = 'failed' WHERE id = ?`).run(rec.id);
+    sqlite.getDb().prepare(`UPDATE scheduled_recordings SET status = 'failed' WHERE id = ?`).run(booked.body.id); // during the Undo
+
+    const refused = await call('POST', `/api/recordings/scheduled/${booked.body.id}/cancel`);
+    assert.deepEqual([refused.status, refused.body.code, refused.body.status], [409, 'ended', 'failed']);
+    assert.equal(status(booked.body.id), 'failed', 'the schedule is kept');
+    assert.equal(recordings.getById(rec.id)?.status, 'failed', 'its failed recording row is kept');
+    assert.ok(fs.existsSync(file), 'its partial file is kept');
+
+    // The contrast: Recent problems' explicit Delete (0207) removes all three.
+    const deleted = await call('DELETE', `/api/recordings/scheduled/${booked.body.id}`);
+    assert.deepEqual([deleted.status, deleted.body], [200, { deleted: true }]);
+    assert.equal(status(booked.body.id), undefined);
+    assert.ok(!recordings.getById(rec.id), 'the DELETE removed the recording row');
+    assert.ok(!fs.existsSync(file), 'the DELETE removed the file');
+    fs.rmSync(workDir, { recursive: true, force: true });
+});

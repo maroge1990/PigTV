@@ -108,7 +108,7 @@ test('cancel an F1 recording on its front card, Record it again from the F1 page
     let deleted = false;
     const b = browser({ request: async (m, url) => {
         calls.push([m, url]);
-        if (m === 'DELETE') { deleted = true; return {}; }
+        if (m === 'POST' && url.endsWith('/cancel')) { deleted = true; return {}; } // #417: the cancel-only route
         if (url === '/recordings/scheduled') return deleted ? [] : [{ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 15, source_id: 1, channel_item_id: '506', channel_stable_id: 'f', channel_name: 'Fox Sports 506' }];
         return url === '/sports/front' ? JSON.parse(JSON.stringify(front)) : url === '/sports/pages/preferences' ? { spoilerFree: false }
             : url === '/info' ? { features: { sportPages: true } } : url === '/sports/pages/f1' ? f1 : {};
@@ -122,7 +122,7 @@ test('cancel an F1 recording on its front card, Record it again from the F1 page
     await settle();
     await p.record('f1s:race');
     await settle();
-    assert.deepEqual(calls.filter(c => c[0] === 'DELETE' || c[0] === 'schedule'), [['DELETE', '/recordings/scheduled/4'], ['schedule', 'f1']]);
+    assert.deepEqual(calls.filter(c => c[0] === 'DELETE' || c[0] === 'schedule' || (c[0] === 'POST' && String(c[1]).endsWith('/cancel'))), [['POST', '/recordings/scheduled/4/cancel'], ['schedule', 'f1']]);
 });
 
 // Codex (medium): a finished cricket lead and the finished matches of its tour had no way to their recording.

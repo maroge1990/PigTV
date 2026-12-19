@@ -1144,9 +1144,14 @@ class EpgGuide {
             };
         }
         if (scheduled) {
+            // #417: cancels and stops go to the cancel-only route, never the DELETE (which would remove one that failed or
+            // was missed meanwhile with its failed recordings and files); nothing left to cancel (409 `ended`, 410) is said
+            // plainly and the Guide shows what the server holds.
+            const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
+            const endedText = `${data.title} had already ended, so there was nothing to cancel.`;
             footer.querySelector('#modal-cancel-recording').onclick = async () => {
                 if (scheduled.status === 'recording') {
-                    // Stopping ends a recording for good: it happens at once with a 10 s Undo (the DELETE waits for it).
+                    // Stopping ends a recording for good: it happens at once with a 10 s Undo (the stop waits for it).
                     const before = this.schedules;
                     this.schedules = before.filter((r) => r !== scheduled);
                     this.syncRecordingMarks?.();
@@ -1155,7 +1160,8 @@ class EpgGuide {
                         failText: 'Could not stop the recording.',
                         undo: () => { this.schedules = [...this.schedules, scheduled]; this.syncRecordingMarks?.(); },
                         commit: async () => {
-                            try { await API.request('DELETE', `/recordings/scheduled/${scheduled.id}`, null, { keepalive: true }); }
+                            try { await API.request('POST', `/recordings/scheduled/${scheduled.id}/cancel`, null, { keepalive: true }); }
+                            catch (err) { if (!ended(err)) throw err; UI.toast(endedText); }
                             finally { await this.loadSchedules(); this.syncRecordingMarks?.(); }
                         }
                     });
@@ -1165,7 +1171,8 @@ class EpgGuide {
                     await API.recordings.cancelScheduled(scheduled.id);
                     UI.toast(`Recording cancelled: ${data.title}`);
                 } catch (err) {
-                    UI.toast(UI.errorText(err, 'Could not cancel the recording.'), { kind: 'error' });
+                    if (ended(err)) UI.toast(endedText);
+                    else UI.toast(UI.errorText(err, 'Could not cancel the recording.'), { kind: 'error' });
                 }
                 await this.loadSchedules();
                 this.syncRecordingMarks?.();

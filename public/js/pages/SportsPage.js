@@ -1614,9 +1614,13 @@ class SportsPage {
         const entry = { id, gameId: SportsPage.cancelKey(g), notice: null, sending: null };
         entry.send = (keepalive = false) => {
             if (!entry.sending) {
-                entry.sending = API.request('DELETE', `/recordings/scheduled/${id}`, null, { keepalive }).then(
-                    () => { Promise.resolve(this.refresh()).finally(() => this.cancels.delete(id)); },
-                    (err) => { restore(); throw err; });
+                // #417: the cancel-only route, never the DELETE (which would remove a booking that failed or was missed
+                // during the Undo, with its failed recordings and files). Nothing left to cancel (409 `ended`, 410) is
+                // not an error: the page shows what the server holds now.
+                const done = () => { Promise.resolve(this.refresh()).finally(() => this.cancels.delete(id)); };
+                const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
+                entry.sending = API.request('POST', `/recordings/scheduled/${id}/cancel`, null, { keepalive }).then(done,
+                    (err) => { if (ended(err)) return done(); restore(); throw err; });
             }
             return entry.sending;
         };

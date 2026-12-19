@@ -13,7 +13,7 @@ async function harness() {
     let deleted = false;
     const b = browser({ request: async (m, url, body) => {
         calls.push([m, url, body]);
-        if (m === 'DELETE') { deleted = true; return {}; }
+        if (m === 'POST' && url.endsWith('/cancel')) { deleted = true; return {}; } // #417: the cancel-only route
         if (url === '/recordings/scheduled') return deleted ? [] : [{ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 15, source_id: 1, channel_item_id: '102', channel_stable_id: 's2', channel_name: 'Stan Sport 2' }];
         if (url === '/sports/front') return JSON.parse(JSON.stringify(f)); // the server still lists it until the cancel is sent
         return url === '/sports/pages/preferences' ? { spoilerFree: false } : {};
@@ -28,7 +28,7 @@ async function harness() {
     let options = null;
     b.context.UI.undoable = (message, o) => { options = o; return real.call(b.context.UI, message, o); };
     b.document.body.querySelector('dialog [data-act="r-cancel"]').click();
-    return { b, p, calls, settle, undo: () => options, deletes: () => calls.filter(c => c[0] === 'DELETE') };
+    return { b, p, calls, settle, undo: () => options, deletes: () => calls.filter(c => c[0] === 'POST' && String(c[1]).endsWith('/cancel')) };
 }
 const items = (html) => [...html.matchAll(/data-act="([\w-]+)" data-id="nxt"/g)].map(m => m[1]);
 
@@ -49,8 +49,8 @@ test('Record again during the Undo: the cancel is sent first and once, then the 
     assert.doesNotMatch(h.b.document.body.querySelector('dialog .ui-dialog-body').innerHTML, /CHANGE RECORDING/);
     h.b.document.body.querySelector('dialog [data-act="r-save"]').click();
     await h.settle();
-    const order = h.calls.filter(c => c[0] === 'DELETE' || c[0] === 'schedule').map(c => c[0]);
-    assert.deepEqual(order, ['DELETE', 'schedule'], 'the waiting cancel first, then the new recording');
+    const order = h.calls.filter(c => c[1] === '/recordings/scheduled/4/cancel' || c[0] === 'schedule').map(c => c[0]);
+    assert.deepEqual(order, ['POST', 'schedule'], 'the waiting cancel first, then the new recording');
     await h.b.context.UI.flushPending();
     await h.settle();
     assert.equal(h.deletes().length, 1, 'never sent twice (the notice ending later sends nothing more)');
@@ -60,7 +60,7 @@ test('the quick Record in the menu during the Undo does the same', async () => {
     const h = await harness();
     await h.p.record('nxt');
     await h.settle();
-    assert.deepEqual(h.calls.filter(c => c[0] === 'DELETE' || c[0] === 'schedule').map(c => c[0]), ['DELETE', 'schedule']);
+    assert.deepEqual(h.calls.filter(c => c[1] === '/recordings/scheduled/4/cancel' || c[0] === 'schedule').map(c => c[0]), ['POST', 'schedule']);
 });
 
 test('Undo puts the recording back on the game and its card', async () => {

@@ -716,13 +716,20 @@ class RecordingsPage {
                 return;
             }
         }
-        const request = API.request('DELETE', entry.path, null, { keepalive: true });
+        // #417: a cancel goes to the cancel-only route (POST), never the DELETE: one that failed or was missed during the
+        // Undo would otherwise be deleted with its failed recordings and their files. Only deletes send the DELETE.
+        const request = API.request(entry.cancel ? 'POST' : 'DELETE', entry.path, null, { keepalive: true });
         ctl.dispatched?.();
         try {
             await request;
         } catch (err) {
             this.pending.delete(key);
             this.draw();
+            if (entry.cancel && API.recordings.nothingToCancel(err)) {
+                UI.toast(this.endedText(entry.title));
+                if (refresh && !leaving()) await this.refresh();
+                return;
+            }
             UI.toast(UI.errorText(err, entry.failText), { kind: 'error' });
             return;
         }
@@ -821,29 +828,49 @@ class RecordingsPage {
             path: `/recordings/scheduled/${id}` });
     }
 
+    // #417: a cancel or stop that found nothing left to cancel (409 `ended`, 410 `gone`): said plainly, not as an error.
+    endedText(title) {
+        return `${title ? `${title} had` : 'It had'} already ended, so there was nothing to cancel.`;
+    }
+
     // Cancel has Undo; Stop on a recording in progress cannot be undone, so it still asks first.
+    // #417: both go to the cancel-only route, which never deletes.
     async cancelScheduled(id) {
         const item = (this.data.upcoming || []).find(x => String(x.id) === String(id));
         if (item && item.status === 'recording') {
             if (!confirm('Stop this recording now? It cannot be resumed.')) return;
             try {
                 await API.recordings.cancelScheduled(id);
-                await this.refresh();
             } catch (err) {
-                UI.toast(UI.errorText(err, 'Could not stop the recording.'), { kind: 'error' });
+                if (!API.recordings.nothingToCancel(err)) {
+                    UI.toast(UI.errorText(err, 'Could not stop the recording.'), { kind: 'error' });
+                    return;
+                }
+                UI.toast(this.endedText(item.title));
             }
+            await this.refresh();
             return;
         }
         this.defer({ key: `schedule:${id}`, message: 'Recording cancelled', failText: 'Could not cancel it',
-            path: `/recordings/scheduled/${id}`, cancel: { id, title: item && item.title } });
+            path: `/recordings/scheduled/${id}/cancel`, cancel: { id, title: item && item.title } });
     }
 
-    // #12 (D-42): this schedule wins its clashes; the one it beats waits instead.
+    // #12 (D-42): this schedule wins its clashes; the one it beats waits instead. #417 (C-M "Checked choice"): only over
+    // the winners the page shows; if they have changed (409 `clashChanged`) nothing is chosen and the page shows the
+    // clash as it is now, to be chosen again.
     async chooseScheduled(id) {
+        const item = (this.data.upcoming || []).find(x => String(x.id) === String(id));
+        const beatenBy = item && Array.isArray(item.beatenBy) ? item.beatenBy.filter(Number.isInteger) : [];
         try {
-            await API.recordings.chooseScheduled(id);
+            await API.recordings.chooseScheduled(Number(id), beatenBy);
             await this.refresh();
         } catch (err) {
+            if (err && (err.code === 'clashChanged' || err.status === 410)) {
+                await this.refresh();
+                UI.toast(err.code === 'clashChanged' ? 'That clash has changed. Look at it again, then choose.'
+                    : `${item && item.title ? `${item.title} is` : 'It is'} no longer waiting to record.`);
+                return;
+            }
             UI.toast(UI.errorText(err, 'Could not record this one instead.'), { kind: 'error' });
         }
     }

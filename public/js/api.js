@@ -253,10 +253,16 @@ const API = {
         detectAds: (id) => API.request('POST', `/recordings/${id}/detect-ads`), // #62: find (or find again) commercial breaks
         compress: (id) => API.request('POST', `/recordings/${id}/compress`),
         getMarkers: (id) => API.request('GET', `/recordings/${id}/markers`),
-        // Cancels an upcoming/running schedule; for a failed or missed one (0207) deletes it
-        // with its failed recordings, answering { deleted: true }.
-        cancelScheduled: (id) => API.request('DELETE', `/recordings/scheduled/${id}`),
-        chooseScheduled: (id) => API.request('POST', `/recordings/scheduled/${id}/choose`), // #12 (D-42)
+        // #417 (C-M "Cancel only"): cancels or stops an upcoming/running schedule and never deletes. One that failed or
+        // was missed meanwhile (an Undo's 10 s) answers 409 `ended`, unknown 410 `gone`: nothing to cancel
+        // (nothingToCancel), never a reason to send the DELETE, which would remove its failed recordings and files.
+        cancelScheduled: (id, { keepalive = false } = {}) => API.request('POST', `/recordings/scheduled/${id}/cancel`, null, { keepalive }),
+        // (The DELETE of a schedule is only Recent problems' explicit Delete: RecordingsPage.deleteProblem, 0207.)
+        // #12 (D-42), #417 (C-M "Checked choice"): "Record this one instead" over exactly the winners shown; when they
+        // have changed nothing is chosen (409 `clashChanged`) and the page shows the clash again.
+        chooseScheduled: (id, beatenBy) => API.request('POST', `/recordings/scheduled/${id}/choose/checked`, { beatenBy }),
+        // #417: a cancel's answer that there is nothing left to cancel (it ended, failed or missed, or is gone).
+        nothingToCancel: (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended')),
         // 0207: where this login stopped watching. position_sec in seconds.
         getPosition: (id) => API.request('GET', `/recordings/${id}/position`),
         setPosition: (id, positionSec, watched) => API.request('PUT', `/recordings/${id}/position`,

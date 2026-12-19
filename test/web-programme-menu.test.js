@@ -143,5 +143,34 @@ test('a recording in progress says Stop recording and waits 10 s behind an Undo 
     undoables[0].undo();
     assert.ok(guide.schedules.length === 1 && guide.schedules[0] === row, 'Undo puts it back');
     await undoables[0].commit();
-    assert.deepEqual(requests, [['DELETE', '/recordings/scheduled/41']]);
+    assert.deepEqual(requests, [['POST', '/recordings/scheduled/41/cancel']]); // #417: the cancel-only route, never the DELETE
+});
+
+// #417: a recording that failed during the Undo answers 409 `ended`: nothing more is sent (never the DELETE, which would
+// remove its failed recordings and files) and it is said plainly, not as an error. The same for Cancel recording.
+test('a stop or cancel that finds the recording already ended sends nothing more and is not an error', async () => {
+    const ended = () => Object.assign(new Error('That recording has already ended.'), { status: 409, code: 'ended' });
+    const { document, guide, calls, context } = browser();
+    const requests = [];
+    context.API.request = async (...a) => { requests.push(a.slice(0, 2)); throw ended(); };
+    context.API.recordings.cancelScheduled = async (id) => { calls.push(['cancel', id]); throw ended(); };
+    const undoables = [];
+    context.UI.undoable = (message, opts) => { undoables.push({ message, ...opts }); };
+    const p = programme();
+    guide.schedules = [{ id: 41, status: 'recording', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) }];
+    await guide.showProgramDetails(p);
+    button(document, 'modal-cancel-recording').onclick({});
+    await new Promise((r) => setImmediate(r));
+    await undoables[0].commit(); // does not reject: UI.undoable would show its failText as an error
+    assert.deepEqual(requests, [['POST', '/recordings/scheduled/41/cancel']]);
+    assert.equal(context.toasts.at(-1)[0], 'Evening News had already ended, so there was nothing to cancel.');
+
+    guide.schedules = [{ id: 42, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) }];
+    await guide.showProgramDetails(p);
+    await button(document, 'modal-cancel-recording').onclick({});
+    assert.deepEqual(calls, [['cancel', 42]]);
+    const [message, options] = context.toasts.at(-1);
+    assert.equal(message, 'Evening News had already ended, so there was nothing to cancel.');
+    assert.notEqual(options && options.kind, 'error');
+    assert.deepEqual(requests, [['POST', '/recordings/scheduled/41/cancel']], 'no DELETE after the refusal');
 });

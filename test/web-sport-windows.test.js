@@ -248,7 +248,8 @@ test('Cancel recording closes the window and cancels with Undo', async () => {
     assert.equal(h.dialog(), null);
     assert.equal(undoable[0], 'Recording of Newcastle v Tottenham cancelled.');
     await undoable[1].commit();
-    assert.deepEqual(plain(h.calls.find(c => c[0] === 'DELETE')).slice(0, 2), ['DELETE', '/recordings/scheduled/4']);
+    assert.deepEqual(plain(h.calls.find(c => c[0] === 'POST' && String(c[1]).endsWith('/cancel'))).slice(0, 2), ['POST', '/recordings/scheduled/4/cancel']); // #417
+    assert.ok(!h.calls.some(c => c[0] === 'DELETE'), 'never the DELETE');
 });
 
 test('HARD RULE: with scores hidden the record page holds no score, result or winner (markup, labels, buttons)', async () => {
