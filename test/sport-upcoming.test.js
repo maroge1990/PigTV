@@ -332,6 +332,54 @@ test('football: a kept complete read is dropped 7 days after it was read; the pa
     assert.equal(late.complete, false);
 });
 
+// Codex R2 on 1107 (medium): a failed refresh of any season read (a team schedule, a calendar) says incomplete; the last
+// good read answers for up to 7 days from that read, then its items are dropped; a good read again is complete
+for (const kind of ['team schedule (NFL)', 'calendar (PGA Tour)']) {
+    test(`failed refreshes, ${kind}: complete false with the last good read kept, retried every 15 minutes, dropped past 7 days, complete again on recovery`, async () => {
+        const nfl = kind.startsWith('team');
+        const state = { up: true };
+        const asked = espnSeam({
+            schedule: (url) => (nfl && !state.up ? { ok: false, error: 'HTTP 503' } : { ok: true, json: JETS_SEASON() }),
+            scoreboard: (url) => (!nfl && !state.up ? { ok: false, error: 'HTTP 503' } : url.endsWith('golf/pga/scoreboard') ? { ok: true, json: PGA_SCOREBOARD() } : { ok: false, error: 'HTTP 404' })
+        });
+        const prefs = { spoilerFree: false, sports: [nfl ? PREFS().sports[0] : PREFS().sports[2]] };
+        const at = (now) => upcoming({ now, prefs, games: [], matches: {}, query: { limit: '100' } });
+        const mine = nfl ? 'espn:football/nfl:405' : 'cal:PGA Tour:401811900';
+        const reads = () => asked.filter(u => (nfl ? u.includes('/teams/20/schedule') : u.endsWith('golf/pga/scoreboard'))).length;
+        const good = await at(NOW);
+        assert.equal(good.complete, true);
+        assert.ok(ids(good).includes(mine));
+        state.up = false;
+        const t = NOW + 25 * H; // past the day: refreshed, and the refresh fails
+        const stale = await at(t);
+        assert.equal(stale.complete, false, 'a read over a day old is not complete');
+        await settle();
+        const n = reads();
+        const kept = await at(t + 60000);
+        assert.equal(kept.complete, false, 'the latest refresh failed');
+        assert.ok(ids(kept).includes(mine), 'the last good read still answers');
+        assert.equal(reads(), n, 'a failed refresh is not retried at once');
+        await at(t + 16 * 60000); await settle();
+        assert.equal(reads(), n + 1, 'retried after 15 minutes, not a day');
+        for (const later of [NOW + 3 * DAY, NOW + 6 * DAY + 23 * H]) { await at(later); await settle(); }
+        const day7 = await at(NOW + 6 * DAY + 23 * H + 60000);
+        assert.equal(day7.complete, false);
+        assert.ok(ids(day7).includes(mine), 'still within 7 days of the good read');
+        const past = await at(NOW + 7 * DAY + H);
+        assert.equal(past.complete, false);
+        assert.ok(!ids(past).includes(mine), 'over 7 days old: dropped, even before its refresh lands');
+        await settle();
+        const after = await at(NOW + 7 * DAY + H + 60000);
+        assert.equal(after.complete, false);
+        assert.ok(!ids(after).includes(mine), 'no good read within 7 days: dropped');
+        state.up = true;
+        await at(NOW + 7 * DAY + H + 17 * 60000); await settle();
+        const back = await at(NOW + 7 * DAY + H + 18 * 60000);
+        assert.equal(back.complete, true, 'a good read again: complete');
+        assert.ok(ids(back).includes(mine));
+    });
+}
+
 // Codex on 1104 (medium): /front's next-round cards past the horizon are not the near window
 test('horizon: a front next-round card past the horizon gives way to its season card (one schedule card); one in no schedule is left out', async () => {
     espnSeam();

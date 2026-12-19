@@ -15,11 +15,12 @@
  *   calendar     a followed driver's or player's series or tour (F1, IndyCar, NASCAR, tennis, golf): the ESPN scoreboard's
  *                `leagues[0].calendar`, one card per event from the horizon on. `source: "calendar"`.
  *
- * Far reads (schedules and calendars) are kept a day (their own cache, never the banners' hour-long one; a football read
- * missing its games ahead 15 minutes, and a refresh like that keeps the last complete read, up to 7 days from that read,
- * with `complete: false`), stale while one refresh runs; a cold one is waited on at most WAIT_MS and carries on for the next request. Only with ESPN fixtures on.
- * A read that fails or is still pending leaves that follow's far items out and says `complete: false`; the near window
- * still answers. Only a near-window failure throws (the route answers 500, as /front).
+ * Far reads (schedules and calendars) are kept a day (their own cache, never the banners' hour-long one), stale while one
+ * refresh runs; a cold one is waited on at most WAIT_MS and carries on for the next request. Only with ESPN fixtures on.
+ * A refresh that fails (or, football, misses its games ahead) is retried after 15 minutes and keeps the last good read up
+ * to 7 days from that read, with `complete: false`; a read over a day old says `complete: false` too, and one over 7 days
+ * old is not used. A read that fails with none kept, or is still pending, leaves that follow's far items out and says
+ * `complete: false`; the near window still answers. Only a near-window failure throws (the route answers 500, as /front).
  */
 const { createPageCache } = require('./sportPageCache');
 
@@ -36,22 +37,46 @@ const TENNIS_MAJOR = /^(?:Australian Open|Roland[- ]Garros|French Open|Wimbledon
 
 // Test seam: `get(url) -> { ok, json } | { ok: false, error }`. The individual leagues' size (a tennis scoreboard is large).
 const fetcher = { get: (url) => require('./sportFetch').fetchFeed(url, { timeoutMs: TIMEOUT_MS, maxBytes: require('./sportIndividual').MAX_BYTES }) };
-// Codex on 1104 (medium): a football read whose games ahead failed (`aheadKnown: false`), or one kept in place of such a
-// refresh (`aheadRetry`), is retried after PARTIAL_TTL_MS, never kept the day
-const scheduleCache = createPageCache({ label: 'upcoming schedule', ttlOf: (v) => (v?.aheadKnown === false || v?.aheadRetry ? PARTIAL_TTL_MS : TTL_MS),
-    coldWaitMs: WAIT_MS, maxEntries: 256 });
-// ... and a refresh that reads the results but not the games ahead keeps the last complete read (marked for the retry,
-// with when it was read), for at most KEPT_MAX_MS from that read; older, the partial read alone answers
-const schedules = { ...scheduleCache, get: (key, now, build, opts) => scheduleCache.get(key, now, async (prior) => {
-    const value = await build(prior);
-    const last = prior?.value;
-    if (value?.aheadKnown === false && last && last.aheadKnown !== false) {
-        const readAt = last.aheadRetry ? last.readAt : prior.at;
-        if (now - readAt <= KEPT_MAX_MS) return { ...last, aheadRetry: true, readAt };
-    }
-    return value;
-}, opts) };
-const calendars = createPageCache({ label: 'upcoming calendar', ttlOf: () => TTL_MS, coldWaitMs: WAIT_MS, maxEntries: 32 });
+/**
+ * Upcoming's far-read cache (schedules and calendars), over sportPageCache. Every value stored carries `readAt`, when its
+ * data was read from ESPN. Codex R2 on 1107 (medium): sportPageCache keeps the old value when a refresh fails, so a season
+ * read that kept failing still said `complete: true`. Here a refresh that fails (null, or throws) stores the last good
+ * read marked `retry` (its `readAt` unchanged) while that read is under KEPT_MAX_MS old, else a `failed` marker with no
+ * data; either is retried after PARTIAL_TTL_MS, not a day. Codex on 1104 (medium): a football read missing its games
+ * ahead (`aheadKnown: false`) is retried after PARTIAL_TTL_MS too, and keeps the last complete read the same way.
+ * farState says what a stored value gives the answer.
+ */
+function farCache({ label, maxEntries }) {
+    const ttlOf = (v) => (v?.failed || v?.retry || v?.aheadKnown === false ? PARTIAL_TTL_MS : TTL_MS);
+    const cache = createPageCache({ label, ttlOf, coldWaitMs: WAIT_MS, maxEntries });
+    const get = (key, now, build, opts) => cache.get(key, now, async (prior) => {
+        let value = null;
+        try { value = await build(prior); } catch (err) { console.warn(`[Sports] ${label} read failed:`, err.message); }
+        const last = prior?.value && !prior.value.failed ? prior.value : null;
+        const lastAt = last ? (Number.isFinite(last.readAt) ? last.readAt : prior.at) : null;
+        const keep = last && now - lastAt <= KEPT_MAX_MS;
+        if (value && typeof value === 'object') {
+            if (value.aheadKnown === false && keep && last.aheadKnown !== false) return { ...last, retry: true, readAt: lastAt };
+            return { ...value, retry: false, readAt: now };
+        }
+        return keep ? { ...last, retry: true, readAt: lastAt } : { failed: true, retry: true, readAt: null };
+    }, opts);
+    return { ...cache, get };
+}
+const schedules = farCache({ label: 'upcoming schedule', maxEntries: 256 });
+const calendars = farCache({ label: 'upcoming calendar', maxEntries: 32 });
+
+/**
+ * What far read `v` gives the answer at `now`: { use, complete }. Not used when unread, failed with no read kept, or its
+ * read is over KEPT_MAX_MS old; complete only when its latest refresh read it whole and it is under its day (TTL_MS) old.
+ * A value with no `readAt` (a test's own source) is taken as read now.
+ */
+function farState(v, now) {
+    if (!v || v.failed) return { use: false, complete: false };
+    const age = Number.isFinite(v.readAt) ? now - v.readAt : 0;
+    if (age > KEPT_MAX_MS) return { use: false, complete: false };
+    return { use: true, complete: !v.retry && v.aheadKnown !== false && age < TTL_MS };
+}
 
 const text = (v, max = 160) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const norm = (v) => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -153,7 +178,7 @@ function teamsOf(s, name, rosterId) {
  * Every follow's season items from `horizon` on: { items: Map(id -> { card, names: Set }), complete }. Never throws: a read
  * that fails (or is still pending after the wait) leaves its follow out and makes `complete` false.
  */
-async function farItems(prefs, { horizon, src }) {
+async function farItems(prefs, { now, horizon, src }) {
     const items = new Map();
     let complete = true;
     const catalog = require('./sportCatalog');
@@ -178,7 +203,9 @@ async function farItems(prefs, { horizon, src }) {
                 jobs.push((async () => {
                     let cal = null;
                     try { cal = await src.calendar(source.path); } catch (err) { console.warn('[Sports] upcoming: calendar:', err.message); }
-                    if (!cal) { complete = false; return; }
+                    const state = farState(cal, now);
+                    if (!state.complete) complete = false;
+                    if (!state.use) return;
                     const competitionLogo = logo(league === 'F1' ? require('./sportFrontBanners').F1_LOGO : cal.logo);
                     for (const e of cal.entries) {
                         if (!(e.start >= horizon) || !source.keep(e)) continue;
@@ -200,9 +227,10 @@ async function farItems(prefs, { horizon, src }) {
                 jobs.push((async () => {
                     let answer = null;
                     try { answer = await src.schedule(league, teamId); } catch (err) { console.warn('[Sports] upcoming: team schedule:', err.message); }
-                    if (!answer) { complete = false; return; }
-                    // football: the games ahead unread, or the last complete read standing in for a refresh that missed them
-                    if (answer.aheadKnown === false || answer.aheadRetry) complete = false;
+                    // a failed or partial latest refresh, or a read over a day old, is incomplete; over 7 days old, unused
+                    const state = farState(answer, now);
+                    if (!state.complete) complete = false;
+                    if (!state.use) return;
                     for (const { g, side, homeAway, timeValid } of scheduleGames(answer)) {
                         if (g.snapshot?.state !== 'scheduled' || !(g.start >= horizon) || !s.leagues.includes(g.league)) continue;
                         add({ id: g.id, league: g.league, start: g.start, end: null, status: 'scheduled', freshness: 'unavailable', title: g.title,
@@ -281,7 +309,7 @@ async function upcoming({ userId, now = Date.now(), events, ended = null, query 
     const matches = {};
     const [front, far] = await Promise.all([
         src.front(matches),
-        src.fixturesOn() ? farItems(prefs, { horizon, src }) : Promise.resolve({ items: new Map(), complete: true })
+        src.fixturesOn() ? farItems(prefs, { now, horizon, src }) : Promise.resolve({ items: new Map(), complete: true })
     ]);
     // Codex on 1104 (medium): only /front's cards before the horizon are the near window (its next-round cards can be
     // later); past it only the season schedules and calendars answer, so a card there in none of them is left out
