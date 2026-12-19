@@ -332,6 +332,28 @@ test('football: a kept complete read is dropped 7 days after it was read; the pa
     assert.equal(late.complete, false);
 });
 
+// The app sends `league` and `team` together: they combine (AND), for the near window and the season alike
+test('filters: league and team together, the same name followed in two leagues, answer only that league\'s games', async () => {
+    const side = (id, name) => ({ id, displayName: name, abbreviation: name.slice(0, 3).toUpperCase(), logos: [] });
+    const game = (n, start, teamId) => ({ id: String(n), date: iso(start), name: `Seattle at Opponent ${n}`,
+        competitions: [{ id: String(n), date: iso(start), status: { type: { name: 'STATUS_SCHEDULED', state: 'pre' } },
+            competitors: [{ id: String(900 + n), homeAway: 'home', team: side(String(900 + n), `Opponent ${n}`) }, { id: teamId, homeAway: 'away', team: side(teamId, 'Seattle') }] }] });
+    espnSeam({ schedule: (url) => (url.includes('basketball/nba/teams/25/') ? { ok: true, json: { events: [game(1001, NOW + 5 * DAY, '25')] } }
+        : url.includes('basketball/wnba/teams/14/') ? { ok: true, json: { events: [game(2001, NOW + 6 * DAY, '14')] } } : { ok: false, error: 'HTTP 404' }) });
+    const card = (id, league, start) => near(id, start, { league, title: 'Opponent v Seattle', competitors: [{ id: '1', name: 'Opponent' }, { id: '2', name: 'Seattle' }] });
+    const games = [card('espn:basketball/nba:1000', 'NBA', NOW + 10 * H), card('espn:basketball/wnba:2000', 'WNBA', NOW + 20 * H)];
+    const matches = { 'espn:basketball/nba:1000': [{ name: 'Seattle', competitor: 1 }], 'espn:basketball/wnba:2000': [{ name: 'Seattle', competitor: 1 }] };
+    const prefs = { spoilerFree: false, sports: [{ sport: 'Basketball', leagues: ['NBA', 'WNBA'], teams: ['Seattle'],
+        teamIds: [{ name: 'Seattle', espnId: '25', league: 'NBA' }, { name: 'Seattle', espnId: '14', league: 'WNBA' }] }] };
+    const both = await upcoming({ games, matches, prefs, query: { limit: '100', team: 'Seattle' } });
+    assert.deepEqual(ids(both), ['espn:basketball/nba:1000', 'espn:basketball/wnba:2000', 'espn:basketball/nba:1001', 'espn:basketball/wnba:2001']);
+    const wnba = await upcoming({ games, matches, prefs, query: { limit: '100', league: 'WNBA', team: 'Seattle' } });
+    assert.deepEqual(ids(wnba), ['espn:basketball/wnba:2000', 'espn:basketball/wnba:2001']);
+    const nba = await upcoming({ games, matches, prefs, query: { limit: '100', league: 'NBA', team: 'Seattle' } });
+    assert.deepEqual(ids(nba), ['espn:basketball/nba:1000', 'espn:basketball/nba:1001']);
+    assert.deepEqual(ids(await upcoming({ games, matches, prefs, query: { league: 'NFL', team: 'Seattle' } })), []);
+});
+
 // Codex R2 on 1107 (medium): a failed refresh of any season read (a team schedule, a calendar) says incomplete; the last
 // good read answers for up to 7 days from that read, then its items are dropped; a good read again is complete
 for (const kind of ['team schedule (NFL)', 'calendar (PGA Tour)']) {
