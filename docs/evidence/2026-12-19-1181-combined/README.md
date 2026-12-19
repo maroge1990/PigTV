@@ -1,4 +1,4 @@
-# App 1.18.1 Phase A evidence (off-Mac): 1.17.0 + 1.18.0 + 1.18.1 in one build
+# App 1.18.1 evidence: 1.17.0 + 1.18.0 + 1.18.1 in one build (Phase A off-Mac, Phase B on the Mac)
 
 Mark, 18 Dec 19:23Z: two TestFlight builds. 1.16.0 goes ahead as planned, and the rest is worked in as a single build.
 This build ships 1.17.0 (#413), 1.18.0 (#415) and 1.18.1 (#418) together as app 1.18.1, in one TestFlight.
@@ -80,3 +80,37 @@ The 1.17.0 and 1.18.0 parts had finished their Codex rounds and were not reviewe
    - #395: PadPlayerUITests on the 13-inch iPad.
    - #411: PhoneGuideFilterUITests on an iPhone simulator. The full plan must show no source-scan skips.
 5. T3: TV and iPad against Mocks 12-22.
+
+## Phase B (Mac, 19 Dec)
+- Apple PigTV-Swift b1180, rebased onto main after 1.16.0: builds 658 to 664, MARKETING_VERSION 1.18.1.
+  - 659: first compile and the brand scans (selection tint, recording mark, type sizes, focus style list).
+  - 660: TV focus after the Undo toast, the fixture delete, the select-several walk, the Recordings header exemption.
+  - 661 to 663: Codex mediums (where focus goes after the toast, the sign-out replay order, the #402 test bounds).
+  - 662: #402 on iPadOS 27: the visible bar is the floating bar, not `UITabBarController.tabBar`, which is in no
+    window; the picture is taken of the floating bar.
+  - 664 (T3): the floating bar's strip draws black outside its capsule, so the page shows only the capsule; a bar
+    whose capsule is not found is not pictured at all.
+- Server PigTV: 3.12.0, BUILD 1102. Mac gate full: PASS (3596 pass).
+- Codex: every high and medium on 659 to 664 fixed; the last check (664) is **approve**. No high came up, so no
+  independent reviewer was needed.
+
+### Mac tests
+- All tier on 660: PASS. Cloud plan (iPhone 17e) on 662: PASS, with no source-scan skips.
+- 13-inch iPad: IPadRecordingsUITests, IPadGuideUITests, PadPlayerUITests, IPadPopUpMotionUITests (both #402
+  tests, including the turned-open test): PASS on 664.
+- Final all tier and cloud plan on 664: all tier PASS (3485 s; a first run failed one known flaky prune-coalescing test in CacheTests, which this build does not touch; it passed alone and in the rerun), cloud plan on iPhone 17e PASS (1229 s).
+
+### T3 (fixture data; screenshots scaled to 640 px)
+| Shot | Against | Result |
+|---|---|---|
+| ![](1170-recorded-ipad-13-portrait.jpg) | Mocks 12-13, Recorded | header, section strip, Continue watching, Library grid with the recording mark |
+| ![](1180-scheduled-ipad-13-portrait.jpg) | Mocks 19-20, Scheduled | day heading, columns, the series row |
+| ![](1180-recurring-ipad-13-portrait.jpg) | Mocks 21-22, Recurring | Sports teams and TV series groups |
+| ![](402-topbar-ipad-13-portrait-programme-open.jpg) | #402, pop-up open | the bar is blurred with the page; only its capsule shows, the pig stays visible |
+| ![](402-topbar-ipad-13-portrait-after.jpg) | #402, after | the live bar is back and answers a tap |
+| ![](tv-recorded-page.jpg) | Mocks 12-16, TV Recorded | page title with the section strip, Continue watching, Library with the recording mark |
+| ![](tv-1180-scheduled.jpg) | Mocks 19-20, TV Scheduled | day heading, columns, who scheduled it |
+| ![](tv-1180-recurring.jpg) | Mocks 21-22, TV Recurring | rule groups with coverage and next recording |
+| ![](tv-1180-stop-question.jpg) | 1.18.0, Stop asks first | Stop recording is focused, the page blurs behind |
+- Not a product fault: the landscape top-band crops in the test come out black (the crop of a turned screenshot).
+- Backlog: maroge1990/PigTV#440 (a team rule's coverage lowercases the sport), seen in the Recurring shots.
