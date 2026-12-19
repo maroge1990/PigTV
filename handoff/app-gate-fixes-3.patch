@@ -1,0 +1,264 @@
+From d5498664652a99f3ee30a5b54810138482794de2 Mon Sep 17 00:00:00 2001
+From: maroge1990 <306187872+maroge1990@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 11:36:46 +0000
+Subject: [PATCH] test: the changed gate's fix-check fixes (bad resume state
+ runs all, private selection folder, true skips only)
+
+- A state file that exists but cannot be placed before the commit (rewritten history, damaged) runs every platform's
+  whole set; read_state says so and is tested (high).
+- mac-gate.sh keeps the commit's selector and its selection in its own mktemp folder and reads the selection only
+  when the selector finished (high).
+- Results: "skip" only when every case skipped in a clean run; anything incomplete is unverified and fails a selected
+  suite. The recording makes the review movie first (or stops) and marks a suite "skip" on a device only from a
+  true all-skipped result (high).
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVQFDJtd14WhZefN94
+---
+ Tools/mac-gate.sh         | 26 +++++++++++++++++---------
+ Tools/test-impact.py      | 35 ++++++++++++++++++++++++-----------
+ Tools/test.sh             | 23 ++++++++++++++++-------
+ Tools/test_impact_test.py | 20 ++++++++++++++++++++
+ 4 files changed, 77 insertions(+), 27 deletions(-)
+
+diff --git a/Tools/mac-gate.sh b/Tools/mac-gate.sh
+index f1e767c..4e273ba 100644
+--- a/Tools/mac-gate.sh
++++ b/Tools/mac-gate.sh
+@@ -49,25 +49,32 @@ if [ "$MODE" = worktree ]; then WHAT="worktree (dirty)"; else WHAT="$(git rev-pa
+ SEL_ENV=""; SEL_TEXT=""
+ if [ "$TIER" = changed ] && [ -z "$ONLY" ]; then
+     STATE_ARG=""; [ -f build/impact-state.json ] && STATE_ARG="--state build/impact-state.json"
+-    mkdir -p build
++    # Codex fix check (high): this run's own folder for the selector and its selection, so another gate started from
++    # this checkout cannot swap them.
++    SELDIR="$(mktemp -d "${TMPDIR:-/tmp}/pigtv-select.XXXXXX")" || { echo "mac-gate: no temporary folder" >&2; exit 1; }
++    trap 'rm -rf "$SELDIR"' EXIT
+     # Codex round 2 (high): a commit run selects with the commit's own selector, map and UI tests (not the working tree),
+     # and the log and the Mac get the same one selection (--env-out).
+     if [ "$MODE" = worktree ]; then
+         SELECTOR=Tools/test-impact.py; WT="--worktree"
+     else
+-        SELECTOR=build/impact-select.py; WT="--head $SHA"
++        SELECTOR="$SELDIR/impact-select.py"; WT="--head $SHA"
+         git show "$SHA:Tools/test-impact.py" > "$SELECTOR" 2>/dev/null || SELECTOR=""
+     fi
+-    rm -f build/impact-select.env
++    SEL_OK=0
+     if [ -n "$SELECTOR" ]; then
++        # The extracted selector finds the checkout from its own folder; tell it where the checkout is.
+         # shellcheck disable=SC2086
+-        SEL_TEXT="$(python3 "$SELECTOR" select $WT $STATE_ARG --format text --env-out build/impact-select.env 2>&1)" \
+-            || SEL_TEXT="selection failed: every suite runs ($SEL_TEXT)"
++        if SEL_TEXT="$(PIGTV_REPO_ROOT="$(pwd)" python3 "$SELECTOR" select $WT $STATE_ARG --format text --env-out "$SELDIR/select.env" 2>&1)"; then
++            SEL_OK=1
++        else
++            SEL_TEXT="selection failed: every suite runs ($SEL_TEXT)"
++        fi
+     else
+         SEL_TEXT="no selector in $SHA: every suite runs"
+     fi
+-    # No selection file = every platform's whole set (test.sh's default for an unset PIGTV_SEL_*).
+-    [ -s build/impact-select.env ] && SEL_ENV="$(tr '\n' ' ' < build/impact-select.env)"
++    # Only a selector that finished gives a selection; else every platform's whole set (test.sh's default).
++    [ $SEL_OK = 1 ] && [ -s "$SELDIR/select.env" ] && SEL_ENV="$(tr '\n' ' ' < "$SELDIR/select.env")"
+     printf '%s\n' "$SEL_TEXT"
+ fi
+ [ -n "$ONLY" ] && TIER="$TIER+only"
+@@ -89,6 +96,7 @@ KEEP_BUILD=0
+ cleanup() {
+     # the build folders and DerivedData this run made, the simulators, then the lock; build/ stays when it holds a perf
+     # output that could not be copied back (KEEP_BUILD=1)
++    [ -n "${SELDIR:-}" ] && rm -rf "$SELDIR"
+     KEEP=""; [ "$KEEP_BUILD" = 1 ] || KEEP="$G/src/build"
+     mac "export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; xcrun simctl shutdown all >/dev/null 2>&1; rm -rf $KEEP $G/src/DerivedData $G/dd; for d in \$HOME/Library/Developer/Xcode/DerivedData/PigTV-*; do grep -q \"$G/src\" \"\$d/info.plist\" 2>/dev/null && rm -rf \"\$d\"; done; rm -rf $B/gate.lock" >/dev/null 2>&1
+ }
+@@ -195,13 +203,13 @@ log, commit, out, sel = sys.argv[1:5]
+ text = open(log, encoding="utf-8", errors="replace").read()
+ state = {"commit": commit}
+ for p in ("tvos", "iphone", "ipad"):
+-    rows = re.findall(r"^IMPACT-RESULT %s (pass|fail|unverified) (\S+)$" % p, text, re.M)
++    rows = re.findall(r"^IMPACT-RESULT %s (pass|fail|skip|unverified) (\S+)$" % p, text, re.M)
+     unknown = re.search(r"^IMPACT-RESULT %s unknown$" % p, text, re.M)
+     m = re.search(r"PIGTV_SEL_%s='([^']*)'" % p.upper(), sel)
+     selected = (m.group(1).split() if m and m.group(1) != "*" else None)
+     passed = {s for r, s in rows if r == "pass"}
+     # unverified (skipped only, or the run stopped early): neither passed nor reusable, so it runs again next time
+-    failed = {s for r, s in rows if r in ("fail", "unverified")}
++    failed = {s for r, s in rows if r in ("fail", "skip", "unverified")}
+     if unknown or (selected is not None and set(selected) - passed - failed):
+         failed |= set(selected or []) - passed  # selected but no result: not known good
+     # what this run reused from the last one (unchanged since it passed there) stays known good
+diff --git a/Tools/test-impact.py b/Tools/test-impact.py
+index 0e43434..98b0f5c 100644
+--- a/Tools/test-impact.py
++++ b/Tools/test-impact.py
+@@ -28,7 +28,8 @@ import re
+ import subprocess
+ import sys
+ 
+-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
++# mac-gate.sh runs the commit's own copy of this file from a temporary folder and names the checkout.
++ROOT = os.environ.get("PIGTV_REPO_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+ DEFAULT_MAP = os.path.join(ROOT, "Tools", "test-impact-map.json")
+ MAP_VERSION = 1
+ PLATFORMS = ("tvos", "iphone", "ipad")
+@@ -251,6 +252,20 @@ def project_ok(base, worktree, head="HEAD"):
+     return project_change_is_harmless(d)
+ 
+ 
++def read_state(path, head, worktree):
++    """(state, files changed since its run or None, bad): bad when the file exists but cannot be placed before head."""
++    try:
++        with open(path, encoding="utf-8") as f:
++            state = json.load(f)
++        git("merge-base", "--is-ancestor", state["commit"], head)
++        since = changed_files(state["commit"], worktree, head)
++        if not project_ok(state["commit"], worktree, head):
++            since = None
++        return state, since, False
++    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
++        return None, None, True
++
++
+ def cmd_select(a):
+     head = a.head
+     if a.worktree and head != "HEAD":
+@@ -261,7 +276,7 @@ def cmd_select(a):
+         suites = ui_suites(rev=rev)
+     except subprocess.CalledProcessError:
+         sys.exit("select: cannot read the UI tests at %s" % head)
+-    changed, ok, since, state = None, True, None, None
++    changed, ok, since, state, state_bad = None, True, None, None, False
+     base = a.base or (mapping or {}).get("commit")
+     try:
+         if base:
+@@ -275,16 +290,14 @@ def cmd_select(a):
+     except (subprocess.CalledProcessError, ValueError):
+         changed = None
+     if a.state and os.path.exists(a.state):
+-        try:
+-            with open(a.state, encoding="utf-8") as f:
+-                state = json.load(f)
+-            git("merge-base", "--is-ancestor", state["commit"], head)
+-            since = changed_files(state["commit"], a.worktree, head)
+-            if not project_ok(state["commit"], a.worktree, head):
+-                since = None
+-        except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+-            state, since = None, None
++        state, since, state_bad = read_state(a.state, head, a.worktree)
+     result = plan(changed, mapping, suites, ok, state, since)
++    if state_bad:
++        # Codex fix check (high): a state file whose run cannot be placed before this commit (history rewritten, a
++        # damaged file) may hold failures this selection would drop: run everything rather than guess.
++        for p in PLATFORMS:
++            result[p].update({"mode": "full", "run": platform_suites(p, suites), "why": {}, "reused": [],
++                              "reason": "the last run's state cannot be checked against this commit"})
+     if a.env_out:
+         with open(a.env_out, "w", encoding="utf-8") as f:
+             f.write(env_lines(result))
+diff --git a/Tools/test.sh b/Tools/test.sh
+index 2144835..75fdbf6 100755
+--- a/Tools/test.sh
++++ b/Tools/test.sh
+@@ -202,6 +202,7 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None, False)
+ for suite, rs in sorted(res.items()):
+     if "Failed" in rs: verdict = "fail"
+     elif clean and "Passed" in rs and rs <= {"Passed", "Skipped"}: verdict = "pass"
++    elif clean and rs == {"Skipped"}: verdict = "skip"  # every case skipped, in a run that ended cleanly
+     else: verdict = "unverified"
+     print("IMPACT-RESULT %s %s %s" % (platform, verdict, suite))
+ ' "$1" "$3" || echo "IMPACT-RESULT $1 unknown"
+@@ -237,7 +238,8 @@ changed_ui() {
+             V="$(printf '%s\n' "$RES" | sed -n "s/^IMPACT-RESULT $P \([a-z]*\) $s\$/\1/p" | head -1)"
+             case "$V" in
+                 pass|fail) ;;
+-                unverified) case " $SKIPOK " in *" $s "*) ;; *) echo "== $P: $s left no pass (skipped only): the gate fails"; RC=1 ;; esac ;;
++                skip) case " $SKIPOK " in *" $s "*) ;; *) echo "== $P: $s left no pass (skipped only): the gate fails"; RC=1 ;; esac ;;
++                unverified) echo "== $P: $s did not finish cleanly: the gate fails"; RC=1 ;;
+                 *) echo "== $P: $s has no result in the bundle: the gate fails"; RC=1 ;;
+             esac
+         done
+@@ -255,6 +257,13 @@ ios_units() {
+     return $RC
+ }
+ 
++# The local review movie the player suites play (Tools/generate-brand-review-media.sh, ffmpeg).
++review_media() {
++    [ -f /private/tmp/pig-deep-media/review.mp4 ] && return 0
++    command -v ffmpeg >/dev/null 2>&1 || return 1
++    zsh Tools/generate-brand-review-media.sh >/dev/null 2>&1 && [ -f /private/tmp/pig-deep-media/review.mp4 ]
++}
++
+ changed_tier() {
+     FAILED=0
+     echo "== build for testing"
+@@ -266,10 +275,8 @@ changed_tier() {
+     xc test-without-building $UNIT || FAILED=1
+     echo "== selector tests"
+     /usr/bin/python3 Tools/test_impact_test.py >/dev/null 2>&1 || { /usr/bin/python3 Tools/test_impact_test.py; FAILED=1; }
+-    # The player suites need the local review movie; without it they would only skip.
+-    if [ ! -f /private/tmp/pig-deep-media/review.mp4 ] && command -v ffmpeg >/dev/null 2>&1; then
+-        zsh Tools/generate-brand-review-media.sh >/dev/null 2>&1 || echo "(review media not generated; the player suites will skip)"
+-    fi
++    # The player suites need the local review movie; without it they would only skip (and a selected one fails).
++    review_media || echo "(review media not generated; a selected player suite will fail for want of it)"
+     # Every platform's whole set is every suite but the speed suites (Codex round 2: the fallback must hold every suite a
+     # narrower selection could pick, the screenshot suites too).
+     ALL="-only-testing:PigTVUITests"; for s in $PERF; do ALL="$ALL -skip-testing:PigTVUITests/$s"; done
+@@ -285,6 +292,8 @@ changed_tier() {
+ }
+ 
+ record_tier() {
++    # Codex fix check (high): the player suites' review movie first, so they record what they cover instead of a skip.
++    review_media || { echo "record: the review movie could not be made: the player suites would record as skips" >&2; return 1; }
+     COMMIT="${PIGTV_COMMIT:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
+     rm -rf build/impact; mkdir -p build/impact
+     for P in ${PIGTV_RECORD_PLATFORMS:-tvos iphone ipad}; do
+@@ -298,8 +307,8 @@ record_tier() {
+                 -resultBundlePath "$B" test-without-building "-only-testing:PigTVUITests/$S" >/dev/null 2>&1 \
+                 && xcrun xccov view --report --json "$B" > "build/impact/$P/$S.json" 2>/dev/null; then
+                 V="$(impact_results "$P" "$B" 0 | sed -n "s/^IMPACT-RESULT $P \([a-z]*\) $S\$/\1/p" | head -1)"
+-                if [ "$V" = unverified ]; then
+-                    echo '{"skipped": true}' > "build/impact/$P/$S.json"   # skips every test on this device
++                if [ "$V" = skip ]; then
++                    echo '{"skipped": true}' > "build/impact/$P/$S.json"   # every case skipped on this device
+                     echo "-- $P $S skips here"
+                 elif [ "$V" = pass ]; then
+                     echo "-- $P $S recorded"
+diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
+index acb24df..eef8e62 100644
+--- a/Tools/test_impact_test.py
++++ b/Tools/test_impact_test.py
+@@ -169,6 +169,26 @@ class SelectTests(unittest.TestCase):
+         self.assertIsNone(ti._relative("/r/src/PigTVTests/X.swift", "/r/src"))
+ 
+ 
++class StateTests(unittest.TestCase):
++    def test_a_state_file_that_cannot_be_placed_before_the_commit_is_bad(self):
++        import json, tempfile
++        try:
++            head = ti.git("rev-parse", "HEAD").strip()
++        except Exception:
++            self.skipTest("not a git checkout")
++        with tempfile.TemporaryDirectory() as d:
++            st = os.path.join(d, "state.json")
++            for body in ({"commit": "0" * 40, "tvos": {"failed": ["X"]}}, {"tvos": {}}, "not json"):
++                with open(st, "w") as f:
++                    f.write(body if isinstance(body, str) else json.dumps(body))
++                self.assertEqual(ti.read_state(st, head, False), (None, None, True), body)
++            with open(st, "w") as f:
++                json.dump({"commit": head, "tvos": {"passed": [], "failed": []}}, f)
++            state, since, bad = ti.read_state(st, head, False)
++            self.assertFalse(bad)
++            self.assertEqual(since, [])
++
++
+ class MergeTests(unittest.TestCase):
+     def test_a_report_without_usable_coverage_is_unknown_not_empty(self):
+         import json, tempfile
+-- 
+2.43.0
+
