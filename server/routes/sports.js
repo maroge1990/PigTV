@@ -290,12 +290,45 @@ router.put('/pages/preferences', (req, res) => {
 });
 
 // #193 (0391, C-U, D-41): what this account follows, sport by sport, and what can be followed.
+// #431 (1.19.0, C-U additive): each `teamIds` entry also carries its club's roster badge (`logo`, a logo handle) and
+// ESPN's short name (`shortName`) when the kept roster of its league has that ESPN id (Football, Cricket and Rugby union
+// number a club once across competitions, so there any of the sport's rosters will do). A new favourite then shows its
+// badge at once, whatever name it was stored under. Never asks ESPN; a roster that cannot be read adds nothing.
+const SHARED_IDS = new Set(['Football', 'Cricket', 'Rugby union']);
+function withTeamDetails(follows) {
+    const fixtures = require('../services/sportsFixtures');
+    const { registerLogo } = require('../services/logoCache');
+    const catalog = require('../services/sportCatalog');
+    const rosters = new Map();
+    const rosterOf = league => {
+        if (!rosters.has(league)) { try { rosters.set(league, fixtures.teamsOf(league)); } catch { rosters.set(league, []); } }
+        return rosters.get(league);
+    };
+    for (const s of Array.isArray(follows?.sports) ? follows.sports : []) {
+        if (!Array.isArray(s.teamIds)) continue;
+        const others = SHARED_IDS.has(s.sport) ? (catalog.SPORTS.find(x => x.sport === s.sport)?.leagues || []) : [];
+        s.teamIds = s.teamIds.map(t => {
+            let team = null;
+            for (const league of [t.league, ...others.filter(l => l !== t.league)]) {
+                team = rosterOf(league).find(r => r && String(r.id) === t.espnId);
+                if (team) break;
+            }
+            if (!team) return t;
+            let logo = null;
+            if (typeof team.logo === 'string' && team.logo) { try { logo = registerLogo(team.logo); } catch { logo = null; } }
+            const shortName = typeof team.shortDisplayName === 'string' && team.shortDisplayName.trim() ? team.shortDisplayName.trim().slice(0, 60) : null;
+            return { ...t, ...(typeof logo === 'string' && logo.startsWith('/api/logo/') ? { logo } : {}), ...(shortName ? { shortName } : {}) };
+        });
+    }
+    return follows;
+}
+
 router.get('/follows', (req, res) => {
-    try { res.json(require('../services/sportPagePrefs').follows(req.user.id)); }
+    try { res.json(withTeamDetails(require('../services/sportPagePrefs').follows(req.user.id))); }
     catch { res.status(500).json({ error: 'Could not read what you follow' }); }
 });
 router.put('/follows', (req, res) => {
-    try { res.json(require('../services/sportPagePrefs').setFollows(req.user.id, req.body)); }
+    try { res.json(withTeamDetails(require('../services/sportPagePrefs').setFollows(req.user.id, req.body))); }
     catch (err) { res.status(err.status === 400 ? 400 : 500).json({ error: err.status === 400 ? err.message : 'Could not save what you follow' }); }
 });
 // 0420 (0419 Codex round 1, medium): a league's roster is asked of ESPN once at a time, and an empty or failed answer is not

@@ -1313,9 +1313,14 @@ account follows nothing; only the server's owner (its first admin account) takes
   - `GET /follows`: a sport entry carries `teamIds: [{ name, espnId, league }]` when any of its names has one (left out
     otherwise; `teams` is unchanged). A name with entries is that ESPN team, or those teams (one name in two leagues:
     Sydney FC in the A-League and the A-League Women are two entries); a name with none is matched by name, as before.
-    `espnId` is digits; `league` a catalogue league of that sport.
+    `espnId` is digits; `league` a catalogue league of that sport. Since 1.19.0 (#431, additive; also on PUT's answer) an
+    entry may carry `logo` (a logo handle, C-H `/api/logo/…`: the club's badge from the kept roster of its league, or for
+    Football, Cricket and Rugby union of any of the sport's leagues) and `shortName` (ESPN's short name for the club, the
+    one Sport cards show); each absent when the roster does not have that id. A client shows the club by `shortName`,
+    else `name`, and never stores either: they are not part of the follow.
   - `PUT /follows`: a sport in `sports` may send `teamIds` (same shape; each `name` one of that sport's `teams`, any
-    case); anything else in it is a 400 and changes nothing. A sport sent without `teamIds` keeps the stored ids of the
+    case; since 1.19.0 an entry may also carry the `logo` and `shortName` GET gave it, which are ignored); anything else
+    in it is a 400 and changes nothing. A sport sent without `teamIds` keeps the stored ids of the
     names it still follows (an older app's save never strips them); sent with it, the list replaces that sport's ids.
   - `GET /api/sports/names/search?q=<text>` (any user; 2 to 60 characters after trimming, else 400 `{ error }`) →
     `{ query, results: [{ name, espnId, league, sport, logo, kind }] }`: across every catalogue league, from the same

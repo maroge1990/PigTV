@@ -243,13 +243,16 @@ function checkNames(names) {
     if (list.length > MAX_TEAMS) throw bad('Too many teams for one sport');
     return list;
 }
+/** 1.19.0 (#431): what a sent team id may carry. `logo` and `shortName` are what GET adds (routes/sports.js): a client
+ * that sends an entry back as it got it is not refused; neither is stored (keptIds keeps name, espnId, league). */
+const TEAM_ID_FIELDS = ['name', 'espnId', 'league', 'logo', 'shortName'];
 /** 1.16.0 (C-U): a sent teamIds list: [{ name, espnId, league }], each name one of the sport's `teams`; else a 400. */
 function checkIds(list, teams, def) {
     if (!Array.isArray(list)) throw bad('teamIds must be a list');
     if (list.length > MAX_TEAM_IDS) throw bad('Too many team ids for one sport');
     for (const t of list) {
         if (!t || typeof t !== 'object' || Array.isArray(t)) throw bad('Each team id must be an object');
-        if (Object.keys(t).some(k => !['name', 'espnId', 'league'].includes(k))) throw bad('Unknown team id field');
+        if (Object.keys(t).some(k => !TEAM_ID_FIELDS.includes(k))) throw bad('Unknown team id field');
         if (typeof t.espnId !== 'string' || !ESPN_ID_RE.test(t.espnId)) throw bad('espnId must be an ESPN team id (digits)');
         if (typeof t.name !== 'string' || !teams.some(n => sameName(n, cleanName(t.name)))) throw bad('A team id must name one of the sport\'s teams');
         const league = leaguesOf(t.league)[0];

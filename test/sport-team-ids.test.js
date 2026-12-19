@@ -231,10 +231,12 @@ test('PUT /follows: teamIds checked and saved; a save without teamIds keeps the 
     assert.equal((await put({ sports: [{ ...sport, teamIds: [{ name: 'Sydney FC', espnId: '1', league: 'A-League', x: 1 }] }] })).status, 400);
     const saved = await put({ sports: [{ ...sport, teamIds: [{ name: 'sydney fc', espnId: '11001', league: 'A-League' }] }] });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
-    assert.deepEqual(saved.body.sports[0].teamIds, [{ name: 'Sydney FC', espnId: '11001', league: 'A-League' }]);
+    // #431 (1.19.0): an answer's entries may also carry the roster's logo and shortName (GET/PUT add them)
+    const ids = list => list?.map(({ name, espnId, league }) => ({ name, espnId, league }));
+    assert.deepEqual(ids(saved.body.sports[0].teamIds), [{ name: 'Sydney FC', espnId: '11001', league: 'A-League' }]);
     // an older app saves names only: the ids of the names kept stay; a name dropped loses its ids
     const older = await put({ sports: [{ sport: 'Football', leagues: ['A-League'], teams: ['Sydney FC', 'Arsenal'] }] });
-    assert.deepEqual(older.body.sports[0].teamIds, [{ name: 'Sydney FC', espnId: '11001', league: 'A-League' }]);
+    assert.deepEqual(ids(older.body.sports[0].teamIds), [{ name: 'Sydney FC', espnId: '11001', league: 'A-League' }]);
     const dropped = await put({ sports: [{ sport: 'Football', leagues: ['A-League'], teams: ['Arsenal'] }] });
     assert.equal(dropped.body.sports[0].teamIds, undefined, 'no ids: the field is left out (older apps read the frozen shape)');
     // the C-P view (apps up to 90) keeps the ids of kept names too
@@ -697,4 +699,38 @@ test('#430 names/search: a roster entry whose abbreviation does not fit its name
     // no abbreviations to judge by: two clubs of one name are two teams (the A-League rows stay as they were)
     const syd = (await call('GET', '/api/sports/names/search?q=sydney%20fc')).body.results.map(x => [x.league, x.espnId]);
     assert.deepEqual(syd.filter(([l]) => l.startsWith('A-League')), [['A-League', '11001'], ['A-League Women', '21001']]);
+});
+
+// #431: a new favourite had no badge until the front page listed it under the same name. GET /follows now gives each
+// team id its roster badge and ESPN's short name. Fails before 1.19.0: teamIds entries carried name, espnId, league only.
+test('#431 GET/PUT /follows: each team id carries its roster badge and short name; sent back as got, nothing extra is stored', async () => {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM sport_follows').run();
+    const SWANS = 'https://a.espncdn.com/i/teamlogos/afl/500/syd.png';
+    keepRoster('AFL', [{ id: '9', displayName: 'Sydney Swans', shortDisplayName: 'Swans', abbreviation: 'SYD', logo: SWANS }]);
+    keepRoster('EPL', roster(MU, MC, ARS, CHE));
+    keepRoster('FA Cup', roster(MU, MC, ARS, CHE));
+    const put = await call('PUT', '/api/sports/follows', { sports: [
+        { sport: 'Australian football', leagues: ['AFL'], teams: ['Sydney Swans', 'Collingwood'], teamIds: [{ name: 'Sydney Swans', espnId: '9', league: 'AFL' }, { name: 'Collingwood', espnId: '4', league: 'AFL' }] },
+        { sport: 'Football', leagues: ['FA Cup'], teams: ['Arsenal'], teamIds: [{ name: 'Arsenal', espnId: '359', league: 'Champions League' }] }] });
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    const got = await call('GET', '/api/sports/follows');
+    const afl = got.body.sports.find(s => s.sport === 'Australian football').teamIds;
+    const swans = afl.find(t => t.espnId === '9');
+    assert.equal(swans.logo, load('services/logoCache').registerLogo(SWANS), 'the roster badge as a logo handle');
+    assert.equal(swans.shortName, 'Swans');
+    const pies = afl.find(t => t.espnId === '4');
+    assert.ok(!('logo' in pies) && !('shortName' in pies), 'not in the roster: nothing added');
+    // Football numbers a club once across competitions: an id stored under a league with no kept roster finds it in another
+    const ars = got.body.sports.find(s => s.sport === 'Football').teamIds[0];
+    assert.match(ars.logo, /^\/api\/logo\//);
+    assert.equal(ars.shortName, 'Arsenal');
+    assert.deepEqual(put.body.sports.find(s => s.sport === 'Australian football').teamIds.find(t => t.espnId === '9').shortName, 'Swans', 'PUT answers the same');
+    // a client that sends entries back as it got them is not refused; only name, espnId and league are kept
+    const again = await call('PUT', '/api/sports/follows', { sports: got.body.sports.map(({ sport, leagues, teams, teamIds }) => ({ sport, leagues, teams, ...(teamIds ? { teamIds } : {}) })) });
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    const stored = JSON.stringify(prefs.follows(user.id));
+    assert.ok(!stored.includes('shortName') && !stored.includes('/api/logo/'), 'never stored');
+    assert.equal((await call('PUT', '/api/sports/follows', { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Sydney Swans'],
+        teamIds: [{ name: 'Sydney Swans', espnId: '9', league: 'AFL', colour: 'red' }] }] })).status, 400, 'any other field is still a 400');
 });
