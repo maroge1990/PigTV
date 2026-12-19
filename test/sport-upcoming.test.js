@@ -107,9 +107,9 @@ function espnSeam({ schedule = () => ({ ok: true, json: JETS_SEASON() }), scoreb
     };
     return asked;
 }
-function upcoming({ query = {}, games = NEAR_GAMES(), matches = NEAR_MATCHES, prefs = PREFS(), front, ...rest } = {}) {
+function upcoming({ query = {}, games = NEAR_GAMES(), matches = NEAR_MATCHES, prefs = PREFS(), front, now = NOW, ...rest } = {}) {
     const U = load('services/sportUpcoming');
-    return U.upcoming({ userId: 1, now: NOW, query: U.parseQuery(query), sources: {
+    return U.upcoming({ userId: 1, now, query: U.parseQuery(query), sources: {
         follows: () => prefs,
         front: front || (async (out) => { Object.assign(out, matches); return { now: NOW, timezone: 'Australia/Sydney', spoilerFree: false, games }; }),
         fixturesOn: () => true, rosterId: () => null, registerImage: (u) => `/api/logo/${u.split('/').pop().replace(/\W/g, '')}`, ...rest } });
@@ -263,6 +263,93 @@ test('football: every competition the club plays in that the account follows, ea
     assert.deepEqual(out.items.map(i => i.league), ['EPL', 'Champions League']);
     assert.deepEqual(out.items[0].followedSides, [0]);
     assert.equal(out.complete, true);
+});
+
+// Codex on 1104 (medium): a football read whose games ahead failed is retried soon, and never replaces a complete one
+const ARSENAL = { id: '359', displayName: 'Arsenal', abbreviation: 'ARS', logos: [{ href: 'https://a.espncdn.com/i/teamlogos/soccer/500/359.png' }] };
+const arsenalGame = (n, start) => ({ id: String(n), date: iso(start), league: { slug: 'eng.1' },
+    competitions: [{ id: String(n), date: iso(start), status: { type: { name: 'STATUS_SCHEDULED', state: 'pre' } },
+        competitors: [{ id: '359', homeAway: 'home', team: ARSENAL }, { id: String(900 + n), homeAway: 'away', team: opp(n) }] }] });
+const ARSENAL_PREFS = () => ({ spoilerFree: false, sports: [
+    { sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'], teamIds: [{ name: 'Arsenal', espnId: '359', league: 'EPL' }] }] });
+const arsenalSeam = (state) => espnSeam({ schedule: (url) => (url.includes('fixture=true')
+    ? (state.ahead ? { ok: true, json: { events: [arsenalGame(801, NOW + 6 * DAY), arsenalGame(802, NOW + 9 * DAY)] } } : { ok: false, error: 'HTTP 503' })
+    : { ok: true, json: { events: [] } }) });
+const arsenal = (now) => upcoming({ now, games: [], matches: {}, query: { limit: '100' }, prefs: ARSENAL_PREFS() });
+const settle = () => new Promise(r => setTimeout(r, 20));
+
+test('football: a read whose games ahead failed is retried within the hour, not kept a day', async () => {
+    const state = { ahead: false };
+    arsenalSeam(state);
+    const first = await arsenal(NOW);
+    assert.equal(first.complete, false);
+    assert.deepEqual(ids(first), []);
+    state.ahead = true;
+    await arsenal(NOW + 16 * 60000); // stale: answered from the partial read, the retry lands for the next request
+    await settle();
+    const later = await arsenal(NOW + 17 * 60000);
+    assert.equal(later.complete, true, 'the games ahead were read again');
+    assert.deepEqual(ids(later), ['espn:soccer/eng.1:801', 'espn:soccer/eng.1:802']);
+});
+
+test('football: a refresh whose games ahead fail keeps the last complete read (and retries soon)', async () => {
+    const state = { ahead: true };
+    arsenalSeam(state);
+    assert.deepEqual(ids(await arsenal(NOW)), ['espn:soccer/eng.1:801', 'espn:soccer/eng.1:802']);
+    state.ahead = false;
+    const t = NOW + 25 * H; // past the day: refreshed, the games ahead fail
+    await arsenal(t);
+    await settle();
+    const kept = await arsenal(t + 60000);
+    assert.equal(kept.complete, false, 'a read failed: incomplete, though the last complete read answers');
+    assert.deepEqual(ids(kept), ['espn:soccer/eng.1:801', 'espn:soccer/eng.1:802'], 'the last complete read is kept');
+    // retried soon, not a day later: the games ahead answer again and a new one shows
+    state.ahead = true;
+    load('services/sportFrontBanners').fetcher.get = async (url) => (url.includes('fixture=true')
+        ? { ok: true, json: { events: [arsenalGame(801, NOW + 6 * DAY), arsenalGame(802, NOW + 9 * DAY), arsenalGame(803, NOW + 12 * DAY)] } }
+        : { ok: true, json: { events: [] } });
+    await arsenal(t + 20 * 60000);
+    await settle();
+    const back = await arsenal(t + 21 * 60000);
+    assert.deepEqual(ids(back), ['espn:soccer/eng.1:801', 'espn:soccer/eng.1:802', 'espn:soccer/eng.1:803']);
+    assert.equal(back.complete, true);
+});
+
+test('football: a kept complete read is dropped 7 days after it was read; the partial read alone answers', async () => {
+    const far = { ok: true, json: { events: [arsenalGame(811, NOW + 20 * DAY), arsenalGame(812, NOW + 30 * DAY)] } };
+    let ahead = true;
+    espnSeam({ schedule: (url) => (url.includes('fixture=true') ? (ahead ? far : { ok: false, error: 'HTTP 503' }) : { ok: true, json: { events: [] } }) });
+    assert.deepEqual(ids(await arsenal(NOW)), ['espn:soccer/eng.1:811', 'espn:soccer/eng.1:812']);
+    ahead = false;
+    // refreshed (and failing) every 15 minutes or so from day 1: kept while within 7 days of the complete read
+    for (const t of [NOW + 25 * H, NOW + 3 * DAY, NOW + 6 * DAY + 23 * H]) { await arsenal(t); await settle(); }
+    const day7 = await arsenal(NOW + 6 * DAY + 23 * H + 60000);
+    assert.deepEqual(ids(day7), ['espn:soccer/eng.1:811', 'espn:soccer/eng.1:812'], 'still within 7 days of the read');
+    assert.equal(day7.complete, false);
+    await arsenal(NOW + 7 * DAY + H); await settle();
+    const late = await arsenal(NOW + 7 * DAY + H + 60000);
+    assert.deepEqual(ids(late), [], 'past 7 days the kept games ahead are dropped');
+    assert.equal(late.complete, false);
+});
+
+// Codex on 1104 (medium): /front's next-round cards past the horizon are not the near window
+test('horizon: a front next-round card past the horizon gives way to its season card (one schedule card); one in no schedule is left out', async () => {
+    espnSeam();
+    const games = [near('espn:football/nfl:402', NOW + 4 * DAY), // the Jets' next round, a schedule game past the horizon
+        near('espn:football/nfl:405', NOW + 20 * DAY), // past the horizon, time to be decided in the schedule
+        near('espn:football/nfl:777', NOW + 5 * DAY, { followed: false, followedSides: undefined, title: 'Bills v Dolphins' }), // in no schedule
+        near('espn:football/nfl:500', NOW + 10 * H)];
+    const out = await upcoming({ games, query: { limit: '100', scope: 'all', league: 'NFL' } });
+    const g402 = out.items.filter(i => i.id === 'espn:football/nfl:402');
+    assert.equal(g402.length, 1);
+    assert.equal(g402[0].source, 'schedule');
+    assert.equal(g402[0].start, NOW + 4 * DAY);
+    const g405 = out.items.find(i => i.id === 'espn:football/nfl:405');
+    assert.equal(g405.source, 'schedule');
+    assert.equal(g405.timeValid, false);
+    assert.ok(!ids(out).includes('espn:football/nfl:777'), 'past the horizon only season schedules answer');
+    assert.equal(out.items.find(i => i.id === 'espn:football/nfl:500').source, 'scoreboard', 'before the horizon /front\'s card');
+    for (const i of out.items) assert.equal(i.source === 'scoreboard', i.start < out.horizon, i.id);
 });
 
 test('contract golden (C-AC): the answer\'s keys, a schedule card\'s and a calendar card\'s, exactly', async () => {

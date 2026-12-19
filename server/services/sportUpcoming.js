@@ -5,7 +5,8 @@
  *
  *   near window  C-R's own cards (sportFront.front, as GET /front builds them): its games still to start (`status:
  *                "scheduled"`, on air before play included), each `source: "scoreboard"`. It ends at `horizon`, the
- *                collector's 72 hours. The near window always wins: a far game with one of its ids is dropped.
+ *                collector's 72 hours (a /front card from it on, a next round, is not the near window's). The near window
+ *                always wins: a far game with one of its ids is dropped.
  *   schedule     each followed team's ESPN season schedule (sportFrontBanners.scheduleOf: football every competition
  *                PigTV knows), by the follow's ESPN team id (C-U `teamIds`, else the league's stored roster), normalised
  *                as the collector normalises it (sportsScoresEspn.normalize), so a card's id is the scoreboard's. Only
@@ -14,8 +15,9 @@
  *   calendar     a followed driver's or player's series or tour (F1, IndyCar, NASCAR, tennis, golf): the ESPN scoreboard's
  *                `leagues[0].calendar`, one card per event from the horizon on. `source: "calendar"`.
  *
- * Far reads (schedules and calendars) are kept a day (their own cache, never the banners' hour-long one), stale while one
- * refresh runs; a cold one is waited on at most WAIT_MS and carries on for the next request. Only with ESPN fixtures on.
+ * Far reads (schedules and calendars) are kept a day (their own cache, never the banners' hour-long one; a football read
+ * missing its games ahead 15 minutes, and a refresh like that keeps the last complete read, up to 7 days from that read,
+ * with `complete: false`), stale while one refresh runs; a cold one is waited on at most WAIT_MS and carries on for the next request. Only with ESPN fixtures on.
  * A read that fails or is still pending leaves that follow's far items out and says `complete: false`; the near window
  * still answers. Only a near-window failure throws (the route answers 500, as /front).
  */
@@ -24,6 +26,8 @@ const { createPageCache } = require('./sportPageCache');
 const HOUR_MS = 3600000;
 const HORIZON_HOURS = 72; // sportFront.front's upcomingHours
 const TTL_MS = 24 * HOUR_MS; // read once a day per follow
+const PARTIAL_TTL_MS = 15 * 60000; // a football read missing its games ahead
+const KEPT_MAX_MS = 7 * 24 * HOUR_MS; // the longest a complete football read stands in for failing refreshes
 const WAIT_MS = 2000; // as the banners' cold wait
 const TIMEOUT_MS = 10000;
 const DEFAULT_LIMIT = 40, MAX_LIMIT = 100;
@@ -32,7 +36,21 @@ const TENNIS_MAJOR = /^(?:Australian Open|Roland[- ]Garros|French Open|Wimbledon
 
 // Test seam: `get(url) -> { ok, json } | { ok: false, error }`. The individual leagues' size (a tennis scoreboard is large).
 const fetcher = { get: (url) => require('./sportFetch').fetchFeed(url, { timeoutMs: TIMEOUT_MS, maxBytes: require('./sportIndividual').MAX_BYTES }) };
-const schedules = createPageCache({ label: 'upcoming schedule', ttlOf: () => TTL_MS, coldWaitMs: WAIT_MS, maxEntries: 256 });
+// Codex on 1104 (medium): a football read whose games ahead failed (`aheadKnown: false`), or one kept in place of such a
+// refresh (`aheadRetry`), is retried after PARTIAL_TTL_MS, never kept the day
+const scheduleCache = createPageCache({ label: 'upcoming schedule', ttlOf: (v) => (v?.aheadKnown === false || v?.aheadRetry ? PARTIAL_TTL_MS : TTL_MS),
+    coldWaitMs: WAIT_MS, maxEntries: 256 });
+// ... and a refresh that reads the results but not the games ahead keeps the last complete read (marked for the retry,
+// with when it was read), for at most KEPT_MAX_MS from that read; older, the partial read alone answers
+const schedules = { ...scheduleCache, get: (key, now, build, opts) => scheduleCache.get(key, now, async (prior) => {
+    const value = await build(prior);
+    const last = prior?.value;
+    if (value?.aheadKnown === false && last && last.aheadKnown !== false) {
+        const readAt = last.aheadRetry ? last.readAt : prior.at;
+        if (now - readAt <= KEPT_MAX_MS) return { ...last, aheadRetry: true, readAt };
+    }
+    return value;
+}, opts) };
 const calendars = createPageCache({ label: 'upcoming calendar', ttlOf: () => TTL_MS, coldWaitMs: WAIT_MS, maxEntries: 32 });
 
 const text = (v, max = 160) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -183,7 +201,8 @@ async function farItems(prefs, { horizon, src }) {
                     let answer = null;
                     try { answer = await src.schedule(league, teamId); } catch (err) { console.warn('[Sports] upcoming: team schedule:', err.message); }
                     if (!answer) { complete = false; return; }
-                    if (answer.aheadKnown === false) complete = false; // football: the games ahead unread
+                    // football: the games ahead unread, or the last complete read standing in for a refresh that missed them
+                    if (answer.aheadKnown === false || answer.aheadRetry) complete = false;
                     for (const { g, side, homeAway, timeValid } of scheduleGames(answer)) {
                         if (g.snapshot?.state !== 'scheduled' || !(g.start >= horizon) || !s.leagues.includes(g.league)) continue;
                         add({ id: g.id, league: g.league, start: g.start, end: null, status: 'scheduled', freshness: 'unavailable', title: g.title,
@@ -264,11 +283,14 @@ async function upcoming({ userId, now = Date.now(), events, ended = null, query 
         src.front(matches),
         src.fixturesOn() ? farItems(prefs, { horizon, src }) : Promise.resolve({ items: new Map(), complete: true })
     ]);
-    const games = Array.isArray(front.games) ? front.games : [];
+    // Codex on 1104 (medium): only /front's cards before the horizon are the near window (its next-round cards can be
+    // later); past it only the season schedules and calendars answer, so a card there in none of them is left out
+    const frontGames = Array.isArray(front.games) ? front.games : [];
+    const games = frontGames.filter(g => !(g.start >= horizon));
     const nearIds = new Set(games.map(g => g.id));
-    // a far card's competition logo when its read had none: a near card's of the same league
+    // a far card's competition logo when its read had none: a /front card's of the same league
     const leagueLogos = new Map();
-    for (const g of games) if (g.competitionLogo && !leagueLogos.has(g.league)) leagueLogos.set(g.league, g.competitionLogo);
+    for (const g of frontGames) if (g.competitionLogo && !leagueLogos.has(g.league)) leagueLogos.set(g.league, g.competitionLogo);
     const all = [];
     for (const g of games) {
         if (g.status !== 'scheduled') continue;
@@ -291,4 +313,4 @@ async function upcoming({ userId, now = Date.now(), events, ended = null, query 
 function reset() { schedules.reset(); calendars.reset(); }
 
 module.exports = { upcoming, parseQuery, pageOf, cursorOf, readCursor, calendarOf, calendarId, calendarSource, scheduleGames, readCalendar,
-    reset, fetcher, HORIZON_HOURS, WAIT_MS, TTL_MS };
+    reset, fetcher, HORIZON_HOURS, WAIT_MS, TTL_MS, PARTIAL_TTL_MS };
