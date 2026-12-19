@@ -1,5 +1,5 @@
 const { isCricket, CRICKET_GROUPS } = require('./sportCatalog'); // #195: every cricket league, not only internationals
-const { cricketGroupOf, leagueLogo, darkTeamLogo } = require('./sportsFixturesEspn');
+const { cricketGroupOf, leagueLogo, darkTeamLogo, hexColor } = require('./sportsFixturesEspn');
 /** Dashboard-only ESPN adapter. Never changes the fixture/live-replay classifier. */
 const { f1Session } = require('./sportsFixtures');
 const { fetchFeed } = require('./sportFetch');
@@ -17,12 +17,6 @@ const number = v => Number.isFinite(v) && v >= 0 ? v : undefined;
 // A team's names as the dashboard's game↔guide join reads them (sportsDashboard.matchBroadcasts); a bare location is
 // not a name unless it is the display name. 0388: also the league page's join (sportPageLeague.js).
 const teamAliases = team => [...new Set(['displayName','shortDisplayName','name','abbreviation'].map(k => text(team?.[k])).filter(a => a && (a.toLowerCase() !== text(team?.location).toLowerCase() || a === text(team?.displayName))))];
-/** #421 (1.19.0): an ESPN team colour ("1d428a", any case, an optional "#") as six lower-case hex digits; else null. */
-function hexColor(v) {
-    if (typeof v !== 'string') return null;
-    const m = /^#?([0-9a-f]{6})$/i.exec(v.trim());
-    return m ? m[1].toLowerCase() : null;
-}
 function logo(v) {
     try { const u = new URL(v); return u.protocol === 'https:' && u.hostname === 'a.espncdn.com' ? u.href : null; } catch { return null; }
 }

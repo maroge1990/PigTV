@@ -82,6 +82,12 @@ function leagueLogo(json) {
     return pick ? teamLogo({ logo: pick.href }) : null;
 }
 
+/** #421 (1.19.0): an ESPN team colour ("1d428a", any case, an optional "#") as six lower-case hex digits; else null. */
+function hexColor(v) {
+    if (typeof v !== 'string') return null;
+    const m = /^#?([0-9a-f]{6})$/i.exec(v.trim());
+    return m ? m[1].toLowerCase() : null;
+}
 /** A team/athlete-competitor's name fields, as far as they exist, (#213) its badge for a follow without a card and (#223) its id. */
 function teamFields(team) {
     if (!team || typeof team !== 'object') return null;
@@ -95,7 +101,10 @@ function teamFields(team) {
         abbreviation: typeof team.abbreviation === 'string' ? team.abbreviation : null,
         logo: teamLogo(team),
         // #425 (1.19.0): the badge is ESPN's dark-background variant (the dashboard prefers it to a scoreboard's default)
-        ...(darkTeamLogo(team) ? { logoDark: true } : {})
+        ...(darkTeamLogo(team) ? { logoDark: true } : {}),
+        // #421 (1.19.0, Codex R1): ESPN's team colours, kept for the schedule-only cards (sportsFixtures.scheduleGames)
+        ...(hexColor(team.color) ? { color: hexColor(team.color) } : {}),
+        ...(hexColor(team.alternateColor) ? { alternateColor: hexColor(team.alternateColor) } : {})
     };
     return out.displayName || out.shortDisplayName || out.name || out.abbreviation ? out : null;
 }
@@ -252,4 +261,4 @@ async function discoverCricketSeries({ timeoutMs = TIMEOUT_MS } = {}) {
     return { ok: true, series: out, complete: true };
 }
 
-module.exports = { name: 'espn', leagueLogo, teamLogo, darkTeamLogo, getJson, fetchScoreboard, fetchTeams, discoverCricketSeries, cricketGroupOf, datesFor, recordsFromScoreboard, teamsFromScoreboard };
+module.exports = { name: 'espn', leagueLogo, teamLogo, darkTeamLogo, hexColor, getJson, fetchScoreboard, fetchTeams, discoverCricketSeries, cricketGroupOf, datesFor, recordsFromScoreboard, teamsFromScoreboard };
