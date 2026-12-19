@@ -361,6 +361,30 @@ router.get('/names', async (req, res) => {
 // is known. Never asks ESPN itself: one search would otherwise ask for every catalogue league's roster. Teams first, then
 // people; a name starting with the text first.
 const SEARCH_MAX = 40;
+/**
+ * #430 (1.19.0): ESPN's AFL roster lists a second "Sydney Swans" (abbreviation GCFC, the Gold Coast badge, #281), which
+ * the search showed as its own row with the Gold Coast logo. When entries of one roster share a name under different ids,
+ * one whose abbreviation does not fit the name (sportFeeds.abbreviationFits) is dropped, as long as one that fits is left;
+ * with no abbreviation to judge by, both stay (two clubs of one name, e.g. two Sydney FCs, are two teams).
+ */
+function soundRoster(roster) {
+    const { personKey } = require('../services/textFold');
+    const { abbreviationFits } = require('../services/sportFeeds');
+    const list = (Array.isArray(roster) ? roster : []).filter(t => t && typeof t === 'object');
+    const byName = new Map();
+    for (const t of list) {
+        const key = typeof t.displayName === 'string' ? personKey(t.displayName) : '';
+        if (key) byName.set(key, [...(byName.get(key) || []), t]);
+    }
+    const misfits = new Set();
+    for (const [, same] of byName) {
+        if (new Set(same.map(t => String(t.id ?? ''))).size < 2) continue;
+        const fits = same.filter(t => abbreviationFits(t.abbreviation, t.displayName));
+        if (!fits.length) continue;
+        for (const t of same) if (t.abbreviation && !fits.includes(t)) misfits.add(t);
+    }
+    return list.filter(t => !misfits.has(t));
+}
 router.get('/names/search', async (req, res) => {
     try {
         const q = typeof req.query.q === 'string' ? req.query.q.replace(/\s+/g, ' ').trim() : '';
@@ -399,13 +423,22 @@ router.get('/names/search', async (req, res) => {
             const sport = catalog.sportOf(league);
             found.set(k, { name: clean, espnId: id, league, sport, logo: logo || null, kind: catalog.followsOf(sport), _key: hit, fromRoster });
         };
-        for (const [league, roster] of rosters) for (const t of roster || []) add(league, t?.displayName, t?.id, t?.logo, [t?.shortDisplayName], true);
+        // a roster entry soundRoster left out (league, id, name): no row from a game naming that side so either
+        const dropped = new Set();
+        for (const [league, roster] of rosters) {
+            const kept = soundRoster(roster);
+            for (const t of roster || []) if (t?.id != null && !kept.includes(t)) dropped.add(`${league}\n${t.id}\n${personKey(String(t.displayName))}`);
+            for (const t of kept) add(league, t?.displayName, t?.id, t?.logo, [t?.shortDisplayName], true);
+        }
         const dashboard = require('../services/sportsDashboard');
         for (const g of dashboard.store().catalog()) {
             if (!catalog.sportOf(g.league)) continue;
             // an ESPN game's sides carry ESPN team ids; another feed's (AFLW, NRLW...) are its own: no espnId
             const espnGame = typeof g.id === 'string' && g.id.startsWith('espn:');
-            for (const c of g.competitors || []) add(g.league, c.name, espnGame ? c.id : null, c.logo, Array.isArray(c.aliases) ? c.aliases : []);
+            for (const c of g.competitors || []) {
+                if (espnGame && dropped.has(`${g.league}\n${c.id}\n${personKey(String(c.name))}`)) continue;
+                add(g.league, c.name, espnGame ? c.id : null, c.logo, Array.isArray(c.aliases) ? c.aliases : []);
+            }
             for (const p of dashboard.playersFor(g, withheld) || []) add(g.league, p, null, null);
         }
         const order = new Map(leagues.map((l, i) => [l, i]));

@@ -674,3 +674,27 @@ test('1099 + 1100 fix checks: a rule handed over while the engine writes books n
     assert.equal(d.prepare('SELECT status FROM scheduled_recordings WHERE id = ?').get(manual.id).status, 'scheduled', 'the viewer\'s recording stays');
     d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(manual.id);
 });
+
+// ---- 1.19.0 ---------------------------------------------------------------------------------------------------------------
+
+// #430: ESPN's AFL roster lists a second "Sydney Swans" (abbreviation GCFC, the Gold Coast badge, #281): the search showed
+// it as its own row with the Gold Coast logo. Fails before 1.19.0: two Sydney Swans rows in AFL, one with the GC badge.
+test('#430 names/search: a roster entry whose abbreviation does not fit its name (beside one that does) is no row; two clubs of one name stay', async () => {
+    const SWANS = 'https://a.espncdn.com/i/teamlogos/afl/500/syd.png', SUNS = 'https://a.espncdn.com/i/teamlogos/afl/500/gcfc.png';
+    keepRoster('AFL', [
+        { id: '9', displayName: 'Sydney Swans', shortDisplayName: 'Sydney Swans', abbreviation: 'SYD', logo: SWANS },
+        { id: '19', displayName: 'Sydney Swans', shortDisplayName: 'Sydney Swans', abbreviation: 'GCFC', logo: SUNS },
+        { id: '4', displayName: 'Collingwood', shortDisplayName: 'Collingwood', abbreviation: 'COLL', logo: SWANS }]);
+    // an ESPN game naming the misfit id under that name brings no row back; another feed's game (no id) joins the roster row
+    dashboard.store().ingest([
+        game('espn:australian-football/afl:430', 'AFL', NOW + 30 * H, side('19', 'Sydney Swans', 'Swans'), side('4', 'Collingwood', 'Pies')),
+        game('aflfeed:430', 'AFL', NOW + 31 * H, { ...side('x1', 'Sydney Swans', 'Swans'), logo: SUNS }, side('x2', 'Collingwood', 'Pies'))], Date.now());
+    const r = await call('GET', '/api/sports/names/search?q=sydney%20sw');
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const afl = r.body.results.filter(x => x.league === 'AFL');
+    assert.deepEqual(afl.map(x => [x.name, x.espnId]), [['Sydney Swans', '9']], 'one Sydney Swans, the roster\'s own');
+    assert.equal(afl[0].logo, load('services/logoCache').registerLogo(SWANS), 'the roster\'s badge, never the game feed\'s');
+    // no abbreviations to judge by: two clubs of one name are two teams (the A-League rows stay as they were)
+    const syd = (await call('GET', '/api/sports/names/search?q=sydney%20fc')).body.results.map(x => [x.league, x.espnId]);
+    assert.deepEqual(syd.filter(([l]) => l.startsWith('A-League')), [['A-League', '11001'], ['A-League Women', '21001']]);
+});

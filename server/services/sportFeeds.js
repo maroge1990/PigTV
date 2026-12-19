@@ -252,4 +252,4 @@ function reset() { cache.clear(); }
 
 module.exports = { has, games, reset, fetcher, getUrl, MAX_BYTES, LEAGUES: Object.keys(SOURCES),
     // exposed for tests
-    aflBadges, aflwGames, championGames, championComps, motogpGames, supercarsGames };
+    abbreviationFits, aflBadges, aflwGames, championGames, championComps, motogpGames, supercarsGames };

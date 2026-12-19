@@ -1324,7 +1324,9 @@ account follows nothing; only the server's owner (its first admin account) takes
     sides its cards show). A team is found by its name or ESPN's short name.
     `espnId` digits or null; `logo` a logo handle (C-H `/api/logo/…`) or null; `kind` `team` or `person`. Teams first,
     then people; names starting with the text first, then by name and catalogue order; one row per league (a club in
-    two leagues is two rows); at most 40.
+    two leagues is two rows); at most 40. Since 1.19.0 (#430) a roster entry sharing its name with another of that
+    roster, whose ESPN abbreviation does not fit the name while the other's does (ESPN's GCFC "Sydney Swans"), lists no
+    row, nor does a game side with its id and name; a team's `logo` is its roster's, never a game feed's, when the roster has one.
   - Team recording rules (`POST /api/recordings/rules` `kind: "team"`) take optional `espnId` with `league` (a league
     of the rule's `sport`; an id without one is a 400). Such a rule books the games where a side has that id (a side
     without an id is matched by name), in its followed competitions as before; a rule without one matches by name.
