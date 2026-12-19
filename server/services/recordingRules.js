@@ -89,6 +89,50 @@ async function cancelOffGame(rule) {
     console.log(`[Rules] Rule #${rule.id} ("${rule.match}"): its game is off; ${pending.length} upcoming schedule(s) cancelled`);
 }
 
+/**
+ * #409: an account stopped following a sport or one of its competitions (sportPagePrefs). The bookings its own team
+ * rules made there and that have not started are cancelled (the cancel-only path: never a recording under way, never
+ * a file), left no longer the rule's and their hits cleared, so following it again books them afresh on the rules'
+ * next pass. Only team rules the account made (created_by), never a viewer's booking, a series or a game rule. A
+ * booking whose competition is not known is cancelled only when its rule now books from no competition at all.
+ */
+async function followsStopped(userId, now = Date.now()) {
+    if (userId === null || userId === undefined) return 0;
+    let follows;
+    try { follows = require('./sportPagePrefs').follows(userId); } catch (e) { return 0; } // unreadable: change nothing
+    const rules = db().prepare(`SELECT * FROM recording_rules WHERE kind = 'team' AND created_by = ?`).all(userId);
+    if (!rules.length) return 0;
+    let store = null;
+    try { store = require('./sportsDashboard').store(); } catch (e) { store = null; }
+    const hitOf = db().prepare('SELECT identity FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?');
+    const leagueOf = (rule, s) => {
+        const hit = hitOf.get(rule.id, s.id)?.identity;
+        const gameId = s.sport_game_id || (typeof hit === 'string' && hit.startsWith('game:') ? hit.slice(5) : null);
+        try { return (gameId && store?.game(gameId)?.league) || null; } catch (e) { return null; }
+    };
+    const engine = require('./recordingEngine');
+    let cancelled = 0;
+    for (const rule of rules) {
+        const offered = require('./sportCatalog').sport(rule.sport)?.leagues || [];
+        const leagues = (follows.sports.find(s => s.sport === rule.sport)?.leagues || []).filter(l => offered.includes(l));
+        const pending = db().prepare(`SELECT * FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting')
+            AND COALESCE(cancelling, 0) = 0 AND program_start > ?`).all(rule.id, now);
+        for (const s of pending) {
+            const league = leagueOf(rule, s);
+            if (league ? leagues.includes(league) : leagues.length > 0) continue;
+            try { await engine.cancelScheduled(s.id, { cancelOnly: true }); } catch (err) {
+                console.warn(`[Rules] Rule #${rule.id}: schedule #${s.id} not cancelled: ${err.message}`);
+                continue;
+            }
+            if (!db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ? AND status = 'cancelled'`).run(s.id).changes) continue;
+            db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?').run(rule.id, s.id);
+            cancelled++;
+        }
+    }
+    if (cancelled) console.log(`[Rules] Account ${userId} stopped following a sport or competition: ${cancelled} upcoming team-rule schedule(s) cancelled`);
+    return cancelled;
+}
+
 /** 1043 (fix check): the collector says the game is cancelled or postponed. */
 function gameClosed(gameId) {
     try { return CLOSED.includes(require('./sportsDashboard').store().latest(gameId)?.data?.state); } catch (e) { return false; }
@@ -851,4 +895,7 @@ function evaluateIfDue(now = Date.now()) {
     return evaluate({ now });
 }
 
-module.exports = { teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+// #409: an account that stops following a sport or competition has its team rules' pending bookings there cancelled
+try { require('./sportPagePrefs').onStopped(followsStopped); } catch (e) { /* no follows here (a worker, a sandbox) */ }
+
+module.exports = { followsStopped, teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };

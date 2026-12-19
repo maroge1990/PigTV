@@ -1593,6 +1593,8 @@ function init({ ffmpegPath, ffprobePath } = {}) {
     const reconciled = Promise.all([reconcileOnStartup(), reconcileJobsOnStartup()])
         .catch(err => console.warn('[Recordings] Start-up clean-up failed:', err.message)); // never an unhandled rejection
 
+    // #409: loaded now, so a follow change before the first rule pass already cancels its sport's team-rule bookings
+    try { require('./recordingRules'); } catch (e) { /* the tick loads it */ }
     if (tickTimer) clearInterval(tickTimer);
     tickTimer = setInterval(tick, TICK_INTERVAL_MS);
     tick(); // run once immediately

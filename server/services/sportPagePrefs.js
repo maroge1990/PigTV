@@ -64,12 +64,25 @@ function sportKey(state) {
         return [...new Set(pairs)].sort().join('\n');
     } catch { return null; }
 }
+/** #409: called with an account's id after it stops following a competition or a sport. */
+const stopListeners = [];
+function onStopped(fn) { if (typeof fn === 'function' && !stopListeners.includes(fn)) stopListeners.push(fn); }
 function write(db, userId, state) {
     ensureTable(db);
-    let before = null;
-    try { before = sportKey(JSON.parse(readRow(db, userId))); } catch { before = null; }
+    let before = null, stopped = false;
+    try {
+        const prior = JSON.parse(readRow(db, userId));
+        before = sportKey(prior);
+        // #409: a competition (or a whole sport) no longer followed
+        const now = new Set((state?.sports || []).flatMap(s => s.leagues || []));
+        stopped = (prior?.sports || []).some(s => (s?.leagues || []).flatMap(leaguesOf).some(l => !now.has(l)));
+    } catch { before = null; }
     db.prepare('INSERT INTO sport_follows (user_id, value) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET value = excluded.value')
         .run(userId, JSON.stringify(state));
+    // #409: its team rules' pending bookings there are cancelled (recordingRules listens), once the caller's transaction
+    // has committed. A listener, so this module never loads the recording engine (test/module-boundaries.test.js).
+    if (stopped) for (const fn of stopListeners) Promise.resolve().then(() => fn(userId))
+        .catch(err => console.warn(`[Sport] Bookings for a stopped sport not cancelled: ${err.message}`));
     // D-42: the followed leagues decide which guide programmes are sport (sportsEvents.getFollow). 1.6.1 (A3): a save
     // that changes only the order or Hide scores leaves them as they were, so it starts no rebuild.
     if (before !== null && before === sportKey(state)) return;
@@ -402,4 +415,4 @@ function update(userId, patch, db = getDb()) {
     })();
 }
 
-module.exports = { get, follows, update, setFollows, allLeagues, allTeams, view, readRow, ensureTable, PAGES, MAX_TEAMS, ESPN_ID_RE };
+module.exports = { onStopped, get, follows, update, setFollows, allLeagues, allTeams, view, readRow, ensureTable, PAGES, MAX_TEAMS, ESPN_ID_RE };

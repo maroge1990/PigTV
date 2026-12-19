@@ -433,7 +433,10 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     until they follow one again; every league for a rule with no maker), each on the channel the guide airs it
     on, once it appears in the next 72 h. Recordings are kept until deleted (D-42). Rules add `sport`, `createdBy` and
     `createdByName` (who set it, for Recordings). Unfollowing a team does not remove its rule: ask whether to keep it,
-    then `DELETE` it if not.
+    then `DELETE` it if not. Since #409 (no flag), when an account stops following a competition or a whole sport
+    (C-U, C-P), the not-yet-started bookings its own team rules made there are cancelled (as Cancel only: never a
+    recording under way, a viewer's booking or another account's rule's) and the rule stays; following it again books
+    them afresh on the rules' next pass.
   - `game` (0465, #234): `gameId` a C-R card's `id` (400 if malformed or not a known game); records that one game, as
     `team` does its games, once a listing joins it (the next 72 h): Record on a card with no `channels` yet. `match` is
     the game's title from the catalogue (what older clients show; a sent `match` is ignored); the rule carries `gameId`
