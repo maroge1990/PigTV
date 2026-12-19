@@ -1,0 +1,740 @@
+From 09efbfb7f7da1a349516fd04ef76e4804e4a3f63 Mon Sep 17 00:00:00 2001
+From: maroge1990 <306187872+maroge1990@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 11:27:43 +0000
+Subject: [PATCH] test: the changed gate's Codex round 1 fixes (resume, one
+ commit, fail-open rules, result evidence, iOS units)
+
+- Resume keeps the last run's failures and every suite changed since, even when the map diff no longer selects
+  them; only confirmed passes nothing since touches are reused (high).
+- mac-gate.sh reads HEAD once: the selection (--head), the archive, PIGTV_COMMIT and the resume state use it (high).
+- A new app file runs the platform's whole set, also beside a mapped change (high).
+- The project file is harmless only for build and version numbers; file entries, flags and exclusions run all (high).
+- A suite passes only on a clean run with a real pass (skips allowed beside it); skipped-only or a stopped run is
+  unverified and runs again (high).
+- The iOS unit tests run every time on the iPhone (Cloud's plan) and the iPad (high).
+- Any fixture change runs the whole set: suites read fixtures through shared helpers (medium).
+- merge: a suite whose report has no app file under the checkout, or ran no line, is unknown and always runs (medium).
+- __pycache__ ignored; the compiled file is out of the tree.
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVQFDJtd14WhZefN94
+---
+ .gitignore                                    |   3 +
+ Tools/__pycache__/test-impact.cpython-313.pyc | Bin 25441 -> 0 bytes
+ Tools/mac-gate.sh                             |  18 ++--
+ Tools/test-impact.py                          |  78 ++++++++----------
+ Tools/test.sh                                 |  49 ++++++-----
+ Tools/test_impact_test.py                     |  46 ++++++++++-
+ 6 files changed, 121 insertions(+), 73 deletions(-)
+ delete mode 100644 Tools/__pycache__/test-impact.cpython-313.pyc
+
+diff --git a/.gitignore b/.gitignore
+index 2b8d1c5..05c6b01 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -11,3 +11,6 @@ CLAUDE.local.md
+ # Written by Tools/mac-gate.sh
+ .gate-log
+ .gate-logs/
++
++# Python bytecode (Tools/test-impact.py)
++__pycache__/
+diff --git a/Tools/__pycache__/test-impact.cpython-313.pyc b/Tools/__pycache__/test-impact.cpython-313.pyc
+deleted file mode 100644
+index f8eff7763d6ab35b7925e0a2ad7ac61643d4a2bd..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 25441
+zcmc(He{@sVo#%V{Vg0sjOa6roJR2J<uxua%g83DLZ7{($_*vk@4vw&7TVPA(Nyea(
+ziPKIuCh1w^BrQ(cnV4zL#<XeU%yv(i-94wI)1A_8J0l^29MzNd%yec?=AR{yoi^z?
+zv-|nprzgoqB%L|CXCL^!r}yrU@BQBI{oe1dd+%E;Mh@5f$oexa%^dgl^h3FHsfYVN
+z=Q-}HoXAO>$cw5cc!_6sm84>KwWMZujih0Bt)yl5JSneV-JP#gm$`QrW}cO&hvc*=
+z-!u1z<SfqQP@eitj{<VKMD?R8`AK;rnIBS5t`^OrM$|s4mTQnKVxE*Q>LjbE7Y+EQ
+zYfwuCqERYr<V4dkUMj-fjJr*=Y~dxln7@jXiu=vmc+t9wJIzZaVgcTiiiJqa#3H2S
+z;#$$hzO54N_+23uBdrumkggU>k**QTkggTWkqY7}q*Y=C(rQ+3B`dp56vWl+siwbH
+zT+`Icac(`w_19E$kIJBP0ynH0RynHNt1!4dBVNHhKE5F+guKC!;2Rrv4~B#>_jr>q
+zIpP}}5nS!^m*9jCIRv*bIO6sXdj-GO>j~Bi<6cP!`o<<k-JyUa)CIlLIlO6cKDM=9
+z7{Z$n>Tez&AN2}@qdu=c<Y+J&1zh77LL&kHBSKFgFdA&6ww-d@4dWMtpm)>@DEgdE
+z03x(KO;4xXL9ZYlY8EaEPUmDmIunw-UiKvza)-RBTxfF49RkGXLl?dNb5DPMTVq}c
+zy+NJh=mHfNLgxa(i@tGy=f%zK!8eaj5>8F{Mm>!(kd3>Q+<TWpIT#ol^Mwe`KcMLp
+zN<X7%qmjmkkWlvkq6jw)r-K21y&$(5@_HOX(0w5_Dhh=4se!~O3&FsIH0TwEe4`jj
+zuY2Y23X<DztQ!n?Fj@hOqkGs}F8~b!gH!-w-9pGW=4}$5365k9T?2ke-ob$65i*E*
+z#v!=<o>b#<i$n|r#-uyQ&>0ejqyP{;;+4D&#%JVVe@5{5hK4|o$ecnaJrWYAoZODr
+zL(tUuy+mzpzYrMp-~seD;g`G^NPH)PaR{M+aHzGprCxA*JaU~xJ3jxgK=dO_`a&bd
+z3_T$mKn_hv{#5&n);%eN`TVF2^C2~E%gMXvcs&Ezca#W6sOx2DJTMxV@L+ObF#Iw;
+zs4u>wZchUn+6h0Xg{U7hOTwfIgi^%s^)$&CNI?+tp?}f@;Bt?S3V|W|I3`f{FR&pI
+z>hJ=O?lVBKFyx&S#(e$>)JzkuJtVX>w;vIOuA{A;P3R*gAE5wk54!!-=;;X$W&x`|
+zGy=>j!~@VLM*^6=K`)^@K*K;tVt96Y+^6t~h70c)l7zrSDCh(I02-srS7e$4+=N+l
+zp7oaUk4u5mG|f{C<&^hAAeDtpHNihIc8ZOzjDG>#L-Kh+-AXMCtEu0^!~=qZl5ac|
+ztT$4Q6ypkR5P~DXtw$K~j)GeOAwqMCpeY;Cl_!AdKxjDQ4@?qOO=7G@Coz>|luQzV
+zGHeCL#%b>C0{HTr0CvEaWTFI0jYDpH2XSUfHwZw#OsF33AaE08jM0rkqh8QxlW@ul
+zQt~Q;iJ^6aIsw`s5f4UJ8TsWTC69|tZbqUn47AgkVunJU<PA=Yc^yqco8Xg)S^h*7
+zkGjF?Wwd*!hnV9urf&ZrC=rt=HSI>dLm2dIz9(0o;yRO(FBJ0nji)Z8SizWk&`IL}
+zcCZY|L{IKu5NJW;=%`Eycnf+;4Svvvw(%J+37$}3VsHeA0^~F-^vXT#_W9Fz#|R^9
+z3fXe4jCfhD2H^yzH7F6IM8k_JWO66&F+p(DVG1Zs4+bVi0U5Oj$gud(LWf!NAuX4k
+zVO2vzQp=cc*q*garMd5iBwaYvNewL<$vk=8NNQ-|pm$wjQtj&!Kio~ZjN!bKp1@$R
+zF|6%x81vMG%TFHl4fh=HAqLP`x38+rcOJ~g8*FrhjVJpXhS80QQ;lJZ{OlX{gHCF~
+zx|7{tX&tTMmru&80>)@;+{p&&A||R6Tp{QS_%9N?L!-Xok<dk-AHzR7>hyTe`3Aig
+zhrNEV_mJ0l3M}8_l<?L&=^XQVeC~_E3;sd*{YA;^2VZrLx+naDBNyF%_vnS7*BNr3
+zat?upMlNCs6K8jV)W+P>1xNp>ussD+>-q736zUoe0gzzWd~(n?keZ&2;nk@;EAZLR
+z2&=|n2(Odz;%ZN0reS01M}I?b(l->UafB`X4d(}`3L^fRaG!z<dWBpg7ZrMBKeF2D
+zhm65+;~Wftr$FEdvMk*b{sXBO2S&VuXXq`p<){gl$pAGrgN!Nn`9UIR3|e@t{Dod&
+z-6WpYcz#gkI39P%-5A!Rxlvy*R1>!LH-LxvLZjX>+=De?{YjCrrpB-}MF@d$5o~Ix
+zF<EeM0<7YwR~kz7dyvRcxkxIfzx&6Le3k1{-gDh42{-)$57kU!@6#yn8r3fD7%!^X
+zKg~`}cb@VkbFbkX+RmgJ1Q=F15A=Y(^9SAIM4JPcSK|{Q&^BbOq!!b3@Qg!~GzKS5
+zq4QuM!K4~fF{$b9>gq}61w$SbaPUcuTN(}qX|f2(wT+>%@kWN*#s}mY431<$HkOdg
+z8r+0rid!-jU*7xT-q}azYTnXBS8baQA-T~LJ=zoPe<o&fCrl$T(@0b^av#~b!IaQX
+z&m06`PL03&dLZGe+-A<te>TdxwNz~R<pLTN1;VfDQxv0Y<WoB<u4>MuQq&FQZsQK}
+zhvqrXuXd@sO)CoEr<g8Lm-^_zuy#~(TqEb#^bvB{^{?+k?>eOi7<|o6m5TFgU0Mc@
+z2zc^bdEHi}_RL*T9Q?Yz0_AOYk@A$egV3}tozj9|@6s#qyK6blrRmP0p1JhhrI{L(
+zCoxaKm8cW-4QYG`T*nF2r0XtMa%S$LK`E1Nwd7%~ipB@({nA70O)HS;dNC3%P5Kvl
+z<<f{|A{o&_sq$r0*82^3-|?Rw+D85Zu%m}rZ2;TAUqz<3%9AoSz|3zrE^B-M<H`%;
+zW6eE29?Xt|d<TFR3&g@LD!;*{v2lkm@%%=YQ7mG8v+Y8Kj1r;F_kMkOUp-(VO3p2O
+zmr<@K^Tr7igA?Wah7KpknV^J<c9$BDoXa2<H>i5cKAR2*e}EADj+HfH1dR%%3H0SV
+z@)s9h!&Pzh=`rwt4-BaUZY^45`F_Z8d(>;WA>L6EKJx{(*f$AZsHSDCx(RYhXrx}K
+z4g~Q`A}<8(YFfmr8>_L3S3mo#tg*0FTUnhp%BuwFyQ8ClNfNBr`G$l*u&$w@!6BR)
+z4PYs0NSd<?h4bV>pK2#UL(a#p@kzbcj|BvU!^J4wAKVlO_Se<*Pi}JbJNkngYb4^|
+zZ4OmZgGI}eRQtWdVKs7ghPCUwqe1V7{~MRI2ARTn>#%J5hQihTrv|Z12T_?^QE+1u
+zs_H#JtLg!Wp8cmJJqkz$N>(Frs4_3YmTZ6<sbxY^QWXd~tWp(nCpCnwq~>(M=Le_9
+za_{vdb+pz&U#1Ruz~U)GVBG6ZYJ(8p$CE0_o76%_9~?>MK|w&Kq;^;eOpId*3Av?^
+zTtqz{7)O;}w=_87FeNooAP`Ebv63Y7fMv)eNsZq<hMG`j@Jx~)N@_-Zes7WwCiyWm
+z81x2{+93&9g2Z6S;*h!|Fa<7Yn1DFKEE*C~^-lZ+zYS8E;(l#3PaRmYSTCQrbmDUV
+zrT*EPx%{}LajI>ppyXBQO8DjQ-1>N_BT=w%TC-@iU4Hh`v$MSk>-v~={rhJ7VnNZg
+zcF9usYW0;3GaIhd&(zPJix<@|Oy08WyRl`dtURJww3l5uJahP!BN2YdUUKEo%ZH+?
+zA6+;bx9^PbAK2`R_VO!7W{%8Py}jYuhJ~u{Y`pG@RUNo(Z+YKdxoERr**&v+PMff;
+zkJ;8MS!)(1VpV%?+xKQ=(IsqkF<agDT#K7FFBDzdx!{Uz+I4%wu1M=_^-TM$H)gNN
+z%B@e>95I{YdtR!teWv}@C-9M=Yk#>ty5_)*V{!Yz2>&aaeP+vIW%XR^?7m3LFRRwi
+zY8NYnxsuoR%y+$4v1_qXxKaDVBXi#QwyR@T2X3B=p6I_Bh`NWO!(%bGKl)4{))|OZ
+zj(@%7BQ00G;cgzcdEX6ttg-cGPi%d6<iP8?*K~9IH;k`#eYA-yU-erxm;X2qynSTg
+z3OC)|&Y7)Khkx5hFB6u1p9X0O_>rzfeQ=BRudD@>uG@$7CtHk%c*9_}97NoUE&qq{
+zaFXODjI?~YI9TL(*vs@TzMJx_xD@tkOIyzrMhyu`)wxW{pb7d2{_c+;*~_m3zxgWX
+z;=o72ye0t9cu{7>?oks|E|tj9J<VCM7P|PpH1N9sDC4;6=>0kFt6K1Rhs^1Q`5kI-
+zF%_GNotU1cqeq&1+Pb<s2B36kJ6n&pc0({zHEfo4pot`ZE~!`4`XIrI2{DzL4ZBGn
+zI6p4!O;#&eQq!YhH`teZG`P1Rou?mVgPW23?nBI%XyMSG<-ewx<-fn_`bcc+!JAud
+z_WX25Y-{%`RnZf@x1aIGPI#|W%~bta{wF~*3Vo?$EB`0@t^75^Rsy~Tuaa75Tw_7}
+z+E2go<cS$1EIcE~5L#D&B^|^^!e($4lHZYZSa`c|XfE$f^HuX3`SHS`xM?V=8Inl2
+zST;%|>@s5L1a7~|tyxA4WU^*bQPvoA6RuWVkm`7a5d0WJ`j=Ua`qDDp2~{8UnO(|v
+zMLKZrq4CcpZ^2NVBGAlw-ZTkH0J1W5KcuWCUG||Z)0#Mpwm)m7>>QL=$ttcdtseBz
+zV!^I$Djnwr7HM4_=7y9NRof}ia7YzMlDd=@nlvb57jzgTTF0?sz-$SQ9e|Fk>k?Zf
+zDIg_{$K9h7-qf=X1_7{k7zL6Vk8cpXf7lyJnmU?~4uGu1_O4EcTB@eDXogCUAqmo`
+zf~IAH(NpCE(EcR|w%h=H|1y#(?ygFswSz-PYUWCBSse4nmI~}w3@;mIt6nirHxtv@
+z__3Zdmqgs(v?ok!Vx~27Rd3c_t(`Z-tG9mtOuV}J=c}SUu0+q1v7RTRPkG}#L$^mp
+z6YXQM_A#snizf5bq2F3i%X=2b?|);qz4}ztB;4nCt^Iwg?XDX4PlF`(e9^eSko!vM
+zeop-@J)VBV8TaSweq>bBb3RK83-;Hjf3%KAx{QL;?5u%Nu#4+XQ44BKUm3=A=y^z8
+zyo*oM-CE)$B2U$bD#l?*PR_~xGL)Dujak_NxeztL9irj<D$pTSwc=9RSIRLihDn>D
+zrtUN~Wr{*V&4a!~GapyFEM(cwEvI|1oSR@p@8R&!lhinDfCXl>2L>?3^hg3t+7K4-
+zk6sXb{*<9VMZGC2q-?&#M_Fu>ZJjBDB&<pDZ<v^2TY~*e@{YlL?r}6o)RVAklhdIJ
+zt2b@h6jnQ(PA189h8yb+xVpPrJ9`F>c6S|aJ<y|2_Qj6o?k8G%+B**_Z%6>#6E>vG
+z5&fsydK_AaOE4>hNa_hnL{Ji;OTyy7NsUOLvKz=UJ3xB6v>k7fno|MKh2_&^RSFXW
+zvK?-~7aV{^VhkqEpaj<ucN%}e=a4`!Dkx7B)WiyE?i8$_)_h>KMMAU9Gm~?kc<IJ@
+z&)b1(f$RQ6Lr1KkgXAE5ZjS7qJ}(PN;Y;Dm7cX7Jhb5Ec^3E4`MvD*L#PsTnnL2NG
+z_awUeZguxX`$wXu{fX{CtUG|5?_2F36>^0e?iO+80-2AeIS~LN?#B4|T|6+IJ}<Mn
+zV$Jn|>UDjTgI&FnLREf!Uz%Qf&-e1siBt9V4ik6EXkCnE*W-<r#0i<|(=<tMwm}aX
+zX7eaDn;4g-FU_D>U8?C+9<+6=x2Bt9?G+bvGG2bQCp}B4Z2^{wM^m*3T*sM|hLZ=;
+zL+uWsNXmrU1cDn6Fx@36)OC{k0Tyer(UU#f4_hqw;5bwZ*`+`x(K=8mWyCjmwQUm8
+z5^)`jpWwYASf;<Aux?V3WE(CNqdw?0PeV(R&9BM}MK?+tn8|9p+_1b0u0pW%fmH33
+zlV)JhsMw-cn1NYe0GZs6`UefUfVA5yyK9z#ItEi5;Hn;)7#*#?SS>r2ydFII(dlZy
+zF2VF3@RODolIZ6IJ@?7DpuSCxT)+!OKkQ>*KK<;o&o(4AR5^4ZRE=3^P=qd#i6lwG
+z08r*1Kr2bzfNX=8j$v>ehNLdl%cL$f98w!TB#p`x44h%=OvsxwWuYmVN41QGlKePq
+zXrrU!L82h6bMhsxb{c9_8pen7_zR9B!AfW3@(ZTgeq||{=9jE%X3xg0j%m%3ef6w+
+zZt{9b+<s&_?~>tHrh@55BYpAW`X7`olwLpn7f;?e7u(Yr?e2YVPw$f17HNaJaCY8w
+zeds5?cYV>L$Nq9O(bgM1-h0RVBqa0vQZ!>On(BCPh7z1?hJFn+e3CzDJ83^z42hUm
+zL~hud)Pq<BTzTO8X&X-sB$M=8wK6mC78Wa-Yq?fC7pLUQp7SnU#^|Zcer5i;NtQ};
+z2UwI+GY}1=FSz?tZy#Qd2eKZ6KhMQE!AF!5HCgljA+<kr);FeW0k2AP5oJY%ZAQUF
+z4ql?<0tdt+tT%>S7DkuxK~9qs1AhRF;7rgjXnozxjTO6iSMfHLs3(=mZ-TwjEE@b4
+zmkKsU)gj<}%-&-cjVvs|Mx0d{4-f1^43BARTTmr%HCzYG5*dr9%MRKxQ{8>(kdg;g
+zGo?<qB~_=T$DTbla?Kgp`XRQ={2u!QRD+c@w;eMJ?@&x9z`e)+r^_l@iDG-~)L*um
+zz<%m7L3_xm8~B5~O!(_~1${*h`FaRc1v#MlbCe^q2D`e;l&8!+m*o)kq^Nt$_IZ6e
+zo`2jLR5x-#jN_r&bpP^u_+4m(^$fV~BNGz4(ml7W#30MN4p_)Ps_NJv_uF6K&-Yth
+z1<JU2fXu8hw_(f?CIb~+lWX<NU|xAr`jxIvp@X6x+k<rADnOqgP5AS3j0~uZMh5mp
+z_cEA>4k=hi-$xcVc6|mNg6>hn7g59KjV@-#N{qQ7*7Vq2dcw5(G05!2m`^%U%XndN
+zs`0Fwf(7&nax+mPuv_RVWHJo673wNXj~dOv2k8-gO7(h)<u|al<zD;)N|?K=vKmZ1
+zX6T9G>l5T7zFv}R?osV7vob!!i(MAwmj_hDN|uUc-Jq0}m&*)oyIhmzk=Y|!!}aj!
+z_fyp8-v1%vh%_8G>gg%&2Ia22T>0R(z!6=!dL^z>s0s740g$CI@5(3qpF+tF7!UuA
+zbysB7-7n+34|77kdWw~={vubAf*sOn#L6ySTrIAF_XvGkc_EBUP<jMRRcY9|<SObZ
+z7ONXHHJHN!bY;KQpFhMo)-5+-QJ+8(+<o%y?Bx;f$Gd>i%~+nPs6*W;ff~7M8VM+d
+zrAC&bB+8vsLu9%}7G%h&oHT@lS#VM|CRQ$4nwE|-b|n&|UZC7m%kQSR#j-W?>#y5y
+zoQhf7qxyCxSA=&XRDe9VSpjMk;=n?VAZtO4Q{s^nr*9@E$q`<Q(i1@ztU}glvg#`m
+zCll->G7K_lEL=fCDM`p9h&4j7S|#EL;xjDDB&{y9EoxAbVeB{__NvI>*P~+7r5a?B
+zbAViM<0%7_%jTFdEkR|)ziT{M_l$5yc)UYyh=S54v<1_imWivf1%&V|jUq{z_NG#%
+zJvEflWJwOR<NentI}sLP-Bb{1d1=q0*?PJ2QYW0O)p2ue!dxFS*Uuk&&)j%d&6&&D
+zShRh*mN^Ep9NsAjwqg7fY>0u=;hluU)XOxcQ}I37u|2X@O-NOOdmb=!JOc3UcOzM5
+zP_4uS=ZO;KE4SC%#rLF52`STQim?rIWIC13qVzRYMrFRHmLA8eBrh?X2Ep(+#YQR}
+zpf8m<5Sg}%UPX=|ErGIKG~fAc&D@r+NS80Xcwx41w)ygN)6acd^T~apm@n0A;KS=d
+zTM8N0$&p-2aG4x-1m(#W0`)ErhIk+nLK0A8xHuI-fJqW;OvjPr#^-(%ScXqK!)KbA
+zz_`QA(huMdLI$z!wCR~z?u2vSFhCIv6zKu8+~asDH6ww+0Zyg|(I|ZZAHRdYAWTsy
+zY_044nf1n&H`?dj3whUk*X@a#z0sPzKeK+q==n>PYx%HaNRE!7If=j^@E!#DU7$&t
+zMjQQv&nI`U{~uD3L~56Gfx7en(Xiew(5Ecg*!*qX1GJ(0M7oG<;X-*N8yhyJ3_dkI
+z;TpNmaDcJsx=D(DQaBYt_~iJ#@D4<-u>eb&QguNGVTyvSfFe>kVVq)fO(8mR&QUF6
+zpQ`GG4+-#a1qHv!CV?hWx5*xsYR3^Ssq-ODF&*oc3cqqB^@@HCryQ7ZxJZfWWQ-J$
+z)*>)Ujwws>`#vPCMIytJ!_HJ=sf%75MUqs5$tCm7ks%mGCdLs#<4vj&m6g=AxsDu>
+zr|L$^-bzUoCE&AMQcsjdLofXi{nWJ|?Ck1pZDE{JT1VL=N+4)(juOdB&x~V|VOV;G
+zk~T`*ln`G@s>a8XMrJ-4pqRC!L4GDs__I=ovRHts0ibn&tqRF}IcSX;oq=lRbV*Hv
+z5#UV<P~Eh~Nn}rxxi(|iB)JREr1bgB?eWJSXUe_wG-apc-{CLVk8%3_6!*VWy!J5v
+zYhC{H&%v%7wRgv@VpK0Kre8c7w{DN>w=WtBA{8;i>V%;xW~iF0iW_RC_9K)ga_XBk
+z3Deq`Y3&=~h3X%ye`o#mviR2hKW<5EXpe1ZXLW8_XpY%a^(+<IBi&by&m5mU_{u<{
+zc;mb(Ubt!M@KS;8741~}qQxHRi&?4?mb#dw?v7>SG{2}XOz6vE`m))o*Eh^cudjY>
+z_1t8<yfIP!=)%@J`t2XV(!Pl~TmM<3(r&)1=ZZ_GIu?spO?56=>?m(CM+>&ZO<O*&
+zt$x3>B3gMOUfO%BpqJSY^Ka)nzpIJoI};{n%;bFERvImP{Kl48Sxem3ddu8OR>sF(
+zd@O3;ew|O4nqsCVNENS}Uo-z{{){HV!;cy{KC^R<|0-OjrL+9(manzLCt1GXqdd-1
+zoGx5HkD#K>G1KNHTk(}0GdmKtburtzx#qZS{dCJ>b={lwSL@$sxNUp-&l+B<nXOuA
+zzHWb~{gvh)J8m}L9QtW{^h94`fB%){s}0jFG27E0*h=3}-(J^yGw*LKKehba8ei9&
+z5PD-mFYDdGn>De@&Uk6pt%9y!7MDl(_Y25^diHAuAgW~5-;w1Mz25v?T|9rY3{_IL
+zrm}w4%~vH%^)XZZqO~A$_@(C-t7;?pi$e9>V^_@yVQWm-dPmqca|ks~ES6TrOY7#3
+zE!2MZsrSn&W}9cv{;2`IuX^-e9#>dS6|}$fN6CV+MRR$=EX2&hT;Xl=I<&@!qUrjv
+zn0;^Dy6={L-$w^{F2DGnTX;@i{HG_`=MKbUC5}EBI||>(aCGE!)OR}i)S39v(U^TS
+zZXJv2$Nt_@$VNAEe&$HrBq$Qcmf2Hrb5+7z7c<vI9c_2a2Nx~Yh#n63s!IcLOHJ;4
+z&3DZE$qH5Uv5_+sMr<!_nmX`7b?waI`R&m?$D%!biJpO2&p`AUn3l)lJ^pCmY;^o=
+zv`32Vkrr(wv%!zlyt(Es+%q+w+~397Px4F*{YkaCORN9M)*_@g^?68_34M8(h{P`M
+z-$An6hnVr*=JFeMr>!|Cn7T4vHCVAA-P4u!L#ld<a@lVb9ghUf-~;~0&+_XHr+jtr
+z>yZVWU0J?7b=sGw$@1m3Idsf%mtnXvPbI+@u^Cv1r4Br%Tyn`g+8Z+J%@(3$uN-5}
+zEcx%q9()3c?2s#77Bcb8&|FWvXyd|(Tb4aH3KwnVuOENy_&0iEwpwz}?M+zr;Q#M`
+zV=5xIS~2_t<W?*GGzj&K`(k}_1^2z8W~2ID&Va{vjmG9O-Me-*J(sbx!q{A=es=?p
+zbTE57^eE0om9(ntAc5YZ-fb>yXHxtGejT(x73oT%npv`te^`@kO_VjywEm{g`j(f=
+zTb7A;TWOcevIQCtfylIe8+Y6oRHdvj*hUrjwrm~npf|nO(lG;8Xsbq8Sujc@wE0bb
+zW5$}81yQP21=_4HX<HmcZz<pX=H3NSy8*rLy&>x8?lLLbDMf*adcdio_rscDO;9C(
+zLj6YQnuhRDixe0~_&aU-Am`bIz6~(EZ+M!C7_#jhj}RDSSA!yauyA$qCS(PU%Msm*
+zB$M(R$Wh}BJxn`g>v*TEo94+ClEO;y-_jogI)_GHS*P(V%OOlUuq3q%w2Y7dJ&U{+
+z88HE#YXs0IwJg{?sY|W<($}dX7HXk6<3%L!H}E?M(-U-vtV>?gPf}h=;*@C~$rSe+
+zb8*ByJ28K5Arv?7o@!mxnWv9G|LkmDT(@RXpTCq}7^$7r&eX^A*G?T=vJ^z@SITC}
+zX6xdG>k@^IIVo=0IMoL3KI?k<V%&7_<%^N3`GeoOxN!EJ=PozTT%2l&no!L4>VaA9
+ztoJo@++O>ZdcNg5hM0Xz+_Du#ZKcz-&mUPVshqBRzUu>%6>H|Sc6#VV3n_mEpWHKW
+z=0iLS;&`_(e}9eU-F10LmvP3l&A)BM9HJnb3}uNbia$+R%xTWy$~7+(KKGz)4Swge
+zugrZ4G^onOTSe^yt>!6P`2Kb62@h*Qx2y%)3~2nfw$PWh=VxMuVRSJqx6#lN@d*Cz
+zZ%48Y6FU`Tgy|kAOix7Q>M#K<O3)D41k>Cyny)m5@=$*t$1Ta9myI<kK7D}RDaxrV
+z-)0OpX@&Rikt;|6HY^Uv+IOqM6>-O(eCi56!{hmr`+9u)qOqKh7|Ia<PTuIS$>}69
+z-AT^&PxZCIh6dW6wM=3AzuH0R4FZy?Ohtw;MPB+3c<~SPB@MpabxY`)-4Yjjt{j^=
+zhUZVDH<2N!`TqvrKQ4#Qb4xf0_)ZPV@ST+53+qRNPNsl_^-d=?x?t-^xX9`Bo*x{Y
+z@L*>Kf@nN$$>Y#UjL{K4l3bL$NC{(kYNnAS^~$bFrmCbAS(zY`mK3LzX+ioP%Kjbx
+zQlSA$W^2sa_svIU&&@r%aQeo!*!F|*ibIJCF;*eou5iVzeQ|T&RO<&i>!RLr*?h?y
+zv%B6<&$Z2WT;CoS_9ujnn9y-s=!)B2xAm@c9uM*yUNA;?AB_vg5<-7W=)WzTjN3i8
+z^&Z4~MQUH#6V;T-jz=0{<<jASn96-pGP4(Q602mUL+s~Kja*<EE5ST*srtaY<O?OV
+z*?FD7AA<i=EQ|6g%OWOfUZ+HyT)Kt?+a{dSIr>G04p>DQ;^77&DTyh7-^Fv1_bkJ+
+ztbn@l<)82u+>HdGZF<vmTjcPZJ!Y?+3q_rsaedcRGef4~D`KQ%wq(v8-Eb&wX^-jK
+z;p#Qj&bi~Jx~Qg3MoqdisEwdtsA&R{vQdL5qHGi*8(m80U~D6Chg}L!M%)`e0ThmJ
+z8$XWHBonW=vSb;Ag@J?eS#Qu9c?@%TbTYnRzitgI?g~?L|1mr$U~2NkRuEX@m0=XJ
+zd`4Nh@+i{ZrDI-#)Uf4>xl?+T?lA&F)9u1+n7fBc4iE6^(r3IoO|Qb|fYwBqDZ4iI
+zk(|t~-tlgj+E!kQ)bCgK5j$en=j6oN*$t>xUJ5+!w}2@@`PyBrJZ0`VeIYsPR4|gR
+z`;Rz^nj`^_UAZBlb&y3;8v2xiT=zz$Oy&+>XnNm<KM(#2{8R9O5nVpoc`2zod(6|g
+zb)~)np3lOuHiP3otb_tSc`h-Y+P*Cc^u1epYkIwDt-y$uw<_N<chSsr1W1Q{+myHP
+zQC$WjG4+0jrj_5^M`9zpM2pMR4Uf{wOQFx*d_E`U!w1GZ%VGhmn;<LfvWZ3Aq!6yS
+zkk>}7DC5X#us@QHZ2*=ttr!0xtv{@toO8KEX?Nw^&uBIeLew#%h$|1lX({Ws0Gy^_
+z&!RKpn=3BRnNchg%f(eY(=jD5WG^2R%$i(d;xaJ^D-^7=UzPZ^n()egt$8H9V+njN
+zGdhzg?|38lLuwo__JGfC$v`fyby-*~f>`yC5v-<`a^cry5!W@Q_oZR>)MPxPROch<
+zcwqQ1_sUp>|28dYX3!+2M=G1*JHC>QW3l#OV=tCu(^$4o7VSb@kcCfJ9n#SW-B=S=
+zUVW9y8x~=VHASE~hy6MSRh?nQHt`wzdsLmP(s9f6N?n;+`^ZGVuFr;Jn+7%!J!{=G
+zf!Q_g1q6KOzbFtm)^|EIojskM(w9-&r$%;&1UsVQQ;XB-3p$mp)NJ(+>#@JqNuI~B
+z&WSyz6Ht9gM#uz9V=Do6TjIcqr15C`!Jgv-V(XECuxihSj3%4pHzs*OR%iJQNsFAX
+zyVWJOwhS;`Q+k5xB%!9~nhHCSv31uUN*ZWi&cGS(g<x3KB!pFPo1Q_IB=5kp5Y`I9
+zZl@qUPen(Ogv;tuyQ))`e?|Frd`LBi*FcPx_fV&e{7Q}{*!dl6S-f>p4SxgMStH9j
+z$EbReJ+K)XohJgLVD8=l3g~V=*vbS-i6kOf0)iCAC5sLq+|BDbD(@;~f#FgoWjRGj
+z6(!Y_FVA}(s13>%Du#n2^sR%w>7VdkkV_7;tn&FFQa}CBj!OV0shxmlL}CW5q}GFt
+z)Impnl6OnbAdl=7ASVH~J)M#MgkG`MNrHo8VpukENgn#(r6f!V@uXlrk}SO+k8-S@
+zad6BtAbU)tpCivll=*K!WRUdoOCo2lOw3HY6d(=1<fT4n<-+!uX7$v;NHHwpm$zTq
+zo-l2V3||?WD@qjC#ft0Z%i_gbr&{i+jM`G@>=4Bx=Gnk}XyN#6^X{dh;#UV}H_rJM
+zR$ceRw(O6W97vS3$4c7cB~QeQj!Yl;z*;hU_VshGpPOIzeN%knuEkYrW^}(<wP9ZK
+z_UUV<<EwT?bW6o+=QMAgzIr-dyd|Q#o5$%5FHF8L`RZ0OiC@_}vlsF48?J6h*fz#&
+z8}F+0hV@H@Fl1aAo*ACk-74I?(7aSu`MTljhPkS5m?K)4@QSwlCI#ihLhrTbZsgrI
+zA6&9m&DGB9uQo1h`9ae=O>z6)>DDFN>RIpHq1OWQXWtHA3ny$%F&hl|l@aa7c`*4#
+zHq5mxXycYWK$1@X!ujXVM;?vq%6?V2YPxx`pk&4{-Tb%a!ui6tORtrFul)KJ#5V4{
+znHS&H`Obl8&xu4&f2^lJ`t-@@fG74eh4J6oHWV!yzHJ_%Qq6B4yms(=?F+#loPX#1
+z4gM$EceOW0{?eLw+!YmFcXk|)7M-|b?)^x|6;;4>VX!I?Y>(^8m-LpecrKrQ@$_uT
+zJipKr%Wt}^-vtW}i^N<s7hNJLU2plu*}1B@wl}Z^VgCGEebM}#xAjdJ<LTp<cFyL#
+zXIisZToRdhwKu~5Z9(z3&d%4o?YQPxXkPHXbLa<0-Z^rkFxom0ZFwfX%^f}Ei4J<A
+z+q~~>9Ez3<-zgX&pTU}6TMI5vT$+gVUViSS=aveJqb1v~+kRN~7iBl9ZX9}dQ+#J<
+ztfcc!LDxMiqBwu|v6HiuCd`hQ+3{9W)U=&!tEG!YB`@j7x?1|_Z}k|rJB6En|FM}X
+zEc@oFH+tU+CmN5$8jnP+9ms50zgSUw>Bw~J%a5XfVg0AU77+Hkwr1hTPVPtBHX{A;
+z8aqO0e!R7`qf-6f49!LO@$;RP9p&m@l<|~S8ap=Wez9JU_rGYU>s+P&>vA6HGUEU(
+zTugx($3wOPBj((|kWpJ8NaRpaGA0*Az*2-yMQl;-BrJeUOFuxnP^SM1H^wtq*e~0-
+z#Q2?qmwt**K_1Dn2`_Ip{A;{ki*G>z518;8!}Pk#b(iX1-8Z-8&8DkOZ(aD#7vi>E
+zapUgyG<zOY-$)#0y^o?V*}X^az(H1C3hY^;7w`vxPov~SWDnn<@*~2hkz#yQ*&Evx
+zj6f|Rth1}ns62I>m8Z-dLKc_ntS<!)<<2&ozXTyjgOEPr^((Fix1F%CK?n!fXf1C$
+z(PosYESPc#{@tZ3D#y><P`WhA*o#manevkN*<u3vn-=^0IzWbhN*w}sLf1_m{}q?0
+zSFoUnS#IDI#!!`LAQ8&NOzRylL+m0u2D{QD0Yx@voyJT=5yZ=zz^tKftx_5xz`5Ws
+ziDm^>1)`i|VNt#+@UpRhD)W$fvjXY>3zS8;9cZy;*XNAYIwfD`?lR_t-ufW)3Y>mZ
+zmO}!wq63Twp>nmEI+Z6^+QA_}J;>P(w!<q}5(`PKXT2Xojrz~4v13XWdpmw6-!rqw
+zm8OB^qmCfafB!(<w7P=4`J{EzohT(e9>7}PdZka@%4_8X?g+yy%1!gj1@+!4Sye>d
+z9I85No9nL6syOwiH0g%Sg^gsns4X3AOlJRFb!=l>(cCBt;{wzr`4Wr85=0}}+04jU
+zE@S@bvgWRt$`kAvj)8nRxTRRi=Diw+Vr0+zw9>A?MELA2Nhy;WP)=Sq34ALqF)O%p
+zC1>bMEBIn%Zd~`J6?uh16zX2~h0%fXC3mm3X_k-iu;w$>r@plMv{~s;E~5t2BZRV`
+z?>War!T4IP^S>x6)5BZsoK79cusS@Peb`jiA$yIxMOr`ivIByIy7PlLo(@No(Y7Zk
+zgd^%CY)?w>MhZz2-e(<xbFUJ)B%i+~AMVF|dkwJ1wxfG2?i0^#^c+AE*0L5lKm0u%
+zra%g+yq7gkuAF6r!w*N<;OrlXyf8^FtZ6_HkR0AqO>fNX>^!gM2-})Rgcjb*6hw-s
+zN{445hD{Ewk~<N^E+;y|4iQ^*bj+P{{vLKv?Q_WSsb3~={+yEkNX_t*vaTonXZFh&
+zu1hsi8-yn2N$u;Zr$@jiZ?qz$KuKG}lr-swR9818)0EUuLY!KvMUqtG5C@6aimX^s
+z*JObwqhcLn`LKfu0f6k-J>NNR63VW7ln#cFqomZq3&ErYDq2Vul2|V+R2eP&(vPSL
+z4XIs8EgdN4Ws+4=J?iy4%uJM$o}ql-q<nfPgv{5$P%j1P1FenZ*Ck587Arco5T{V&
+z$zzmM4IzFEpfRsywl*f~Vg}O17}}(NL_O<xNM_%{h`||~QN<GZhu`YEA;qc=PaRw=
+zEuY&TGjEt`U9uLvG%<B3b1DSeC5*_LL;-eLDJMgmNLXuQ)>_&TSzwQdky8=F%JU)4
+zzCQ8V1a?stZCV(<W!Zb9YN@#V%9AfYIeYe%{^>S~c-Z%AQ{m;NOHGjxIbv(E)-l~0
+zsk_uQ+Zr=hQ$SQv@hi2{I(TlcoSr#7S3bZ0PD$f*+mfv$a_&la1}9d`SI0}8aa%*e
+zwj*ZSaXl|#+ZVI#dmlkQsWPSW)ptsq5!F)3+BZ~h>aOY%!seKOqa%J$@=nS1yc??c
+zmIHC2C0^1RQGZaniq4KGD7#{wG0%#(3#t|oAhmsF`)tE}RoqrTfA&4w=0$tOl_zGN
+zm{Z@e*W9;or47)PN;iLO=c?=Gb>CVG$MVP}>#X*+e$7V?u5jbW8@ZCo*+cQ-+Nsv*
+z4bOK{JaXyfz3_cp*1xEa79y4>wdXok_~dQ<Q;Qqwr=N&v%4Q2+U-jCmn5Kp)U@x3s
+zG!<Rmb!k`RJVJ}+?NA)gUppVIdn|5x?5;*_aUxzVa%8S?VaN5yVvn@kaQ|fF-I4bS
+zx}d^URlljfs-Hd>ITSOmUNTsw-Iu+Wyb*D3$1TIA`Lj!U^JT+}2I!o}7HV$kcP#1+
+zmvxtP5zSXDztwWadT69tW7N3qI{!oCUl@OU;HLKG$WN{DmfqV>Jsmwc81<Zqog9rn
+zH5LtwCjy~ZAQas(5i?G_r#biA0|=tpcgM2#_aATL>}wLX%`w|%C{z~bVomLvhprxq
+z=w|itf+}cL7AL7;#`^aRn?4QF3jL!krAI2YKXq0dY2be5tm`OM|Gd(8WRv0N4eL7W
+z>R;G+N=uC$wYp_q`aBe6YQ$*}Jk$vMl&@UNVlF><CPY1_*FAkUg2+2jG3`G8oHo)5
+zh5`u_B+>$K<}IRd05e_6U2bEW3c@Bh6P$Tmu866OqfQZ4m>^eycC!3NnOvd@d)w8S
+zU1r?{a;w=X#44QNrHF@0y>2L1E_F~vyVpdOd}r2Al|vIg(~KyVQ^CL}j^<QOV<ldh
+zJ_wbaby&BX&b!&$$l~l9dsC;-30M}~Y|RV$a7yC^M9G9kcCl@|*~f0Cs>O*zd}C*L
+z&B;1e%SHL5xr^*aPwJRCM<Y&TU>u)u_ar(8Rw|#<qXU?Xi_-{7zoNuJ36UK_XIKFe
+z5t4c1k{6NL(m&t_3)Ut!%h;>*J{6$kC^1&3G{jgDnz`fBj)bWqW~!KNiJK6(SQj(Z
+z&D-K8=Yl$BdSt2vktp9RdcE|u(%09%wszkBcEz=d1u^c}882_TF2>3qj~6vh=PjD7
+zm-k)THw%MUb=*`9Q^l*n+3l}<A#yQVR5N{GX;tOxbziTGu4}n5m{@f<w(4-?ky~au
+zE)FSpk!?SZS+DFYPtg=0<hb<g_!q1MpEo<Ivy|y98mBr|Tq3^{iZ;aK9JDUS!{9re
+zra(&miYv1dm7N(!%jb$q%*)U!DX$RC)ZMxArB#oI=78r;G<`-5W@Y9*v<8a^B~Y~D
+zkimkTYL+X9lHUgbQoh8(ojh{o?s<{Y8Z#E;>XA)U_oWqo(au`b<m`Jfe8wfLXSu&W
+zh{N3ZN)?y@bxs3DW;f<%_N`2*hfd+k330BzX>+OR8AC;?MLyS_&#ZmYbk<)EMJ;2{
+zU<R*pcCZl6tYs(bVuMH0Dx1(Ds12~g#gb~sP(5@y7;=S3`a3(}V<MPr;|^=tDc;y5
+zqDyUG3g^kEd55zOUZ%spaJK0H$?nLShch|R7`aQ>SpgK=k}};}K{E)Upquo4N=O`q
+z41XUt+F~ET@uopkp&G)GV@$N8c9e4rkntlb^v_5LGRU~F*wHI$Lf)gmq<n`J(xx;#
+z?v{eyWPY<WjKg&Op`-Lu!p{By9OF7LkgVu-Pqt)`a|kC4x3Lq*fu3YOwpig5rBkd9
+zDVQ|UZ}~^kOwXvF)tWT5w6-<7j`WZ_Bx%MTh=CNUg3Lp}+!ahfmB@aG69WhgDjt-6
+zix&<ZJ6-c!Qso}U7K({e%mKj;#YyrLvOSWP(v<uwi@usMoTn@4!1$gb=DY(5?2(4T
+zgh9Av5Z*fR<B>$$=@|YS&P?rJG@28}ikPutu6V&7HC9B8+oujJLN?34ln+r$FHAKr
+zYP2tOKHnMH@x~KVoiWX3<@aN^HI>Tq?s+qPdsO+o^R{NS^4v6c?$(Y@`rMUz_3CN*
+zRi!jD8P~7PG_!lY=D!-~`+lW@9dkYOdt>_d3P74}Yt|?=`zWWN)V#a{57eB7!+6<p
+z$rACz^%XK4Ezh@17k>F5Gt(yZ12}ES=N}kwsL3yQmd0hh^n2W-PbgtpQx!e2Wt14A
+z^h-+EO8QUqv<?YoiBDoj+o3|zbp{3`8-3(3K(ew%&MOJ7TuyqI5?G8l=_{1%ql7r5
+z?0Gv#Pa-80cEnDHkRx7Ulaqr_Ww)D~ev&7OQI||-Y~?26pnefJ0Aq}@kTq2%ApLF}
+zgfTJd-7A@q5C7rvLJBdJ=ReXE^P2nh9AEHD&h$&p!2TEhk~98V2j|iAlP^5?{BsfM
+z%H+)Cm5VbM=k~vO@an-gyRLRE9E#WMxgLs_w#0R<Q<}y6g3H5~hA)p^8lBxXR~p^;
+zcs##(%CwkoMPgn*W%zaJ>iOd9+F1VHDbufU*oEm{p4#M`(%mzv^oRK=4OVz#WmI1|
+zrM;KO^FCVf?PVXs0&l(70x*a9dwM-@xmRN13qGzi@kRG4_w#(sy~8RkUwp5?%&)z-
+zM$4DqE70(cd-<FAqx`*o6x(}GzmcEh?_%PtTJtfdLt(p}H{WgGH0J4WTwVUYM*rnD
+L1kGwzF?{_W@y+t7
+
+diff --git a/Tools/mac-gate.sh b/Tools/mac-gate.sh
+index 8dd89fb..222ecdc 100644
+--- a/Tools/mac-gate.sh
++++ b/Tools/mac-gate.sh
+@@ -40,12 +40,15 @@ mac() { ssh $SSH_OPTS "$HOST" "$@"; }
+ 
+ if ! mac true 2>/dev/null; then echo "mac-gate: cannot reach the Mac (host '$HOST'; set PIGTV_MAC_HOST / PIGTV_MAC_SSH_OPTS)" >&2; exit 3; fi
+ 
+-if [ "$MODE" = worktree ]; then WHAT="worktree (dirty)"; else WHAT="$(git rev-parse --short HEAD)"; fi
++# Codex round 1 (high): one commit for the whole run. The selection, the export, the recorded map and the resume state all
++# name SHA, read once here, so a commit made while the Mac tests cannot take this run's results.
++SHA="$(git rev-parse HEAD)"
++if [ "$MODE" = worktree ]; then WHAT="worktree (dirty)"; else WHAT="$(git rev-parse --short "$SHA")"; fi
+ [ "$TIER" = record ] && [ "$MODE" = worktree ] && { echo "mac-gate: record maps a commit: commit first (no --worktree)" >&2; exit 2; }
+ # changed: the selection, made here where the git history is; the state of the last commit run lets this one resume.
+ SEL_ENV=""; SEL_TEXT=""
+ if [ "$TIER" = changed ] && [ -z "$ONLY" ]; then
+-    WT=""; [ "$MODE" = worktree ] && WT="--worktree"
++    WT="--head $SHA"; [ "$MODE" = worktree ] && WT="--worktree"
+     STATE_ARG=""; [ -f build/impact-state.json ] && STATE_ARG="--state build/impact-state.json"
+     # shellcheck disable=SC2086
+     SEL_TEXT="$(python3 Tools/test-impact.py select $WT $STATE_ARG --format text 2>&1)" || SEL_TEXT="selection failed: every suite runs"
+@@ -85,7 +88,7 @@ START=$(date +%s)
+         rsync -a -e "ssh $SSH_OPTS" --exclude .git --exclude build --exclude DerivedData --exclude xcuserdata --exclude .gate-log \
+             --exclude .gate-logs --exclude .claude --exclude node_modules ./ "$HOST:pigtv-build/gate-apple/src/" || exit 1
+     else
+-        git archive HEAD | mac "tar -x -C $G/src"
++        git archive "$SHA" | mac "tar -x -C $G/src"
+     fi
+     echo "== run on the Mac: ${ONLY:+only $ONLY, else }Tools/test.sh ${TIER%%+*}"
+     [ -n "$SEL_TEXT" ] && printf '== selection\n%s\n' "$SEL_TEXT"
+@@ -129,7 +132,7 @@ fi
+ exit $RC
+ REMOTE
+     SHOTS_G=""; [ -n "$SHOTS" ] && SHOTS_G="$G/shots"
+-    mac "$BUDGETS $SEL_ENV PIGTV_COMMIT=$(git rev-parse HEAD) REPO_G=$G ONLY='$ONLY' T='${TIER%%+*}' SHOTS_G=$SHOTS_G DEST_G='$DEST' sh $G/gate-run.sh </dev/null" </dev/null
++    mac "$BUDGETS $SEL_ENV PIGTV_COMMIT=$SHA REPO_G=$G ONLY='$ONLY' T='${TIER%%+*}' SHOTS_G=$SHOTS_G DEST_G='$DEST' sh $G/gate-run.sh </dev/null" </dev/null
+ } >"$LOG" 2>&1
+ RC=$?
+ SECS=$(( $(date +%s) - START ))
+@@ -172,18 +175,19 @@ fi
+ # changed: each suite's result, for the next run to resume from (a commit run only: a dirty tree is no commit).
+ if [ "${TIER%%+*}" = changed ] && [ -z "$ONLY" ] && [ "$MODE" = commit ]; then
+     mkdir -p build
+-    python3 - "$LOG" "$(git rev-parse HEAD)" build/impact-state.json "$SEL_ENV" <<'PY' || true
++    python3 - "$LOG" "$SHA" build/impact-state.json "$SEL_ENV" <<'PY' || true
+ import json, os, re, sys
+ log, commit, out, sel = sys.argv[1:5]
+ text = open(log, encoding="utf-8", errors="replace").read()
+ state = {"commit": commit}
+ for p in ("tvos", "iphone", "ipad"):
+-    rows = re.findall(r"^IMPACT-RESULT %s (pass|fail) (\S+)$" % p, text, re.M)
++    rows = re.findall(r"^IMPACT-RESULT %s (pass|fail|unverified) (\S+)$" % p, text, re.M)
+     unknown = re.search(r"^IMPACT-RESULT %s unknown$" % p, text, re.M)
+     m = re.search(r"PIGTV_SEL_%s='([^']*)'" % p.upper(), sel)
+     selected = (m.group(1).split() if m and m.group(1) != "*" else None)
+     passed = {s for r, s in rows if r == "pass"}
+-    failed = {s for r, s in rows if r == "fail"}
++    # unverified (skipped only, or the run stopped early): neither passed nor reusable, so it runs again next time
++    failed = {s for r, s in rows if r in ("fail", "unverified")}
+     if unknown or (selected is not None and set(selected) - passed - failed):
+         failed |= set(selected or []) - passed  # selected but no result: not known good
+     # what this run reused from the last one (unchanged since it passed there) stays known good
+diff --git a/Tools/test-impact.py b/Tools/test-impact.py
+index 9bb46b8..2920a10 100644
+--- a/Tools/test-impact.py
++++ b/Tools/test-impact.py
+@@ -104,14 +104,15 @@ def load_map(path):
+ 
+ 
+ def project_change_is_harmless(diff_text):
+-    """The project file changed only in build/version numbers and in .swift file entries (a file added or removed)."""
++    """The project file changed only in its build and version numbers (Codex round 1: anything else, file entries
++    included, can change what is compiled, so it runs the whole set)."""
+     for line in diff_text.splitlines():
+         if not line or line[0] not in "+-" or line.startswith(("+++", "---")):
+             continue
+         body = line[1:]
+         if not body.strip():
+             continue
+-        if re.search(r"(CURRENT_PROJECT_VERSION|MARKETING_VERSION)\s*=", body) or re.search(r"\.swift\b", body):
++        if re.fullmatch(r"\s*(CURRENT_PROJECT_VERSION|MARKETING_VERSION)\s*=\s*[0-9.]+;\s*", body):
+             continue
+         return False
+     return True
+@@ -151,8 +152,6 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
+         if suite in allp:
+             why.setdefault(suite, []).append(f)
+ 
+-    new_app_files = []
+-    touched_mapped = False
+     for f in changed:
+         if f == "PigTV.xcodeproj/project.pbxproj":
+             if not project_ok:
+@@ -166,29 +165,21 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
+                     add(s, f)
+             continue  # a deleted test file selects nothing
+         if re.match(r"^PigTVTests/Fixtures/", f):
+-            base = os.path.basename(f)
+-            hits = [s for s, v in suites.items() if s in allp and _mentions(v["file"], base)]
+-            if not hits and not any(_mentions(v["file"], base) for v in suites.values()):
+-                return full("fixture %s is read by no UI suite by name" % base)
+-            for s in hits:
+-                add(s, f)
+-            continue
++            # Codex round 1: suites also load fixtures through shared helpers (PopUpSportFixture), so no name search.
++            return full("fixture %s changed (UI suites read fixtures through shared helpers)" % os.path.basename(f))
+         if any(re.search(r, f) for r in IGNORED):
+             continue
+         if re.match(r"^PigTV/.*\.swift$", f):
+             if f in known_here:
+-                touched_mapped = True
+                 for s, files in pm["suites"].items():
+                     if files is not None and f in files:
+                         add(s, f)
+                 continue
+             if f in known_any:
+                 continue  # not compiled for this platform
+-            new_app_files.append(f)
+-            continue
++            # Codex round 1: a file no recording knows (new) can change behaviour anywhere.
++            return full("%s is new to the map" % f)
+         return full("%s is outside what the map can judge" % f)
+-    if new_app_files and not touched_mapped:
+-        return full("new app file(s) %s and no mapped file changed with them" % ", ".join(new_app_files[:3]))
+     # A suite the map does not know, or whose recording failed, always runs where it compiles.
+     for s in allp:
+         if s not in pm["suites"]:
+@@ -200,14 +191,6 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
+             "run": run, "why": why}
+ 
+ 
+-def _mentions(path, needle):
+-    try:
+-        with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+-            return needle in f.read()
+-    except OSError:
+-        return False
+-
+-
+ def _resume(entry, p, allp, since, mapping, suites, last):
+     """Drops from entry['run'] the suites that passed in the last run and that nothing changed since touches."""
+     again = _plan_one(p, allp, since, mapping, suites, True)
+@@ -215,24 +198,28 @@ def _resume(entry, p, allp, since, mapping, suites, last):
+         return
+     touched = set(again["run"])
+     passed = set(last.get("passed") or [])
+-    keep = [s for s in entry["run"] if s in touched or s not in passed]
+-    reused = sorted(set(entry["run"]) - set(keep))
++    failed = set(last.get("failed") or []) & set(allp)
++    # Codex round 1 (high): the last run's failures and whatever changed since always run, even if this selection
++    # (diffed from the map) no longer names them; only confirmed passes nothing since touches are reused.
++    for s in sorted((failed | touched) - set(entry["run"])):
++        entry["why"].setdefault(s, []).append("(failed in the last run)" if s in failed else "(changed since the last run)")
++    run = set(entry["run"]) | failed | touched
++    keep = sorted(s for s in run if s in touched or s in failed or s not in passed)
++    entry["reused"] = sorted(run - set(keep))
+     entry["run"] = keep
+-    entry["reused"] = reused
+-    if not keep:
+-        entry["mode"] = "none"
++    entry["mode"] = "selected" if keep else "none"
+ 
+ 
+-def changed_files(base, worktree):
+-    files = set(x for x in git("diff", "--name-only", "%s..HEAD" % base).splitlines() if x)
++def changed_files(base, worktree, head="HEAD"):
++    files = set(x for x in git("diff", "--name-only", "%s..%s" % (base, head)).splitlines() if x)
+     if worktree:
+         files.update(x for x in git("diff", "--name-only", "HEAD").splitlines() if x)
+         files.update(x for x in git("ls-files", "--others", "--exclude-standard").splitlines() if x)
+     return sorted(files)
+ 
+ 
+-def project_ok(base, worktree):
+-    d = git("diff", "%s..HEAD" % base, "--", "PigTV.xcodeproj/project.pbxproj")
++def project_ok(base, worktree, head="HEAD"):
++    d = git("diff", "%s..%s" % (base, head), "--", "PigTV.xcodeproj/project.pbxproj")
+     if worktree:
+         d += git("diff", "HEAD", "--", "PigTV.xcodeproj/project.pbxproj")
+     return project_change_is_harmless(d)
+@@ -243,24 +230,27 @@ def cmd_select(a):
+     suites = ui_suites()
+     changed, ok, since, state = None, True, None, None
+     base = a.base or (mapping or {}).get("commit")
++    head = a.head
++    if a.worktree and head != "HEAD":
++        sys.exit("select: --worktree diffs the working tree, so --head must be HEAD")
+     try:
+         if base:
+-            git("merge-base", "--is-ancestor", base, "HEAD")
+-            age = int(git("rev-list", "--count", "%s..HEAD" % base).strip())
++            git("merge-base", "--is-ancestor", base, head)
++            age = int(git("rev-list", "--count", "%s..%s" % (base, head)).strip())
+             if mapping and not a.base and age > MAX_MAP_AGE:
+                 mapping = None  # too old: record again
+             else:
+-                changed = changed_files(base, a.worktree)
+-                ok = project_ok(base, a.worktree)
++                changed = changed_files(base, a.worktree, head)
++                ok = project_ok(base, a.worktree, head)
+     except (subprocess.CalledProcessError, ValueError):
+         changed = None
+     if a.state and os.path.exists(a.state):
+         try:
+             with open(a.state, encoding="utf-8") as f:
+                 state = json.load(f)
+-            git("merge-base", "--is-ancestor", state["commit"], "HEAD")
+-            since = changed_files(state["commit"], a.worktree)
+-            if not project_ok(state["commit"], a.worktree):
++            git("merge-base", "--is-ancestor", state["commit"], head)
++            since = changed_files(state["commit"], a.worktree, head)
++            if not project_ok(state["commit"], a.worktree, head):
+                 since = None
+         except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+             state, since = None, None
+@@ -302,7 +292,7 @@ def cmd_merge(a):
+         if report.get("failed"):
+             entry["suites"][suite] = None
+             continue
+-        covered = set()
++        covered, seen = set(), 0
+         for target in report.get("targets", []):
+             if not str(target.get("name", "")).endswith(".app"):
+                 continue
+@@ -311,9 +301,12 @@ def cmd_merge(a):
+                 if not rel:
+                     continue
+                 allfiles.add(rel)
++                seen += 1
+                 if fe.get("coveredLines", 0) > 0:
+                     covered.add(rel)
+-        entry["suites"][suite] = sorted(covered)
++        # Codex round 1: a report with no app file under this checkout, or that ran nothing, is unknown, not "touches
++        # nothing": the suite then always runs.
++        entry["suites"][suite] = sorted(covered) if seen and covered else None
+     entry["files"] = sorted(allfiles)
+     if not entry["files"]:
+         sys.exit("merge: no app files in the reports under %s (was coverage on?)" % a.dir)
+@@ -350,6 +343,7 @@ def main(argv=None):
+     s.add_argument("--map", default=DEFAULT_MAP)
+     s.add_argument("--base")
+     s.add_argument("--worktree", action="store_true")
++    s.add_argument("--head", default="HEAD", help="the commit to select for (mac-gate.sh passes the one it tests)")
+     s.add_argument("--state")
+     s.add_argument("--format", default="text", choices=["text", "env", "json"])
+     s.set_defaults(fn=cmd_select)
+diff --git a/Tools/test.sh b/Tools/test.sh
+index 4d0d3ac..7ac2223 100755
+--- a/Tools/test.sh
++++ b/Tools/test.sh
+@@ -182,45 +182,51 @@ profile_ui() {
+ IPHONE_DEST() { echo "platform=iOS Simulator,name=$(pick_sim "${PIGTV_IPHONE_SIM:-}" "iPhone 17e" iPhone)"; }
+ IPAD_DEST() { echo "platform=iOS Simulator,name=$(pick_sim "${PIGTV_IPAD_SIM:-}" "" iPad)"; }
+ 
+-# $1 platform, $2 result bundle: one IMPACT-RESULT line per suite that ran (pass/fail), read from the bundle.
++# $1 platform, $2 result bundle, $3 xcodebuild's exit code: one IMPACT-RESULT line per suite (pass / fail / unverified).
++# Codex round 1 (high): a pass needs every case passed or skipped with at least one passed, and a run that exited cleanly;
++# a suite of skips only, or any suite of a run that stopped with an error, is unverified (it runs again next time).
+ impact_results() {
+     [ -d "$2" ] || { echo "IMPACT-RESULT $1 unknown"; return 0; }
+     xcrun xcresulttool get test-results tests --path "$2" 2>/dev/null | /usr/bin/python3 -c '
+ import json, sys
+-platform = sys.argv[1]
++platform, clean = sys.argv[1], sys.argv[2] == "0"
+ res = {}
+-def walk(node, suite):
++def walk(node, suite, ui):
+     kind = node.get("nodeType")
++    if kind == "Unit test bundle" or kind == "UI test bundle": ui = node.get("name") == "PigTVUITests"
+     if kind == "Test Suite": suite = node.get("name")
+-    if kind == "Test Case" and suite:
+-        r = node.get("result", "")
+-        res.setdefault(suite, set()).add("fail" if r == "Failed" else "pass")
+-    for child in node.get("children", []): walk(child, suite)
+-for node in json.load(sys.stdin).get("testNodes", []): walk(node, None)
++    if kind == "Test Case" and suite and ui:
++        res.setdefault(suite, set()).add(node.get("result", ""))
++    for child in node.get("children", []): walk(child, suite, ui)
++for node in json.load(sys.stdin).get("testNodes", []): walk(node, None, False)
+ for suite, rs in sorted(res.items()):
+-    print("IMPACT-RESULT %s %s %s" % (platform, "fail" if "fail" in rs else "pass", suite))
+-' "$1" || echo "IMPACT-RESULT $1 unknown"
++    if "Failed" in rs: verdict = "fail"
++    elif clean and "Passed" in rs and rs <= {"Passed", "Skipped"}: verdict = "pass"
++    else: verdict = "unverified"
++    print("IMPACT-RESULT %s %s %s" % (platform, verdict, suite))
++' "$1" "$3" || echo "IMPACT-RESULT $1 unknown"
+ }
+ 
+-# $1 platform, $2 destination, $3 plan, $4 selection ("*" or suite names), $5 the full set's xcodebuild arguments.
++# $1 platform, $2 destination, $3 plan, $4 selection ("*" or suite names), $5 the full set's xcodebuild arguments,
++# $6 more arguments that always run there (the iOS unit tests; Codex round 1: iOS-only unit tests must run every push).
+ changed_ui() {
+-    [ -n "$4" ] || { echo "== $1: no UI suite touched"; return 0; }
++    [ -n "$4" ] || [ -n "$6" ] || { echo "== $1: no UI suite touched"; return 0; }
+     rm -rf "build/changed-$1.xcresult"
+     if [ "$4" = "*" ]; then
+-        echo "== $1: every UI suite (the selection could not judge)"
++        echo "== $1: every UI suite (the selection could not judge)${6:+, and the unit tests}"
+         # shellcheck disable=SC2086
+-        set -- "$1" "$2" "$3" "$4" $5
++        set -- "$1" "$2" "$3" "$4" $5 $6
+     else
+-        echo "== $1 UI suites: $4"
++        echo "== $1 UI suites: ${4:-none}${6:+, and the unit tests}"
+         ARGS=""; for s in $4; do ARGS="$ARGS -only-testing:PigTVUITests/$s"; done
+         # shellcheck disable=SC2086
+-        set -- "$1" "$2" "$3" "$4" $ARGS
++        set -- "$1" "$2" "$3" "$4" $ARGS $6
+     fi
+     P="$1"; D="$2"; PLAN="$3"; shift 4
+     RC=0
+     xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan "$PLAN" -destination "$D" \
+         -resultBundlePath "build/changed-$P.xcresult" test "$@" || RC=$?
+-    impact_results "$P" "build/changed-$P.xcresult"
++    impact_results "$P" "build/changed-$P.xcresult" "$RC"
+     xcrun simctl shutdown all >/dev/null 2>&1 || true
+     return $RC
+ }
+@@ -238,12 +244,15 @@ changed_tier() {
+     /usr/bin/python3 Tools/test_impact_test.py >/dev/null 2>&1 || { /usr/bin/python3 Tools/test_impact_test.py; FAILED=1; }
+     # The Apple TV's full set is the push tier's (regression; the screenshot suites run when the change touches them).
+     TVFULL="-only-testing:PigTVUITests"; for s in $VISUAL $PERF; do TVFULL="$TVFULL -skip-testing:PigTVUITests/$s"; done
+-    changed_ui tvos "$DEST" PigTV "${PIGTV_SEL_TVOS-*}" "$TVFULL" || FAILED=1
++    changed_ui tvos "$DEST" PigTV "${PIGTV_SEL_TVOS-*}" "$TVFULL" "" || FAILED=1
+     # The iPhone's full set is Xcode Cloud's whole plan (the cloud tier); a selection runs under that plan too, so Cloud's
+     # skips and its missing sources apply.
+-    changed_ui iphone "$(IPHONE_DEST)" XcodeCloud "${PIGTV_SEL_IPHONE-*}" "" || FAILED=1
++    # Its whole plan already holds the unit tests; a selection adds them (Cloud's plan, so its skips apply).
++    IPHONE_UNITS="-only-testing:PigTVTests"; [ "${PIGTV_SEL_IPHONE-*}" = "*" ] && IPHONE_UNITS=""
++    changed_ui iphone "$(IPHONE_DEST)" XcodeCloud "${PIGTV_SEL_IPHONE-*}" "" "$IPHONE_UNITS" || FAILED=1
+     IPFULL="-only-testing:PigTVUITests"; for s in $PERF; do IPFULL="$IPFULL -skip-testing:PigTVUITests/$s"; done
+-    changed_ui ipad "$(IPAD_DEST)" PigTV "${PIGTV_SEL_IPAD-*}" "$IPFULL" || FAILED=1
++    # shellcheck disable=SC2086
++    changed_ui ipad "$(IPAD_DEST)" PigTV "${PIGTV_SEL_IPAD-*}" "$IPFULL" "$UNIT" || FAILED=1
+     [ $FAILED = 0 ] && echo "== changed: passed"
+     return $FAILED
+ }
+diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
+index ca37772..aa14750 100644
+--- a/Tools/test_impact_test.py
++++ b/Tools/test_impact_test.py
+@@ -1,4 +1,6 @@
+ #!/usr/bin/env python3
++import sys
++sys.dont_write_bytecode = True
+ """Tests for Tools/test-impact.py (python3 Tools/test_impact_test.py; the fast tier runs them)."""
+ import importlib.util
+ import os
+@@ -57,8 +59,11 @@ class SelectTests(unittest.TestCase):
+         r = run(["PigTV.xcodeproj/project.pbxproj"], project_ok=False)
+         self.assertEqual(r["tvos"]["mode"], "full")
+         self.assertTrue(ti.project_change_is_harmless("+\t\tCURRENT_PROJECT_VERSION = 705;\n-\t\tCURRENT_PROJECT_VERSION = 704;"))
+-        self.assertTrue(ti.project_change_is_harmless("+\t\tAB12 /* New.swift in Sources */ = {isa = PBXBuildFile; };"))
++        self.assertFalse(ti.project_change_is_harmless("+\t\tAB12 /* New.swift in Sources */ = {isa = PBXBuildFile; };"))
+         self.assertFalse(ti.project_change_is_harmless("+\t\tSWIFT_VERSION = 6.0;"))
++        self.assertFalse(ti.project_change_is_harmless(
++            '+\t\tAB12 /* Guide.swift in Sources */ = {isa = PBXBuildFile; settings = {COMPILER_FLAGS = "-DX"; }; };'))
++        self.assertFalse(ti.project_change_is_harmless('+\t\tEXCLUDED_SOURCE_FILE_NAMES = "Guide.swift";'))
+ 
+     def test_shared_test_helpers_plans_scripts_and_assets_run_everything(self):
+         for f in ["PigTVUITests/Waiting.swift", "XcodeCloud.xctestplan", "Tools/test.sh", "Tools/test-impact.py",
+@@ -88,10 +93,12 @@ class SelectTests(unittest.TestCase):
+         self.assertEqual(r["iphone"]["mode"], "none")
+         self.assertEqual(r["tvos"]["mode"], "none", "mapped, but no suite ran it")
+ 
+-    def test_a_new_app_file_alone_runs_everything_but_beside_a_mapped_change_follows_it(self):
++    def test_a_new_app_file_runs_everything_even_beside_a_mapped_change(self):
+         self.assertEqual(run(["PigTV/New.swift"])["tvos"]["mode"], "full")
+-        r = run(["PigTV/New.swift", "PigTV/Guide.swift"])
+-        self.assertEqual(r["tvos"]["run"], ["GuideUITests"])
++        self.assertEqual(run(["PigTV/New.swift", "PigTV/Guide.swift"])["tvos"]["mode"], "full")
++
++    def test_any_fixture_change_runs_everything(self):
++        self.assertEqual(run(["PigTVTests/Fixtures/sport-pages-d43.json"])["ipad"]["mode"], "full")
+ 
+     def test_resume_reruns_failures_and_what_changed_since_and_reuses_the_rest(self):
+         state = {"tvos": {"passed": ["GuideUITests"], "failed": ["SportUITests"]}}
+@@ -105,6 +112,17 @@ class SelectTests(unittest.TestCase):
+         r = run(["PigTV/App.swift"], state=state, since_state=["Tools/test.sh"])
+         self.assertEqual(len(r["tvos"]["run"]), 3, "a change since that runs everything reuses nothing")
+ 
++    def test_resume_keeps_a_failure_and_what_changed_since_even_when_the_selection_drops_them(self):
++        # The fix reverted the only change that selected SportUITests: the map diff now selects nothing, but the
++        # failure and the suite the revert touched must still run.
++        state = {"tvos": {"passed": ["GuideUITests"], "failed": ["SportUITests"]}}
++        r = run(["docs/x.md"], state=state, since_state=["PigTV/Sport.swift"])
++        self.assertEqual(r["tvos"]["run"], ["SportUITests"])
++        r = run(["docs/x.md"], state=state, since_state=["PigTV/Guide.swift"])
++        self.assertEqual(r["tvos"]["run"], ["GuideUITests", "SportUITests"])
++        r = run(["docs/x.md"], state=state, since_state=[])
++        self.assertEqual(r["tvos"]["run"], ["SportUITests"], "a failure runs until it passes")
++
+     def test_the_real_suites_parse_by_platform(self):
+         s = ti.ui_suites()
+         self.assertEqual(s["SportFrontUITests"]["os"], {"tvOS"})
+@@ -118,5 +136,25 @@ class SelectTests(unittest.TestCase):
+         self.assertIsNone(ti._relative("/r/src/PigTVTests/X.swift", "/r/src"))
+ 
+ 
++class MergeTests(unittest.TestCase):
++    def test_a_report_without_usable_coverage_is_unknown_not_empty(self):
++        import json, tempfile
++        root = os.path.realpath(os.path.join(HERE, ".."))
++        with tempfile.TemporaryDirectory() as d:
++            good = {"targets": [{"name": "PigTV.app", "files": [
++                {"path": root + "/PigTV/Guide.swift", "coveredLines": 3},
++                {"path": root + "/PigTV/Sport.swift", "coveredLines": 0}]}]}
++            elsewhere = {"targets": [{"name": "PigTV.app", "files": [{"path": "/other/PigTV/Guide.swift", "coveredLines": 3}]}]}
++            nothing = {"targets": [{"name": "PigTV.app", "files": [{"path": root + "/PigTV/Guide.swift", "coveredLines": 0}]}]}
++            for name, rep in (("A", good), ("B", elsewhere), ("C", nothing), ("D", {"failed": True}), ("E", {"targets": []})):
++                with open(os.path.join(d, name + ".json"), "w") as f:
++                    json.dump(rep, f)
++            out = os.path.join(d, "map.json")
++            ti.main(["merge", "--platform", "tvos", "--dir", d, "--map", out])
++            with open(out) as f:
++                m = json.load(f)["platforms"]["tvos"]
++            self.assertEqual(m["suites"], {"A": ["PigTV/Guide.swift"], "B": None, "C": None, "D": None, "E": None})
++
++
+ if __name__ == "__main__":
+     unittest.main()
+-- 
+2.43.0
+
