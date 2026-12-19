@@ -1,0 +1,330 @@
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const express = require('express');
+
+// #437 (C-AC): GET /api/sports/upcoming, the account's coming games to the end of each followed season, paged: the near
+// window (C-R's own cards) merged with each followed team's ESPN season schedule and each followed driver's or player's
+// series calendar, the cursor, the filters, ESPN failing, and the contract's shapes. ESPN only through the fetcher seams.
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sport-upcoming-'));
+fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
+fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
+fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const load = p => require(path.join(sandbox, 'server', p));
+process.env.JWT_SECRET = 'test-only-sport-upcoming-key-at-least-32-characters';
+process.env.PIGTV_DB_BACKUPS = '0';
+delete process.env.PIGTV_SPORTS_DASHBOARD;
+delete process.env.PIGTV_SPORT_FIXTURES;
+const H = 3600000, DAY = 24 * H;
+const NOW = Date.UTC(2026, 11, 19, 12, 0, 0);
+const HORIZON = NOW + 72 * H;
+let server, base, token;
+
+before(async () => {
+    const auth = load('auth'), db = load('db');
+    token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
+    load('services/sportsEvents').eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
+    load('db/recordingsDb').initSchema();
+    const app = express(); app.use(express.json());
+    app.use('/api/info', load('routes/info'));
+    app.use('/api/sports', load('routes/sports'));
+    server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
+    base = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => {
+    load('services/sportsDashboard').stop();
+    load('services/sportsEvents').shutdown();
+    if (server?.listening) await new Promise(r => server.close(r));
+    load('db/sqlite').getDb().close();
+    fs.rmSync(sandbox, { recursive: true, force: true });
+});
+beforeEach(() => { load('services/sportUpcoming').reset(); });
+
+// ---- ESPN fixtures ------------------------------------------------------------------------------------------------------
+
+const JETS = { id: '20', displayName: 'New York Jets', abbreviation: 'NYJ', logos: [{ href: 'https://a.espncdn.com/i/teamlogos/nfl/500/nyj.png' }] };
+const opp = (n) => ({ id: String(900 + n), displayName: `Opponent ${n}`, abbreviation: `OP${n}`, logos: [{ href: `https://a.espncdn.com/i/teamlogos/nfl/500/op${n}.png` }] });
+const iso = (t) => new Date(t).toISOString();
+/** An ESPN NFL team-schedule event, the Jets away (as ESPN's team schedule gives it). */
+function nflEvent(n, start, { state = 'pre', name = 'STATUS_SCHEDULED', timeValid = true } = {}) {
+    const done = state === 'post';
+    return { id: String(n), date: iso(start), name: `New York Jets at Opponent ${n}`, timeValid,
+        competitions: [{ id: String(n), date: iso(start), timeValid, venue: { fullName: `Stadium ${n}`, address: { city: 'Town' } },
+            status: { type: { name, state, completed: done, description: name === 'STATUS_POSTPONED' ? 'Postponed' : 'Scheduled' } },
+            competitors: [
+                { id: String(900 + n), homeAway: 'home', team: opp(n), ...(done ? { score: { value: 20, displayValue: '20' } } : {}) },
+                { id: '20', homeAway: 'away', team: JETS, ...(done ? { score: { value: 17, displayValue: '17' } } : {}) }] }] };
+}
+const JETS_SEASON = () => ({ team: { id: '20', displayName: 'New York Jets' }, events: [
+    nflEvent(406, NOW - 7 * DAY, { state: 'post', name: 'STATUS_FINAL' }), // played
+    nflEvent(403, NOW + 30 * H), // before the horizon: the near window's
+    nflEvent(401, NOW + 73 * H), // the near window holds it (at an older time): near wins
+    nflEvent(402, NOW + 4 * DAY),
+    nflEvent(404, NOW + 10 * DAY, { name: 'STATUS_POSTPONED' }), // postponed: dropped
+    nflEvent(405, NOW + 20 * DAY, { timeValid: false }) // time to be decided
+] });
+/** ESPN's F1 scoreboard calendar (labels with their sponsor, ids in each event's $ref). */
+const F1_SCOREBOARD = () => ({ leagues: [{ logos: [{ href: 'https://a.espncdn.com/i/teamlogos/leagues/500/f1.png', rel: ['full', 'default'] }], calendar: [
+    { label: 'Etihad Airways Abu Dhabi Grand Prix', startDate: '2026-12-04T09:00Z', endDate: '2026-12-06T15:00Z',
+        event: { $ref: 'http://sports.core.api.espn.com/v2/sports/racing/leagues/f1/events/600041220?lang=en&region=us' } },
+    { label: 'Qatar Airways Australian Grand Prix', startDate: '2027-03-05T01:00Z', endDate: '2027-03-08T05:00Z',
+        event: { $ref: 'http://sports.core.api.espn.com/v2/sports/racing/leagues/f1/events/600052114?lang=en&region=us' } },
+    { label: 'Chinese Grand Prix', startDate: '2027-03-12T03:00Z', endDate: '2027-03-15T08:00Z' }] }] });
+/** ESPN's PGA Tour scoreboard calendar (entries with their own id). */
+const PGA_SCOREBOARD = () => ({ leagues: [{ logos: [{ href: 'https://a.espncdn.com/i/teamlogos/leagues/500/pga.png', rel: ['full', 'default'] }], calendar: [
+    { id: '401811900', label: 'The Sentry', startDate: '2027-01-08T05:00Z', endDate: '2027-01-11T05:00Z',
+        event: { $ref: 'http://sports.core.api.espn.com/v2/sports/golf/leagues/pga/events/401811900?lang=en&region=us' } },
+    { id: '401811926', label: 'Masters Tournament', startDate: '2027-04-08T04:00Z', endDate: '2027-04-11T04:00Z',
+        event: { $ref: 'http://sports.core.api.espn.com/v2/sports/golf/leagues/pga/events/401811926?lang=en&region=us' } },
+    { id: '401811901', label: 'Sony Open in Hawaii', startDate: '2027-01-15T05:00Z', endDate: '2027-01-18T05:00Z' }] }] });
+
+// ---- stubbed sources --------------------------------------------------------------------------------------------------
+
+const near = (id, start, extra = {}) => ({ id, league: 'NFL', title: 'Opponent v New York Jets', start, end: null, status: 'scheduled', freshness: 'fresh',
+    competitors: [{ id: '1', name: 'Opponent', logo: '/api/logo/o' }, { id: '20', name: 'New York Jets', logo: '/api/logo/nyj' }],
+    followed: true, followedSides: [1], channels: [], competitionLogo: '/api/logo/nfl', ...extra });
+const NEAR_GAMES = () => [
+    near('espn:football/nfl:500', NOW + 10 * H, { channels: [{ name: 'ESPN', sourceId: 1, id: 'x' }] }),
+    near('espn:football/nfl:501', NOW - 2 * H, { status: 'live' }), // live: not upcoming
+    near('espn:football/nfl:401', NOW + 71 * H),
+    near('espn:football/nfl:502', NOW + 20 * H, { followed: false, followedSides: undefined, title: 'Bills v Dolphins' })];
+const NEAR_MATCHES = { 'espn:football/nfl:500': [{ name: 'New York Jets', competitor: 1 }], 'espn:football/nfl:401': [{ name: 'New York Jets', competitor: 1 }],
+    'espn:football/nfl:501': [{ name: 'New York Jets', competitor: 1 }] };
+const PREFS = () => ({ spoilerFree: false, sports: [
+    { sport: 'American football', leagues: ['NFL'], teams: ['New York Jets'], teamIds: [{ name: 'New York Jets', espnId: '20', league: 'NFL' }] },
+    { sport: 'Motorsport', leagues: ['F1'], teams: ['Oscar Piastri'] },
+    { sport: 'Golf', leagues: ['PGA Tour'], teams: ['Scottie Scheffler'] }] });
+
+function espnSeam({ schedule = () => ({ ok: true, json: JETS_SEASON() }), scoreboard } = {}) {
+    const asked = [];
+    load('services/sportFrontBanners').fetcher.get = async (url) => { asked.push(url); return schedule(url); };
+    load('services/sportUpcoming').fetcher.get = async (url) => {
+        asked.push(url);
+        if (scoreboard) return scoreboard(url);
+        if (url.endsWith('racing/f1/scoreboard')) return { ok: true, json: F1_SCOREBOARD() };
+        if (url.endsWith('golf/pga/scoreboard')) return { ok: true, json: PGA_SCOREBOARD() };
+        return { ok: false, error: 'HTTP 404' };
+    };
+    return asked;
+}
+function upcoming({ query = {}, games = NEAR_GAMES(), matches = NEAR_MATCHES, prefs = PREFS(), front, ...rest } = {}) {
+    const U = load('services/sportUpcoming');
+    return U.upcoming({ userId: 1, now: NOW, query: U.parseQuery(query), sources: {
+        follows: () => prefs,
+        front: front || (async (out) => { Object.assign(out, matches); return { now: NOW, timezone: 'Australia/Sydney', spoilerFree: false, games }; }),
+        fixturesOn: () => true, rosterId: () => null, registerImage: (u) => `/api/logo/${u.split('/').pop().replace(/\W/g, '')}`, ...rest } });
+}
+const ids = (out) => out.items.map(i => i.id);
+
+// ---- tests ------------------------------------------------------------------------------------------------------------
+
+test('merge: the near window\'s scheduled cards first, then the season past the horizon; near wins a shared id, far games before the horizon, played or postponed are dropped', async () => {
+    const asked = espnSeam();
+    const out = await upcoming({ query: { limit: '100' } });
+    assert.equal(out.horizon, HORIZON);
+    assert.equal(out.complete, true);
+    assert.deepEqual(ids(out), ['espn:football/nfl:500', 'espn:football/nfl:401', 'espn:football/nfl:402',
+        'cal:PGA Tour:401811900', 'espn:football/nfl:405', 'cal:PGA Tour:401811901', 'cal:F1:600052114', 'cal:F1:d20270312-chinese-grand-prix']);
+    const shared = out.items.find(i => i.id === 'espn:football/nfl:401');
+    assert.equal(shared.source, 'scoreboard', 'the near window wins');
+    assert.equal(shared.start, NOW + 71 * H);
+    assert.equal(out.items.filter(i => i.id === 'espn:football/nfl:401').length, 1);
+    assert.ok(!ids(out).includes('espn:football/nfl:403'), 'a far game before the horizon is dropped');
+    assert.ok(!ids(out).includes('espn:football/nfl:404'), 'a postponed game is dropped');
+    assert.ok(!ids(out).includes('espn:football/nfl:406'), 'a played game is dropped');
+    assert.ok(!ids(out).includes('espn:football/nfl:501'), 'a live card is not upcoming');
+    assert.equal(out.items[0].listed, true);
+    assert.equal(out.items[0].source, 'scoreboard');
+    const far = out.items.find(i => i.id === 'espn:football/nfl:402');
+    assert.equal(far.source, 'schedule');
+    assert.equal(far.listed, false);
+    assert.equal(far.title, 'Opponent 402 v New York Jets');
+    assert.deepEqual(far.followedSides, [1]);
+    assert.deepEqual(far.competitors[1], { name: 'New York Jets', abbreviation: 'NYJ', logo: '/api/logo/nyjpng', homeAway: 'away' });
+    assert.deepEqual(far.venue, { name: 'Stadium 402', city: 'Town' });
+    assert.equal(far.competitionLogo, '/api/logo/nfl', 'a near card\'s logo of the same league');
+    assert.equal('timeValid' in far, false, 'a known time: no timeValid');
+    assert.equal(out.items.find(i => i.id === 'espn:football/nfl:405').timeValid, false);
+    // the schedule is read by the follow's ESPN team id, the calendar from the scoreboards
+    assert.ok(asked.includes('https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/20/schedule'), asked.join(' '));
+    assert.ok(asked.every(u => u.startsWith('https://site.api.espn.com/')), asked.join(' '));
+});
+
+test('calendars: F1 (event ids from $ref, the sponsor dropped, a fallback id without one) and golf (the entry\'s own id, majors only under Majors)', async () => {
+    const U = load('services/sportUpcoming');
+    const f1 = U.calendarOf(F1_SCOREBOARD());
+    assert.deepEqual(f1.map(e => e.espnId), ['600041220', '600052114', null]);
+    assert.equal(f1[1].start, Date.parse('2027-03-05T01:00Z'));
+    assert.equal(f1[1].end, Date.parse('2027-03-08T05:00Z'));
+    assert.equal(U.calendarId('F1', f1[2]), 'cal:F1:d20270312-chinese-grand-prix');
+    assert.deepEqual(U.calendarOf({ leagues: [{ calendar: ['2026-12-19T08:00Z'] }] }), [], 'a team league\'s calendar of days is none');
+    assert.deepEqual(U.calendarOf({}), []);
+    espnSeam();
+    const out = await upcoming({ query: { limit: '100' } });
+    const race = out.items.find(i => i.id === 'cal:F1:600052114');
+    assert.deepEqual(race, { id: 'cal:F1:600052114', league: 'F1', title: 'Australian Grand Prix', start: Date.parse('2027-03-05T01:00Z'),
+        end: Date.parse('2027-03-08T05:00Z'), status: 'scheduled', competitors: [], venue: null, followed: true, competitionLogo: '/api/logo/f1png',
+        channels: [], source: 'calendar', listed: false });
+    assert.ok(!ids(out).includes('cal:F1:600041220'), 'a past race is not upcoming');
+    assert.ok(!ids(out).includes('cal:PGA Tour:401811926'), 'the Masters is the Majors\' event, not the PGA Tour\'s');
+    const majors = await upcoming({ query: { limit: '100' }, prefs: { spoilerFree: false, sports: [{ sport: 'Golf', leagues: ['Majors'], teams: ['Scottie Scheffler'] }] }, games: [], matches: {} });
+    assert.deepEqual(ids(majors), ['cal:Majors:401811926']);
+    assert.equal(majors.items[0].title, 'Masters Tournament');
+    assert.equal(majors.items[0].competitionLogo, '/api/logo/pgapng');
+});
+
+test('paging: the cursor walks every item once, in order; the last page has no cursor; limit is clamped to 1-100', async () => {
+    espnSeam();
+    const whole = await upcoming({ query: { limit: '100' } });
+    assert.equal(whole.nextCursor, null);
+    const seen = [];
+    let cursor, pages = 0;
+    do {
+        const page = await upcoming({ query: { limit: '3', ...(cursor ? { cursor } : {}) } });
+        assert.ok(page.items.length <= 3);
+        seen.push(...ids(page));
+        cursor = page.nextCursor;
+        pages++;
+        assert.ok(pages < 10);
+        if (cursor) assert.equal(typeof cursor, 'string');
+    } while (cursor);
+    assert.deepEqual(seen, ids(whole));
+    assert.equal(pages, Math.ceil(whole.items.length / 3));
+    const sorted = [...whole.items].sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1));
+    assert.deepEqual(ids(whole), sorted.map(i => i.id));
+    const U = load('services/sportUpcoming');
+    assert.equal(U.parseQuery({ limit: '0' }).limit, 1);
+    assert.equal(U.parseQuery({ limit: '500' }).limit, 100);
+    assert.equal(U.parseQuery({ limit: 'lots' }).limit, 40);
+    assert.equal(U.parseQuery({}).limit, 40);
+    assert.equal((await upcoming({ query: { limit: '1' } })).items.length, 1);
+    for (const bad of ['nope', '1', '2' + Buffer.from('[1,"a"]').toString('base64url'), '1' + Buffer.from('{"a":1}').toString('base64url'), '1!!!']) {
+        assert.throws(() => U.parseQuery({ cursor: bad }), (err) => err.status === 400 && err.code === 'badCursor', bad);
+    }
+    assert.throws(() => U.parseQuery({ cursor: ['a', 'b'] }), (err) => err.code === 'badCursor');
+});
+
+test('filters: scope following by default, all adds the unfollowed cards; league; team (a team\'s games, a driver\'s series calendar)', async () => {
+    espnSeam();
+    const following = await upcoming({ query: { limit: '100' } });
+    assert.ok(!ids(following).includes('espn:football/nfl:502'));
+    assert.ok(following.items.every(i => i.followed === true));
+    const all = await upcoming({ query: { limit: '100', scope: 'all' } });
+    assert.ok(ids(all).includes('espn:football/nfl:502'));
+    assert.equal(all.items.length, following.items.length + 1);
+    const nfl = await upcoming({ query: { limit: '100', league: 'NFL' } });
+    assert.deepEqual(ids(nfl), ['espn:football/nfl:500', 'espn:football/nfl:401', 'espn:football/nfl:402', 'espn:football/nfl:405']);
+    const jets = await upcoming({ query: { limit: '100', team: 'New York Jets' } });
+    assert.deepEqual(ids(jets), ids(nfl));
+    const piastri = await upcoming({ query: { limit: '100', team: 'Oscar Piastri' } });
+    assert.deepEqual(ids(piastri), ['cal:F1:600052114', 'cal:F1:d20270312-chinese-grand-prix']);
+    assert.deepEqual(ids(await upcoming({ query: { team: 'Nobody' } })), []);
+});
+
+test('ESPN failing: that follow\'s far items are missing and complete is false; the near window and the other follows still answer', async () => {
+    espnSeam({ schedule: () => ({ ok: false, error: 'HTTP 503' }) });
+    const out = await upcoming({ query: { limit: '100' } });
+    assert.equal(out.complete, false);
+    assert.deepEqual(ids(out).filter(id => id.startsWith('espn:')), ['espn:football/nfl:500', 'espn:football/nfl:401']);
+    assert.ok(ids(out).includes('cal:F1:600052114'), 'the calendars still answer');
+    load('services/sportUpcoming').reset();
+    espnSeam({ scoreboard: () => { throw new Error('socket hang up'); } });
+    const cal = await upcoming({ query: { limit: '100' } });
+    assert.equal(cal.complete, false);
+    assert.ok(ids(cal).includes('espn:football/nfl:402'));
+    assert.ok(!ids(cal).some(id => id.startsWith('cal:')));
+    // a team whose ESPN id is not known (no teamIds, not in a stored roster) cannot be read: incomplete
+    load('services/sportUpcoming').reset();
+    espnSeam();
+    const unknown = await upcoming({ prefs: { spoilerFree: false, sports: [{ sport: 'American football', leagues: ['NFL'], teams: ['New York Jets'] }] } });
+    assert.equal(unknown.complete, false);
+    // fixtures off: the near window alone, nothing asked of ESPN
+    load('services/sportUpcoming').reset();
+    const asked = espnSeam();
+    const off = await upcoming({ fixturesOn: () => false });
+    assert.equal(off.complete, true);
+    assert.deepEqual(ids(off), ['espn:football/nfl:500', 'espn:football/nfl:401']);
+    assert.deepEqual(asked, []);
+    // the near window failing fails the answer (the route answers 500, as /front)
+    await assert.rejects(() => upcoming({ front: async () => { throw new Error('worker gone'); } }), /worker gone/);
+});
+
+test('football: every competition the club plays in that the account follows, each under its own path (the scoreboard\'s ids)', async () => {
+    const club = { id: '359', displayName: 'Arsenal', abbreviation: 'ARS', logos: [{ href: 'https://a.espncdn.com/i/teamlogos/soccer/500/359.png' }] };
+    const game = (n, start, slug) => ({ id: String(n), date: iso(start), league: { slug },
+        competitions: [{ id: String(n), date: iso(start), status: { type: { name: 'STATUS_SCHEDULED', state: 'pre' } },
+            competitors: [{ id: '359', homeAway: 'home', team: club }, { id: String(900 + n), homeAway: 'away', team: opp(n) }] }] });
+    espnSeam({ schedule: (url) => (url.includes('fixture=true')
+        ? { ok: true, json: { events: [game(701, NOW + 5 * DAY, 'eng.1'), game(702, NOW + 9 * DAY, 'uefa.champions'), game(703, NOW + 12 * DAY, 'eng.league_cup')] } }
+        : { ok: true, json: { events: [] } }) });
+    const out = await upcoming({ games: [], matches: {}, query: { limit: '100' }, prefs: { spoilerFree: false, sports: [
+        { sport: 'Football', leagues: ['EPL', 'Champions League'], teams: ['Arsenal'], teamIds: [{ name: 'Arsenal', espnId: '359', league: 'EPL' }] }] } });
+    assert.deepEqual(ids(out), ['espn:soccer/eng.1:701', 'espn:soccer/uefa.champions:702']);
+    assert.deepEqual(out.items.map(i => i.league), ['EPL', 'Champions League']);
+    assert.deepEqual(out.items[0].followedSides, [0]);
+    assert.equal(out.complete, true);
+});
+
+test('contract golden (C-AC): the answer\'s keys, a schedule card\'s and a calendar card\'s, exactly', async () => {
+    espnSeam();
+    const out = await upcoming({ query: { limit: '100' } });
+    assert.deepEqual(Object.keys(out).sort(), ['complete', 'horizon', 'items', 'nextCursor', 'now', 'spoilerFree', 'timezone']);
+    assert.equal(out.now, NOW);
+    assert.equal(out.timezone, 'Australia/Sydney');
+    assert.equal(out.spoilerFree, false);
+    const schedule = out.items.find(i => i.source === 'schedule' && !('timeValid' in i));
+    assert.deepEqual(Object.keys(schedule).sort(), ['channels', 'competitionLogo', 'competitors', 'end', 'followed', 'followedSides', 'freshness',
+        'id', 'league', 'listed', 'source', 'start', 'status', 'title', 'venue']);
+    assert.deepEqual([schedule.end, schedule.status, schedule.freshness, schedule.channels, schedule.listed, schedule.followed], [null, 'scheduled', 'unavailable', [], false, true]);
+    assert.match(schedule.id, /^espn:football\/nfl:\d+$/);
+    for (const c of schedule.competitors) assert.deepEqual(Object.keys(c).sort(), ['abbreviation', 'homeAway', 'logo', 'name']);
+    const tbd = out.items.find(i => i.source === 'schedule' && 'timeValid' in i);
+    assert.deepEqual(Object.keys(tbd).sort(), [...Object.keys(schedule), 'timeValid'].sort());
+    const calendar = out.items.find(i => i.source === 'calendar');
+    assert.deepEqual(Object.keys(calendar).sort(), ['channels', 'competitionLogo', 'competitors', 'end', 'followed', 'id', 'league', 'listed',
+        'source', 'start', 'status', 'title', 'venue']);
+    for (const item of out.items) {
+        assert.ok(['scoreboard', 'schedule', 'calendar'].includes(item.source));
+        assert.equal(item.listed, Array.isArray(item.channels) && item.channels.length > 0);
+        for (const k of ['scores', 'situation', 'recording', 'will']) if (item.source !== 'scoreboard') assert.equal(k in item, false, k);
+    }
+});
+
+// ---- the route ----------------------------------------------------------------------------------------------------------
+
+test('route: signed in only, private no-store, a bad cursor is 400 badCursor, the flag is on', async () => {
+    const get = (q = '') => fetch(`${base}/api/sports/upcoming${q}`, { headers: { authorization: `Bearer ${token}` } });
+    const r = await get();
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('cache-control'), /private.*no-store/);
+    const body = await r.json();
+    assert.deepEqual(Object.keys(body).sort(), ['complete', 'horizon', 'items', 'nextCursor', 'now', 'spoilerFree', 'timezone']);
+    assert.equal(body.horizon, body.now + 72 * H);
+    assert.deepEqual(body.items, []);
+    assert.equal(body.nextCursor, null);
+    const bad = await get('?cursor=garbage');
+    assert.equal(bad.status, 400);
+    assert.deepEqual(await bad.json(), { error: 'badCursor' });
+    assert.equal((await get('?limit=9999')).status, 200, 'limit is clamped, never refused');
+    assert.equal((await fetch(`${base}/api/sports/upcoming`)).status, 401);
+    const info = await (await fetch(`${base}/api/info`)).json();
+    assert.equal(info.features.sportUpcoming, true);
+});
+
+test('route with follows: ESPN failing answers 200 with complete false, ESPN asked only through the seams', async () => {
+    const asked = [];
+    const no = async (url) => { asked.push(url); return { ok: false, error: 'HTTP 400' }; };
+    load('services/sportFrontBanners').fetcher.get = no;
+    load('services/sportUpcoming').fetcher.get = no;
+    const put = await fetch(`${base}/api/sports/follows`, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ sports: [{ sport: 'American football', leagues: ['NFL'], teams: ['New York Jets'], teamIds: [{ name: 'New York Jets', espnId: '20', league: 'NFL' }] },
+            { sport: 'Motorsport', leagues: ['F1'], teams: ['Oscar Piastri'] }] }) });
+    assert.equal(put.status, 200);
+    const r = await fetch(`${base}/api/sports/upcoming`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.complete, false);
+    assert.ok(Array.isArray(body.items));
+    assert.ok(asked.length > 0);
+    assert.ok(asked.every(u => u.startsWith('https://site.api.espn.com/')), asked.join(' '));
+});

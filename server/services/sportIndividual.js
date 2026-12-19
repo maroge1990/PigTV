@@ -214,4 +214,4 @@ function normalize(json, league, source) {
 
 // 0428 (C-V): the events page (sportPageEvents.js) reads the same events with the same helpers, so its ids, dates and
 // states are the cards'.
-module.exports = { LEAGUES, MAX_BYTES, has, normalize, personKey, stateOf, place, text, time, roundClass, knownBefore, safePlayersOf };
+module.exports = { LEAGUES, MAX_BYTES, GOLF_MAJOR, has, normalize, personKey, stateOf, place, text, time, roundClass, knownBefore, safePlayersOf };

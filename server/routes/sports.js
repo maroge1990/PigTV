@@ -21,6 +21,7 @@
  *   GET /api/sports/names/search?q=  (any user; 1.16.0, C-U) -> { query, results: [{ name, espnId, league, sport, logo, kind }] }
  *   GET /api/sports/front            (any user; 0381, D-39) -> the Sport front page (services/sportFront.js)
  *   GET /api/sports/front/banners    (any user; #21, C-Z) -> a banner per follow (services/sportFrontBanners.js)
+ *   GET /api/sports/upcoming         (any user; #437, C-AC) -> coming games to the end of each followed season, paged (services/sportUpcoming.js)
  *   GET /api/sports/pages/cricket    (any user; 0383, C-S) -> the Cricket page (services/sportPageCricket.js)
  *   GET /api/sports/pages/league/:league (any user; 0388, C-T) -> any other team league's page (services/sportPageLeague.js)
  *   GET /api/sports/pages/events?league=L (any user; 0428, C-V) -> a tennis, golf, UFC, IndyCar or NASCAR league's week (services/sportPageEvents.js)
@@ -117,6 +118,29 @@ router.get('/front/banners', async (req, res) => {
     } catch (err) {
         console.error('[Sports] front page banners failed:', err.message);
         res.status(500).json({ error: 'Could not build the sport front page banners' });
+    }
+});
+
+// #437 (C-AC): Upcoming to the end of each followed season, paged (services/sportUpcoming.js): the near window is /front's
+// own cards (a failure there answers 500, as /front); the season schedules and calendars past it never fail the answer
+// (`complete: false`). A bad cursor is a 400 before anything is built.
+router.get('/upcoming', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const upcoming = require('../services/sportUpcoming');
+    let query;
+    try { query = upcoming.parseQuery(req.query); } catch (err) {
+        if (err.status === 400) return res.status(400).json({ error: err.code });
+        return res.status(500).json({ error: 'Could not list the upcoming games' });
+    }
+    try {
+        channelNumbers.ensureChannelNumbers();
+        const now = Date.now();
+        res.json(await upcoming.upcoming({ userId: req.user.id, now, query,
+            events: () => sportsEvents.eventsResponse({ reach: true, userId: req.user.id, now, decorateChannels }),
+            ended: (leagues) => sportsEvents.endedEvents({ leagues, userId: req.user.id, now, decorateChannels }) }));
+    } catch (err) {
+        console.error('[Sports] upcoming failed:', err.message);
+        res.status(500).json({ error: 'Could not list the upcoming games' });
     }
 });
 

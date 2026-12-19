@@ -80,11 +80,22 @@ async function teamSchedule(leagues, name, now, { cachedOnly = false, waitMs } =
         if (teamId) { league = l; break; }
     }
     if (!teamId) return null;
+    return scheduleOf(league, teamId, now, { cachedOnly, waitMs });
+}
+
+/**
+ * #437: team `teamId`'s ESPN schedule answer in team league `league` ({ json, path, teamId, league, aheadKnown? }), through
+ * `cache` (the banners' hour-long one unless given: Upcoming keeps its own, a day long); null when unread. Football: every
+ * competition PigTV knows, results and games ahead (footballSchedule).
+ */
+async function scheduleOf(league, teamId, now, { cachedOnly = false, waitMs, cache = schedules } = {}) {
+    if (!teamLeague(league) || !/^\d{1,12}$/.test(String(teamId ?? ''))) return null;
+    teamId = String(teamId);
     const path = pathsOf(league)[0];
     const base = require('./sportsScoresEspn').BASE; // ends with '/'
     // Codex round 2 on 1.4.3: `cachedOnly` answers from the cache alone (any age, never a read); `waitMs` bounds a cold wait
     const read = async (key, build) => {
-        const entry = cachedOnly ? schedules.peek(key) : await schedules.get(key, now, build, Number.isFinite(waitMs) ? { waitMs } : {});
+        const entry = cachedOnly ? cache.peek(key) : await cache.get(key, now, build, Number.isFinite(waitMs) ? { waitMs } : {});
         return entry ? entry.value : null;
     };
     if (path.startsWith('soccer/')) return read(`soccer/all|${teamId}`, () => footballSchedule(base, path, teamId, league));
@@ -934,4 +945,6 @@ async function scheduleGame({ userId, gameId, now = Date.now(), sources = null, 
 /** Tests: forget the cached schedules. */
 function reset() { schedules.reset(); }
 
-module.exports = { F1_LOGO, banners, scheduleGame, finish, cardTarget, watchIndex, watchOf, airingOf, teamAliases, nflAliases, competitionUnwatched, F1_GUIDE_WORDS, fromSchedule, around, pick, reset, fetcher, WAIT_MS };
+module.exports = { F1_LOGO, banners, scheduleGame, finish, cardTarget, watchIndex, watchOf, airingOf, teamAliases, nflAliases, competitionUnwatched, F1_GUIDE_WORDS, fromSchedule, around, pick, reset, fetcher, WAIT_MS,
+    // #437 (C-AC): Upcoming's season schedules, read as the banners read them
+    scheduleOf, rosterId, teamLeague, leagueOfPath };

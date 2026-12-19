@@ -82,6 +82,8 @@ async function sendInfo(req, res) {
             sportFront: require('../services/sportsDashboard').collectorEnabled(),
             // #21 (C-Z): GET /api/sports/front/banners, a banner per follow for the Sport front page (answers either way).
             sportFrontBanners: true,
+            // #437 (C-AC): GET /api/sports/upcoming, coming games to the end of each followed season, paged (answers either way)
+            sportUpcoming: true,
             guideCategories: true, // C-AB: per-account Guide categories: library/categories in the account order (?all=1), PUT /api/me/guide-categories, library/guide hidden=omit
             sportFollows: true, // 0391 (#193, C-U): per-account follows, /api/sports/follows and /catalog
             // 1.16.0 (C-U): follows and team rules carry ESPN team ids (teamIds, espnId); GET /api/sports/names/search

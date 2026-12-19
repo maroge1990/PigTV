@@ -70,6 +70,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `guideCategories` | 1025 | Per-account Guide categories (C-AB): `library/categories` in the account's order without its hidden ones, `?all=1`, `PUT /api/me/guide-categories` | Category list card in the Guide; Settings › TV Guide › Categories |
 | `recordingCancelOnly` | 1.18.0 | `POST /api/recordings/scheduled/:id/cancel`: cancels or stops but never deletes; a failed or missed one answers 409 `ended`, unknown 410 (C-M, Cancel only) | Apple 1.18.0 sends every cancel there; a 404 (no such route) changes nothing |
 | `recordingChooseChecked` | 1.18.0 | `POST /api/recordings/scheduled/:id/choose/checked { beatenBy }`: chosen only over the winners named, else 409 `clashChanged` with the current ones; 410 gone (C-M, Checked choice) | Apple 1.18.0 sends every "Record this one instead" there and asks again on 409 |
+| `sportUpcoming` | 3.14.0 | `GET /api/sports/upcoming` (C-AC): the account's coming games to the end of each followed season, paged by cursor | Upcoming pop-up: loads more as it scrolls; a 404 keeps the near window from `/front` |
 | `recordingThumbnails` | #378 | `GET /api/recordings/:id/thumbnails` and its sheets (§2) | Preview above the knob while scrubbing a finished recording |
 
 Never sent since 0204 (the tuner model was removed): `timeshift`, `recordingHls`. The client still decodes them as absent.
@@ -1817,3 +1818,46 @@ anything a sync writes.
 - Apple (1.2.0): the Guide's Category button opens a list card (All, Favourites, the Sport row when any category is
   marked sport, then the shown categories); "Edit categories…" opens Settings › TV Guide › Categories, where Select
   shows or hides and holding Select moves a row (D14). A stored Guide filter naming a hidden category falls back to All.
+
+### C-AC. Upcoming to the end of the season, paged. Flag: `sportUpcoming` (3.14.0, #437)
+
+`GET /api/sports/upcoming` (any signed-in account): the account's coming games and events, in start order, a page at a
+time, reaching the end of each followed team's season. Additive: `/front` (C-R) and `/events` (C-I) are unchanged, and a
+client that gets 404 keeps building Upcoming from `/front` as before.
+
+- Query (all optional):
+  - `scope`: `following` (default; any other value reads as it): cards with `followed: true`; `all`: every card of the
+    account's followed sports.
+  - `league`: a canonical league name (C-U); only that league's cards.
+  - `team`: a followed name exactly as `teams[league]` gives it; only cards with that name as a side, or, for a driver or
+    player, the calendar of their series or tour.
+  - `limit`: 1–100, default 40; a value outside is clamped (one that is not a number reads as 40).
+  - `cursor`: the previous page's `nextCursor`, unchanged (opaque). A bad one answers 400 `{ error: "badCursor" }`.
+- Order: `start`, then `id`. A page holds the items strictly after its cursor's item, so a card that moves (a new time at
+  the daily refresh) can be seen twice or skipped across pages; a client that reloads from the first page is exact.
+- Answer: `{ now, timezone, spoilerFree, horizon, complete, items: [card], nextCursor }`.
+  - `horizon` (ms): the end of the near window (the collector's 72 hours, as `/front`). Items before it are `/front`'s
+    own cards (C-R `games[]`, each with its channels and recording state), still to start (`status: "scheduled"`, on air
+    before play included). The near window always wins: a game it holds is never also a schedule card.
+  - Items from `horizon` on come from season schedules, read once a day per follow (kept 24 hours).
+  - `complete`: false when a season schedule or calendar could not be read (ESPN failure), or a followed team's ESPN id is not known yet: those follows' items past the
+    horizon are missing until a later read works; the near window is always there. A client may say some games could
+    not be loaded.
+  - `nextCursor`: a string, or null on the last page.
+- Every item carries `source` (`"scoreboard"` | `"schedule"` | `"calendar"`) and `listed` (true when the guide lists
+  an airing: `channels` is not empty).
+- A `schedule` card (a followed team's game past the horizon) is a C-O card drawn like a future game: `id` (the id the
+  scoreboard gives the same game, `espn:<path>:<eventId>`, so a card keeps its identity as it enters the near window),
+  `league`, `start`, `end: null`, `status: "scheduled"`, `freshness: "unavailable"`, `title`, `competitors[]` (`name`,
+  `abbreviation`, `logo`, `homeAway`), `venue` or null, `followed`, `followedSides`, `competitionLogo`,
+  `channels: []`, `listed: false`; no `scores`, `situation`, `recording` or `will`. `timeValid: false` when ESPN gives
+  only the day (time to be decided): show the date only; absent when the time is known. Clients show date and time,
+  nothing else, until listings exist. Only games in a league the account follows in that sport (the near window holds
+  only those).
+- A `calendar` card (a followed driver's or player's series or tour: F1, IndyCar, NASCAR, tennis, golf) is one event of
+  the season's calendar: `id` `"cal:<league>:<espnId>"` (an entry ESPN gives no id: `"cal:<league>:d<YYYYMMDD>-<name>"`,
+  from its start and name), `league`, `title` (the event's name), `start`, `end` (its last day) or null,
+  `status: "scheduled"`, `competitors: []`, `venue` or null, `followed: true`, `competitionLogo`, `channels: []`,
+  `listed: false`. Once inside the horizon the near window's own cards (sessions, rounds) replace it.
+- A postponed or cancelled game leaves at the next daily read; until then it can show at its old time.
+- Recording from a `schedule` or `calendar` card is not offered in 3.14.0: the client waits for listings (`listed`).

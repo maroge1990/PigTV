@@ -51,6 +51,7 @@
     "sportPageNfl": true,
     "sportPages": true,
     "sportTeamIds": true,
+    "sportUpcoming": true,
     "sportsDashboard": false,
     "sportsEvents": true,
     "viewerConflict": true,

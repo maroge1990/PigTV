@@ -425,4 +425,4 @@ function withFacts(value, f = {}) { META.set(value, { cards: new Map(), ...f });
 /** Tests: forget everything. */
 function reset() { cache.reset(); teamsByCompetition.clear(); }
 
-module.exports = { withFacts, page, build, reset, facts, fetcher, tuning, TUNING, calendarOf, weekendIndex, sessionsOf, channelsForSessions, gridOf };
+module.exports = { withFacts, page, build, reset, facts, fetcher, tuning, TUNING, calendarOf, weekendIndex, sessionsOf, channelsForSessions, gridOf, raceName };

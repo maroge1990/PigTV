@@ -133,6 +133,8 @@ const APPLE_CLIENT_ROUTES = [
     ['GET', '/api/sports/dashboard'], ['GET', '/api/sports/preferences'], ['PUT', '/api/sports/preferences'], ['GET', '/api/sports/front'],
     // #21 (C-Z): the new Sport front page's banners.
     ['GET', '/api/sports/front/banners'],
+    // #437 (C-AC): Upcoming to the end of each followed season, paged.
+    ['GET', '/api/sports/upcoming'],
     // 0168 (C-K): licence reminders.
     ['GET', '/api/providers/reminders'],
     // 0218 (C-L, R3): watch a recording from the start while it records.
