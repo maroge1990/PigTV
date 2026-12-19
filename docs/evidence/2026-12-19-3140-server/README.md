@@ -31,5 +31,5 @@ open for T4 at the next race).
 
 ## Tests (WSL, Node 24)
 
-Full suite on 88f8f5bb: 3,629 of 3,636 pass; the failures are the known ones above. `verify-build.sh`: all checks pass.
+Full suite after the rebase onto 3.13.0 (4d988703): 3,649 of 3,655 pass; the failures are the known ones above. `verify-build.sh`: all checks pass.
 Mac gate (`scripts/mac-gate.sh --changed`): waiting for the Mac go.
