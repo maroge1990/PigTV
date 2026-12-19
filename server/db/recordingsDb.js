@@ -206,6 +206,19 @@ function initSchema() {
             rule_id INTEGER NOT NULL
         );
     `);
+    // Codex check on 1111 (high): the database itself drops the entry whenever a schedule's rule_id changes or the row
+    // goes, whoever writes it: an older build after a rollback too (a viewer's move clears rule_id; a later adoption
+    // stamps it again, which must not make the row the rule's own once more). Only this build's insert and its keeper
+    // hand-over (in one transaction) write an entry.
+    try {
+        db.exec(`
+            CREATE TRIGGER IF NOT EXISTS schedule_rule_made_owner AFTER UPDATE OF rule_id ON scheduled_recordings
+            WHEN NEW.rule_id IS NOT OLD.rule_id
+            BEGIN DELETE FROM schedule_rule_made WHERE schedule_id = NEW.id; END;
+            CREATE TRIGGER IF NOT EXISTS schedule_rule_made_gone AFTER DELETE ON scheduled_recordings
+            BEGIN DELETE FROM schedule_rule_made WHERE schedule_id = OLD.id; END;
+        `);
+    } catch (e) { /* a partial test db: with no entries an unfollow cancels nothing */ }
     // 0276: 'partial' (a file being written) or 'published' (a finished file under its final name, not
     // yet recorded in the database): see recordingOwners.
     try {

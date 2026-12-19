@@ -205,6 +205,7 @@ test('Codex on 1103 (high): a booking another account\'s rule still wants stays 
     await stopAll(ann);
     assert.equal(status(shared.id), 'scheduled', 'the game still records for Ben');
     assert.equal(scheduled.getById(shared.id).rule_id, benRule.body.id, 'Ben\'s rule\'s now');
+    assert.equal(madeBy(shared.id), benRule.body.id, 'made-by moves with it (Codex check on 1111: one transaction)');
     sportsEvents.reset();
     await rules.evaluate({ fresh: true });
     assert.equal(activeOfGame('espn:australian-football/afl:5').length, 1, 'one booking of the game after the next pass');
@@ -255,7 +256,21 @@ test('Codex R2 on 1106 (high): a viewer\'s booking taken by their own team rule 
     recordingsDb.initSchema();
     assert.equal(madeBy(beforeUpgrade), null);
     assert.equal(madeBy(afterRollback), null);
+    // Codex check on 1111 (high): a booking this build's rule pass made (the insert writes its made-by entry); during a
+    // rollback the viewer moves it (the older build clears rule_id) and the rule adopts it again (rule_id stamped back):
+    // the database drops the entry on the first change, so it is not the rule's own making any more
+    const insert = (title, at) => scheduled.create({ title, description: null, source_id: source.id, channel_item_id: 'pos_3',
+        channel_name: 'Fox Footy 3', channel_logo: null, program_start: at, program_end: at + 2 * H, pre_buffer_min: 0,
+        post_buffer_min: 0, created_by: viv.id, created_at: Date.now(), rule_id: vivRule.body.id }).id;
+    const movedBack = insert('Viv\'s rule\'s footy, moved', NOW + 21 * H);
+    const own = insert('Viv\'s rule\'s footy', NOW + 24 * H);
+    assert.deepEqual([madeBy(movedBack), madeBy(own)], [vivRule.body.id, vivRule.body.id]);
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ?').run(movedBack);
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET rule_id = ? WHERE id = ? AND rule_id IS NULL').run(vivRule.body.id, movedBack);
+    assert.equal(madeBy(movedBack), null, 'the move dropped it, and the adoption does not bring it back');
     await stopAll(viv);
+    assert.equal(status(movedBack), 'scheduled', 'the viewer\'s moved booking, adopted again by an older build, stays');
+    assert.equal(status(own), 'cancelled', 'the rule\'s own booking is cancelled');
     assert.equal(status(beforeUpgrade), 'scheduled', 'the booking adopted before 3.14.0 stays');
     assert.equal(status(afterRollback), 'scheduled', 'the booking adopted by an older build after a rollback stays');
 });

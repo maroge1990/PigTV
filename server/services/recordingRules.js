@@ -146,11 +146,15 @@ async function followsStopped(userId, now = Date.now()) {
             if (!live || !['scheduled', 'waiting'].includes(live.status) || live.cancelling || live.rule_id !== rule.id || !madeBy(s.id, rule.id)) continue;
             const keeper = othersOn.all(s.id, rule.id).find(o => wants(o, league));
             if (keeper) {
-                // still wanted: the booking becomes the keeper's (as if its rule had made it); this rule lets it go
-                db().prepare('UPDATE scheduled_recordings SET rule_id = ?, created_by = ? WHERE id = ? AND rule_id = ?')
-                    .run(keeper.id, keeper.created_by ?? null, s.id, rule.id);
-                db().prepare('UPDATE schedule_rule_made SET rule_id = ? WHERE schedule_id = ?').run(keeper.id, s.id);
-                db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?').run(rule.id, s.id);
+                // still wanted: the booking becomes the keeper's (as if its rule had made it); this rule lets it go. Codex
+                // check on 1111 (medium): owner, made-by and hit in one transaction (the rule_id change drops the made-by
+                // entry by trigger, written again for the keeper)
+                db().transaction(() => {
+                    if (!db().prepare('UPDATE scheduled_recordings SET rule_id = ?, created_by = ? WHERE id = ? AND rule_id = ?')
+                        .run(keeper.id, keeper.created_by ?? null, s.id, rule.id).changes) return;
+                    db().prepare('INSERT OR REPLACE INTO schedule_rule_made (schedule_id, rule_id) VALUES (?, ?)').run(s.id, keeper.id);
+                    db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?').run(rule.id, s.id);
+                })();
                 kept++;
                 continue;
             }
