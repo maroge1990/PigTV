@@ -459,8 +459,28 @@ function strayGroupCard(g, fixed = fixedCricketSeries()) {
     return CRICKET_GROUPS.includes(g.league) && fixed.has(/^espn:cricket\/(\d+):/.exec(g.id)?.[1]);
 }
 
+/**
+ * #425 (1.19.0): (game, side id) -> the side's ESPN dark-background badge from its league's kept roster (ESPN's /teams
+ * gives `logos` with a "dark" variant; a scoreboard gives only the default crest, black for some clubs), else null. Only
+ * an ESPN game's sides carry ESPN ids. `rosterOf(league)` (the worker passes sportsFixtures.teamsOf on its own read-only
+ * database; none: no change) is read once per league per call of buildDashboard.
+ */
+function darkLogos(rosterOf) {
+    const byLeague=new Map();
+    return (g,id)=>{
+        if(typeof rosterOf!=="function" || !id || typeof g.id!=='string' || !g.id.startsWith('espn:')) return null;
+        if(!byLeague.has(g.league)) {
+            let map=new Map();
+            try { map=new Map((rosterOf(g.league) || []).filter(t=>t?.id && t.logoDark && typeof t.logo==='string').map(t=>[String(t.id),t.logo])); }
+            catch { map=new Map(); }
+            byLeague.set(g.league,map);
+        }
+        return byLeague.get(g.league).get(String(id)) || null;
+    };
+}
+
 function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagues=null,follow=null,broadLeagues=new Set(),timezone:zone=timezone(),
-    keepFinishedToday=false,teams=null,spoilerFree,channelTimes=false,upcomingHours=0,endedEvents=[],guideCards=true,nations=[]}={}) {
+    keepFinishedToday=false,teams=null,spoilerFree,channelTimes=false,upcomingHours=0,endedEvents=[],guideCards=true,nations=[],rosterOf=null}={}) {
     const narrowed=new Set(nations);
     const prefs=store.preferences(userId),today=localDay(now,zone);
     const hidden=typeof spoilerFree==='boolean' ? spoilerFree : prefs.avoidSpoilers;
@@ -481,6 +501,7 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
     // on every card of a team with a result this account cannot see yet: a final the collector has seen (finishedAt)
     // that the delayed view does not show final (a score delay), wherever that game is (listed here or not)
     const heldTeams=heldTeamsOf(catalog,view.selected,view.finals || new Set());
+    const darkLogo=darkLogos(rosterOf);
     for(const g of catalog) {
         if(league && league!==g.league || leagues && !leagues.has(g.league) || strayGroupCard(g,fixedSeries)) continue;
         if(narrowed.has(g.league) && !isTournament(g) && !followMatchesFor(g,teams,listedBy,withheld).length) continue;
@@ -536,7 +557,8 @@ function buildDashboard(store,{now=Date.now(),userId,league=null,events=[],leagu
             competitionLogo:typeof g.competitionLogo==='string' && g.competitionLogo ? g.competitionLogo : null,
             // #334 (C-O additive): `abbreviation`, ESPN's team code, only when the catalogue has a plausible one.
             // L5 (C-O additive, 1.6.2): `shortName`, ESPN's short team name, only when the catalogue has one.
-            competitors:g.competitors.map(({id,name,logo,abbreviation,shortName,record})=>({id,name,logo,...(teamCode(abbreviation) ? {abbreviation:teamCode(abbreviation)} : {}),
+            // #425 (1.19.0): a side's badge is its league roster's dark-background variant when the roster has one
+            competitors:g.competitors.map(({id,name,logo,abbreviation,shortName,record})=>({id,name,logo:darkLogo(g,id) || logo,...(teamCode(abbreviation) ? {abbreviation:teamCode(abbreviation)} : {}),
                 ...(typeof shortName==='string' && shortName.trim() ? {shortName:shortName.trim().slice(0,40)} : {}),
                 ...(recordShown && typeof record==='string' && record && !heldTeams.has(teamKey(g,id)) ? {record} : {})})),
             status:projectedState, ...(fresh && selected.data.breakLabel ? {breakLabel:selected.data.breakLabel}:{}),

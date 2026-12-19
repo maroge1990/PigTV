@@ -11,7 +11,9 @@ parentPort.on('message', ({ id, eventsBody, options }) => {
         const { events } = JSON.parse(Buffer.from(eventsBody).toString('utf8'));
         const source = options.schedule ? require('./sportsFixtures').scheduleStore(db, options.leagues || new Set())
             : store || (store = createStore(db, { readOnly: true }));
-        const response = buildDashboard(source, { ...options, events });
+        // #425 (1.19.0): the league rosters (their dark-background badges) from this worker's own read-only database
+        const rosterOf = league => require('./sportsFixtures').teamsOf(league, db);
+        const response = buildDashboard(source, { ...options, events, rosterOf });
         parentPort.postMessage({ id, response });
     } catch { parentPort.postMessage({ id, error: true }); }
 });

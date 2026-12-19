@@ -1,5 +1,5 @@
 const { isCricket, CRICKET_GROUPS } = require('./sportCatalog'); // #195: every cricket league, not only internationals
-const { cricketGroupOf, leagueLogo } = require('./sportsFixturesEspn');
+const { cricketGroupOf, leagueLogo, darkTeamLogo } = require('./sportsFixturesEspn');
 /** Dashboard-only ESPN adapter. Never changes the fixture/live-replay classifier. */
 const { f1Session } = require('./sportsFixtures');
 const { fetchFeed } = require('./sportFetch');
@@ -90,8 +90,9 @@ function normalize(json, league, source) {
                 ...(text(t.team.abbreviation, 12) ? { abbreviation: text(t.team.abbreviation, 12) } : {}),
                 // L5 (C-O additive, 1.6.2): ESPN's short team name ("Eagles", "Man City"); absent when ESPN gives none
                 ...(text(t.team.shortDisplayName, 40) ? { shortName: text(t.team.shortDisplayName, 40) } : {}),
-                // #223: a team schedule's competitors carry `logos`, not `logo`
-                logo: logo(t.team.logo) || (Array.isArray(t.team.logos) ? logo(t.team.logos[0]?.href) : null),
+                // #223: a team schedule's competitors carry `logos`, not `logo`. #425 (1.19.0): ESPN's dark-background
+                // variant first when `logos` has one (a scoreboard's `logo` is the default crest, black for some clubs)
+                logo: darkTeamLogo(t.team) || logo(t.team.logo) || (Array.isArray(t.team.logos) ? logo(t.team.logos[0]?.href) : null),
                 // O4 (C-O/C-R additive): ESPN's own record line ("7-6"), absent when ESPN gives none
                 ...(recordOf(t) ? { record: recordOf(t) } : {})
             }));

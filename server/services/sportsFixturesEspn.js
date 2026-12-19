@@ -45,8 +45,24 @@ function datesFor(fromMs, toMs) {
     return out;
 }
 
-/** #213: a team's ESPN badge (`logo`, else the first of `logos`), only an https a.espncdn.com address; else null. */
+/**
+ * #425 (1.19.0): a team's ESPN badge for a dark surface: the `logos` entry ESPN marks `rel` "dark" (a crest drawn for dark
+ * backgrounds: Swansea's black crest gets a light outline) when it gives one, else null. Only an https a.espncdn.com address.
+ */
+function darkTeamLogo(team) {
+    const dark = (Array.isArray(team?.logos) ? team.logos : [])
+        .find(l => l && typeof l.href === 'string' && Array.isArray(l.rel) && l.rel.includes('dark'));
+    if (!dark) return null;
+    try { const u = new URL(dark.href); return u.protocol === 'https:' && u.hostname === 'a.espncdn.com' ? u.href : null; } catch { return null; }
+}
+
+/**
+ * #213: a team's ESPN badge (`logo`, else the first of `logos`), only an https a.espncdn.com address; else null.
+ * #425 (1.19.0): ESPN's dark-background variant first, where `logos` has one (every card and tile is a dark surface).
+ */
 function teamLogo(team) {
+    const dark = darkTeamLogo(team);
+    if (dark) return dark;
     for (const v of [team.logo, Array.isArray(team.logos) ? team.logos[0]?.href : null]) {
         if (typeof v !== 'string') continue;
         try { const u = new URL(v); if (u.protocol === 'https:' && u.hostname === 'a.espncdn.com') return u.href; } catch { /* not a URL */ }
@@ -77,7 +93,9 @@ function teamFields(team) {
         name: typeof team.name === 'string' ? team.name : null,
         location: typeof team.location === 'string' ? team.location : null,
         abbreviation: typeof team.abbreviation === 'string' ? team.abbreviation : null,
-        logo: teamLogo(team)
+        logo: teamLogo(team),
+        // #425 (1.19.0): the badge is ESPN's dark-background variant (the dashboard prefers it to a scoreboard's default)
+        ...(darkTeamLogo(team) ? { logoDark: true } : {})
     };
     return out.displayName || out.shortDisplayName || out.name || out.abbreviation ? out : null;
 }
@@ -234,4 +252,4 @@ async function discoverCricketSeries({ timeoutMs = TIMEOUT_MS } = {}) {
     return { ok: true, series: out, complete: true };
 }
 
-module.exports = { name: 'espn', leagueLogo, getJson, fetchScoreboard, fetchTeams, discoverCricketSeries, cricketGroupOf, datesFor, recordsFromScoreboard, teamsFromScoreboard };
+module.exports = { name: 'espn', leagueLogo, teamLogo, darkTeamLogo, getJson, fetchScoreboard, fetchTeams, discoverCricketSeries, cricketGroupOf, datesFor, recordsFromScoreboard, teamsFromScoreboard };
