@@ -273,16 +273,17 @@ function soundTeams(roster) {
 
 /**
  * Codex R2 on 1.19.0: the (ESPN id, name) pairs soundTeams leaves out of `roster`, as a test `(id, name) -> boolean`.
- * A game side or catalogue entry with that id under that name (ESPN's GCFC "Sydney Swans") takes no badge from anywhere;
- * the same id under its own name (Gold Coast Suns) is untouched.
+ * A game side or catalogue entry with that id under that name or short name (ESPN's GCFC "Sydney Swans", "Swans") takes no
+ * badge from anywhere; the same id under its own name (Gold Coast Suns) is untouched.
  */
 function misnamed(roster) {
     const { personKey } = require('./textFold');
     const kept = new Set(soundTeams(roster));
     const keys = new Set();
     for (const t of Array.isArray(roster) ? roster : []) {
-        if (t && typeof t === 'object' && !kept.has(t) && t.id !== undefined && t.id !== null && typeof t.displayName === 'string')
-            keys.add(`${t.id}\n${personKey(t.displayName)}`);
+        if (!t || typeof t !== 'object' || kept.has(t) || t.id === undefined || t.id === null) continue;
+        // Codex R2 fix check: its short name too (the old migration matched names by either; ESPN sides use both)
+        for (const n of [t.displayName, t.shortDisplayName]) if (typeof n === 'string' && personKey(n)) keys.add(`${t.id}\n${personKey(n)}`);
     }
     return (id, name) => keys.size > 0 && id !== undefined && id !== null && typeof name === 'string'
         && keys.has(`${id}\n${personKey(name)}`);

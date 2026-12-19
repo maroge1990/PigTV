@@ -824,3 +824,25 @@ test('Codex R2 #430: a follow tile takes no badge from a catalogue side under th
         { ...side('19', 'Gold Coast Suns', 'Suns'), logo: R1_SUNS }, side('4', 'Collingwood', 'Pies'))] };
     assert.equal(load('services/sportFront').followLogos(suns)(['AFL'], 'Gold Coast Suns'), load('services/logoCache').registerLogo(R1_SUNS));
 });
+
+// Codex R2 fix check (medium): the misnamed-entry test knew only ESPN's display name, but the old migration matched a
+// follow by the short name too ("Swans"), and game sides carry either. Fails before the fix: a legacy "Swans" follow keeps
+// its inferred id 19, and a catalogue side "Swans" with id 19 lends the Gold Coast crest.
+test('Codex R2 fix check #430: the misnamed entry is caught under its short name too; the id under its own name is not', async () => {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM recording_rules').run();
+    r1Roster();
+    const swans = { sport: 'Australian football', leagues: ['AFL'], teams: ['Swans'] };
+    prefs.setFollows(user.id, { sports: [swans] });
+    d.prepare('UPDATE sport_follows SET value = ? WHERE user_id = ?').run(JSON.stringify({ sports: [{ ...swans,
+        teamIds: [{ name: 'Swans', espnId: '9', league: 'AFL' }, { name: 'Swans', espnId: '19', league: 'AFL' }] }] }), user.id);
+    await teamIds.migrate({ db: d, log: () => {} });
+    assert.deepEqual(JSON.parse(prefs.readRow(d, user.id)).sports[0].teamIds.map(t => t.espnId), ['9']);
+    const store = { catalog: () => [game('espn:australian-football/afl:902', 'AFL', NOW - 2 * 24 * H,
+        { ...side('19', 'Swans', 'Swans'), logo: R1_SUNS }, side('4', 'Collingwood', 'Pies'))] };
+    assert.equal(load('services/sportFront').followLogos(store)(['AFL'], 'Swans'), load('services/logoCache').registerLogo(R1_SWANS));
+    const misnamed = load('services/sportsFixtures').misnamed(JSON.parse(d.prepare('SELECT data FROM sport_fixture_teams WHERE league = ?').get('AFL').data));
+    assert.equal(misnamed('19', 'Swans'), true);
+    assert.equal(misnamed('19', 'Gold Coast Suns'), false);
+    assert.equal(misnamed('9', 'Swans'), false);
+});
