@@ -297,10 +297,11 @@ test('recordings: a finished and a recording-in-progress row; the schedule list 
     const cricket = channelOf('AU| FOX CRICKET HD');
     // 1.3.1 (C-M `teams`): the two sides saved for the game the sport schedule and recording below are made for (as
     // recordingRows.withTeams saves them from the collector's catalogue; kept out of the catalogue, so the front page is as before)
-    // #448 (3.15.0): with the game's league and a side's colours, as withTeams keeps them
-    sqlite.getDb().prepare('INSERT OR REPLACE INTO sport_game_teams (game_id, teams, saved_at, league) VALUES (?, ?, ?, ?)').run('espn:australian-football/afl:9',
-        JSON.stringify([{ name: 'Brisbane Lions', logo: 'https://a.espncdn.com/i/teamlogos/afl/500/4.png', color: '7c003e', alternateColor: 'fdbe57' },
-            { name: 'Geelong Cats', logo: null }]), Date.now(), 'AFL');
+    sqlite.getDb().prepare('INSERT OR REPLACE INTO sport_game_teams (game_id, teams, saved_at) VALUES (?, ?, ?)').run('espn:australian-football/afl:9',
+        JSON.stringify([{ name: 'Brisbane Lions', logo: 'https://a.espncdn.com/i/teamlogos/afl/500/4.png' }, { name: 'Geelong Cats', logo: null }]), Date.now());
+    // #448 (3.15.0): the game's league and a side's colours, as withTeams keeps them (sport_game_meta)
+    sqlite.getDb().prepare('INSERT OR REPLACE INTO sport_game_meta (game_id, league, sides, saved_at) VALUES (?, ?, ?, ?)').run('espn:australian-football/afl:9',
+        'AFL', JSON.stringify([{ name: 'Brisbane Lions', color: '7c003e', alternateColor: 'fdbe57' }]), Date.now());
     const schedule = (ch, title) => call('POST', '/api/recordings/schedule', { body: { sourceId: source.id, channelItemId: ch.item_id,
         channelName: ch.name, title, programStart: start, programEnd: end } });
     const first = await schedule(footy, 'AFL: Collingwood v Carlton (golden)');
@@ -433,6 +434,7 @@ test('follows, catalog, names, suggestions and the front page (sports, follows, 
     const final = s => game('espn:football/nfl:405', 'NFL', now - 5 * H, [packers, team('16', 'Vikings')], s);
     dashboard.store().ingest([final(liveSnap(['14', '10']))], now - 4 * H);
     // #450 (3.15.0): the Packers rule (made above) names its team's next game, now that its maker follows the NFL
+    dashboard.store().ingest([game('espn:football/nfl:407', 'NFL', now + 50 * H, [team('8', 'Detroit Lions'), packers], scheduledSnap)], now - 100000);
     const nextRules = await get('recordings-rules-next', '/api/recordings/rules');
     assert.ok(nextRules.some(r => r.kind === 'team' && r.nextGame && typeof r.nextGame.gameId === 'string'), 'a team rule with its next game');
     dashboard.store().ingest([final({ state: 'finished', progress: { clock: '0:00', period: 4 }, scores: ['27', '20'], situation: null })], now - 3 * H);

@@ -275,11 +275,10 @@ function initSchema() {
     // 1.3.1 (C-M `teams`): a recorded game's two sides, saved from the score catalogue while it still holds the game, so
     // the recording keeps its teams and badges after the catalogue prunes it (8 days). A new table: older builds ignore it.
     db.exec(`CREATE TABLE IF NOT EXISTS sport_game_teams (game_id TEXT PRIMARY KEY, teams TEXT NOT NULL, saved_at INTEGER NOT NULL)`);
-    // #448 (3.15.0): the game's league (the C-R card's), kept with its sides so a recording keeps its competition, line art
-    // and sport after the catalogue prunes the game. Additive: older builds ignore it.
-    try {
-        db.exec('ALTER TABLE sport_game_teams ADD COLUMN league TEXT');
-    } catch (e) { /* already present */ }
+    // #448 (3.15.0): a recorded game's league (the C-R card's) and its sides' colours, kept so a recording keeps its
+    // competition, line art and team colours after the catalogue prunes the game. Its own table (Codex 3.15.0 round 1):
+    // older builds rewrite sport_game_teams without them, and never touch this one, so a rollback loses nothing.
+    db.exec(`CREATE TABLE IF NOT EXISTS sport_game_meta (game_id TEXT PRIMARY KEY, league TEXT, sides TEXT NOT NULL, saved_at INTEGER NOT NULL)`);
 
     // #345: a recording keeps its schedule's game (the schedule can be dismissed, the recording survives). One-time and
     // idempotent: fills only the rows that have none; after both columns exist. Fail-safe (some tests open a partial db).

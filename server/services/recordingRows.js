@@ -76,33 +76,42 @@ function withEndView(rows) {
  * catalogue prunes a game 8 days on, a recording outlives it). Codex 1.3.1 round 1: a copy is saved only when it changed,
  * every change in one transaction, and a failed save still answers with the sides found. Never throws.
  * #448 (3.15.0, C-M additive): a side also carries `color` / `alternateColor` (six hex, as C-R `competitors[]`) when known,
- * and every row `league` (the C-R card's `league`) and `sport` (its catalogue sport), null when unknown; both kept with
- * the sides, so a Catch up card keeps its team colours, line art and competition once the catalogue prunes the game.
+ * and every row `league` (the C-R card's `league`) and `sport` (its catalogue sport), null when unknown. Both are kept in
+ * `sport_game_meta`, a table older builds never write (Codex 3.15.0 round 1: a rollback rewrites `sport_game_teams`
+ * without them), so a Catch up card keeps its colours, line art and competition once the catalogue prunes the game; the
+ * sides' saved copy in `sport_game_teams` is exactly what older builds save.
  */
 /** #448: a team colour as C-R gives it (six lowercase hex, no '#'), else null. */
 const hex = (v) => (typeof v === 'string' && /^[0-9a-f]{6}$/.test(v) ? v : null);
+const COLOURS = ['color', 'alternateColor'];
+/** #448: the side of `held` that is `side`: by id, else by a name only one side has (as a badge is kept). */
+const sameSide = (side, held) => {
+    const byId = side.id && (held || []).find(t => t.id === side.id);
+    if (byId) return byId;
+    const named = (held || []).filter(t => t.name === side.name && !(t.id && side.id));
+    return named.length === 1 ? named[0] : null;
+};
 
 function withTeams(rows) {
     const ids = [...new Set(rows.map(r => r.gameId).filter(id => typeof id === 'string' && id))];
-    const answer = new Map(), leagues = new Map();
+    const answer = new Map(), leagues = new Map(), colours = new Map();
     let db = null;
     try { db = ids.length ? getDb() : null; } catch (e) { db = null; }
     if (db) {
         const marks = list => list.map(() => '?').join(',');
         const read = (sql, args) => { try { return db.prepare(sql).all(...args); } catch (e) { return []; } };
-        const saved = new Map(), savedLeague = new Map();
-        // #448: the league column is 3.15.0's; a table without it (before initSchema ran) is read as before
-        let leagueColumn = true;
-        let savedRows;
-        try { savedRows = db.prepare(`SELECT game_id, teams, league FROM sport_game_teams WHERE game_id IN (${marks(ids)})`).all(...ids); } catch (e) {
-            leagueColumn = false;
-            savedRows = read(`SELECT game_id, teams FROM sport_game_teams WHERE game_id IN (${marks(ids)})`, ids);
-        }
-        for (const r of savedRows) {
+        const saved = new Map();
+        for (const r of read(`SELECT game_id, teams FROM sport_game_teams WHERE game_id IN (${marks(ids)})`, ids)) {
             let teams = null;
             try { teams = JSON.parse(r.teams); } catch (e) { teams = null; }
             if (Array.isArray(teams) && teams.length === 2 && teams.every(t => t && typeof t.name === 'string' && t.name)) saved.set(r.game_id, teams);
-            if (typeof r.league === 'string' && r.league) savedLeague.set(r.game_id, r.league);
+        }
+        // #448: the league and side colours kept for each game (sport_game_meta; absent before 3.15.0's initSchema)
+        const meta = new Map();
+        for (const r of read(`SELECT game_id, league, sides FROM sport_game_meta WHERE game_id IN (${marks(ids)})`, ids)) {
+            let sides = [];
+            try { sides = JSON.parse(r.sides || '[]'); } catch (e) { sides = []; }
+            meta.set(r.game_id, { league: typeof r.league === 'string' && r.league ? r.league : null, sides: Array.isArray(sides) ? sides.filter(s => s && typeof s.name === 'string') : [] });
         }
         const current = new Map(), second = new Map(); // second: what the other source holds of a game missing a badge
         const leagueNow = new Map(); // #448: the league a current source gives each game (also one without two sides)
@@ -110,9 +119,11 @@ function withTeams(rows) {
             if (typeof league === 'string' && league && !leagueNow.has(id)) leagueNow.set(id, league);
             if (second.has(id) || !Array.isArray(sides) || sides.length !== 2 || !sides.every(c => c && typeof c.name === 'string' && c.name)) return;
             (current.has(id) ? second : current).set(id, sides.map(c => ({ ...(c.id ? { id: String(c.id) } : {}), name: c.name, logo: typeof c.logo === 'string' && c.logo ? c.logo : null,
-                ...(hex(c.color) ? { color: hex(c.color) } : {}), ...(hex(c.alternateColor) ? { alternateColor: hex(c.alternateColor) } : {}) })));
+                ...Object.fromEntries(COLOURS.filter(k => hex(c[k])).map(k => [k, hex(c[k])])) })));
         };
-        const wanting = () => ids.filter(id => !current.has(id) || current.get(id).some(t => !t.logo));
+        // (Codex 3.15.0 round 1) a side without a colour also asks the other source, unless the saved copy has it
+        const colourless = (id, t) => COLOURS.some(k => !t[k] && !hex(sameSide(t, meta.get(id)?.sides)?.[k]));
+        const wanting = () => ids.filter(id => !current.has(id) || current.get(id).some(t => !t.logo || colourless(id, t)));
         const fromCatalogue = () => {
             const unheld = wanting();
             if (!unheld.length) return;
@@ -138,19 +149,13 @@ function withTeams(rows) {
         let frozen = false;
         try { frozen = !require('./sportsDashboard').collectorEnabled() && require('./sportsFixtures').enabled(); } catch (e) { frozen = false; }
         for (const source of frozen ? [fromFixtures, fromCatalogue] : [fromCatalogue, fromFixtures]) source();
-        // #448: a game no source was read for (its sides all held already) still wants its league
-        const leagueless = ids.filter(id => !leagueNow.has(id) && !savedLeague.has(id));
+        // #448: a game no source was read for (its sides held already) still wants its league
+        const leagueless = ids.filter(id => !leagueNow.has(id) && !meta.get(id)?.league);
         if (leagueless.length) {
             for (const r of read(`SELECT id, league FROM sports_dashboard_catalog WHERE id IN (${marks(leagueless)})`, leagueless)) take(r.id, null, r.league);
         }
-        // #448: a colour the feed drops later stays, as a badge does (the same side by id, else by a name only one has)
-        const keptColour = (side, held, key) => {
-            const byId = side.id && held?.find(t => t.id === side.id);
-            if (byId) return hex(byId[key]);
-            const named = (held || []).filter(t => t.name === side.name && !(t.id && side.id));
-            return named.length === 1 ? hex(named[0][key]) : null;
-        };
         const changed = [];
+        const metaChanged = [];
         for (const id of ids) {
             const now = current.get(id), before = saved.get(id);
             // a side is the same team by its id, whatever its place or name now; without ids, by a name only one side has
@@ -160,40 +165,47 @@ function withTeams(rows) {
                 const named = (held || []).filter(t => t.name === side.name && !(t.id && side.id));
                 return named.length === 1 ? named[0].logo || null : null;
             };
-            const colours = (t) => {
+            const plain = (t) => ({ ...(t.id ? { id: t.id } : {}), name: t.name, logo: t.logo ?? null });
+            const teams = now ? now.map(t => plain({ ...t, logo: t.logo || kept(t, before) || kept(t, second.get(id)) })) : before;
+            // #448: the league from a current source, else the kept one; each side's colours from the current source, the
+            // other source, else the kept copy (a colour the feed drops later stays, as a badge does)
+            const held = meta.get(id);
+            const league = leagueNow.get(id) || held?.league || null;
+            if (league) leagues.set(id, league);
+            const sideColours = (teams || []).map((t, i) => {
+                const fromNow = now ? now[i] : null;
                 const out = {};
-                for (const key of ['color', 'alternateColor']) {
-                    const v = hex(t[key]) || keptColour(t, before, key) || keptColour(t, second.get(id), key);
-                    if (v) out[key] = v;
+                for (const k of COLOURS) {
+                    const v = hex(fromNow?.[k]) || hex(sameSide(t, second.get(id))?.[k]) || hex(sameSide(t, held?.sides)?.[k]);
+                    if (v) out[k] = v;
                 }
                 return out;
-            };
-            const teams = now ? now.map(t => ({ ...t, logo: t.logo || kept(t, before) || kept(t, second.get(id)), ...colours(t) })) : before;
-            const league = leagueNow.get(id) || savedLeague.get(id) || null;
-            if (league) leagues.set(id, league);
+            });
+            if (teams) colours.set(id, sideColours);
+            const sidesToKeep = (teams || []).map((t, i) => ({ ...(t.id ? { id: t.id } : {}), name: t.name, ...sideColours[i] }));
+            const keep = { league: league || null, sides: sidesToKeep.filter(s => COLOURS.some(k => s[k])) };
+            if ((keep.league || keep.sides.length) && JSON.stringify(keep) !== JSON.stringify(held ? { league: held.league, sides: held.sides } : null)) metaChanged.push([id, keep]);
             if (!teams) continue;
             answer.set(id, teams);
-            const newLeague = leagueColumn && league && league !== savedLeague.get(id);
-            if ((now && JSON.stringify(teams) !== JSON.stringify(before)) || newLeague) changed.push([id, teams, league]);
+            if (now && JSON.stringify(teams) !== JSON.stringify(before)) changed.push([id, teams]);
+        }
+        if (metaChanged.length) {
+            try {
+                const save = db.prepare('INSERT OR REPLACE INTO sport_game_meta (game_id, league, sides, saved_at) VALUES (?, ?, ?, ?)');
+                db.transaction(() => { for (const [id, keep] of metaChanged) save.run(id, keep.league, JSON.stringify(keep.sides), Date.now()); })();
+            } catch (e) { /* not kept (no table yet): answered all the same, kept on a later list */ }
         }
         if (changed.length) {
             try {
-                const save = leagueColumn
-                    ? db.prepare('INSERT OR REPLACE INTO sport_game_teams (game_id, teams, saved_at, league) VALUES (?, ?, ?, ?)')
-                    : db.prepare('INSERT OR REPLACE INTO sport_game_teams (game_id, teams, saved_at) VALUES (?, ?, ?)');
-                db.transaction(() => {
-                    for (const [id, teams, league] of changed) {
-                        if (leagueColumn) save.run(id, JSON.stringify(teams), Date.now(), league || savedLeague.get(id) || null);
-                        else save.run(id, JSON.stringify(teams), Date.now());
-                    }
-                })();
+                const save = db.prepare('INSERT OR REPLACE INTO sport_game_teams (game_id, teams, saved_at) VALUES (?, ?, ?)');
+                db.transaction(() => { for (const [id, teams] of changed) save.run(id, JSON.stringify(teams), Date.now()); })();
             } catch (e) { /* not saved: answered all the same, saved on a later list */ }
         }
     }
     // every badge of the list through the logo cache at once (one write for all the new ones); one that could not be
     // registered is null, never the feed's address
-    const views = new Map([...answer].map(([id, teams]) => [id, teams.map(t => ({ name: t.name, logo: typeof t.logo === 'string' && t.logo ? t.logo : null,
-        ...(hex(t.color) ? { color: hex(t.color) } : {}), ...(hex(t.alternateColor) ? { alternateColor: hex(t.alternateColor) } : {}) }))]));
+    const views = new Map([...answer].map(([id, teams]) => [id, teams.map((t, i) => ({ name: t.name, logo: typeof t.logo === 'string' && t.logo ? t.logo : null,
+        ...((colours.get(id) || [])[i] || {}) }))]));
     try { require('./logoCache').applyLogoCache([...views.values()].flat()); } catch (e) { /* the names stay */ }
     for (const side of [...views.values()].flat()) if (side.logo && !side.logo.startsWith('/api/logo/')) side.logo = null;
     let sportOf = () => null;

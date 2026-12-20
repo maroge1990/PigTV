@@ -266,3 +266,49 @@ test("#448: a race with no two sides names its league while the catalogue holds 
     assert.equal(row.league, "F1");
     assert.equal(row.sport, "Motorsport");
 });
+
+// Codex 3.15.0 round 1 (medium): 3.14.0 rewrites sport_game_teams without colours or a league whenever it lists a game
+// the catalogue still holds; a rollback then re-upgrade lost them. They are kept in their own table, which it never writes.
+test("#448 (Codex): a rollback that rewrites the sides' saved copy loses neither the league nor the colours", async () => {
+    const { getDb } = load("db/sqlite");
+    const db = getDb();
+    load("services/sportsDashboardStore").initSchema(db);
+    __resetInitForTests(); initSchema();
+    const GAME = "espn:football/nfl:401873777";
+    db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
+        .run(GAME, "NFL", inOneHour, JSON.stringify({ id: GAME, league: "NFL", start: inOneHour, competitors: [
+            { id: "22", name: "Arizona Cardinals", logo: null, color: "a40227" }, { id: "20", name: "New York Jets", logo: null }] }), Date.now());
+    const s = await schedule({ gameId: GAME });
+    const row = () => engine.listScheduled().find(x => x.id === s.id);
+    assert.equal(row().teams[0].color, "a40227");
+    // what 3.14.0's list writes for the game (its own shape: no colours, no league)
+    db.prepare("INSERT OR REPLACE INTO sport_game_teams (game_id, teams, saved_at) VALUES (?, ?, ?)").run(GAME,
+        JSON.stringify([{ id: "22", name: "Arizona Cardinals", logo: null }, { id: "20", name: "New York Jets", logo: null }]), Date.now());
+    db.prepare("DELETE FROM sports_dashboard_catalog WHERE id = ?").run(GAME); // pruned
+    assert.equal(row().league, "NFL");
+    assert.equal(row().teams[0].color, "a40227");
+    const saved = JSON.parse(db.prepare("SELECT teams FROM sport_game_teams WHERE game_id = ?").get(GAME).teams);
+    assert.ok(saved.every(t => !("color" in t)), "the sides' copy stays as older builds save it");
+});
+
+// Codex 3.15.0 round 1 (medium): with both badges from the preferred source the other was never read, so its colours
+// were never taken.
+test("#448 (Codex): colours the preferred source lacks are taken from the other, though both badges are known", async () => {
+    const { getDb } = load("db/sqlite");
+    const db = getDb();
+    load("services/sportsDashboardStore").initSchema(db);
+    __resetInitForTests(); initSchema();
+    const url = id => `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png`;
+    const GAME = "espn:soccer/eng.1:9448";
+    // the catalogue (preferred with scores on) has both badges but no colours; the fixture schedule has the colours
+    db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)").run(GAME, "EPL", inOneHour,
+        JSON.stringify({ id: GAME, league: "EPL", start: inOneHour, competitors: [{ id: "31", name: "Spurs", logo: url("31") },
+            { id: "32", name: "Villa", logo: url("32") }] }), Date.now());
+    db.prepare("INSERT OR REPLACE INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)").run("EPL", "9448", inOneHour,
+        JSON.stringify({ id: "9448", source: "soccer/eng.1", start: inOneHour, teams: [{ id: "31", displayName: "Spurs", logo: null, color: "132257" },
+            { id: "32", displayName: "Villa", logo: null, color: "670e36", alternateColor: "95bfe5" }] }), Date.now());
+    const s = await schedule({ gameId: GAME });
+    const teams = engine.listScheduled().find(x => x.id === s.id).teams;
+    assert.ok(teams.every(t => /^\/api\/logo\//.test(t.logo)), "the catalogue's badges");
+    assert.deepEqual(teams.map(t => [t.color, t.alternateColor ?? null]), [["132257", null], ["670e36", "95bfe5"]], "the fixture's colours");
+});
