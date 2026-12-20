@@ -456,3 +456,30 @@ test('Codex round 2 (medium): a schedule check cut short by its deadline answers
         assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM recording_rules WHERE game_id = ?').get(gid).n, 0, 'no rule saved');
     } finally { banners.scheduleGame = original; }
 });
+
+// #450 (3.15.0): production's Arizona Cardinals rule said "No upcoming games" while the team's next game was booked by a
+// one-game rule made earlier (the schedule was that rule's, so the team rule had none of its own). A team rule now names
+// its team's next game and whether anything books it.
+test('#450: a team rule names its next game, unbooked, then booked by another rule\'s schedule', async () => {
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Hawthorn'] }] });
+    dashboard.store().ingest([game('espn:australian-football/afl:450', 'AFL', NOW + 10 * H, 'Sydney', 'Hawthorn'),
+        game('aflw:450', 'AFLW', NOW + 9 * H, 'Hawthorn', 'Sydney')], NOW - 500);
+    const made = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Hawthorn', sport: 'Australian football' });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const rule = async () => (await call('GET', '/api/recordings/rules')).body.find(r => r.id === made.body.id);
+    assert.deepEqual((await rule()).nextGame, { gameId: 'espn:australian-football/afl:450', start: NOW + 10 * H, booked: false },
+        'the AFL game (no airing yet, so nothing booked), never the AFLW one the maker does not follow');
+    assert.equal((await rule()).upcoming, 0);
+    const engine = load('services/recordingEngine');
+    const s = await engine.scheduleFromProgram({ sourceId: source.id, channelItemId: 'pos_2', channelName: 'Fox Footy 2', title: 'Sydney v Hawthorn',
+        programStart: NOW + 10 * H, programEnd: NOW + 13 * H, gameId: 'espn:australian-football/afl:450' });
+    assert.deepEqual((await rule()).nextGame, { gameId: 'espn:australian-football/afl:450', start: NOW + 10 * H, booked: true },
+        'booked by a schedule that is not the team rule\'s');
+    assert.equal((await rule()).upcoming, 0, 'the rule\'s own count is unchanged');
+    await engine.cancelScheduled(s.id);
+    assert.equal((await rule()).nextGame.booked, false, 'a cancelled schedule books nothing');
+    prefs.setFollows(user.id, { sports: [] });
+    assert.equal((await rule()).nextGame, null, 'dormant: its maker follows none of the sport\'s competitions');
+    const others = (await call('GET', '/api/recordings/rules')).body.filter(r => r.kind !== 'team');
+    assert.ok(others.every(r => !('nextGame' in r)), 'team rules only');
+});

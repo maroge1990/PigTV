@@ -64,6 +64,11 @@
     "route": "/api/recordings/rules",
     "status": 200
   },
+  "recordings-rules-next": {
+    "method": "GET",
+    "route": "/api/recordings/rules",
+    "status": 200
+  },
   "recordings-schedule": {
     "method": "POST",
     "route": "/api/recordings/schedule",

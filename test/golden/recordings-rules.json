@@ -49,6 +49,7 @@
     "kind": "team",
     "match": "Green Bay Packers",
     "newOnly": false,
+    "nextGame": null,
     "postBufferMin": null,
     "preBufferMin": null,
     "sourceId": null,

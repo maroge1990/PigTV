@@ -1362,6 +1362,11 @@ account follows nothing; only the server's owner (its first admin account) takes
     request without `espnId` is answered by a rule that books by name, never by a one-team rule. Rules answer `espnId` and
     `espnLeague` (strings or null; set only on a rule that books by that id) and `dormant` (boolean) for `kind: "team"`: `dormant` is true while the rule's maker follows none
     of its sport's competitions, when it books nothing (C-M); an app shows another account's dormant rule as no rule.
+    Since 3.15.0 (#450, additive) a `kind: "team"` rule also answers `nextGame`: `{ gameId, start, booked }` or null, the
+    team's soonest catalogue game (a C-R card `id`, `start` in ms) in the competitions the rule books from now (null while
+    dormant), not finished, called off or more than 12 h under way; `booked` is true when any active schedule (this rule's,
+    another rule's or a viewer's) records that game. A booking made by another rule (a one-game rule from Record on the
+    game) is not the team rule's, so its own bookings can be none while `booked` is true. Decode it as optional.
   - The server adds ids to older follows and team rules at start-up where a roster names exactly the team (a follow:
     every team of that name in its followed leagues; a rule: only a name that is one team, when no other rule of the
     sport has the id); the names stay. An inferred rule id is kept on the server only (the rule answers `espnId: null`

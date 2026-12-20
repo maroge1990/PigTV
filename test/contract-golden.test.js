@@ -432,6 +432,9 @@ test('follows, catalog, names, suggestions and the front page (sports, follows, 
     ], now - 100000);
     const final = s => game('espn:football/nfl:405', 'NFL', now - 5 * H, [packers, team('16', 'Vikings')], s);
     dashboard.store().ingest([final(liveSnap(['14', '10']))], now - 4 * H);
+    // #450 (3.15.0): the Packers rule (made above) names its team's next game, now that its maker follows the NFL
+    const nextRules = await get('recordings-rules-next', '/api/recordings/rules');
+    assert.ok(nextRules.some(r => r.kind === 'team' && r.nextGame && typeof r.nextGame.gameId === 'string'), 'a team rule with its next game');
     dashboard.store().ingest([final({ state: 'finished', progress: { clock: '0:00', period: 4 }, scores: ['27', '20'], situation: null })], now - 3 * H);
     const nfln = channelOf('US| NFL NETWORK HD');
     const guideEvents = [

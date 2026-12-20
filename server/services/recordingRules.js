@@ -183,7 +183,34 @@ function calledOff(gameId) {
     try { return ['cancelled', 'postponed'].includes(require('./sportsDashboard').store().latest(gameId)?.data?.state); } catch (e) { return false; }
 }
 
-function shape(r) {
+/**
+ * #450 (3.15.0, C-M additive): a team rule's next game, so Recordings' Next column can say when the team plays although the
+ * rule itself has booked nothing: production's Arizona Cardinals rule said "No upcoming games" while their next game was
+ * booked by a one-game rule made earlier (Record on that game), so the schedule was that rule's, not the team rule's.
+ * `{ gameId, start, booked }`: the soonest catalogue game of the team, from the competitions the rule books from now
+ * (none while its maker follows none: dormant), not finished, called off or more than 12 h under way; `booked` when an
+ * active schedule (any rule's or a viewer's) records that game. null when there is none, or it cannot be read.
+ */
+function nextTeamGame(r, catalogue, now = Date.now()) {
+    try {
+        const leagues = teamLeagues(r);
+        if (!leagues.length) return null;
+        const isTeam = teamMatcher(r);
+        const games = (catalogue ? catalogue() : require('./sportsDashboard').store().catalog())
+            .filter(g => g && typeof g.id === 'string' && Number.isFinite(g.start) && leagues.includes(g.league)
+                && g.start > now - 12 * 3600 * 1000 && (g.competitors || []).some(c => isTeam(c, g))
+                && !CLOSED.includes(gameStateOf(g.id)))
+            .sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1));
+        const g = games[0];
+        if (!g) return null;
+        const booked = Boolean(db().prepare(`SELECT 1 FROM scheduled_recordings WHERE sport_game_id = ? AND status IN ('scheduled', 'waiting', 'recording') LIMIT 1`).get(g.id));
+        return { gameId: g.id, start: g.start, booked };
+    } catch (e) {
+        return null;
+    }
+}
+
+function shape(r, catalogue = null) {
     if (!r) return null;
     const pending = db().prepare(`SELECT COUNT(*) AS n FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'recording')`).get(r.id).n;
     return {
@@ -203,6 +230,8 @@ function shape(r) {
         // (independent review, medium; additive) a team rule that books nothing now: its maker follows none of its
         // sport's competitions. Another account's dormant rule is no rule to an app (Record on asks, and takes it over)
         ...(r.kind === 'team' ? { dormant: r.created_by !== null && r.created_by !== undefined && teamLeagues(r).length === 0 } : {}),
+        // #450 (3.15.0, additive): the team's next game and whether anything books it (nextTeamGame)
+        ...(r.kind === 'team' ? { nextGame: nextTeamGame(r, catalogue) } : {}),
         // #234 (additive): a 'game' rule's game (the C-R card id); #380 (additive): its start and end, and whether it is
         // waiting for its listing, so the app's Coming up lists it at the game's time as "Waiting for a channel"
         ...(r.kind === 'game' ? { gameId: r.game_id ?? null, ...gameState(r, pending) } : {})
@@ -210,7 +239,10 @@ function shape(r) {
 }
 
 function list() {
-    return db().prepare('SELECT * FROM recording_rules ORDER BY created_at ASC, id ASC').all().map(r => shape(r));
+    // #450: the catalogue read once for every team rule of the list
+    let held;
+    const catalogue = () => (held ??= require('./sportsDashboard').store().catalog());
+    return db().prepare('SELECT * FROM recording_rules ORDER BY created_at ASC, id ASC').all().map(r => shape(r, catalogue));
 }
 
 /** #380 (1043): the game rules by their game, as the Sport banners show them ({ id, waiting }). */
