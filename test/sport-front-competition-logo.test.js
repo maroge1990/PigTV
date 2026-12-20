@@ -131,11 +131,11 @@ test('leagueLogo: default light first, else the first with an href; only https a
 test('#463: follows carry competitionLogo: F1 its series logo with no race in range, a league from its cards, else null; no raw address', async () => {
     const { keyForUrl } = load('services/logoCache');
     const { F1_LOGO } = load('services/sportFrontBanners');
-    // the earlier test's race is moved out of range (7 days back), so only the fallback can give the F1 logo
-    const f1Past = { id: 'espn:racing/f1:1', league: 'F1', title: 'Mexico City Grand Prix', start: Date.now() - 7 * 24 * H,
-        end: Date.now() - 7 * 24 * H + 2 * H, session: 'Race', circuit: null, competitors: [],
-        snapshot: { state: 'finished', progress: {}, scores: null, situation: null } };
-    dashboard.store().ingest([f1Past], Date.now() - 1000);
+    // the earlier test's race is taken out of the store (Codex fix check: a backdated final could come back as a recent
+    // result), so only the fallback can give the F1 logo
+    const sql = load('db/sqlite').getDb();
+    sql.prepare('DELETE FROM sports_score_history WHERE game_id = ?').run('espn:racing/f1:1');
+    sql.prepare('DELETE FROM sports_dashboard_catalog WHERE id = ?').run('espn:racing/f1:1');
     assert.equal((await call('/api/sports/follows', { sports: [
         { sport: 'Motorsport', leagues: ['F1'], teams: ['Max Verstappen'] },
         { sport: 'Australian football', leagues: ['AFL'], teams: ['Fremantle'] },
