@@ -78,13 +78,20 @@ test('H1/L4: realistic 300-game and 72-hour guide matching has a cold projection
 
 test('H1/L4 (1129): the guide join\'s team names cost a league linear work, not every name against every other',()=>{
     // matchBroadcasts' leagueNames checked each name against every other team's (a run of its words, #281): 300 games
-    // spent ~10 ms of H1/L4's projection there. Counted, not timed: the comparisons as the league grows 4x
-    const compares=n=>{const games=Array.from({length:n},(_,i)=>game(i));let count=0;const includes=String.prototype.includes;
-        String.prototype.includes=function(...args){count++;return includes.apply(this,args);};
-        try{dashboard.matchBroadcasts(games,[]);}finally{String.prototype.includes=includes;}
+    // spent ~10 ms of H1/L4's projection there (#457). Counted, not timed: the string comparisons and the word runs built
+    // as the league grows 4x, its names grow 4x longer (Codex round 1 on 1129: every run of a long alias), and many teams
+    // share one name
+    const work=(n,words)=>{
+        const long=i=>Array.from({length:words},(_,w)=>`w${(i+w)%50}`).join(' ');
+        const games=Array.from({length:n},(_,i)=>game(i,{competitors:[{id:`a${i}`,name:`Alpha${i}`,aliases:[`Alpha${i}`,long(i),'United'],logo:null},
+            {id:`b${i}`,name:`Beta${i}`,aliases:[`Beta${i}`,long(i+7)],logo:null}]}));
+        let count=0;const patched=[[String.prototype,'includes'],[Array.prototype,'join'],[Array.prototype,'slice']].map(([o,k])=>[o,k,o[k]]);
+        for(const [o,k,f] of patched)o[k]=function(...args){count++;return f.apply(this,args);};
+        try{dashboard.matchBroadcasts(games,[]);}finally{for(const [o,k,f] of patched)o[k]=f;}
         return count;};
-    const small=compares(100),big=compares(400);
-    assert.ok(big<=4*small+100,`100 games made ${small} name comparisons, 400 made ${big}`);
+    const base=work(100,10),teams=work(400,10),longer=work(100,40);
+    assert.ok(teams<=4*base+100,`100 games made ${base} comparisons, 400 made ${teams}`);
+    assert.ok(longer<=4*base+100,`10-word names made ${base} comparisons, 40-word names ${longer}`);
 });
 
 test('M2: measured worst-case ticks obey a 12-request ceiling including cricket discovery',async t=>{

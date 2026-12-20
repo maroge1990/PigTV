@@ -221,18 +221,31 @@ function leagueNames(games) {
     }
     const all = [...keys].flatMap(([id, set]) => [...set].map(k => ({ id, k })));
     // a name that is, or is within, another team's name ("Swans" twice, #281) names neither. A name is within another when
-    // it is a run of that name's words (says), so each name's runs are indexed once with the teams naming them: one lookup a
-    // name, where comparing every name with every other cost a 300-game build ~10 ms (H1/L4)
-    const within = new Map();
+    // it is a run of that name's words (says). The names' words make a trie, walked from each word of each name, so a name
+    // costs its words times the longest name it can match, and each name keeps its first team and whether a second names
+    // it. Comparing every name with every other cost a 300-game build ~10 ms (H1/L4, #457)
+    const root = { next: new Map(), key: null };
+    for (const { k } of all) {
+        let node = root;
+        for (const word of k.split(' ')) {
+            if (!node.next.has(word)) node.next.set(word, { next: new Map(), key: null });
+            node = node.next.get(word);
+        }
+        node.key = k;
+    }
+    const owners = new Map(); // a name -> { id: the first team whose names contain it, many: another team's do too }
     for (const o of all) {
         const words = o.k.split(' ');
-        for (let i = 0; i < words.length; i++) for (let j = i + 1; j <= words.length; j++) {
-            const run = words.slice(i, j).join(' ');
-            if (!within.has(run)) within.set(run, new Set());
-            within.get(run).add(o.id);
+        for (let i = 0; i < words.length; i++) {
+            for (let j = i, node = root.next.get(words[j]); node; node = node.next.get(words[++j])) {
+                if (node.key === null) continue;
+                const held = owners.get(node.key);
+                if (!held) owners.set(node.key, { id: o.id, many: false });
+                else if (held.id !== o.id) held.many = true;
+            }
         }
     }
-    const shared = (id, k) => [...(within.get(k) || [])].some(other => other !== id);
+    const shared = (id, k) => { const held = owners.get(k); return Boolean(held && (held.many || held.id !== id)); };
     const distinct = new Map([...keys].map(([id, set]) => [id, [...set].filter(k => !shared(id, k))]));
     return { all, distinct };
 }
