@@ -131,6 +131,11 @@ test('leagueLogo: default light first, else the first with an href; only https a
 test('#463: follows carry competitionLogo: F1 its series logo with no race in range, a league from its cards, else null; no raw address', async () => {
     const { keyForUrl } = load('services/logoCache');
     const { F1_LOGO } = load('services/sportFrontBanners');
+    // the earlier test's race is moved out of range (7 days back), so only the fallback can give the F1 logo
+    const f1Past = { id: 'espn:racing/f1:1', league: 'F1', title: 'Mexico City Grand Prix', start: Date.now() - 7 * 24 * H,
+        end: Date.now() - 7 * 24 * H + 2 * H, session: 'Race', circuit: null, competitors: [],
+        snapshot: { state: 'finished', progress: {}, scores: null, situation: null } };
+    dashboard.store().ingest([f1Past], Date.now() - 1000);
     assert.equal((await call('/api/sports/follows', { sports: [
         { sport: 'Motorsport', leagues: ['F1'], teams: ['Max Verstappen'] },
         { sport: 'Australian football', leagues: ['AFL'], teams: ['Fremantle'] },
@@ -141,6 +146,10 @@ test('#463: follows carry competitionLogo: F1 its series logo with no race in ra
     const body = JSON.parse(r.text);
     for (const f of body.follows) assert.ok(Object.hasOwn(f, 'competitionLogo'), `${f.name}: competitionLogo on every follow`);
     const of = name => body.follows.find(f => f.name === name);
+    // Codex R1 (low): no race in range, so the logo can only come from the F1 fallback, not a card
+    assert.equal(body.games.filter(g => g.league === 'F1').length, 0, 'no F1 card in range');
+    assert.equal(of('Max Verstappen').state, 'none');
+    assert.equal(of('Max Verstappen').gameId, null);
     assert.equal(of('Max Verstappen').logo, null, 'a driver has no badge of their own');
     assert.equal(of('Max Verstappen').competitionLogo, `/api/logo/${keyForUrl(F1_LOGO)}`, 'F1: its series logo');
     const aflCard = body.games.find(g => g.league === 'AFL' && g.competitionLogo);
@@ -187,4 +196,18 @@ test('#463: arrange: a follow\'s competition logo is its pick\'s, else a card of
     assert.equal(of('Geelong').competitionLogo, '/api/logo/afl', 'no card of its own: a card of its league');
     assert.equal(of('Storm').competitionLogo, '/api/logo/nrl', 'a raw address on a card is never passed on');
     assert.equal(of('Celtics').competitionLogo, null, 'nor from competitionLogoFor');
+});
+
+test('#463 Codex R1: a group (Internationals) lends no league-wide logo: only the follow\'s own card\'s', () => {
+    const { arrange } = load('services/sportFront');
+    const now = Date.now();
+    const card = (id, start, competitionLogo) => ({ id, league: 'Internationals', title: id, start, end: null, status: 'scheduled',
+        competitors: [], channels: [], competitionLogo });
+    const prefs = { spoilerFree: false, sports: [{ sport: 'Football', leagues: ['Internationals'], teams: ['Australia', 'Brazil'] }] };
+    const games = [card('wc', now + H, '/api/logo/worldcup'), card('friendly', now + 2 * H, null)];
+    const followMatches = { wc: [{ name: 'Brazil', competitor: 0 }], friendly: [{ name: 'Australia', competitor: 0 }] };
+    const f = arrange({ now, timezone: 'Etc/GMT', games, followMatches }, prefs, { competitionLogoFor: () => '/api/logo/any' });
+    const of = name => f.follows.find(x => x.name === name);
+    assert.equal(of('Brazil').competitionLogo, '/api/logo/worldcup', 'its own card\'s');
+    assert.equal(of('Australia').competitionLogo, null, 'never the World Cup\'s for a friendly, nor the catalogue\'s');
 });

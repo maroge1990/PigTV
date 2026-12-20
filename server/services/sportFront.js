@@ -199,9 +199,12 @@ function arrange(response, prefs, { logoFor = () => null, competitionLogoFor = (
             : (pick && logoOf(pick)) || cards.map(logoOf).find(Boolean) || logoFor(leagues, name) || null;
         // #463 (C-R additive): the follow's competition logo, for a favourite with no badge of its own (F1, a club ESPN
         // draws none for): its pick's, else a card of its league that has one, else the league's own (competitionLogoFor).
-        const competitionLogo = (pick?.league === league && cacheLogo(pick.competitionLogo))
-            || games.filter(g => g.league === league).map(g => cacheLogo(g.competitionLogo)).find(Boolean)
-            || cacheLogo(competitionLogoFor(league)) || null;
+        // Codex R1 (medium): a group (Internationals) holds several competitions, so it lends no league-wide logo: only
+        // the follow's own card's.
+        const grouped = require('./sportGroups').isGroup(league);
+        const competitionLogo = (pick?.league === league && cacheLogo(pick.competitionLogo)) || (grouped ? null
+            : games.filter(g => g.league === league).map(g => cacheLogo(g.competitionLogo)).find(Boolean)
+                || cacheLogo(competitionLogoFor(league))) || null;
         follows.push({ league, sport, name, logo, competitionLogo, state: !pick ? 'none' : playingNow(pick) ? 'live' : 'next',
             gameId: pick?.id ?? null, start: !pick ? null : playingNow(pick) ? pick.start : at.get(pick.id) });
         followed.push(new Set(cards.map(g => g.id)));
