@@ -121,9 +121,10 @@ function withTeams(rows) {
             (current.has(id) ? second : current).set(id, sides.map(c => ({ ...(c.id ? { id: String(c.id) } : {}), name: c.name, logo: typeof c.logo === 'string' && c.logo ? c.logo : null,
                 ...Object.fromEntries(COLOURS.filter(k => hex(c[k])).map(k => [k, hex(c[k])])) })));
         };
-        // (Codex 3.15.0 round 1) a side without a colour also asks the other source, unless the saved copy has it
-        const colourless = (id, t) => COLOURS.some(k => !t[k] && !hex(sameSide(t, meta.get(id)?.sides)?.[k]));
-        const wanting = () => ids.filter(id => !current.has(id) || current.get(id).some(t => !t.logo || colourless(id, t)));
+        // (Codex 3.15.0 round 1 and its fix check) a side without a colour also asks the other source, whatever the saved
+        // copy holds: the kept colour is the last resort, after both sources, so a corrected colour replaces it
+        const colourless = (t) => COLOURS.some(k => !t[k]);
+        const wanting = () => ids.filter(id => !current.has(id) || current.get(id).some(t => !t.logo || colourless(t)));
         const fromCatalogue = () => {
             const unheld = wanting();
             if (!unheld.length) return;

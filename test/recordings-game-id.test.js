@@ -312,3 +312,29 @@ test("#448 (Codex): colours the preferred source lacks are taken from the other,
     assert.ok(teams.every(t => /^\/api\/logo\//.test(t.logo)), "the catalogue's badges");
     assert.deepEqual(teams.map(t => [t.color, t.alternateColor ?? null]), [["132257", null], ["670e36", "95bfe5"]], "the fixture's colours");
 });
+
+// Codex 3.15.0 fix check (medium): a kept colour stopped the other source being read, so a corrected colour never arrived.
+test("#448 (Codex fix check): a colour corrected in the other source replaces the kept one, and is kept in turn", async () => {
+    const { getDb } = load("db/sqlite");
+    const db = getDb();
+    load("services/sportsDashboardStore").initSchema(db);
+    __resetInitForTests(); initSchema();
+    const url = id => `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png`;
+    const GAME = "espn:soccer/eng.1:9449";
+    db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)").run(GAME, "EPL", inOneHour,
+        JSON.stringify({ id: GAME, league: "EPL", start: inOneHour, competitors: [{ id: "41", name: "Wolves", logo: url("41") },
+            { id: "42", name: "Brentford", logo: url("42") }] }), Date.now());
+    const fixture = (colour) => db.prepare("INSERT OR REPLACE INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)")
+        .run("EPL", "9449", inOneHour, JSON.stringify({ id: "9449", source: "soccer/eng.1", start: inOneHour,
+            teams: [{ id: "41", displayName: "Wolves", logo: null, color: colour, alternateColor: "000000" },
+                { id: "42", displayName: "Brentford", logo: null, color: "e30613", alternateColor: "ffffff" }] }), Date.now());
+    fixture("333333");
+    const s = await schedule({ gameId: GAME });
+    const first = () => engine.listScheduled().find(x => x.id === s.id).teams[0].color;
+    assert.equal(first(), "333333");
+    fixture("444444");
+    assert.equal(first(), "444444", "the correction, not the kept colour");
+    db.prepare("DELETE FROM sport_fixtures WHERE fixture_id = ?").run("9449");
+    db.prepare("DELETE FROM sports_dashboard_catalog WHERE id = ?").run(GAME);
+    assert.equal(first(), "444444", "and kept once both sources let the game go");
+});
