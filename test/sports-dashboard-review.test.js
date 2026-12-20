@@ -76,6 +76,17 @@ test('H1/L4: realistic 300-game and 72-hour guide matching has a cold projection
     assert.ok(ms<100,`300 games/1200 airings took ${ms.toFixed(1)}ms (${process.threadCpuUsage?'thread CPU':'wall'}) best of 5 (budget 100ms)`);
 });
 
+test('H1/L4 (1129): the guide join\'s team names cost a league linear work, not every name against every other',()=>{
+    // matchBroadcasts' leagueNames checked each name against every other team's (a run of its words, #281): 300 games
+    // spent ~10 ms of H1/L4's projection there. Counted, not timed: the comparisons as the league grows 4x
+    const compares=n=>{const games=Array.from({length:n},(_,i)=>game(i));let count=0;const includes=String.prototype.includes;
+        String.prototype.includes=function(...args){count++;return includes.apply(this,args);};
+        try{dashboard.matchBroadcasts(games,[]);}finally{String.prototype.includes=includes;}
+        return count;};
+    const small=compares(100),big=compares(400);
+    assert.ok(big<=4*small+100,`100 games made ${small} name comparisons, 400 made ${big}`);
+});
+
 test('M2: measured worst-case ticks obey a 12-request ceiling including cricket discovery',async t=>{
     const {store:s}=makeStore();let now=NOW,calls=0;
     const c=dashboard.createCollector({store:s,leagues:()=>new Set(Object.keys(fixtures.ESPN_LEAGUE_PATHS).concat('Cricket')),clock:()=>now,enabled:()=>true,

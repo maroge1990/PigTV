@@ -171,7 +171,11 @@ const BRACKET_W_RE = /[[(]\s*w\s*[\])]/i, BRACKET_W = '[w]'; // parseMatchup's b
 const WOMENS_LEAGUES = classify.WOMENS_LEAGUES; // the one list, which the guide merge (mergeAirings) reads too
 const squadWords = (squads) => [...new Set(squads.flatMap(s => String(s || '').split(' ')).filter(Boolean))].sort().join(' ');
 /** A guide pair's squad, as parseMatchup reads it ("women", "u21", "reserves"…; "" for none named). */
-const pairSquad = (pair) => squadWords(pair.map(side => side.squad));
+const pairSquads = new WeakMap(); // a guide pair is parsed once an airing and tried against every game of its league
+const pairSquad = (pair) => {
+    if (!pairSquads.has(pair)) pairSquads.set(pair, squadWords(pair.map(side => side.squad)));
+    return pairSquads.get(pair);
+};
 /** A game's squad, parseMatchup's words: its league's (a women's league) and its sides' names' ("England U21"). */
 function gameSquad(prepared) {
     if (prepared.pairSquad === undefined) prepared.pairSquad = squadWords([WOMENS_LEAGUES.has(prepared.game.league) ? 'women' : '',
@@ -216,8 +220,20 @@ function leagueNames(games) {
         }
     }
     const all = [...keys].flatMap(([id, set]) => [...set].map(k => ({ id, k })));
-    // a name that is, or is within, another team's name ("Swans" twice, #281) names neither
-    const distinct = new Map([...keys].map(([id, set]) => [id, [...set].filter(k => !all.some(o => o.id !== id && says(` ${o.k} `, k)))]));
+    // a name that is, or is within, another team's name ("Swans" twice, #281) names neither. A name is within another when
+    // it is a run of that name's words (says), so each name's runs are indexed once with the teams naming them: one lookup a
+    // name, where comparing every name with every other cost a 300-game build ~10 ms (H1/L4)
+    const within = new Map();
+    for (const o of all) {
+        const words = o.k.split(' ');
+        for (let i = 0; i < words.length; i++) for (let j = i + 1; j <= words.length; j++) {
+            const run = words.slice(i, j).join(' ');
+            if (!within.has(run)) within.set(run, new Set());
+            within.get(run).add(o.id);
+        }
+    }
+    const shared = (id, k) => [...(within.get(k) || [])].some(other => other !== id);
+    const distinct = new Map([...keys].map(([id, set]) => [id, [...set].filter(k => !shared(id, k))]));
     return { all, distinct };
 }
 function guideTexts(parsed) {
