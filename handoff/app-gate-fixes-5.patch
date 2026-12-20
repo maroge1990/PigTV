@@ -1,0 +1,33 @@
+From 4363d1d06f0c35bba552583879ebf22ee54c9172 Mon Sep 17 00:00:00 2001
+From: maroge1990 <306187872+maroge1990@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 12:43:14 +0000
+Subject: [PATCH] test: the changed tier prints each failure's assert text
+
+The 1.20.1 run's iPad failure left no message: the quiet run prints none and the gate's cleanup deletes the result
+bundle. impact_results now prints FAILURE lines from the bundle, as the --only path already does.
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVQFDJtd14WhZefN94
+---
+ Tools/test.sh | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/Tools/test.sh b/Tools/test.sh
+index 75fdbf6..95cbb69 100755
+--- a/Tools/test.sh
++++ b/Tools/test.sh
+@@ -197,6 +197,9 @@ def walk(node, suite, ui):
+     if kind == "Test Suite": suite = node.get("name")
+     if kind == "Test Case" and suite and ui:
+         res.setdefault(suite, set()).add(node.get("result", ""))
++    if kind == "Failure Message":
++        # the assert text, which the quiet run never prints and the cleanup deletes with the bundle
++        print("FAILURE %s %s :: %s" % (platform, suite, node.get("name", "")[:600]))
+     for child in node.get("children", []): walk(child, suite, ui)
+ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None, False)
+ for suite, rs in sorted(res.items()):
+-- 
+2.43.0
+
