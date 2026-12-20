@@ -476,8 +476,15 @@ test('#450: a team rule names its next game, unbooked, then booked by another ru
     assert.deepEqual((await rule()).nextGame, { gameId: 'espn:australian-football/afl:450', start: NOW + 10 * H, booked: true },
         'booked by a schedule that is not the team rule\'s');
     assert.equal((await rule()).upcoming, 0, 'the rule\'s own count is unchanged');
+    // (Codex 3.15.0 round 1) a schedule being cancelled (marked before its stop is awaited) books nothing
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET cancelling = 1 WHERE id = ?').run(s.id);
+    assert.equal((await rule()).nextGame.booked, false, 'a schedule being cancelled books nothing');
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET cancelling = NULL WHERE id = ?').run(s.id);
     await engine.cancelScheduled(s.id);
     assert.equal((await rule()).nextGame.booked, false, 'a cancelled schedule books nothing');
+    // (Codex 3.15.0 round 1, spoilers) a game under way is no longer next, by its start alone: its final changes nothing
+    dashboard.store().ingest([game('espn:australian-football/afl:451', 'AFL', NOW - 5 * 60000, 'Hawthorn', 'Carlton')], NOW - 400);
+    assert.equal((await rule()).nextGame.gameId, 'espn:australian-football/afl:450', 'a game that has started is not next');
     prefs.setFollows(user.id, { sports: [] });
     assert.equal((await rule()).nextGame, null, 'dormant: its maker follows none of the sport\'s competitions');
     const others = (await call('GET', '/api/recordings/rules')).body.filter(r => r.kind !== 'team');

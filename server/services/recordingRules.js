@@ -188,8 +188,10 @@ function calledOff(gameId) {
  * rule itself has booked nothing: production's Arizona Cardinals rule said "No upcoming games" while their next game was
  * booked by a one-game rule made earlier (Record on that game), so the schedule was that rule's, not the team rule's.
  * `{ gameId, start, booked }`: the soonest catalogue game of the team, from the competitions the rule books from now
- * (none while its maker follows none: dormant), not finished, called off or more than 12 h under way; `booked` when an
- * active schedule (any rule's or a viewer's) records that game. null when there is none, or it cannot be read.
+ * (none while its maker follows none: dormant), still to start and not called off; `booked` when an active schedule (any
+ * rule's or a viewer's, never one being cancelled) records that game. null when there is none, or it cannot be read.
+ * (Codex 3.15.0 round 1) By the start alone, never the game's finished state: a Next that moved on at the final would
+ * tell a spoiler-free viewer the game is over before their score delay ends.
  */
 function nextTeamGame(r, catalogue, now = Date.now()) {
     try {
@@ -198,12 +200,13 @@ function nextTeamGame(r, catalogue, now = Date.now()) {
         const isTeam = teamMatcher(r);
         const games = (catalogue ? catalogue() : require('./sportsDashboard').store().catalog())
             .filter(g => g && typeof g.id === 'string' && Number.isFinite(g.start) && leagues.includes(g.league)
-                && g.start > now - 12 * 3600 * 1000 && (g.competitors || []).some(c => isTeam(c, g))
-                && !CLOSED.includes(gameStateOf(g.id)))
+                && g.start > now && (g.competitors || []).some(c => isTeam(c, g))
+                && !OFF.includes(gameStateOf(g.id)))
             .sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1));
         const g = games[0];
         if (!g) return null;
-        const booked = Boolean(db().prepare(`SELECT 1 FROM scheduled_recordings WHERE sport_game_id = ? AND status IN ('scheduled', 'waiting', 'recording') LIMIT 1`).get(g.id));
+        // (Codex 3.15.0 round 1) the DVR's own active booking: a schedule being cancelled books nothing
+        const booked = Boolean(scheduledDb.findActiveByGame(g.id));
         return { gameId: g.id, start: g.start, booked };
     } catch (e) {
         return null;
