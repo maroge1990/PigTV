@@ -125,3 +125,66 @@ test('leagueLogo: default light first, else the first with an href; only https a
     afl.leagues = [{ logos: [{ href: AFL_DEFAULT, rel: ['full', 'default'] }] }];
     assert.ok(recordsFromScoreboard(afl).length && recordsFromScoreboard(afl).every(r => r.competitionLogo === AFL_DEFAULT));
 });
+
+// #463 (C-R additive): every follow carries `competitionLogo`, its league's logo as a logo-cache path, so a favourite
+// with no badge of its own (an F1 driver) draws the competition's logo rather than line art; null when none is known.
+test('#463: follows carry competitionLogo: F1 its series logo with no race in range, a league from its cards, else null; no raw address', async () => {
+    const { keyForUrl } = load('services/logoCache');
+    const { F1_LOGO } = load('services/sportFrontBanners');
+    assert.equal((await call('/api/sports/follows', { sports: [
+        { sport: 'Motorsport', leagues: ['F1'], teams: ['Max Verstappen'] },
+        { sport: 'Australian football', leagues: ['AFL'], teams: ['Fremantle'] },
+        { sport: 'Basketball', leagues: ['NBA'], teams: ['Boston Celtics'] }] })).status, 200);
+    const r = await call('/api/sports/front');
+    assert.equal(r.status, 200, r.text);
+    assert.ok(!/espncdn/i.test(r.text), 'no ESPN address in the C-R answer');
+    const body = JSON.parse(r.text);
+    for (const f of body.follows) assert.ok(Object.hasOwn(f, 'competitionLogo'), `${f.name}: competitionLogo on every follow`);
+    const of = name => body.follows.find(f => f.name === name);
+    assert.equal(of('Max Verstappen').logo, null, 'a driver has no badge of their own');
+    assert.equal(of('Max Verstappen').competitionLogo, `/api/logo/${keyForUrl(F1_LOGO)}`, 'F1: its series logo');
+    const aflCard = body.games.find(g => g.league === 'AFL' && g.competitionLogo);
+    assert.ok(aflCard, 'an AFL card with its competition logo');
+    assert.equal(of('Fremantle').competitionLogo, aflCard.competitionLogo, 'a league with cards: their competition logo');
+    assert.equal(of('Boston Celtics').competitionLogo, null, 'nothing known: null');
+});
+
+test('#463: leagueLogos: F1 always; else the latest stored game of the league with an ESPN competition logo; never another address', () => {
+    const { leagueLogos } = load('services/sportFront');
+    const { keyForUrl } = load('services/logoCache');
+    const { F1_LOGO } = load('services/sportFrontBanners');
+    const OLD = 'https://a.espncdn.com/i/leaguelogos/australian-football/500/afl-old.png';
+    const store = { catalog: () => [
+        { league: 'AFL', start: 1, competitionLogo: OLD },
+        { league: 'AFL', start: 2, competitionLogo: AFL_DEFAULT },
+        { league: 'NRL', start: 3, competitionLogo: 'https://evil.example/nrl.png' },
+        { league: 'NBA', start: 4 }] };
+    const of = leagueLogos(store);
+    assert.equal(of('F1'), `/api/logo/${keyForUrl(F1_LOGO)}`);
+    assert.equal(of('AFL'), `/api/logo/${keyForUrl(AFL_DEFAULT)}`, 'the latest kept logo');
+    assert.equal(of('NRL'), null, 'not an ESPN address: none');
+    assert.equal(of('NBA'), null);
+    assert.equal(leagueLogos(null)('F1'), `/api/logo/${keyForUrl(F1_LOGO)}`, 'no catalogue (collector off): F1 still');
+    assert.equal(leagueLogos(null)('AFL'), null);
+    assert.equal(leagueLogos({ catalog: () => { throw new Error('closed'); } })('AFL'), null, 'never throws');
+});
+
+test('#463: arrange: a follow\'s competition logo is its pick\'s, else a card of its league, else competitionLogoFor; only cache paths', () => {
+    const { arrange } = load('services/sportFront');
+    const now = Date.now();
+    const card = (id, league, start, competitionLogo) => ({ id, league, title: id, start, end: null, status: 'scheduled', competitors: [],
+        channels: [], competitionLogo });
+    const prefs = { spoilerFree: false, sports: [
+        { sport: 'Australian football', leagues: ['AFL'], teams: ['Fremantle', 'Geelong'] },
+        { sport: 'Rugby league', leagues: ['NRL'], teams: ['Storm'] },
+        { sport: 'Basketball', leagues: ['NBA'], teams: ['Celtics'] }] };
+    const games = [card('a1', 'AFL', now + H, null), card('a2', 'AFL', now + 2 * H, '/api/logo/afl'), card('n1', 'NRL', now + H, 'https://a.espncdn.com/x.png')];
+    const followMatches = { a1: [{ name: 'Fremantle', competitor: 0 }], n1: [{ name: 'Storm', competitor: 0 }] };
+    const f = arrange({ now, timezone: 'Etc/GMT', games, followMatches }, prefs,
+        { competitionLogoFor: l => ({ NRL: '/api/logo/nrl', NBA: 'https://a.espncdn.com/nba.png' })[l] ?? null });
+    const of = name => f.follows.find(x => x.name === name);
+    assert.equal(of('Fremantle').competitionLogo, '/api/logo/afl', 'its pick has none: another card of the league');
+    assert.equal(of('Geelong').competitionLogo, '/api/logo/afl', 'no card of its own: a card of its league');
+    assert.equal(of('Storm').competitionLogo, '/api/logo/nrl', 'a raw address on a card is never passed on');
+    assert.equal(of('Celtics').competitionLogo, null, 'nor from competitionLogoFor');
+});

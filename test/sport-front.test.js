@@ -364,7 +364,7 @@ test('arrange: a team followed in a sport is one follow across its leagues, and 
     const games = [card('espn:soccer/eng.1:1', 'EPL', now + 5 * H, 'scheduled'), card('espn:soccer/uefa.champions:2', 'UEFA', now + 2 * H, 'scheduled')];
     const followMatches = Object.fromEntries(games.map(g => [g.id, [{ name: 'Arsenal', competitor: 0 }]]));
     const f = arrange({ now, timezone: 'Etc/GMT', games, followMatches }, prefs);
-    assert.deepEqual(f.follows, [{ league: 'UEFA', sport: 'Football', name: 'Arsenal', logo: '/api/logo/ars', state: 'next',
+    assert.deepEqual(f.follows, [{ league: 'UEFA', sport: 'Football', name: 'Arsenal', logo: '/api/logo/ars', competitionLogo: null, state: 'next',
         gameId: 'espn:soccer/uefa.champions:2', start: now + 2 * H }], 'one follow, its next game in either league');
     assert.deepEqual(f.sports.map(s => [s.league, s.sport]), [['EPL', 'Football'], ['UEFA', 'Football']]);
     assert.deepEqual(f.rails.map(r => [r.league, r.sport]), [['EPL', 'Football'], ['UEFA', 'Football']]);
@@ -502,7 +502,7 @@ test('504 S3: a Test between days (stale, drawn unknown) counts as starting at i
         'the Test resuming in 5 h qualifies cricket for a section');
     assert.deepEqual(f.sports.find(s => s.league === 'Cricket'), { league: 'Cricket', sport: 'Cricket', live: 0,
         next: { gameId: 'espn:cricket/1:504', start: now + 5 * H }, line: 'next' });
-    assert.deepEqual(f.follows.find(x => x.name === 'New Zealand'), { league: 'Cricket', sport: 'Cricket', name: 'New Zealand', logo: null,
+    assert.deepEqual(f.follows.find(x => x.name === 'New Zealand'), { league: 'Cricket', sport: 'Cricket', name: 'New Zealand', logo: null, competitionLogo: null,
         state: 'next', gameId: 'espn:cricket/1:504', start: now + 5 * H });
     // With nothing live, the followed Test leads as the follow's next game
     assert.deepEqual(arrange({ now, timezone: 'Etc/GMT', games: [test4], followMatches }, prefs).hero,

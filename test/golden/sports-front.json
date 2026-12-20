@@ -1,6 +1,7 @@
 {
   "follows": [
     {
+      "competitionLogo": null,
       "gameId": "espn:football/nfl:401",
       "league": "NFL",
       "logo": null,
@@ -10,6 +11,7 @@
       "state": "live"
     },
     {
+      "competitionLogo": "/api/logo/<key>",
       "gameId": "espn:australian-football/afl:1",
       "league": "AFL",
       "logo": null,
@@ -19,6 +21,7 @@
       "state": "next"
     },
     {
+      "competitionLogo": null,
       "gameId": null,
       "league": "Cricket",
       "logo": null,
