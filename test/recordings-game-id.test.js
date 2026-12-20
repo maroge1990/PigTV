@@ -223,3 +223,46 @@ test("1.3.1 Codex fix check: fixtures before a frozen catalogue; badges follow t
         assert.deepEqual(single, [], "no badge is written on its own");
     } finally { cache.registerLogo = real; }
 });
+
+// #448 (3.15.0): a Catch up card drew the league tint, no line art and the match-up top left once its game left the
+// front page: the rows carried each side's name and badge only. They now carry the league, its sport and each side's
+// colours, kept with the sides after the catalogue prunes the game.
+test("#448: a game recording names its league, sport and each side's colours, kept once the catalogue prunes the game", async () => {
+    const { getDb } = load("db/sqlite");
+    const db = getDb();
+    load("services/sportsDashboardStore").initSchema(db);
+    __resetInitForTests(); initSchema(); // a test above recreates sport_game_teams as 1.3.1 made it: the open adds the column
+    const GAME = "espn:football/nfl:401873135";
+    db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
+        .run(GAME, "NFL", inOneHour, JSON.stringify({ id: GAME, league: "NFL", start: inOneHour, competitors: [
+            { id: "22", name: "Arizona Cardinals", aliases: ["ARI"], logo: null, color: "a40227", alternateColor: "ffffff" },
+            { id: "20", name: "New York Jets", aliases: ["NYJ"], logo: null, color: "#115740", alternateColor: "nope" }] }), Date.now());
+    const s = await schedule({ gameId: GAME, title: "Arizona Cardinals v New York Jets" });
+    const plain = await schedule();
+    const row = () => engine.listScheduled().find(x => x.id === s.id);
+    assert.equal(row().league, "NFL");
+    assert.equal(row().sport, "American football");
+    assert.deepEqual(row().teams, [{ name: "Arizona Cardinals", logo: null, color: "a40227", alternateColor: "ffffff" },
+        { name: "New York Jets", logo: null }], "only six-hex colours, as C-R gives them");
+    const none = engine.listScheduled().find(x => x.id === plain.id);
+    assert.equal(none.league, null, "no game: null");
+    assert.equal(none.sport, null);
+    db.prepare("DELETE FROM sports_dashboard_catalog WHERE id = ?").run(GAME); // pruned 8 days on
+    assert.equal(row().league, "NFL", "kept after the catalogue lets the game go");
+    assert.equal(row().sport, "American football");
+    assert.equal(row().teams[0].color, "a40227");
+});
+
+test("#448: a race with no two sides names its league while the catalogue holds it", async () => {
+    const { getDb } = load("db/sqlite");
+    const db = getDb();
+    load("services/sportsDashboardStore").initSchema(db);
+    const GAME = "espn:racing/f1:401839999";
+    db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
+        .run(GAME, "F1", inOneHour, JSON.stringify({ id: GAME, league: "F1", start: inOneHour, competitors: [] }), Date.now());
+    const s = await schedule({ gameId: GAME, title: "Australian Grand Prix" });
+    const row = engine.listScheduled().find(x => x.id === s.id);
+    assert.equal(row.teams, null);
+    assert.equal(row.league, "F1");
+    assert.equal(row.sport, "Motorsport");
+});

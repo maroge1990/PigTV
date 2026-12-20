@@ -509,6 +509,12 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   scores off the fixture schedule's card (#282); the server keeps a copy (badges included) so it outlives the catalogue's
   8 days, and a badge the feed drops later stays. Clients draw these sides and badges (the
   recording's art) before matching the title against loaded games. Decode it as optional.
+  Since 3.15.0 (#448, additive, no flag) a side also carries `color` and `alternateColor` (six lowercase hex, as C-R
+  `competitors[]`) only when known, and every row carries `league` (the C-R card's `league`, e.g. "NFL") and `sport` (its
+  catalogue sport, e.g. "American football"), each null when unknown (no `gameId`, or a game the server never held).
+  Both are kept with the sides, so they outlive the catalogue's 8 days; a race with no two sides has its `league` only
+  while the catalogue holds it. Clients draw a recording's team colours, line art and competition from these; decode
+  them as optional (an older server sends none, and the card keeps its older look).
 - **Cancel only (1.18.0, additive, flag `recordingCancelOnly`).** `POST /api/recordings/scheduled/:id/cancel` cancels
   (or stops) as the DELETE does, but never deletes: a schedule that is `failed` or `missed` answers **409**
   `{ "error": "That recording has already ended.", "code": "ended", "status": "failed" | "missed" }` and nothing changes;
