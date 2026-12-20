@@ -1,0 +1,159 @@
+From 770e6ae9f2ff82e95b245e2f8a776279cb6cddf6 Mon Sep 17 00:00:00 2001
+From: maroge1990 <306187872+maroge1990@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 12:42:29 +0000
+Subject: [PATCH] test: the changed gate never selects a suite the platform's
+ test plan skips whole
+
+The first changed run on 1.20.1 failed on the iPhone because the map (recorded under the full plan) selected
+PlayerSlowStartUITests, whose only test Xcode Cloud's plan skips: it left no result and the evidence check failed.
+The selector now reads each platform's plan (the iPhone: XcodeCloud.xctestplan) and leaves out a suite named there,
+or every one of whose tests is (GuidePerfUITests, PlayerSlowStartUITests on the iPhone).
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVQFDJtd14WhZefN94
+---
+ Tools/test-impact.py      | 53 +++++++++++++++++++++++++++++++++------
+ Tools/test_impact_test.py | 13 ++++++++++
+ 2 files changed, 59 insertions(+), 7 deletions(-)
+
+diff --git a/Tools/test-impact.py b/Tools/test-impact.py
+index 98b0f5c..979de5f 100644
+--- a/Tools/test-impact.py
++++ b/Tools/test-impact.py
+@@ -35,6 +35,8 @@ MAP_VERSION = 1
+ PLATFORMS = ("tvos", "iphone", "ipad")
+ # The compile condition each platform builds under.
+ PLATFORM_OS = {"tvos": "tvOS", "iphone": "iOS", "ipad": "iOS"}
++# The test plan each platform's UI suites run under in Tools/test.sh changed (the iPhone: Xcode Cloud's).
++PLATFORM_PLAN = {"tvos": "PigTV.xctestplan", "iphone": "XcodeCloud.xctestplan", "ipad": "PigTV.xctestplan"}
+ # A map more commits behind HEAD than this is recorded again rather than trusted for a long diff.
+ MAX_MAP_AGE = 60
+ 
+@@ -75,6 +77,7 @@ def ui_suites(root=ROOT, rev=None):
+     out = {}
+     for name, text in _ui_sources(root, rev):
+         stack = []  # each entry: set of OSes allowed by that #if branch
++        current = None
+         for line in text.splitlines():
+             s = line.strip()
+             m = re.match(r"#if\s+os\((\w+)\)\s*$", s)
+@@ -96,12 +99,46 @@ def ui_suites(root=ROOT, rev=None):
+                 for frame in stack:
+                     if frame["cond"] in ("tvOS", "iOS"):
+                         oses &= ({frame["cond"]} if not frame["neg"] else {"tvOS", "iOS"} - {frame["cond"]})
+-                out[m.group(1)] = {"file": "PigTVUITests/" + name, "os": oses}
++                current = m.group(1)
++                out[current] = {"file": "PigTVUITests/" + name, "os": oses, "tests": set()}
++                continue
++            m = re.search(r"\bfunc\s+(test\w*)\s*\(", s)
++            if m and current:
++                out[current]["tests"].add(m.group(1))
++    return out
++
++
++def plan_skipped_suites(suites, rev=None, root=ROOT):
++    """{platform: suites its test plan leaves out whole}: a suite named in the plan's PigTVUITests skippedTests, or every
++    one of whose tests is (the iPhone runs Xcode Cloud's plan, which skips e.g. PlayerSlowStartUITests' only test). Such a
++    suite can leave no result there, so the changed tier never selects it on that platform."""
++    out = {}
++    for p, plan_file in PLATFORM_PLAN.items():
++        try:
++            if rev:
++                data = json.loads(git("show", "%s:%s" % (rev, plan_file)))
++            else:
++                with open(os.path.join(root, plan_file), encoding="utf-8") as f:
++                    data = json.load(f)
++        except (OSError, ValueError, subprocess.CalledProcessError):
++            out[p] = set()
++            continue
++        skipped = set()
++        for target in data.get("testTargets", []):
++            if (target.get("target") or {}).get("name") == "PigTVUITests":
++                skipped.update(str(x).replace("\\/", "/") for x in target.get("skippedTests", []))
++        whole = set()
++        for suite, v in suites.items():
++            tests = v.get("tests") or set()
++            if suite in skipped or (tests and all("%s/%s()" % (suite, t) in skipped for t in tests)):
++                whole.add(suite)
++        out[p] = whole
+     return out
+ 
+ 
+-def platform_suites(platform, suites):
+-    return sorted(s for s, v in suites.items() if PLATFORM_OS[platform] in v["os"] and s not in NEVER)
++def platform_suites(platform, suites, excluded=None):
++    return sorted(s for s, v in suites.items()
++                  if PLATFORM_OS[platform] in v["os"] and s not in NEVER and s not in ((excluded or {}).get(platform) or ()))
+ 
+ 
+ def load_map(path, rev=None):
+@@ -133,14 +170,14 @@ def project_change_is_harmless(diff_text):
+     return True
+ 
+ 
+-def plan(changed, mapping, suites, project_ok=True, state=None, since_state=None):
++def plan(changed, mapping, suites, project_ok=True, state=None, since_state=None, excluded=None):
+     """changed: repo paths (None when unknown). mapping: the map (or None). suites: ui_suites().
+     state: {platform: {"passed": [...], "failed": [...]}} from the last run on an ancestor; since_state: the files
+     changed since that run (None: unknown, nothing is reused).
+     Returns {platform: {"mode": "full"|"selected"|"none", "reason": str, "run": [suites], "why": {suite: [files]}}}."""
+     result = {}
+     for p in PLATFORMS:
+-        allp = platform_suites(p, suites)
++        allp = platform_suites(p, suites, excluded)
+         result[p] = _plan_one(p, allp, changed, mapping, suites, project_ok)
+         if state and result[p]["mode"] != "full":
+             _resume(result[p], p, allp, since_state, mapping, suites, state.get(p) or {})
+@@ -291,12 +328,13 @@ def cmd_select(a):
+         changed = None
+     if a.state and os.path.exists(a.state):
+         state, since, state_bad = read_state(a.state, head, a.worktree)
+-    result = plan(changed, mapping, suites, ok, state, since)
++    excluded = plan_skipped_suites(suites, rev)
++    result = plan(changed, mapping, suites, ok, state, since, excluded)
+     if state_bad:
+         # Codex fix check (high): a state file whose run cannot be placed before this commit (history rewritten, a
+         # damaged file) may hold failures this selection would drop: run everything rather than guess.
+         for p in PLATFORMS:
+-            result[p].update({"mode": "full", "run": platform_suites(p, suites), "why": {}, "reused": [],
++            result[p].update({"mode": "full", "run": platform_suites(p, suites, excluded), "why": {}, "reused": [],
+                               "reason": "the last run's state cannot be checked against this commit"})
+     if a.env_out:
+         with open(a.env_out, "w", encoding="utf-8") as f:
+@@ -328,6 +366,7 @@ def env_lines(result):
+ 
+ 
+ def cmd_suites(a):
++    # every suite that compiles there (the recording runs them all, under the full plan)
+     print(" ".join(platform_suites(a.platform, ui_suites())))
+ 
+ 
+diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
+index eef8e62..d36b082 100644
+--- a/Tools/test_impact_test.py
++++ b/Tools/test_impact_test.py
+@@ -156,6 +156,19 @@ class SelectTests(unittest.TestCase):
+         self.assertEqual(set(ti.ui_suites(rev=head)), set(ti.ui_suites()) | set(ti.ui_suites(rev=head)))
+         self.assertIn("SportFrontUITests", ti.ui_suites(rev=head))
+ 
++    def test_a_suite_the_platforms_plan_skips_whole_is_never_selected_there(self):
++        r = run(["PigTV/App.swift"], excluded={"iphone": {"SplashUITests"}})
++        self.assertEqual(r["iphone"]["mode"], "none")
++        self.assertEqual(r["tvos"]["run"], ["GuideUITests", "SplashUITests", "SportUITests"])
++
++    def test_the_cloud_plan_skips_player_slow_start_whole_on_the_iphone_only(self):
++        whole = ti.plan_skipped_suites(ti.ui_suites())
++        self.assertIn("PlayerSlowStartUITests", whole["iphone"])
++        self.assertIn("GuidePerfUITests", whole["iphone"])
++        self.assertNotIn("TabSwitchUITests", whole["iphone"], "only one of its two tests is skipped")
++        self.assertEqual(whole["tvos"], set())
++        self.assertEqual(whole["ipad"], set())
++
+     def test_the_real_suites_parse_by_platform(self):
+         s = ti.ui_suites()
+         self.assertEqual(s["SportFrontUITests"]["os"], {"tvOS"})
+-- 
+2.43.0
+
