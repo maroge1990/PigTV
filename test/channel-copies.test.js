@@ -125,3 +125,67 @@ test('a recording of a channel with a copy is not single-candidate, with no back
     assert.equal(single.multi, false);
     assert.equal(single.candidates.length, 1);
 });
+
+// #401: Bulls v Rockets (14 Dec) recorded 17 minutes of the game, then the provider refused the stream and the recording went
+// on from a "copy": the network's overflow feed, which the playlist gives the main channel's name and guide id.
+test('#401: a channel the provider itself names another feed is no copy, whatever the playlist calls it', async () => {
+    const d = sqlite.getDb(), raw = load('services/rawChannels');
+    const item = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url, tvg_id)
+                            VALUES (?, ?, ?, 'live', 'Chicago Sports Network', 'US', 0, ?, ?, ?, 'chsn.us')`);
+    [[89, 's401'], [90, 's402'], [91, 's403'], [92, 's404']].forEach(([n, stable]) => item.run(`${A.id}:pos_${n}`, A.id, `pos_${n}`, n, stable, `${URL_A}/${n}.ts`));
+    const of = (id) => links.copiesOf(A.id, id).map(c => c.identity);
+    assert.deepEqual(of('s401'), ['s402', 's403', 's404'], 'the provider\'s names unknown: by the playlist, as before');
+    const row = (streamId, name) => ({ streamId, name, epg: null, category: 'US', archiveDays: 0 });
+    raw.replaceAll(A.id, [row('401', 'US: CSN CHICAGO HD'), row('402', 'US: CSN CHICAGO PLUS HD'), row('403', 'US: NBC SPORTS CHICAGO (A)')]);
+    assert.deepEqual(of('s401'), ['s403', 's404'], 'never the Plus feed; one with no raw name stays');
+    assert.deepEqual(of('s402'), ['s404'], 'nor the main feed for the Plus one');
+    const route = await engine._routeFor({ id: 3, source_id: A.id, channel_item_id: 'pos_89', channel_stable_id: 's401' });
+    assert.deepEqual(route.candidates.map(c => c.channelKey), ['s401', 's403'], 'what a recording goes on from');
+    raw.removeFor(A.id);
+    assert.deepEqual(of('s401'), ['s402', 's403', 's404']);
+});
+
+test('#401: the words that tell two feeds apart, and the labels that do not', () => {
+    for (const [name, feed] of [['US: CSN CHICAGO PLUS HD', 'plus'], ['CSN CHICAGO (PLUS)', 'plus'], ['AMC +', 'plus'], ['US: USA NETWORK WEST HD', 'west'], ['MSG XTRA', 'extra'],
+        ['US: CSN CHICAGO HD', ''], ['V+: NICK JR HD', ''], ['US: SHOWTIME EAST HD', ''], ['TNT SPORTS 1 ⁵⁰ FPS', ''], ['NBC 12 (KPNX)', ''], ['CRAVE 1 HD+', ''],
+        ['CSN CHICAGO （OVERFLOW）', 'overflow'], ['US: V+: CSN CHICAGO', ''], ['US: V+: CSN CHICAGO PLUS', 'plus'], ['CSN CHICAGO ᴾᴸᵁˢ', 'plus'], ['CSN CHICAGO ᴘʟᴜꜱ', 'plus'], ['US: MGM+ HD', ''], ['US: MGM+ WEST', 'west'], ['US: BLOOMBERG TV+', '']]) {
+        assert.equal(links.rawVariant(name), feed, name);
+    }
+});
+
+test('#401: an event slot\'s raw name is the game\'s, so it never tells two feeds apart', () => {
+    const raw = load('services/rawChannels'), item = sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+        VALUES (?, ?, ?, 'live', 'Bally Bowl', 'US', 0, ?, ?, ?)`);
+    [[95, 's405'], [96, 's406']].forEach(([n, stable]) => item.run(`${A.id}:pos_${n}`, A.id, `pos_${n}`, n, stable, `${URL_A}/${n}.ts`));
+    raw.replaceAll(A.id, [{ streamId: '405', name: 'BALLY BOWL', epg: null, category: 'US' }, { streamId: '406', name: 'BOWL 04 : West Florida v Troy', epg: null, category: 'US' }]);
+    assert.deepEqual(links.copiesOf(A.id, 's405').map(c => c.identity), ['s406']);
+    raw.removeFor(A.id);
+});
+
+test('#401: a sibling already linked is left out once the provider names it another feed, unless the admin chose it', async () => {
+    const raw = load('services/rawChannels'), d = sqlite.getDb();
+    const row = (streamId, name) => ({ streamId, name, epg: null, category: 'UK' });
+    const vias = async () => (await routing.plan(A.id, 'pos_1')).candidates.map(c => c.channelKey);
+    raw.replaceAll(A.id, [row('1', 'UK: SKY MAIN EVENT'), row('2', 'UK: SKY MAIN EVENT (BACKUP)')]);
+    assert.deepEqual(await vias(), ['s1', 's2', 's4'], 'one feed: used');
+    for (const prefix of ['UK: ', 'UK : ', 'UK | V+ : ']) {
+        raw.replaceAll(A.id, [row('1', `${prefix}SKY MAIN EVENT`), row('2', `${prefix}SKY MAIN EVENT OVERFLOW (BACKUP)`)]);
+        assert.deepEqual(await vias(), ['s1', 's4'], `${prefix}: neither as a sibling nor as a copy`);
+    }
+    d.prepare(`UPDATE channel_links SET status = 'approved' WHERE method = 'sibling'`).run();
+    assert.deepEqual(await vias(), ['s1', 's2', 's4'], 'the admin\'s own choice stands');
+    d.prepare(`UPDATE channel_links SET status = 'auto' WHERE method = 'sibling'`).run();
+    raw.removeFor(A.id);
+});
+
+test('#401: the linker makes no sibling of another feed, and leaves such a backup for the admin to approve', () => {
+    const f = (name, rawName, tvgId = 'chsn.us') => links.describe({ name, group: 'US', tvgId, raw: { name: rawName, epg: null, category: 'US' } });
+    const main = f('Chicago Sports Network', 'US: CSN CHICAGO HD');
+    const statusOf = (rawName) => links.candidatesFor(main, [{ streamId: '9', f: f('Chicago Sports Network', rawName) }]).map(c => c.status);
+    assert.deepEqual(statusOf('US: CSN CHICAGO FHD'), ['auto']);
+    for (const prefix of ['US: ', 'US : ', 'US | ', 'US: ESPN2+ : ']) assert.deepEqual(statusOf(`${prefix}CSN CHICAGO PLUS HD`), ['pending'], prefix);
+    for (const slot of ['US : NBA 04 : Bulls v Heat Plus', 'US: ESPN+ | Chicago Baseball West', 'ESPN+ : Chicago Baseball West']) assert.deepEqual(statusOf(slot), ['auto'], `${slot}: an event slot says nothing`);
+    const sib = (rawName) => links.siblingCandidatesFor({ ...main, key: 's1' }, [{ key: 's9', f: f('Chicago Sports Network (Backup)', rawName) }]).length;
+    assert.equal(sib('US: CSN CHICAGO (BACKUP)'), 1);
+    assert.equal(sib('US: CSN CHICAGO PLUS (BACKUP)'), 0);
+});
