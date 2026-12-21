@@ -23,7 +23,8 @@ for (const f of fs.readdirSync(capDir).sort()) {
     const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
     if (meta.method !== 'GET') throw new Error(`${name}: only GET captures are allowed`);
     const san = new Sanitizer({ allowed, capturedAt: Date.parse(meta.capturedAt), strict });
-    const out = san.walk(JSON.parse(fs.readFileSync(path.join(capDir, f), 'utf8')));
+    const raw = JSON.parse(fs.readFileSync(path.join(capDir, f), 'utf8'));
+    const out = /^recordings/.test(name) && Array.isArray(raw) ? san.walkIsolated(raw) : san.walk(raw);
     san.dropped.forEach((k) => droppedAll.add(k));
     const text = JSON.stringify(out, null, 2) + '\n';
     fs.writeFileSync(path.join(outDir, `${name}.json`), text);

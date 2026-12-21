@@ -67,8 +67,24 @@ test('team-keyed maps are remapped and per-user rec markers are nulled', () => {
     assert.equal(run(gen, '--captures', c4, '--out', o4).status, 0);
     const text = fs.readFileSync(path.join(o4, 'nfl.json'), 'utf8'), j = JSON.parse(text);
     assert.equal(Object.keys(j.teams).length, 2);
+    assert.ok(Object.values(j.teams).every((t) => 'abbr' in t), 'entry keys stay schema');
     for (const s of ['PHI', 'DAL', 'Eagles', 'Cowboys']) assert.ok(!text.includes(s), s);
     assert.equal(j.weeks[0].games[0].rec, null);
+});
+
+test('recordings are isolated from each other', () => {
+    const c5 = path.join(tmp, 'cap5'), o5 = path.join(tmp, 'out-iso');
+    fs.mkdirSync(c5);
+    const team = { name: 'Collingwood', logo: '/api/logo/0123456789abcdef0123456789abcdef' };
+    fs.writeFileSync(path.join(c5, 'recordings.json'), JSON.stringify([
+        { id: 1, started_at: 1793487300000, teams: [team] }, { id: 2, started_at: 1793487300000 + 3600000, teams: [team] }]));
+    fs.writeFileSync(path.join(c5, 'recordings.meta.json'), JSON.stringify({ method: 'GET', path: '/api/recordings', status: 200, capturedAt: '2026-12-21T07:00:00Z' }));
+    assert.equal(run(gen, '--captures', c5, '--out', o5).status, 0);
+    const j = JSON.parse(fs.readFileSync(path.join(o5, 'recordings.json'), 'utf8'));
+    assert.notEqual(j[0].id, j[1].id);
+    assert.notEqual(j[0].teams[0].logo, j[1].teams[0].logo, 'one real team, two unrelated logos');
+    assert.notEqual(j[0].teams[0].name, j[1].teams[0].name);
+    assert.notEqual(j[1].started_at - j[0].started_at, 3600000, 'the real gap is gone');
 });
 
 test('strict mode fails on an unknown key', () => {

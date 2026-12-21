@@ -38,11 +38,12 @@ class Sanitizer {
     constructor({ allowed, capturedAt, maxArray = 40, strict = false, extraShiftMs = randomShiftMs() }) {
         this.allowed = allowed; this.strict = strict; this.maxArray = maxArray;
         this.delta = BASE_TIME - capturedAt - extraShiftMs;
-        this.ids = new Map(); this.words = new Map(); this.dropped = new Set(); this.nWord = 0;
+        this.ids = new Map(); this.words = new Map(); this.dropped = new Set(); this.nWord = 0; this.prefix = '';
+        this.base = BASE_TIME - capturedAt;
     }
-    id(v) { const k = String(v); if (!this.ids.has(k)) this.ids.set(k, this.ids.size + 1); return this.ids.get(k); }
+    id(v) { const k = this.prefix + String(v); if (!this.ids.has(k)) this.ids.set(k, this.ids.size + 1); return this.ids.get(k); }
     synthetic(key, s) {
-        const mapKey = key + '\u0000' + s;
+        const mapKey = this.prefix + key + '\u0000' + s;
         if (this.words.has(mapKey)) return this.words.get(mapKey);
         const n = ++this.nWord;
         let t = `${key.replace(/[^A-Za-z0-9]+/g, ' ').trim() || 'Text'} ${n}`;
@@ -73,18 +74,23 @@ class Sanitizer {
         if (Number.isInteger(n) && n > 1e9 && n < 1e11) return n + Math.round(this.delta / 1000);
         return n;
     }
-    walk(v, key = '') {
+    // The user's own activity (a list of recordings or rules): each element gets its own id and word namespace and its
+    // own random time shift, so the gaps between recordings, and a team or channel recurring across them, are gone.
+    walkIsolated(list) {
+        return list.map((el, i) => { this.prefix = `${i}:`; this.delta = this.base - randomShiftMs(); return this.walk(el); });
+    }
+    walk(v, key = '', direct = true) { // direct: v is the value of key itself, not an element of an array under it
         if (Array.isArray(v)) {
             const seen = new Set(), kept = [];
             for (const el of v) { const sig = shapeSig(el); if (kept.length < this.maxArray || !seen.has(sig)) kept.push(el); seen.add(sig); }
-            return kept.map((el) => this.walk(el, key));
+            return kept.map((el) => this.walk(el, key, false));
         }
         if (v && typeof v === 'object') {
             const o = {};
             for (const [k, x] of Object.entries(v)) {
                 // an id-keyed map (all-digit keys): the key is an id, remapped like any other, never copied
-                if (/^\d+$/.test(k)) { o[String(this.id(k))] = this.walk(x, key); continue; }
-                if (MAP_PARENTS.has(key)) { o[`K${this.id('key:' + k)}`] = this.walk(x, key); continue; }
+                if (/^\d+$/.test(k)) { o[String(this.id(k))] = this.walk(x, `${key}[]`); continue; }
+                if (MAP_PARENTS.has(key) && direct) { o[`K${this.id('key:' + k)}`] = this.walk(x, `${key}[]`); continue; }
                 if (NULL_KEYS.has(k) && this.allowed.has(k)) { o[k] = null; continue; }
                 if (!this.allowed.has(k)) { this.dropped.add(k); continue; }
                 o[k] = this.walk(x, k);
