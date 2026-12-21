@@ -39,7 +39,7 @@ before(async () => {
     provider.listen(0, '127.0.0.1'); await once(provider, 'listening');
     source = await db.sources.create({ type: 'm3u', name: 'Strong8K', url: `http://127.0.0.1:${provider.address().port}/get.php?username=u&password=p` });
     admin = auth.generateToken(await db.users.create({ username: 'admin', role: 'admin' }));
-    const app = express(); app.use(express.json()); app.use('/api/channels', auth.requireAuth, load('routes/channels'));
+    const app = express(); app.use(express.json()); app.use('/api/channels', auth.requireAuth, load('routes/channels.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
 });

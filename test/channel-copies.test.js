@@ -19,7 +19,7 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const links = load('services/channelLinks');
+const links = load('services/channelLinks.mts');
 const routing = load('services/providerRouting');
 const engine = load('services/recordingEngine');
 

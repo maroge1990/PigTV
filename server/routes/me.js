@@ -3,13 +3,13 @@
  *
  * PUT /api/me/guide-categories { order: [{sourceId, id}], hidden: [{sourceId, id}] }
  *   The account's order of its Guide categories and the ones it hides: the whole list, last write wins
- *   (services/guideCategories.js). Answers GET /api/library/categories?all=1's list. Moves the account's guide
+ *   (services/guideCategories.mts). Answers GET /api/library/categories?all=1's list. Moves the account's guide
  *   version (GET /api/library/guide/version), so its other devices reload.
  */
 const express = require('express');
 const router = express.Router();
 const { requireAuth } = require('../auth');
-const guideCategories = require('../services/guideCategories');
+const guideCategories = require('../services/guideCategories.mts');
 const sportCategories = require('../services/sportCategories');
 
 router.use(requireAuth);

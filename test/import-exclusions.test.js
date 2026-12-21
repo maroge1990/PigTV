@@ -16,7 +16,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
 const sync = load('services/syncService');
-const filters = load('services/importFilters');
+const filters = load('services/importFilters.mts');
 
 const FULL = ['#EXTM3U',
     '#EXTINF:-1 tvg-id="bbc.uk" group-title="News",BBC News', 'http://p.invalid/live/u/p/101.ts',

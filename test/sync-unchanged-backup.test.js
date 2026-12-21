@@ -170,17 +170,16 @@ test('a backup list that shrinks past the threshold is held; acceptSmaller write
 // I-7 review: the fingerprint is remembered before the relink, and a scheduled sync of unchanged lists relinks nothing.
 // A relink that failed (or a restart before a global sync's deferred relink) must still be retried by the next sync:
 // a durable "relink owed" marker. The backup lists the primary's own names from here on, so the links can be counted.
-const links = load('services/channelLinks');
-const importFilters = load('services/importFilters');
+const links = load('services/channelLinks.mts');
 const linked = (backupId) => d().prepare(`SELECT COUNT(*) AS n FROM channel_links WHERE backup_source_id = ?
     AND status IN ('auto', 'approved', 'manual')`).get(backupId).n;
 // The marker as stored ({ seq, all, ids }, or null before the first debt) and whether anything is owed by it.
 const owedRow = () => { const r = d().prepare('SELECT value FROM meta WHERE key = ?').get(sync.RELINK_OWED_KEY ?? 'relink_owed'); return r ? JSON.parse(r.value) : null; };
 const owed = () => { const o = owedRow(); return !!o && (!!o.all || Object.keys(o.ids || {}).length > 0); };
 function failRelinkOnce(name) {
-    const real = links[name];
-    links[name] = async () => { links[name] = real; throw new Error('SQLITE_BUSY (test)'); };
-    return () => { links[name] = real; };
+    const restore = () => { delete sync._links; };
+    sync._links = () => ({ ...links, [name]: async () => { restore(); throw new Error('SQLITE_BUSY (test)'); } });
+    return restore;
 }
 
 test('I-7: a global relink that failed after the backup changed is retried by the next scheduled sync, once', async () => {
@@ -247,10 +246,11 @@ test('I-7: a changed Xtream primary whose relink failed is relinked by the next 
 });
 
 test('I-7: an Xtream sync reads the groups never imported once: the set hashed is the set written', async () => {
-    const real = importFilters.excludedFor;
+    // Each excludedFor() reads the settings once: counted there, since a TypeScript module's export can't be replaced.
+    const real = db.settings.get;
     let calls = 0;
-    importFilters.excludedFor = async (...a) => { if (Number(a[0]) === main.id) calls++; return real.apply(importFilters, a); };
-    try { await sync.syncSource(main.id); } finally { importFilters.excludedFor = real; }
+    db.settings.get = (...a) => { if (/\bexcludedFor\b/.test(new Error().stack)) calls++; return real.apply(db.settings, a); };
+    try { await sync.syncSource(main.id); } finally { db.settings.get = real; }
     assert.equal(calls, 1);
 });
 
@@ -305,28 +305,27 @@ test('I-7: an older relink that finishes late does not pay a debt recorded after
     assert.ok(owed(), 'a debt to start with, so the snapshots below are above zero');
 
     // Two relinks overlap: A is held before it reads anything; B reads and links now, and is held before it pays.
-    const real = links.relinkAll;
     let openA, openB;
     const gateA = new Promise(r => { openA = r; }), gateB = new Promise(r => { openB = r; });
     let n = 0;
-    links.relinkAll = async () => {
-        if (n++ === 0) { await gateA; return real(); }
-        const r = await real(); await gateB; return r;
-    };
+    sync._links = () => ({ ...links, relinkAll: async () => {
+        if (n++ === 0) { await gateA; return links.relinkAll(); }
+        const r = await links.relinkAll(); await gateB; return r;
+    } });
     let pB;
     try {
         const pA = sync.relink(null);
         pB = sync.relink(null); // both took their snapshot
         openA(); await pA; // A ran to the end and paid everything
         assert.equal(owed(), false);
-        links.relinkAll = real;
+        delete sync._links;
         // A sync now writes the backup's channels; its own relink fails.
         state.own.xb = streamsOf('Main', range(1, 62));
         restore = failRelinkOnce('relinkSource');
         try { await sync.syncSource(backupXt.id, { ifChanged: true }); } finally { restore(); }
         assert.equal(backupRows(backupXt.id), 62);
         assert.ok(owed(), 'the new write is owed');
-    } finally { links.relinkAll = real; openA(); openB(); }
+    } finally { delete sync._links; openA(); openB(); }
     await pB; // B, which read the 61 rows, pays now
     assert.ok(owed(), 'the newer debt is still owed: B never saw channel 62');
     assert.equal(linked(backupXt.id), 61);

@@ -199,14 +199,13 @@ test('a global sync with two backups relinks once, after the last source', async
 
 test('#273 C-3: isSyncingAny is true from the start of a global sync to the end of its relink, and false after, even after a failure', async () => {
     assert.equal(sync.isSyncingAny?.(), false, 'idle before');
-    const links = load('services/channelLinks');
-    const relinkAll = links.relinkAll;
+    const links = load('services/channelLinks.mts');
     probe = [];
-    links.relinkAll = async (...a) => { probe.push(['relink', sync.isSyncingAny?.()]); return relinkAll.apply(links, a); };
+    sync._links = () => ({ ...links, relinkAll: async () => { probe.push(['relink', sync.isSyncingAny?.()]); return links.relinkAll(); } });
     feeds.m3u = playlist(202); // changed, so the deferred relink runs
     try {
         await sync.syncAll({ ifChanged: true });
-    } finally { links.relinkAll = relinkAll; }
+    } finally { delete sync._links; }
     const seen = probe; probe = null;
     assert.ok(seen.some(([k]) => k === 'feed') && seen.some(([k]) => k === 'relink'), JSON.stringify(seen));
     assert.ok(seen.every(([, v]) => v === true), 'busy at every sample: ' + JSON.stringify(seen));

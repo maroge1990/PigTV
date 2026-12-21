@@ -99,7 +99,7 @@ else, except watching what is being recorded) is decision D-28 in [`DECISIONS.md
 ## Channel identity
 
 **Channel identity** (0096–0098). `item_id` is `pos_N`, the M3U line, and **the provider moves it**. `stable_id`
-(`stableIds.js`) is the provider stream id from the URL (`s441360`), otherwise a hash of the credential-stripped URL. Favourites,
+(`stableIds.mts`) is the provider stream id from the URL (`s441360`), otherwise a hash of the credential-stripped URL. Favourites,
 scheduled recordings and history key on it; 845 channels are listed twice, sharing one identity. **The trap:** a row that *has*
 an identity must never fall back to its stored `pos_N`. Joins use
 `(x.stable_id IS NOT NULL AND p.stable_id = x.stable_id) OR (x.stable_id IS NULL AND p.item_id = x.item_id)` plus a `GROUP BY` on
@@ -108,7 +108,7 @@ the identity. Only *pending* schedules were backfilled. The provider's stream id
 (`providerRouting.streamUrlFor`; recording passes the schedule's identity and may build an Xtream id the list no longer holds).
 
 **Hidden channels** (0347, #10). Every reader filters on `playlist_items.is_hidden`, which sits on the row and so on the
-position. `hiddenChannels.js` keeps the truth in `hidden_channels` (source, group, identity; a second copy of a channel in
+position. `hiddenChannels.mts` keeps the truth in `hidden_channels` (source, group, identity; a second copy of a channel in
 the same group is told apart by its order), refreshed by every hide/show route (`capture`) and re-applied to wherever the
 channels sit after each playlist sync (`after`, about 0.1 s on production's 19,000 rows). A source synced for the first time
 on 0347 is captured before its rows move. A group added by the provider after a source's first sync arrives hidden and is
@@ -117,7 +117,7 @@ off), unless one of its channels was shown before (a renamed group).
 
 ## Channel numbers
 
-**Channel numbers** (0117, `channelNumbers.js`, contract C-A). Table `channel_numbers`, keyed on the favourites' identity
+**Channel numbers** (0117, `channelNumbers.mts`, contract C-A). Table `channel_numbers`, keyed on the favourites' identity
 (`source_id` + `COALESCE(stable_id, item_id)`), `number` unique server-wide. Assigned after a playlist sync, after every
 hide/show, and lazily by the first `/api/library` request when the table is empty; a channel no longer visible keeps its
 number 30 days. **Numbers are labels only (0139, Mark's test 1.4):** `/library/guide` and `/channels` keep the provider's
@@ -281,7 +281,7 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
 
 ## Providers, backups and failover
 
-**Providers, backup links and failover** (0168–0181, 0198; `providerAccounts.js`, `channelLinks.js`, `providerRouting.js`,
+**Providers, backup links and failover** (0168–0181, 0198; `providerAccounts.js`, `channelLinks.mts`, `providerRouting.js`,
 `streamCoordinator.js`; the original design and its decisions D1–D9 are in `docs/archive/MULTI-PROVIDER-BRIEF-2026-09-30.md`)
 - A provider is a source with `role` `primary` (exactly one with streams) or `backup` (ordered by `priority`), shown as
   cards in Settings → Providers. Account info (`player_api.php`: expiry, connection limit) is read at startup, every 6 h,

@@ -37,7 +37,7 @@
  * the same channel - and it is why this cannot replace `item_id`.
  */
 
-const crypto = require('crypto');
+import crypto from 'node:crypto';
 
 // `/live/<user>/<pass>/<streamId>.<ext>`, and the movie/series equivalents.
 // Anchored on the type segment so an ordinary path like /news/sports/12.ts
@@ -52,21 +52,22 @@ const CRED_PARAMS = /([?&](?:username|password|pass|pwd|user|token|secret|api[_-
  * The provider's own stream id for this URL, or null when the URL is not
  * shaped that way.
  */
-function providerStreamId(url) {
+export function providerStreamId(url: unknown): string | null {
     if (!url) return null;
-    const withoutQuery = String(url).split(/[?#]/)[0];
+    const withoutQuery = String(url).split(/[?#]/)[0] as string; // split() gives at least one part
     const m = XTREAM_PATH.exec(withoutQuery);
     if (!m) return null;
     // Only a numeric id: a non-numeric last segment is a filename, not an id,
     // and would make two unrelated channels called `index.m3u8` the same thing.
-    return /^\d+$/.test(m[1]) ? m[1] : null;
+    const last = m[1] as string;
+    return /^\d+$/.test(last) ? last : null;
 }
 
 /**
  * What this channel is, as opposed to where it currently sits in the playlist.
  * Returns null when the row has no URL to derive anything from.
  */
-function stableChannelId(url) {
+export function stableChannelId(url: unknown): string | null {
     if (!url || typeof url !== 'string' || !url.trim()) return null;
 
     const streamId = providerStreamId(url);
@@ -81,13 +82,16 @@ function stableChannelId(url) {
     return `u${crypto.createHash('sha1').update(canonical).digest('hex').slice(0, 16)}`;
 }
 
+/** How many of a playlist's rows derive each way; `distinct` identities, `shared` by more than one row. */
+export interface IdentityCounts { total: number; providerId: number; urlHash: number; none: number; distinct: number; shared: number }
+
 /**
  * How a whole playlist derives, for the log line after a sync. Evidence that
  * the derivation suits this provider before anything is keyed on it.
  */
-function summarise(urls) {
+export function summarise(urls: Iterable<unknown>): IdentityCounts {
     const counts = { total: 0, providerId: 0, urlHash: 0, none: 0 };
-    const seen = new Map();
+    const seen = new Map<string, number>();
     for (const url of urls) {
         counts.total++;
         const id = stableChannelId(url);
@@ -97,9 +101,5 @@ function summarise(urls) {
     }
     // Rows sharing an identity are the cross-listed channels. Expected, and
     // worth counting: a large number would mean the derivation is too coarse.
-    counts.distinct = seen.size;
-    counts.shared = [...seen.values()].filter(n => n > 1).length;
-    return counts;
+    return { ...counts, distinct: seen.size, shared: [...seen.values()].filter(n => n > 1).length };
 }
-
-module.exports = { stableChannelId, providerStreamId, summarise };

@@ -23,22 +23,25 @@
  *
  * The manual pick searches a backup's channels with GET /api/sources/:id/backup-channels (0170).
  */
-const express = require('express');
+import express from 'express';
+import auth from '../auth.js';
+import * as channelLinks from '../services/channelLinks.mts';
+import type { LinkStatus } from '../services/channelLinks.mts';
+
 const router = express.Router();
-const { requireAuth, requireAdmin } = require('../auth');
-const channelLinks = require('../services/channelLinks');
+const { requireAuth, requireAdmin } = auth;
 
 router.use(requireAuth, requireAdmin);
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
-const clamp = (v, min, max, fallback) => {
-    const n = parseInt(v, 10);
+const clamp = (v: unknown, min: number, max: number, fallback: number): number => {
+    const n = parseInt(v as string, 10);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
-const intOrNull = v => (v === undefined || v === null || v === '' ? null : (Number.isInteger(Number(v)) ? Number(v) : NaN));
+const intOrNull = (v: unknown): number | null => (v === undefined || v === null || v === '' ? null : (Number.isInteger(Number(v)) ? Number(v) : NaN));
 
 // Only what the page shows: never url_data or a URL (the row has none, but say so here).
-const linkView = r => r && ({
+const linkView = (r: ReturnType<typeof channelLinks.setStatus>) => r && ({
     id: r.id, primarySourceId: r.primary_source_id, primaryKey: r.primary_key, backupSourceId: r.backup_source_id,
     streamId: r.backup_stream_id, method: r.method, status: r.status, rank: r.rank, score: r.score, updatedAt: r.updated_at
 });
@@ -46,13 +49,13 @@ const linkView = r => r && ({
 router.get('/', (req, res) => {
     try {
         const status = req.query.status ? String(req.query.status) : null;
-        if (status && !channelLinks.STATUSES.includes(status)) {
+        if (status && !(channelLinks.STATUSES as string[]).includes(status)) {
             return res.status(400).json({ error: `status must be one of ${channelLinks.STATUSES.join(', ')}` });
         }
         const backupSourceId = intOrNull(req.query.backupSourceId);
         if (Number.isNaN(backupSourceId)) return res.status(400).json({ error: 'backupSourceId must be a number' });
         res.json(channelLinks.list({
-            status,
+            status: status as LinkStatus | null,
             backupSourceId,
             categoryId: req.query.categoryId === undefined ? null : String(req.query.categoryId),
             search: String(req.query.search || '').slice(0, 200),
@@ -61,7 +64,7 @@ router.get('/', (req, res) => {
             limit: clamp(req.query.limit, 1, 500, 100)
         }));
     } catch (err) {
-        console.error('[Links] List failed:', err.message);
+        console.error('[Links] List failed:', (err as Error).message);
         res.status(500).json({ error: 'Failed to list the backup links' });
     }
 });
@@ -70,7 +73,7 @@ router.get('/summary', (req, res) => {
     try {
         res.json(channelLinks.summary());
     } catch (err) {
-        console.error('[Links] Summary failed:', err.message);
+        console.error('[Links] Summary failed:', (err as Error).message);
         res.status(500).json({ error: 'Failed to summarise the backup links' });
     }
 });
@@ -85,7 +88,7 @@ router.post('/approve-pending', (req, res) => {
     try {
         res.json(channelLinks.approvePending({ categoryId: String(categoryId), backupSourceId }));
     } catch (err) {
-        console.error('[Links] Bulk approve failed:', err.message);
+        console.error('[Links] Bulk approve failed:', (err as Error).message);
         res.status(500).json({ error: 'Failed to approve the pending links' });
     }
 });
@@ -94,7 +97,7 @@ router.post('/relink', async (req, res) => {
     try {
         res.json(await channelLinks.relinkAll());
     } catch (err) {
-        console.error('[Links] Relink failed:', err.message);
+        console.error('[Links] Relink failed:', (err as Error).message);
         res.status(500).json({ error: 'Failed to relink' });
     }
 });
@@ -109,10 +112,10 @@ router.post('/', (req, res) => {
     }
     try {
         const r = channelLinks.addManual({ primarySourceId, primaryKey: String(b.primaryKey), backupSourceId, streamId: String(b.streamId) });
-        if (r.error) return res.status(r.status || 400).json({ error: r.error });
+        if ('error' in r) return res.status(r.status || 400).json({ error: r.error });
         res.status(201).json(linkView(r.row));
     } catch (err) {
-        console.error('[Links] Manual link failed:', err.message);
+        console.error('[Links] Manual link failed:', (err as Error).message);
         res.status(500).json({ error: 'Failed to save the link' });
     }
 });
@@ -127,9 +130,9 @@ router.put('/:id', (req, res) => {
         if (!row) return res.status(404).json({ error: 'No such link' });
         res.json(linkView(row));
     } catch (err) {
-        console.error('[Links] Update failed:', err.message);
+        console.error('[Links] Update failed:', (err as Error).message);
         res.status(500).json({ error: 'Failed to update the link' });
     }
 });
 
-module.exports = router;
+export default router;

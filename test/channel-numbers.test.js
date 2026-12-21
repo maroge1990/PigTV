@@ -66,8 +66,8 @@ before(async () => {
     app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
     app.use('/api/info', load('routes/info'));
     app.use('/api/library', load('routes/library'));
-    app.use('/api/lineup', load('routes/lineup'));
-    app.use('/api/channels', auth.requireAuth, load('routes/channels'));
+    app.use('/api/lineup', load('routes/lineup.mts').default);
+    app.use('/api/channels', auth.requireAuth, load('routes/channels.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -139,7 +139,7 @@ test('a provider reorder keeps every number (identity, not position); a new chan
 });
 
 test('a reservation is released after 30 days, and a returning channel then gets a fresh number', async () => {
-    const numbers = load('services/channelNumbers');
+    const numbers = load('services/channelNumbers.mts');
     await syncWith([[105, 'Echo', 'News'], [104, 'Delta', 'Sport'], [102, 'Bravo', 'News'], [101, 'Alpha', 'News']]);
     numbers.assignChannelNumbers({ now: Date.now() + 29 * 24 * 3600e3 });
     assert.ok(sqlite.getDb().prepare('SELECT 1 FROM channel_numbers WHERE number = 3').get(), 'still reserved at 29 days');
@@ -227,7 +227,7 @@ test('0139: numbers never reorder the guide; cursor paging stays exact in provid
     const insert = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, data, stable_id)
                               VALUES (?, ?, ?, 'live', ?, 'Bulk', ?, '{}', ?)`);
     for (let i = 0; i < 60; i++) insert.run(`${source.id}:bulk_${i}`, source.id, `bulk_${i}`, `Bulk ${String(i).padStart(2, '0')}`, 1000 + (i % 7), `sb${i}`);
-    load('services/channelNumbers').assignChannelNumbers();
+    load('services/channelNumbers.mts').assignChannelNumbers();
     const numbers = [];
     for (let i = 0; i < 60; i += 2) numbers.push({ sourceId: source.id, id: `bulk_${i}`, number: 200 - i });
     assert.equal((await call('PUT', '/api/lineup/numbers', { body: { numbers } })).status, 200);

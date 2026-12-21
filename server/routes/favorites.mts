@@ -1,7 +1,15 @@
-const express = require('express');
+import express from 'express';
+import type { Request } from 'express';
+import auth from '../auth.js';
+import sqlite from '../db/sqlite.js';
+import type { Account } from './types.mts';
+
 const router = express.Router();
-const { favorites } = require('../db/sqlite');
-const { requireAuth } = require('../auth');
+const { favorites } = sqlite;
+const { requireAuth } = auth;
+
+/** The signed-in account: requireAuth has set it before any route here runs. */
+const userId = (req: Request): number => (req.user as Account).id;
 
 // All favorites routes require authentication
 router.use(requireAuth);
@@ -24,17 +32,17 @@ router.post('/', async (req, res) => {
             const current = favorites.currentItemId(sourceId, stableId);
             if (!current) return res.status(409).json({ error: GONE, code: 'channel-identity-gone' });
             // Codex r8: 200 only when the favourite now exists; a rearrangement that cannot be made is rolled back (409)
-            const saved = favorites.addIdentified(req.user.id, sourceId, stableId, current, itemType);
+            const saved = favorites.addIdentified(userId(req), sourceId, stableId, current, itemType);
             if (!saved.ok) {
                 return res.status(409).json({ error: saved.error || 'The favourite could not be saved. Try again.', code: 'favourite-not-saved' });
             }
             return res.json({ success: true });
         }
 
-        favorites.add(req.user.id, sourceId, itemId, itemType);
+        favorites.add(userId(req), sourceId, itemId, itemType);
         res.json({ success: true });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json({ error: (err as Error).message });
     }
 });
 
@@ -45,7 +53,7 @@ router.delete('/', async (req, res) => {
         // A favourite whose channel has vanished has no current id (the library lists it with
         // no current id): it is removed by the identity it was starred with.
         if (sourceId && !itemId && stableId) {
-            favorites.removeByIdentity(req.user.id, sourceId, String(stableId), itemType);
+            favorites.removeByIdentity(userId(req), sourceId, String(stableId), itemType);
             return res.json({ success: true });
         }
         if (!sourceId || !itemId) {
@@ -54,16 +62,16 @@ router.delete('/', async (req, res) => {
         // Codex r7/r8: with the identity, the favourite of THAT channel is removed (never the one now at its old
         // position), a legacy row with no identity included at the position the server resolves for it
         if (stableId && itemType === 'channel') {
-            favorites.removeIdentified(req.user.id, sourceId, stableId, itemType);
+            favorites.removeIdentified(userId(req), sourceId, stableId, itemType);
             return res.json({ success: true });
         }
 
-        favorites.remove(req.user.id, sourceId, itemId, itemType);
+        favorites.remove(userId(req), sourceId, itemId, itemType);
         res.json({ success: true });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json({ error: (err as Error).message });
     }
 });
 
-module.exports = router;
+export default router;
 

@@ -56,7 +56,11 @@ check() {
 # still being there.
 check_absent() {
     local file="$1" pattern="$2" label="$3"
-    if grep -q "$pattern" "$file" 2>/dev/null; then
+    # A guard whose file has moved must not pass: point it at the new place, or remove it with the file.
+    if [ ! -e "$file" ]; then
+        echo "  ✗ FILE GONE: $label (no $file to look in)"
+        FAIL=1
+    elif grep -q "$pattern" "$file" 2>/dev/null; then
         echo "  ✗ STILL PRESENT: $label ($pattern found in $file)"
         FAIL=1
     else
@@ -758,8 +762,8 @@ check_absent package.json "passport-openidconnect" "nor is passport-openidconnec
 check_absent package-lock.json "node_modules/express-session" "and the lockfile agrees"
 
 echo "=== 0078: JSON-file hiddenItems / favorites removed from db.js (review P2-1) ==="
-check_absent server/db.js "hiddenItems" "no JSON-file hidden items (they live in SQLite, routes/channels.js)"
-check_absent server/db.js "db.favorites" "no JSON-file favourites (they live in SQLite, routes/favorites.js)"
+check_absent server/db.js "hiddenItems" "no JSON-file hidden items (they live in SQLite, routes/channels.mts)"
+check_absent server/db.js "db.favorites" "no JSON-file favourites (they live in SQLite, routes/favorites.mts)"
 
 echo "=== 0079: unknown /api paths return a JSON 404 ==="
 # It must come after every router and before the SPA fallback, or it swallows real routes / never runs.
@@ -1060,13 +1064,10 @@ check_absent server/routes/proxy.js "router.get('/image'" "no open image passthr
 check_absent server/routes/proxy.js "router.get('/m3u/" "no /m3u"
 check_absent server/routes/proxy.js "pluto" "no Pluto header special case"
 check_absent server/routes/transcode.js "router.post('/session'" "no POST /api/transcode/session"
-check_absent server/routes/channels.js "router.get('/recent'" "no /api/channels/recent (movie/series only)"
+check_absent server/routes/channels.mts "router.get('/recent'" "no /api/channels/recent (movie/series only)"
 
 echo "=== 0124: admin status page (W2.2) ==="
 check_absent server/routes/status.js "url: summary.url" "a session's URL is never passed through"
-
-echo "=== 0126: the tuner model, T1 (PIGTV_TUNER=1, off by default) ==="
-check_absent server/services/tuner.js "'independent_segments+delete_segments" "a tuner's ffmpeg never deletes segments (the server keeps the window)"
 
 echo "=== 0128: the tuner model, T3 - timeshift ==="
 check_absent server/services/compressionFilter.js "'video/mp2t'" "never for segments"
@@ -1133,7 +1134,7 @@ echo "=== 0162: stale/out-of-window ESPN data must never manufacture a replay (C
 check_absent server/services/sportsFixtures.js "function mergeFixtures(" "cricket is a full replace too, so a postponed game does not linger"
 
 echo "=== 0171: the channel linker (multi-provider P3) ==="
-check_absent server/services/channelLinks.js "url_data," "the linker never reads a backup's stream URL"
+check_absent server/services/channelLinks.mts "url_data," "the linker never reads a backup's stream URL"
 
 echo "=== 0174: resolve failover, breaker, quarantine, C-J (multi-provider P6) ==="
 check docs/CLIENT-CONTRACT.md "### C-J. Provider on resolve" "C-J is written down"

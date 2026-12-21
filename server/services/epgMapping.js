@@ -229,7 +229,7 @@ function tokenIndex(pool) {
  * in the next 24 hours, each with its best candidates.
  */
 function unmatched({ now = Date.now(), limit = 500, search = '' } = {}) {
-    const { VISIBLE_SQL, CHANNEL_KEY_SQL } = require('./channelNumbers');
+    const { VISIBLE_SQL, CHANNEL_KEY_SQL } = require('./channelNumbers.mts');
     const rows = getDb().prepare(`
         SELECT p.source_id, p.item_id, p.stable_id, p.name, p.category_id, p.tvg_id, ${CHANNEL_KEY_SQL} AS channel_key
         FROM playlist_items p

@@ -16,7 +16,7 @@
  */
 const { getDb } = require('../db/sqlite');
 const { currentGuideVersion, currentLineupRev } = require('./libraryRev');
-const { VISIBLE_SQL } = require('./channelNumbers');
+const { VISIBLE_SQL } = require('./channelNumbers.mts');
 
 // The guide's total order (library.js): NULL sort_order (Xtream, unordered) after every M3U position, then name, then
 // id, so the order is total and keyset paging lines up exactly with OFFSET paging.

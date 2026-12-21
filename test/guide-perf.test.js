@@ -44,7 +44,7 @@ const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
 const { shouldCompress } = load('services/compressionFilter');
-const channelNumbers = load('services/channelNumbers');
+const channelNumbers = load('services/channelNumbers.mts');
 const guideIndex = load('services/guideIndex');
 
 let server;

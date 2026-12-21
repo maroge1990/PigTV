@@ -55,7 +55,7 @@ before(async () => {
     app.use('/api/sources', require(path.join(sandbox, 'server/routes/sources')));
     app.use('/api/settings', require(path.join(sandbox, 'server/routes/settings')));
     app.use('/api/library', require(path.join(sandbox, 'server/routes/library')));
-    app.use('/api/channels', auth.requireAuth, require(path.join(sandbox, 'server/routes/channels')));
+    app.use('/api/channels', auth.requireAuth, require(path.join(sandbox, 'server/routes/channels.mts')).default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

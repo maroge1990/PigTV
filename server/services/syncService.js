@@ -1,15 +1,15 @@
 const { getDb } = require('../db/sqlite');
 const { stripBadgeSuffix } = require('./textCleanup');
 const { bumpLibraryRev, bumpLineupRev } = require('./libraryRev');
-const { refreshChannelNumbers } = require('./channelNumbers');
-const { stableChannelId, providerStreamId, summarise } = require('./stableIds');
+const { refreshChannelNumbers } = require('./channelNumbers.mts');
+const { stableChannelId, providerStreamId, summarise } = require('./stableIds.mts');
 const { sources, settings } = require('../db'); // For source config and settings
 const xtreamApi = require('./xtreamApi');
 const { stripUrls } = require('../redact'); // #315: logged error texts carry no host or port
 const { providerLabel } = require('../providerLabel');
 const m3uParser = require('./m3uParser');
 const backupChannels = require('./backupChannels');
-const hiddenChannels = require('./hiddenChannels');
+const hiddenChannels = require('./hiddenChannels.mts');
 const epgParser = require('./epgParser');
 const feedCheck = require('./feedCheck');
 
@@ -369,6 +369,9 @@ class SyncService {
         return (this._batchDepth || 0) > 0 || (this._globalDepth || 0) > 0 || activeSyncs.size > 0;
     }
 
+    /** The linker, asked for at each relink; a test puts its own here (a TypeScript module's exports can't be replaced). */
+    _links() { return require('./channelLinks.mts'); }
+
     /** Relink one backup (`backupId`) or every one (null) now, or once at the end of a global sync. */
     async relink(backupId) {
         if (this._relinkDeferred) { this._relinkDeferred.pending = true; return; }
@@ -376,7 +379,7 @@ class SyncService {
         let seq = 0;
         try {
             seq = readRelinkOwed().seq; // only what was owed before this relink started is paid by it
-            const links = require('./channelLinks');
+            const links = this._links();
             if (backupId == null && typeof links.relinkAll === 'function') await links.relinkAll();
             else if (backupId != null && typeof links.relinkSource === 'function') await links.relinkSource(backupId);
             payRelink(backupId, seq); // I-7: ran to the end
@@ -625,7 +628,7 @@ class SyncService {
         // leave the channel rows as they are; the guide below still syncs, as it does for an M3U playlist.
         let same = false;
         if (!held) {
-            const importFilters = require('./importFilters');
+            const importFilters = require('./importFilters.mts');
             // Evaluated once: the set hashed is the set written (a favourite added mid-sync cannot split them).
             const { excluded } = importFilters.applicable(source.id, await importFilters.excludedFor(source.id));
             const hash = this.resultFingerprint({ cats: liveCats, streams: liveStreams, excluded: [...(excluded || [])].sort() });
@@ -653,7 +656,7 @@ class SyncService {
         await this.saveCategories(source.id, 'live', liveCats);
 
         // 2. Live Streams (R8: minus any group the admin never imports); `excludedGroups`: the set the caller hashed
-        const importFilters = require('./importFilters');
+        const importFilters = require('./importFilters.mts');
         const excluded = excludedGroups !== undefined ? excludedGroups
             : importFilters.applicable(source.id, await importFilters.excludedFor(source.id)).excluded;
         const skipped = new Map();
@@ -1067,7 +1070,7 @@ class SyncService {
      * rows it has: they are added to the ids kept. Returns the set to keep.
      */
     keepBlocked(sourceId, excluded, syncedIds) {
-        const importFilters = require('./importFilters');
+        const importFilters = require('./importFilters.mts');
         const { blocked } = importFilters.applicable(sourceId, excluded);
         if (blocked.length === 0) return syncedIds;
         const keep = new Set(syncedIds);
@@ -1331,7 +1334,7 @@ class SyncService {
      * Processes M3U files in batches to avoid OOM on large playlists
      */
     /**
-     * #10 (0347): around a playlist sync, hidden channels follow their channel, not their line (hiddenChannels.js).
+     * #10 (0347): around a playlist sync, hidden channels follow their channel, not their line (hiddenChannels.mts).
      * The record is re-applied even when the sync fails part-way, since the rows it did write may have moved.
      */
     async withHiddenChannels(source, work) {
@@ -1376,7 +1379,7 @@ class SyncService {
 
         // R8: groups never imported. Filtered after the positions are given out, so every
         // other line keeps its pos_N id whatever is excluded.
-        const importFilters = require('./importFilters');
+        const importFilters = require('./importFilters.mts');
         const { excluded } = importFilters.applicable(source.id, await importFilters.excludedFor(source.id));
         const skipped = new Map();
 
@@ -1462,7 +1465,7 @@ class SyncService {
             console.log(`[Sync] M3U Parsed: ${totalChannels} channels, ${allGroups.size} groups`);
             // Evidence that the identity derivation suits this provider, before anything
             // is keyed on it: a large "no URL" or "listed more than once" count would mean
-            // the playlist is not shaped the way stableIds.js assumes. Counted from the
+            // the playlist is not shaped the way stableIds.mts assumes. Counted from the
             // batches as they go by - re-reading every row and its data blob to tally them
             // would be a memory spike in the one place this code is careful about memory.
             const c = summarise(identityUrls);

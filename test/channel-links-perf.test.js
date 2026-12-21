@@ -22,7 +22,7 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const backupChannels = load('services/backupChannels');
 const rawChannels = load('services/rawChannels');
-const links = load('services/channelLinks');
+const links = load('services/channelLinks.mts');
 
 const STRONG8K = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/providers/strong8k-epgenius.json'), 'utf8'));
 const TREX_RAW = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/providers/trex-xtream-raw.json'), 'utf8'));

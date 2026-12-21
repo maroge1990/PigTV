@@ -22,7 +22,7 @@ const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
 const sync = load('services/syncService');
-const hiddenChannels = load('services/hiddenChannels');
+const hiddenChannels = load('services/hiddenChannels.mts');
 
 let provider, providerBase, server, base, token, admin, primary, backup;
 const entry = (id, name, group) => `#EXTINF:-1 tvg-id="" group-title="${group}",${name}\n${providerBase}/live/u/p/${id}.ts`;
@@ -55,7 +55,7 @@ before(async () => {
     d.prepare(`UPDATE categories SET is_hidden = 1 WHERE source_id = ? AND category_id = 'Movies'`).run(primary.id);
     d.prepare(`UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND category_id = 'Movies'`).run(primary.id);
     hiddenChannels.capture(d, primary.id);
-    load('services/channelNumbers').refreshChannelNumbers();
+    load('services/channelNumbers.mts').refreshChannelNumbers();
 
     backup = await db.sources.create({ type: 'm3u', name: 'Dream 4K', url: `${providerBase}/b.m3u`, role: 'backup', priority: 1 });
     await sync.syncSource(backup.id);

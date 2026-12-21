@@ -8,7 +8,7 @@ const express = require('express');
 
 // 0171 (multi-provider P3): the channel linker. The primary is the real Strong8K EPGenius list
 // (30 Sept), synced as an M3U; the backups are the real Dream4K EPGenius list and Trex's raw Xtream
-// list with its EPGenius overlay. The old code had no channelLinks.js, no channel_links table
+// list with its EPGenius overlay. The old code had no channelLinks.mts, no channel_links table
 // and no /api/links: every test here fails against it.
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-channel-links-'));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
@@ -23,7 +23,7 @@ const auth = load('auth');
 const sqlite = load('db/sqlite');
 const sync = load('services/syncService');
 const backupChannels = load('services/backupChannels');
-const links = load('services/channelLinks');
+const links = load('services/channelLinks.mts');
 
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/providers', name), 'utf8'));
 const STRONG8K = fixture('strong8k-epgenius.json');
@@ -93,7 +93,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
-    app.use('/api/links', load('routes/links'));
+    app.use('/api/links', load('routes/links.mts').default);
     app.use('/api/sources', load('routes/sources'));
     app.use('/api/library', load('routes/library'));
     server = app.listen(0, '127.0.0.1');
@@ -310,7 +310,7 @@ test('a relink links the visible channels to each backup, fills region/quality/i
 
 test('a linked "(Backup)" sibling is not listed: guide, channels and counts (simplification build)', async () => {
     // From the relink above: NHL Network (s604331) has NHL Network (Backup) (s1568686) as its sibling.
-    const { VISIBLE_SQL } = load('services/channelNumbers');
+    const { VISIBLE_SQL } = load('services/channelNumbers.mts');
     const visible = new Set(sqlite.getDb().prepare(`SELECT COALESCE(p.stable_id, p.item_id) AS k FROM playlist_items p WHERE ${VISIBLE_SQL}`).all().map(r => r.k));
     assert.ok(visible.has('s604331'), 'the main channel is listed');
     assert.ok(!visible.has('s1568686'), 'its linked backup feed is not');
@@ -327,7 +327,7 @@ test('a linked "(Backup)" sibling is not listed: guide, channels and counts (sim
 
 test('a sibling whose link is rejected is listed again, and the guide version moves only when that set changes', async () => {
     const { currentGuideVersion } = load('services/libraryRev');
-    const { VISIBLE_SQL } = load('services/channelNumbers');
+    const { VISIBLE_SQL } = load('services/channelNumbers.mts');
     const listed = (key) => sqlite.getDb().prepare(`SELECT 1 FROM playlist_items p WHERE ${VISIBLE_SQL} AND COALESCE(p.stable_id, p.item_id) = ?`).get(key) !== undefined;
     // Hiding a linked sibling must not hide it from the linker: every relink sees the same
     // channels and keeps the same links (0205: the linker listed only the guide's channels, so
@@ -352,7 +352,7 @@ test('a sibling whose link is rejected is listed again, and the guide version mo
 
 test('S7: rejecting or approving a sibling link through the API moves the guide version; other decisions do not', async () => {
     const { currentGuideVersion } = load('services/libraryRev');
-    const { VISIBLE_SQL } = load('services/channelNumbers');
+    const { VISIBLE_SQL } = load('services/channelNumbers.mts');
     const listed = (key) => sqlite.getDb().prepare(`SELECT 1 FROM playlist_items p WHERE ${VISIBLE_SQL} AND COALESCE(p.stable_id, p.item_id) = ?`).get(key) !== undefined;
     const number = (key) => sqlite.getDb().prepare('SELECT number FROM channel_numbers WHERE channel_key = ?').get(key)?.number ?? null;
     const sibling = sqlite.getDb().prepare("SELECT id FROM channel_links WHERE primary_source_id = ? AND primary_key = 's604331' AND method = 'sibling'").get(primary.id);

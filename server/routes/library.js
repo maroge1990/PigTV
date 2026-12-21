@@ -17,14 +17,14 @@ const { requireAuth, requireAdmin } = require('../auth');
 const { getDb } = require('../db/sqlite');
 const { currentGuideVersion } = require('../services/libraryRev');
 const { applyLogoCache } = require('../services/logoCache');
-const channelNumbers = require('../services/channelNumbers');
+const channelNumbers = require('../services/channelNumbers.mts');
 const { NUMBER_JOIN, NUMBER_SENTINEL } = channelNumbers;
 const channelHealth = require('../services/channelHealth');
 const epgMapping = require('../services/epgMapping');
 const { qualityLabel } = require('../services/channelQuality');
 const channelMeasurements = require('../services/channelMeasurements');
 const sportCategories = require('../services/sportCategories');
-const guideCategories = require('../services/guideCategories');
+const guideCategories = require('../services/guideCategories.mts');
 const programmeFields = require('../services/programmeFields');
 const librarySearch = require('../services/librarySearch');
 const { likeAnywhere } = require('../services/programmeSearch');
@@ -184,7 +184,7 @@ function decorateGuideChannels(channels) {
 /**
  * GET /api/library/categories[?all=1]
  * Visible categories with channel counts and (0146, C-H) `sport`: whether an admin marked the category as sport.
- * C-AB: in this account's order with the ones it hides left out (services/guideCategories.js), the provider's order for an
+ * C-AB: in this account's order with the ones it hides left out (services/guideCategories.mts), the provider's order for an
  * account that never chose; `?all=1` lists every one, each with `hidden` and `position` (Settings › TV Guide › Categories).
  */
 router.get('/categories', (req, res) => {

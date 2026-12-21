@@ -31,7 +31,7 @@ const epgParser = load('services/epgParser');
 const providerAccounts = load('services/providerAccounts');
 const providerRouting = load('services/providerRouting');
 const sportsEvents = load('services/sportsEvents');
-const { providerStreamId } = load('services/stableIds');
+const { providerStreamId } = load('services/stableIds.mts');
 const { probeStream, analyzeProbeResult } = load('services/streamProbe');
 const { adtsObjectType } = load('services/adtsProfile');
 sportsEvents._buildInline(true);

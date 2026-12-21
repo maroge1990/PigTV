@@ -15,20 +15,29 @@
  * { "<sourceId>": ["<categoryId>", ...] }. Each sync records how many rows each excluded group
  * skipped (import_exclusion_stats), so the effect can be measured before anything is promised.
  */
-const { getDb } = require('../db/sqlite');
+import dbApi from '../db.js';
+import sqlite from '../db/sqlite.js';
+import type { Db } from '../db/types.mts';
 
-function ensureTable(db = getDb()) {
+const { getDb } = sqlite;
+
+/** Why a group may not be excluded. */
+export interface Blocker { id: string; reason: string }
+/** A live group as the settings page lists it. */
+export interface GroupState { id: string; name: string; imported: number; excluded: boolean; skippedAtLastSync: number | null }
+
+export function ensureTable(db: Db = getDb()): void {
     db.exec(`CREATE TABLE IF NOT EXISTS import_exclusion_stats (
         source_id INTEGER NOT NULL, category_id TEXT NOT NULL, skipped INTEGER NOT NULL, at INTEGER NOT NULL,
         PRIMARY KEY (source_id, category_id))`);
 }
 
-async function settingsNow() {
-    try { return await require('../db').settings.get(); } catch { return {}; }
+async function settingsNow(): Promise<{ importExclusions?: Record<string, string[]> }> {
+    try { return await dbApi.settings.get(); } catch { return {}; }
 }
 
 /** The excluded live category ids of a source, as a Set (empty when none). */
-async function excludedFor(sourceId) {
+export async function excludedFor(sourceId: number): Promise<Set<string>> {
     const all = (await settingsNow()).importExclusions || {};
     const list = all[String(sourceId)];
     return new Set(Array.isArray(list) ? list.map(String) : []);
@@ -38,9 +47,9 @@ async function excludedFor(sourceId) {
  * Filter one batch of live items ({ category_id, ... }); `tally` (Map category -> count) is
  * added to. Returns the items to import. Positions and ids are the caller's, untouched.
  */
-function filterItems(items, excluded, tally) {
+export function filterItems<T extends { category_id?: unknown } | null | undefined>(items: T[], excluded: Set<string> | null | undefined, tally?: Map<string, number>): T[] {
     if (!excluded || excluded.size === 0) return items;
-    const kept = [];
+    const kept: T[] = [];
     for (const it of items) {
         const cat = it && it.category_id != null ? String(it.category_id) : null;
         if (cat !== null && excluded.has(cat)) {
@@ -53,9 +62,9 @@ function filterItems(items, excluded, tally) {
 }
 
 /** After a sync: what each excluded group skipped (0 for a listed group the playlist no longer has). */
-function recordSkipped(sourceId, excluded, tally, now = Date.now()) {
+export function recordSkipped(sourceId: number, excluded: Set<string> | null | undefined, tally: Map<string, number>, now = Date.now()): void {
     if (!excluded || excluded.size === 0) return;
-    const db = getDb();
+    const db: Db = getDb();
     ensureTable(db);
     const put = db.prepare(`INSERT OR REPLACE INTO import_exclusion_stats (source_id, category_id, skipped, at) VALUES (?, ?, ?, ?)`);
     db.transaction(() => {
@@ -70,9 +79,9 @@ function recordSkipped(sourceId, excluded, tally, now = Date.now()) {
  * Categories of `categoryIds` that may not be excluded, with why: [{ id, reason }]. A favourite
  * (by stable identity or id) or a scheduled/waiting/recording schedule's channel in the group.
  */
-function blockers(sourceId, categoryIds) {
-    const db = getDb();
-    const out = [];
+export function blockers(sourceId: number, categoryIds: readonly string[]): Blocker[] {
+    const db: Db = getDb();
+    const out: Blocker[] = [];
     for (const id of categoryIds.map(String)) {
         const fav = db.prepare(`
             SELECT 1 FROM playlist_items p JOIN favorites f ON f.source_id = p.source_id AND f.item_type = 'channel'
@@ -80,7 +89,7 @@ function blockers(sourceId, categoryIds) {
             WHERE p.source_id = ? AND p.type = 'live' AND p.category_id = ? LIMIT 1
         `).get(sourceId, id);
         if (fav) { out.push({ id, reason: 'it has a favourite channel' }); continue; }
-        let sched = null;
+        let sched: unknown = null;
         try {
             sched = db.prepare(`
                 SELECT 1 FROM scheduled_recordings s JOIN playlist_items p ON p.source_id = s.source_id
@@ -99,7 +108,7 @@ function blockers(sourceId, categoryIds) {
  * protects its group again, so a blocked group is imported as usual this sync and logged. Called
  * when the sync filters and again right before it purges, so one added mid-sync counts too.
  */
-function applicable(sourceId, excluded) {
+export function applicable<E extends Set<string> | null | undefined>(sourceId: number, excluded: E): { excluded: E | Set<string>; blocked: Blocker[] } {
     if (!excluded || excluded.size === 0) return { excluded, blocked: [] };
     const blocked = blockers(sourceId, [...excluded]);
     if (blocked.length === 0) return { excluded, blocked };
@@ -109,13 +118,13 @@ function applicable(sourceId, excluded) {
 }
 
 /** For the settings UI: every live group of a source with its size and exclusion state. */
-async function overview(sourceId) {
-    const db = getDb();
+export async function overview(sourceId: number): Promise<GroupState[]> {
+    const db: Db = getDb();
     ensureTable(db);
     const excluded = await excludedFor(sourceId);
-    const stats = new Map(db.prepare('SELECT category_id, skipped, at FROM import_exclusion_stats WHERE source_id = ?')
+    const stats = new Map(db.prepare<[number], { category_id: string; skipped: number; at: number }>('SELECT category_id, skipped, at FROM import_exclusion_stats WHERE source_id = ?')
         .all(sourceId).map(r => [String(r.category_id), r]));
-    return db.prepare(`
+    return db.prepare<[number], { id: string; name: string; imported: number }>(`
         SELECT c.category_id AS id, c.name,
                (SELECT COUNT(*) FROM playlist_items p WHERE p.source_id = c.source_id AND p.type = 'live' AND p.category_id = c.category_id) AS imported
         FROM categories c WHERE c.source_id = ? AND c.type = 'live'
@@ -128,17 +137,14 @@ async function overview(sourceId) {
 }
 
 /** Save a source's list after the guard. Resolves { ok, blocked? }. Takes effect at the next sync. */
-async function setExcluded(sourceId, categoryIds) {
+export async function setExcluded(sourceId: number, categoryIds: unknown): Promise<{ ok: true } | { ok: false; blocked: Blocker[] }> {
     const ids = [...new Set((Array.isArray(categoryIds) ? categoryIds : []).map(String))].slice(0, 5000);
     const current = await excludedFor(sourceId);
     const added = ids.filter(id => !current.has(id));
     const blocked = blockers(sourceId, added);
     if (blocked.length) return { ok: false, blocked };
-    const { settings } = require('../db');
     const all = { ...((await settingsNow()).importExclusions || {}) };
     if (ids.length) all[String(sourceId)] = ids; else delete all[String(sourceId)];
-    await settings.update({ importExclusions: all });
+    await dbApi.settings.update({ importExclusions: all });
     return { ok: true };
 }
-
-module.exports = { excludedFor, applicable, filterItems, recordSkipped, blockers, overview, setExcluded, ensureTable };

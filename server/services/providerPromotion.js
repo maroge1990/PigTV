@@ -3,24 +3,24 @@
  *
  * The lineup (which channels are shown, their numbers, favourites, guide matches, series rules and pending
  * recordings) is keyed on the primary's channel identities, so a new primary started from nothing: if Strong8K
- * went, ~1,100 chosen channels, their numbers and the rest had to be rebuilt by hand. The linker (channelLinks.js)
+ * went, ~1,100 chosen channels, their numbers and the rest had to be rebuilt by hand. The linker (channelLinks.mts)
  * already knows, for each shown primary channel, the same channel at each backup. `plan` turns those links into a
  * mapping from the old primary's keys to the keys the backup's channels will have once it is the primary, and
  * reports what would and would not carry over (the dry run). 0374: `store` keeps that mapping when the order makes
  * the backup the primary, and `applyIfPlanned` uses it the moment the new primary's channel list is written
  * (syncService, before channel numbers are refreshed): the carried channels are shown and every other one hidden,
  * and the numbers, favourites, guide matches, series rules and pending recordings move to the new keys. The old
- * primary keeps its own record of hidden channels (hiddenChannels.js), so moving back restores it.
+ * primary keeps its own record of hidden channels (hiddenChannels.mts), so moving back restores it.
  *
  * Only a usable link (auto, approved or manual) carries a channel, best rank first, and only to a channel in the
  * backup's own playlist (backup_channels.listed): the channels an M3U backup adds from the provider's whole list
  * (0183) would not be there. Rows synced before 0372 have no listing (`listingUnknown`), and are counted as listed.
  *
- * A backup channel's key as a primary channel follows stableIds.js: `s<id>` for a provider stream id, else the
+ * A backup channel's key as a primary channel follows stableIds.mts: `s<id>` for a provider stream id, else the
  * hash the backup row was keyed by. Nothing here reads a stream URL.
  */
 const { getDb } = require('../db/sqlite');
-const { LISTED_SQL } = require('./channelNumbers');
+const { LISTED_SQL } = require('./channelNumbers.mts');
 
 const USABLE = "('auto', 'approved', 'manual')";
 const MISSING_LISTED = 50;
@@ -35,7 +35,7 @@ const keyOf = (streamId) => (/^\d+$/.test(String(streamId)) ? `s${streamId}` : S
 function plan(fromId, toId, db = getDb()) {
     fromId = Number(fromId); toId = Number(toId);
     const listed = new Map();
-    // A row with no identity is a `### SECTION ###` line (stableIds.js): nothing to play, nothing to carry.
+    // A row with no identity is a `### SECTION ###` line (stableIds.mts): nothing to play, nothing to carry.
     for (const r of db.prepare(`SELECT p.stable_id AS k, p.name FROM playlist_items p
             WHERE ${LISTED_SQL} AND p.source_id = ? AND p.stable_id IS NOT NULL AND p.stable_id <> ''
             ORDER BY COALESCE(p.sort_order, 999999999), p.name, p.id`).all(fromId)) {
@@ -94,7 +94,7 @@ function plan(fromId, toId, db = getDb()) {
     return { report, mapping };
 }
 
-/** Whether `sourceId` has its own record of hidden channels from an earlier time as the primary (hiddenChannels.js). */
+/** Whether `sourceId` has its own record of hidden channels from an earlier time as the primary (hiddenChannels.mts). */
 function ownRecord(db, sourceId) {
     return tableExists(db, 'hidden_channels')
         && !!db.prepare('SELECT 1 FROM hidden_channels WHERE source_id = ? LIMIT 1').get(Number(sourceId));
@@ -227,7 +227,7 @@ function applyIfPlanned(db, sourceId) {
         db.prepare('DELETE FROM new_channel_groups WHERE source_id = ?').run(toId);
     })();
     require('./libraryRev').bumpLineupRev(); // 0894: flags and numbers moved mid-sync
-    if (!own) require('./hiddenChannels').capture(db, toId);
+    if (!own) require('./hiddenChannels.mts').capture(db, toId);
     try { require('./epgMapping').reset(); } catch (e) { /* re-read on its own */ }
     return { fromSourceId: fromId, ...moved };
 }

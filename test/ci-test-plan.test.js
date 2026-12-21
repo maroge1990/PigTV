@@ -131,5 +131,5 @@ test('the safe list is short and holds no shared code', () => {
     for (const bad of ['server/db', 'server/auth', 'server/index', 'server/services', 'server/routes', 'scripts', '.github', 'Dockerfile', 'package', 'test/helpers', 'public/img']) {
         assert.ok(!SAFE_PATHS.some((p) => p.startsWith(bad)), bad);
     }
-    assert.ok(!isSafe('server/services/channelLinks.js'));
+    assert.ok(!isSafe('server/services/channelLinks.mts'));
 });

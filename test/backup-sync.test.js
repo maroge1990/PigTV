@@ -119,7 +119,7 @@ test('an Xtream backup writes backup_channels and nothing the library reads', as
     assert.equal(row.tvg_id, 'SkySportsF1.uk');
     assert.equal(row.url_data, null, 'an Xtream backup stores no URL');
     assert.ok(rows(s.id).every(r => r.listed === 1), '#15: an Xtream backup\'s whole list is its own');
-    // 0171: the linker (channelLinks.js) fills these after the sync.
+    // 0171: the linker (channelLinks.mts) fills these after the sync.
     assert.equal(row.region, 'UK'); assert.equal(row.quality, 'hd'); assert.equal(row.is_event, 0);
     const status = sqlite.getDb().prepare('SELECT status FROM sync_status WHERE source_id = ?').get(s.id);
     assert.equal(status.status, 'success');
@@ -306,28 +306,16 @@ test('the admin search returns at most 200 rows and never url_data', async () =>
 });
 
 test('the relink hook runs after a backup sync, and a missing hook is a no-op', async () => {
-    const file = path.join(sandbox, 'server/services/channelLinks.js');
-    const original = fs.existsSync(file) ? fs.readFileSync(file) : null;
     const s = await xtream({ name: 'Hooked', role: 'backup' });
-    const forget = () => { for (const k of Object.keys(require.cache)) if (k.endsWith('/services/channelLinks.js')) delete require.cache[k]; };
-    forget();
-    if (original) fs.rmSync(file);
+    const seen = [];
     try {
-        await silently(() => sync.syncSource(s.id)); // no channelLinks module needed
-    } finally {
-        if (original) fs.writeFileSync(file, original);
-    }
-    assert.equal(count('backup_channels', s.id), RAW.streams.length);
-
-    forget();
-    fs.writeFileSync(file, 'const seen = []; module.exports = { seen, relinkSource(id) { seen.push(id); } };');
-    try {
+        sync._links = () => ({});
         await silently(() => sync.syncSource(s.id));
-        assert.deepEqual(load('services/channelLinks').seen, [s.id]);
-    } finally {
-        forget();
-        if (original) fs.writeFileSync(file, original); else fs.rmSync(file);
-    }
+        assert.equal(count('backup_channels', s.id), RAW.streams.length);
+        sync._links = () => ({ relinkSource(id) { seen.push(id); } });
+        await silently(() => sync.syncSource(s.id));
+        assert.deepEqual(seen, [s.id]);
+    } finally { delete sync._links; }
 });
 
 test('#270: a provider whose film and series endpoints fail syncs cleanly and its guide is fetched', async () => {

@@ -192,7 +192,7 @@ test('only the first page of a guide version scans the visible set: the next pag
 test('a guide version change rebuilds the index; a row gone before the version moved is answered by SQL', async () => {
     const before = JSON.parse((await getRaw('/api/library/guide?limit=500')).text);
     const victim = before.channels[3];
-    // A hide as routes/channels.js does it: the row's flag, then the version.
+    // A hide as routes/channels.mts does it: the row's flag, then the version.
     sqlite.getDb().prepare('UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND item_id = ?').run(victim.sourceId, victim.id);
     bumpLibraryRev();
     const hidden = JSON.parse((await getRaw('/api/library/guide?limit=500')).text);

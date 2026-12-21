@@ -34,7 +34,7 @@ const router = express.Router();
 const { requireAuth, requireAdmin } = require('../auth');
 const sportsEvents = require('../services/sportsEvents');
 const { applyLogoCache } = require('../services/logoCache');
-const channelNumbers = require('../services/channelNumbers');
+const channelNumbers = require('../services/channelNumbers.mts');
 
 router.use(requireAuth);
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });

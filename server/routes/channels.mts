@@ -1,18 +1,27 @@
-const express = require('express');
+import express from 'express';
+import type { Response } from 'express';
+import auth from '../auth.js';
+import sqlite from '../db/sqlite.js';
+import libraryRev from '../services/libraryRev.js';
+import syncService from '../services/syncService.js';
+import { refreshChannelNumbers } from '../services/channelNumbers.mts';
+import * as hiddenChannels from '../services/hiddenChannels.mts';
+import type { Db } from '../db/types.mts';
+
 const router = express.Router();
-const { getDb } = require('../db/sqlite');
-const { bumpLibraryRev } = require('../services/libraryRev');
-const { refreshChannelNumbers } = require('../services/channelNumbers');
-const { requireAdmin } = require('../auth');
-const hiddenChannels = require('../services/hiddenChannels');
+const { getDb } = sqlite;
+const { bumpLibraryRev } = libraryRev;
+const { requireAdmin } = auth;
+
+/** One thing to hide or show, as the web sends it (unchecked: a list may hold anything). */
+interface Item { sourceId: number | string; itemType: string; itemId: string }
 
 /**
  * #167: a sync rewrites a playlist's rows in batches and moves their hidden flags back onto the right channels only at
  * the end, so a visibility change in between would be recorded against rows that are part-way through moving. It is
  * refused, with a message the web shows, until the sync finishes (usually well under a minute).
  */
-function refuseWhileSyncing(res, sourceIds) {
-    const syncService = require('../services/syncService');
+function refuseWhileSyncing(res: Response, sourceIds: unknown[]): boolean {
     const busy = [...new Set(sourceIds.map(Number))].filter(id => Number.isInteger(id) && syncService.isSyncing(id));
     if (!busy.length) return false;
     res.status(409).json({ error: 'Channels are being updated from the provider. Try again when the sync finishes.' });
@@ -21,7 +30,7 @@ function refuseWhileSyncing(res, sourceIds) {
 
 // Helper to map API item types to DB types and tables. #291: live channels and groups only (films and series are
 // no longer stored, #270); any other type is refused.
-function mapItemType(apiType) {
+function mapItemType(apiType: unknown): { table: 'playlist_items' | 'categories'; type: 'live' } | null {
     switch (apiType) {
         case 'channel': return { table: 'playlist_items', type: 'live' };
         case 'group': return { table: 'categories', type: 'live' };
@@ -39,7 +48,7 @@ function mapItemType(apiType) {
  * nothing in the interface to explain why. Cascading on write means the two can
  * never drift, including after a sync inserts new rows.
  */
-function cascadeCategory(db, sourceId, type, categoryId, hidden) {
+function cascadeCategory(db: Db, sourceId: unknown, type: string, categoryId: unknown, hidden: boolean): number {
     const stmt = db.prepare(`
         UPDATE playlist_items SET is_hidden = ?
         WHERE source_id = ? AND type = ? AND category_id = ?
@@ -50,13 +59,13 @@ function cascadeCategory(db, sourceId, type, categoryId, hidden) {
 
 router.post('/hide', requireAdmin, async (req, res) => {
     try {
-        const { sourceId, itemType, itemId } = req.body;
+        const { sourceId, itemType, itemId } = req.body as Item;
         const mapping = mapItemType(itemType);
 
         if (!mapping) return res.status(400).json({ error: 'Invalid item type' });
         if (refuseWhileSyncing(res, [sourceId])) return;
 
-        const db = getDb();
+        const db: Db = getDb();
         const idCol = mapping.table === 'categories' ? 'category_id' : 'item_id';
 
         const stmt = db.prepare(`
@@ -86,13 +95,13 @@ router.post('/hide', requireAdmin, async (req, res) => {
 // Show item
 router.post('/show', requireAdmin, async (req, res) => {
     try {
-        const { sourceId, itemType, itemId } = req.body;
+        const { sourceId, itemType, itemId } = req.body as Item;
         const mapping = mapItemType(itemType);
 
         if (!mapping) return res.status(400).json({ error: 'Invalid item type' });
         if (refuseWhileSyncing(res, [sourceId])) return;
 
-        const db = getDb();
+        const db: Db = getDb();
         const idCol = mapping.table === 'categories' ? 'category_id' : 'item_id';
 
         const stmt = db.prepare(`
@@ -122,11 +131,11 @@ router.post('/show', requireAdmin, async (req, res) => {
 // Bulk Hide
 router.post('/hide/bulk', requireAdmin, async (req, res) => {
     try {
-        const { items } = req.body;
+        const { items } = req.body as { items: Item[] };
         if (!Array.isArray(items)) return res.status(400).json({ error: 'items array required' });
         if (refuseWhileSyncing(res, items.map(i => i && i.sourceId))) return;
 
-        const db = getDb();
+        const db: Db = getDb();
 
         // Prepare statements once
         const hideCat = db.prepare('UPDATE categories SET is_hidden = 1 WHERE source_id = ? AND type = ? AND category_id = ?');
@@ -135,7 +144,7 @@ router.post('/hide/bulk', requireAdmin, async (req, res) => {
         // Cascading statements (hide all children of a category)
         const hideCatChildren = db.prepare('UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND type = ? AND category_id = ?');
 
-        const runBulk = db.transaction((list) => {
+        const runBulk = db.transaction((list: Item[]) => {
             for (const item of list) {
                 const mapping = mapItemType(item.itemType);
                 if (mapping) {
@@ -158,7 +167,7 @@ router.post('/hide/bulk', requireAdmin, async (req, res) => {
         refreshChannelNumbers(); // 0117: a shown channel gets a number, a hidden one is reserved
         res.json({ success: true, count: items.length });
     } catch (err) {
-        if (err.code === 'SQLITE_BUSY') {
+        if ((err as { code?: string }).code === 'SQLITE_BUSY') {
             return res.status(503).json({ error: 'Database is busy, please try again' });
         }
         console.error('Error bulk hide:', err);
@@ -169,11 +178,11 @@ router.post('/hide/bulk', requireAdmin, async (req, res) => {
 // Bulk Show
 router.post('/show/bulk', requireAdmin, async (req, res) => {
     try {
-        const { items } = req.body;
+        const { items } = req.body as { items: Item[] };
         if (!Array.isArray(items)) return res.status(400).json({ error: 'items array required' });
         if (refuseWhileSyncing(res, items.map(i => i && i.sourceId))) return;
 
-        const db = getDb();
+        const db: Db = getDb();
 
         // Prepare statements once
         const showCat = db.prepare('UPDATE categories SET is_hidden = 0 WHERE source_id = ? AND type = ? AND category_id = ?');
@@ -182,7 +191,7 @@ router.post('/show/bulk', requireAdmin, async (req, res) => {
         // Cascading statements (show all children of a category)
         const showCatChildren = db.prepare('UPDATE playlist_items SET is_hidden = 0 WHERE source_id = ? AND type = ? AND category_id = ?');
 
-        const runBulk = db.transaction((list) => {
+        const runBulk = db.transaction((list: Item[]) => {
             for (const item of list) {
                 const mapping = mapItemType(item.itemType);
                 if (mapping) {
@@ -208,7 +217,7 @@ router.post('/show/bulk', requireAdmin, async (req, res) => {
         refreshChannelNumbers(); // 0117: a shown channel gets a number, a hidden one is reserved
         res.json({ success: true, count: items.length });
     } catch (err) {
-        if (err.code === 'SQLITE_BUSY') {
+        if ((err as { code?: string }).code === 'SQLITE_BUSY') {
             return res.status(503).json({ error: 'Database is busy, please try again' });
         }
         console.error('Error bulk show:', err);
@@ -223,7 +232,7 @@ router.get('/new-groups', requireAdmin, (req, res) => {
         if (sourceId !== undefined && !Number.isInteger(sourceId)) return res.status(400).json({ error: 'Invalid sourceId' });
         res.json(hiddenChannels.newGroups(getDb(), sourceId));
     } catch (err) {
-        console.error('Error listing new groups:', err.message);
+        console.error('Error listing new groups:', (err as Error).message);
         res.status(500).json({ error: 'Failed to list new groups' });
     }
 });
@@ -239,10 +248,10 @@ router.post('/new-groups/dismiss', requireAdmin, (req, res) => {
         }
         res.json({ success: true, dismissed: hiddenChannels.dismiss(getDb(), sourceId, ids) });
     } catch (err) {
-        console.error('Error dismissing new groups:', err.message);
+        console.error('Error dismissing new groups:', (err as Error).message);
         res.status(500).json({ error: 'Failed to dismiss' });
     }
 });
 
-module.exports = router;
+export default router;
 

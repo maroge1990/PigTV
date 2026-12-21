@@ -6,7 +6,7 @@ const syncService = require('../services/syncService');
 const m3uParser = require('../services/m3uParser');
 const { requireAuth, requireAdmin } = require('../auth');
 const { bumpLibraryRev } = require('../services/libraryRev');
-const { NUMBER_JOIN } = require('../services/channelNumbers');
+const { NUMBER_JOIN } = require('../services/channelNumbers.mts');
 const sportCategories = require('../services/sportCategories');
 const providerFields = require('../services/providerFields');
 const providerAccounts = require('../services/providerAccounts');
@@ -171,14 +171,14 @@ router.get('/:id/catalogue', async (req, res) => {
 router.get('/:id/import-exclusions', requireAdmin, async (req, res) => {
     const sourceId = parseInt(req.params.id, 10);
     if (!Number.isInteger(sourceId) || !(await sources.getById(sourceId))) return res.status(404).json({ error: 'Source not found' });
-    res.json({ groups: await require('../services/importFilters').overview(sourceId) });
+    res.json({ groups: await require('../services/importFilters.mts').overview(sourceId) });
 });
 
 router.put('/:id/import-exclusions', requireAdmin, async (req, res) => {
     const sourceId = parseInt(req.params.id, 10);
     if (!Number.isInteger(sourceId) || !(await sources.getById(sourceId))) return res.status(404).json({ error: 'Source not found' });
     if (!Array.isArray(req.body?.categoryIds)) return res.status(400).json({ error: 'categoryIds must be a list' });
-    const filters = require('../services/importFilters');
+    const filters = require('../services/importFilters.mts');
     const result = await filters.setExcluded(sourceId, req.body.categoryIds);
     if (!result.ok) {
         const names = new Map((await filters.overview(sourceId)).map(g => [g.id, g.name]));
@@ -375,7 +375,7 @@ router.delete('/:id', async (req, res) => {
         providerAccounts.remove(sourceId); // 0168
         backupChannels.removeFor(sourceId); // 0170
         require('../services/rawChannels').removeFor(sourceId); // 0178
-        require('../services/channelLinks').removeFor(sourceId); // 0171
+        require('../services/channelLinks.mts').removeFor(sourceId); // 0171
         // #180: a plan from or to a deleted provider has nothing left to carry, or nowhere to go.
         { const promotion = require('../services/providerPromotion'); const waiting = promotion.pending();
             if (waiting && (waiting.fromId === sourceId || waiting.toId === sourceId)) promotion.clear(); }

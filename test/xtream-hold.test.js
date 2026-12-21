@@ -100,7 +100,7 @@ test('#173: a new group stays hidden and listed when the sync fails after its li
     const shown = () => d().prepare(`SELECT p.name FROM playlist_items p JOIN categories c ON c.source_id = p.source_id
         AND c.type = p.type AND c.category_id = p.category_id WHERE p.source_id = ? AND p.type = 'live' AND p.is_hidden = 0
         AND c.is_hidden = 0 AND p.category_id = '9'`).all(source.id);
-    const listed = () => load('services/hiddenChannels').newGroups(d(), source.id).map(g => g.name);
+    const listed = () => load('services/hiddenChannels.mts').newGroups(d(), source.id).map(g => g.name);
     assert.deepEqual(shown(), [], 'not on screen');
     assert.deepEqual(listed(), ['New: Kayo Events']);
     await sync.syncSource(source.id);

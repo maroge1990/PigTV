@@ -47,7 +47,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/favorites', load('routes/favorites'));
+    app.use('/api/favorites', load('routes/favorites.mts').default);
     app.use('/api/library', load('routes/library'));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

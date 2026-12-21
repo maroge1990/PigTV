@@ -137,7 +137,7 @@ function initSchema() {
     // What a channel IS, as opposed to where it currently sits in the playlist.
     // item_id is pos_N - the line number - which shifts whenever the provider
     // inserts channels, taking every favourite and scheduled
-    // recording after the insertion with it. See services/stableIds.js.
+    // recording after the insertion with it. See services/stableIds.mts.
     // Nullable and NOT unique on purpose: a placeholder row has no URL and so no
     // identity, and a channel cross-listed in two categories is two rows with one
     // identity, which is the right answer for a favourite.
@@ -227,7 +227,7 @@ function initSchema() {
     // favourites use), so a number survives the provider reordering its playlist
     // and a channel cross-listed in two categories has one number.
     // `last_seen` is the last time the channel was visible; a channel that
-    // disappears keeps its number for 30 days (services/channelNumbers.js).
+    // disappears keeps its number for 30 days (services/channelNumbers.mts).
     // `number` is UNIQUE across the server, whatever the source.
     db.exec(`
         CREATE TABLE IF NOT EXISTS channel_numbers (
@@ -285,7 +285,7 @@ function initSchema() {
     // numeric stream id (an M3U entry with none gets a hash of its credential-stripped URL).
     // `url_data` holds an M3U backup's stream URL, which contains the login: it is never
     // returned by an API or logged. It is NULL for an Xtream backup (the URL is built at
-    // resolve time). `region`, `quality` and `is_event` are the linker's (channelLinks.js).
+    // resolve time). `region`, `quality` and `is_event` are the linker's (channelLinks.mts).
     db.exec(`
         CREATE TABLE IF NOT EXISTS backup_channels (
             source_id INTEGER NOT NULL,
@@ -330,7 +330,7 @@ function initSchema() {
     try { db.exec('ALTER TABLE provider_raw_channels ADD COLUMN archive_days INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* present */ }
 
     // Links from a primary channel to the same channel elsewhere (0171, multi-provider brief 2.4,
-    // services/channelLinks.js). `primary_key` is the channel's identity (COALESCE(stable_id,
+    // services/channelLinks.mts). `primary_key` is the channel's identity (COALESCE(stable_id,
     // item_id), the favourites' key). `backup_source_id` is a backup provider, or the primary's own
     // id for a sibling "(Backup)" feed, whose `backup_stream_id` is then that sibling's identity.
     // method: exact | number | name | sibling | manual. status: auto | pending | approved |
@@ -350,7 +350,7 @@ function initSchema() {
             UNIQUE (primary_source_id, primary_key, backup_source_id, rank)
         );
         CREATE INDEX IF NOT EXISTS idx_channel_links_backup ON channel_links(backup_source_id, status);
-        -- Simplification build: the guide's "is this a linked sibling" lookup (channelNumbers.js).
+        -- Simplification build: the guide's "is this a linked sibling" lookup (channelNumbers.mts).
         CREATE INDEX IF NOT EXISTS idx_channel_links_stream ON channel_links(backup_source_id, backup_stream_id);
     `);
 
@@ -449,7 +449,7 @@ function initSchema() {
     `);
 
     // Guide categories per account (C-GC, D-41 style): the order and hidden set of the live categories each account
-    // sees in its Guide, kept apart from anything a sync writes (services/guideCategories.js). A category with no row
+    // sees in its Guide, kept apart from anything a sync writes (services/guideCategories.mts). A category with no row
     // is shown, after the ordered ones; a row whose category the admin removed is simply never matched.
     db.exec(`
         CREATE TABLE IF NOT EXISTS account_guide_categories (
@@ -739,7 +739,7 @@ function dropUnused() {
  * XMLTV <url> in the blob, and this fills them at the next start.
  */
 function backfillStableIds() {
-    const { stableChannelId } = require('../services/stableIds');
+    const { stableChannelId } = require('../services/stableIds.mts');
     const rows = db.prepare('SELECT id, stream_url, data FROM playlist_items WHERE stable_id IS NULL').all();
     if (!rows.length) return;
 

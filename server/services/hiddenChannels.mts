@@ -2,7 +2,7 @@
  * #10 (0347): a hidden channel stays hidden when the provider reshuffles its playlist.
  *
  * `playlist_items.is_hidden` is what every reader filters on (the library, numbers, sport, Manage content), but an M3U
- * row's key is its line number (`pos_N`, stableIds.js), so a provider inserting a line moved every later flag onto
+ * row's key is its line number (`pos_N`, stableIds.mts), so a provider inserting a line moved every later flag onto
  * its neighbour: a shown channel bordering a hidden group disappeared, a channel hidden on its own "moved". The flag
  * now has a record that follows the channel: `hidden_channels` keeps each hidden channel by its identity within its
  * group, and a sync re-applies it to wherever the channel now sits. Every write that hides or shows refreshes the
@@ -18,12 +18,16 @@
  * (`new_channel_groups`, "New on the provider", D-37), unless one of its channels was shown before the sync (a
  * renamed group keeps its channels on screen).
  */
-const { getDb } = require('../db/sqlite');
+import sqlite from '../db/sqlite.js';
+import libraryRev from './libraryRev.js';
+import type { Db, Flag } from '../db/types.mts';
+
+const { getDb } = sqlite;
 
 const IDENTITY = `CASE WHEN p.stable_id IS NOT NULL AND p.stable_id <> '' THEN 's:' || p.stable_id
     WHEN p.item_id LIKE 'pos\\_%' ESCAPE '\\' THEN 'n:' || p.name ELSE 'i:' || p.item_id END`;
 
-function ensure(db = getDb()) {
+export function ensure(db: Db = getDb()): void {
     db.exec(`CREATE TABLE IF NOT EXISTS hidden_channels (
         source_id INTEGER NOT NULL, category_id TEXT NOT NULL, identity TEXT NOT NULL,
         PRIMARY KEY (source_id, category_id, identity));
@@ -33,17 +37,26 @@ function ensure(db = getDb()) {
         found_at INTEGER NOT NULL, PRIMARY KEY (source_id, category_id))`);
 }
 
-const markerKey = (sourceId) => `hidden_channels_captured:${sourceId}`;
+const markerKey = (sourceId: number): string => `hidden_channels_captured:${sourceId}`;
+
+/** A live row and the key its record uses. */
+interface KeyedRow { id: string; category_id: string | null; is_hidden: Flag; identity: string; key: string }
+
+/** What a source had before a sync wrote its rows: its groups, and the channels on screen. */
+export interface BeforeSync { groups: Set<string>; shown: Set<string> }
+
+/** A new group, as a sync lists it for review. */
+export interface ListedGroup { categoryId: string; name: string; channels: number }
 
 /**
  * A source's live rows with the key the record uses: the identity, and for the second and later copy of one channel
  * listed again in the same group its place among those copies ("#1", "#2"), so hiding one copy keeps the other shown
  * (production lists some NBA League Pass channels twice; rehearsal, 30 Oct).
  */
-function keyedRows(db, sourceId) {
-    const rows = db.prepare(`SELECT p.id, p.category_id, p.is_hidden, ${IDENTITY} AS identity FROM playlist_items p
+function keyedRows(db: Db, sourceId: number): KeyedRow[] {
+    const rows = db.prepare<[number], KeyedRow>(`SELECT p.id, p.category_id, p.is_hidden, ${IDENTITY} AS identity FROM playlist_items p
         WHERE p.source_id = ? AND p.type = 'live' ORDER BY p.sort_order, p.id`).all(sourceId);
-    const seen = new Map();
+    const seen = new Map<string, number>();
     for (const r of rows) {
         const k = `${r.category_id}\u0000${r.identity}`;
         const n = seen.get(k) || 0;
@@ -54,7 +67,7 @@ function keyedRows(db, sourceId) {
 }
 
 /** Record a source's hidden live channels as they sit now. Run after every write that hides or shows. */
-function capture(db, sourceId) {
+export function capture(db: Db, sourceId: number): void {
     ensure(db);
     db.transaction(() => {
         db.prepare('DELETE FROM hidden_channels WHERE source_id = ?').run(sourceId);
@@ -66,7 +79,7 @@ function capture(db, sourceId) {
 }
 
 /** `capture` for every source named in `sourceIds` (strings or numbers), ignoring anything that is not an id. */
-function captureAll(db, sourceIds) {
+export function captureAll(db: Db, sourceIds: Iterable<unknown>): void {
     for (const id of new Set([...sourceIds].map(Number).filter(Number.isInteger))) capture(db, id);
 }
 
@@ -74,12 +87,12 @@ function captureAll(db, sourceIds) {
  * Before a playlist sync writes rows: capture once if this source never was (the migration from positional flags),
  * and note the groups that exist and the channels that are shown, for `after`.
  */
-function before(db, sourceId) {
+export function before(db: Db, sourceId: number): BeforeSync {
     ensure(db);
     if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(markerKey(sourceId))) capture(db, sourceId);
-    const groups = new Set(db.prepare(`SELECT category_id FROM categories WHERE source_id = ? AND type = 'live'`)
+    const groups = new Set(db.prepare<[number], { category_id: string }>(`SELECT category_id FROM categories WHERE source_id = ? AND type = 'live'`)
         .all(sourceId).map(r => r.category_id));
-    const shown = new Set(db.prepare(`SELECT ${IDENTITY} AS identity FROM playlist_items p
+    const shown = new Set(db.prepare<[number], { identity: string }>(`SELECT ${IDENTITY} AS identity FROM playlist_items p
         JOIN categories c ON c.source_id = p.source_id AND c.type = p.type AND c.category_id = p.category_id
         WHERE p.source_id = ? AND p.type = 'live' AND p.is_hidden = 0 AND c.is_hidden = 0`).all(sourceId).map(r => r.identity));
     return { groups, shown };
@@ -89,16 +102,16 @@ function before(db, sourceId) {
  * After the rows and groups are written: every row's flag from the record, then new groups hidden and listed.
  * Returns the new groups listed for review.
  */
-function after(db, sourceId, state) {
+export function after(db: Db, sourceId: number, state?: BeforeSync | null): ListedGroup[] {
     ensure(db);
     const now = Date.now();
-    const listed = db.transaction(() => {
+    const listed = db.transaction((): ListedGroup[] => {
         // Worked out here, not in one correlated UPDATE: on a 19,000-row playlist that took 22 s (rehearsal on a
         // copy of production, 30 Oct). Only rows whose flag changes are written.
-        const record = new Map();
-        for (const h of db.prepare('SELECT category_id, identity FROM hidden_channels WHERE source_id = ?').all(sourceId)) {
+        const record = new Map<string, Set<string | null>>();
+        for (const h of db.prepare<[number], { category_id: string; identity: string }>('SELECT category_id, identity FROM hidden_channels WHERE source_id = ?').all(sourceId)) {
             if (!record.has(h.identity)) record.set(h.identity, new Set());
-            record.get(h.identity).add(h.category_id);
+            record.get(h.identity)!.add(h.category_id);
         }
         const rows = keyedRows(db, sourceId);
         const occupied = new Set(rows.map(r => r.category_id));
@@ -108,11 +121,11 @@ function after(db, sourceId, state) {
             const hidden = groups ? (groups.has(r.category_id) || [...groups].some(g => !occupied.has(g))) : false;
             if (Number(hidden) !== r.is_hidden) setFlag.run(hidden ? 1 : 0, r.id);
         }
-        const listed = [];
+        const listed: ListedGroup[] = [];
         // The first sync of a source shows everything, as before: there is nothing yet to keep tidy.
         if (!state || state.groups.size === 0) return listed;
-        const groups = db.prepare(`SELECT category_id, name FROM categories WHERE source_id = ? AND type = 'live'`).all(sourceId);
-        const members = db.prepare(`SELECT ${IDENTITY} AS identity FROM playlist_items p
+        const groups = db.prepare<[number], { category_id: string; name: string }>(`SELECT category_id, name FROM categories WHERE source_id = ? AND type = 'live'`).all(sourceId);
+        const members = db.prepare<[number, string], { identity: string }>(`SELECT ${IDENTITY} AS identity FROM playlist_items p
             WHERE p.source_id = ? AND p.type = 'live' AND p.category_id = ?`);
         const hideGroup = db.prepare(`UPDATE categories SET is_hidden = 1 WHERE source_id = ? AND type = 'live' AND category_id = ?`);
         const hideRows = db.prepare(`UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND type = 'live' AND category_id = ?`);
@@ -130,15 +143,18 @@ function after(db, sourceId, state) {
         if (listed.length) capture(db, sourceId);
         return listed;
     })();
-    require('./libraryRev').bumpLineupRev(); // 0894: rows' flags changed mid-sync
+    libraryRev.bumpLineupRev(); // 0894: rows' flags changed mid-sync
     return listed;
 }
 
+/** A group waiting for review, with how many channels it has now. */
+export interface NewGroup { sourceId: number; categoryId: string; name: string | null; foundAt: number; channels: number }
+
 /** The groups waiting for review, newest first, with how many channels each has now. */
-function newGroups(db, sourceId) {
+export function newGroups(db: Db, sourceId?: number): NewGroup[] {
     ensure(db);
     const where = sourceId === undefined ? '' : 'WHERE n.source_id = ?';
-    return db.prepare(`SELECT n.source_id AS sourceId, n.category_id AS categoryId, n.name, n.found_at AS foundAt,
+    return db.prepare<number[], NewGroup>(`SELECT n.source_id AS sourceId, n.category_id AS categoryId, n.name, n.found_at AS foundAt,
             (SELECT COUNT(*) FROM playlist_items p WHERE p.source_id = n.source_id AND p.type = 'live'
                AND p.category_id = n.category_id) AS channels
         FROM new_channel_groups n
@@ -147,11 +163,9 @@ function newGroups(db, sourceId) {
 }
 
 /** Take groups off the review list (shown, or kept hidden on purpose). No ids: the source's whole list. */
-function dismiss(db, sourceId, categoryIds) {
+export function dismiss(db: Db, sourceId: number, categoryIds?: readonly (string | number)[] | null): number {
     ensure(db);
     if (!categoryIds) return db.prepare('DELETE FROM new_channel_groups WHERE source_id = ?').run(sourceId).changes;
     const stmt = db.prepare('DELETE FROM new_channel_groups WHERE source_id = ? AND category_id = ?');
-    return db.transaction(() => categoryIds.reduce((n, id) => n + stmt.run(sourceId, String(id)).changes, 0))();
+    return db.transaction(() => categoryIds.reduce<number>((n, id) => n + stmt.run(sourceId, String(id)).changes, 0))();
 }
-
-module.exports = { ensure, capture, captureAll, before, after, newGroups, dismiss };

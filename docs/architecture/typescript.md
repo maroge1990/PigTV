@@ -19,6 +19,13 @@ pilot module is `server/services/textFold.mts` (pure, ten requirers, loaded in t
   `module.exports`; it sees a test's later stub of `dep.fn`). Named imports from CommonJS work only where Node's lexer can
   see the name (`module.exports = { a, b }`), not `{ a: () => … }`, and fail at load otherwise. Types come from the
   JavaScript, inferred and unchecked (`allowJs`, `checkJs: false`).
+- **A route module** ends with `export default router`; `index.js` and tests mount `require('./routes/x.mts').default`.
+- **A `require` inside a function becomes a static import**, unless the imported module reaches back to this one through
+  top-level `require`s (Node then throws `ERR_REQUIRE_CYCLE_MODULE`): then keep it late with `createRequire`.
+- **Shared types:** `server/db/types.mts` (`Db`, for `const db: Db = getDb()`, whose statements are typed
+  `db.prepare<[params], Row>(sql)`), `server/routes/types.mts` (`req.user`). Types a module's callers need are exported beside it.
+- **Types only, never behaviour:** a conversion adds annotations, `!` where the code already relied on it, and casts at
+  the edges (`req.body as …`, unchecked). Anything better goes in a later commit with its own test.
 - **No top-level `await`** in a server module: CommonJS callers `require()` it, which cannot wait.
 - **Paths:** never `__dirname` or `import.meta.dirname`: roots come from `server/appRoot.js`, a worker or child file from
   `require.resolve('./x.js')` or `import.meta.resolve` (`test/app-root.test.js`). `new Worker()` and `fork()` take a
@@ -38,11 +45,15 @@ pilot module is `server/services/textFold.mts` (pure, ten requirers, loaded in t
 
 - **Its exports become a module namespace:** a test that replaces an export (`mod.fn = fake`) is silently ignored in
   sloppy code and throws in strict code. Stub through an exported mutable object (`tuning`, `deps`, `_set…`), as the
-  newer modules already do.
+  newer modules already do. A `.js` caller can hold the module behind a method of its own that a test replaces
+  (`syncService._links()`); or fake a `.js` dependency instead (`db.settings.get`).
+- **It cannot be forgotten:** deleting a `.mts` from `require.cache` does not make Node load it again. A test that needs a
+  second copy (another start of the server) uses a second sandbox folder or a child process, unless the module keeps no state.
 - **Tests that run its source in `vm`** (5 files) get TypeScript they cannot parse: strip it first
   (`module.stripTypeScriptTypes`) or test through the module.
 - **Hard-coded paths:** tests that read a server file's source (27 files), `verify-build.sh` (45 server paths) and
-  `require.cache[...]` doubles (7 files) name `.js`; each move updates them in the same commit.
+  `require.cache[...]` doubles (7 files) name `.js`; each move updates them in the same commit. `check_absent` fails when its file is gone, so a moved file's guards cannot go quiet.
+- **Comments and docs** that name the file (`grep -rn "name\.js"`), except `docs/DECISIONS.md` and the archive.
 
 ## Pilot record (21 Dec 2026, WSL, ~50 min)
 
@@ -52,3 +63,9 @@ image copies `server/` whole (`COPY . .`) and starts with `node server/index.js`
 in-image test run on CI is the proof. **Estimate for the whole server** (167 files, ~50k lines): the mechanical part
 (rename, ESM syntax, callers, paths, test doubles) about 1 day per 25 files; strict types about 1 day per 3–4k lines;
 together roughly **15–20 working days**, domain by domain (plan 3.3 order), each a server release behind the Mac gate.
+
+## Areas converted
+
+| Area | Modules | Proof |
+|---|---|---|
+| Channels | `stableIds`, `channelNumbers`, `hiddenChannels`, `guideCategories`, `importFilters`, `channelLinks`; routes `channels`, `lineup`, `links`, `favorites` (`channelIds` follows the recording fixes, which touch its callers) | its tests, `verify-build.sh`, the workflow replay (docs/TESTING.md) |

@@ -35,7 +35,7 @@ before(async () => {
     token = auth.generateToken({ ...user, id: 1 });
     source = await db.sources.create({ type: 'm3u', name: 'Household', url: 'https://provider.invalid/list.m3u' });
 
-    // An Xtream-shaped URL, so stableIds.js derives a stream-id-based identity
+    // An Xtream-shaped URL, so stableIds.mts derives a stream-id-based identity
     // (s441360) rather than a URL hash - the same shape used elsewhere in the
     // suite (favourites-stable.test.js).
     const m3u = [
@@ -51,7 +51,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/favorites', load('routes/favorites'));
+    app.use('/api/favorites', load('routes/favorites.mts').default);
     app.use('/api/library', load('routes/library'));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

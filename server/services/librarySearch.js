@@ -12,7 +12,7 @@
 const { getDb } = require('../db/sqlite');
 const { foldText, personKey } = require('./textFold.mts');
 const { qualityLabel, qualityRank } = require('./channelQuality');
-const channelNumbers = require('./channelNumbers');
+const channelNumbers = require('./channelNumbers.mts');
 const { currentGuideVersion } = require('./libraryRev');
 const epgMapping = require('./epgMapping');
 const programmeSearch = require('./programmeSearch');

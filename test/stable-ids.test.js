@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { stableChannelId, providerStreamId, summarise } = require('../server/services/stableIds');
+const { stableChannelId, providerStreamId, summarise } = require('../server/services/stableIds.mts');
 
 // The real shape, from Mark's provider.
 const FOX_505 = 'http://pro.speed8k.top/live/someuser/somepass/441360.ts';

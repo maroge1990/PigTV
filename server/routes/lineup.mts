@@ -14,22 +14,32 @@
  * RESERVED for a channel that has disappeared yields to the admin's choice
  * (that channel gets a fresh number if it comes back).
  */
-const express = require('express');
+import express from 'express';
+import auth from '../auth.js';
+import sqlite from '../db/sqlite.js';
+import libraryRev from '../services/libraryRev.js';
+import { CHANNEL_KEY_SQL, NUMBER_JOIN, VISIBLE_SQL, ensureChannelNumbers } from '../services/channelNumbers.mts';
+import type { Db } from '../db/types.mts';
+
 const router = express.Router();
-const { requireAuth, requireAdmin } = require('../auth');
-const { getDb } = require('../db/sqlite');
-const { bumpLibraryRev } = require('../services/libraryRev');
-const channelNumbers = require('../services/channelNumbers');
-const { NUMBER_JOIN, VISIBLE_SQL, CHANNEL_KEY_SQL } = channelNumbers;
+const { requireAuth, requireAdmin } = auth;
+const { getDb } = sqlite;
+const { bumpLibraryRev } = libraryRev;
 
 router.use(requireAuth, requireAdmin);
 
 const MAX_NUMBER = 999999;
 
+/** One channel of the line-up, as the API lists it. */
+interface LineupEntry { sourceId: number; id: string; stableId: string | null; name: string; number: number | null; category: string | null }
+
+interface KeyRow { source_id: number; channel_key: string }
+
 router.get('/', (req, res) => {
     try {
-        channelNumbers.ensureChannelNumbers();
-        const rows = getDb().prepare(`
+        ensureChannelNumbers();
+        const db: Db = getDb();
+        const rows = db.prepare<[], { source_id: number; item_id: string; stable_id: string | null; name: string; category_id: string | null; channel_key: string; number: number | null }>(`
             SELECT p.source_id, p.item_id, p.stable_id, p.name, p.category_id,
                    ${CHANNEL_KEY_SQL} AS channel_key, n.number
             FROM playlist_items p
@@ -37,8 +47,8 @@ router.get('/', (req, res) => {
             WHERE ${VISIBLE_SQL}
             ORDER BY COALESCE(p.sort_order, 999999999) ASC, p.name ASC, p.id ASC
         `).all();
-        const seen = new Set();
-        const lineup = [];
+        const seen = new Set<string>();
+        const lineup: LineupEntry[] = [];
         for (const r of rows) {
             const k = `${r.source_id}\u0000${r.channel_key}`;
             if (seen.has(k)) continue;
@@ -56,7 +66,7 @@ router.get('/', (req, res) => {
         lineup.sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity));
         res.json(lineup);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json({ error: (err as Error).message });
     }
 });
 
@@ -65,16 +75,16 @@ router.put('/numbers', (req, res) => {
     if (!Array.isArray(list) || list.length === 0) {
         return res.status(400).json({ error: 'numbers must be a non-empty array of {sourceId, id, number}' });
     }
-    const db = getDb();
-    const findChannel = db.prepare(`
+    const db: Db = getDb();
+    const findChannel = db.prepare<[number, string], KeyRow & { item_id: string }>(`
         SELECT p.source_id, p.item_id, ${CHANNEL_KEY_SQL} AS channel_key
         FROM playlist_items p
         WHERE p.source_id = ? AND p.item_id = ? AND p.type = 'live'
     `);
 
     // Validate the whole request first; write nothing unless all of it is good.
-    const wanted = new Map(); // identity -> {sourceId, channelKey, itemId, number}
-    const byNumber = new Map();
+    const wanted = new Map<string, { sourceId: number; channelKey: string; itemId: string; number: number }>(); // identity -> {sourceId, channelKey, itemId, number}
+    const byNumber = new Map<number, string>();
     for (const entry of list) {
         const number = entry?.number;
         if (!Number.isInteger(number) || number < 1 || number > MAX_NUMBER) {
@@ -97,10 +107,10 @@ router.put('/numbers', (req, res) => {
     }
 
     try {
-        const visibleKeys = new Set(db.prepare(`
+        const visibleKeys = new Set(db.prepare<[], KeyRow>(`
             SELECT p.source_id, ${CHANNEL_KEY_SQL} AS channel_key FROM playlist_items p WHERE ${VISIBLE_SQL}
         `).all().map(r => `${r.source_id}\u0000${r.channel_key}`));
-        const holderOf = db.prepare('SELECT source_id, channel_key FROM channel_numbers WHERE number = ?');
+        const holderOf = db.prepare<[number], KeyRow>('SELECT source_id, channel_key FROM channel_numbers WHERE number = ?');
         const remove = db.prepare('DELETE FROM channel_numbers WHERE source_id = ? AND channel_key = ?');
         const removeNumber = db.prepare('DELETE FROM channel_numbers WHERE number = ?');
         const insert = db.prepare(`
@@ -123,14 +133,14 @@ router.put('/numbers', (req, res) => {
         try {
             conflict();
         } catch (err) {
-            if (err.conflict) return res.status(400).json({ error: err.message });
+            if ((err as { conflict?: boolean }).conflict) return res.status(400).json({ error: (err as Error).message });
             throw err;
         }
         bumpLibraryRev();
         res.json({ success: true });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json({ error: (err as Error).message });
     }
 });
 
-module.exports = router;
+export default router;
