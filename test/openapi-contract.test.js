@@ -444,3 +444,12 @@ test('the spec keeps what the Apple app relies on: auth, bodies, JSON answers, h
     }
     assert.deepEqual(problems, []);
 });
+
+// Plan 3.1: the web's types are generated from the spec and committed (api/generated/pigtv-api.d.ts, read later by
+// `tsc --checkJs`). They must be what the spec generates today.
+test('the committed web types are what the spec generates', async () => {
+    const { default: openapiTS, astToString } = await import('openapi-typescript');
+    const fresh = astToString(await openapiTS(new URL(`file://${SPEC_FILE}`)));
+    const committed = fs.readFileSync(path.join(ROOT, 'api/generated/pigtv-api.d.ts'), 'utf8');
+    assert.ok(committed.endsWith(fresh), 'run: npm run api:types');
+});

@@ -3,7 +3,8 @@
 | File | What it is |
 |---|---|
 | `openapi.yaml` | OpenAPI 3.1: every route the server answers, who calls it, its parameters, bodies and answers. The Swift client (`PigAPI`) and the web's TypeScript declarations are generated from it (restructure plan 3.1, decision 2). |
-| `client-inventory.json` | The hand-kept part of the client request inventory: web calls the scan cannot see (a method or path in a variable or ternary) and what it ignores. |
+| `generated/pigtv-api.d.ts` | The web's TypeScript declarations, generated from the spec by `npm run api:types` (openapi-typescript, pinned); committed, and checked current by the test. |
+| `client-inventory.json` | The hand-kept part of the client request inventory: web calls the scan cannot see (a method or path in a variable or ternary) and what it ignores, query names built at run time (`webQueries`), Apple statuses only older servers send (`appleStatusNotes`) and which success statuses the Apple app decodes (`appleDecodes`). |
 | `prep/client-inventory-web.json` | Every request `public/` makes, found by `node api/prep/web-inventory.js` (must stay current: the test reruns it). |
 | `prep/client-inventory-apple.json` | Every request the Apple app makes, read from PigTV-Swift (`prep/README.md` says which commit and how). |
 
