@@ -261,6 +261,18 @@ are ticked.
 - App version: 2.0.0 for the first TestFlight after the move (OPEN: or keep minor bumps; wire format unchanged).
 - Feature freeze lifts; parked findings and iPhone parity resume on the new structure.
 
+### Phase 7: switch the repos to private (after the heavy testing; Mark, 21 Dec 07:57Z)
+DECIDED: both repos stay public through the restructure's testing (keeps GitHub's free macOS runners), then go
+private. A late, separate step with its own checklist:
+- Every anonymous reader gets a token first, then the switch: Xcode Cloud's `ci_post_clone.sh` (clones the server
+  repo for the goldens: a read-only fine-grained token as a Cloud secret), the Mac and WSL clones and fetches, any
+  workflow that checks out the other repo, scripts that read `raw.githubusercontent.com`.
+- Container image: if `ghcr.io/maroge1990/pigtv` goes private, Unraid needs a `docker login ghcr.io` with a
+  read:packages token before the next update (rehearsed on the rig first); otherwise the image stays public.
+- GitHub Actions: private repos use paid minutes (macOS minutes count ×10 against the plan's allowance), so the
+  Actions gate is resized or moved back to the Mac / a Mac mini; re-measure before switching.
+- After the switch, the public-fixture rules (section 6.1) may relax; decided then, not assumed.
+
 ## 5. Timeline
 
 | Phase | Days | TestFlights |
