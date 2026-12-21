@@ -38,10 +38,8 @@ function weekendWords(game) {
 const H = 3600000;
 const BREAK_POLL = 5 * 60000; // 0407: how often a tournament between matches or rounds is asked again
 // 0381 (D-39): the score collector runs by default (PIGTV_SPORTS_DASHBOARD=0 turns it off) whenever ESPN fixtures are on,
-// for the Sport front page; the legacy /dashboard and /preferences routes stay opt-in (=1) for the current Apple app.
+// for the Sport front page and its score preferences. (1136: the legacy opt-in /dashboard route, =1, is retired.)
 const collectorEnabled = () => process.env.PIGTV_SPORTS_DASHBOARD !== '0' && fixtures.enabled();
-const dashboardEnabled = () => process.env.PIGTV_SPORTS_DASHBOARD === '1';
-const enabled = dashboardEnabled;
 const dateFormats = new Map();
 function localDay(ms, timezone) {
     if (!dateFormats.has(timezone)) {
@@ -1065,4 +1063,4 @@ function store() {
 // give (cricket; sportsFixtures.refreshRoster), rather than up to 30 minutes later.
 function start(options = {}) { if(collectorEnabled() && !runtime) {runtime=createCollector({store:store(),onCoverage:()=>fixtures.scheduleRefresh(),...options});runtime.start();} } // options: tests only
 function stop() {runtime?.stop();runtime=null;require('./sportsDashboardResponse').close();}
-module.exports={teamKey,progressFor,playersFor,followMatchesFor,BREAK_POLL,enabled,collectorEnabled,dashboardEnabled,localDay,timezone,matchBroadcasts,placeJoinTitles,buildDashboard,createCollector,store,start,stop,noteLook,cadence,response: options => require('./sportsDashboardResponse').response(options)};
+module.exports={teamKey,progressFor,playersFor,followMatchesFor,BREAK_POLL,collectorEnabled,localDay,timezone,matchBroadcasts,placeJoinTitles,buildDashboard,createCollector,store,start,stop,noteLook,cadence,response: options => require('./sportsDashboardResponse').response(options)};

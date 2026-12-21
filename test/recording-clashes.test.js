@@ -362,29 +362,6 @@ test('D-42: a schedule that loses its clash all programme is missed, saying whic
     assert.equal(connections['/fl.ts'] || 0, 0);
 });
 
-test('D-42: POST /api/recordings/scheduled/:id/choose answers the schedule, 404 for one unknown', async () => {
-    const express = require(path.join(sandbox, 'node_modules', 'express'));
-    const app = express();
-    app.use(express.json());
-    app.use('/api/recordings', load('routes/recordings'));
-    const token = load('auth').generateToken(await db.users.create({ username: `chooser${n}`, role: 'admin' }));
-    const web = app.listen(0, '127.0.0.1');
-    await once(web, 'listening');
-    try {
-        const first = schedule('pos_1', 'ff', { startIn: 3600000 });
-        const later = schedule('pos_2', 'fl', { startIn: 3600000 });
-        const post = (id) => fetch(`http://127.0.0.1:${web.address().port}/api/recordings/scheduled/${id}/choose`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
-        const r = await post(later.id);
-        assert.equal(r.status, 200);
-        const body = await r.json();
-        assert.deepEqual([body.id, body.beatenBy, body.conflictsWith], [later.id, undefined, [first.id]]);
-        assert.deepEqual(engine.listScheduled({ settings: await db.settings.get() }).find(x => x.id === first.id).beatenBy, [later.id]);
-        assert.equal((await post(999999)).status, 404);
-    } finally {
-        web.close();
-    }
-});
-
 // 1.18.0 (Codex fix check, medium): the choice names the winners the viewer was asked about; if another device changed
 // them meanwhile nothing is chosen (409 clashChanged with the current winners), and the right ones are chosen at once.
 test('1.18.0: POST choose/checked { beatenBy } chooses only over the winners named; changed winners answer 409 clashChanged', async () => {

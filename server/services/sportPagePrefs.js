@@ -9,7 +9,8 @@
  *                     a name without one is matched by name, as before. Additive: older builds ignore the stored field.
  *   get(userId)       the C-P / C-R view the Apple apps up to 90 read: { spoilerFree, sports: [league], teams:
  *                     { [league]: [name] }, following: { F1, NFL } }, the leagues flattened in the account's order and a
- *                     sport's teams listed under each of its leagues; update(userId, patch) writes through it.
+ *                     sport's teams listed under each of its leagues. (1136: its write, PUT /api/sports/pages/preferences,
+ *                     is retired with the builds that sent it; every save goes through setFollows.)
  *
  * A new account starts with nothing followed. Only the server's owner (the first admin account) takes over what the
  * household followed before 0391 (the 0381 store in `meta`, else the admin follow list), once, on its first read.
@@ -343,76 +344,4 @@ function setFollows(userId, patch, db = getDb()) {
     })();
 }
 
-/**
- * C-P / C-R, for the Apple apps up to 90: `{ spoilerFree?, sports?: [league], teams?: { [league]: [name] }, following?:
- * { F1?, NFL? } }`. `sports` replaces the followed leagues (grouped into their sports, in first-seen order; a sport
- * keeps its teams while one of its leagues stays); `teams[league]` replaces the names of that league's sport;
- * `following.X` replaces X's names with that one (null removes them) and follows X when it was not. Answers the view.
- */
-function update(userId, patch, db = getDb()) {
-    checkObject(patch);
-    const keys = Object.keys(patch);
-    if (keys.some(k => !['spoilerFree', 'sports', 'teams', 'following'].includes(k))) throw bad('Unknown preference');
-    let leagues = null;
-    if ('sports' in patch) {
-        if (!Array.isArray(patch.sports)) throw bad('sports must be a list of leagues');
-        leagues = [];
-        for (const s of patch.sports) {
-            const named = leaguesOf(s);
-            if (!named.length || named.some(l => !catalog.sportOf(l))) throw bad('Unknown sports league');
-            for (const league of named) if (!leagues.includes(league)) leagues.push(league);
-        }
-    }
-    let teams = null;
-    if ('teams' in patch) {
-        const t = patch.teams;
-        if (!t || typeof t !== 'object' || Array.isArray(t)) throw bad('teams must be an object');
-        teams = [];
-        for (const [key, names] of Object.entries(t)) {
-            const league = leaguesOf(key)[0];
-            if (!league || !catalog.sportOf(league)) throw bad('Unknown sports league');
-            if (!Array.isArray(names)) throw bad('A league\'s teams must be a list');
-            teams.push([league, checkNames(names)]);
-        }
-    }
-    const following = [];
-    if ('following' in patch) {
-        const f = patch.following;
-        if (!f || typeof f !== 'object' || Array.isArray(f)) throw bad('following must be an object');
-        for (const [page, name] of Object.entries(f)) {
-            if (!PAGES.includes(page)) throw bad('Unknown sport page');
-            following.push([page, name === null ? null : (checkName(name) || null)]);
-        }
-    }
-    return db.transaction(() => {
-        const next = readState(db, userId);
-        if ('spoilerFree' in patch) next.spoilerFree = patch.spoilerFree;
-        if (leagues) {
-            const before = next.sports;
-            next.sports = [];
-            for (const league of leagues) if (!addLeague(next, league)) throw bad('Too many sports');
-            for (const s of next.sports) {
-                const was = before.find(b => b.sport === s.sport);
-                s.teams = was?.teams || [];
-                s.teamIds = was?.teamIds || [];
-                if (was?.idsChosen) s.idsChosen = true;
-            }
-        }
-        for (const [league, names] of teams || []) {
-            const entry = next.sports.find(s => s.leagues.includes(league));
-            if (!entry) throw bad('A league with teams must be one of the followed sports');
-            entry.teams = names;
-        }
-        for (const [page, name] of following) {
-            if (name === null) { const entry = next.sports.find(s => s.leagues.includes(page)); if (entry) entry.teams = []; continue; }
-            if (!next.sports.some(s => s.leagues.includes(page)) && !addLeague(next, page)) throw bad('Too many sports');
-            next.sports.find(s => s.leagues.includes(page)).teams = [name];
-        }
-        // 1.16.0: ids only for the names still followed (a C-P save replaces names; the ids of those kept stay)
-        for (const s of next.sports) s.teamIds = (s.teamIds || []).filter(t => s.teams.some(n => sameName(n, t.name)));
-        write(db, userId, next);
-        return view(next);
-    })();
-}
-
-module.exports = { onStopped, get, follows, update, setFollows, allLeagues, allTeams, view, readRow, ensureTable, PAGES, MAX_TEAMS, ESPN_ID_RE };
+module.exports = { onStopped, get, follows, setFollows, allLeagues, allTeams, view, readRow, ensureTable, PAGES, MAX_TEAMS, ESPN_ID_RE };

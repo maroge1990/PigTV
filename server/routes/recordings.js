@@ -528,19 +528,6 @@ router.get('/scheduled', async (req, res) => {
     }
 });
 
-// #12 (D-42): "Record this one instead": the schedule wins its clashes from now on. 404 when it is unknown or has
-// already started (a running recording is never stopped by a choice).
-router.post('/scheduled/:id/choose', async (req, res) => {
-    try {
-        const settings = await require('../db').settings.get();
-        const chosen = recordingEngine.chooseScheduled(parseInt(req.params.id), settings);
-        if (!chosen) return res.status(404).json({ error: 'No upcoming schedule with that id' });
-        res.json(chosen);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
 // 1.18.0 (C-M, flag `recordingChooseChecked`; Codex fix checks): the choice with `{ beatenBy: [ids] }`, the winners
 // the viewer was asked about. If they changed meanwhile nothing is chosen: 409 `{ error, code: "clashChanged",
 // beatenBy }` (the current winners). Its own route, so an older server (which would ignore the body) answers 404 and

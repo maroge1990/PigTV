@@ -18,7 +18,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
   always the front page, D-54); from Apple 225 (#278) it reads them only to skip `GET /api/sports/preferences` when both are
   `false` (the route is a 404 then), and asks as before when `/api/info` gives no answer. From Apple 227 (#203) it reads a
   card's and an F1 session's `onAir` (absent or not `true`: not on air). From Apple 193 it never calls `GET /api/sports/dashboard`, `GET /api/library/recent`,
-  `GET /api/sources` or `proxy/epg/<id>`. On servers 0476 to 0502 with scores off its Sport tab shows the front page's error state.
+  `GET /api/sources` or `proxy/epg/<id>`; 1136 retired the first two. On servers 0476 to 0502 with scores off its Sport tab shows the front page's error state.
 - Every change is **additive** unless both sides change together. Anything in §2 changes only with a matching client change.
 - A change the client can see (including anything in `transcodeSession.js` / `playbackStrategy.js`) is written into this
   file in the same commit.
@@ -45,7 +45,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `channelNumbers` | 0117 | Rows carry `number` (labels only, C-A) | Muted number after the name; iOS "Go to number" |
 | `channelHealth` | 0133 | Rows carry `health` `ok`/`flaky`/null (C-G) | Amber dot on flaky channels |
 | `sportCategories` | 0146 | `library/categories` rows carry `sport` (C-H) | Not read any more (decoded) |
-| `sportsDashboard` | 0309 | Opt-in dashboard/catalog and per-user preferences (C-O); false unless `PIGTV_SPORTS_DASHBOARD=1` | Apple 59: gated dashboard; absent/404 retains C-I |
+| `sportsDashboard` | 0309 | Always `false` since 1136 (server 4.0.0): the opt-in `GET /api/sports/dashboard` (C-O) is retired | Apple 59: gated dashboard; absent/404 retains C-I |
 | `sportsEvents` | 0148 | `GET /api/sports/events` (C-I) | Sport tab, Home "Sport now & next", `hours=72` |
 | `sportPages` | 0340 | `GET /api/sports/pages/f1` (C-P), on whenever ESPN fixtures are | The Formula 1 page (sport rebuild, #21) |
 | `sportPageNfl` | 0379 | `GET /api/sports/pages/nfl` (C-Q), on whenever ESPN fixtures are | The NFL page (#21) |
@@ -476,8 +476,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   provider's, since a backup may have room: 0411) and, once due, waits whole (never a part, even after the winner
   ends) with `error` "Clashes with “<title>”, which was scheduled first." (or "which is recording." / "which recorded
   instead." / "which was chosen instead."); if its window passes it is `missed` with "Not recorded. " before that. `POST
-  /api/recordings/scheduled/:id/choose` ("Record this one instead") makes a schedule that has not started win its
-  clashes from then on → the row as listed; 404 when unknown or already started. Cancelling the winner lets it record.
+  /api/recordings/scheduled/:id/choose` ("Record this one instead") made a schedule that has not started win its
+  clashes from then on; retired in 1136, use `/choose/checked` (Checked choice), whose choice has the same effect. Cancelling the winner lets it record.
 - **Since 0440 (#217, additive): a sport recording ends with its event.** Every `recordings/scheduled` row (and the
   `POST /recordings/schedule` answer) carries `endsWith: "event" | "guide"` and `stopsAt` (ms: when it stops, as it
   stands now; it moves). `"event"`: the schedule is linked to a fixture game (a "Record every game" rule's game;
@@ -526,7 +526,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   `{ "beatenBy": [ids] }` (required, 400 without) is "Record this one instead" over exactly the winners the viewer was
   asked about: if the current winners differ, nothing is chosen and it answers **409**
   `{ "error": "That clash has changed. Look at it again, then choose.", "code": "clashChanged", "beatenBy": [current] }`;
-  not upcoming or unknown: **410** `gone`. `POST .../choose` is unchanged. The Apple app from 1.18.0 uses the checked route
+  not upcoming or unknown: **410** `gone`. The unchecked `POST .../choose` is retired since 1136 (404). The Apple app from 1.18.0 uses the checked route
   (an older server answers 404 and chooses nothing).
 - **Cancelling (#347, additive, no flag).** While a cancel (`DELETE /api/recordings/scheduled/:id`) is under way (a
   recording stopping first can take seconds), `GET /api/recordings/scheduled` lists that row with `status: "cancelling"`;
@@ -641,10 +641,12 @@ the channel logo, filling the tile; the channel logo stays the fallback.
 
 ### C-O. Sport dashboard foundation. Flag: `sportsDashboard` (0309, experimental; 0313/0315 own-review repairs)
 
-**Server foundation, Apple 59 dashboard slice and web 0317 consumption (locally validated; review/device acceptance pending).** The flag is false unless the server explicitly sets
-`PIGTV_SPORTS_DASHBOARD=1`. All routes below require a signed-in user or valid paired device and answer 404 while disabled.
-**Since 0446 (#49):** `GET`/`PUT /api/sports/preferences` are also open whenever `sportFront` is true (the collector,
-on by default), since the front page applies each account's `scoreDelaySeconds`; Settings › Sport (Apple 134) shows
+**Server foundation, Apple 59 dashboard slice and web 0317 consumption (locally validated; review/device acceptance pending).** **Since 1136
+(server 4.0.0) `GET /api/sports/dashboard` is retired** (404; Apple builds before 193 were its last callers) and the flag is
+always false; the card shape below is still the front page's (C-R). The preferences routes require a signed-in user or
+valid paired device and answer 404 while the score collector is off.
+**Since 0446 (#49):** `GET`/`PUT /api/sports/preferences` are open whenever `sportFront` is true (the collector,
+on by default; since 1136 only then), since the front page applies each account's `scoreDelaySeconds`; Settings › Sport (Apple 134) shows
 Score delay when `sportFront` or `sportsDashboard` is true.
 They answer `Cache-Control: private, no-store`; no shared response cache or client-supplied profile ID is used.
 
@@ -654,7 +656,7 @@ They answer `Cache-Control: private, no-store`; no shared response cache or clie
 - `PUT /api/sports/preferences` accepts `revision` and one/both of `avoidSpoilers` (strict boolean), `scoreDelaySeconds`
   (integer 0–300). Success returns the updated object and increments revision. Unknown fields, invalid types or missing
   revision are 400. An outdated revision is 409; re-read before offering to retry. This is self-service for viewers too.
-- `GET /api/sports/dashboard[?league=NFL]` reads stored data without contacting ESPN. It consumes the per-minute cached
+- (Retired in 1136; its projection rules, still used by C-R:) `GET /api/sports/dashboard[?league=NFL]` read stored data without contacting ESPN. It consumes the per-minute cached
   C-I event response and performs parsing, bulk catalog/history reads and projection on a read-only worker, with no
   main-thread reference-path fallback. Each worker job has a 10-second deadline: expiry fails that job, terminates the
   worker and continues queued work on a replacement; success/failure/close clear its timer. Whole-league/category selection is a union: a sport-marked category or a
@@ -920,7 +922,7 @@ on a race weekend, 1 h otherwise; nothing is fetched unless the page is asked fo
 - Since 0346 (#68, #67): `GET /api/sports/pages/preferences` (any user) → `{ spoilerFree, following: { F1 } }`, one
   for the whole household (every account and device; D-37). `PUT` the same path (any user) with `spoilerFree`
   (strict boolean) and/or `following: { F1: name | null }` (a driver's name as the page gives it, ≤ 80 characters);
-  answers the whole object. Anything else is 400 and changes nothing. A 404 (an older server) means the defaults
+  answered the whole object (the `PUT` is retired since 1136: C-U). Anything else was 400 and changes nothing. A 404 (an older server) means the defaults
   (`false`, nobody), kept on the device. The C-O dashboard's own `avoidSpoilers` is separate until Live now is
   reassessed.
 - Apple (74–78): Sport tab → "Sport pages" → Formula 1. A session is played, recorded and waited for as a C-I event on
@@ -971,7 +973,8 @@ The NFL page (mock-up "NFL · Apple TV", DESIGN.md › Sport pages), built like 
 What the Sport tab opens on (mock-up "Blend 1", DESIGN.md › Sport pages): the household's followed sports as tiles, a
 hero band (the hero on the left, the followed teams and drivers as a flip list on the right), then a rail per followed
 sport. Built from the C-O score catalog (its collector now runs whenever ESPN fixtures are on; `PIGTV_SPORTS_DASHBOARD=0`
-turns it off) and C-I's guide events. The legacy C-O routes and `features.sportsDashboard` keep their old flag.
+turns it off) and C-I's guide events. The legacy C-O routes and `features.sportsDashboard` kept their old flag until 1136 retired
+the route.
 
 - `GET /api/sports/front` (any user) → `{ now, timezone, spoilerFree, scores, sports, follows, hero, rails, games }`
   - `scores`: `"fresh"` (at least one score card is current) | `"stale"` (cards exist, none current) | `"unavailable"`
@@ -1026,7 +1029,7 @@ turns it off) and C-I's guide events. The legacy C-O routes and `features.sports
   [league]: [name, …] }, following: { F1, NFL } }`. `sports` is the ordered list of followed sports (canonical league
   names, at most 20); `teams[league]` the followed teams or drivers inside a followed sport (at most 10 names of at most
   80 characters each; a league not in `sports` is a 400). `following` is kept as a derived view (`teams[page][0]` or
-  null) and writing it still works. On the first read after 0381 the server derives `sports` and `teams` from the admin
+  null) and writing it still worked until 1136 retired the `PUT` (404): save through C-U `PUT /api/sports/follows`. On the first read after 0381 the server derives `sports` and `teams` from the admin
   follow list ("NFL", "NFL: Green Bay Packers") once. The follow list and sport categories still decide which guide
   programmes are sport (C-I); the household's `sports` also decide which leagues the collector fetches.
 - Since 0423 (#203, D-42 point 5): a card with `onAir: true` (C-O) counts among live on the front page: in
@@ -1218,7 +1221,7 @@ account follows nothing; only the server's owner (its first admin account) takes
   names) is 400 and changes nothing. Answers the follows.
 - The C-P/C-R preferences (`/api/sports/pages/preferences`) are the account's own since 0391: `sports` the followed
   leagues in order, `teams[league]` the league's sport's names (the same list under each of its leagues), `following`
-  as before. Writing them still works: `sports` regroups the leagues into their sports (a sport keeps its teams while one
+  as before. They are read-only since 1136 (the `PUT` is a 404). Until then: `sports` regrouped the leagues into their sports (a sport keeps its teams while one
   of its leagues stays), `teams[league]` replaces that sport's names. A league outside the catalogue is a 400.
 - C-R since 0391: `sports[]` and `rails[]` entries add `sport`; `follows[]` is one per followed name per sport (its
   `league` the league of the game it points at, else the sport's first) and adds `sport`. The Cricket page's lead and

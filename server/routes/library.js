@@ -135,7 +135,7 @@ function decorate(items) {
     }
     fillMissingLogos(parsed);
     // 0112: hand out our own cached path instead of the provider URL, for
-    // /channels, /favourites and /recent (all three go through decorate()).
+    // /channels and /favourites (both go through decorate()).
     applyLogoCache(parsed);
     // #265 step 2 (D-65): `measured` { label, fps } where the audit or a play measured the channel.
     channelMeasurements.applyMeasured(parsed);
@@ -563,64 +563,6 @@ router.get('/guide/version', (req, res) => {
     }
 });
 
-/**
- * GET /api/library/recent?limit=
- * What this user watched last, most recent first. Drives "jump back in".
- */
-router.get('/recent', (req, res) => {
-    try {
-        const db = getDb();
-        const limit = clamp(req.query.limit, 1, 50, 12);
-
-        const rows = db.prepare(`
-            SELECT h.source_id, h.channel_item_id, h.channel_name, h.watched_at,
-                   p.stream_icon, p.category_id, p.sort_order, p.name, p.item_id, p.data, p.stable_id,
-                   n.number AS channel_number
-            FROM channel_history h
-            -- Joined on the identity when the row has one, so a watched channel is
-            -- still found after the provider reorders; on the recorded position only
-            -- for rows that predate identities. A row WITH an identity must not fall
-            -- back to its position - that position may now be a different channel.
-            LEFT JOIN playlist_items p
-              ON p.source_id = h.source_id AND p.type = 'live'
-             AND ((h.stable_id IS NOT NULL AND p.stable_id = h.stable_id)
-                  OR (h.stable_id IS NULL AND p.item_id = h.channel_item_id))
-            ${NUMBER_JOIN}
-            WHERE h.user_id = ?
-            -- One row per watched channel even when it is listed in several
-            -- categories (845 of this provider's are), keeping the earliest
-            -- position - where the channel appears in the guide.
-            GROUP BY h.source_id, h.channel_item_id
-            HAVING p.sort_order = MIN(p.sort_order) OR MIN(p.sort_order) IS NULL
-            ORDER BY h.watched_at DESC
-            LIMIT ?
-        `).all(String(req.user.id), limit);
-
-        // A channel can disappear between being watched and being asked for,
-        // so fall back to the name recorded at the time.
-        const usable = rows.filter(r => r.item_id);
-        const decorated = decorate(usable);
-        // Keyed on what the history row joined to, not on the id it recorded: once
-        // the playlist has moved, the channel's current item_id is not the one that
-        // was written, which is the entire point of the identity.
-        const byHistoryId = new Map();
-        let d = 0;
-        for (const r of rows) if (r.item_id) byHistoryId.set(`${r.source_id}:${r.channel_item_id}`, decorated[d++]);
-
-        res.json(rows.map(r => byHistoryId.get(`${r.source_id}:${r.channel_item_id}`) || {
-            id: r.channel_item_id,
-            sourceId: r.source_id,
-            name: r.channel_name,
-            logo: null,
-            number: null,
-            unavailable: true,
-            now: null,
-            next: null
-        }));
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
 
 // Tests: answer the guide without the index (0888), to compare.
 router._setGuideIndexEnabled = (on) => { guideIndexEnabled = !!on; };

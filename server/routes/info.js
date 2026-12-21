@@ -68,7 +68,7 @@ async function sendInfo(req, res) {
             // 0133 (C-G): library/guide and library/channels rows carry `health`
             // ("ok" | "flaky" | null) from the last 7 days' starts.
             channelHealth: true,
-            // #265 (C-X): library/guide, /channels, /favourites and /recent rows carry `quality`
+            // #265 (C-X): library/guide, /channels and /favourites rows carry `quality`
             // ('UHD' | 'FHD' | 'HD' | 'SD' | null) from the channel's name; C-I sport channels use the same rule.
             channelQuality: true,
             // 0146 (C-H): library/categories rows carry `sport`; admins mark them
@@ -77,7 +77,8 @@ async function sendInfo(req, res) {
             // 0148 (C-I): GET /api/sports/events lists sport events recognised per
             // programme, each with its channels best first.
             sportsEvents: true,
-            sportsDashboard: require('../services/sportsDashboard').dashboardEnabled(),
+            // 1136: GET /api/sports/dashboard (C-O, opt-in) is retired, so this is false for the older builds that read it.
+            sportsDashboard: false,
             // 0381 (D-39): GET /api/sports/front, whenever the score collector runs (on by default).
             sportFront: require('../services/sportsDashboard').collectorEnabled(),
             // #21 (C-Z): GET /api/sports/front/banners, a banner per follow for the Sport front page (answers either way).

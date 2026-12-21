@@ -14,8 +14,8 @@
  *       -> { now, events } for the next 72 hours (0153), every kind, each also with `rule`
  *          ("keyword" | "category" | "sportChannel"), `match` (what matched) and
  *          `kindRule` (why it is that kind, e.g. "placeholder: ends in a bare \":\"")
- *   GET/PUT /api/sports/pages/preferences (any user; 0346) -> { spoilerFree, sports, teams, following: { F1, NFL } }, the
- *       account's own since 0391 (#193; the household's before)
+ *   GET /api/sports/pages/preferences (any user; 0346) -> { spoilerFree, sports, teams, following: { F1, NFL } }, the
+ *       account's own since 0391 (#193; the household's before); saved through /follows (1136: its PUT is retired)
  *   GET/PUT /api/sports/follows      (any user; 0391, C-U) -> { spoilerFree, sports: [{ sport, leagues, teams }] }, the account's
  *   GET /api/sports/catalog          (any user; 0391, C-U) -> { sports: [{ sport, leagues: [{ league, label, heading }] }] } what can be followed
  *   GET /api/sports/names/search?q=  (any user; 1.16.0, C-U) -> { query, results: [{ name, espnId, league, sport, logo, kind }] }
@@ -41,19 +41,18 @@ router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }
 
 // Opt-in additive dashboard API; the existing /events contract is unchanged.
 const dashboard = require('../services/sportsDashboard');
-// 0381: these legacy routes stay opt-in (PIGTV_SPORTS_DASHBOARD=1); the collector itself runs by default (front page).
-const dashboardEnabled = (req, res, next) => dashboard.dashboardEnabled() ? next() : res.status(404).json({ error: 'Sports dashboard disabled' });
 // 0446 (#49, Codex Apple batch 6): the front page applies each account's score delay, and it runs by default, so its
-// preferences are open whenever the collector is (or the dashboard flag), not only with PIGTV_SPORTS_DASHBOARD=1.
+// preferences are open whenever the collector is. (1136: the legacy GET /dashboard, opt-in with PIGTV_SPORTS_DASHBOARD=1,
+// is retired with the Apple builds that called it.)
 // #238: the pages that show live scores keep the score collector at its 30 s pace for 5 minutes (sportsDashboard.noteLook).
-const SCORE_PAGE = /^\/(front(\/banners)?|dashboard|pages\/(?!preferences$)[^/]+(\/[^/]+)?)$/;
+const SCORE_PAGE = /^\/(front(\/banners)?|pages\/(?!preferences$)[^/]+(\/[^/]+)?)$/;
 router.use((req, res, next) => {
     if (req.method === 'GET' && SCORE_PAGE.test(req.path)) { try { dashboard.noteLook(); } catch { /* never fails a page */ } }
     // #272: the events list keeps the event-list rebuild and the fixture refresh running for 5 minutes, not the score collector
     else if (req.method === 'GET' && req.path === '/events') { try { require('../services/sportDemand').noteAsk(); } catch { /* never fails a page */ } }
     next();
 });
-const preferencesEnabled = (req, res, next) => dashboard.collectorEnabled() || dashboard.dashboardEnabled() ? next()
+const preferencesEnabled = (req, res, next) => dashboard.collectorEnabled() ? next()
     : res.status(404).json({ error: 'Sports dashboard disabled' });
 router.get('/preferences', preferencesEnabled, (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -64,27 +63,6 @@ router.put('/preferences', preferencesEnabled, (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try { res.json(dashboard.store().updatePreferences(req.user.id, req.body)); }
     catch (err) { res.status([400,409].includes(err.status) ? err.status : 500).json({ error: err.status ? err.message : 'Could not save sports preferences' }); }
-});
-router.get('/dashboard', dashboardEnabled, async (req, res) => {
-    res.set('Cache-Control', 'private, no-store');
-    const league = req.query.league === undefined ? null : require('../services/sportsClassify').canonicalLeague(req.query.league);
-    if (req.query.league !== undefined && !league) return res.status(400).json({ error: 'Unknown sports league' });
-    try {
-        channelNumbers.ensureChannelNumbers();
-        dashboard.store(); // Ensure opt-in tables exist before the read-only worker opens them.
-        const now = Date.now();
-        const cached = await sportsEvents.eventsResponse({ hours: 72, userId: req.user.id, now, decorateChannels });
-        const fixtures = require('../services/sportsFixtures');
-        const leagues = fixtures.neededLeagues(undefined, { rules: false }); // the followed leagues' shelves, never a rule's
-        // #191: a live game's airings that ended within the overrun window (sportOverrun.js) keep its channels.
-        const endedEvents = await sportsEvents.endedEvents({ leagues, userId: req.user.id, now, decorateChannels });
-        const response = await dashboard.response({ eventsBody: cached.body, options: { now,
-            userId: req.user.id, league, timezone: dashboard.timezone(), leagues,
-            broadLeagues: fixtures.categoryLeagues(), follow: sportsEvents.getFollow(), endedEvents } });
-        applyLogoCache(response.games.flatMap(g => g.competitors));
-        for (const g of response.games) delete g.competitionLogo; // C-R's only (sportFront), never a raw address here
-        res.json(response);
-    } catch { res.status(500).json({ error: 'Could not list the sports dashboard' }); }
 });
 
 // 0381 (D-39): the Sport front page, from the household's followed sports and teams (sportPagePrefs) and the collector's
@@ -307,10 +285,6 @@ router.get('/pages/events', pageRoute({ name: 'events', error: 'Could not build 
 router.get('/pages/preferences', (req, res) => {
     try { res.json(require('../services/sportPagePrefs').get(req.user.id)); }
     catch { res.status(500).json({ error: 'Could not read the sport page preferences' }); }
-});
-router.put('/pages/preferences', (req, res) => {
-    try { res.json(require('../services/sportPagePrefs').update(req.user.id, req.body)); }
-    catch (err) { res.status(err.status === 400 ? 400 : 500).json({ error: err.status === 400 ? err.message : 'Could not save the sport page preferences' }); }
 });
 
 // #193 (0391, C-U, D-41): what this account follows, sport by sport, and what can be followed.

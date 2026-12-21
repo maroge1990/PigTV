@@ -49,32 +49,32 @@ test('the defaults: spoilers shown, nobody followed; signed out is refused', asy
 });
 
 test('each account its own: what one saves, another does not see, and it survives a restart of the cache', async () => {
-    const saved = await call('/api/sports/pages/preferences', viewer, { spoilerFree: true, following: { F1: '  Oscar Piastri ' } });
-    assert.equal(saved.status, 200);
-    assert.deepEqual(saved.body, { spoilerFree: true, sports: ['F1'], teams: { F1: ['Oscar Piastri'] }, following: { F1: 'Oscar Piastri', NFL: null } });
+    // 1136: saved through C-U (the C-P PUT is retired); the older view still reads it.
+    const saved = await call('/api/sports/follows', viewer, { spoilerFree: true, sports: [{ sport: 'Motorsport', leagues: ['F1'], teams: ['  Oscar Piastri '] }] });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.deepEqual((await call('/api/sports/pages/preferences', viewer)).body,
+        { spoilerFree: true, sports: ['F1'], teams: { F1: ['Oscar Piastri'] }, following: { F1: 'Oscar Piastri', NFL: null } });
     assert.deepEqual((await call('/api/sports/pages/preferences', other)).body,
         { spoilerFree: false, sports: [], teams: {}, following: { F1: null, NFL: null } }, 'another account is untouched');
     // A change to one field keeps the other.
-    const half = await call('/api/sports/pages/preferences', viewer, { spoilerFree: false });
-    assert.deepEqual(half.body, { spoilerFree: false, sports: ['F1'], teams: { F1: ['Oscar Piastri'] }, following: { F1: 'Oscar Piastri', NFL: null } });
-    const none = await call('/api/sports/pages/preferences', viewer, { following: { F1: null, NFL: null } });
-    assert.deepEqual(none.body, { spoilerFree: false, sports: ['F1'], teams: {}, following: { F1: null, NFL: null } });
+    await call('/api/sports/follows', viewer, { spoilerFree: false });
+    assert.deepEqual((await call('/api/sports/pages/preferences', viewer)).body,
+        { spoilerFree: false, sports: ['F1'], teams: { F1: ['Oscar Piastri'] }, following: { F1: 'Oscar Piastri', NFL: null } });
+    await call('/api/sports/follows', viewer, { sports: [{ sport: 'Motorsport', leagues: ['F1'] }] });
+    assert.deepEqual((await call('/api/sports/pages/preferences', viewer)).body,
+        { spoilerFree: false, sports: ['F1'], teams: {}, following: { F1: null, NFL: null } });
     const rows = load('db/sqlite').getDb().prepare('SELECT user_id FROM sport_follows').all();
     assert.equal(rows.length, 1, 'kept per account in the database, not in the settings object the web rewrites (#9)');
 });
 
 test('anything else is refused with 400 and changes nothing', async () => {
-    await call('/api/sports/pages/preferences', viewer, { spoilerFree: true, following: { F1: 'Lando Norris' } });
-    for (const bad of [{}, { spoilerFree: 'yes' }, { spoilerFree: 1 }, { following: 'Lando' }, { following: { AFL: 'Cats' } },
-        { following: { F1: 7 } }, { following: { F1: 'x'.repeat(81) } }, { extra: true }, [], { sports: ['AFLW Reserves'] }]) {
-        const r = await call('/api/sports/pages/preferences', viewer, bad);
-        assert.equal(r.status, 400, JSON.stringify(bad));
-    }
+    await call('/api/sports/follows', viewer, { spoilerFree: true, sports: [{ sport: 'Motorsport', leagues: ['F1'], teams: ['Lando Norris'] }] });
     for (const bad of [{}, { sports: 'Football' }, { sports: [{ sport: 'Curling' }] }, { sports: [{ sport: 'Football' }] },
         { sports: [{ sport: 'Football', leagues: [] }] }, { sports: [{ sport: 'Football', leagues: ['NFL'] }] },
         { sports: [{ sport: 'Basketball', leagues: ['NBA'] }, { sport: 'basketball', leagues: ['NBL'] }] },
         { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['x'.repeat(81)] }] }, { sports: [{ sport: 'Football', leagues: ['EPL'], extra: 1 }] },
-        { sports: [{ sport: 'Football', leagues: ['EPL'], teams: Array.from({ length: 21 }, (_, i) => `Team ${i}`) }] }, { following: {} }]) {
+        { sports: [{ sport: 'Football', leagues: ['EPL'], teams: Array.from({ length: 21 }, (_, i) => `Team ${i}`) }] }, { following: {} },
+        { spoilerFree: 'yes' }, { spoilerFree: 1 }, { extra: true }, []]) {
         const r = await call('/api/sports/follows', viewer, bad);
         assert.equal(r.status, 400, JSON.stringify(bad));
     }
@@ -92,9 +92,10 @@ test('C-U: sports hold their leagues and one list of teams, shown under every le
     assert.deepEqual((await call('/api/sports/pages/preferences', other)).body, { spoilerFree: false, sports: ['Champions League', 'Europa League', 'EPL', 'NFL'],
         teams: { 'Champions League': ['Arsenal'], 'Europa League': ['Arsenal'], EPL: ['Arsenal'], NFL: ['Green Bay Packers'] },
         following: { F1: null, NFL: 'Green Bay Packers' } });
-    // The older apps write through the view: dropping a league keeps the sport's teams while one of its leagues stays.
-    const older = await call('/api/sports/pages/preferences', other, { sports: ['EPL', 'NFL', 'NBA'] });
-    assert.deepEqual(older.body.teams, { EPL: ['Arsenal'], NFL: ['Green Bay Packers'] });
+    // 1136: the older apps' write through the view is retired; a C-U save replaces the list.
+    await call('/api/sports/follows', other, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] },
+        { sport: 'American football', teams: ['Green Bay Packers'] }, { sport: 'Basketball', leagues: ['NBA'] }] });
+    assert.deepEqual((await call('/api/sports/pages/preferences', other)).body.teams, { EPL: ['Arsenal'], NFL: ['Green Bay Packers'] });
     assert.deepEqual((await call('/api/sports/follows', other)).body.sports.map(s => [s.sport, s.leagues]),
         [['Football', ['EPL']], ['American football', ['NFL']], ['Basketball', ['NBA']]]);
     const catalog = (await call('/api/sports/catalog', other)).body;

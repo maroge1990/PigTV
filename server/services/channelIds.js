@@ -29,9 +29,4 @@ function bareChannelId(id) {
     return bare === '' ? s : bare;
 }
 
-/** The composite spelling the web app uses, for a bare id. */
-function compositeChannelId(sourceType, sourceId, id) {
-    return `${sourceType === 'xtream' ? 'xtream' : 'm3u'}_${sourceId}_${bareChannelId(id)}`;
-}
-
-module.exports = { bareChannelId, compositeChannelId, COMPOSITE };
+module.exports = { bareChannelId, COMPOSITE };

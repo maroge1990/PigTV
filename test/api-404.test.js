@@ -102,9 +102,10 @@ test('the web app itself is still served for everything that is not /api', async
 // missing, or moved behind the catch-all, fails here instead of on somebody's Apple TV.
 // #291 (17 Nov 2026): builds in use in the last 30 days are 101, 149 and 246 (production's devices). No build calls
 // `/api/version` or `/api/library/channels` (the web app still does), so they left this list; `/api/sources`,
-// `/api/library/recent` and `/api/sports/dashboard` stay while 101 or 149 is in use (Apple 193 stopped calling them).
+// `/api/library/recent` and `/api/sports/dashboard` stayed while 101 or 149 was in use (Apple 193 stopped calling them);
+// 1136 retired them (REMOVED_ROUTES).
 const APPLE_CLIENT_ROUTES = [
-    ['GET', '/api/info'], ['GET', '/api/sports/pages/f1'], ['GET', '/api/sports/pages/nfl'], ['GET', '/api/sports/pages/cricket'], ['GET', '/api/sports/pages/league/AFL'], ['GET', '/api/sports/pages/events?league=UFC'], ['GET', '/api/sports/pages/preferences'], ['PUT', '/api/sports/pages/preferences'], ['GET', '/api/sports/follows'], ['PUT', '/api/sports/follows'], ['GET', '/api/sports/catalog'], ['GET', '/api/sports/names/search?q=sydney'],
+    ['GET', '/api/info'], ['GET', '/api/sports/pages/f1'], ['GET', '/api/sports/pages/nfl'], ['GET', '/api/sports/pages/cricket'], ['GET', '/api/sports/pages/league/AFL'], ['GET', '/api/sports/pages/events?league=UFC'], ['GET', '/api/sports/pages/preferences'], ['GET', '/api/sports/follows'], ['PUT', '/api/sports/follows'], ['GET', '/api/sports/catalog'], ['GET', '/api/sports/names/search?q=sydney'],
     ['POST', '/api/auth/login'], ['GET', '/api/auth/me'],
     ['POST', '/api/devices/pair/start'], ['GET', '/api/devices/pair/poll'],
     ['GET', '/api/sources'],
@@ -120,7 +121,7 @@ const APPLE_CLIENT_ROUTES = [
     ['GET', '/api/settings'],
     ['GET', '/api/recordings/1/playback'], ['GET', '/api/recordings/1/media.mp4'], ['GET', '/api/recordings/1/markers'],
     // #48: what Apple 149 calls that the list had missed (resume position, ad detection, removals, warming, recents).
-    ['GET', '/api/library/recent'], ['GET', '/api/recordings/1/position'], ['PUT', '/api/recordings/1/position'],
+    ['GET', '/api/recordings/1/position'], ['PUT', '/api/recordings/1/position'],
     ['POST', '/api/recordings/1/detect-ads'], ['DELETE', '/api/recordings/scheduled/1'], ['POST', '/api/recordings/scheduled/1/cancel'], ['POST', '/api/recordings/scheduled/1/choose/checked'], ['DELETE', '/api/recordings/1'],
     ['POST', '/api/playback/warm'],
     // #37 (0468): the player says a live play is paused or resumed.
@@ -130,7 +131,7 @@ const APPLE_CLIENT_ROUTES = [
     ['DELETE', '/api/playback/abc'],
     // 0148 (C-I): the Sport tab and the Home screen's "Sport now & next" row.
     ['GET', '/api/sports/events'],
-    ['GET', '/api/sports/dashboard'], ['GET', '/api/sports/preferences'], ['PUT', '/api/sports/preferences'], ['GET', '/api/sports/front'],
+    ['GET', '/api/sports/preferences'], ['PUT', '/api/sports/preferences'], ['GET', '/api/sports/front'],
     // #21 (C-Z): the new Sport front page's banners.
     ['GET', '/api/sports/front/banners'],
     // #437 (C-AC): Upcoming to the end of each followed season, paged.
@@ -145,7 +146,6 @@ const APPLE_CLIENT_ROUTES = [
     ['PUT', '/api/recordings/rules/1'], ['DELETE', '/api/recordings/rules/1'],
     // Apple 91–92 (#200): Settings › Sport (C-U names, suggestions) and "Record this one instead" (C-M, 0410).
     ['GET', '/api/sports/names'], ['GET', '/api/sports/suggestions'], ['POST', '/api/sports/suggestions/decline'],
-    ['POST', '/api/recordings/scheduled/1/choose'],
     // 0444 (C-M, #49): "Change recording": a schedule's start-early / finish-late minutes.
     ['PUT', '/api/recordings/scheduled/1'],
     // #57 (C-Y): search from the top bar of every page (D-66).
@@ -195,7 +195,11 @@ const REMOVED_ROUTES = [
     ['DELETE', '/api/settings'], ['GET', '/api/settings/defaults'],
     ['GET', '/api/transcode/sessions'], ['DELETE', '/api/recordings/1/markers'],
     // the retired admin Sports keyword list and its team picker
-    ['PUT', '/api/sports/follow'], ['GET', '/api/sports/teams?league=NFL']
+    ['PUT', '/api/sports/follow'], ['GET', '/api/sports/teams?league=NFL'],
+    // 1136 (restructure phase 0b, Mark 21 Dec): what only Apple builds before 1.21.0 called (up to 90: the C-P save; 101
+    // and 149: recents and the C-O dashboard; before 1.18.0: the unchecked "Record this one instead")
+    ['GET', '/api/library/recent'], ['GET', '/api/sports/dashboard'], ['PUT', '/api/sports/pages/preferences'],
+    ['POST', '/api/recordings/scheduled/1/choose']
 ];
 
 test('the removed fork routes answer the generic 404, even with a token (0122)', async () => {
@@ -222,7 +226,10 @@ test('the routes next to the removed ones are still there (#270)', async () => {
     for (const [method, route] of [
         ['POST', '/api/favorites'], ['DELETE', '/api/favorites'], ['POST', '/api/sources/estimate'], ['GET', '/api/recordings/1/markers'],
         ['GET', '/api/settings'], ['POST', '/api/channels/hide'], ['POST', '/api/channels/show'],
-        ['POST', '/api/channels/hide/bulk'], ['POST', '/api/channels/show/bulk'], ['DELETE', '/api/transcode/sessions/all']]) {
+        ['POST', '/api/channels/hide/bulk'], ['POST', '/api/channels/show/bulk'], ['DELETE', '/api/transcode/sessions/all'],
+        // 1136: next to the retired legacy routes
+        ['GET', '/api/sports/pages/preferences'], ['POST', '/api/recordings/scheduled/1/choose/checked'], ['GET', '/api/library/favourites'],
+        ['GET', '/api/sports/front']]) {
         const r = await fetch(`${base}${route}`, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
             body: method === 'GET' ? undefined : '{}' });
         const body = await r.json().catch(() => null);

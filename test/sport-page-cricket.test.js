@@ -252,7 +252,7 @@ test('GET /api/sports/pages/cricket: 401 signed out, the page signed in, /api/in
     };
     assert.equal((await call('/api/info')).body.features.sportPageCricket, true);
     assert.equal((await call('/api/sports/pages/cricket', { auth: false })).status, 401);
-    assert.equal((await call('/api/sports/pages/preferences', { body: { sports: ['Cricket'], teams: { Cricket: ['Australia'] } } })).status, 200);
+    assert.equal((await call('/api/sports/follows', { body: { sports: [{ sport: 'Cricket', leagues: ['Cricket'], teams: ['Australia'] }] } })).status, 200);
     const r = await call('/api/sports/pages/cricket');
     assert.equal(r.status, 200);
     assert.deepEqual(Object.keys(r.body).sort(), ['available', 'counts', 'lead', 'offSeason', 'others', 'periods', 'series', 'updatedAt']);

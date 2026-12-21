@@ -239,10 +239,6 @@ test('PUT /follows: teamIds checked and saved; a save without teamIds keeps the 
     assert.deepEqual(ids(older.body.sports[0].teamIds), [{ name: 'Sydney FC', espnId: '11001', league: 'A-League' }]);
     const dropped = await put({ sports: [{ sport: 'Football', leagues: ['A-League'], teams: ['Arsenal'] }] });
     assert.equal(dropped.body.sports[0].teamIds, undefined, 'no ids: the field is left out (older apps read the frozen shape)');
-    // the C-P view (apps up to 90) keeps the ids of kept names too
-    await put({ sports: [{ sport: 'Football', leagues: ['A-League'], teams: ['Sydney FC'], teamIds: [{ name: 'Sydney FC', espnId: '11001', league: 'A-League' }] }] });
-    prefs.update(user.id, { sports: ['A-League', 'EPL'] });
-    assert.deepEqual(prefs.follows(user.id).sports[0].teamIds, [{ name: 'Sydney FC', espnId: '11001', league: 'A-League' }]);
 });
 
 test('GET /names/search: 2-60 characters, across leagues, teams before people, one row per team (same name, two leagues), ids and logo handles', async () => {

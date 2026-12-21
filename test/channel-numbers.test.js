@@ -104,15 +104,12 @@ test('a completed sync numbers the visible channels in guide order, once per ide
     assert.deepEqual(numbersByName(channels.channels), { Alpha: 1, Bravo: 2, Charlie: 3, Delta: 4 });
 });
 
-test('favourites and recent rows carry number too', async () => {
+test('favourite rows carry number too', async () => {
     const d = sqlite.getDb();
     const bravo = d.prepare(`SELECT item_id, stable_id FROM playlist_items WHERE name = 'Bravo'`).get();
     d.prepare(`INSERT INTO favorites (user_id, source_id, item_id, item_type, stable_id) VALUES (1, ?, ?, 'channel', ?)`)
         .run(source.id, bravo.item_id, bravo.stable_id);
-    d.prepare(`INSERT INTO channel_history (user_id, source_id, channel_item_id, channel_name, watched_at, stable_id)
-               VALUES ('1', ?, ?, 'Bravo', ?, ?)`).run(source.id, bravo.item_id, Date.now(), bravo.stable_id);
     assert.equal((await get('/api/library/favourites'))[0].number, 2);
-    assert.equal((await get('/api/library/recent'))[0].number, 2);
 });
 
 test('a provider reorder keeps every number (identity, not position); a new channel gets the next one; a gone one is reserved', async () => {

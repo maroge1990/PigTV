@@ -42,7 +42,7 @@ const sqlite = load('db/sqlite');
 const db = load('db');
 const auth = load('auth');
 const sync = load('services/syncService');
-const { bareChannelId, compositeChannelId } = load('services/channelIds');
+const { bareChannelId } = load('services/channelIds');
 
 let server, base, token, source;
 const favs = (userId) => sqlite.getDb().prepare('SELECT source_id, item_id, item_type FROM favorites WHERE user_id = ? ORDER BY source_id, item_id').all(userId);
@@ -86,14 +86,11 @@ after(() => {
     try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
 });
 
-test('bare and composite spellings convert both ways', () => {
+test('a composite spelling becomes the bare id', () => {
     assert.equal(bareChannelId('m3u_5_pos_9'), 'pos_9');
     assert.equal(bareChannelId('xtream_6_1042'), '1042');
     assert.equal(bareChannelId('pos_9'), 'pos_9', 'a bare id is returned unchanged');
     assert.equal(bareChannelId('1042'), '1042');
-    assert.equal(compositeChannelId('m3u', 5, 'pos_9'), 'm3u_5_pos_9');
-    assert.equal(compositeChannelId('xtream', 6, '1042'), 'xtream_6_1042');
-    assert.equal(compositeChannelId('m3u', 5, 'm3u_5_pos_9'), 'm3u_5_pos_9', 'already composite: not doubled');
 });
 
 test('startup rewrites web-written favourites to the bare id and merges duplicates', () => {

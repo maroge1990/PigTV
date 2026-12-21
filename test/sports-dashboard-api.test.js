@@ -16,6 +16,8 @@ before(async()=>{
     const second=await db.users.create({username:'second',role:'viewer'});
     one=auth.generateToken(first);two=auth.generateToken(second);
     load('services/sportPagePrefs').setFollows(first.id,{sports:[{sport:'American football',leagues:['NFL']}]});
+    load('services/sportPagePrefs').setFollows(second.id,{sports:[{sport:'American football',leagues:['NFL']}]});
+    load('db/recordingsDb').initSchema(); // the front page reads the schedules for its recording marks
     load('services/sportsEvents').eventsFor=async()=>{throw new Error('H1: reference eventsFor must not run on the serving loop');};
     dashboard.buildDashboard=()=>{throw new Error('H1: projection must run on its worker');};
     load('services/sportsEvents').eventsResponse=async()=>({body:Buffer.from(JSON.stringify({events:[{id:'real-join',league:'NFL',title:'Chiefs v Bills',kind:'event',start:now-3600000,end:now+3600000,live:true,channels:[{sourceId:1,id:'pos_7',stableId:'stable7',name:'Sports HD',quality:'HD',providerPassword:'must-not-project'}]}]}))});
@@ -29,14 +31,13 @@ before(async()=>{
 after(async()=>{dashboard.stop();load('services/sportsEvents').shutdown();if(server?.listening) await new Promise(r=>server.close(r));load('db/sqlite').getDb().close();fs.rmSync(sandbox,{recursive:true,force:true});});
 async function request(url,token=one,body){const r=await fetch(base+url,{method:body?'PUT':'GET',headers:{...(token?{authorization:`Bearer ${token}`} : {}),'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,cache:r.headers.get('cache-control'),text:await r.text()};}
 
-test('legacy routes authenticate and are off by default; with PIGTV_SPORTS_DASHBOARD=0 no collector starts',async()=>{
-    // 0381 (D-39): the collector now runs by default (the front page); the legacy routes still need =1.
+test('preferences authenticate and are open while the collector runs; with PIGTV_SPORTS_DASHBOARD=0 no collector starts',async()=>{
+    // 0381 (D-39): the collector runs by default (the front page). 1136: the legacy /dashboard route is retired.
     delete process.env.PIGTV_SPORTS_DASHBOARD;
     assert.equal(dashboard.collectorEnabled(),true);
-    assert.equal(dashboard.dashboardEnabled(),false);
     // 0446: the front page applies the score delay, so its preferences are open whenever the collector runs.
     assert.equal((await request('/api/sports/preferences')).status,200);
-    assert.equal((await request('/api/sports/dashboard')).status,404);
+    assert.equal((await request('/api/sports/preferences',null)).status,401);
     process.env.PIGTV_SPORTS_DASHBOARD='0';
     // Count every kind of work start() or a request could begin: score fetches, the 30 s timer and the worker.
     const espn=load('services/sportsScoresEspn'),worker=load('services/sportsDashboardResponse');
@@ -46,15 +47,13 @@ test('legacy routes authenticate and are off by default; with PIGTV_SPORTS_DASHB
     global.setInterval=(...args)=>{work.push('timer');const t=original.setInterval(...args);clearInterval(t);return t;};
     try {
         dashboard.start();
-        assert.equal((await request('/api/sports/dashboard',null)).status,401);
         assert.equal((await request('/api/sports/preferences')).status,404);
-        assert.equal((await request('/api/sports/dashboard')).status,404);
         await new Promise(setImmediate);
         assert.deepEqual(work,[]);
     } finally { dashboard.stop();Object.assign(espn,{fetchJson:original.fetchJson});worker.response=original.response;global.setInterval=original.setInterval; }
 });
 test('two devices for one account share preferences; other accounts cannot read/write them',async()=>{
-    process.env.PIGTV_SPORTS_DASHBOARD='1';
+    delete process.env.PIGTV_SPORTS_DASHBOARD;
     const a=await request('/api/sports/preferences');assert.equal(a.status,200);assert.match(a.cache,/private.*no-store/);
     const revision=JSON.parse(a.text).revision;
     assert.equal((await request('/api/sports/preferences',one,{avoidSpoilers:true,revision})).status,200);
@@ -69,15 +68,17 @@ test('two devices for one account share preferences; other accounts cannot read/
     assert.equal((await request('/api/sports/preferences',one,{avoidSpoilers:false,revision:0})).status,409);
     assert.ok(secondDevice,'a real paired-device token reads the same user preference');
 });
-test('dashboard projects scores for the authenticated preference and validates league scope',async()=>{
-    process.env.PIGTV_SPORTS_DASHBOARD='1';
-    const hidden=await request('/api/sports/dashboard');assert.equal(hidden.status,200);assert.match(hidden.cache,/private.*no-store/);
-    const a=JSON.parse(hidden.text);assert.equal(a.games.length,1);assert.equal(a.games[0].scores,undefined);
-    assert.equal(a.games[0].progress.clock,'5:00');assert.equal(a.games[0].availability,'matched');
-    assert.equal(a.games[0].channels[0].stableId,'stable7');
-    assert.equal(a.games[0].channels[0].providerPassword,undefined);
-    assert.equal(a.games[0].canWatch,true);
-    const shown=JSON.parse((await request('/api/sports/dashboard',two)).text);assert.deepEqual(shown.games[0].scores,['17','14']);
-    assert.equal((await request('/api/sports/dashboard?league=bad')).status,400);
-    assert.equal(JSON.parse((await request('/api/sports/dashboard?league=NFL')).text).hours,72);
+test('the front page projects scores for the authenticated preference, on its worker, and never a provider secret',async()=>{
+    // 1136: was the legacy /dashboard's test; the same projection (sportsDashboardResponse) serves the front page.
+    delete process.env.PIGTV_SPORTS_DASHBOARD;
+    assert.equal((await request('/api/sports/follows',one,{spoilerFree:true})).status,200); // the front page's Hide scores (C-R)
+    const hidden=await request('/api/sports/front');assert.equal(hidden.status,200,hidden.text);assert.match(hidden.cache,/private.*no-store/);
+    assert.doesNotMatch(hidden.text,/must-not-project/);
+    const a=JSON.parse(hidden.text);const game=a.games.find(g=>g.id==='espn:football/nfl:1');
+    assert.ok(game,hidden.text);assert.equal(game.scores,undefined,'scores hidden for the account that avoids spoilers');
+    assert.equal(game.progress.clock,'5:00');
+    assert.equal(game.channels[0].stableId,'stable7');
+    assert.equal(game.channels[0].providerPassword,undefined);
+    const shown=JSON.parse((await request('/api/sports/front',two)).text).games.find(g=>g.id==='espn:football/nfl:1');
+    assert.deepEqual(shown?.scores,['17','14']);
 });

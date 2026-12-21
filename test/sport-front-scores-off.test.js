@@ -77,7 +77,7 @@ async function scoresOffFront(label, { rails = [] } = {}) {
 
 test('front with scores off: 200, follows and leagues, no cards, no frozen score, no network; collector on is unchanged', async () => {
     // What a household that had the collector on before has: a followed team and a final with its score from today.
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } })).status, 200);
+    assert.equal((await call('/api/sports/follows', { sports: [{ sport: 'American football', leagues: ['NFL'], teams: ['Green Bay Packers'] }] })).status, 200);
     const now = Date.now();
     const final = { id: ID, league: 'NFL', title: 'Packers v Lions', start: now - 4 * H, end: null, session: null, circuit: null,
         competitors: [{ id: '9', name: 'Packers', aliases: ['Green Bay Packers', 'Packers'], logo: null }, { id: '8', name: 'Lions', aliases: ['Lions'], logo: null }] };
@@ -93,7 +93,7 @@ test('front with scores off: 200, follows and leagues, no cards, no frozen score
     process.env.PIGTV_SPORTS_DASHBOARD = '0'; // (a) scores off, fixtures on, nothing in the schedule yet
     await scoresOffFront('scores off', { rails: [{ league: 'NFL', sport: 'American football', gameIds: [] }] });
     // Follow settings still save with scores off.
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } })).status, 200);
+    assert.equal((await call('/api/sports/follows', { sports: [{ sport: 'American football', leagues: ['NFL'], teams: ['Green Bay Packers'] }] })).status, 200);
     assert.equal((await call('/api/sports/follows')).status, 200);
 
     delete process.env.PIGTV_SPORTS_DASHBOARD;
@@ -133,7 +133,7 @@ test('#282: scores off, fixtures on: the schedule read\'s games are future-style
     const MIN_ = 60000;
     process.env.PIGTV_SPORTS_DASHBOARD = '0';
     try {
-        assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } })).status, 200);
+        assert.equal((await call('/api/sports/follows', { sports: [{ sport: 'American football', leagues: ['NFL'], teams: ['Green Bay Packers'] }] })).status, 200);
         await storeSchedule(now);
         guideEvents = [
             { id: 'ev-gb', league: 'NFL', title: 'Packers v Lions', kind: 'event', start: now - H - 5 * MIN_, end: now + 2 * H, live: true,

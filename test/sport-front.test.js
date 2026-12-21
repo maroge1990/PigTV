@@ -2,6 +2,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const express = require('express');
+const { setLegacyFollows } = require('./helpers/legacyFollows');
 
 // 0381 (D-39): GET /api/sports/front (the Sport front page, "Blend 1"), the household's followed sports and teams
 // (sportPagePrefs), and the score collector on by default with the legacy dashboard routes still opt-in.
@@ -54,6 +55,8 @@ async function call(url, body, as = token) {
     return { status: r.status, cache: r.headers.get('cache-control'), body: parsed };
 }
 const sql = () => load('db/sqlite').getDb();
+// 1136: what the account follows is set in the retired C-P shape, saved through C-U (helpers/legacyFollows.js)
+const legacyFollows = (patch) => setLegacyFollows(call, league => load('services/sportCatalog').sportOf(league), patch);
 function clearGames() { dashboard.store(); sql().prepare('DELETE FROM sports_score_history').run(); sql().prepare('DELETE FROM sports_dashboard_catalog').run(); }
 function removeGame(id) { sql().prepare('DELETE FROM sports_score_history WHERE game_id = ?').run(id); sql().prepare('DELETE FROM sports_dashboard_catalog WHERE id = ?').run(id); }
 const packers = { id: '9', name: 'Packers', aliases: ['Green Bay Packers', 'Packers', 'GB'], logo: '/api/logo/espn-gb' }; // as the logo cache hands it out
@@ -64,7 +67,7 @@ const live = (scores = ['7', '3']) => ({ state: 'live', progress: { clock: '5:00
 const scheduled = { state: 'scheduled', progress: {}, scores: null, situation: null };
 const front = async () => { const r = await call('/api/sports/front'); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.match(r.cache, /private.*no-store/); return r.body; };
 
-test('prefs: the owner\'s migrated once from the household\'s; another account starts empty; following still writes; bad sports or teams are a 400', async () => {
+test('prefs: the owner\'s migrated once from the household\'s; another account starts empty', async () => {
     // The 0381 household store (meta sport_page_prefs), what the owner takes over.
     sql().prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('sport_page_prefs', ?)`)
         .run(JSON.stringify({ sports: ['NFL', 'F1'], teams: { NFL: ['Green Bay Packers'] } }));
@@ -75,12 +78,6 @@ test('prefs: the owner\'s migrated once from the household\'s; another account s
     assert.deepEqual((await call('/api/sports/pages/preferences', null, viewer)).body,
         { spoilerFree: false, sports: [], teams: {}, following: { F1: null, NFL: null } }, 'only the owner takes over the household\'s');
     assert.deepEqual((await call('/api/sports/front', null, viewer)).body.sports, []);
-    const put = await call('/api/sports/pages/preferences', { following: { F1: 'Oscar Piastri' } });
-    assert.equal(put.status, 200);
-    assert.deepEqual(put.body.teams.F1, ['Oscar Piastri']);
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['Bogus'] })).status, 400);
-    assert.equal((await call('/api/sports/pages/preferences', { teams: { NBA: ['x'] } })).status, 400);
-    assert.deepEqual((await call('/api/sports/pages/preferences')).body, put.body, 'a refused change changes nothing');
     // Written back once: a later change to the household's does not re-migrate.
     sql().prepare(`DELETE FROM meta WHERE key = 'sport_page_prefs'`).run();
     assert.deepEqual((await call('/api/sports/pages/preferences')).body.sports, ['NFL', 'F1']);
@@ -107,7 +104,7 @@ test('front: shape, rails in the household order, a followed team live leads (fo
             channels: [{ sourceId: 1, id: 'pos_6', stableId: 's6', name: 'Fox Cricket', quality: 'HD', start: now - 2 * H, end: now + 5 * H }] }
     ];
     try {
-        assert.equal((await call('/api/sports/pages/preferences', { sports: ['F1', 'NFL', 'NBA', 'Cricket'],
+        assert.equal((await legacyFollows({ sports: ['F1', 'NFL', 'NBA', 'Cricket'],
             teams: { F1: ['Oscar Piastri'], NFL: ['Green Bay Packers'] } })).status, 200);
         const f = await front();
         assert.equal(f.scores, 'fresh');
@@ -142,7 +139,7 @@ test('front: shape, rails in the household order, a followed team live leads (fo
 test('front: hero falls back to a live followed sport (league-live), then the next followed game (follow-next)', async () => {
     const now = Date.now();
     for (const id of ['espn:football/nfl:401', 'espn:football/nfl:405', 'espn:football/nfl:406']) removeGame(id);
-    await call('/api/sports/pages/preferences', { teams: { F1: [] } }); // the driver would make every F1 session a followed one
+    await legacyFollows({ teams: { F1: [] } }); // the driver would make every F1 session a followed one
     dashboard.store().ingest([
         game('espn:racing/f1:2', 'F1', now - 20 * MIN, [], live(null)),
         game('espn:football/nfl:402', 'NFL', now + 3 * H, [packers, team('8', 'Lions')], scheduled)
@@ -166,14 +163,14 @@ test('front: today\'s final stays with its result; spoiler-free hides scores and
     assert.equal(card.status, 'finished');
     assert.deepEqual(card.scores, ['24', '17']);
     assert.deepEqual(f.rails.find(r => r.league === 'NFL').gameIds, [id, 'espn:football/nfl:402'], 'finals before what is next');
-    await call('/api/sports/pages/preferences', { spoilerFree: true });
+    await legacyFollows({ spoilerFree: true });
     f = await front();
     card = f.games.find(c => c.id === id);
     assert.equal(f.spoilerFree, true);
     assert.equal(card.scores, undefined);
     assert.equal(card.situation, undefined);
     assert.deepEqual(card.progress, { clock: '0:00', period: 4 });
-    await call('/api/sports/pages/preferences', { spoilerFree: false });
+    await legacyFollows({ spoilerFree: false });
 });
 
 test('front: each channel carries its own airing start and end', async () => {
@@ -233,7 +230,7 @@ test('front: a live game whose only airing ended 30 min ago keeps its channel, o
 test('front: no fixture games, one guide listing on now: scores unavailable, no card and no hero (#194, D-41)', async () => {
     clearGames();
     const now = Date.now();
-    await call('/api/sports/pages/preferences', { sports: ['F1', 'NFL', 'AFL'] });
+    await legacyFollows({ sports: ['F1', 'NFL', 'AFL'] });
     guideEvents = [{ id: 'ev-afl', league: 'AFL', title: 'Cats v Swans', kind: 'event', start: now - 30 * MIN, end: now + H, live: true,
         channels: [{ sourceId: 1, id: 'pos_4', stableId: 's4', name: 'Seven', quality: 'HD', start: now - 30 * MIN, end: now + H }] }];
     const f = await front();
@@ -242,35 +239,29 @@ test('front: no fixture games, one guide listing on now: scores unavailable, no 
     assert.deepEqual(f.rails.find(r => r.league === 'AFL').gameIds, []);
     assert.deepEqual(f.games, []);
     guideEvents = [];
-    await call('/api/sports/pages/preferences', { sports: [] });
+    await legacyFollows({ sports: [] });
     const empty = await front();
     assert.deepEqual(empty, { now: empty.now, timezone: process.env.TZ, spoilerFree: false, scores: 'unavailable',
         sportOrder: load('services/sportFront').sportOrderOf([]), sections: [], more: [], sports: [], follows: [], hero: { reason: 'none', followIndex: null, gameId: null }, rails: [], games: [] });
 });
 
-test('front: a followed team\'s game tomorrow is its sport\'s next and leads with nothing live; /dashboard keeps today only', async () => {
+test('front: a followed team\'s game tomorrow is its sport\'s next and leads with nothing live', async () => {
     clearGames();
     const now = Date.now(), id = 'espn:football/nfl:420';
-    await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } });
+    await legacyFollows({ sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } });
     dashboard.store().ingest([game(id, 'NFL', now + 20 * H, [packers, team('8', 'Lions')], scheduled)], now - 100000);
     const f = await front();
     assert.deepEqual(f.games.map(g => g.id), [id], 'tomorrow\'s fixture is on the front page (0382)');
     assert.deepEqual(f.sports[0].next, { gameId: id, start: now + 20 * H });
     assert.deepEqual([f.follows[0].state, f.follows[0].gameId], ['next', id]);
     assert.deepEqual(f.hero, { reason: 'follow-next', followIndex: 0, gameId: id });
-    process.env.PIGTV_SPORTS_DASHBOARD = '1';
-    try {
-        const legacy = await call('/api/sports/dashboard');
-        assert.equal(legacy.status, 200);
-        assert.equal(legacy.body.games.some(g => g.id === id), false, 'the legacy dashboard\'s scope is unchanged');
-    } finally { delete process.env.PIGTV_SPORTS_DASHBOARD; }
     clearGames();
 });
 
 test('front: #218: a followed team with nothing within 72 hours reads its next round\'s game (nextRound, no channels)', async () => {
     clearGames();
     const now = Date.now(), id = 'espn:football/nfl:430', other = 'espn:football/nfl:431';
-    await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } });
+    await legacyFollows({ sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } });
     dashboard.store().ingest([game(id, 'NFL', now + 5 * 24 * H, [packers, team('8', 'Lions')], scheduled),
         game(other, 'NFL', now + 4 * 24 * H, [team('12', 'Chiefs'), team('2', 'Bills')], scheduled)], now - 100000);
     const f = await front();
@@ -287,7 +278,7 @@ test('front: #218: a followed team with nothing within 72 hours reads its next r
 test('front: a followed team\'s game 4.5 days ahead shows the channels its guide already lists', async () => {
     clearGames();
     const now = Date.now(), id = 'espn:football/nfl:432';
-    await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } });
+    await legacyFollows({ sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } });
     const start = now + 108 * H;
     dashboard.store().ingest([game(id, 'NFL', start, [packers, team('8', 'Lions')], scheduled)], now - 100000);
     guideEvents = [{ id: 'ev-far', league: 'NFL', title: 'Lions v Packers', kind: 'event', start, end: start + 3 * H, live: false,
@@ -303,7 +294,7 @@ test('front: a followed team\'s game 4.5 days ahead shows the channels its guide
 test('front: #234: a game waiting for its listing to be recorded carries recordWhenListed', async () => {
     clearGames();
     const now = Date.now(), id = 'espn:football/nfl:433';
-    await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } });
+    await legacyFollows({ sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } });
     dashboard.store().ingest([game(id, 'NFL', now + 100 * H, [packers, team('8', 'Lions')], scheduled)], now - 100000);
     const rules = load('services/recordingRules');
     const made = rules.create({ kind: 'game', gameId: id }, null);
@@ -726,7 +717,7 @@ test('0493: followedSides names the followed side, matched by abbreviation on th
         game('espn:football/nfl:9', 'NFL', now + 4 * H, [team('12', 'Chiefs'), team('2', 'Bills')], scheduled)
     ], now - 100000);
     guideEvents = [];
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: { NFL: ['ARI'] } })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['NFL'], teams: { NFL: ['ARI'] } })).status, 200);
     const byId = Object.fromEntries((await front()).games.map(g => [g.id, g]));
     assert.equal(byId['espn:football/nfl:401873048'].followed, true);
     assert.deepEqual(byId['espn:football/nfl:401873048'].followedSides, [1]);
@@ -739,7 +730,7 @@ test('front: the recording schedules unreadable: no game carries scores or a sit
     clearGames();
     const now = Date.now();
     dashboard.store().ingest([game('espn:football/nfl:501', 'NFL', now - H, [team('9', 'Packers'), team('3', 'Bears')], live(['21', '14']))], now - 100000);
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {} })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['NFL'], teams: {} })).status, 200);
     const engine = load('services/recordingEngine');
     const real = engine.listScheduled;
     try {
@@ -763,18 +754,18 @@ test('front: O4 venue and records on a card; no record when spoiler-free or when
     const sides = [{ ...team('9', 'Packers'), record: '7-6' }, { ...team('3', 'Bears'), record: '4-9' }];
     dashboard.store().ingest([game(gid, 'NFL', now + 2 * H, sides, { state: 'scheduled', progress: {}, scores: null, situation: null },
         { venue: { name: 'Lambeau Field', city: 'Green Bay' } })], now - 100000);
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
     const engine = load('services/recordingEngine');
     const real = engine.listScheduled;
     try {
         const shown = (await front()).games.find(g => g.id === gid);
         assert.deepEqual(shown.venue, { name: 'Lambeau Field', city: 'Green Bay' });
         assert.deepEqual(shown.competitors.map(c => c.record), ['7-6', '4-9']);
-        assert.equal((await call('/api/sports/pages/preferences', { spoilerFree: true })).status, 200);
+        assert.equal((await legacyFollows({ spoilerFree: true })).status, 200);
         const avoided = (await front()).games.find(g => g.id === gid);
         assert.deepEqual(avoided.competitors.map(c => 'record' in c), [false, false], 'spoiler-free: no record');
         assert.deepEqual(avoided.venue, { name: 'Lambeau Field', city: 'Green Bay' });
-        assert.equal((await call('/api/sports/pages/preferences', { spoilerFree: false })).status, 200);
+        assert.equal((await legacyFollows({ spoilerFree: false })).status, 200);
         engine.listScheduled = () => { throw new Error('database is locked'); };
         const held = (await front()).games.find(g => g.id === gid);
         assert.deepEqual(held.competitors.map(c => 'record' in c), [false, false], 'withheld: no record');
@@ -786,7 +777,7 @@ test('front: O4 venue and records on a card; no record when spoiler-free or when
 test('front: O4 a team whose final is held for an unwatched recording has no record on its next card either', async () => {
     clearGames();
     const now = Date.now(), done = 'espn:football/nfl:631', next = 'espn:football/nfl:632';
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
     dashboard.store().ingest([game(done, 'NFL', now - 4 * H, [packers, team('8', 'Lions')], live(['14', '10']))], now - 3.5 * H);
     dashboard.store().ingest([game(done, 'NFL', now - 4 * H, [packers, team('8', 'Lions')], { state: 'finished', progress: { clock: '0:00', period: 4 }, scores: ['24', '17'], situation: null })], now - H);
     dashboard.store().ingest([game(next, 'NFL', now + 3 * H, [{ ...packers, record: '9-4' }, { ...team('3', 'Bears'), record: '6-7' }],
@@ -818,7 +809,7 @@ test('front: O4 a team whose final is held for an unwatched recording has no rec
 test('front: O4 a final from before local midnight, off the page, with an unwatched recording still holds the team\'s record', async () => {
     clearGames();
     const now = Date.now(), done = 'espn:football/nfl:641', next = 'espn:football/nfl:642';
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
     dashboard.store().ingest([game(done, 'NFL', now - 30 * H, [packers, team('8', 'Lions')], { state: 'finished', progress: { clock: '0:00', period: 4 }, scores: ['24', '17'], situation: null })], now - 26 * H);
     dashboard.store().ingest([game(next, 'NFL', now + 3 * H, [{ ...packers, record: '9-4' }, { ...team('3', 'Bears'), record: '6-7' }],
         { state: 'scheduled', progress: {}, scores: null, situation: null })], now - H);
@@ -846,7 +837,7 @@ test('front: O4 a final from before local midnight, off the page, with an unwatc
 test('front: O4 an untagged unwatched sport recording hides every record; a pruned linked game holds its sides from the copy saved at link', async () => {
     clearGames();
     const now = Date.now(), done = 'espn:football/nfl:651', next = 'espn:football/nfl:652';
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
     const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
     const rdb = load('db/recordingsDb');
     const records = async () => (await front()).games.find(c => c.id === next).competitors.map(c => c.record);
@@ -895,7 +886,7 @@ test('front: O4 an untagged unwatched sport recording hides every record; a prun
 test('front: O4 an unwatched untagged recording made by a team rule hides every record, whatever its title', async () => {
     clearGames();
     const now = Date.now(), next = 'espn:football/nfl:653';
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
     const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
     const rdb = load('db/recordingsDb');
     const records = async () => (await front()).games.find(c => c.id === next).competitors.map(c => c.record);
@@ -926,7 +917,7 @@ test('front: O4 an unwatched untagged recording made by a team rule hides every 
 test('front: a due linked replay on another channel, no recording: the final card has no score and carries the recording', async () => {
     clearGames();
     const now = Date.now(), gid = 'espn:football/nfl:611';
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {} })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['NFL'], teams: {} })).status, 200);
     dashboard.store().ingest([game(gid, 'NFL', now - 5 * H, [packers, team('8', 'Lions')], live(['14', '10']))], now - 4 * H);
     dashboard.store().ingest([game(gid, 'NFL', now - 5 * H, [packers, team('8', 'Lions')], { state: 'finished', progress: { clock: '0:00', period: 4 }, scores: ['24', '17'], situation: null })], now - 3 * H);
     assert.deepEqual((await front()).games.find(c => c.id === gid).scores, ['24', '17'], 'no schedule: the score shows');
@@ -953,7 +944,7 @@ test('front: a due linked replay on another channel, no recording: the final car
 test('front: a linked recording past its guide end, before its effective stop, on another channel: no score', async () => {
     clearGames();
     const now = Date.now(), gid = 'espn:football/nfl:612';
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {} })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['NFL'], teams: {} })).status, 200);
     dashboard.store().ingest([game(gid, 'NFL', now - 4 * H, [packers, team('8', 'Lions')], live(['21', '20']))], now - 100000);
     const rdb = load('db/recordingsDb');
     const made = rdb.scheduled.create({ title: 'NFL: Lions at Packers', description: null, source_id: 78, channel_item_id: 'other', channel_name: 'Other',
@@ -972,7 +963,7 @@ test('front: a linked recording past its guide end, before its effective stop, o
 test('front: an untagged guide recording on the card\'s channel, spoilers on: the mark, and no score or situation', async () => {
     clearGames();
     const now = Date.now(), gid = 'espn:football/nfl:613';
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
     dashboard.store().ingest([game(gid, 'NFL', now - 30 * MIN, [packers, team('3', 'Bears')], live(['7', '3']))], now - 100000);
     guideEvents = [{ id: 'ev-613', league: 'NFL', title: 'Packers v Bears', kind: 'event', start: now - 30 * MIN, end: now + 3 * H, live: true,
         channels: [{ sourceId: 1, id: 'pos_3', stableId: 's3', name: 'Fox HD', quality: 'HD', start: now - 35 * MIN, end: now + 3 * H }] }];
@@ -995,7 +986,7 @@ test('front: an untagged guide recording on the card\'s channel, spoilers on: th
 test('front: a watched linked recording beside an unwatched guide recording naming a side: the final has no score', async () => {
     clearGames();
     const now = Date.now(), gid = 'espn:football/nfl:614';
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
     dashboard.store().ingest([game(gid, 'NFL', now - 4 * H, [packers, team('8', 'Lions')], live(['14', '10']))], now - 3.5 * H);
     dashboard.store().ingest([game(gid, 'NFL', now - 4 * H, [packers, team('8', 'Lions')], { state: 'finished', progress: { clock: '0:00', period: 4 }, scores: ['24', '17'], situation: null })], now - H);
     const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
@@ -1061,7 +1052,7 @@ test('sportDue: an unknown then scheduled F1 session ahead is not played (upcomi
 test('front: a guide recording naming a side by a catalogue alias only ("Spurs") withholds a channel-less final\'s score', async () => {
     clearGames();
     const now = Date.now(), gid = 'espn:soccer/eng.1:618';
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['EPL'], teams: {}, spoilerFree: false })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['EPL'], teams: {}, spoilerFree: false })).status, 200);
     const spurs = { id: '367', name: 'Tottenham Hotspur', aliases: ['Tottenham Hotspur', 'Spurs', 'TOT'], logo: null };
     const fin = { state: 'finished', progress: { clock: "90'", period: 2 }, scores: ['2', '1'], situation: null };
     dashboard.store().ingest([game(gid, 'EPL', now - 3 * H, [spurs, team('359', 'Arsenal')], live(['1', '1']))], now - 2.5 * H);
@@ -1087,7 +1078,7 @@ test('front: a guide recording naming a side by a catalogue alias only ("Spurs")
 test('front: a DVR-protected shoot-out, spoilers on, drops its period as hidden scores do; the fail-closed path too', async () => {
     clearGames();
     const now = Date.now(), gid = 'espn:soccer/eng.1:619';
-    assert.equal((await call('/api/sports/pages/preferences', { sports: ['EPL'], teams: {}, spoilerFree: false })).status, 200);
+    assert.equal((await legacyFollows({ sports: ['EPL'], teams: {}, spoilerFree: false })).status, 200);
     const pens = { state: 'live', progress: { clock: '', period: 5 }, scores: ['1', '1'], situation: null };
     dashboard.store().ingest([game(gid, 'EPL', now - 2.5 * H, [team('367', 'Tottenham Hotspur'), team('359', 'Arsenal')], pens)], now - 100000);
     assert.equal((await front()).games.find(c => c.id === gid).progress.period, 5, 'unprotected: as before');
