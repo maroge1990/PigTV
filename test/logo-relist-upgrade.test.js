@@ -21,21 +21,23 @@ function open(body) {
     const code = `const fs = require('fs'), path = require('path');
         const load = p => require(path.join(${JSON.stringify(sandbox)}, 'server', p));
         const db = load('db/sqlite').getDb(), cache = load('services/logoCache'), dir = load('appRoot').LOGOS_DIR;
-        const out = (() => { ${body} })();
-        fs.writeFileSync(${JSON.stringify(path.join(sandbox, 'out.json'))}, JSON.stringify(out ?? null));`;
+        (async () => { ${body} })().then(out => { fs.writeFileSync(${JSON.stringify(path.join(sandbox, 'out.json'))}, JSON.stringify(out ?? null)); process.exit(0); });`;
     execFileSync(process.execPath, ['-e', code], { cwd: sandbox, env: { ...process.env, PIGTV_DB_BACKUPS: '0', DATA_DIR: '' }, stdio: 'pipe' });
     return JSON.parse(fs.readFileSync(path.join(sandbox, 'out.json'), 'utf8'));
 }
 const seed = (build) => open(`
     db.prepare('DELETE FROM logo_cache').run();
     fs.mkdirSync(dir, { recursive: true });
-    for (const name of ['stored', 'lost', 'listed', 'other']) {
+    for (const name of ['stored', 'usual', 'lost', 'listed', 'other']) {
         const key = cache.registerLogo('http://logos.invalid/' + name + '.png').split('/').pop();
-        if (name === 'stored' || name === 'lost') db.prepare("UPDATE logo_cache SET fetched_at = 1, bytes = 1, original_bytes = 1 WHERE key = ?").run(key);
+        if (!['listed', 'other'].includes(name)) db.prepare("UPDATE logo_cache SET fetched_at = 1, bytes = 1, original_bytes = 1, content_type = 'image/png' WHERE key = ?").run(key);
+        if (name === 'usual') fs.writeFileSync(path.join(dir, key), 'x');
         if (name === 'stored') for (const s of ['', '.orig']) fs.writeFileSync(path.join(dir, key + s), 'x');
     }
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('logo_cache_version', ?)").run(String(cache.LOGO_CACHE_VERSION));
     db.prepare("INSERT INTO meta (key, value) VALUES ('schema_build', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run('${build}');`);
-const urls = `db.prepare('SELECT url FROM logo_cache ORDER BY url').pluck().all().map(u => path.basename(u, '.png'))`;
+/** The logos that have an address to fetch. */
+const urls = `db.prepare("SELECT url FROM logo_cache WHERE url <> '' ORDER BY url").pluck().all().map(u => path.basename(u, '.png'))`;
 
 test('an older build\'s logos: the ones on disk stay, the rest wait to be listed again', () => {
     seed('1135');
@@ -52,6 +54,26 @@ test('an older build\'s logos: the ones on disk stay, the rest wait to be listed
 });
 
 test('a database this build left keeps every logo', () => {
-    seed('1140');
-    assert.deepEqual(open(`return ${urls};`), ['listed', 'lost', 'other', 'stored']);
+    for (const build of ['1140', 'v1143']) {
+        seed(build);
+        assert.deepEqual(open(`return ${urls};`), ['listed', 'lost', 'other', 'stored', 'usual'], build);
+    }
+});
+
+test('1143: a logo with its usual file only is served from it, and other sizes wait until it is listed', () => {
+    seed('1135');
+    const got = open(`
+        const asked = [], real = fetch;
+        const app = require('express')();
+        app.use('/api/logo', load('routes/logo'));
+        const server = app.listen(0, '127.0.0.1');
+        await new Promise(r => server.once('listening', r));
+        const url = 'http://logos.invalid/usual.png', at = 'http://127.0.0.1:' + server.address().port + '/api/logo/' + cache.keyForUrl(url);
+        globalThis.fetch = async (u, o) => { if (String(u).startsWith('http://127.0.0.1')) return real(u, o); if (u) asked.push(String(u)); throw new Error('no network'); };
+        const usual = (await real(at)).status, full = (await real(at + '?size=full')).status, before = asked.length;
+        load('routes/logo')._resetFetches();
+        cache.applyLogoCache([{ logo: url }]);
+        await real(at + '?size=full');
+        return { usual, full, before, asked };`);
+    assert.deepEqual(got, { usual: 200, full: 502, before: 0, asked: ['http://logos.invalid/usual.png'] });
 });

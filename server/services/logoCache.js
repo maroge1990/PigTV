@@ -75,8 +75,8 @@ function statements() {
     if (!stmts || stmts.db !== db) {
         stmts = {
             db,
-            insert: db.prepare('INSERT OR IGNORE INTO logo_cache (key, url) VALUES (?, ?)'),
-            stored: db.prepare('SELECT 1 FROM logo_cache WHERE key = ?'),
+            insert: db.prepare("INSERT INTO logo_cache (key, url) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET url = excluded.url WHERE url = ''"),
+            stored: db.prepare("SELECT 1 FROM logo_cache WHERE key = ? AND url <> ''"),
             storedMany: new Map() // placeholders count -> statement
         };
     }
@@ -93,7 +93,7 @@ function storedKeys(keys) {
         const chunk = keys.slice(i, i + STORED_CHUNK);
         let stmt = s.storedMany.get(chunk.length);
         if (!stmt) {
-            stmt = s.db.prepare(`SELECT key FROM logo_cache WHERE key IN (${chunk.map(() => '?').join(',')})`).pluck();
+            stmt = s.db.prepare(`SELECT key FROM logo_cache WHERE url <> '' AND key IN (${chunk.map(() => '?').join(',')})`).pluck();
             s.storedMany.set(chunk.length, stmt);
         }
         for (const k of stmt.all(...chunk)) found.add(k);
