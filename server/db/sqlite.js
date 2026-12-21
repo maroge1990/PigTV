@@ -48,6 +48,7 @@ function getDb() {
         db.pragma('journal_mode = WAL');
         db.pragma('synchronous = NORMAL');
         initSchema();
+        relistLogos();
         if (dbBackup && build) { try { dbBackup.recordBuild(db, build); } catch (err) { console.warn('[Backup] Could not record the build:', err.message); } }
     }
     return db;
@@ -65,6 +66,24 @@ function databasePath() {
 
 function isOpen() {
     return !!db && db.open === true;
+}
+
+/**
+ * 1140: a database last opened by an older build forgets every logo that is not on disk: the listings register the ones
+ * the server shows again, under the same path, and a request can no longer add one (logoCache.listedLogo). By build, so
+ * it also runs after a rollback or a restored copy.
+ */
+function relistLogos() {
+    const last = db.prepare("SELECT value FROM meta WHERE key = 'schema_build'").get()?.value;
+    if (Number(last) >= 1140) return;
+    let files = new Set();
+    try { files = new Set(fs.readdirSync(require('../appRoot').LOGOS_DIR)); } catch { /* none stored */ }
+    const drop = db.prepare('DELETE FROM logo_cache WHERE key = ?');
+    db.transaction(() => {
+        for (const { key, fetched_at: fetched } of db.prepare('SELECT key, fetched_at FROM logo_cache').all()) {
+            if (!fetched || !files.has(key) || !files.has(`${key}.orig`)) drop.run(key);
+        }
+    })();
 }
 
 function initSchema() {
