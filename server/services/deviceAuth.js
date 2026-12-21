@@ -187,8 +187,8 @@ function revokeUserDevices(userId) {
     flushPending(); // the rows keep each device's true last request
     const revoked = getDb().prepare('UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL RETURNING id')
         .all(Date.now(), String(userId));
-    const dropCode = getDb().prepare('DELETE FROM pairing_codes WHERE device_id = ? AND token IS NOT NULL');
-    for (const { id } of revoked) { touches.delete(id); dropCode.run(id); }
+    for (const { id } of revoked) touches.delete(id);
+    getDb().prepare('DELETE FROM pairing_codes WHERE token IS NOT NULL AND device_id IN (SELECT id FROM devices WHERE user_id = ?)').run(String(userId));
     return revoked.length;
 }
 

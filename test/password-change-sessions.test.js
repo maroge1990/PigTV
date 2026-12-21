@@ -95,6 +95,15 @@ test('a new password signs the account out in browsers and on paired devices, an
     assert.deepEqual(devices.map(d => !!d.revoked_at).sort(), [false, true, true], 'the list shows the old ones as revoked');
 });
 
+test('an approval not collected yet also goes when its device was already revoked', async () => {
+    const a = await viewer();
+    const code = await pair(a.browser, { collect: false });
+    const [device] = (await call('GET', '/api/devices', a.browser)).body;
+    assert.equal((await call('DELETE', `/api/devices/${device.id}`, a.browser)).status, 200);
+    await call('PUT', `/api/auth/users/${a.id}`, adminToken, { password: 'second-pass' });
+    assert.deepEqual(await poll(code), { status: 'expired' });
+});
+
 test('a sign-in from before this build works until the password changes', async () => {
     const a = await viewer();
     const secret = process.env.JWT_SECRET;
