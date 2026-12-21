@@ -29,7 +29,7 @@ load('services/streamCoordinator').setRecordingsSource(() => []); // C-2: what t
 
 const STREAM = 'http://provider.invalid/live/user/pass/441367.m3u8';
 const BODY = Buffer.alloc(32 * 1024, 9);
-let upstream, upstreamBase, server, base, token;
+let upstream, upstreamBase, server, base, token, source;
 
 before(async () => {
     upstream = http.createServer((req, res) => {
@@ -48,6 +48,9 @@ before(async () => {
     // Stream auth (R01) looks the user up, so the token has to belong to a real account.
     const owner = await db.users.create({ username: 'owner', role: 'admin' });
     token = jwt.sign({ id: owner.id, username: 'owner', role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    source = await db.sources.create({ type: 'm3u', name: 'Household', url: 'http://provider.invalid/list.m3u' });
+    load('db/sqlite').getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
+        VALUES (?, ?, 'pos_1', 'live', 'One', 'Sport', 1, 'sOne', ?)`).run(`${source.id}:pos_1`, source.id, STREAM);
     const app = express();
     app.use(express.json());
     app.use('/api/info', load('routes/info'));
@@ -84,7 +87,7 @@ test('a direct resolve returns ?h=<32 hex> and no provider URL anywhere in the J
     const response = await fetch(`${base}/api/playback/resolve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ url: STREAM, capabilities })
+        body: JSON.stringify({ sourceId: source.id, channelId: 'pos_1', capabilities })
     });
     const text = await response.text();
     assert.equal(response.status, 200, text);

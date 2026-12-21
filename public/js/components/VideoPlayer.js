@@ -781,16 +781,13 @@ class VideoPlayer {
             }
         };
 
-        // Prefer identifying the channel, so the server can record history and
-        // resolve the URL itself. Fall back to the URL for anything else.
+        // A play names the channel; the server finds its address.
         if (channel && channel.sourceId !== undefined && channel.id !== undefined) {
             body.sourceId = channel.sourceId;
             body.channelId = channel.id;
             // Codex r8: the identity too, so the server plays the channel that has it now (its own lineup, never a
             // position the browser holds from before a reorder) or says it is gone
             if (channel.stableId) body.stableId = channel.stableId;
-        } else {
-            body.url = streamUrl;
         }
 
         try {

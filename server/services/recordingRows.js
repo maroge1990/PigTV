@@ -5,6 +5,7 @@
  */
 const { getDb } = require('../db/sqlite');
 const { bareChannelId } = require('./channelIds');
+const { listedLogo } = require('./logoCache');
 
 /**
  * R6: the programme's image as the guide gives it (epg_programs.data.img, kept since 0220's
@@ -33,9 +34,9 @@ function channelLogo(url) {
     if (!url) return null;
     try { return require('./logoCache').registerLogo(url); } catch (e) { return null; }
 }
-/** A schedule or recording row's channel logo through the logo cache (rows stored before it went through it too). */
+/** A schedule or recording row's channel logo as a logo-cache path; an address stored before 0431 only when the server lists it (1140). */
 function withChannelLogo(row) {
-    return row && 'channel_logo' in row ? { ...row, channel_logo: channelLogo(row.channel_logo) } : row;
+    return row && 'channel_logo' in row ? { ...row, channel_logo: listedLogo(row.channel_logo) } : row;
 }
 
 // Every schedule and recording row a route answers with goes through this (listed, scheduled, a duplicate, cancelled,

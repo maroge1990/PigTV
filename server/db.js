@@ -341,7 +341,8 @@ const settings = {
 
 // ------------------------------------------------------------------ users --
 
-const withoutHash = ({ passwordHash, ...rest }) => rest;
+/** A user as answered: no password hash, no sign-in epoch. */
+const withoutHash = ({ passwordHash, sessionEpoch, ...rest }) => rest;
 
 // I-1 (#273): every authenticated request looks its user up, so that statement is prepared once
 // per database handle (a re-opened handle gets its own). Still a live read every time.
@@ -388,6 +389,10 @@ const users = {
     });
   },
 
+  /**
+   * 1137: a new password signs the user out everywhere, in the same write: `sessionEpoch` (absent = 0) goes up, so every
+   * token issued before it is refused (auth.js), and their paired devices are revoked.
+   */
   async update(id, updates) {
     const key = parseInt(id);
     return write((db) => {
@@ -399,6 +404,10 @@ const users = {
         throw refuse('Username already exists');
       }
       const updated = { ...current, ...updates, id: current.id, updatedAt: new Date().toISOString() };
+      if (updates.passwordHash) {
+        updated.sessionEpoch = (current.sessionEpoch || 0) + 1;
+        require('./services/deviceAuth').revokeUserDevices(key);
+      }
       db.prepare('UPDATE app_users SET username = ?, data = ? WHERE id = ?')
         .run(String(updated.username), JSON.stringify(updated), key);
       // Return user without password hash

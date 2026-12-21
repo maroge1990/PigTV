@@ -554,7 +554,7 @@ test('#377: the recorder never starts a rule\'s booking of a postponed game; a v
     }
 });
 
-// Codex round 1 on 1141: a postponement heard while a due recording got ready (admission, storage, feed) still let it
+// Codex round 1 on 1148: a postponement heard while a due recording got ready (admission, storage, feed) still let it
 // start; and the cancel and its clean-up were separate writes, so a restart between them left what reads as a viewer's no.
 test('#377: a game called off while its recording gets ready is not started, and its cancel is all or nothing', async () => {
     const rules = load('services/recordingRules'), engine = load('services/recordingEngine'), d = sqlite.getDb();
@@ -583,7 +583,7 @@ test('#377: a game called off while its recording gets ready is not started, and
     } finally { d.exec('DROP TRIGGER IF EXISTS stop_377'); rules.remove(made.id); }
 });
 
-// Codex round 2 on 1142: a rule made from the catalogue names no league of its own, so once nobody followed it the new date
+// Codex round 2 on 1149: a rule made from the catalogue names no league of its own, so once nobody followed it the new date
 // was never read; and an older build (a rollback) deleted the waiting rule for good.
 test('#377: a postponed game\'s rule keeps its league read, and comes back after a rollback', async (t) => {
     const rules = load('services/recordingRules'), fixtures = load('services/sportsFixtures'), d = sqlite.getDb(), store = dashboard.store();
@@ -614,7 +614,7 @@ test('#377: a postponed game\'s rule keeps its league read, and comes back after
     assert.equal(d.prepare('SELECT COUNT(*) AS n FROM recording_rules WHERE game_id = ?').get(gid).n, 0);
 });
 
-// Codex's fix check on 1143: a postponement heard between a rule's booking and the pass going on had its cleared hit written
+// Codex's fix check on 1150: a postponement heard between a rule's booking and the pass going on had its cleared hit written
 // back, which then held the new date.
 test('#377: a postponement heard as a rule books the game leaves no hit behind', async () => {
     const rules = load('services/recordingRules'), engine = load('services/recordingEngine'), d = sqlite.getDb();
@@ -643,7 +643,7 @@ test('#377: a rule already marked postponed gets its league and its copy; one re
     const x = game(gid, 'FA Cup', Date.now() + 30 * H, 'Barnet', 'Yeovil');
     dashboard.store().ingest([x], Date.now() - 2000);
     const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
-    d.prepare('UPDATE recording_rules SET postponed_at = ? WHERE id = ?').run(Date.now() - H, rule.id); // as 1142 left one
+    d.prepare('UPDATE recording_rules SET postponed_at = ? WHERE id = ?').run(Date.now() - H, rule.id); // as 1149 left one
     dashboard.store().ingest([{ ...x, snapshot: { ...x.snapshot, state: 'postponed' } }], Date.now() - 1000);
     assert.equal(d.prepare('SELECT game_league FROM recording_rules WHERE id = ?').get(rule.id).game_league, 'FA Cup');
     const copies = () => d.prepare('SELECT COUNT(*) AS n FROM postponed_rules WHERE game_id = ?').get(gid).n;
@@ -655,7 +655,7 @@ test('#377: a rule already marked postponed gets its league and its copy; one re
     assert.deepEqual([rules.get(rule.id), copies()], [null, 0]);
 });
 
-// Independent review of 1144: called off and on again before the airing, the game waited for the next 15-minute pass, by
+// Independent review of 1151: called off and on again before the airing, the game waited for the next 15-minute pass, by
 // when it had begun; and a booking the viewer had moved to another channel held the new date back.
 test('#377: a game on again is booked at once; one whose booking the viewer moved is booked for its new date', async () => {
     const rules = load('services/recordingRules'), engine = load('services/recordingEngine'), d = sqlite.getDb();

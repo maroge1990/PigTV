@@ -139,7 +139,7 @@ function approvePairing(code, user, { name, platform } = {}) {
     `).run(deviceId, String(user.id), deviceName, devicePlatform, now, now, row.app_client || null);
 
     const token = jwt.sign(
-        { id: user.id, username: user.username, role: user.role, deviceId },
+        { id: user.id, username: user.username, role: user.role, deviceId, epoch: user.sessionEpoch || 0 },
         JWT_SECRET,
         { expiresIn: DEVICE_TOKEN_EXPIRY }
     );
@@ -179,6 +179,17 @@ function revokeDevice(userId, deviceId) {
     `).run(Date.now(), deviceId, String(userId));
     touches.delete(deviceId);
     return result.changes > 0;
+}
+
+/** 1137: every device of the user is revoked (their password changed), and an approved code not yet collected is gone
+ * (its device is told `expired`). Runs inside db.users.update's transaction. */
+function revokeUserDevices(userId) {
+    flushPending(); // the rows keep each device's true last request
+    const revoked = getDb().prepare('UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL RETURNING id')
+        .all(Date.now(), String(userId));
+    for (const { id } of revoked) touches.delete(id);
+    getDb().prepare('DELETE FROM pairing_codes WHERE token IS NOT NULL AND device_id IN (SELECT id FROM devices WHERE user_id = ?)').run(String(userId));
+    return revoked.length;
 }
 
 /**
@@ -296,6 +307,7 @@ module.exports = {
     pendingPairing,
     listDevices,
     revokeDevice,
+    revokeUserDevices,
     removeUserDevices,
     isDeviceValid,
     touchDevice,

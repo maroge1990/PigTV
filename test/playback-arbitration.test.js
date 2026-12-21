@@ -23,7 +23,7 @@ const transcodeSession = load('services/transcodeSession');
 const recordingEngine = load('services/recordingEngine');
 const playbackStrategy = load('services/playbackStrategy');
 
-let server, base;
+let server, base, source;
 let activeRecordings = [];
 const resolveCalls = [];
 // C-2: the coordinator reads the running recordings from its one source.
@@ -47,7 +47,7 @@ async function resolve(token, body = {}) {
     const response = await fetch(`${base}/api/playback/resolve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ url: 'http://provider.invalid/live/9.ts', ...body })
+        body: JSON.stringify({ sourceId: source.id, channelId: 'pos_9', ...body })
     });
     return { status: response.status, body: await response.json() };
 }
@@ -63,6 +63,9 @@ const stillRegistered = s => transcodeSession.getAllSessions().some(x => x.id ==
 before(async () => {
     // Stream auth (R01) looks the token's user up, and these tokens name user id 1.
     await load('db').users.create({ username: 'owner', role: 'admin' });
+    source = await load('db').sources.create({ type: 'm3u', name: 'Household', url: 'http://provider.invalid/list.m3u' });
+    sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
+        VALUES (?, ?, 'pos_9', 'live', 'Nine', 'Sport', 1, 'sNine', 'http://provider.invalid/live/9.ts')`).run(`${source.id}:pos_9`, source.id);
     const app = express();
     app.use(express.json());
     app.use('/api/playback', load('routes/playback'));
