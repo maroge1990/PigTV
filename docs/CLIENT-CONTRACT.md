@@ -22,7 +22,9 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 - Every change is **additive** unless both sides change together. Anything in §2 changes only with a matching client change.
 - A change the client can see (including anything in `transcodeSession.js` / `playbackStrategy.js`) is written into this
   file in the same commit.
-- A new endpoint the client calls goes into `APPLE_CLIENT_ROUTES` in `test/api-404.test.js`.
+- Shapes (paths, parameters, bodies, answers) are in [`api/openapi.yaml`](../api/openapi.yaml), the source the clients are
+  generated from; this file keeps the meaning, rules and error texts. A change to either updates both in the same commit.
+- A new endpoint the client calls goes into `test/helpers/apple-client-routes.js` and the spec (`test/openapi-contract.test.js`).
 - When the client needs something, describe what the screen needs, not the endpoint, and raise it in the server repo.
 
 ---
@@ -635,7 +637,9 @@ the channel logo, filling the tile; the channel logo stays the fallback.
 - Client side: contract fixtures in `PigTVTests/ContractChecks.swift` (`sh Tools/test-contracts.sh`, no server), and new
   playback code gets a test in `PigTVTests/RealPlaybackTests.swift` (a fake PigTV API and a real HLS fixture). See the
   client's `AGENTS.md`.
-- Server side: `test/api-404.test.js` boots the server and asserts every route in `APPLE_CLIENT_ROUTES` still resolves.
+- Server side: `test/api-404.test.js` boots the server and asserts every route in `test/helpers/apple-client-routes.js`
+  still resolves; `test/openapi-contract.test.js` checks `api/openapi.yaml` against the routes, both clients' requests and
+  the stored answers ([`api/README.md`](../api/README.md)).
 - Server log lines while testing a device (`docker logs PigTV 2>&1 | grep -E "viewer|conflict|\[Player\]|\[HLS\]|resolve timing|from=device"`):
   `[HLS] 404 for seg0012.m4s in session …` means the file was gone (session removed, or rotated out); lines ending
   `from=device:<id>` are the client's own.
