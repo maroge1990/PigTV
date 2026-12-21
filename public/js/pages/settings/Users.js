@@ -122,7 +122,7 @@ Object.assign(SettingsPage.prototype, {
                 editPassword.disabled = false;
                 editPassword.placeholder = "Leave blank to keep current";
             }
-            if (passwordHint) passwordHint.textContent = "Optional. Leave blank to keep unchanged.";
+            if (passwordHint) passwordHint.textContent = "Leave blank to keep it. A new password signs this user out on every browser and device.";
 
             // Show it: Escape, the backdrop, the close button and Cancel close it; focus returns to the Edit button.
             this.setupModalHandlers(modal).open();

@@ -35,7 +35,8 @@ function generateToken(user) {
         {
             id: user.id,
             username: user.username,
-            role: user.role
+            role: user.role,
+            epoch: user.sessionEpoch || 0
         },
         JWT_SECRET,
         { expiresIn: JWT_EXPIRY }
@@ -87,7 +88,8 @@ function bearerToken(req) {
 
 /**
  * The user a token names, or null when it does not verify, the user no longer
- * exists, or the device has been revoked. What passport-jwt's strategy did,
+ * exists, their password has changed since it was issued (1137: `epoch`; a token
+ * from before then has none, which is 0), or the device has been revoked. What passport-jwt's strategy did,
  * step for step. The role comes from the user store, never from the token, so
  * a demoted or deleted user loses access at once rather than at expiry.
  */
@@ -102,6 +104,7 @@ async function userFromToken(token, client = null) {
 
     const user = await lookupById(payload.id);
     if (!user) return null;
+    if ((payload.epoch || 0) !== (user.sessionEpoch || 0)) return null;
 
     // Device tokens are long-lived by design, so revocation has to be
     // checked on use rather than left to expiry.
@@ -115,7 +118,8 @@ async function userFromToken(token, client = null) {
         id: user.id,
         username: user.username,
         role: user.role,
-        deviceId: payload.deviceId || null
+        deviceId: payload.deviceId || null,
+        sessionEpoch: payload.epoch || 0
     };
 }
 

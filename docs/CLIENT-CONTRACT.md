@@ -180,6 +180,8 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
 - `POST /api/devices/pair/start` stores `name` and `platform` as a single-line label: control characters removed,
   whitespace collapsed and trimmed, at most 64 and 32 characters; a non-string or empty value takes the default label.
   The Apple client's `"PigTV tvOS"`/`"PigTV iOS"` and `"tvOS"`/`"iOS"` are kept as sent.
+- **A new password ends that user's sign-ins** (1137): every browser token and paired device of theirs gets **401** from the
+  next request (its devices show as revoked), as for a revoked device. Tokens are opaque: the claim behind this is the server's.
 - **`X-PigTV-Client`** (0363, #19; Apple 84 sends it on every API request, pairing included):
   `PigTV/<CFBundleVersion> (<OS name> <OS version>; <model identifier>)`, e.g. `PigTV/84 (tvOS 26.1; AppleTV14,1)`. No flag:
   a server that does not read it ignores it. The server keeps it (as a single-line label of at most 80 characters) on the
