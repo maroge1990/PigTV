@@ -14,7 +14,8 @@ const allowed = allowedKeys(path.join(repo, 'test/golden'), path.join(__dirname,
 fs.mkdirSync(outDir, { recursive: true });
 const routes = {}, manifest = { generator: 'api/prep/gen-fixtures.js', files: {} };
 const droppedAll = new Set();
-const shared = {}; // one id map across files, so relationships (recording -> schedule -> game) stay linked
+// Ids and synthetic words are mapped per file, never across files: a shared map let a recording's logo id be joined to
+// a sport page keyed by real team names, which told which real game was recorded. Relationships within a file stay.
 for (const f of fs.readdirSync(capDir).sort()) {
     if (!f.endsWith('.json') || f.endsWith('.meta.json')) continue;
     const name = f.slice(0, -5), metaFile = path.join(capDir, `${name}.meta.json`);
@@ -22,7 +23,6 @@ for (const f of fs.readdirSync(capDir).sort()) {
     const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
     if (meta.method !== 'GET') throw new Error(`${name}: only GET captures are allowed`);
     const san = new Sanitizer({ allowed, capturedAt: Date.parse(meta.capturedAt), strict });
-    Object.assign(san, shared); shared.ids = san.ids; shared.words = san.words;
     const out = san.walk(JSON.parse(fs.readFileSync(path.join(capDir, f), 'utf8')));
     san.dropped.forEach((k) => droppedAll.add(k));
     const text = JSON.stringify(out, null, 2) + '\n';

@@ -44,6 +44,19 @@ test('an id-keyed map keeps its entries under remapped ids', () => {
     assert.equal(run(check, o2, '--captures', c2).status, 0);
 });
 
+test('ids are not joinable across files', () => {
+    const c3 = path.join(tmp, 'cap3'), o3 = path.join(tmp, 'out-join');
+    fs.mkdirSync(c3);
+    const meta = (p) => JSON.stringify({ method: 'GET', path: p, status: 200, capturedAt: '2026-12-21T07:00:00Z' });
+    fs.writeFileSync(path.join(c3, 'a.json'), JSON.stringify([{ id: 555 }, { id: 777 }]));
+    fs.writeFileSync(path.join(c3, 'a.meta.json'), meta('/api/recordings'));
+    fs.writeFileSync(path.join(c3, 'b.json'), JSON.stringify([{ id: 777 }]));
+    fs.writeFileSync(path.join(c3, 'b.meta.json'), meta('/api/recordings/rules'));
+    assert.equal(run(gen, '--captures', c3, '--out', o3).status, 0);
+    const a = JSON.parse(fs.readFileSync(path.join(o3, 'a.json'), 'utf8')), b = JSON.parse(fs.readFileSync(path.join(o3, 'b.json'), 'utf8'));
+    assert.notEqual(a[1].id, b[0].id, 'the same real id maps independently in each file');
+});
+
 test('strict mode fails on an unknown key', () => {
     assert.equal(run(gen, '--captures', cap, '--out', path.join(tmp, 'o2'), '--strict').status, 1);
 });
