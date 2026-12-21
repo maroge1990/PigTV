@@ -1,0 +1,64 @@
+From 1c4b8bd62c3dbbe464267d25201de4dfeaf52aed Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 23:02:41 +0000
+Subject: [PATCH] ci: an advisory compile of a branch on a GitHub Mac
+ (restructure phase 2)
+
+Pushing compile/<name> builds the app and both test targets for tvOS and iOS with the MacBook's Xcode version. No tests run
+and nothing is gated on it.
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ .github/workflows/compile.yml | 37 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 37 insertions(+)
+ create mode 100644 .github/workflows/compile.yml
+
+diff --git a/.github/workflows/compile.yml b/.github/workflows/compile.yml
+new file mode 100644
+index 0000000..4cfe40d
+--- /dev/null
++++ b/.github/workflows/compile.yml
+@@ -0,0 +1,37 @@
++# Advisory: compiles the app, the Top Shelf extension and both test targets on a GitHub runner, for a branch the MacBook is
++# too busy for. No simulator runs, no signing, nothing published; the MacBook's gate (Tools/mac-gate.sh) stays the only gate.
++# Push a commit to compile/<name> to run it.
++name: Compile
++
++on:
++  push:
++    branches: ['compile/**']
++
++permissions:
++  contents: read
++
++concurrency:
++  group: compile-${{ github.ref }}
++  cancel-in-progress: true
++
++env:
++  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer # the MacBook's version
++
++jobs:
++  compile:
++    runs-on: xcode-27
++    timeout-minutes: 45
++    strategy:
++      fail-fast: false
++      matrix:
++        platform: [tvOS, iOS]
++    steps:
++      - uses: actions/checkout@v5
++      - name: Build the app and its tests
++        run: |
++          set -o pipefail
++          xcodebuild -version
++          xcodebuild build-for-testing -project PigTV.xcodeproj -scheme PigTV -testPlan PigTV \
++            -destination 'generic/platform=${{ matrix.platform }} Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
++            > build.log 2>&1 || { grep -E "error:" build.log | sort -u | head -100; tail -30 build.log; exit 1; }
++          grep -E "warning:" build.log | grep -v "appintentsmetadataprocessor" | sort -u | head -40 || true
+-- 
+2.43.0
+
