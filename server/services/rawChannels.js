@@ -74,6 +74,13 @@ function loadMap(sourceId) {
     return map;
 }
 
+/** One stream's raw row ({ name, epg, category }), or null when it is not known (one read by primary key). */
+function rowOf(sourceId, streamId) {
+    const r = getDb().prepare('SELECT name, epg_channel_id, category_name FROM provider_raw_channels WHERE source_id = ? AND stream_id = ?')
+        .get(Number(sourceId), String(streamId));
+    return r ? { name: r.name, epg: r.epg_channel_id, category: r.category_name } : null;
+}
+
 /**
  * Fetch and store one source's raw rows: one get_live_categories and one get_live_streams call.
  * Skipped (false) when no login can be derived. Never throws.
@@ -124,4 +131,4 @@ function archiveSummary(now = Date.now()) {
     return rows.map(r => ({ ...r }));
 }
 
-module.exports = { toRows, replaceAll, removeFor, count, loadMap, fetchFor, fetchMissing, archiveSummary, archiveDaysOf };
+module.exports = { toRows, replaceAll, removeFor, count, loadMap, rowOf, fetchFor, fetchMissing, archiveSummary, archiveDaysOf };
