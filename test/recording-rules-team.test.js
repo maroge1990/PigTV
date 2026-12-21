@@ -515,6 +515,43 @@ test('#377: a game postponed after its recording began is booked again for its n
     rules.remove(made.id);
 });
 
+// #377: the recorder started what was due without asking whether the game was still on: the rules' own look came every 15
+// minutes, and never at a team rule's bookings, so a game postponed late (or a team rule's at any time) was recorded at
+// its old time and its new date never booked.
+test('#377: the recorder never starts a rule\'s booking of a postponed game; a viewer\'s own stays; the new date is booked', async () => {
+    const rules = load('services/recordingRules'), engine = load('services/recordingEngine');
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Port Melbourne'] }] });
+    const one = 'espn:australian-football/afl:3771', team = 'espn:australian-football/afl:3772', own = 'espn:australian-football/afl:3773';
+    const soon = Date.now() + 60000, later = NOW + 68 * H;
+    const games = (state, start) => [game(one, 'AFL', start, 'Sandringham', 'Coburg'), game(team, 'AFL', start, 'Port Melbourne', 'Frankston'),
+        game(own, 'AFL', NOW + 20 * H, 'Casey', 'Werribee')].map(g => ({ ...g, snapshot: { ...g.snapshot, state } }));
+    const ins = sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    const list = (start) => { ins.run('ff', source.id, start, start + 2 * H, 'AFL: Sandringham v Coburg', '["Sport"]', 8, null);
+        ins.run('ff2', source.id, start, start + 2 * H, 'AFL: Port Melbourne v Frankston', '["Sport"]', 8, null); sportsEvents.reset(); };
+    dashboard.store().ingest(games('scheduled', soon), Date.now() - 3000);
+    list(soon);
+    const made = [(await call('POST', '/api/recordings/rules', { kind: 'game', gameId: one, preBufferMin: 5 })).body,
+        (await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Port Melbourne', sport: 'Australian football', preBufferMin: 5 })).body];
+    const of = (gid) => scheduled.listUpcoming().find(s => s.sport_game_id === gid);
+    const due = [of(one), of(team)];
+    assert.deepEqual(due.map(s => s?.rule_id), made.map(r => r.id), 'both booked by their rules, and due');
+    const viewer = (await call('POST', '/api/recordings/schedule', { sourceId: source.id, channelItemId: 'pos_1', channelName: 'Fox Footy', title: 'AFL: Casey v Werribee',
+        programStart: NOW + 20 * H, programEnd: NOW + 23 * H, gameId: own })).body;
+    dashboard.store().ingest(games('postponed', soon), Date.now() - 2000);
+    try {
+        await engine.tick();
+        assert.deepEqual(due.map(s => scheduled.getById(s.id).status), ['cancelled', 'cancelled'], 'neither started at the old time');
+        assert.equal(scheduled.getById(viewer.id).status, 'scheduled', 'the viewer\'s own booking is theirs to cancel');
+        dashboard.store().ingest(games('scheduled', later).slice(0, 2), Date.now() - 1000);
+        list(later);
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual([of(one), of(team)].map(s => [s?.program_start, s?.rule_id]), made.map(r => [later, r.id]), 'the new dates are booked');
+    } finally {
+        for (const r of made) rules.remove(r.id);
+        for (const s of scheduled.listUpcoming().filter(x => [one, team, own].includes(x.sport_game_id))) await engine.cancelScheduled(s.id);
+    }
+});
+
 // Codex round 2 on 1.4.3 (medium): a team schedule check the deadline cut short refused the rule as unknown (400). Now a
 // retryable 503, and no rule is saved.
 test('Codex round 2 (medium): a schedule check cut short by its deadline answers 503 (retry), and saves no rule', async () => {

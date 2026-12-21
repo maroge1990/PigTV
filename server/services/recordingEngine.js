@@ -1438,6 +1438,10 @@ async function tick() {
     try {
         const now = Date.now();
 
+        // #377: a rule's booking of a game now postponed or cancelled goes first: never started at the old time, nor
+        // holding back a recording it clashes with
+        try { await require('./recordingRules').cancelOffBookings(); } catch (err) { console.warn('[Recordings] Called-off games not checked:', err.message); }
+
         const due = scheduledDb.findDueToStart(now);
         // #12 (D-42): who wins each clash, once per tick (only when something is due).
         let outcome = null;

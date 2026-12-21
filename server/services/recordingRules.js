@@ -91,6 +91,35 @@ async function cancelOffGame(rule) {
 }
 
 /**
+ * #377: every booking a rule made (a one-game or a team rule) and that has not started, whose game the collector says is
+ * postponed or cancelled, is cancelled: asked by the recorder's tick before it starts what is due, since evaluate()
+ * runs only every 15 minutes and looks at one-game rules alone. Left no longer the rule's, every rule's hit on it
+ * cleared (no viewer cancelled it), so the new date is booked afresh. Never a viewer's own booking, one a rule only
+ * found, or a recording under way. -> how many
+ */
+async function cancelOffBookings() {
+    const pending = db().prepare(`SELECT s.id, s.rule_id, s.sport_game_id FROM scheduled_recordings s
+        JOIN schedule_rule_made m ON m.schedule_id = s.id AND m.rule_id = s.rule_id
+        WHERE s.status IN ('scheduled', 'waiting') AND COALESCE(s.cancelling, 0) = 0 AND s.sport_game_id IS NOT NULL`).all();
+    let cancelled = 0;
+    for (const s of pending) {
+        if (!OFF.includes(gameStateOf(s.sport_game_id))) continue;
+        // read again (an earlier cancel awaited); from here to cancelScheduled's own mark nothing awaits
+        const live = scheduledDb.getById(s.id);
+        if (!live || !['scheduled', 'waiting'].includes(live.status) || live.cancelling || live.rule_id !== s.rule_id) continue;
+        try { await require('./recordingEngine').cancelScheduled(s.id, { cancelOnly: true }); } catch (err) {
+            console.warn(`[Rules] Rule #${s.rule_id}: schedule #${s.id} not cancelled: ${err.message}`);
+            continue;
+        }
+        if (!db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ? AND status = 'cancelled'`).run(s.id).changes) continue;
+        db().prepare('DELETE FROM recording_rule_hits WHERE schedule_id = ?').run(s.id);
+        console.log(`[Rules] Rule #${s.rule_id}: schedule #${s.id} "${live.title}" cancelled: its game is off`);
+        cancelled++;
+    }
+    return cancelled;
+}
+
+/**
  * #377: a 'game' rule's postponed_at follows what the collector last said of its game: set when first seen postponed,
  * cleared once the game is on again (or cancelled). A game the collector no longer holds, or whose state it cannot tell,
  * leaves it: the old date's row is pruned about a week on, the new date's may come months later.
@@ -1014,4 +1043,4 @@ function evaluateIfDue(now = Date.now()) {
 // #409: an account that stops following a sport or competition has its team rules' pending bookings there cancelled
 try { require('./sportPagePrefs').onStopped(followsStopped); } catch (e) { /* no follows here (a worker, a sandbox) */ }
 
-module.exports = { followsStopped, teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+module.exports = { followsStopped, cancelOffBookings, teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
