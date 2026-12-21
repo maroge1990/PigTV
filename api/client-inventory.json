@@ -1,0 +1,22 @@
+{
+  "about": "Hand-kept part of the client request inventory (restructure plan 3.1). The rest is generated: api/prep/client-inventory-web.json (node api/prep/web-inventory.js) and api/prep/client-inventory-apple.json (read from PigTV-Swift); legacy Apple routes are test/helpers/apple-client-routes.js. test/openapi-contract.test.js matches all of them against api/openapi.yaml in both directions.",
+  "web": [
+    { "method": "POST", "path": "/api/auth/login", "sites": ["public/login.html:284"], "why": "fetch(endpoint, { method: 'POST' }): the path is a variable (login or first-run setup)" },
+    { "method": "POST", "path": "/api/auth/setup", "sites": ["public/login.html:284"], "why": "as above, in setup mode" },
+    { "method": "GET", "path": "/api/status", "query": ["details"], "sites": ["public/js/api.js:172"], "why": "path chosen by a ternary" },
+    { "method": "GET", "path": "/api/settings/hw-info", "sites": ["public/js/pages/settings/Hardware.js:90"], "why": "method and path chosen by a ternary" },
+    { "method": "POST", "path": "/api/settings/hw-info/refresh", "sites": ["public/js/pages/settings/Hardware.js:90"], "why": "method and path chosen by a ternary" },
+    { "method": "DELETE", "path": "/api/transcode/sessions/all", "sites": ["public/js/api.js:245"], "why": "the scan files this authFetch as a literal GET" },
+    { "method": "GET", "path": "/api/sports/pages/nfl", "query": ["period"], "sites": ["public/js/pages/SportsPage.js:252"], "why": "URL built in a variable (askLeague)" },
+    { "method": "GET", "path": "/api/sports/pages/cricket", "sites": ["public/js/pages/SportsPage.js:252"], "why": "URL built in a variable (askLeague)" },
+    { "method": "GET", "path": "/api/sports/pages/f1", "query": ["period"], "sites": ["public/js/pages/SportsPage.js:252"], "why": "URL built in a variable (askLeague)" },
+    { "method": "GET", "path": "/api/sports/pages/league/{league}", "query": ["period"], "sites": ["public/js/pages/SportsPage.js:252"], "why": "URL built in a variable (askLeague)" },
+    { "method": "GET", "path": "/api/sports/pages/events", "query": ["league", "period"], "sites": ["public/js/pages/SportsPage.js:252"], "why": "URL built in a variable (askLeague)" },
+    { "method": "DELETE", "path": "/api/recordings/rules/{id}", "sites": ["public/js/pages/RecordingsPage.js:727"], "why": "method and path from the pending Undo entry" },
+    { "method": "DELETE", "path": "/api/recordings/scheduled/{id}", "sites": ["public/js/pages/RecordingsPage.js:727"], "why": "method and path from the pending Undo entry" },
+    { "method": "POST", "path": "/api/recordings/scheduled/{id}/cancel", "sites": ["public/js/pages/RecordingsPage.js:727"], "why": "method and path from the pending Undo entry" }
+  ],
+  "webIgnore": [
+    { "method": "GET", "path": "/api{p}", "why": "API.request's own fetch (public/js/api.js): each call through it is listed at its call site" }
+  ]
+}
