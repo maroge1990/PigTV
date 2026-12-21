@@ -1,5 +1,5 @@
-// 1137: the columns and tables nothing uses are dropped from an existing database at start-up, its rows kept; a
-// failure leaves the database as it was and never stops it opening.
+// 1137: the columns and tables nothing uses are dropped from an existing database at start-up, once a copy of it is
+// made, its rows kept; a failure leaves the database as it was and never stops it opening.
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
@@ -10,7 +10,7 @@ fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { rec
 fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
-process.env.PIGTV_DB_BACKUPS = '0';
+delete process.env.PIGTV_DB_BACKUPS; // the drop needs the copy the start takes
 
 const GONE = { playlist_items: ['parent_id', 'container_extension', 'rating', 'year', 'added_at', 'is_favorite'], categories: ['parent_id'] };
 
@@ -71,12 +71,36 @@ old.exec(`
 `);
 old.close();
 
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+let sqlite = require(path.join(sandbox, 'server/db/sqlite'));
 const columns = table => sqlite.getDb().prepare('SELECT name FROM pragma_table_info(?)').all(table).map(c => c.name);
 const hasTable = name => !!sqlite.getDb().prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name);
+const backups = path.join(sandbox, 'data', 'backups');
+const copies = () => (fs.existsSync(backups) && fs.statSync(backups).isDirectory() ? fs.readdirSync(backups).filter(f => f.endsWith('.db')) : []);
 after(() => { sqlite.getDb().close(); fs.rmSync(sandbox, { recursive: true, force: true }); });
 
-test('the first start drops them and keeps every row and every other value', () => {
+test('Codex round 1: no copy, no drop: a failed backup, or backups switched off, leaves everything there', () => {
+    fs.writeFileSync(backups, 'in the way'); // no copy can be written, while the database itself can
+    const history = () => sqlite.getDb().prepare('SELECT channel_name FROM channel_history').all().map(r => r.channel_name);
+    assert.deepEqual(history(), ['BBC One'], 'the start whose copy failed kept it');
+    assert.ok(columns('playlist_items').includes('rating'));
+    assert.equal(sqlite.getDb().prepare(`SELECT value FROM meta WHERE key = 'schema_build'`).get().value, require(path.join(sandbox, 'server/version')).build,
+        'though the database is now marked with this build');
+    fs.rmSync(backups);
+    process.env.PIGTV_DB_BACKUPS = '0';
+    assert.deepEqual(sqlite.dropUnused(), []);
+    assert.deepEqual(history(), ['BBC One']);
+    delete process.env.PIGTV_DB_BACKUPS;
+    sqlite.getDb().close();
+});
+
+test('the next start takes its own copy, drops them, and keeps every row and every other value', () => {
+    for (const id of Object.keys(require.cache)) if (id.startsWith(fs.realpathSync(sandbox))) delete require.cache[id];
+    sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+    sqlite.getDb();
+    assert.equal(copies().length, 1);
+    const copy = new Database(path.join(backups, copies()[0]), { readonly: true });
+    assert.equal(copy.prepare('SELECT channel_name FROM channel_history').get().channel_name, 'BBC One', 'the copy has what went');
+    copy.close();
     for (const [table, gone] of Object.entries(GONE)) assert.deepEqual(columns(table).filter(c => gone.includes(c)), [], table);
     for (const table of ['sports_follow', 'channel_history']) assert.equal(hasTable(table), false, table);
     assert.deepEqual(sqlite.getDb().prepare('SELECT * FROM playlist_items').all(), [{ id: '1:20', source_id: 1, item_id: '20', type: 'live',

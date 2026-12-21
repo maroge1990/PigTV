@@ -82,3 +82,13 @@ test('the front page projects scores for the authenticated preference, on its wo
     const shown=JSON.parse((await request('/api/sports/front',two)).text).games.find(g=>g.id==='espn:football/nfl:1');
     assert.deepEqual(shown?.scores,['17','14']);
 });
+test('preferences stay open with PIGTV_SPORTS_DASHBOARD=1 and fixtures off: the name searches still apply the saved delay',async()=>{
+    process.env.PIGTV_SPORTS_DASHBOARD='1';process.env.PIGTV_SPORT_FIXTURES='0';
+    try {
+        assert.equal(dashboard.collectorEnabled(),false);
+        const r=await request('/api/sports/preferences');assert.equal(r.status,200);
+        const {revision}=JSON.parse(r.text);
+        assert.equal((await request('/api/sports/preferences',one,{scoreDelaySeconds:120,revision})).status,200);
+        assert.equal((await request('/api/sports/dashboard')).status,404,'the dashboard itself stays retired');
+    } finally { delete process.env.PIGTV_SPORTS_DASHBOARD;delete process.env.PIGTV_SPORT_FIXTURES; }
+});

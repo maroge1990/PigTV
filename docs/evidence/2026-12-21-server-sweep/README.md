@@ -21,5 +21,12 @@ Bookkeeping columns written and never read (`updated_at`, `created_at`, `saved_a
 2. 1137 started on a copy of its data: ready in 2.1 s, one line logged with what was dropped, the same guide, a sync succeeded.
 3. 1135 started on 1137's data: the same guide, a sync succeeded, no error logged, `/library/recent` answers (empty).
 
-A rollback is safe but does not bring the old watch history back: only the copy `dbBackup.beforeMigrations` takes before
-1137 first opens the database has it. **Still to do before release:** the same on the Unraid rehearsal container, by digest.
+## Codex round 1 (4d57d95 against e6325a6): no highs, two mediums, both fixed
+
+- **The drop went ahead when the backup before it failed.** Now nothing is dropped without a copy taken by the same start;
+  otherwise it all stays and the next start tries again (`unused-schema.test.js` fails on the old code).
+- **Score delay was lost with `PIGTV_SPORTS_DASHBOARD=1` and fixtures off**, where name searches still apply it. The
+  preferences routes keep that condition (`sports-dashboard-api.test.js`).
+
+A rollback is safe but does not bring the old watch history back: only the copy taken before 1137 dropped it has it.
+Only the newest three such copies are kept, so copy that file elsewhere before switching builds back and forth. **Still to do before release:** the same on the Unraid rehearsal container, by digest.

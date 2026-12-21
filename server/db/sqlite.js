@@ -11,6 +11,7 @@ if (!fs.existsSync(dataDir)) {
 }
 
 let db;
+let copied = false; // a verified copy of the database was taken by this start, before anything was changed (dropUnused)
 
 // R09: a worker thread that only reads (services/sportsEventsWorker.js builds the sport event
 // list there, so the build cannot block the event loop that serves live HLS) opens its OWN
@@ -35,10 +36,11 @@ function getDb() {
         // R12: a copy before this build's migrations touch a database another build left.
         // Best effort: nothing here may stop the database opening.
         let dbBackup = null, build = null;
+        copied = false;
         try {
             dbBackup = require('../services/dbBackup');
             build = require('../version').build;
-            if (process.env.PIGTV_DB_BACKUPS !== '0') dbBackup.beforeMigrations(dbPath, build);
+            if (process.env.PIGTV_DB_BACKUPS !== '0') copied = dbBackup.beforeMigrations(dbPath, build).taken === true;
         } catch (err) {
             console.warn('[Backup] Skipped the pre-migration check:', err.message);
         }
@@ -686,29 +688,37 @@ const UNUSED_TABLES = ['sports_follow', 'channel_history'];
  * Drop UNUSED_COLUMNS and UNUSED_TABLES from a database that still has them. Looks at the schema on every start instead of a done mark, so it finds nothing on a new database and works again
  * after a rollback and a return. The previous releases never name the columns, so they run on the result. All or nothing, and
  * a failure (a full disk) only leaves them there: it never stops the database opening.
+ *
+ * Codex round 1: nothing goes without a copy of the database taken by this same start: the first start on a new build has
+ * just made one (dbBackup.beforeMigrations); if that failed, or on a later start of the same build, one is made here.
+ * While none can be made, or backups are off (PIGTV_DB_BACKUPS=0), everything stays, and each start tries again.
  */
 function dropUnused() {
-    const dropped = [];
+    const columns = Object.entries(UNUSED_COLUMNS).flatMap(([table, unused]) => {
+        const present = new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(c => c.name));
+        return unused.filter(c => present.has(c)).map(column => [table, column]);
+    });
+    const tables = UNUSED_TABLES.filter(name => db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name));
+    const dropped = [...columns.map(c => c.join('.')), ...tables];
+    if (!dropped.length) return dropped;
+    if (process.env.PIGTV_DB_BACKUPS === '0') {
+        console.log(`[SQLite] Kept, though nothing uses them, because backups are off: ${dropped.join(', ')}`);
+        return [];
+    }
     try {
+        if (!copied) {
+            require('../services/dbBackup').backupSync(dbPath, { reason: 'pre-migration' });
+            copied = true;
+        }
         db.transaction(() => {
-            for (const [table, columns] of Object.entries(UNUSED_COLUMNS)) {
-                const present = new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(c => c.name));
-                for (const column of columns.filter(c => present.has(c))) {
-                    db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
-                    dropped.push(`${table}.${column}`);
-                }
-            }
-            for (const table of UNUSED_TABLES) {
-                if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table)) continue;
-                db.exec(`DROP TABLE ${table}`);
-                dropped.push(table);
-            }
+            for (const [table, column] of columns) db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+            for (const table of tables) db.exec(`DROP TABLE ${table}`);
         })();
     } catch (err) {
         console.warn('[SQLite] Could not drop what nothing uses; they stay until the next start:', err.message);
         return [];
     }
-    if (dropped.length) console.log(`[SQLite] Dropped what nothing uses: ${dropped.join(', ')}`);
+    console.log(`[SQLite] Dropped what nothing uses: ${dropped.join(', ')}`);
     return dropped;
 }
 

@@ -42,7 +42,8 @@ router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }
 // Opt-in additive dashboard API; the existing /events contract is unchanged.
 const dashboard = require('../services/sportsDashboard');
 // 0446 (#49, Codex Apple batch 6): the front page applies each account's score delay, and it runs by default, so its
-// preferences are open whenever the collector is. (1136: the legacy GET /dashboard, opt-in with PIGTV_SPORTS_DASHBOARD=1,
+// preferences are open whenever the collector is, and as before with PIGTV_SPORTS_DASHBOARD=1 even without fixtures: the
+// name searches still apply the saved delay then (Codex round 1). (1136: the legacy GET /dashboard, opt-in with PIGTV_SPORTS_DASHBOARD=1,
 // is retired with the Apple builds that called it.)
 // #238: the pages that show live scores keep the score collector at its 30 s pace for 5 minutes (sportsDashboard.noteLook).
 const SCORE_PAGE = /^\/(front(\/banners)?|pages\/(?!preferences$)[^/]+(\/[^/]+)?)$/;
@@ -52,7 +53,7 @@ router.use((req, res, next) => {
     else if (req.method === 'GET' && req.path === '/events') { try { require('../services/sportDemand').noteAsk(); } catch { /* never fails a page */ } }
     next();
 });
-const preferencesEnabled = (req, res, next) => dashboard.collectorEnabled() ? next()
+const preferencesEnabled = (req, res, next) => dashboard.collectorEnabled() || process.env.PIGTV_SPORTS_DASHBOARD === '1' ? next()
     : res.status(404).json({ error: 'Sports dashboard disabled' });
 router.get('/preferences', preferencesEnabled, (req, res) => {
     res.set('Cache-Control', 'private, no-store');
