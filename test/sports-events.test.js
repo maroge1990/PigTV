@@ -566,23 +566,17 @@ test('D-42 (#195): the follow list is retired: read-only for the admin, the foll
     assert.deepEqual(load('services/sportsEvents').getFollow(), [], 'an unfollowed league stops counting');
 });
 
-test('#270: rows left in sports_follow count for nothing; only the leagues accounts follow do', async () => {
+test('#270: only the leagues accounts follow count; an owner with no follows starts from nothing', async () => {
     const d = sqlite.getDb();
     const ev = load('services/sportsEvents');
     const prefs = load('services/sportPagePrefs');
-    prefs.setFollows(adminUser.id, { sports: [] });
-    // A database from before D-57 still has the table (new ones do not).
-    d.exec('CREATE TABLE IF NOT EXISTS sports_follow (position INTEGER PRIMARY KEY, keyword TEXT NOT NULL)');
-    d.prepare('DELETE FROM sports_follow').run();
-    const old = d.prepare('INSERT INTO sports_follow (position, keyword) VALUES (?, ?)');
-    old.run(0, 'NFL'); old.run(1, 'F1'); old.run(2, 'NFL: Green Bay Packers');
     try {
-        // D-57: nor does the owner take them over when the owner has no follows of their own yet.
+        // 1137: the old keyword table (sports_follow) is dropped at start-up (unused-schema.test.js).
         d.prepare('DELETE FROM sport_follows WHERE user_id = ?').run(adminUser.id);
         d.prepare(`DELETE FROM meta WHERE key = 'sport_page_prefs'`).run();
-        assert.deepEqual(prefs.follows(adminUser.id).sports, [], 'the owner starts from nothing, not from the keyword rows');
+        assert.deepEqual(prefs.follows(adminUser.id).sports, []);
         ev.followsChanged();
-        assert.deepEqual(ev.getFollow(), [], 'an un-retired keyword row is not a follow');
+        assert.deepEqual(ev.getFollow(), []);
         assert.deepEqual([...load('services/sportsFixtures').neededLeagues()], [], 'and fetches no fixtures');
         assert.deepEqual((await call('GET', '/api/sports/follow')).body.keywords, []);
         prefs.setFollows(adminUser.id, { sports: [{ sport: 'Basketball', leagues: ['NBA'] }] });
@@ -590,7 +584,6 @@ test('#270: rows left in sports_follow count for nothing; only the leagues accou
         assert.deepEqual((await call('GET', '/api/sports/follow')).body.keywords, ['NBA'], 'the account follows only');
         assert.deepEqual([...load('services/sportsFixtures').neededLeagues()], ['NBA']);
     } finally {
-        d.prepare('DELETE FROM sports_follow').run();
         prefs.setFollows(adminUser.id, { sports: [] });
     }
 });

@@ -1486,7 +1486,6 @@ class SyncService {
             const categories = Array.from(allGroups).map((name, idx) => ({
                 category_id: name,
                 category_name: name,
-                parent_id: null,
                 sort_order: idx + 1
             }));
 

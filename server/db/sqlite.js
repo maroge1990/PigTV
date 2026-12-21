@@ -78,7 +78,6 @@ function initSchema() {
             category_id TEXT NOT NULL,
             type TEXT NOT NULL, -- 'live', 'movie', 'series'
             name TEXT NOT NULL,
-            parent_id TEXT, -- For nested categories
             is_hidden INTEGER DEFAULT 0,
             sort_order INTEGER, -- First-seen position in source file
             data JSON -- Extra provider data
@@ -95,18 +94,8 @@ function initSchema() {
             type TEXT NOT NULL, -- 'live', 'movie', 'series', 'episode'
             name TEXT NOT NULL,
             category_id TEXT, -- maps to categories.category_id (not our composite id)
-            parent_id TEXT, -- For episodes -> series_id
-            
-            -- Common Media Fields
             stream_icon TEXT,
             stream_url TEXT, -- Direct link if available
-            container_extension TEXT,
-            
-            -- VOD/Series Specific
-            rating REAL,
-            year TEXT,
-            added_at TEXT,
-            
             -- App State
             is_hidden INTEGER DEFAULT 0,
 
@@ -137,7 +126,7 @@ function initSchema() {
 
     // What a channel IS, as opposed to where it currently sits in the playlist.
     // item_id is pos_N - the line number - which shifts whenever the provider
-    // inserts channels, taking every favourite, history row and scheduled
+    // inserts channels, taking every favourite and scheduled
     // recording after the insertion with it. See services/stableIds.js.
     // Nullable and NOT unique on purpose: a placeholder row has no URL and so no
     // identity, and a channel cross-listed in two categories is two rows with one
@@ -630,26 +619,6 @@ function initSchema() {
         try { db.exec(`ALTER TABLE ${table} ADD COLUMN app_client TEXT`); } catch (e) { /* present */ }
     }
 
-    // Recently watched channels.
-    //
-    // Live TV has no position to resume — what matters is which channels were
-    // on recently.
-    //
-    // One row per user per channel, updated in place: the screen that uses
-    // this wants the last dozen channels, not a log of every tune-in.
-    db.exec(`
-        CREATE TABLE IF NOT EXISTS channel_history (
-            user_id TEXT NOT NULL,
-            source_id INTEGER NOT NULL,
-            channel_item_id TEXT NOT NULL,
-            channel_name TEXT,
-            watched_at INTEGER NOT NULL,
-            play_count INTEGER DEFAULT 1,
-            PRIMARY KEY (user_id, source_id, channel_item_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_channel_history_recent ON channel_history(user_id, watched_at DESC);
-    `);
-
     // User Favorites (per-user)
     db.exec(`
         CREATE TABLE IF NOT EXISTS favorites (
@@ -665,14 +634,6 @@ function initSchema() {
         CREATE INDEX IF NOT EXISTS idx_favorites_user_type ON favorites(user_id, item_type);
     `);
 
-    // Which channel this watch was OF, for the same reason as favourites below:
-    // channel_item_id is a playlist position and the position moves.
-    try {
-        db.exec('ALTER TABLE channel_history ADD COLUMN stable_id TEXT');
-    } catch (e) {
-        // Column already exists.
-    }
-
     // Which channel this favourite is FOR, as opposed to which line of the playlist
     // it sat on when it was made. item_id stays, both as the fallback for a row whose
     // channel cannot be resolved and as a record of what was originally favourited.
@@ -684,9 +645,9 @@ function initSchema() {
 
     normalizeFavoriteIds();
     dropFilmsAndSeries();
+    dropUnused();
     backfillStableIds();
     backfillFavoriteIdentities();
-    backfillHistoryIdentities();
 
     console.log('[SQLite] Schema initialized');
 }
@@ -694,7 +655,7 @@ function initSchema() {
 /**
  * #270: films and series are no longer downloaded, and nothing read what earlier syncs stored. Once per
  * database (meta `films_series_cleanup`): their rows, their category rows and the unused watch_history table
- * go. Favourites are left alone. (playlist_items.is_favorite stays on a database that already has it.)
+ * go. Favourites are left alone.
  */
 function dropFilmsAndSeries() {
     if (db.prepare(`SELECT 1 FROM meta WHERE key = 'films_series_cleanup'`).get()) return 0;
@@ -710,6 +671,45 @@ function dropFilmsAndSeries() {
     })();
     if (removed) console.log(`[SQLite] Removed ${removed} stored film and series row(s)`);
     return removed;
+}
+
+// 1137: what no code reads or writes (films and series left them behind); Mark, 21 Dec: "drop anything that's not used".
+const UNUSED_COLUMNS = {
+    playlist_items: ['parent_id', 'container_extension', 'rating', 'year', 'added_at', 'is_favorite'],
+    categories: ['parent_id']
+};
+// The admin keyword list D-57 retired, and the plays noted for "recently watched" (its last reader went in 1136; Mark
+// chose "Drop it", 21 Dec). A release before 1137 makes channel_history again, empty, and works.
+const UNUSED_TABLES = ['sports_follow', 'channel_history'];
+
+/**
+ * Drop UNUSED_COLUMNS and UNUSED_TABLES from a database that still has them. Looks at the schema on every start instead of a done mark, so it finds nothing on a new database and works again
+ * after a rollback and a return. The previous releases never name the columns, so they run on the result. All or nothing, and
+ * a failure (a full disk) only leaves them there: it never stops the database opening.
+ */
+function dropUnused() {
+    const dropped = [];
+    try {
+        db.transaction(() => {
+            for (const [table, columns] of Object.entries(UNUSED_COLUMNS)) {
+                const present = new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(c => c.name));
+                for (const column of columns.filter(c => present.has(c))) {
+                    db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+                    dropped.push(`${table}.${column}`);
+                }
+            }
+            for (const table of UNUSED_TABLES) {
+                if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table)) continue;
+                db.exec(`DROP TABLE ${table}`);
+                dropped.push(table);
+            }
+        })();
+    } catch (err) {
+        console.warn('[SQLite] Could not drop what nothing uses; they stay until the next start:', err.message);
+        return [];
+    }
+    if (dropped.length) console.log(`[SQLite] Dropped what nothing uses: ${dropped.join(', ')}`);
+    return dropped;
 }
 
 /**
@@ -746,27 +746,6 @@ function backfillStableIds() {
     // Rows with no URL stay NULL and are re-examined on every start; there are
     // few of them and they are cheap. Only say something when something changed.
     if (filled) console.log(`[SQLite] Derived a stable id for ${filled} of ${rows.length} channel row(s)`);
-}
-
-/**
- * The same for watch history. A stale row here is less harmful than a stale
- * favourite - it shows the wrong name in "recently watched" and plays the wrong
- * channel if tapped - but it is the same fault and the same fix.
- *
- * Kept by D-57 (#270): not one-time. A play of a channel the playlist does not (yet) list writes a row with
- * no identity (routes/playback.js recordHistory), which this fills once the channel is there.
- */
-function backfillHistoryIdentities() {
-    const rows = db.prepare(`
-        SELECT h.rowid AS rid, p.stable_id
-        FROM channel_history h
-        JOIN playlist_items p ON p.source_id = h.source_id AND p.item_id = h.channel_item_id
-        WHERE h.stable_id IS NULL AND p.stable_id IS NOT NULL
-    `).all();
-    if (!rows.length) return;
-    const update = db.prepare('UPDATE channel_history SET stable_id = ? WHERE rowid = ?');
-    db.transaction(() => { for (const r of rows) update.run(r.stable_id, r.rid); })();
-    console.log(`[SQLite] Pointed ${rows.length} watch-history row(s) at a channel identity`);
 }
 
 /**
@@ -984,7 +963,7 @@ module.exports = {
     // Exported so the migrations can be exercised directly; initSchema calls them.
     backfillStableIds,
     backfillFavoriteIdentities,
-    backfillHistoryIdentities,
     dropFilmsAndSeries,
+    dropUnused,
     favorites
 };

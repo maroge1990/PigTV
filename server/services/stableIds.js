@@ -10,7 +10,7 @@
  * What it is not is stable. On 21 September 2026 the provider inserted
  * channels mid-playlist and every id after the insertion shifted: Fox Sports
  * 505 moved from pos_1187 to pos_1185 within six hours, same channel, same
- * URL. Favourites, channel_history and scheduled recordings all key on that
+ * URL. Favourites and scheduled recordings key on that
  * id, so they quietly came to point at whatever now occupies the position -
  * a favourite was observed playing a different channel that evening, and a
  * recording scheduled on one channel would have recorded another.

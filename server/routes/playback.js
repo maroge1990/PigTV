@@ -466,7 +466,6 @@ router.post('/resolve', requireToken, async (req, res) => {
             ? { sourceId: Number(fallback.channel.sourceId), key: fallback.walk.routing.primaryKey, stableId: fallback.walk.routing.primaryStableId || null,
                 name: fallback.channel.name || fallback.walk.routing.channelName || null }
             : requestedIdentity;
-        recordHistory(req, playedRef ? playedRef.sourceId : sourceId, playedRef ? playedRef.channelId : channelId, playedIdentity);
         // 0133 (C-G): a start the server answered; the client's events may
         // still turn it into a failed start (channelHealth.clientFailed).
         // 0174: the primary identity's health, whichever provider served it. The client's play-start / play-end that
@@ -611,39 +610,6 @@ function currentRow(listed) {
     } catch (e) { return null; }
 }
 
-/**
- * #348 (Codex): a play of a channel with a stable identity is recorded on the user's row for that identity (the recent
- * list joins on it), never upserted on a position a sync may have given another channel since. The row's
- * `channel_item_id` (part of the key) is the channel's current position; when another identity's row already holds that
- * position, `stable:<id>` stands in, so neither overwrites the other.
- */
-function recordHistoryByIdentity(user, sourceId, stableId, name, fallbackItemId) {
-    const db = getDb();
-    const now = Date.now();
-    const current = db.prepare(`
-        SELECT item_id, name FROM playlist_items WHERE source_id = ? AND type = 'live' AND stable_id = ?
-        ORDER BY CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END, sort_order ASC LIMIT 1
-    `).get(sourceId, stableId);
-    const label = name || (current && current.name) || null;
-    const mine = db.prepare('SELECT channel_item_id FROM channel_history WHERE user_id = ? AND source_id = ? AND stable_id = ? ORDER BY watched_at DESC LIMIT 1')
-        .get(user, sourceId, stableId);
-    if (mine) {
-        db.prepare(`UPDATE channel_history SET watched_at = ?, play_count = play_count + 1, channel_name = COALESCE(?, channel_name)
-                    WHERE user_id = ? AND source_id = ? AND channel_item_id = ?`).run(now, label, user, sourceId, mine.channel_item_id);
-        return;
-    }
-    let itemId = (current && current.item_id) || fallbackItemId;
-    const taken = db.prepare('SELECT stable_id FROM channel_history WHERE user_id = ? AND source_id = ? AND channel_item_id = ?').get(user, sourceId, itemId);
-    if (taken) itemId = `stable:${stableId}`;
-    db.prepare(`
-        INSERT INTO channel_history (user_id, source_id, channel_item_id, channel_name, watched_at, play_count, stable_id)
-        VALUES (?, ?, ?, ?, ?, 1, ?)
-        ON CONFLICT(user_id, source_id, channel_item_id) DO UPDATE SET
-            watched_at = excluded.watched_at, play_count = play_count + 1, channel_name = COALESCE(excluded.channel_name, channel_name)
-        WHERE stable_id = excluded.stable_id
-    `).run(user, sourceId, itemId, label, now, stableId);
-}
-
 /** The 409 a client repeats with force. */
 function sendConflict(res, verdict, { everyProvider = false } = {}) {
     const isViewer = verdict.conflict && verdict.conflict.type === 'viewer-in-progress';
@@ -667,48 +633,6 @@ function everyProviderMessage(conflict) {
         return `Every provider that carries this channel is in use. "${conflict.title}" is recording on ${conflict.channelName}, so watching now will stop that recording. What has been recorded so far is kept.`;
     }
     return 'Every provider that carries this channel is in use. Watching here will stop another device\'s stream.';
-}
-
-/**
- * Record what was watched, when the caller identified a channel and we
- * know who is asking. Best effort: history is a convenience and must
- * never be the reason playback fails.
- */
-function recordHistory(req, sourceId, channelId, identity = null) {
-    if (sourceId !== undefined && channelId !== undefined && req.user && identity && identity.stableId) {
-        try { recordHistoryByIdentity(String(req.user.id), Number(identity.sourceId ?? sourceId), String(identity.stableId), identity.name || null, bareChannelId(channelId)); } catch (e) {
-            console.warn('[Playback] Could not record history:', e.message);
-        }
-        return;
-    }
-    if (sourceId !== undefined && channelId !== undefined && req.user) {
-        try {
-            const stripped = bareChannelId(channelId);
-            // Name and identity from the same lookup: the identity is what makes
-            // the row survive the provider reordering its playlist.
-            const row = getDb().prepare(`
-                SELECT name, stable_id FROM playlist_items
-                WHERE source_id = ? AND type = 'live' AND item_id = ? LIMIT 1
-            `).get(parseInt(sourceId), stripped);
-            // #348 (Codex): the planned identity wins over the row now at that position (a sync may have reused it).
-            const name = (identity && identity.name) || row?.name || null;
-            const stableId = identity ? (identity.stableId || null) : (row?.stable_id || null);
-
-            getDb().prepare(`
-                INSERT INTO channel_history (user_id, source_id, channel_item_id, channel_name, watched_at, play_count, stable_id)
-                VALUES (?, ?, ?, ?, ?, 1, ?)
-                ON CONFLICT(user_id, source_id, channel_item_id) DO UPDATE SET
-                    watched_at = excluded.watched_at,
-                    channel_name = COALESCE(excluded.channel_name, channel_name),
-                    play_count = play_count + 1,
-                    -- Refreshed on every play: a row written before the channel
-                    -- moved must not keep pointing at where it used to be.
-                    stable_id = COALESCE(excluded.stable_id, stable_id)
-            `).run(String(req.user.id), parseInt(sourceId), stripped, name, Date.now(), stableId);
-        } catch (e) {
-            console.warn('[Playback] Could not record history:', e.message);
-        }
-    }
 }
 
 /**
