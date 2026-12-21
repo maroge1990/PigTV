@@ -1,0 +1,317 @@
+From ac27270f008066a1b9350919d2be49c85793ef76 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 13:05:03 +0000
+Subject: [PATCH] test: gate inputs, Codex fix check fixes (restructure phase
+ 2)
+
+- H2 SourceFiles.roots(in:) throws unless a declared root is confirmed missing: an untraversable PigKit/Sources or a file
+  where a folder should be fails instead of dropping the package's roots while PigTV/ still gives the scan files.
+- M5 no opt-out: test-contracts.sh always needs the golden answers and sets PIGTV_GOLDEN_REQUIRED=1, and GoldenChecks
+  then fails when it finds none or checks none (fixtures gone mid-run). The housekeeping test uses a sentinel fixture
+  and a stand-in that passes only when told the answers are required.
+- test_impact_test: the old-layout merge test runs on a made-up old-layout checkout, so it reads the same after the move.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ PigTVTests/GoldenChecks.swift        | 11 +++++
+ PigTVTests/Support/SourceFiles.swift | 72 +++++++++++++++++++++-------
+ Tools/test-contracts.sh              | 14 ++----
+ Tools/test_contracts_test.sh         | 31 +++++++-----
+ Tools/test_impact_test.py            | 10 +++-
+ 5 files changed, 99 insertions(+), 39 deletions(-)
+
+diff --git a/PigTVTests/GoldenChecks.swift b/PigTVTests/GoldenChecks.swift
+index eaa5cb2..a6d702f 100644
+--- a/PigTVTests/GoldenChecks.swift
++++ b/PigTVTests/GoldenChecks.swift
+@@ -41,11 +41,22 @@ enum GoldenChecks {
+     }
+ 
+     /// Runs the checks; returns how many passed (0 and a printed note when the folder is not there).
++    /// Set by Tools/test-contracts.sh (the gate's contract run): there a run without the golden answers, or one that
++    /// checks none, fails instead of passing with the decode checks skipped (Codex fix check on the gate inputs, medium).
++    static var required: Bool { ProcessInfo.processInfo.environment["PIGTV_GOLDEN_REQUIRED"] == "1" }
++
+     static func run() throws -> Int {
+         guard let dir = folder() else {
++            if required { throw GoldenFailure(description: "golden answers not found (PIGTV_GOLDEN_DIR or ../PigTV/test/golden) and PIGTV_GOLDEN_REQUIRED=1") }
+             print("Golden answers not found (../PigTV/test/golden or PIGTV_GOLDEN_DIR): golden decode checks skipped.")
+             return 0
+         }
++        let count = try run(in: dir)
++        if required && count == 0 { throw GoldenFailure(description: "no golden check ran and PIGTV_GOLDEN_REQUIRED=1") }
++        return count
++    }
++
++    private static func run(in dir: URL) throws -> Int {
+         var count = 0
+         func data(_ name: String) throws -> Data {
+             do { return try Data(contentsOf: dir.appendingPathComponent("\(name).json")) }
+diff --git a/PigTVTests/Support/SourceFiles.swift b/PigTVTests/Support/SourceFiles.swift
+index 3f88fdb..d9cf53a 100644
+--- a/PigTVTests/Support/SourceFiles.swift
++++ b/PigTVTests/Support/SourceFiles.swift
+@@ -20,14 +20,29 @@ enum SourceFiles {
+     /// `PigKit/Sources`) is never read (Codex round 1 on the gate inputs, medium). Those that exist, in this order.
+     static let declaredRoots = ["PigTV", "Shared", "PigKit/Sources/PigKit", "PigKit/Sources/PigShared"]
+ 
+-    static func roots(in repository: URL, fileManager: FileManager = .default) -> [URL] {
+-        declaredRoots.map { repository.appendingPathComponent($0) }.filter { url in
+-            var isFolder: ObjCBool = false
+-            return fileManager.fileExists(atPath: url.path, isDirectory: &isFolder) && isFolder.boolValue
++    /// Only a root confirmed missing (no such file, at it or a parent) is left out. Anything else that stops reading it, a
++    /// folder that cannot be traversed or a file where a folder should be, throws: a scan must never pass having quietly
++    /// lost the package's folders (Codex fix check on the gate inputs, high).
++    static func roots(in repository: URL, fileManager: FileManager = .default) throws -> [URL] {
++        try declaredRoots.map { repository.appendingPathComponent($0) }.filter { url in
++            let attributes: [FileAttributeKey: Any]
++            do { attributes = try fileManager.attributesOfItem(atPath: url.path) } catch let error as CocoaError
++                where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
++                return false
++            }
++            guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw Unreadable(path: url.path) }
++            _ = try fileManager.contentsOfDirectory(atPath: url.path)
++            return true
+         }
+     }
+ 
+-    static var roots: [URL] { roots(in: repository) }
++    static func roots() throws -> [URL] { try roots(in: repository) }
++
++    /// A declared source folder that is there but is not a folder.
++    struct Unreadable: Error, CustomStringConvertible {
++        let path: String
++        var description: String { "\(path) is not a readable folder: the scans cannot read the app's sources" }
++    }
+ 
+     static let skipReason = "sources not available where these tests run (Xcode Cloud)"
+ 
+@@ -109,7 +124,7 @@ enum SourceFiles {
+     }
+ 
+     /// A file or folder in the app's sources (either layout), e.g. "GuideView.swift" or "Assets.xcassets/LaunchBrand.imageset".
+-    static func url(_ path: String) throws -> URL { try resolve(path, in: roots, sources: folder) }
++    static func url(_ path: String) throws -> URL { try resolve(path, in: roots(), sources: folder) }
+ 
+     /// Whether a source name exists (for allowlists): a skip or a missing checkout still throws; two copies fail.
+     static func exists(_ path: String) throws -> Bool {
+@@ -133,7 +148,7 @@ enum SourceFiles {
+     }
+ 
+     /// The names of the `.swift` files in the app's sources (either layout, merged), sorted.
+-    static func swiftFiles() throws -> [String] { try swiftFiles(in: roots, sources: folder) }
++    static func swiftFiles() throws -> [String] { try swiftFiles(in: roots(), sources: folder) }
+ }
+ 
+ /// The helper's decision on a made-up checkout: no sources folder skips; a sources folder without the file fails.
+@@ -239,11 +254,11 @@ final class SourceFilesTests: XCTestCase {
+         try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+         try Data("x".utf8).write(to: old.appendingPathComponent("GuideView.swift"))
+         try Data("x".utf8).write(to: new.appendingPathComponent("GuideView.swift"))
+-        let roots = SourceFiles.roots(in: root)
++        let roots = try SourceFiles.roots(in: root)
+         XCTAssertEqual(roots.map(\.lastPathComponent), ["PigTV", "PigKit"])
+         // A stray folder under PigKit/Sources is not a source folder.
+         try FileManager.default.createDirectory(at: root.appendingPathComponent("PigKit/Sources/Scratch"), withIntermediateDirectories: true)
+-        XCTAssertEqual(SourceFiles.roots(in: root).map(\.lastPathComponent), ["PigTV", "PigKit"])
++        XCTAssertEqual(try SourceFiles.roots(in: root).map(\.lastPathComponent), ["PigTV", "PigKit"])
+         XCTAssertThrowsError(try SourceFiles.resolve("GuideView.swift", in: roots, sources: old, mayBeAbsent: false)) { error in
+             XCTAssertTrue(error is SourceFiles.Ambiguous, "\(error)")
+         }
+@@ -262,7 +277,7 @@ final class SourceFilesTests: XCTestCase {
+         try Data("x".utf8).write(to: old.appendingPathComponent("PigTVMain.swift"))
+         try Data("x".utf8).write(to: kit.appendingPathComponent("GuideView.swift"))
+         try Data("x".utf8).write(to: shared.appendingPathComponent("TopShelfSnapshot.swift"))
+-        let roots = SourceFiles.roots(in: root)
++        let roots = try SourceFiles.roots(in: root)
+         XCTAssertEqual(try SourceFiles.resolve("GuideView.swift", in: roots, sources: old, mayBeAbsent: false), kit.appendingPathComponent("GuideView.swift"))
+         XCTAssertEqual(try SourceFiles.resolve("PigTVMain.swift", in: roots, sources: old, mayBeAbsent: false), old.appendingPathComponent("PigTVMain.swift"))
+         XCTAssertThrowsError(try SourceFiles.resolve("Gone.swift", in: roots, sources: old, mayBeAbsent: false)) { error in
+@@ -280,19 +295,19 @@ final class SourceFilesTests: XCTestCase {
+         let old = root.appendingPathComponent("Shared")
+         let new = root.appendingPathComponent("PigKit/Sources/PigShared")
+         let name = "TopShelfSnapshot.swift"
+-        XCTAssertThrowsError(try SourceFiles.resolve(name, in: SourceFiles.roots(in: root), sources: app, mayBeAbsent: false)) { error in
++        XCTAssertThrowsError(try SourceFiles.resolve(name, in: try SourceFiles.roots(in: root), sources: app, mayBeAbsent: false)) { error in
+             XCTAssertTrue(error is SourceFiles.Missing, "\(error)")
+         }
+         try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+         try Data("x".utf8).write(to: old.appendingPathComponent(name))
+-        XCTAssertEqual(try SourceFiles.resolve(name, in: SourceFiles.roots(in: root), sources: app, mayBeAbsent: false), old.appendingPathComponent(name))
++        XCTAssertEqual(try SourceFiles.resolve(name, in: try SourceFiles.roots(in: root), sources: app, mayBeAbsent: false), old.appendingPathComponent(name))
+         try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+         try Data("x".utf8).write(to: new.appendingPathComponent(name))
+-        XCTAssertThrowsError(try SourceFiles.resolve(name, in: SourceFiles.roots(in: root), sources: app, mayBeAbsent: false)) { error in
++        XCTAssertThrowsError(try SourceFiles.resolve(name, in: try SourceFiles.roots(in: root), sources: app, mayBeAbsent: false)) { error in
+             XCTAssertTrue(error is SourceFiles.Ambiguous, "\(error)")
+         }
+         try FileManager.default.removeItem(at: old)
+-        XCTAssertEqual(try SourceFiles.resolve(name, in: SourceFiles.roots(in: root), sources: app, mayBeAbsent: false), new.appendingPathComponent(name))
++        XCTAssertEqual(try SourceFiles.resolve(name, in: try SourceFiles.roots(in: root), sources: app, mayBeAbsent: false), new.appendingPathComponent(name))
+     }
+ 
+     /// Codex round 1 on the gate inputs (high): a file in a subfolder of a source folder is scanned, and a scan of
+@@ -301,17 +316,42 @@ final class SourceFilesTests: XCTestCase {
+         let app = root.appendingPathComponent("PigTV")
+         let kit = root.appendingPathComponent("PigKit/Sources/PigKit/Sport")
+         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+-        XCTAssertThrowsError(try SourceFiles.swiftFiles(in: SourceFiles.roots(in: root), sources: app, mayBeAbsent: false)) { error in
++        XCTAssertThrowsError(try SourceFiles.swiftFiles(in: try SourceFiles.roots(in: root), sources: app, mayBeAbsent: false)) { error in
+             XCTAssertTrue(error is SourceFiles.Empty, "\(error)")
+         }
+         try FileManager.default.createDirectory(at: kit, withIntermediateDirectories: true)
+         try Data("x".utf8).write(to: kit.appendingPathComponent("SportPages.swift"))
+-        let roots = SourceFiles.roots(in: root)
++        let roots = try SourceFiles.roots(in: root)
+         XCTAssertEqual(try SourceFiles.swiftFiles(in: roots, sources: app, mayBeAbsent: false), ["Sport/SportPages.swift"])
+         XCTAssertEqual(try SourceFiles.resolve("Sport/SportPages.swift", in: roots, sources: app, mayBeAbsent: false),
+                        kit.appendingPathComponent("SportPages.swift"))
+     }
+ 
++    /// Codex fix check on the gate inputs (high): a package folder that cannot be read is a failure, never a root quietly
++    /// left out while the app's folder still gives the scan files. So is a file where a source folder should be. Only a
++    /// root confirmed missing is left out. Fails before: roots(in:) used fileExists, false for both, and the scan passed on
++    /// PigTV/ alone.
++    func testAnUnreadablePackageFolderFailsBesideAReadableAppFolder() throws {
++        let app = root.appendingPathComponent("PigTV")
++        let sources = root.appendingPathComponent("PigKit/Sources")
++        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
++        try Data("x".utf8).write(to: app.appendingPathComponent("PigTVMain.swift"))
++        try FileManager.default.createDirectory(at: sources.appendingPathComponent("PigKit"), withIntermediateDirectories: true)
++        try Data("x".utf8).write(to: sources.appendingPathComponent("PigKit/Sport.swift"))
++        XCTAssertEqual(try SourceFiles.roots(in: root).map(\.lastPathComponent), ["PigTV", "PigKit"])
++        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sources.path)
++        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sources.path) }
++        XCTAssertThrowsError(try SourceFiles.roots(in: root), "an untraversable PigKit/Sources must not drop the package's roots")
++        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sources.path)
++        try FileManager.default.removeItem(at: sources.appendingPathComponent("PigKit"))
++        try Data("x".utf8).write(to: sources.appendingPathComponent("PigKit"))
++        XCTAssertThrowsError(try SourceFiles.roots(in: root)) { error in
++            XCTAssertTrue(error is SourceFiles.Unreadable, "\(error)")
++        }
++        try FileManager.default.removeItem(at: root.appendingPathComponent("PigKit"))
++        XCTAssertEqual(try SourceFiles.roots(in: root).map(\.lastPathComponent), ["PigTV"], "a missing package is only absent")
++    }
++
+     /// Here (the Mac, GitHub CI) the real checkout is found, so no scan skips for want of it; and nothing but the cloud
+     /// plan allows the sources to be absent.
+     func testTheRealCheckoutIsFoundWhereItExists() throws {
+diff --git a/Tools/test-contracts.sh b/Tools/test-contracts.sh
+index eeb7e4b..d363bb1 100644
+--- a/Tools/test-contracts.sh
++++ b/Tools/test-contracts.sh
+@@ -26,16 +26,12 @@ src() {
+     [ -n "$found" ] || { echo "test-contracts: $1 is in no source folder" >&2; return 1; }
+     printf '%s\n' "$found"
+ }
+-# Codex R1: the golden decode checks skip (and pass) without the server's golden answers, so a gate run needs them:
+-# PIGTV_GOLDEN_DIR, else ../PigTV/test/golden. PIGTV_GOLDEN_OPTIONAL=1 lets a run without them through (this script's own
+-# housekeeping test).
++# Codex R1 + fix check: the golden decode checks skip (and pass) without the server's golden answers, so this run needs
++# them (PIGTV_GOLDEN_DIR, else ../PigTV/test/golden) and tells the checks they are required (PIGTV_GOLDEN_REQUIRED=1:
++# GoldenChecks then fails if it finds none or checks none). No opt-out.
+ GOLDEN="${PIGTV_GOLDEN_DIR:-$(cd .. && pwd)/PigTV/test/golden}"
+-if [ -f "$GOLDEN/routes.json" ]; then
+-    export PIGTV_GOLDEN_DIR="$GOLDEN"
+-elif [ "${PIGTV_GOLDEN_OPTIONAL:-0}" != 1 ]; then
+-    echo "test-contracts: no golden answers at $GOLDEN (set PIGTV_GOLDEN_DIR, or PIGTV_GOLDEN_OPTIONAL=1)" >&2
+-    exit 1
+-fi
++[ -f "$GOLDEN/routes.json" ] || { echo "test-contracts: no golden answers at $GOLDEN (set PIGTV_GOLDEN_DIR)" >&2; exit 1; }
++export PIGTV_GOLDEN_DIR="$GOLDEN" PIGTV_GOLDEN_REQUIRED=1
+ SOURCES=""
+ for name in Models.swift ChannelQuality.swift DVRModels.swift RecordingThumbnails.swift APIClient.swift PrivateCaches.swift \
+     PlaybackCapabilities.swift Labs.swift ProviderReminders.swift PageState.swift \
+diff --git a/Tools/test_contracts_test.sh b/Tools/test_contracts_test.sh
+index db6e578..5c36fed 100644
+--- a/Tools/test_contracts_test.sh
++++ b/Tools/test_contracts_test.sh
+@@ -5,43 +5,50 @@ set -eu
+ cd "$(dirname "$0")/.."
+ work="$(mktemp -d)"
+ trap 'rm -rf "$work"' EXIT
+-mkdir -p "$work/bin" "$work/tmp" "$work/kept"
+-# The stand-in `xcrun swiftc ... -o <out>` writes an <out> that exits 0.
++mkdir -p "$work/bin" "$work/tmp" "$work/kept" "$work/golden"
++echo '{}' > "$work/golden/routes.json"   # a sentinel fixture: the stand-in checks only that it is found
++export PIGTV_GOLDEN_DIR="$work/golden"
++# The stand-in `xcrun swiftc ... -o <out>` writes an <out> that passes only when it is told the golden answers are
++# required and where they are (as GoldenChecks reads them).
+ cat > "$work/bin/xcrun" <<'STUB'
+ #!/bin/sh
+ out=""
+ while [ $# -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; shift; done
+-printf '#!/bin/sh\nexit 0\n' > "$out" && chmod +x "$out"
++cat > "$out" <<'RUN'
++#!/bin/sh
++[ "${PIGTV_GOLDEN_REQUIRED:-}" = 1 ] && [ -f "${PIGTV_GOLDEN_DIR:-/nonexistent}/routes.json" ]
++RUN
++chmod +x "$out"
+ STUB
+ chmod +x "$work/bin/xcrun"
+ fail=0
+ # 1. Run twice with no PIGTV_TEST_BUILD_DIR: nothing is left in TMPDIR.
+ for _ in 1 2; do
+-    env -u PIGTV_TEST_BUILD_DIR PIGTV_GOLDEN_OPTIONAL=1 PATH="$work/bin:$PATH" TMPDIR="$work/tmp" sh Tools/test-contracts.sh >/dev/null
++    env -u PIGTV_TEST_BUILD_DIR PATH="$work/bin:$PATH" TMPDIR="$work/tmp" sh Tools/test-contracts.sh >/dev/null
+ done
+ left="$(ls -A "$work/tmp")"
+ [ -z "$left" ] || { echo "FAIL: test-contracts.sh left in TMPDIR: $left" >&2; fail=1; }
+ # 2. A caller's PIGTV_TEST_BUILD_DIR is kept, with the build in it.
+-PIGTV_GOLDEN_OPTIONAL=1 PATH="$work/bin:$PATH" TMPDIR="$work/tmp" PIGTV_TEST_BUILD_DIR="$work/kept" sh Tools/test-contracts.sh >/dev/null
++PATH="$work/bin:$PATH" TMPDIR="$work/tmp" PIGTV_TEST_BUILD_DIR="$work/kept" sh Tools/test-contracts.sh >/dev/null
+ [ -x "$work/kept/contracts" ] || { echo "FAIL: the caller's PIGTV_TEST_BUILD_DIR was not kept" >&2; fail=1; }
+-# 3. Codex R1: without the golden answers the checks stop, unless PIGTV_GOLDEN_OPTIONAL=1; with them, they run.
+-if env -u PIGTV_GOLDEN_OPTIONAL PATH="$work/bin:$PATH" TMPDIR="$work/tmp" PIGTV_GOLDEN_DIR="$work/no-golden" \
++# 3. Codex R1 + fix check: without the golden answers the checks stop (no opt-out, PIGTV_GOLDEN_OPTIONAL is ignored);
++# with them, the checks run told the answers are required.
++if PATH="$work/bin:$PATH" TMPDIR="$work/tmp" PIGTV_GOLDEN_DIR="$work/no-golden" PIGTV_GOLDEN_OPTIONAL=1 \
+     sh Tools/test-contracts.sh >/dev/null 2>&1; then
+     echo "FAIL: test-contracts.sh passed without golden answers" >&2; fail=1
+ fi
+-mkdir -p "$work/golden" && echo '{}' > "$work/golden/routes.json"
+-env -u PIGTV_GOLDEN_OPTIONAL PATH="$work/bin:$PATH" TMPDIR="$work/tmp" PIGTV_GOLDEN_DIR="$work/golden" \
+-    sh Tools/test-contracts.sh >/dev/null || { echo "FAIL: test-contracts.sh stopped with golden answers" >&2; fail=1; }
++env -u PIGTV_GOLDEN_REQUIRED PATH="$work/bin:$PATH" TMPDIR="$work/tmp" sh Tools/test-contracts.sh >/dev/null \
++    || { echo "FAIL: test-contracts.sh did not run the checks with the golden answers required" >&2; fail=1; }
+ # 4. Codex R1: only the declared roots are source. A copy under another PigKit/Sources/<folder> is ignored; a copy in
+ # Shared/ (a declared root) beside PigTV/'s stops the checks. Run on a copy of the tree.
+ models="$(ls PigTV/Models.swift PigKit/Sources/PigKit/Models.swift 2>/dev/null | head -1)"
+ mkdir "$work/tree"
+ tar --exclude ./.git --exclude ./build -cf - . | tar -xf - -C "$work/tree"
+ mkdir -p "$work/tree/PigKit/Sources/Scratch" && cp "$models" "$work/tree/PigKit/Sources/Scratch/"
+-(cd "$work/tree" && PIGTV_GOLDEN_OPTIONAL=1 PATH="$work/bin:$PATH" TMPDIR="$work/tmp" sh Tools/test-contracts.sh >/dev/null) \
++(cd "$work/tree" && PATH="$work/bin:$PATH" TMPDIR="$work/tmp" sh Tools/test-contracts.sh >/dev/null) \
+     || { echo "FAIL: a stray PigKit/Sources/Scratch copy stopped the checks" >&2; fail=1; }
+ mkdir -p "$work/tree/Shared" && cp "$models" "$work/tree/Shared/"
+-if (cd "$work/tree" && PIGTV_GOLDEN_OPTIONAL=1 PATH="$work/bin:$PATH" TMPDIR="$work/tmp" sh Tools/test-contracts.sh >/dev/null 2>&1); then
++if (cd "$work/tree" && PATH="$work/bin:$PATH" TMPDIR="$work/tmp" sh Tools/test-contracts.sh >/dev/null 2>&1); then
+     echo "FAIL: Models.swift in both $models and Shared/ passed" >&2; fail=1
+ fi
+ [ "$fail" = 0 ] && echo "test-contracts housekeeping: passed"
+diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
+index e8f6624..d0e3967 100644
+--- a/Tools/test_impact_test.py
++++ b/Tools/test_impact_test.py
+@@ -214,9 +214,15 @@ class StateTests(unittest.TestCase):
+ 
+ class MergeTests(unittest.TestCase):
+     def test_a_report_without_usable_coverage_is_unknown_not_empty(self):
++        # The old layout (PigTV/ only), pinned on a made-up checkout so the test reads the same before and after the
++        # move: in the package layout a report without PigKit.framework's coverage is unknown by design.
+         import json, tempfile
+-        root = os.path.realpath(os.path.join(HERE, ".."))
+-        with tempfile.TemporaryDirectory() as d:
++        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as fake:
++            root = os.path.realpath(fake)
++            os.makedirs(os.path.join(root, "PigTV"))
++            saved = ti.ROOT
++            ti.ROOT = root
++            self.addCleanup(setattr, ti, "ROOT", saved)
+             good = {"targets": [{"name": "PigTV.app", "files": [
+                 {"path": root + "/PigTV/Guide.swift", "coveredLines": 3},
+                 {"path": root + "/PigTV/Sport.swift", "coveredLines": 0}]}]}
+-- 
+2.43.0
+
