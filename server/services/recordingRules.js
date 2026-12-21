@@ -117,11 +117,14 @@ function offBooking(s) {
 function notePostponed(rule, now) {
     const state = gameStateOf(rule.game_id);
     const at = state === 'postponed' ? rule.postponed_at ?? now : state === null || state === 'unknown' ? rule.postponed_at ?? null : null;
-    if (at === (rule.postponed_at ?? null)) return;
+    // already noted: only what is still missing is added (the league, or the copy a rollback needs; Codex's fix check)
+    const kept = at === null || Boolean(db().prepare('SELECT 1 FROM postponed_rules WHERE game_id = ?').get(rule.game_id));
+    if (at === (rule.postponed_at ?? null) && (at === null || rule.game_league) && kept) return;
     // (Codex round 2, high) its league too: a rule made from the catalogue has none of its own, and once that row is pruned
     // nothing else may ask for the league the new date will appear in (sportsFixtures.ruleLeagues)
     let league = rule.game_league ?? null;
     if (at !== null && !league) { try { league = require('./sportsDashboard').store().game(rule.game_id)?.league ?? null; } catch (e) { league = null; } }
+    if (at === (rule.postponed_at ?? null) && league === (rule.game_league ?? null) && kept) return;
     db().transaction(() => {
         db().prepare('UPDATE recording_rules SET postponed_at = ?, game_league = ? WHERE id = ?').run(at, league, rule.id);
         if (at === null) forgetPostponed(rule.game_id);
@@ -132,6 +135,12 @@ function notePostponed(rule, now) {
 }
 
 const forgetPostponed = (gameId) => { if (gameId) db().prepare('DELETE FROM postponed_rules WHERE game_id = ?').run(gameId); };
+
+/** A rule this build removes, with its copy, in one transaction: a copy left alone reads as an older build's doing. */
+const dropRule = (rule) => db().transaction(() => {
+    forgetPostponed(rule.game_id);
+    db().prepare('DELETE FROM recording_rules WHERE id = ?').run(rule.id);
+})();
 
 /**
  * #377 (Codex round 2, high): a postponed game's rule that an older build deleted while it ran (a rollback) is put back,
@@ -529,8 +538,7 @@ function remove(id) {
     db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'cancelled')`).run(rule.id);
     db().prepare('DELETE FROM schedule_rule_made WHERE rule_id = ? AND schedule_id NOT IN (SELECT id FROM scheduled_recordings WHERE rule_id = ?)').run(rule.id, rule.id);
     db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(rule.id);
-    db().prepare('DELETE FROM recording_rules WHERE id = ?').run(rule.id);
-    forgetPostponed(rule.game_id);
+    dropRule(rule);
     console.log(`[Rules] Rule #${rule.id} deleted; ${pending.length} upcoming schedule(s) cancelled`);
     return { cancelled: pending.length };
 }
@@ -922,8 +930,7 @@ function evaluate({ now, fresh = false } = {}) {
             notePostponed(r, now); // #377: before the check, so a postponed game's rule waits for its new date
             if (gameRuleSpent(r, catalog.get(r.game_id), now)) {
                 db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(r.id);
-                db().prepare('DELETE FROM recording_rules WHERE id = ?').run(r.id);
-                forgetPostponed(r.game_id);
+                dropRule(r);
                 console.log(`[Rules] Rule #${r.id} (one game, "${r.match}") is spent: removed`);
             }
         }
@@ -1036,6 +1043,8 @@ function evaluate({ now, fresh = false } = {}) {
                         createdBy: rule.created_by, exclude, gameId: c.gameId || null, guard: () => eligible(c), ruleId: rule.id
                     });
                     if (schedule.refused) continue;
+                    // #377: cancelled before this pass resumed, its game being off: no hit, so the new date is booked
+                    if (c.gameId && scheduledDb.getById(schedule.id)?.status === 'cancelled') continue;
                     // #329: the game already records on another schedule (a viewer's, or another rule's): that one is the
                     // hit, left as it is (adopting it would let this rule move or cancel someone else's pick).
                     if (schedule.alreadyScheduled) {

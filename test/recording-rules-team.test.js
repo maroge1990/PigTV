@@ -614,6 +614,47 @@ test('#377: a postponed game\'s rule keeps its league read, and comes back after
     assert.equal(d.prepare('SELECT COUNT(*) AS n FROM recording_rules WHERE game_id = ?').get(gid).n, 0);
 });
 
+// Codex's fix check on 1143: a postponement heard between a rule's booking and the pass going on had its cleared hit written
+// back, which then held the new date.
+test('#377: a postponement heard as a rule books the game leaves no hit behind', async () => {
+    const rules = load('services/recordingRules'), engine = load('services/recordingEngine'), d = sqlite.getDb();
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
+    const gid = 'espn:australian-football/afl:3775', old = NOW + 28 * H, moved = NOW + 66 * H;
+    const g = (state, start) => { const x = game(gid, 'AFL', start, 'Claremont', 'Peel'); return { ...x, snapshot: { ...x.snapshot, state } }; };
+    const list = (ch, start) => { d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(ch, source.id, start, start + 2 * H, 'AFL: Claremont v Peel', '["Sport"]', 8, null); sportsEvents.reset(); };
+    dashboard.store().ingest([g('scheduled', old)], Date.now() - 3000);
+    list('ff', old);
+    const book = engine.scheduleFromProgram;
+    let made;
+    engine.scheduleFromProgram = async (...a) => { const s = await book(...a); if (s.sport_game_id === gid) dashboard.store().ingest([g('postponed', old)], Date.now() - 2000); return s; };
+    try { made = (await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gid })).body; } finally { engine.scheduleFromProgram = book; }
+    const row = d.prepare('SELECT * FROM scheduled_recordings WHERE sport_game_id = ?').get(gid);
+    assert.deepEqual([row?.status, row?.rule_id], ['cancelled', null], 'booked, then cancelled at once');
+    dashboard.store().ingest([g('scheduled', moved)], Date.now() - 1000);
+    list('ff2', moved);
+    await rules.evaluate({ fresh: true });
+    assert.equal(scheduled.listUpcoming().find(s => s.sport_game_id === gid)?.program_start, moved, 'the new date is booked');
+    rules.remove(made.id);
+});
+
+test('#377: a rule already marked postponed gets its league and its copy; one removed never comes back, even cut off', () => {
+    const rules = load('services/recordingRules'), d = sqlite.getDb(), gid = 'espn:soccer/eng.fa:740021';
+    const x = game(gid, 'FA Cup', Date.now() + 30 * H, 'Barnet', 'Yeovil');
+    dashboard.store().ingest([x], Date.now() - 2000);
+    const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
+    d.prepare('UPDATE recording_rules SET postponed_at = ? WHERE id = ?').run(Date.now() - H, rule.id); // as 1142 left one
+    dashboard.store().ingest([{ ...x, snapshot: { ...x.snapshot, state: 'postponed' } }], Date.now() - 1000);
+    assert.equal(d.prepare('SELECT game_league FROM recording_rules WHERE id = ?').get(rule.id).game_league, 'FA Cup');
+    const copies = () => d.prepare('SELECT COUNT(*) AS n FROM postponed_rules WHERE game_id = ?').get(gid).n;
+    assert.equal(copies(), 1);
+    d.exec("CREATE TRIGGER stop_drop BEFORE DELETE ON postponed_rules BEGIN SELECT RAISE(ABORT, 'cut off'); END");
+    try { assert.throws(() => rules.remove(rule.id), /cut off/); } finally { d.exec('DROP TRIGGER stop_drop'); }
+    assert.ok(rules.get(rule.id), 'cut off half way: both stay');
+    rules.remove(rule.id);
+    assert.deepEqual([rules.get(rule.id), copies()], [null, 0]);
+});
+
 // Codex round 2 on 1.4.3 (medium): a team schedule check the deadline cut short refused the rule as unknown (400). Now a
 // retryable 503, and no rule is saved.
 test('Codex round 2 (medium): a schedule check cut short by its deadline answers 503 (retry), and saves no rule', async () => {
