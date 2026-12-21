@@ -466,7 +466,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     `match` is then its sides ("Crystal Palace v Arsenal"), `gameStart` the schedule's start until the catalogue holds
     the game, and the rule waits (`waiting` true) and fills in, as any `game` rule, once the catalogue and guide reach
     it; it removes itself 36 h after that start. When those schedules do not all answer within the server's deadline
-    (a cold read), the POST answers 503 with `Retry-After` and `{ error }` and saves no rule: try again.
+    (a cold read), or since 1146 any of them fails to (an ESPN error, or a football schedule without its games ahead;
+    before, 400), the POST answers 503 with `Retry-After` and `{ error }` and saves no rule: try again.
 - `PUT /api/recordings/rules/:id` `{enabled?, newOnly?, preBufferMin?, postBufferMin?}` → the rule; 404 unknown.
 - `DELETE /api/recordings/rules/:id` → `{success, cancelled}`: its schedules that have not started are cancelled; one
   recording now, and everything recorded, stays.

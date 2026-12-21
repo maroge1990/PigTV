@@ -24,6 +24,7 @@ const { createPageCache } = require('./sportPageCache');
 
 const HOUR_MS = 3600000;
 const SCHEDULE_TTL_MS = HOUR_MS;
+const PARTIAL_TTL_MS = 60000; // #377: a football read missing its games ahead is read again soon, not an hour later
 const WAIT_MS = 2000; // how long a cold page or schedule read is waited on; it carries on for the next request
 const TIMEOUT_MS = 10000;
 // Mark (9 Dec, on Apple 423): two games ahead left most of the bar empty: the list is filled to MAX_EVENTS (about the
@@ -42,7 +43,7 @@ const BLOCKING = new Set(['unwatched', 'partial']);
 
 // Test seam: `get(url) -> { ok, json } | { ok: false, error }`, as sportsFixturesEspn.getJson.
 const fetcher = { get: (url) => require('./sportsFixturesEspn').getJson(url, TIMEOUT_MS) };
-const schedules = createPageCache({ label: 'team schedule', ttlOf: () => SCHEDULE_TTL_MS, coldWaitMs: WAIT_MS, maxEntries: 128 });
+const schedules = createPageCache({ label: 'team schedule', ttlOf: (v) => (v?.aheadKnown === false ? PARTIAL_TTL_MS : SCHEDULE_TTL_MS), coldWaitMs: WAIT_MS, maxEntries: 128 });
 
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 /** ESPN's hex colour ("EF0107"), upper case, or null (sportPageLeague's `colour`). */
@@ -69,7 +70,8 @@ function rosterId(league, name) {
 }
 
 /**
- * A team's ESPN schedule answer ({ json, path, teamId, league }), from the hour-long cache; null when unknown. Codex round
+ * A team's ESPN schedule answer ({ json, path, teamId, league }), from the hour-long cache; null when it could not be read,
+ * undefined when no stored roster holds the team (#377: scheduleGame tells the two apart). Codex round
  * 1 (medium): the team is looked up in each of `leagues`' stored rosters in turn (the follow's own league first), the
  * schedule read in the first that holds it, so a follow is not lost when the first league's roster lacks the team.
  */
@@ -79,7 +81,7 @@ async function teamSchedule(leagues, name, now, { cachedOnly = false, waitMs } =
         teamId = rosterId(l, name);
         if (teamId) { league = l; break; }
     }
-    if (!teamId) return null;
+    if (!teamId) return undefined;
     return scheduleOf(league, teamId, now, { cachedOnly, waitMs });
 }
 
@@ -166,7 +168,7 @@ function defaultSources({ userId, now, events, ended }) {
         gameRules: () => require('./recordingRules').gameRules(),
         catalogNames: (id) => require('./sportDue').catalogNames(id),
         catalogWords: (prefixes) => require('./sportDue').catalogWords(prefixes),
-        schedule: (leagues, name, opts) => (fixturesOn() ? teamSchedule(leagues, name, now, opts) : null),
+        schedule: (leagues, name, opts) => (fixturesOn() ? teamSchedule(leagues, name, now, opts) : undefined),
         nextSeason: (answer) => (fixturesOn() ? nextSeasonStart(answer, now) : null),
         leaguePage: (league) => (fixturesOn() ? require('./sportPageLeague').page(league, now, { registerImage, coldWaitMs: WAIT_MS }) : null),
         nflPage: () => (fixturesOn() ? require('./sportPageNFL').page(now, { registerImage, coldWaitMs: WAIT_MS }) : null),
@@ -882,6 +884,9 @@ const SCHEDULE_CLOCK_SLACK_MS = 20; // a read's timer against the wall clock: an
  * rest at most SCHEDULE_READS at once, all within one deadline for the request. A read the deadline cut short leaves the
  * game unknown: an error with code SCHEDULE_PENDING (retryable: the reads carry on and fill the cache), never a null that
  * would refuse the rule.
+ * #377: so does a read that failed (ESPN answered an error at once) or came without the team's games ahead: only when
+ * every schedule was read in full is a game no schedule lists "not listed" (null). A team no roster holds
+ * (`undefined`) has no schedule to wait for.
  */
 async function scheduleGame({ userId, gameId, now = Date.now(), sources = null, deadlineMs = SCHEDULE_DEADLINE_MS, reads = SCHEDULE_READS }) {
     if (userId === null || userId === undefined || !GAME_ID_RE.test(String(gameId || ''))) return null;
@@ -908,7 +913,7 @@ async function scheduleGame({ userId, gameId, now = Date.now(), sources = null, 
     }
     if (!cold.length) return null;
     const until = Date.now() + deadlineMs;
-    let answer = null, cut = false, next = 0;
+    let answer = null, cut = false, unread = false, next = 0;
     let settle;
     const done = new Promise(resolve => { settle = resolve; });
     let running = 0;
@@ -924,6 +929,7 @@ async function scheduleGame({ userId, gameId, now = Date.now(), sources = null, 
                 // the wait ran out with the read still under way (its timer may fire a little before the wall clock
                 // reaches the deadline: 1.6.1, a CI flake that answered "not listed")
                 if (!value && Date.now() >= until - SCHEDULE_CLOCK_SLACK_MS) cut = true;
+                if (value === null || value?.aheadKnown === false) unread = true;
                 if (next < cold.length && Date.now() < until) launch();
                 else if (!running) settle();
             });
@@ -934,8 +940,8 @@ async function scheduleGame({ userId, gameId, now = Date.now(), sources = null, 
     await Promise.race([done, new Promise(resolve => { timer = setTimeout(() => { cut = true; resolve(); }, deadlineMs + 50); })]);
     clearTimeout(timer);
     if (answer) return answer;
-    if (cut || next < cold.length || running) {
-        const err = new Error('the team schedules did not all answer in time');
+    if (cut || unread || next < cold.length || running) {
+        const err = new Error('the team schedules did not all answer');
         err.code = 'SCHEDULE_PENDING';
         throw err;
     }
