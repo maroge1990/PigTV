@@ -16,7 +16,7 @@
  */
 const { getDb } = require('../db/sqlite');
 
-const personKey = (s) => require('./textFold').personKey(s);
+const personKey = (s) => require('./textFold.mts').personKey(s);
 
 /** The roster teams `name` stands for in one league's roster: by ESPN's display name or short display name. Codex R2 on
  * 1.19.0: through sportsFixtures.soundTeams, so ESPN's misnamed entry (the GCFC "Sydney Swans", #281/#430) gives no id. */

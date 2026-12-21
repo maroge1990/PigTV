@@ -253,7 +253,7 @@ function teamsOf(league, db = getDb()) {
  * 1.19.0: every reader that takes a club's badge or name from a roster goes through this (search, follows, follow tiles).
  */
 function soundTeams(roster) {
-    const { personKey } = require('./textFold');
+    const { personKey } = require('./textFold.mts');
     const { abbreviationFits } = require('./sportFeeds');
     const list = (Array.isArray(roster) ? roster : []).filter(t => t && typeof t === 'object');
     const byName = new Map();
@@ -277,7 +277,7 @@ function soundTeams(roster) {
  * badge from anywhere; the same id under its own name (Gold Coast Suns) is untouched.
  */
 function misnamed(roster) {
-    const { personKey } = require('./textFold');
+    const { personKey } = require('./textFold.mts');
     const kept = new Set(soundTeams(roster));
     const keys = new Set();
     for (const t of Array.isArray(roster) ? roster : []) {

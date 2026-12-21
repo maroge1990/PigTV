@@ -1,0 +1,58 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync, spawnSync } = require('node:child_process');
+
+// The server's TypeScript conventions (restructure phase 0 pilot, docs/architecture/typescript.md): ES modules in .mts
+// files, run by Node's own type stripping with no build step, required from CommonJS with their extension, and
+// checked by tsc --noEmit.
+const ROOT = path.join(__dirname, '..');
+const SERVER = path.join(ROOT, 'server');
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+
+function walk(dir) {
+    return fs.readdirSync(dir, { withFileTypes: true })
+        .flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+}
+const tsModules = walk(SERVER).filter((f) => /\.(mts|cts|ts)$/.test(f));
+
+test('this Node strips types, at the version package.json pins', () => {
+    assert.equal(process.features.typescript, 'strip');
+    const [major, minor] = process.versions.node.split('.').map(Number);
+    const [, wantMajor, wantMinor] = /^>=(\d+)\.(\d+)\.\d+$/.exec(pkg.engines.node).map(Number);
+    assert.ok(major > wantMajor || (major === wantMajor && minor >= wantMinor), `Node ${process.versions.node} < ${pkg.engines.node}`);
+});
+
+test('TypeScript and the Node types are pinned exactly', () => {
+    for (const name of ['typescript', '@types/node']) assert.match(pkg.devDependencies[name] || '', /^\d+\.\d+\.\d+$/, name);
+});
+
+test('server TypeScript is .mts only: one module format, never left to detection', () => {
+    assert.ok(tsModules.length > 0, 'the pilot module is there');
+    assert.deepEqual(tsModules.filter((f) => !f.endsWith('.mts')).map((f) => path.relative(ROOT, f)), []);
+});
+
+test('every server TypeScript module loads from CommonJS with no warning', () => {
+    const script = `for (const f of JSON.parse(process.argv[1])) require(f);`;
+    const run = spawnSync(process.execPath, ['-e', script, JSON.stringify(tsModules)], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stderr, '', 'no ExperimentalWarning or module-type warning');
+});
+
+test('tsc --noEmit passes', (t) => {
+    let tsc;
+    try {
+        const manifest = require.resolve('typescript/package.json', { paths: [ROOT] }); // the package exports no bin path
+        tsc = path.join(path.dirname(manifest), require(manifest).bin.tsc);
+    } catch {
+        // The image installs no dev dependencies (npm ci --omit=dev) and runs this file too; test.yml and the Mac gate check.
+        t.skip('typescript is not installed here (an --omit=dev install)');
+        return;
+    }
+    try {
+        execFileSync(process.execPath, [tsc, '-p', path.join(ROOT, 'tsconfig.json')], { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' });
+    } catch (e) {
+        assert.fail(`tsc found errors:\n${e.stdout}${e.stderr}`);
+    }
+});

@@ -282,6 +282,6 @@ test('no kept guide answers remain: no guideAnswers module, nothing requires it'
     const root = path.join(__dirname, '../server');
     assert.ok(!fs.existsSync(path.join(root, 'services/guideAnswers.js')));
     const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e =>
-        e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.js') ? [path.join(dir, e.name)] : []);
+        e.isDirectory() ? walk(path.join(dir, e.name)) : /\.(js|mts|ts|cts)$/.test(e.name) ? [path.join(dir, e.name)] : []);
     for (const f of walk(root)) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /guideAnswers/, f);
 });

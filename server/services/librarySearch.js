@@ -10,7 +10,7 @@
  * The route (routes/library.js) supplies the guide's own row builder and decorations, so the shapes cannot drift.
  */
 const { getDb } = require('../db/sqlite');
-const { foldText, personKey } = require('./textFold');
+const { foldText, personKey } = require('./textFold.mts');
 const { qualityLabel, qualityRank } = require('./channelQuality');
 const channelNumbers = require('./channelNumbers');
 const { currentGuideVersion } = require('./libraryRev');

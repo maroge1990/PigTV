@@ -12,7 +12,7 @@ const { isTournament } = require('./sportGroups');
 // session and place), a Supercars card the event weekend. #197: a tennis or golf tournament, a UFC night and an IndyCar
 // or NASCAR race are one card each too (sportIndividual.js), joined like a Supercars weekend.
 const individual = require('./sportIndividual');
-const { foldText } = require('./textFold');
+const { foldText } = require('./textFold.mts');
 const MOTOR = new Set(['F1', 'MotoGP', 'Supercars', 'IndyCar', 'NASCAR']);
 const SESSIONS = new Set(['F1', 'MotoGP']);
 const WEEKENDS = new Set(['Supercars', ...Object.keys(individual.LEAGUES)]);

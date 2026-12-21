@@ -42,7 +42,7 @@ const text = (v, max = 160) => typeof v === 'string' ? v.trim().slice(0, max) : 
 const id = (v) => /^[A-Za-z0-9_-]{1,80}$/.test(String(v ?? '')) ? String(v) : null;
 const time = (v) => { const t = Date.parse(v || ''); return Number.isFinite(t) ? t : null; };
 
-const { personKey } = require('./textFold'); // accents, case, punctuation and the Nordic letters ignored
+const { personKey } = require('./textFold.mts'); // accents, case, punctuation and the Nordic letters ignored
 
 const { espnState } = require('./espnState');
 /** #272 (0548): a match, bout, round or event in C-O/C-V's words: espnState's own, a pause in a match is play (no break of its own). */

@@ -1,0 +1,50 @@
+# Server TypeScript: conventions
+
+What the phase 0 pilot (restructure plan 3.3, R1-M3; #468) settled before the server is converted domain by domain. The
+pilot module is `server/services/textFold.mts` (pure, ten requirers, loaded in the sport worker thread too).
+
+## Conventions
+
+- **No build step.** Node runs TypeScript itself (type stripping). Node **≥ 24.12** (`package.json` `engines`; 24.0–24.11
+  print an ExperimentalWarning on every start). The image takes the newest 24.x from NodeSource; CI takes `node-version: 24`.
+- **`.mts` files, ES modules.** Never `.ts`: `package.json` has no `"type"`, so Node would decide a `.ts` file's format by
+  trying CommonJS first and reparsing (a `MODULE_TYPELESS_PACKAGE_JSON` warning on every `.ts`-to-`.ts` import), while
+  `tsc` would call it CommonJS and refuse `import.meta`. `.mts` is ESM to both. Not `.cts`: CommonJS TypeScript can only
+  `require` untyped (`import x = require()` is not erasable).
+- **Erasable syntax only** (`erasableSyntaxOnly`): no `enum`, `namespace`, parameter properties or `import =`. Use
+  `as const` objects and unions. `import type` for types (`verbatimModuleSyntax`).
+- **Explicit extensions everywhere.** CommonJS callers write `require('./textFold.mts')`; TypeScript writes
+  `import { x } from './y.mts'`. An extensionless `require('./textFold')` no longer resolves.
+- **Importing a not-yet-converted `.js` module:** the default import, `import dep from './dep.js'` (= its
+  `module.exports`; it sees a test's later stub of `dep.fn`). Named imports from CommonJS work only where Node's lexer can
+  see the name (`module.exports = { a, b }`), not `{ a: () => … }`, and fail at load otherwise. Types come from the
+  JavaScript, inferred and unchecked (`allowJs`, `checkJs: false`).
+- **No top-level `await`** in a server module: CommonJS callers `require()` it, which cannot wait.
+- **Paths:** never `__dirname` or `import.meta.dirname`: roots come from `server/appRoot.js`, a worker or child file from
+  `require.resolve('./x.js')` or `import.meta.resolve` (`test/app-root.test.js`). `new Worker()` and `fork()` take a
+  `.mts` entry as they are.
+- **Strict type check, no emit:** `npm run typecheck` (`tsc -p tsconfig.json`): `strict`, `noUncheckedIndexedAccess`,
+  `exactOptionalPropertyTypes`, `module: nodenext`. TypeScript and `@types/node` are pinned exactly (dev dependencies;
+  the image installs none). `test/typescript.test.js` runs it, checks every server TypeScript module is `.mts` and loads
+  from CommonJS with nothing on stderr, and checks the pins; in the image (`--omit=dev`) the `tsc` step skips.
+- **Tooling that walks `server/`** counts `.mts` (`module-boundaries`, `ci-test-plan`, `guide-index`, `verify-build.sh`'s
+  must-not-return greps) and follows `import … from` as well as `require`.
+
+## What breaks when a module converts (check each one)
+
+- **Its exports become a module namespace:** a test that replaces an export (`mod.fn = fake`) is silently ignored in
+  sloppy code and throws in strict code. Stub through an exported mutable object (`tuning`, `deps`, `_set…`), as the
+  newer modules already do.
+- **Tests that run its source in `vm`** (5 files) get TypeScript they cannot parse: strip it first
+  (`module.stripTypeScriptTypes`) or test through the module.
+- **Hard-coded paths:** tests that read a server file's source (27 files), `verify-build.sh` (45 server paths) and
+  `require.cache[...]` doubles (7 files) name `.js`; each move updates them in the same commit.
+
+## Pilot record (21 Dec 2026, WSL, ~50 min)
+
+Proven: `node server/index.js` starts; the textFold tests and every requirer's pass (sport, library search, recording
+rules, the sport worker); `tsc` fails on an `enum`, a type error and a stray `.ts`. Not provable here (no Docker): the
+image copies `server/` whole (`COPY . .`) and starts with `node server/index.js`, so the `.mts` is in it and the
+in-image test run on CI is the proof. **Estimate for the whole server** (167 files, ~50k lines): the mechanical part
+(rename, ESM syntax, callers, paths, test doubles) about 1 day per 25 files; strict types about 1 day per 3–4k lines;
+together roughly **15–20 working days**, domain by domain (plan 3.3 order), each a server release behind the Mac gate.

@@ -192,7 +192,7 @@ test('personKey: Nordic and accented spellings are one name; ASCII keys are exac
     assert.equal(k('Ludvig Åberg'), k('Ludvig Aberg'));
     assert.equal(k('Thomas Müller'), k('Thomas Muller'));
     assert.equal(k('Jonas Vingegaard'), 'jonas vingegaard');
-    assert.equal(require('../server/services/textFold').personKey('Højgaard'), 'hojgaard');
+    assert.equal(require('../server/services/textFold.mts').personKey('Højgaard'), 'hojgaard');
     const before = [["Liam Lawson","liam lawson"],["George Russell","george russell"],["Max Verstappen","max verstappen"],["Lando Norris","lando norris"],
         ["Scottie Scheffler","scottie scheffler"],["Rory McIlroy","rory mcilroy"],["Jon Rahm","jon rahm"],["Ben O'Brien","ben o brien"],
         ["Mary-Jane Smith","mary jane smith"],["Novak Djokovic","novak djokovic"],["Carlos Alcaraz","carlos alcaraz"],["Iga Swiatek","iga swiatek"],

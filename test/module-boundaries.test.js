@@ -8,21 +8,26 @@ const path = require('node:path');
 // streamCoordinator), so a change on either side reached the other's tests, and loading the playback core loaded the
 // score collector. Both lazy (indented) and top-level requires count: a lazy require still joins the two at run time.
 const SERVER = path.join(__dirname, '../server');
+const SOURCE = /\.(js|mts|ts|cts)$/; // a server module, JavaScript or TypeScript
 
 function graph() {
     const files = [];
     (function walk(dir) {
         for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
             const p = path.join(dir, e.name);
-            if (e.isDirectory()) walk(p); else if (p.endsWith('.js')) files.push(p);
+            if (e.isDirectory()) walk(p); else if (SOURCE.test(p)) files.push(p);
         }
     })(SERVER);
     const g = new Map();
     for (const f of files) {
         const out = [];
-        for (const m of fs.readFileSync(f, 'utf8').matchAll(/require\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+        // CommonJS requires and, in TypeScript modules (docs/architecture/typescript.md), imports and re-exports.
+        const text = fs.readFileSync(f, 'utf8');
+        const specs = [...text.matchAll(/require\(\s*['"](\.[^'"]+)['"]\s*\)/g),
+            ...(f.endsWith('.js') ? [] : text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g))];
+        for (const m of specs) {
             let t = path.join(path.dirname(f), m[1]);
-            if (!t.endsWith('.js')) t = fs.existsSync(`${t}.js`) ? `${t}.js` : path.join(t, 'index.js');
+            if (!SOURCE.test(t)) t = fs.existsSync(`${t}.js`) ? `${t}.js` : path.join(t, 'index.js');
             if (fs.existsSync(t)) out.push(t);
         }
         g.set(f, out);

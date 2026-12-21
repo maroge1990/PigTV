@@ -104,16 +104,19 @@ test('a changed ffmpeg test file still runs; a name needing quoting means the fu
     assert.equal(plan(['public/js/a.js'], dir, OK).mode, 'full');
 });
 
-// Every .js under server/ that a file outside the safe list requires must itself be off the safe list.
+// Every server module (.js, or TypeScript: docs/architecture/typescript.md) that a file outside the safe list
+// requires or imports must itself be off the safe list.
 test('no server file outside the safe list requires a safe-listed server file', () => {
     const walk = (d) => fs.readdirSync(d, { withFileTypes: true })
-        .flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
+        .flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : /\.(js|mts|ts|cts)$/.test(e.name) ? [path.join(d, e.name)] : []));
     const files = walk(path.join(root, 'server')).map((f) => path.relative(root, f).split(path.sep).join('/'));
     const bad = [];
     for (const f of files) {
         if (isSafe(f)) continue;
         const text = fs.readFileSync(path.join(root, f), 'utf8');
-        for (const m of text.matchAll(/require\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+        const specs = [...text.matchAll(/require\(\s*['"](\.[^'"]+)['"]\s*\)/g),
+            ...(f.endsWith('.js') ? [] : text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g))];
+        for (const m of specs) {
             const base = path.posix.normalize(path.posix.join(path.posix.dirname(f), m[1]));
             const hit = [base, base + '.js', base + '/index.js'].find((c) => files.includes(c));
             // server/version.js is the one deliberate exception: a build-number bump, read at db open.

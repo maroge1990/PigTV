@@ -426,7 +426,7 @@ router.get('/names/search', async (req, res) => {
         if (q.length < 2 || q.length > 60) return res.status(400).json({ error: 'q must be 2 to 60 characters' });
         const catalog = require('../services/sportCatalog');
         const fixtures = require('../services/sportsFixtures');
-        const { personKey } = require('../services/textFold');
+        const { personKey } = require('../services/textFold.mts');
         const { registerLogo } = require('../services/logoCache');
         const wanted = personKey(q);
         if (!wanted) return res.json({ query: q, results: [] });

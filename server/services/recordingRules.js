@@ -525,7 +525,7 @@ const SHARED_IDS = ['Football', 'Cricket', 'Rugby union'];
 const sharedIds = (sport) => SHARED_IDS.includes(sport);
 
 function teamMatcher(rule) {
-    const person = require('./textFold').personKey;
+    const person = require('./textFold.mts').personKey;
     const wanted = person(rule.match);
     const byName = (c) => [c?.name, ...(c?.aliases || [])].some(a => typeof a === 'string' && person(a) === wanted);
     // (Codex R2 high) only an id a client chose: an inferred one ('migrated') is kept beside the name, which still books
