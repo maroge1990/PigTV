@@ -1,7 +1,7 @@
-From 00c71250a68171b686eccf5710500d28d066f433 Mon Sep 17 00:00:00 2001
+From 8313fa166e4bbc37664999028adfa0212d7f538f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 11:24:01 +0000
-Subject: [PATCH 2/4] test: the gate and the source scans read the app's
+Subject: [PATCH 3/5] test: the gate and the source scans read the app's
  sources from either layout (restructure phase 2 gate inputs)
 
 The restructure's move (phase 2, PigTV docs/specs/restructure-plan.md [R2-H1][FC-1][OP-1][OP-2]) puts the app's code
@@ -311,7 +311,7 @@ index 9b4a4fb..616e517 100644
    Tools/RunContractChecks.swift -o "$BUILD_DIR/contracts"
  "$BUILD_DIR/contracts"
 diff --git a/Tools/test-impact.py b/Tools/test-impact.py
-index 979de5f..994e6fc 100644
+index 79d16b3..27bdc80 100644
 --- a/Tools/test-impact.py
 +++ b/Tools/test-impact.py
 @@ -48,11 +48,25 @@ IGNORED = [r"^docs/", r"\.md$", r"^PigTVTests/(?!Fixtures/)", r"^\.github/", r"^
@@ -370,7 +370,7 @@ index 979de5f..994e6fc 100644
      return None
  
 diff --git a/Tools/test.sh b/Tools/test.sh
-index 61d9051..7ffbed1 100755
+index 286fd48..bf03873 100755
 --- a/Tools/test.sh
 +++ b/Tools/test.sh
 @@ -341,7 +341,7 @@ if [ "$TIER" = cloud ]; then

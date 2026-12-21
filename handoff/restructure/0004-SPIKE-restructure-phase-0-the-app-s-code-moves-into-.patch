@@ -1,7 +1,7 @@
-From 6d6c88905bd2fac0192897b95cd3509ce012616e Mon Sep 17 00:00:00 2001
+From 67649105448b8038f270f09c223e8ae994997ff4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 11:25:27 +0000
-Subject: [PATCH 3/4] SPIKE (restructure phase 0): the app's code moves into
+Subject: [PATCH 4/5] SPIKE (restructure phase 0): the app's code moves into
  the PigKit package; the app target is its entry point
 
 Throwaway spike branch (PigTV docs/specs/restructure-plan.md, phase 0 [R1-H1][R2-H1]): proves the phase 2 cut builds,
