@@ -703,7 +703,8 @@ function usableLinks(primarySourceId, primaryKey) {
  * A *copy* of a channel is another live item of the same source with a different identity (stable_id, else item_id) and
  * the same normalised name (copyName). When both have a guide id (the admin's mapping in epg_mappings, keyed by source +
  * identity, else the row's own tvg_id) and they differ, it is not a copy (a regional variant); a shared guide id alone
- * never makes one ("Sky Sports 1" and "SKY SPORTS +" sit under one id). Hidden items count. In playlist order.
+ * never makes one ("Sky Sports 1" and "SKY SPORTS +" sit under one id). #401: nor is a channel the provider itself names
+ * another feed (rawVariant): a playlist can give an overflow feed the main channel's name and guide id. Hidden items count. In playlist order.
  */
 
 // Small capital letters have no compatibility form (NFKD leaves them): folded by hand. Superscripts fold through NFKD.
@@ -733,15 +734,30 @@ function copyName(name) {
         .trim();
 }
 
+/**
+ * #401: which feed of its network the provider's own (raw) name says a channel is, as the words that tell two feeds apart:
+ * "CSN CHICAGO PLUS HD" -> "plus", "DISNEY JR WEST HD" -> "west", "CSN CHICAGO HD" -> "". A leading label ("V+:") is the
+ * provider's own, not the channel's; "east" is a US network's standard feed, so it tells nothing apart; numbers are left out
+ * (slots, frame rates and station numbers differ between true copies).
+ */
+const FEED_WORDS = new Map([['plus', 'plus'], ['extra', 'extra'], ['xtra', 'extra'], ['west', 'west'], ['alternate', 'alt'], ['alt', 'alt'], ['overflow', 'overflow']]);
+function rawVariant(name) {
+    const s = String(name || '').replace(/^\s*[a-z0-9]{1,5}\+\s*[:|]/i, ' ').replace(/[()[\]{}]/g, ' ');
+    return [...new Set(nameTokens(s).map(t => FEED_WORDS.get(t)).filter(Boolean))].sort().join(',');
+}
+
 // Per source: the index, rebuilt when the library changes (a sync, a hide or show, a mapping: libraryRev) or the
 // source's live list does (its row count), so a play costs two small reads.
 const copyIndexes = new Map(); // sourceId -> { stamp, byIdentity, byName }
+
+const rawFeed = (raw) => (raw && raw.name ? rawVariant(raw.name) : null); // null: the provider's name is not known
 
 function copyIndex(sourceId) {
     const dbh = getDb();
     const rev = (() => { try { return dbh.prepare(`SELECT value FROM meta WHERE key = 'library_rev'`).get()?.value || '0'; } catch { return '0'; } })();
     const count = dbh.prepare(`SELECT COUNT(*) AS n FROM playlist_items WHERE source_id = ? AND type = 'live'`).get(sourceId).n;
-    const stamp = `${rev}|${count}`;
+    const rawChannels = require('./rawChannels');
+    const stamp = `${rev}|${count}|${rawChannels.currentRevision()}`;
     const had = copyIndexes.get(sourceId);
     if (had && had.stamp === stamp) return had;
     let mapped = false;
@@ -754,12 +770,15 @@ function copyIndex(sourceId) {
         WHERE p.source_id = ? AND p.type = 'live'
         ORDER BY CASE WHEN p.sort_order IS NULL THEN 1 ELSE 0 END, p.sort_order, p.item_id
     `).all(sourceId);
+    let raw = new Map();
+    try { raw = rawChannels.loadMap(sourceId); } catch { raw = new Map(); }
     const byIdentity = new Map();
     const byName = new Map();
     const add = (map, key, row) => { if (!key) return; if (!map.has(key)) map.set(key, []); map.get(key).push(row); };
     for (const r of rows) {
         if (byIdentity.has(r.identity)) continue; // one per identity: its first listing
-        const row = { identity: String(r.identity), itemId: String(r.item_id), name: r.name, tvg: r.tvg ? String(r.tvg) : null, nameKey: copyName(r.name), order: byIdentity.size };
+        const row = { identity: String(r.identity), itemId: String(r.item_id), name: r.name, tvg: r.tvg ? String(r.tvg) : null, nameKey: copyName(r.name), order: byIdentity.size,
+            feed: rawFeed(raw.get(streamIdOf(r.stable_id))) };
         byIdentity.set(row.identity, row);
         add(byName, row.nameKey, row);
     }
@@ -778,7 +797,8 @@ function copiesOf(sourceId, identity) {
     if (!self) return [];
     if (!self.nameKey) return [];
     return (index.byName.get(self.nameKey) || [])
-        .filter(r => r.identity !== self.identity && !(self.tvg && r.tvg && self.tvg !== r.tvg))
+        .filter(r => r.identity !== self.identity && !(self.tvg && r.tvg && self.tvg !== r.tvg)
+            && !(self.feed !== null && r.feed !== null && self.feed !== r.feed))
         .map(r => ({ identity: r.identity, itemId: r.itemId, name: r.name }));
 }
 
@@ -974,7 +994,7 @@ module.exports = {
     // store
     relinkSource, relinkAll, removeFor, usableLinks, visibleChannels,
     // #332: same-provider copies
-    copyName, copiesOf,
+    copyName, rawVariant, copiesOf,
     // admin
     list, summary, setStatus, addManual, approvePending, rerank, linkById
 };

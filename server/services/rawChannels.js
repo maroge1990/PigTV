@@ -17,6 +17,7 @@
 const { getDb } = require('../db/sqlite');
 
 const SUMMARY_TTL_MS = 3600e3;
+let revision = 0; // moves whenever stored rows change (channelLinks.copyIndex reads the names)
 let summaryCache = null; // #129: { at, rows } of archiveSummary
 const { redact } = require('../redact');
 
@@ -54,10 +55,12 @@ function replaceAll(sourceId, rows) {
         for (const r of rows) insert.run(sourceId, r.streamId, r.name, r.epg, r.category, now, r.archiveDays || 0);
     })();
     summaryCache = null;
+    revision++;
 }
 
 function removeFor(sourceId) {
     summaryCache = null;
+    revision++;
     return getDb().prepare('DELETE FROM provider_raw_channels WHERE source_id = ?').run(sourceId).changes;
 }
 
@@ -124,4 +127,4 @@ function archiveSummary(now = Date.now()) {
     return rows.map(r => ({ ...r }));
 }
 
-module.exports = { toRows, replaceAll, removeFor, count, loadMap, fetchFor, fetchMissing, archiveSummary, archiveDaysOf };
+module.exports = { currentRevision: () => revision, toRows, replaceAll, removeFor, count, loadMap, fetchFor, fetchMissing, archiveSummary, archiveDaysOf };

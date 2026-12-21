@@ -125,3 +125,29 @@ test('a recording of a channel with a copy is not single-candidate, with no back
     assert.equal(single.multi, false);
     assert.equal(single.candidates.length, 1);
 });
+
+// #401: Bulls v Rockets (14 Dec) recorded 17 minutes of the game, then the provider refused the stream and the recording went
+// on from a "copy": the network's overflow feed, which the playlist gives the main channel's name and guide id.
+test('#401: a channel the provider itself names another feed is no copy, whatever the playlist calls it', async () => {
+    const d = sqlite.getDb(), raw = load('services/rawChannels');
+    const item = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url, tvg_id)
+                            VALUES (?, ?, ?, 'live', 'Chicago Sports Network', 'US', 0, ?, ?, ?, 'chsn.us')`);
+    [[89, 's401'], [90, 's402'], [91, 's403'], [92, 's404']].forEach(([n, stable]) => item.run(`${A.id}:pos_${n}`, A.id, `pos_${n}`, n, stable, `${URL_A}/${n}.ts`));
+    const of = (id) => links.copiesOf(A.id, id).map(c => c.identity);
+    assert.deepEqual(of('s401'), ['s402', 's403', 's404'], 'the provider\'s names unknown: by the playlist, as before');
+    const row = (streamId, name) => ({ streamId, name, epg: null, category: 'US', archiveDays: 0 });
+    raw.replaceAll(A.id, [row('401', 'US: CSN CHICAGO HD'), row('402', 'US: CSN CHICAGO PLUS HD'), row('403', 'US: NBC SPORTS CHICAGO (A)')]);
+    assert.deepEqual(of('s401'), ['s403', 's404'], 'never the Plus feed; one with no raw name stays');
+    assert.deepEqual(of('s402'), ['s404'], 'nor the main feed for the Plus one');
+    const route = await engine._routeFor({ id: 3, source_id: A.id, channel_item_id: 'pos_89', channel_stable_id: 's401' });
+    assert.deepEqual(route.candidates.map(c => c.channelKey), ['s401', 's403'], 'what a recording goes on from');
+    raw.removeFor(A.id);
+    assert.deepEqual(of('s401'), ['s402', 's403', 's404']);
+});
+
+test('#401: the words that tell two feeds apart, and the labels that do not', () => {
+    for (const [name, feed] of [['US: CSN CHICAGO PLUS HD', 'plus'], ['CSN CHICAGO (PLUS)', 'plus'], ['AMC +', 'plus'], ['US: USA NETWORK WEST HD', 'west'], ['MSG XTRA', 'extra'],
+        ['US: CSN CHICAGO HD', ''], ['V+: NICK JR HD', ''], ['US: SHOWTIME EAST HD', ''], ['TNT SPORTS 1 ⁵⁰ FPS', ''], ['NBC 12 (KPNX)', ''], ['CRAVE 1 HD+', '']]) {
+        assert.equal(links.rawVariant(name), feed, name);
+    }
+});
