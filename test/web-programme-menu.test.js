@@ -210,9 +210,13 @@ test('Cancel in an open menu leaves a recording alone that was moved to another 
     await button(document, 'modal-cancel-recording').onclick({});
     assert.equal(calls.filter(c => c[0] === 'cancel').length, 0);
     assert.equal(dialogEl(document), undefined, 'the menu closes');
-    context.API.recordings.getScheduledWithRecent = async () => [booked];
+    context.API.recordings.getScheduledWithRecent = async () => { throw new Error('offline'); };
     guide.schedules = [booked];
     await guide.showProgramDetails(p);
+    await button(document, 'modal-cancel-recording').onclick({});
+    assert.equal(calls.filter(c => c[0] === 'cancel').length, 0, 'not known whether it moved: nothing is sent');
+    assert.ok(dialogEl(document), 'the menu stays, to try again');
+    context.API.recordings.getScheduledWithRecent = async () => [booked];
     await button(document, 'modal-cancel-recording').onclick({});
     assert.deepEqual(calls.filter(c => c[0] === 'cancel').map(c => c[1]), [41], 'not moved: cancelled');
 });
