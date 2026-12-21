@@ -166,14 +166,15 @@ function restorePostponed() {
 
 /**
  * #377: a game postponed once its recording had begun (or run, or failed): that schedule recorded nothing of the game, so
- * the rules' hits on it go, and the new date is booked afresh. A cancelled schedule's hit stays (a viewer said no to the
- * game), a pending one's too (cancelOffGame's).
+ * the rules' hits on it go, and the new date is booked afresh. So do the hits on a viewer's own pending booking (one they
+ * moved to another channel, or made: it stays at the old time, theirs) and on a row since deleted. A cancelled schedule's hit
+ * stays (a viewer said no to the game), as does a rule's own pending one (cancelOffBooking's).
  */
 const RELEASE_BACK_MS = 14 * 24 * 3600 * 1000; // past the collector's own keeping of an old date
 function releasePostponed(rule, now) {
-    const hits = db().prepare(`SELECT h.identity, h.schedule_id FROM recording_rule_hits h JOIN scheduled_recordings s ON s.id = h.schedule_id
-        WHERE h.rule_id = ? AND h.identity LIKE 'game:%' AND s.status NOT IN ('scheduled', 'waiting', 'cancelled')
-        AND s.program_end > ?`).all(rule.id, now - RELEASE_BACK_MS);
+    const hits = db().prepare(`SELECT h.identity, h.schedule_id FROM recording_rule_hits h LEFT JOIN scheduled_recordings s ON s.id = h.schedule_id
+        WHERE h.rule_id = ? AND h.identity LIKE 'game:%' AND h.schedule_id IS NOT NULL
+        AND (s.id IS NULL OR (s.status <> 'cancelled' AND (s.status NOT IN ('scheduled', 'waiting') OR s.rule_id IS NULL) AND s.program_end > ?))`).all(rule.id, now - RELEASE_BACK_MS);
     for (const h of hits) {
         if (gameStateOf(h.identity.slice(5)) !== 'postponed') continue;
         db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND identity = ? AND schedule_id = ?').run(rule.id, h.identity, h.schedule_id);
@@ -693,6 +694,8 @@ async function pairGames(rule, candidates, priorHit) {
             await require('./recordingEngine').cancelScheduled(s.id).catch(() => {});
             db().prepare('UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ?').run(s.id);
             db().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(s.id);
+            // #377: made again below, or by a later pass should the game be called off before that
+            db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?').run(rule.id, s.id);
             declined.set(c, new Set([s.id]));
             continue;
         }
@@ -1086,6 +1089,12 @@ function evaluateIfDue(now = Date.now()) {
 // #409: an account that stops following a sport or competition has its team rules' pending bookings there cancelled
 try { require('./sportPagePrefs').onStopped(followsStopped); } catch (e) { /* no follows here (a worker, a sandbox) */ }
 // #377: a game the collector says is postponed or cancelled is acted on then, not only at the recorder's next tick
-try { require('./sportsDashboard').onOff(checkOffGames); } catch (e) { /* no collector here (a sandbox) */ }
+// (its booking cancelled then), and one on again is booked at once: its airing may start before the next 15-minute pass
+try {
+    require('./sportsDashboard').onOff(({ resumed } = {}) => {
+        checkOffGames();
+        if (resumed) evaluate({ fresh: true }).catch(err => console.warn('[Rules] a game on again was not looked at:', err.message));
+    });
+} catch (e) { /* no collector here (a sandbox) */ }
 
 module.exports = { followsStopped, checkOffGames, offBooking, teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };

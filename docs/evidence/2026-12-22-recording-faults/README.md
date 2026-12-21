@@ -1,4 +1,4 @@
-# Recordings that could be lost: builds 1138–1144 (server 3.16.2, #377)
+# Recordings that could be lost: builds 1138–1145 (server 3.16.2, #377)
 
 Each fix has a test that fails on the build before it (`test/recording-stable-channel`, `recording-rules-team`,
 `sport-front-banners`).
@@ -31,3 +31,11 @@ Codex agreed to leave the bookings from before 1121 alone.
 - Medium: a rule and its copy were deleted in two steps: one transaction.
 
 A new high in a fix check goes to an independent Opus reviewer from here.
+
+## Independent Opus review (on 1144): nothing high, the three findings above settled; 2 medium, 3 low
+
+- Medium, fixed in 1145: a game postponed and on again shortly before its airing waited for the next 15-minute pass: a pass runs at once.
+  Not covered: put back on once its guide slot has begun (ESPN says "delayed", not "postponed", for that).
+- Medium, fixed in 1145: the hit on a booking the viewer had moved to another channel held the new date back.
+- Low, fixed in 1145: a hit left on a booking cancelled to change channel, and on a deleted schedule.
+- Low, accepted: a rule put back after a rollback whose game was played meanwhile stays, booking nothing, until its 90 days are up.

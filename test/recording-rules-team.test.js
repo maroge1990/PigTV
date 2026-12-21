@@ -655,6 +655,40 @@ test('#377: a rule already marked postponed gets its league and its copy; one re
     assert.deepEqual([rules.get(rule.id), copies()], [null, 0]);
 });
 
+// Independent review of 1144: called off and on again before the airing, the game waited for the next 15-minute pass, by
+// when it had begun; and a booking the viewer had moved to another channel held the new date back.
+test('#377: a game on again is booked at once; one whose booking the viewer moved is booked for its new date', async () => {
+    const rules = load('services/recordingRules'), engine = load('services/recordingEngine'), d = sqlite.getDb();
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
+    const gid = 'espn:australian-football/afl:3776', old = NOW + 32 * H, moved = NOW + 64 * H;
+    let seen = Date.now() - 9000;
+    const say = (state, start) => { const x = game(gid, 'AFL', start, 'Swan Districts', 'Perth'); dashboard.store().ingest([{ ...x, snapshot: { ...x.snapshot, state } }], seen += 1000); };
+    const list = (ch, start) => { d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(ch, source.id, start, start + 2 * H, 'AFL: Swan Districts v Perth', '["Sport"]', 8, null); sportsEvents.reset(); };
+    const pending = () => scheduled.listUpcoming().filter(s => s.sport_game_id === gid);
+    say('scheduled', old);
+    list('ff', old);
+    const made = (await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gid })).body;
+    assert.equal(pending().length, 1);
+    say('postponed', old);
+    assert.equal(pending().length, 0);
+    say('scheduled', old); // on again: no pass is asked for here
+    for (const end = Date.now() + 5000; !pending().length && Date.now() < end;) await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(pending().map(s => [s.program_start, s.rule_id]), [[old, made.id]], 'booked again at once');
+    // the viewer moves it: theirs now
+    const mine = pending()[0].id;
+    const to = engine.moveScheduled(mine, { sourceId: source.id, channelItemId: 'pos_2', channelName: 'Fox Footy 2', programStart: old, programEnd: old + 2 * H });
+    assert.ok(to.row, JSON.stringify(to));
+    say('postponed', old);
+    assert.equal(scheduled.getById(mine).status, 'scheduled', 'the viewer\'s stays');
+    list('ff2', moved);
+    say('scheduled', moved);
+    await rules.evaluate({ fresh: true });
+    assert.deepEqual(pending().map(s => [s.program_start, s.rule_id]).sort((a, b) => a[0] - b[0]), [[old, null], [moved, made.id]], 'and the new date is booked');
+    rules.remove(made.id);
+    await engine.cancelScheduled(mine);
+});
+
 // Codex round 2 on 1.4.3 (medium): a team schedule check the deadline cut short refused the rule as unknown (400). Now a
 // retryable 503, and no rule is saved.
 test('Codex round 2 (medium): a schedule check cut short by its deadline answers 503 (retry), and saves no rule', async () => {
