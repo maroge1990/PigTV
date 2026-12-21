@@ -27,6 +27,10 @@ age, until its first fixture pass (the first look at Sport, or a sport recording
 A table an earlier build writes never changes shape (#272: 0549–0552 added a column to `sports_score_history`, which every
 earlier build inserts into positionally, so a rollback from those builds loses the score store; 0553 moves the column to
 `sports_score_confirmed` and drops it at open). Roll back from 0553 or later, never from 0549–0552 straight to an older build.
+Rolling back below server 3.16.1 within 24 h of a password change: the older build knows only browser sign-ins' own 24 h
+expiry, not the change (paired devices stay revoked). Roll back once 24 h have passed since the change; if it can't wait,
+stop the container and move `data/auth-secret` aside first (or set a new `JWT_SECRET`): everyone signs in and pairs again.
+
 Rolling back below server 3.8.0 drops game rules made from a team schedule for games not yet in the catalogue (Record on a
 banner game weeks ahead), and the older server refuses to make them again. Before rolling back, list them:
 `docker exec PigTV node -e "const d=new (require('better-sqlite3'))('/app/data/content.db',{readonly:true});console.table(d.prepare(\"SELECT id,game_id,match,datetime(game_start/1000,'unixepoch') AS start FROM recording_rules WHERE kind='game' AND game_start IS NOT NULL\").all())"`.

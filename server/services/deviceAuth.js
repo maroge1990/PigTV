@@ -181,12 +181,14 @@ function revokeDevice(userId, deviceId) {
     return result.changes > 0;
 }
 
-/** 1137: every device of the user is revoked (their password changed). Runs inside db.users.update's transaction. */
+/** 1137: every device of the user is revoked (their password changed), and an approved code not yet collected is gone
+ * (its device is told `expired`). Runs inside db.users.update's transaction. */
 function revokeUserDevices(userId) {
     flushPending(); // the rows keep each device's true last request
     const revoked = getDb().prepare('UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL RETURNING id')
         .all(Date.now(), String(userId));
-    for (const { id } of revoked) touches.delete(id);
+    const dropCode = getDb().prepare('DELETE FROM pairing_codes WHERE device_id = ? AND token IS NOT NULL');
+    for (const { id } of revoked) { touches.delete(id); dropCode.run(id); }
     return revoked.length;
 }
 

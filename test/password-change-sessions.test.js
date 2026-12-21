@@ -78,12 +78,14 @@ test('a new password signs the account out in browsers and on paired devices, an
     const device = await pair(a.browser);
     const uncollected = await pair(a.browser, { collect: false });
     const otherDevice = await pair(b.browser);
+    const otherUncollected = await pair(b.browser, { collect: false });
     for (const t of [a.browser, device, b.browser, otherDevice]) assert.deepEqual(await access(t), [200, 200]);
 
     const changed = await call('PUT', `/api/auth/users/${a.id}`, adminToken, { password: 'second-pass' });
     assert.equal(changed.status, 200);
-    for (const t of [a.browser, device, (await poll(uncollected)).token]) assert.deepEqual(await access(t), [401, 401]);
-    for (const t of [adminToken, b.browser, otherDevice]) assert.deepEqual(await access(t), [200, 200]);
+    assert.deepEqual(await poll(uncollected), { status: 'expired' }, 'an approval not collected yet');
+    for (const t of [a.browser, device]) assert.deepEqual(await access(t), [401, 401]);
+    for (const t of [adminToken, b.browser, otherDevice, (await poll(otherUncollected)).token]) assert.deepEqual(await access(t), [200, 200]);
 
     assert.equal((await call('POST', '/api/auth/login', null, { username: a.username, password: 'first-pass' })).status, 401);
     const again = await signIn(a.username, 'second-pass');
