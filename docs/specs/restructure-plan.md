@@ -342,7 +342,7 @@ Control drop-outs.
 - **[R1-H3] No live channel play by default.** A preflight count cannot guarantee a free provider slot (leases held by
   the stream coordinator are not all visible in status; new viewers race; the app can warm channels). Live channel
   start stays a step in Mark's device check.
-- Optional later (OPEN decision, needs Mark's OK and a Codex review as a behaviour change): a server **smoke
+- DECIDED (decision 7): a server **smoke
   admission mode** for Claude's account only, decided atomically inside the stream coordinator: admit only with at
   least one slot left free after admission, never preempt, no failover to another copy; the app's smoke launch
   disables channel warming and retries; the smoke verifies the lease is released (teardown) and reports "skipped" with
@@ -413,8 +413,10 @@ batch. The brief names which applies; the coordinator tells Mark before a review
 6. DECIDED 21 Dec 08:07Z (Mark): TestFlight uploads from the Mac first (gate-checked `pigtv-testflight`, needs the
    `all` tier on the exact commit, ~65 min of Mac lane per upload), Xcode Cloud as the backup. Section 5 counts ~8
    uploads against the Mac lane.
-7. Live smoke: recordings and page loads only (recommended), or add the server smoke admission mode later for a live
-   play.
+7. DECIDED 21 Dec 08:08Z (Mark): the smoke run will start a live channel, **after** the server smoke admission mode
+   (section 6.2) is built, Codex-reviewed (playback/admission trigger) and released by digest. Built in the server lane
+   as its own release (target: before phase 4's first checkpoint). Until it lands the smoke is recordings + page loads.
+   Mark's standing OK for one live play per candidate is confirmed in one line when the mode ships.
 8. App version for the post-move build (2.0.0 recommended).
 9. DECIDED 21 Dec 08:05Z (Mark): server deploys during the restructure by the exact rehearsed image ID (digest) only,
    no `:latest` (overrides D-58 for the restructure; Claude gives the exact string per release, Mark pastes it in the
