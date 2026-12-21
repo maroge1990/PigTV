@@ -449,7 +449,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     the game's title from the catalogue (what older clients show; a sent `match` is ignored); the rule carries `gameId`
     and its game's `sport`. One rule per game: a second POST for it answers 200 with the same rule. Its listing is
     judged against the league's whole catalogue (0467). It removes itself 36 h after the game's start (its recording
-    stays). Since 1042 (#380, additive, no flag) a `game` rule also carries `gameStart` and `gameEnd`: its game's start
+    stays); since 1140 not while the game is postponed: it waits for the new date, at most 90 days. Since 1042 (#380, additive, no flag) a `game` rule also carries `gameStart` and `gameEnd`: its game's start
     and end (ms) from the catalogue, each null when not known (an end often is), so a client can list a game waiting
     for its listing (`upcoming` 0) at the game's time (Apple 1.4.2's Coming up: "Waiting for a channel"). Since 1043
     (additive) it also carries `waiting` (Bool): true only while the rule is on, has nothing scheduled, has never acted
