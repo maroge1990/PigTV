@@ -286,7 +286,7 @@ class SearchPanel {
         return guide.showProgramDetails({
             title: item.title || '', description: kind === 'programme' ? [item.episode, item.subtitle].filter(Boolean).join(' · ') : '',
             start: new Date(start).toISOString(), stop: new Date(end).toISOString(), recordable: String(end > SearchPanel.now()),
-            sourceId: String(ch.sourceId), channelId: String(ch.id), channelName: ch.name || '', channelLogo: ch.logo || ''
+            sourceId: String(ch.sourceId), channelId: String(ch.id), stableId: ch.stableId || '', channelName: ch.name || '', channelLogo: ch.logo || ''
         });
     }
 

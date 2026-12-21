@@ -227,7 +227,7 @@ test('Record this game: the best channel\'s own airing, the usual padding, the g
     page.root = b.document.createElement('div'); b.document.body.appendChild(page.root); page.wire(page.root);
     await page.show();
     await page.record('nxt');
-    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ sourceId: 1, channelItemId: '102', channelName: 'Stan Sport 2', title: 'Newcastle v Tottenham',
+    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ sourceId: 1, channelItemId: '102', stableId: 's2', channelName: 'Stan Sport 2', title: 'Newcastle v Tottenham',
         programStart: NOW + 7200000, programEnd: NOW + 14400000, gameId: 'nxt' }]);
     assert.deepEqual(b.context.toasts.map(t => t[0]), ['Set to record: Newcastle v Tottenham.']);
 });

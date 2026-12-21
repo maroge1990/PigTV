@@ -32,6 +32,7 @@ test('another channel\'s schedule sharing this channel\'s position (different st
     assert.equal(h.calls.filter(c => c[0] === 'PUT').length, 0, 'the other recording is never changed');
     assert.equal(h.calls.filter(c => c[0] === 'schedule').length, 1, 'the game is scheduled');
     assert.equal(h.calls.find(c => c[0] === 'schedule')[1].gameId, 'nxt');
+    assert.equal(h.calls.find(c => c[0] === 'schedule')[1].stableId, 's2', 'the server is told which channel, not only its position');
 });
 
 test('the same channel by its stable id, whatever its stored position: already set to record', async () => {

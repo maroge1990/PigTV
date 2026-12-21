@@ -1516,6 +1516,7 @@ class VideoPlayer {
             const made = await API.recordings.schedule({
                 sourceId: Number(channel.sourceId),
                 channelItemId: channel.id,
+                ...(channel.stableId ? { stableId: channel.stableId } : {}),
                 channelName: channel.name || channel.tvgName || '',
                 channelLogo: channel.tvgLogo || '',
                 title: programme.title,

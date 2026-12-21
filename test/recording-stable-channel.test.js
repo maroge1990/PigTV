@@ -153,3 +153,22 @@ test('#377: a booking made before identities existed is still found at its posit
         programStart: old.program_start, programEnd: old.program_end });
     assert.equal(found.id, old.id);
 });
+
+test('Record from a page older than the last reorder records the channel it showed, or nothing', async () => {
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine')), rules = require(path.join(sandbox, 'server/services/recordingRules'));
+    channel('pos_2001', 'Now Something Else', URL_SHOP, 's880002', 2001); // where the page still lists Fox Sports 880
+    channel('pos_2002', 'Fox Sports 880', URL_505, 's880001', 2002);
+    const start = Date.now() + 50 * 3600000;
+    const ask = (over) => engine.scheduleFromProgram({ sourceId: 2, channelItemId: 'pos_2001', channelName: 'Fox Sports 880', title: 'Final', programStart: start, programEnd: start + 3600000, ...over });
+    const row = await ask({ listedAs: 's880001' });
+    assert.deepEqual([row.channel_item_id, row.channel_stable_id], ['pos_2002', 's880001']);
+    assert.equal((await ask({ listedAs: 's880001' })).id, row.id, 'asked again: the same one');
+    const before = recordingsDb.scheduled.getAll ? recordingsDb.scheduled.getAll().length : null;
+    await assert.rejects(ask({ listedAs: 's880009' }), (e) => e.status === 409 && e.code === 'channel_gone' && /Fox Sports 880 is no longer in the channel list/.test(e.message));
+    if (before !== null) assert.equal(recordingsDb.scheduled.getAll().length, before, 'nothing made');
+    assert.equal((await ask({ programStart: start + 7200000, programEnd: start + 9000000 })).channel_stable_id, 's880002', 'no identity sent: the position, as before');
+    const series = (over) => rules.create({ kind: 'series', match: 'Final', sourceId: 2, channelId: 'pos_2001', ...over }, 1);
+    assert.equal(series({ stableId: 's880001' }).rule.channelId, 'pos_2002');
+    assert.equal(series({ stableId: 's880009' }).error, 'that channel is not in the playlist');
+    assert.equal(series({ stableId: 7 }).error, 'stableId must be a channel id');
+});

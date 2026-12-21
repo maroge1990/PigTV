@@ -413,8 +413,14 @@ function validate(body = {}, { scheduled = null, now = Date.now() } = {}) {
         const sourceId = Number(body.sourceId);
         const channelId = body.channelId === undefined || body.channelId === null ? '' : bareChannelId(body.channelId);
         if (!Number.isInteger(sourceId) || sourceId <= 0 || !channelId) return { error: 'a series rule needs sourceId and channelId' };
-        const row = db().prepare(`SELECT item_id, stable_id, name FROM playlist_items WHERE source_id = ? AND type = 'live' AND (item_id = ? OR stable_id = ?) LIMIT 1`)
-            .get(sourceId, channelId, channelId);
+        // `stableId` (optional): the channel's identity as the client listed it: it alone decides, never the position, which
+        // may be another channel's since a sync
+        if (body.stableId !== undefined && body.stableId !== null && !(typeof body.stableId === 'string' && body.stableId.trim())) return { error: 'stableId must be a channel id' };
+        const row = body.stableId
+            ? db().prepare(`SELECT item_id, stable_id, name FROM playlist_items WHERE source_id = ? AND type = 'live' AND stable_id = ?
+                ORDER BY sort_order IS NULL, sort_order LIMIT 1`).get(sourceId, body.stableId.trim())
+            : db().prepare(`SELECT item_id, stable_id, name FROM playlist_items WHERE source_id = ? AND type = 'live' AND (item_id = ? OR stable_id = ?) LIMIT 1`)
+                .get(sourceId, channelId, channelId);
         if (!row) return { error: 'that channel is not in the playlist' };
         Object.assign(rule, { source_id: sourceId, channel_item_id: row.item_id, channel_stable_id: row.stable_id || null,
             channel_name: typeof body.channelName === 'string' && body.channelName.trim() ? body.channelName.trim().slice(0, 200) : row.name });

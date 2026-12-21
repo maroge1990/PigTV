@@ -369,3 +369,16 @@ test('1080 move: stableId records that channel after a sync moved it to another 
         d.prepare('DELETE FROM playlist_items WHERE id IN (?, ?)').run(`${source.id}:pos_8`, `${source.id}:pos_9`);
     }
 });
+
+test('POST /schedule with a stableId records that channel wherever it is listed; gone is a 409 and a bad one a 400, nothing made', async () => {
+    const rows = () => sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_recordings').get().n;
+    // the page still lists Fox Footy 2 at pos_1
+    const made = await call('POST', '/api/recordings/schedule', on('pos_1', 'Fox Footy 2', NOW + 90 * H, { stableId: 'ff2' }));
+    assert.deepEqual([made.status, made.body.channel_item_id, made.body.channel_stable_id], [201, 'pos_2', 'ff2']);
+    const before = rows();
+    const gone = await call('POST', '/api/recordings/schedule', on('pos_1', 'Old Channel', NOW + 94 * H, { stableId: 'gone' }));
+    assert.deepEqual([gone.status, gone.body.code], [409, 'channel_gone']);
+    assert.match(gone.body.error, /^Old Channel is no longer in the channel list/);
+    for (const stableId of ['', '  ', 7]) assert.equal((await call('POST', '/api/recordings/schedule', on('pos_1', 'Fox Footy', NOW + 94 * H, { stableId }))).status, 400);
+    assert.equal(rows(), before);
+});
