@@ -152,7 +152,8 @@ turns both off. The copies are only `content.db`: keep `data/auth-secret` and th
 the providers' logins: its files are readable by their owner only.
 
 **What is kept (#43):** after each new copy: the newest 3 `pre-migration` copies (one per build change, kept apart, so
-a same-day manual or nightly copy never replaces them); among the other copies, the newest of each of the 7 most recent
+a same-day manual or nightly copy never replaces them); the newest `clean-up` copy (1137: taken before unused columns and
+tables are dropped, when that start made no `pre-migration` one); among the other copies, the newest of each of the 7 most recent
 days that have one and the newest of each of the 4 most recent weeks (ISO weeks, UTC); and always the newest copy. Older
 `.db` files are read the same way; a `.db` and a `.db.gz` of the same name (left by 0897-0900) count as one copy. Only regular files count: a link is ignored.
 A copy that could not be confirmed on disk and not removed either (the disk went read-only) stays as
@@ -160,7 +161,7 @@ A copy that could not be confirmed on disk and not removed either (the disk went
 the next run renames such a file `.unconfirmed` (so an older build never lists it either), removed 7 days later. Status
 says when a failed attempt left a file behind.
 
-**Not during plays:** a nightly copy falls due a day after the newest backup. It does not start while a play or a
+**Not during plays:** a nightly copy falls due a day after the newest backup (a `clean-up` one aside). It does not start while a play or a
 recording is active; it runs at the first check (every 5 minutes) after they end, and 6 hours after it fell due it runs
 anyway (on a worker thread). The 6 hours count from the newest backup's time, so a restart does not reset them. A copy
 that fails is tried again after 5 minutes, then 10, 20... up to an hour. Status → Show details → Database backups says

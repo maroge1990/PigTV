@@ -644,7 +644,7 @@ the channel logo, filling the tile; the channel logo stays the fallback.
 **Server foundation, Apple 59 dashboard slice and web 0317 consumption (locally validated; review/device acceptance pending).** **Since 1136
 (server 4.0.0) `GET /api/sports/dashboard` is retired** (404; Apple builds before 193 were its last callers) and the flag is
 always false; the card shape below is still the front page's (C-R). The preferences routes require a signed-in user or
-valid paired device and answer 404 while the score collector is off.
+valid paired device and answer 404 while the score collector is off, unless `PIGTV_SPORTS_DASHBOARD=1`.
 **Since 0446 (#49):** `GET`/`PUT /api/sports/preferences` are open whenever `sportFront` is true (the collector,
 on by default), since the front page applies each account's `scoreDelaySeconds`; Settings › Sport (Apple 134) shows
 Score delay when `sportFront` or `sportsDashboard` is true.

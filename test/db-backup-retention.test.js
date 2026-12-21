@@ -58,6 +58,16 @@ test('retention keeps exactly 7 daily + 4 weekly (newest per UTC day / ISO week)
     assert.deepEqual(kept, expected);
 });
 
+test('1137: clean-up copies keep only their newest, push nothing else out and never put off the nightly one', async () => {
+    const { dbPath } = fixture();
+    const t0 = Date.UTC(2026, 10, 2, 3);
+    const others = [dbBackup.backupSync(dbPath, { reason: 'pre-migration', now: t0 }), await dbBackup.backup(dbPath, { reason: 'nightly', now: t0 + HOUR })];
+    let last;
+    for (let h = 2; h <= 24; h += 11) last = dbBackup.backupSync(dbPath, { reason: 'clean-up', now: t0 + h * HOUR });
+    assert.deepEqual(dbBackup.list(dbPath).map(b => b.file).sort(), [...others, last].map(f => path.basename(f)).sort());
+    assert.ok(await dbBackup.nightlyCheck(dbPath, { now: t0 + 25 * HOUR }), 'due a day after the nightly copy, though a clean-up one is an hour old');
+});
+
 test('a gzipped copy restores to the same database as an uncompressed one, and both are listed and read', async () => {
     const { dbPath } = fixture(50);
     const plain = dbBackup.backupSync(dbPath, { reason: 'pre-migration', now: Date.UTC(2026, 10, 1) });

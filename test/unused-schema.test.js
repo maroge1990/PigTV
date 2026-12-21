@@ -93,10 +93,14 @@ test('Codex round 1: no copy, no drop: a failed backup, or backups switched off,
     sqlite.getDb().close();
 });
 
-test('the next start takes its own copy, drops them, and keeps every row and every other value', () => {
+const restart = () => {
     for (const id of Object.keys(require.cache)) if (id.startsWith(fs.realpathSync(sandbox))) delete require.cache[id];
     sqlite = require(path.join(sandbox, 'server/db/sqlite'));
-    sqlite.getDb();
+    return sqlite.getDb();
+};
+
+test('the next start takes its own copy, drops them, and keeps every row and every other value', () => {
+    restart();
     assert.equal(copies().length, 1);
     const copy = new Database(path.join(backups, copies()[0]), { readonly: true });
     assert.equal(copy.prepare('SELECT channel_name FROM channel_history').get().channel_name, 'BBC One', 'the copy has what went');
@@ -119,4 +123,23 @@ test('all or nothing: a column that cannot go leaves the others, and nothing is 
     assert.ok(columns('playlist_items').includes('rating') && columns('playlist_items').includes('year'));
     d.exec('DROP INDEX idx_year');
     assert.deepEqual(sqlite.dropUnused(), ['playlist_items.rating', 'playlist_items.year'], 'and the next start does it');
+});
+
+test('Codex fix check: a drop that fails at every start never pushes out the copy made before the update', async () => {
+    const d = sqlite.getDb();
+    d.exec('ALTER TABLE playlist_items ADD COLUMN year TEXT; CREATE INDEX idx_year ON playlist_items(year)'); // SQLite refuses to drop it
+    d.prepare(`UPDATE meta SET value = '1135' WHERE key = 'schema_build'`).run();
+    d.close();
+    const before = copies();
+    restart().close(); // the update
+    const [original] = copies().filter(f => !before.includes(f));
+    assert.match(original, /-pre-migration(-\d+)?\.db$/);
+    for (let i = 0; i < 3; i++) {
+        await new Promise(r => setTimeout(r, 1050)); // copies are named by the second
+        restart().close();
+    }
+    assert.ok(copies().includes(original), 'the copy made before the update is still there');
+    assert.equal(copies().filter(f => f.includes('-clean-up')).length, 1, 'and the retries keep one copy between them');
+    restart().exec('DROP INDEX idx_year');
+    assert.deepEqual(sqlite.dropUnused(), ['playlist_items.year']);
 });

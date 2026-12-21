@@ -691,6 +691,7 @@ const UNUSED_TABLES = ['sports_follow', 'channel_history'];
  *
  * Codex round 1: nothing goes without a copy of the database taken by this same start: the first start on a new build has
  * just made one (dbBackup.beforeMigrations); if that failed, or on a later start of the same build, one is made here.
+ * That one is a `clean-up` copy: only the newest is kept, so starts that keep failing never push out the pre-migration ones.
  * While none can be made, or backups are off (PIGTV_DB_BACKUPS=0), everything stays, and each start tries again.
  */
 function dropUnused() {
@@ -707,7 +708,7 @@ function dropUnused() {
     }
     try {
         if (!copied) {
-            require('../services/dbBackup').backupSync(dbPath, { reason: 'pre-migration' });
+            require('../services/dbBackup').backupSync(dbPath, { reason: 'clean-up' });
             copied = true;
         }
         db.transaction(() => {
