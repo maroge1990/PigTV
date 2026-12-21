@@ -29,9 +29,6 @@
  *   - each new file is fsynced, published, and its folder fsynced before pruning (steps).
  *   - review of 0898: pre-migration snapshots have their own retention (the newest 3), outside the daily/weekly one;
  *     only regular files count (a symbolic link is never listed, compressed, pruned or sent).
- *   - 1137: `clean-up`, the copy taken before what nothing uses is dropped when that start made no pre-migration one
- *     (sqlite.js, dropUnused): only its newest is kept, apart from all others, so a drop that fails at every start never
- *     pushes out another copy; and it never puts off the nightly one.
  *   - every file is created owner-only (0600): a backup holds provider logins. Nothing about its contents is logged.
  *
  * This copies content.db only. It is not a whole-installation backup (data/auth-secret and the
@@ -47,7 +44,7 @@ const { pipeline } = require('stream/promises');
 const { Worker } = require('worker_threads');
 const Database = require('better-sqlite3');
 
-const RETENTION = Object.freeze({ daily: 7, weekly: 4, preMigration: 3, cleanUp: 1 });
+const RETENTION = Object.freeze({ daily: 7, weekly: 4, preMigration: 3 });
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CHECK_EVERY_MS = 5 * 60 * 1000;
 // #43: a copy that is due while something plays or records waits at most this long, then runs anyway.
@@ -167,15 +164,14 @@ function weekKey(at) {
 
 /**
  * #43: which of `entries` (newest first) to keep: the newest; the newest 3 pre-migration snapshots (review of 0898: their
- * own policy, so a same-day manual or nightly copy never displaces the copy taken before a migration); the newest clean-up one; and among the
+ * own policy, so a same-day manual or nightly copy never displaces the copy taken before a migration); and among the
  * others, the newest per UTC day for 7 days and per ISO week for 4 weeks.
  */
 function retain(entries, { daily = RETENTION.daily, weekly = RETENTION.weekly, preMigration = RETENTION.preMigration } = {}) {
     const keep = new Set();
     if (entries[0]) keep.add(entries[0].file);
     for (const e of entries.filter(x => x.reason === 'pre-migration').slice(0, preMigration)) keep.add(e.file);
-    for (const e of entries.filter(x => x.reason === 'clean-up').slice(0, RETENTION.cleanUp)) keep.add(e.file);
-    const others = entries.filter(x => x.reason !== 'pre-migration' && x.reason !== 'clean-up');
+    const others = entries.filter(x => x.reason !== 'pre-migration');
     const pick = (keyOf, limit) => {
         const seen = new Set();
         for (const e of others) {
@@ -578,7 +574,7 @@ const RETRY_MAX_MS = 60 * 60 * 1000;
 async function nightlyCheck(dbPath, { now = Date.now(), busy, active } = {}) {
     if (nightlyRunning) return nightlyRunning;
     const idle = () => { try { return !(typeof active === 'function' && active()); } catch { return true; } };
-    const newest = list(dbPath).find(e => e.reason !== 'clean-up'); // 0903: every listed copy is confirmed by construction
+    const newest = list(dbPath)[0]; // 0903: every listed copy is confirmed by construction
     const dueAt = newest ? newest.at + DAY_MS : null;
     if (dueAt !== null && now < dueAt) {
         runState.waitingFor = null;

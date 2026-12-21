@@ -37,10 +37,15 @@ function getDb() {
         // Best effort: nothing here may stop the database opening.
         let dbBackup = null, build = null;
         copied = false;
+        let failed = false;
         try {
             dbBackup = require('../services/dbBackup');
             build = require('../version').build;
-            if (process.env.PIGTV_DB_BACKUPS !== '0') copied = dbBackup.beforeMigrations(dbPath, build).taken === true;
+            if (process.env.PIGTV_DB_BACKUPS !== '0') {
+                const copy = dbBackup.beforeMigrations(dbPath, build);
+                copied = copy.taken === true;
+                failed = copy.why === 'failed';
+            }
         } catch (err) {
             console.warn('[Backup] Skipped the pre-migration check:', err.message);
         }
@@ -50,7 +55,8 @@ function getDb() {
         db.pragma('journal_mode = WAL');
         db.pragma('synchronous = NORMAL');
         initSchema();
-        if (dbBackup && build) { try { dbBackup.recordBuild(db, build); } catch (err) { console.warn('[Backup] Could not record the build:', err.message); } }
+        // 1137: not after a copy that failed: the next start then still sees a build change, and tries that copy again.
+        if (dbBackup && build && !failed) { try { dbBackup.recordBuild(db, build); } catch (err) { console.warn('[Backup] Could not record the build:', err.message); } }
     }
     return db;
 }
@@ -689,10 +695,9 @@ const UNUSED_TABLES = ['sports_follow', 'channel_history'];
  * after a rollback and a return. The previous releases never name the columns, so they run on the result. All or nothing, and
  * a failure (a full disk) only leaves them there: it never stops the database opening.
  *
- * Codex round 1: nothing goes without a copy of the database taken by this same start: the first start on a new build has
- * just made one (dbBackup.beforeMigrations); if that failed, or on a later start of the same build, one is made here.
- * That one is a `clean-up` copy: only the newest is kept, so starts that keep failing never push out the pre-migration ones.
- * While none can be made, or backups are off (PIGTV_DB_BACKUPS=0), everything stays, and each start tries again.
+ * Codex round 1: nothing goes without a copy of the database taken by this same start, which is the pre-migration one the
+ * first start on a new build makes (dbBackup.beforeMigrations; one that failed is tried again at the next start). With
+ * backups off (PIGTV_DB_BACKUPS=0), or when the drop itself fails, everything stays until a later build's first start.
  */
 function dropUnused() {
     const columns = Object.entries(UNUSED_COLUMNS).flatMap(([table, unused]) => {
@@ -702,21 +707,17 @@ function dropUnused() {
     const tables = UNUSED_TABLES.filter(name => db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name));
     const dropped = [...columns.map(c => c.join('.')), ...tables];
     if (!dropped.length) return dropped;
-    if (process.env.PIGTV_DB_BACKUPS === '0') {
-        console.log(`[SQLite] Kept, though nothing uses them, because backups are off: ${dropped.join(', ')}`);
+    if (!copied) {
+        console.log(`[SQLite] Kept, though nothing uses them, because this start made no copy of the database: ${dropped.join(', ')}`);
         return [];
     }
     try {
-        if (!copied) {
-            require('../services/dbBackup').backupSync(dbPath, { reason: 'clean-up' });
-            copied = true;
-        }
         db.transaction(() => {
             for (const [table, column] of columns) db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
             for (const table of tables) db.exec(`DROP TABLE ${table}`);
         })();
     } catch (err) {
-        console.warn('[SQLite] Could not drop what nothing uses; they stay until the next start:', err.message);
+        console.warn('[SQLite] Could not drop what nothing uses; they stay for now:', err.message);
         return [];
     }
     console.log(`[SQLite] Dropped what nothing uses: ${dropped.join(', ')}`);

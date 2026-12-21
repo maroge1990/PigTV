@@ -78,29 +78,33 @@ const backups = path.join(sandbox, 'data', 'backups');
 const copies = () => (fs.existsSync(backups) && fs.statSync(backups).isDirectory() ? fs.readdirSync(backups).filter(f => f.endsWith('.db')) : []);
 after(() => { sqlite.getDb().close(); fs.rmSync(sandbox, { recursive: true, force: true }); });
 
-test('Codex round 1: no copy, no drop: a failed backup, or backups switched off, leaves everything there', () => {
-    fs.writeFileSync(backups, 'in the way'); // no copy can be written, while the database itself can
-    const history = () => sqlite.getDb().prepare('SELECT channel_name FROM channel_history').all().map(r => r.channel_name);
-    assert.deepEqual(history(), ['BBC One'], 'the start whose copy failed kept it');
-    assert.ok(columns('playlist_items').includes('rating'));
-    assert.equal(sqlite.getDb().prepare(`SELECT value FROM meta WHERE key = 'schema_build'`).get().value, require(path.join(sandbox, 'server/version')).build,
-        'though the database is now marked with this build');
-    fs.rmSync(backups);
-    process.env.PIGTV_DB_BACKUPS = '0';
-    assert.deepEqual(sqlite.dropUnused(), []);
-    assert.deepEqual(history(), ['BBC One']);
-    delete process.env.PIGTV_DB_BACKUPS;
+const build = require(path.join(sandbox, 'server/version')).build;
+const recorded = () => sqlite.getDb().prepare(`SELECT value FROM meta WHERE key = 'schema_build'`).get().value;
+const history = () => sqlite.getDb().prepare('SELECT channel_name FROM channel_history').all().map(r => r.channel_name);
+/** Close it and open it as the next start does; `from`: as if that build had it last. */
+const restart = (from = null) => {
+    if (from) sqlite.getDb().prepare(`UPDATE meta SET value = ? WHERE key = 'schema_build'`).run(from);
     sqlite.getDb().close();
-});
-
-const restart = () => {
     for (const id of Object.keys(require.cache)) if (id.startsWith(fs.realpathSync(sandbox))) delete require.cache[id];
     sqlite = require(path.join(sandbox, 'server/db/sqlite'));
-    return sqlite.getDb();
+    sqlite.getDb();
 };
 
-test('the next start takes its own copy, drops them, and keeps every row and every other value', () => {
+test('Codex round 1: no copy, no drop: a failed backup, or backups switched off, leaves everything there', () => {
+    process.env.PIGTV_DB_BACKUPS = '0';
+    assert.deepEqual(history(), ['BBC One'], 'backups are off');
+    delete process.env.PIGTV_DB_BACKUPS;
+    fs.writeFileSync(backups, 'in the way'); // no copy can be written, while the database itself can
+    restart('1135');
+    assert.deepEqual(history(), ['BBC One'], 'the start whose copy failed kept it');
+    assert.ok(columns('playlist_items').includes('rating'));
+    assert.equal(recorded(), '1135', 'and the database is not marked with this build, so the next start tries again');
+    fs.rmSync(backups);
+});
+
+test('the next start takes the copy, drops them, and keeps every row and every other value', () => {
     restart();
+    assert.equal(recorded(), build);
     assert.equal(copies().length, 1);
     const copy = new Database(path.join(backups, copies()[0]), { readonly: true });
     assert.equal(copy.prepare('SELECT channel_name FROM channel_history').get().channel_name, 'BBC One', 'the copy has what went');
@@ -116,30 +120,17 @@ test('the next start takes its own copy, drops them, and keeps every row and eve
     assert.deepEqual(sqlite.dropUnused(), [], 'nothing left for the next start');
 });
 
-test('all or nothing: a column that cannot go leaves the others, and nothing is thrown', () => {
+test('all or nothing: a column that cannot go leaves the others, nothing is thrown, and restarts make no more copies', () => {
     const d = sqlite.getDb();
     d.exec('ALTER TABLE playlist_items ADD COLUMN rating REAL; ALTER TABLE playlist_items ADD COLUMN year TEXT; CREATE INDEX idx_year ON playlist_items(year)');
     assert.deepEqual(sqlite.dropUnused(), [], 'SQLite refuses an indexed column');
     assert.ok(columns('playlist_items').includes('rating') && columns('playlist_items').includes('year'));
-    d.exec('DROP INDEX idx_year');
-    assert.deepEqual(sqlite.dropUnused(), ['playlist_items.rating', 'playlist_items.year'], 'and the next start does it');
-});
-
-test('Codex fix check: a drop that fails at every start never pushes out the copy made before the update', async () => {
-    const d = sqlite.getDb();
-    d.exec('ALTER TABLE playlist_items ADD COLUMN year TEXT; CREATE INDEX idx_year ON playlist_items(year)'); // SQLite refuses to drop it
-    d.prepare(`UPDATE meta SET value = '1135' WHERE key = 'schema_build'`).run();
-    d.close();
     const before = copies();
-    restart().close(); // the update
-    const [original] = copies().filter(f => !before.includes(f));
-    assert.match(original, /-pre-migration(-\d+)?\.db$/);
-    for (let i = 0; i < 3; i++) {
-        await new Promise(r => setTimeout(r, 1050)); // copies are named by the second
-        restart().close();
-    }
-    assert.ok(copies().includes(original), 'the copy made before the update is still there');
-    assert.equal(copies().filter(f => f.includes('-clean-up')).length, 1, 'and the retries keep one copy between them');
-    restart().exec('DROP INDEX idx_year');
-    assert.deepEqual(sqlite.dropUnused(), ['playlist_items.year']);
+    for (let i = 0; i < 4; i++) restart();
+    assert.deepEqual(copies(), before, 'Codex fix check: retries would push the copy made before the update out');
+    sqlite.getDb().exec('DROP INDEX idx_year');
+    assert.deepEqual(sqlite.dropUnused(), [], 'a start that made no copy drops nothing');
+    restart('1136');
+    assert.equal(copies().length, before.length + 1);
+    assert.deepEqual(columns('playlist_items').filter(c => ['rating', 'year'].includes(c)), [], 'a later update does it');
 });
