@@ -1,0 +1,104 @@
+From 966fe99196b3a823f6a3e7eb67280713537ba29e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:16:27 +0000
+Subject: [PATCH 215/215] test: the snapshot baseline has the iPad in landscape
+ (restructure phase 0)
+
+The screenshot suites' landscape iPad pictures came out turned and cut off, so nothing compared that orientation.
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ PigTVUITests/SnapshotBaselineUITests.swift | 30 +++++++++++++++++-----
+ Tools/snapshots.sh                         |  3 ++-
+ 2 files changed, 25 insertions(+), 8 deletions(-)
+
+diff --git a/PigTVUITests/SnapshotBaselineUITests.swift b/PigTVUITests/SnapshotBaselineUITests.swift
+index f06b48b..49d211e 100644
+--- a/PigTVUITests/SnapshotBaselineUITests.swift
++++ b/PigTVUITests/SnapshotBaselineUITests.swift
+@@ -4,7 +4,7 @@ import XCTest
+ // screen (PIGTV_UI_TEST_SCREEN), in light and dark, launched alone and shot once it stops changing. Run on pinned 1.21.0
+ // it is the baseline the move and each rebuilt area must match (Tools/snapshots.sh capture/compare); the comparison is
+ // Tools/snapshot-diff.swift. A screenshot suite (Tools/test.sh VISUAL): it asserts only that each screen launched.
+-// Attachments are named <device>-<screen>-<appearance>[-unsettled]; with PIGTV_SCREENSHOT_DIR also saved as PNGs there.
++// Attachments are named <device>-<screen>-[landscape-]<appearance>[-unsettled]; with PIGTV_SCREENSHOT_DIR also saved as PNGs there.
+ final class SnapshotBaselineUITests: XCTestCase {
+     /// Every fixture screen PigTVApp.root opens (keep in step with it and DesignTestScreen.screens).
+     static let screens = [
+@@ -29,27 +29,29 @@ final class SnapshotBaselineUITests: XCTestCase {
+     }
+ 
+     /// A shot once two in a row are the same (up to `timeout`); `settled` false when the screen kept changing.
+-    private func settledShot(timeout: TimeInterval = 12) -> (XCUIScreenshot, Bool) {
+-        var last = XCUIScreen.main.screenshot()
++    private func settledShot(timeout: TimeInterval = 12, _ take: () -> XCUIScreenshot) -> (XCUIScreenshot, Bool) {
++        var last = take()
+         let deadline = Date().addingTimeInterval(timeout)
+         while Date() < deadline {
+             Thread.sleep(forTimeInterval: 0.8)
+-            let next = XCUIScreen.main.screenshot()
++            let next = take()
+             if next.pngRepresentation == last.pngRepresentation { return (next, true) }
+             last = next
+         }
+         return (last, false)
+     }
+ 
+-    private func shoot(_ screen: String, appearance: String, device: String) {
++    /// `landscape` (iPad): the app's own picture, because the screen's comes out turned and cut off there.
++    private func shoot(_ screen: String, appearance: String, device: String, landscape: Bool = false) {
+         let app = XCUIApplication()
+         app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = screen
+         app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = appearance
+         app.launch()
+         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "\(screen) did not launch")
+         Thread.sleep(forTimeInterval: 1.5)
+-        let (shot, settled) = settledShot()
+-        let name = "\(device)-\(screen)-\(appearance)" + (settled ? "" : "-unsettled")
++        let (shot, settled) = settledShot { landscape ? app.screenshot() : XCUIScreen.main.screenshot() }
++        if landscape { XCTAssertGreaterThan(shot.image.size.width, shot.image.size.height, "\(screen): not a landscape shot") }
++        let name = "\(device)-\(screen)-\(landscape ? "landscape-" : "")\(appearance)" + (settled ? "" : "-unsettled")
+         let attachment = XCTAttachment(screenshot: shot)
+         attachment.name = name
+         attachment.lifetime = .keepAlways
+@@ -67,6 +69,20 @@ final class SnapshotBaselineUITests: XCTestCase {
+     @MainActor
+     func testEveryFixtureScreenDark() { every("dark") }
+ 
++    #if os(iOS)
++    /// The iPad in landscape, as it is mostly held.
++    @MainActor
++    func testEveryFixtureScreenInLandscapeOnIPad() throws {
++        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
++        let device = device
++        XCUIDevice.shared.orientation = .landscapeLeft
++        defer { XCUIDevice.shared.orientation = .portrait }
++        for appearance in ["light", "dark"] {
++            for screen in Self.screens { shoot(screen, appearance: appearance, device: device, landscape: true) }
++        }
++    }
++    #endif
++
+     private func every(_ appearance: String) {
+         #if os(iOS)
+         XCUIDevice.shared.orientation = .portrait
+diff --git a/Tools/snapshots.sh b/Tools/snapshots.sh
+index 6b934d3..383f774 100644
+--- a/Tools/snapshots.sh
++++ b/Tools/snapshots.sh
+@@ -37,7 +37,8 @@ capture() {
+     [ -n "$label" ] || { echo "usage: snapshots.sh capture <label>" >&2; exit 2; }
+     out="$ROOT/$label"
+     rm -rf "$out"; mkdir -p "$out"
+-    visual="$(sed -n 's/^VISUAL="\(.*\)"$/\1/p' Tools/test.sh)"
++    # PIGTV_SNAPSHOT_ONLY: these suites (or Suite/test) instead of all, for a part taken again.
++    visual="${PIGTV_SNAPSHOT_ONLY:-$(sed -n 's/^VISUAL="\(.*\)"$/\1/p' Tools/test.sh)}"
+     [ -n "$visual" ] || { echo "snapshots: no VISUAL list in Tools/test.sh" >&2; exit 1; }
+     echo "commit $(git rev-parse HEAD)$(git diff --quiet HEAD || echo ' (+ uncommitted changes)')" > "$out/devices.txt"
+     status=0
+-- 
+2.43.0
+

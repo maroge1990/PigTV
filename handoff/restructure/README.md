@@ -1,6 +1,6 @@
-# App restructure hand-off (PigTV-Swift, base 8687124)
+# App restructure hand-off (PigTV-Swift, base 8687124; 92711c1 also takes them)
 
-Apply 0200 to 0213 in order with `git am -3` on PigTV-Swift main 8687124.
+Apply 0200 to 0215 in order with `git am -3` on PigTV-Swift main 8687124.
 
 - 0200 to 0205: snapshot harness, dead-code sweep, iOS 26.5 minimum, two test fixes, failed result bundles kept. One full
   `changed` gate on 0205 is reliability run 2.
@@ -13,6 +13,11 @@ Apply 0200 to 0213 in order with `git am -3` on PigTV-Swift main 8687124.
   - `sh Tools/snapshots.sh capture move`, then `compare base-1210 move base-1210b`: any difference is explained or fixed.
   - `python3 Tools/upgrade-check.py 5d1489e <0213>` (1.21.0 to the move; Apple TV, iPhone, iPad; four builds,
     one kept app each). Needs the gate lock.
+
+- 0214 and 0215: the snapshot comparison no longer passes a screen its noise mask hides, and an iPad landscape set. The
+  1.21.0 landscape baseline is still to be taken: 5d1489e with this SnapshotBaselineUITests.swift and snapshots.sh,
+  `PIGTV_SNAPSHOT_DEVICES="ipad13 ipad11" PIGTV_SNAPSHOT_ONLY=SnapshotBaselineUITests/testEveryFixtureScreenInLandscapeOnIPad`,
+  twice. Look at one picture first: upright and whole.
 
 Nothing from 0200 on has been compiled with Xcode or run on a simulator yet, only parsed off the Mac.
 

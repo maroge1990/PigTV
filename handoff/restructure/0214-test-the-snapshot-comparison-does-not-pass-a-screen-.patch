@@ -1,0 +1,93 @@
+From 5afeb94c7b27bf9becc401f040ccd2813616a430 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:15:57 +0000
+Subject: [PATCH 214/215] test: the snapshot comparison does not pass a screen
+ its noise mask hides (restructure phase 0)
+
+Two captures of 1.21.0 differ completely on some iPad 11-inch shots; masking what differs would have passed anything there.
+Such a shot must now match either capture, else it is listed for review. A device that was not captured is one line.
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ Tools/snapshot-diff.swift | 38 +++++++++++++++++++++++++++-----------
+ 1 file changed, 27 insertions(+), 11 deletions(-)
+
+diff --git a/Tools/snapshot-diff.swift b/Tools/snapshot-diff.swift
+index ec9f096..a48a6ed 100644
+--- a/Tools/snapshot-diff.swift
++++ b/Tools/snapshot-diff.swift
+@@ -1,10 +1,12 @@
+ // Restructure phase 0 [R1-M1] (PigTV docs/specs/restructure-plan.md): compares two snapshot sets (Tools/snapshots.sh).
+-//   snapshot-diff <baseline> <candidate> [--noise <baseline-2>] [--channel 8] [--max-fraction 0.0005] [--dilate 6] [--out <dir>]
++//   snapshot-diff <baseline> <candidate> [--noise <baseline-2>] [--channel 8] [--max-fraction 0.0005] [--dilate 6] [--max-masked 0.15]
++//                [--out <dir>]
+ // Each <device>-<screen>-<appearance>.png in <baseline> must be in <candidate> at the same size, and differ in no more than
+ // --max-fraction of its pixels (a pixel differs when a channel moves more than --channel of 255). Pixels that differ between
+ // two captures of the same build (--noise: clocks, live times, a caret) are left out, widened by --dilate points so text
+-// that ticks does not count. A "-unsettled" suffix (the screen never stopped changing) is ignored for the match and noted.
+-// Writes <out>/<name>-diff.png (changes red over a dimmed candidate) for each failure. Exit 0: all match; 1: any differs.
++// that ticks does not count. A shot whose two baselines differ over more than --max-masked of it is not masked (the mask would
++// hide the screen, and pass anything): it must match either baseline, else it is REVIEW, to be looked at. A "-unsettled" suffix (the screen never stopped changing) is ignored for the match and noted.
++// Writes <out>/<name>-diff.png (changes red over a dimmed candidate) for each failure. A baseline folder with no candidate folder is one line. Exit 0: all match; 1: any differs.
+ import CoreGraphics
+ import Foundation
+ import ImageIO
+@@ -106,6 +108,7 @@ let noiseDir = option("--noise")
+ let channel = Int(option("--channel") ?? "8") ?? 8
+ let maxFraction = Double(option("--max-fraction") ?? "0.0005") ?? 0.0005
+ let dilation = Int(option("--dilate") ?? "6") ?? 6
++let maxMasked = Double(option("--max-masked") ?? "0.15") ?? 0.15
+ let outDir = option("--out")
+ guard args.count == 2 else {
+     FileHandle.standardError.write(Data("usage: snapshot-diff <baseline> <candidate> [--noise <dir>] [--channel n] [--max-fraction f] [--dilate px] [--out dir]\n".utf8))
+@@ -113,6 +116,7 @@ guard args.count == 2 else {
+ }
+ let baseline = shots(in: args[0]), candidate = shots(in: args[1]), noise = noiseDir.map(shots(in:)) ?? [:]
+ guard !baseline.isEmpty else { print("snapshot-diff: no baseline shots in \(args[0])"); exit(2) }
++guard !candidate.isEmpty else { print("snapshot-diff: no shots in \(args[1]): this device was not captured"); exit(1) }
+ if let outDir { try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true) }
+ 
+ var failures = 0, unsettled = 0
+@@ -125,16 +129,28 @@ for key in baseline.keys.sorted() {
+         print("SIZE     \(key): \(a.width)x\(a.height) -> \(b.width)x\(b.height)"); failures += 1; continue
+     }
+     var ignore = [Bool](repeating: false, count: a.width * a.height)
+-    if let n = noise[key].flatMap(load), n.width == a.width, n.height == a.height {
+-        ignore = dilate(differing(a, n, threshold: channel), width: a.width, height: a.height, radius: dilation)
++    var changed = differing(a, b, threshold: channel)
++    var masked = 0.0, unstable = false
++    if let n = noise[key].flatMap(load) {
++        if n.width == a.width, n.height == a.height {
++            ignore = dilate(differing(a, n, threshold: channel), width: a.width, height: a.height, radius: dilation)
++            masked = Double(ignore.filter { $0 }.count) / Double(ignore.count)
++        }
++        if masked > maxMasked || n.width != a.width || n.height != a.height {
++            unstable = true
++            ignore = [Bool](repeating: false, count: ignore.count)
++            if n.width == b.width, n.height == b.height {
++                let other = differing(n, b, threshold: channel)
++                if other.filter({ $0 }).count < changed.filter({ $0 }).count { changed = other }
++            }
++        }
+     }
+-    let changed = differing(a, b, threshold: channel)
+-    var count = 0, ignored = 0
+-    for i in 0..<changed.count where changed[i] { if ignore[i] { ignored += 1 } else { count += 1 } }
++    var count = 0
++    for i in 0..<changed.count where changed[i] && !ignore[i] { count += 1 }
+     let fraction = Double(count) / Double(changed.count)
+-    let masked = Double(ignore.filter { $0 }.count) / Double(changed.count)
+-    let line = String(format: "%@ %@: %.4f%% changed (%d px), %.2f%% masked as noise", fraction > maxFraction ? "DIFFERS " : "ok      ",
+-                      key, fraction * 100, count, masked * 100)
++    let verdict = fraction <= maxFraction ? "ok      " : unstable ? "REVIEW  " : "DIFFERS "
++    let line = "\(verdict) \(key): " + String(format: "%.4f%% changed (%d px), ", fraction * 100, count)
++        + (unstable ? "against the nearer of two baselines that differ from each other" : String(format: "%.2f%% masked as noise", masked * 100))
+     print(line)
+     if fraction > maxFraction {
+         failures += 1
+-- 
+2.43.0
+
