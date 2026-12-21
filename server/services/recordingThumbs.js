@@ -49,7 +49,8 @@ const TOUCH_EVERY_MS = 60 * 60 * 1000;
 const GEN = /^[0-9a-f]{8}$/;
 
 let rootOverride = null;
-function root() { return rootOverride || path.join(__dirname, '..', '..', 'data', 'recording-thumbs'); }
+const { RECORDING_THUMBS_DIR } = require('../appRoot');
+function root() { return rootOverride || RECORDING_THUMBS_DIR; }
 const dirFor = (id) => path.join(root(), `rec-${Number(id)}`);
 
 // Test seams.

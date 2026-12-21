@@ -1,0 +1,29 @@
+const path = require('path');
+
+/**
+ * The one anchor for every place the server keeps data, work files, caches and secrets (restructure plan 3.3, R2-H2).
+ *
+ * Modules used to find data/ by counting their own folder's steps up from __dirname, so moving a file to another
+ * depth would have moved its data with it, silently: a fresh empty database, a new signing key (every session signed
+ * out), and a recordings work root that no longer matches the work_dir the engine stored in the database. Every such
+ * root is now a constant here, derived from this file's place alone, and this file stays directly in server/
+ * (test/app-root.test.js holds it there and checks every root resolves to exactly what it did before).
+ *
+ * In the image APP_ROOT is /app, so DATA_DIR is /app/data (the appdata mount). The values are path.join of the same
+ * parts the modules used, so each resolves to the identical string (the recordings work root is stored in the DB).
+ * A test sandbox that copies server/ to <dir>/server gets <dir> as its root, as before.
+ */
+const APP_ROOT = path.join(__dirname, '..');
+const DATA_DIR = path.join(APP_ROOT, 'data');
+
+module.exports = Object.freeze({
+    APP_ROOT,
+    DATA_DIR,
+    PUBLIC_DIR: path.join(APP_ROOT, 'public'),
+    DB_FILE: path.join(DATA_DIR, 'content.db'),
+    AUTH_SECRET_FILE: path.join(DATA_DIR, 'auth-secret'),
+    CRASH_LOG_FILE: path.join(DATA_DIR, 'crashes.jsonl'),
+    LOGOS_DIR: path.join(DATA_DIR, 'logos'),
+    RECORDINGS_WORK_DIR: path.join(DATA_DIR, 'recordings-work'),
+    RECORDING_THUMBS_DIR: path.join(DATA_DIR, 'recording-thumbs'),
+});

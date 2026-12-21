@@ -43,6 +43,9 @@ never require a router. Sport may reach the core through the recording engine, n
   (`/app/data`); back it up before a risky deploy ([`OPERATIONS.md`](OPERATIONS.md)).
 - **Transcode tmpfs** (2 GB, `/app/transcode-cache`): live HLS sessions. **Recordings**: the share mounted at
   `/app/recordings`, plus `data/recordings-work/` for segmented recordings in progress.
+- **Where each root comes from:** every data, work, cache and secret folder under `data/` (and `public/`) is a constant in
+  `server/appRoot.js`, never a module's own `__dirname` steps, so a module can move folder without moving its data
+  (`test/app-root.test.js`). The transcode cache is still `transcode-cache/` under the working directory (`/app` in the image).
 - **Background jobs**: source sync (playlist and guide at 04:30 local and every `epgRefreshInterval` hours from it, a failed
   or held feed retried after 15 min, 1 h and 3 h, and on "Sync now"; #11), a guide-reach check (hourly), provider account checks (startup,
   every 6 h, after a sync), recording scheduler and rules (every 15 min and after each EPG sync), recordings folder health

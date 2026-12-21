@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const fs = require('fs');
-const path = require('path');
+const { DATA_DIR, AUTH_SECRET_FILE } = require('./appRoot');
 
 // Keep one signing key across container rebuilds using the existing data mount.
 // Never fall back to a public key: route authorization depends on this key.
@@ -13,8 +13,8 @@ function loadSecret() {
         return configured;
     }
 
-    const directory = path.join(__dirname, '..', 'data');
-    const filename = path.join(directory, 'auth-secret');
+    const directory = DATA_DIR;
+    const filename = AUTH_SECRET_FILE;
     fs.mkdirSync(directory, { recursive: true });
     try {
         fs.writeFileSync(filename, crypto.randomBytes(48).toString('hex'), { flag: 'wx', mode: 0o600 });

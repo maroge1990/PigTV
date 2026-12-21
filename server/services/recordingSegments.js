@@ -39,6 +39,7 @@ const shareFs = require('./shareFs'); // #8
 const { uniqueFilePathAsync } = require('./recordingNames');
 const { recordings: recordingsDb } = require('../db/recordingsDb');
 const owners = require('./recordingOwners');
+const { RECORDINGS_WORK_DIR } = require('../appRoot'); // stored in recordings.work_dir: must never move
 const { owned, write } = owners; // R4-D2, 0264: recordings being deleted
 
 const SEGMENT_SEC = 4;
@@ -48,7 +49,7 @@ const MOVE_RETRY_MS = 15 * 60 * 1000;
 let workRootOverride = null;
 /** /app/data/recordings-work: beside the database, on the appdata volume. */
 function workRoot() {
-    return workRootOverride || path.join(__dirname, '..', '..', 'data', 'recordings-work');
+    return workRootOverride || RECORDINGS_WORK_DIR;
 }
 function _setWorkRoot(dir) { workRootOverride = dir || null; }
 

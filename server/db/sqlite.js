@@ -1,11 +1,9 @@
 const Database = require('better-sqlite3');
 const { bareChannelId, COMPOSITE } = require('../services/channelIds');
-const path = require('path');
 const fs = require('fs');
 const { isMainThread, workerData } = require('worker_threads');
 
-const dataDir = path.join(__dirname, '..', '..', 'data');
-const dbPath = path.join(dataDir, 'content.db');
+const { DATA_DIR: dataDir, DB_FILE: dbPath } = require('../appRoot');
 
 // Ensure data directory exists
 if (!fs.existsSync(dataDir)) {
