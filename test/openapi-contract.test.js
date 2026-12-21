@@ -33,9 +33,14 @@ const ops = [];
 for (const [p, item] of Object.entries(spec.paths)) {
     for (const m of METHODS) if (item[m]) ops.push({ method: m.toUpperCase(), path: p, pat: pattern(p), op: item[m] });
 }
+// A literal segment of a request (`master.m3u8`) never stands for a parameter: only a template's own `{}` does, or one of
+// the sample values the hand-kept route lists and the stored answers use for ids (round 2: the segment operation must
+// not stand in for a missing playlist operation).
+const SAMPLE = /^(\d+|[0-9a-f]{8,}|abc|some-session-id|e1|seg_0\.ts|init\.mp4|\d+\.jpg|AFL|EPL)$/;
 const segMatch = (specSeg, seg) => {
     if (specSeg === seg) return 2;
     if (!specSeg.includes('{}')) return 0;
+    if (!seg.includes('{}') && !SAMPLE.test(seg)) return 0;
     const re = new RegExp('^' + specSeg.split('{}').map((s) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&')).join('[^/]+') + '$');
     return re.test(seg) ? 1 : 0;
 };
@@ -69,8 +74,10 @@ for (const r of webScan.requests) {
     let queries = r.queries.flatMap((q) => q.split('&').map((kv) => kv.split('=')[0])).filter((q) => q && q !== '{p}');
     // A query built at run time (`?${params}`) names nothing the scan can read: its names are kept by hand.
     if (r.queries.includes('{p}')) {
+        // Per call site (fix check): a second builder of the same path is not covered by the first one's names.
         const kept = extra.webQueries[`${r.method} ${r.path}`];
-        if (!kept) unreadQueries.push(`${r.method} ${r.path} (${r.sites[0]})`);
+        const unexplained = r.sites.filter((site) => !kept || !kept.sites.includes(site));
+        if (unexplained.length) unreadQueries.push(`${r.method} ${r.path} (${unexplained.join(', ')})`);
         else queries = [...queries, ...kept.names];
     }
     webRequests.push({ method: r.method.replace('?', ''), path: r.path, queries, where: r.sites[0] });
@@ -93,48 +100,11 @@ before(() => {
     fs.cpSync(path.join(ROOT, 'server'), path.join(sandbox, 'server'), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(sandbox, 'package.json'));
     fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(sandbox, 'node_modules'), 'junction');
-    const lister = `
-        const fs = require('fs'), path = require('path'), express = require('express');
-        let app = null;
-        express.application.listen = function () { app = this; return { close() {}, on() {} }; };
-        require(path.resolve('server/index.js'));
-        if (!app) throw new Error('server/index.js never called listen()');
-        const index = fs.readFileSync('server/index.js', 'utf8');
-        const mounts = [...index.matchAll(/app\\.use\\(\\s*'(\\/api[^']*)'[\\s\\S]*?\\)\\s*;/g)]
-            .map((m) => ({ at: m[1], mod: (/require\\('\\.\\/routes\\/(\\w+)'\\)/.exec(m[0]) || [])[1] }))
-            .filter((m) => m.mod).map((m) => ({ ...m, router: require(path.resolve('server/routes', m.mod)) }));
-        const out = { routes: [], problems: [], dispatch: {} };
-        const handles = (route, method) => route._handlesMethod ? route._handlesMethod(method) : !!route.methods[method.toLowerCase()];
-        for (const layer of app.router.stack) {
-            if (layer.route) { for (const m of Object.keys(layer.route.methods)) if (m !== '_all') out.routes.push([m.toUpperCase(), layer.route.path]); continue; }
-            if (!layer.handle || !layer.handle.stack) continue;
-            const mount = mounts.find((m) => m.router === layer.handle);
-            if (!mount) { out.problems.push('a router mounted on the app that no app.use(...require(./routes/x)) names'); continue; }
-            if (!layer.match(mount.at + '/x') || layer.path !== mount.at) out.problems.push(mount.mod + ' is not mounted at ' + mount.at);
-            for (const l of layer.handle.stack) {
-                if (l.route) { for (const m of Object.keys(l.route.methods)) if (m !== '_all') out.routes.push([m.toUpperCase(), mount.at + (l.route.path === '/' ? '' : l.route.path)]); }
-                else if (l.handle && l.handle.stack) out.problems.push('a nested router in routes/' + mount.mod + ' cannot be listed');
-            }
-        }
-        for (const m of mounts) if (!app.router.stack.some((l) => l.handle === m.router)) out.problems.push('routes/' + m.mod + ' is named in index.js but not on the app');
-        function dispatch(method, p) {
-            for (const layer of app.router.stack) {
-                if (!layer.match(p)) continue;
-                if (layer.route) { if (handles(layer.route, method)) return layer.route.path; continue; }
-                if (!layer.handle || !layer.handle.stack) continue;
-                const mount = mounts.find((m) => m.router === layer.handle);
-                const sub = p.slice(layer.path.length) || '/';
-                for (const l of layer.handle.stack) if (l.route && l.match(sub) && handles(l.route, method)) return mount.at + (l.route.path === '/' ? '' : l.route.path);
-            }
-            return null;
-        }
-        for (const [method, p] of JSON.parse(process.argv[1])) out.dispatch[method + ' ' + p] = dispatch(method, p.replace(/\\{\\w+\\}/g, 'x1'));
-        fs.writeFileSync(process.argv[2], JSON.stringify(out));
-        process.exit(0);`;
+    const lister = path.join(__dirname, 'helpers/route-lister.js');
     const env = { ...process.env, JWT_SECRET: 'test-only-openapi-signing-key-at-least-32-chars', PIGTV_DB_BACKUPS: '0' };
     // The answer goes to a file: loading index.js logs to stdout.
     const answer = path.join(sandbox, 'routes.json');
-    execFileSync(process.execPath, ['-e', lister, JSON.stringify(ops.map((o) => [o.method, o.path])), answer], { cwd: sandbox, env, stdio: 'ignore' });
+    execFileSync(process.execPath, [lister, JSON.stringify(ops.map((o) => [o.method, o.path])), answer], { cwd: sandbox, env, stdio: 'ignore' });
     const out = JSON.parse(fs.readFileSync(answer, 'utf8'));
     assert.deepEqual(out.problems, [], 'every API route can be listed');
     serverRoutes = out.routes.filter(([, p]) => p.startsWith('/api/'));
@@ -315,6 +285,12 @@ const BRANCHES = [
         body: [{ id: '7', sourceId: 1, name: 'Seven', logo: null, category: '3', tvgId: null, order: 2, stableId: null, number: null, quality: null, now: null, next: null }] },
     { op: 'GET /api/library/guide', status: 200, why: 'guideChannelRow(): an unnumbered channel with no stable identity, last page',
         body: { total: 1, limit: 25, offset: 0, start: 1, end: 2, now: 1, nextCursor: null, channels: [{ id: '7', sourceId: 1, name: 'Seven', logo: null, category: '3', tvgId: null, stableId: null, number: null, quality: null, health: null, programmes: [] }] } },
+    { op: 'GET /api/library/favourites', status: 200, why: 'a measured channel with an unknown frame rate (channelMeasurements: fps null)',
+        body: [{ id: '7', sourceId: 1, name: 'Seven', logo: null, category: '3', tvgId: null, stableId: 's', number: 7, quality: 'HD', measured: { label: '1080', fps: null } }] },
+    { op: 'POST /api/playback/resolve', status: 409, why: 'a recording holds the slot (streamCoordinator: recording-in-progress)',
+        body: { error: 'Provider stream is in use', conflict: { type: 'recording-in-progress', scheduleId: 4, title: 'News', channelName: 'Seven', endsAt: 5, message: 'News is recording', providerId: null }, resolution: 'Repeat with force' } },
+    { op: 'POST /api/playback/resolve', status: 200, why: '#348 placeholder fallback: another feed of the game plays',
+        body: { strategy: 'transcode', url: '/api/transcode/a/master.m3u8', sessionId: 'a', fallback: { reason: 'placeholder', from: { sourceId: 1, id: '7', name: null }, to: { sourceId: 2, id: '9', stableId: null, name: 'Nine' } } } },
     { op: 'GET /api/recordings/{id}/position', status: 200, why: 'a fractional position (stored as REAL)', body: { position_sec: 12.5, watched: false, updated_at: 1 } },
     { op: 'GET /api/recordings', status: 200, why: 'a recording with a fractional position', body: [{ id: 1, title: 'x', position_sec: 12.5, watched: null }] },
     { op: 'POST /api/recordings/schedule', status: 200, why: '#329: the game was already set to record', body: { id: 4, title: 'x', alreadyScheduled: true } },
@@ -334,21 +310,67 @@ test('answers from branches no stored answer covers fit their schemas', () => {
     const resolve = ops.find((x) => x.method === 'POST' && x.path === '/api/playback/resolve');
     const r409 = resolve && responseSchema(resolve, 409);
     if (!r409 || !JSON.stringify(r409.schema).includes('ResolveConflict')) problems.push('resolve 409 is not the typed ResolveConflict');
+    const conflictProps = Object.keys(spec.components.schemas.ResolveConflict?.properties?.conflict?.properties || {});
+    for (const k of ['type', 'message', 'streamId', 'scheduleId', 'title', 'channelName', 'endsAt']) if (!conflictProps.includes(k)) problems.push(`ResolveConflict.conflict.${k} is not typed`);
+    const fb = spec.components.schemas.PlaybackFallback?.properties?.to?.properties || {};
+    for (const k of ['sourceId', 'id', 'stableId']) if (!fb[k]) problems.push(`PlaybackFallback.to.${k} is not typed`);
+    // Fields the server refuses a request without (its 400 texts), so a generated request cannot leave them out (round 2).
+    const needs = { 'POST /api/recordings/scheduled/{id}/move': ['sourceId', 'channelItemId', 'programStart', 'programEnd'],
+        'POST /api/recordings/schedule': ['sourceId', 'channelItemId', 'programStart', 'programEnd'] };
+    for (const [k, fields] of Object.entries(needs)) {
+        const [method, p] = k.split(' ');
+        const req = ops.find((x) => x.method === method && x.path === p)?.op.requestBody?.content?.['application/json']?.schema?.required || [];
+        for (const f of fields) if (!req.includes(f)) problems.push(`${k}: request body does not require ${f}`);
+    }
+    // HEAD sends no body, whatever the GET handler would have (fix check): no HEAD answer may promise one.
+    for (const o of ops.filter((x) => x.method === 'HEAD')) for (const [st, r] of Object.entries(o.op.responses)) if (r.content || r.$ref) problems.push(`HEAD ${o.path} ${st} declares a body`);
     assert.deepEqual(problems, []);
 });
 
-// Codex r1 M9: requireAuth answers 401 with plain text "Unauthorized"; streamAuth (and requireToken) with JSON.
+// Codex r1 M9: requireAuth answers 401 with plain text "Unauthorized"; streamAuth (and requireToken) with JSON; a route
+// behind both can send either.
 test('each 401 is declared as its middleware sends it', () => {
     const problems = [];
     const text = spec.components.responses.Unauthorized, json = spec.components.responses.StreamUnauthorized;
     assert.ok(text && text.content['text/plain'] && !text.content['application/json'], 'Unauthorized is text/plain');
     assert.ok(json && json.content['application/json'], 'StreamUnauthorized is JSON');
     const expect = { 'GET /api/library/guide': 'Unauthorized', 'GET /api/auth/me': 'Unauthorized', 'GET /api/sports/front': 'Unauthorized',
-        'POST /api/playback/resolve': 'StreamUnauthorized', 'GET /api/recordings': 'StreamUnauthorized', 'GET /api/proxy/stream': 'StreamUnauthorized' };
+        'POST /api/playback/resolve': 'StreamUnauthorized', 'GET /api/proxy/stream': 'StreamUnauthorized', 'GET /api/recordings/{id}/media.mp4': 'StreamUnauthorized',
+        // streamAuth on the mount, then the router's requireAuth (fix check M9): either answer
+        'GET /api/recordings': 'EitherUnauthorized', 'POST /api/recordings/scheduled/{id}/move': 'EitherUnauthorized' };
     for (const [k, want] of Object.entries(expect)) {
         const [method, p] = k.split(' ');
         const got = ops.find((x) => x.method === method && x.path === p).op.responses['401'];
         if (!got || got.$ref !== `#/components/responses/${want}`) problems.push(`${k}: 401 is ${got && got.$ref}, not ${want}`);
+    }
+    assert.deepEqual(problems, []);
+});
+
+// Round 2: the Apple inventory says, apart from the spec, how the app calls each route: auth, whether it sends a body,
+// whether it decodes JSON, and which statuses it handles. The spec must keep each, so an operation cannot lose its body,
+// its auth or its decoder (or a status the app recovers on) without this failing. A status the app handles only for
+// older servers, which this server never sends, is noted in api/client-inventory.json appleStatusNotes.
+test('the spec keeps what the Apple app relies on: auth, bodies, JSON answers, handled statuses', () => {
+    const problems = [];
+    for (const r of apple) {
+        const o = find(r.method, r.path);
+        if (!o) continue; // reported above
+        const where = `${r.method} ${r.path}`;
+        const security = o.op.security || spec.security || [];
+        const schemes = new Set(security.flatMap((s) => Object.keys(s)));
+        const auth = r.auth.toLowerCase();
+        if (auth === 'none' && security.length) problems.push(`${where}: the app sends no token, the spec asks for one`);
+        if (auth.includes('bearer header') && !schemes.has('bearer') && !auth.startsWith('none') && !auth.includes('unauthenticated')) problems.push(`${where}: no bearer scheme`);
+        if (auth.includes('token query') && !schemes.has('tokenQuery')) problems.push(`${where}: no token-query scheme`);
+        const sendsBody = r.requestBody && !/^none\b/i.test(r.requestBody);
+        if (sendsBody && !o.op.requestBody?.content?.['application/json']) problems.push(`${where}: the app sends a JSON body, the spec declares none`);
+        const readsJson = !/^(media|data\b|httpurlresponse)/i.test(r.responseType) && !/\(ignored\)/.test(r.responseType);
+        if (readsJson && !Object.entries(o.op.responses).some(([st, resp]) => /^2/.test(st) && responseSchema(o, st) && typed(responseSchema(o, st).schema))) problems.push(`${where}: the app decodes JSON, the spec has no typed JSON success`);
+        const notes = extra.appleStatusNotes[where] || {};
+        for (const st of new Set(r.statusHandling.join(' ').match(/\b[1-5]\d\d\b/g) || [])) {
+            if (!o.op.responses[st] && !notes[st]) problems.push(`${where}: the app handles ${st}, the spec does not declare it`);
+            if (o.op.responses[st] && notes[st]) problems.push(`${where}: ${st} is declared and also noted as never sent`);
+        }
     }
     assert.deepEqual(problems, []);
 });

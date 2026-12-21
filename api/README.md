@@ -15,16 +15,22 @@ inventory. `docs/CLIENT-CONTRACT.md` keeps the meaning, rules and error texts; t
 1. The spec is valid OpenAPI 3.1; every operation has a unique `operationId`, its clients (`x-pigtv-clients`), its
    path parameters and a 2xx answer.
 2. Spec and server agree: every route on the real app (server/index.js loaded with listen() stubbed, its stack walked
-   in order) is an operation and every operation a route; each operation's path, dispatched as Express would, reaches
-   its own route (a literal route shadowed by a parameter route fails).
+   in order by `test/helpers/route-lister.js`) is an operation and every operation a route; each operation's path,
+   dispatched as Express would, reaches its own route (a literal route shadowed by a parameter route, or middleware
+   that ends requests placed ahead of it, fails). A literal path segment never stands for a parameter, except the
+   sample ids the route lists and stored answers use.
 3. Both directions against the clients, with exact methods: every request in the inventories is an operation naming
-   that client, with its query parameters declared (queries built at run time are named in `webQueries`); every
+   that client, with its query parameters declared (queries built at run time are named per call site in `webQueries`); every
    operation naming `web`, `apple` or `apple-legacy` is a request that client makes.
 4. Every golden (`test/golden`) and real-shaped fixture (`test/fixtures/real-shaped`) validates against its
    operation's answer schema, and so do answers from branches no stored answer covers (direct play, a favourites row,
    an unnumbered guide row, a fractional position, duplicate schedule and rule, the resolve 409).
 5. Every JSON answer today's Apple app reads has a typed schema; observed shapes require nothing and allow null.
-6. Each 401 is declared as its middleware sends it: `requireAuth` plain text, `streamAuth` JSON.
+6. Each 401 is declared as its middleware sends it: `requireAuth` plain text, `streamAuth` JSON, either behind both;
+   HEAD answers declare no body.
+7. What the Apple inventory says about each call, independently of the spec: its auth, that it sends a JSON body, that
+   it decodes a JSON answer, and every status it handles (one only older servers send is noted in
+   `client-inventory.json` `appleStatusNotes`).
 
 ## Changing an endpoint
 

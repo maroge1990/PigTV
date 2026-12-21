@@ -539,6 +539,8 @@ paths:
           $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Error"
   /api/devices/pair/pending:
     get:
       operationId: getDevicesPairPending
@@ -1877,7 +1879,7 @@ paths:
                   $ref: "#/components/schemas/Recording"
                 x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/recordings/{id}:
@@ -1903,7 +1905,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Success"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
+        "404":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
   /api/recordings/{id}/compress:
     post:
       operationId: postRecordingsCompress
@@ -1935,7 +1941,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -1974,7 +1980,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2014,7 +2020,7 @@ paths:
           $ref: "#/components/responses/Error"
   /api/recordings/{id}/live/{epoch}/{file}:
     get:
-      operationId: getRecordingsLive
+      operationId: getRecordingsLiveFile
       summary: "Watch while it records: init and segment files (C-L)"
       tags:
         - Recordings
@@ -2127,7 +2133,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/RecordingMarkers"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2197,15 +2203,20 @@ paths:
                 type: integer
               description: The file size in bytes
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          description: Headers only (HEAD sends no body)
+          x-pigtv-no-body: true
         "404":
-          $ref: "#/components/responses/Error"
+          description: Headers only (HEAD sends no body)
+          x-pigtv-no-body: true
         "409":
-          $ref: "#/components/responses/Error"
+          description: Headers only (HEAD sends no body)
+          x-pigtv-no-body: true
         "500":
-          $ref: "#/components/responses/Error"
+          description: Headers only (HEAD sends no body)
+          x-pigtv-no-body: true
         "503":
-          $ref: "#/components/responses/Error"
+          description: Headers only (HEAD sends no body)
+          x-pigtv-no-body: true
   /api/recordings/{id}/playback:
     get:
       operationId: getRecordingsPlayback
@@ -2242,7 +2253,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Preparing"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2285,7 +2296,7 @@ paths:
                   - watched
                 x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2325,7 +2336,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2391,7 +2402,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Preparing"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2402,7 +2413,7 @@ paths:
           $ref: "#/components/responses/Error"
   /api/recordings/{id}/thumbnails/{gen}/{n}.jpg:
     get:
-      operationId: getRecordingsThumbnailsById
+      operationId: getRecordingsThumbnailSheet
       summary: One preview sheet
       tags:
         - Recordings
@@ -2431,7 +2442,18 @@ paths:
             image/jpeg:
               schema: {}
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
+        "404":
+          description: "No such sheet (the generation changed): fetch the manifest again"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
         "500":
           $ref: "#/components/responses/Error"
         "503":
@@ -2464,7 +2486,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Preparing"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2488,7 +2510,7 @@ paths:
                 items: {}
                 x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/recordings/rules:
@@ -2510,7 +2532,7 @@ paths:
                   $ref: "#/components/schemas/RecordingRule"
                 x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
     post:
@@ -2575,7 +2597,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
         "503":
@@ -2614,7 +2636,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2641,7 +2663,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/RuleDeleted"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2710,7 +2732,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "409":
           $ref: "#/components/responses/Error"
         "500":
@@ -2742,7 +2764,7 @@ paths:
                   $ref: "#/components/schemas/ScheduledRecording"
                 x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/recordings/scheduled/{id}:
@@ -2779,9 +2801,25 @@ paths:
               schema:
                 $ref: "#/components/schemas/ScheduledRecording"
         "400":
-          $ref: "#/components/responses/Error"
+          description: Minutes out of range
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
+        "404":
+          description: No upcoming or running schedule with that id
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Started, or the change would end it now
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           $ref: "#/components/responses/Error"
     delete:
@@ -2806,7 +2844,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/ScheduleCancelResult"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
+        "404":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
   /api/recordings/scheduled/{id}/cancel:
     post:
       operationId: postRecordingsScheduledCancel
@@ -2830,7 +2872,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ScheduledRecording"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "409":
           $ref: "#/components/responses/Error"
         "410":
@@ -2859,7 +2901,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ScheduledRecording"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2902,7 +2944,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
         "409":
           $ref: "#/components/responses/Error"
         "410":
@@ -2939,7 +2981,9 @@ paths:
                 channelItemId:
                   type: string
                 stableId:
-                  type: string
+                  type:
+                    - string
+                    - "null"
                 channelName:
                   type: string
                 channelLogo:
@@ -2951,6 +2995,8 @@ paths:
               required:
                 - sourceId
                 - channelItemId
+                - programStart
+                - programEnd
       responses:
         "200":
           description: OK
@@ -2958,8 +3004,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScheduledRecording"
+        "400":
+          description: A bad target
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "401":
-          $ref: "#/components/responses/StreamUnauthorized"
+          $ref: "#/components/responses/EitherUnauthorized"
+        "404":
+          description: No upcoming schedule with that id
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Recording, finished, ended, or the target channel is gone: nothing changes"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           $ref: "#/components/responses/Error"
   /api/settings:
@@ -3490,7 +3554,7 @@ paths:
           $ref: "#/components/responses/Error"
   /api/sources/{id}/test:
     post:
-      operationId: postSourcesTest
+      operationId: postSourcesTestById
       tags:
         - Admin
       x-pigtv-clients:
@@ -3645,7 +3709,7 @@ paths:
           $ref: "#/components/responses/Error"
   /api/sources/test:
     post:
-      operationId: postSourcesTestById
+      operationId: postSourcesTest
       tags:
         - Admin
       x-pigtv-clients:
@@ -3837,8 +3901,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SportFollows"
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Error"
   /api/sports/front:
     get:
       operationId: getSportsFront
@@ -4092,8 +4160,12 @@ paths:
           content:
             application/json:
               schema: {}
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Error"
   /api/sports/preferences:
     get:
       operationId: getSportsPreferences
@@ -4112,8 +4184,18 @@ paths:
                 $ref: "#/components/schemas/SportsPreferences"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: "The sports dashboard is off: hide the setting"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
-          $ref: "#/components/responses/Error"
+          description: An error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
     put:
       operationId: putSportsPreferences
       summary: "Change them (revision must match: 409 otherwise)"
@@ -4144,8 +4226,32 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SportsPreferences"
+        "400":
+          description: Invalid preferences
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: The sports dashboard is off
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Changed elsewhere (stale revision): read again"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: An error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/sports/preview:
     get:
       operationId: getSportsPreview
@@ -4212,8 +4318,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Success"
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Error"
   /api/sports/upcoming:
     get:
       operationId: getSportsUpcoming
@@ -4339,7 +4449,7 @@ paths:
           $ref: "#/components/responses/Error"
   /api/transcode/{sessionId}/{segment}:
     get:
-      operationId: getTranscode
+      operationId: getTranscodeSegment
       summary: A transcode segment (named in the playlist)
       tags:
         - Media
@@ -4554,13 +4664,17 @@ components:
             - "null"
           description: "C-G: 'ok' | 'flaky' | 'blank' | null; guide, search and /channels only"
         measured:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             label:
               type: string
             fps:
-              type: number
-          description: "D-65: only where the channel was measured"
+              type:
+                - number
+                - "null"
+          description: "D-65: only where the channel was measured; fps null when the frame rate is unknown"
         nameKey:
           type: string
         now:
@@ -6503,7 +6617,8 @@ components:
         reason:
           type: string
         warm: {}
-        fallback: {}
+        fallback:
+          $ref: "#/components/schemas/PlaybackFallback"
         info:
           anyOf:
             - $ref: "#/components/schemas/ProbeInfo"
@@ -6567,6 +6682,50 @@ components:
         phases: {}
       required:
         - event
+    PlaybackFallback:
+      type: object
+      description: "#348: the requested channel sends the provider placeholder; another feed of the live game plays. Clients update their guide, favourites and next resolve to `to`."
+      properties:
+        reason:
+          type: string
+          description: placeholder
+        from:
+          type: object
+          properties:
+            sourceId:
+              type: integer
+            id:
+              type: string
+            name:
+              type:
+                - string
+                - "null"
+          required:
+            - sourceId
+            - id
+        to:
+          type: object
+          properties:
+            sourceId:
+              type: integer
+            id:
+              type: string
+            stableId:
+              type:
+                - string
+                - "null"
+            name:
+              type:
+                - string
+                - "null"
+          required:
+            - sourceId
+            - id
+            - stableId
+      required:
+        - reason
+        - from
+        - to
     Preparing:
       type: object
       properties:
@@ -7237,21 +7396,45 @@ components:
           type: string
         conflict:
           type: object
+          description: "viewer-in-progress: streamId, lastActiveSec; recording-in-progress: scheduleId, title, channelName, endsAt (when the recording stops)"
           properties:
             type:
               type: string
+              description: viewer-in-progress | recording-in-progress
             message:
               type: string
             streamId:
-              type: string
+              type:
+                - string
+                - "null"
             lastActiveSec:
-              type: number
+              type:
+                - number
+                - "null"
             scheduleId:
-              type: integer
+              type:
+                - integer
+                - "null"
             title:
-              type: string
+              type:
+                - string
+                - "null"
+            channelName:
+              type:
+                - string
+                - "null"
+            endsAt:
+              type:
+                - integer
+                - "null"
+            providerId:
+              type:
+                - integer
+                - string
+                - "null"
           required:
             - type
+            - message
       required:
         - error
         - conflict
@@ -9745,6 +9928,15 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    EitherUnauthorized:
+      description: JSON from streamAuth (no or bad token), or plain text "Unauthorized" with no JSON Content-Type from the router's requireAuth (a query token without a bearer header)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+        text/plain:
+          schema:
+            type: string
     Error:
       description: An error
       content:

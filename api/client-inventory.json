@@ -146,7 +146,7 @@
         "search"
       ],
       "sites": [
-        "public/js/api.js:139"
+        "public/js/api.js:143"
       ],
       "why": "params array joined into the URL"
     },
@@ -159,7 +159,7 @@
         "category"
       ],
       "sites": [
-        "public/js/api.js:158"
+        "public/js/api.js:162"
       ],
       "why": "x"
     },
@@ -174,9 +174,37 @@
         "unlinked"
       ],
       "sites": [
-        "public/js/api.js:113"
+        "public/js/api.js:120"
       ],
       "why": "x"
+    }
+  },
+  "appleStatusNotes": {
+    "GET /api/library/search": {
+      "404": "older servers only (the route was missing); this server never sends it"
+    },
+    "GET /api/playback/conflict": {
+      "404": "older servers only (the route was missing); this server never sends it"
+    },
+    "DELETE /api/playback/{sessionId}": {
+      "404": "the app treats it as already released; this server answers 200 for an unknown session"
+    },
+    "PUT /api/recordings/scheduled/{id}": {
+      "300": "not a status: the app caps the server's message at 300 characters",
+      "405": "older servers only (the route was missing); this server never sends it"
+    },
+    "POST /api/recordings/scheduled/{id}/cancel": {
+      "404": "older servers only (no cancel route); this server answers 410 for a gone schedule"
+    },
+    "POST /api/recordings/scheduled/{id}/choose/checked": {
+      "404": "older servers only (no checked route); this server answers 410 for a gone schedule"
+    },
+    "GET /api/recordings/{id}/thumbnails": {
+      "403": "the app's generic handling; this route never answers 403",
+      "429": "the app's generic handling; this route never answers 429"
+    },
+    "GET /api/sports/upcoming": {
+      "404": "older servers only (the route was missing); this server never sends it"
     }
   }
 }
