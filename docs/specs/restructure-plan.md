@@ -404,7 +404,7 @@ batch. The brief names which applies; the coordinator tells Mark before a review
 2. DECIDED 21 Dec: OpenAPI spec as the contract source, generated Swift client and web types.
 3. GitHub Actions macOS runners for parallel checks, MacBook keeps the push gate (recommended: trial in phase 0, then
    decide; Mac mini only if it fails).
-4. Server to TypeScript by domain via Node type stripping (recommended yes, after the contract).
+4. DECIDED 21 Dec 08:03Z (Mark): full TypeScript, by domain, via Node type stripping (pilot first).
 5. Minimum OS: keep iOS 17 / tvOS 26.5, or raise iOS to 18 (simpler Observation and navigation; depends on his
    devices). Recommended: raise only if every household iPhone/iPad runs 18+.
 6. TestFlight route during the restructure (Mac first, Cloud fallback; offered).
