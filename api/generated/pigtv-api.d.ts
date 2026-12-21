@@ -2896,8 +2896,6 @@ export interface components {
             force?: boolean;
             audioEncode?: boolean;
             eventId?: string;
-            /** @description Refused for the Apple apps' playback; kept for older web pages */
-            url?: string;
         };
         RuleAnswer: components["schemas"]["RecordingRule"] & {
             /** @description How many schedules the rule made at once */

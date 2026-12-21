@@ -7456,9 +7456,6 @@ components:
           type: boolean
         eventId:
           type: string
-        url:
-          type: string
-          description: Refused for the Apple apps' playback; kept for older web pages
     RuleAnswer:
       allOf:
         - $ref: "#/components/schemas/RecordingRule"
