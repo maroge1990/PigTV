@@ -258,8 +258,7 @@ into its end-state target is its own commit with the source and build checks.
   starts on the candidate-written state and passes too). **Production then starts the candidate only by that
   digest** (`ghcr.io/maroge1990/pigtv@sha256:...`, or an immutable SHA tag verified to resolve to it), set in the
   Unraid template instead of `:latest`; the running digest is checked before the release is accepted. No `:latest`
-  deploys during the restructure: [OP-3] this overrides Mark's D-58 choice, so it is OPEN decision 9 for him (the
-  plan's recommendation); decided before phase 5 starts. If he keeps `:latest`, a
+  deploys during the restructure: [OP-3] this overrides Mark's D-58 choice, so it was decision 9 for him: DECIDED 21 Dec 08:05Z, by digest. If he keeps `:latest`, a
   release is accepted only once the running digest after his Force Update is verified equal to the rehearsed candidate
   digest (residual risk: a newer image could start first; then roll back to the retained digest). [OP-4] Phase 0 rehearses
   on the Unraid rig: pasting a digest into the template, starting it, and rolling back to the previous digest. The previous digest is kept for rollback until the next release is accepted.
@@ -415,6 +414,6 @@ batch. The brief names which applies; the coordinator tells Mark before a review
 7. Live smoke: recordings and page loads only (recommended), or add the server smoke admission mode later for a live
    play.
 8. App version for the post-move build (2.0.0 recommended).
-9. Server deploys during the restructure: by rehearsed digest only, no `:latest` (recommended; overrides D-58 for
-   the restructure; Claude gives the exact string per release, Mark pastes it in the Unraid template), or keep
-   `:latest` and accept unrehearsed releases. Also whether to return to `:latest` afterwards.
+9. DECIDED 21 Dec 08:05Z (Mark): server deploys during the restructure by the exact rehearsed image ID (digest) only,
+   no `:latest` (overrides D-58 for the restructure; Claude gives the exact string per release, Mark pastes it in the
+   Unraid template). Whether to return to `:latest` afterwards: decided at phase 6.
