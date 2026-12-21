@@ -20,6 +20,9 @@ The restructure **replicates today's behaviour** in a new shape. It is not a red
   plan itself is reviewed by Codex before work starts.
 - **DECIDED: test with real data**: real server responses and real recording clips as fixtures, plus a live smoke run
   per TestFlight candidate (section 6).
+- **DECIDED (Mark, 21 Dec 07:24Z): guiding rule for every remaining choice:** invest time now so future work is easier
+  and faster; prefer the long-term option.
+- **DECIDED (Mark, 21 Dec 07:24Z): decision 2 = one OpenAPI spec, Swift client and web types generated from it.**
 - Unchanged rules: one Mac lane (coordinator orders it); Mac gate before every push to main; `Refs #n`, never `Fixes`;
   build numbers in commit subjects; capture-before-changing on the playback path; never log or return a provider URL,
   password or token; questions to Mark one at a time, three options, one recommended.
@@ -365,7 +368,7 @@ batch. The brief names which applies; the coordinator tells Mark before a review
 | Remote Control drop-outs stall overnight runs | Watchdog check-ins (existing), nohup jobs with done markers |
 
 ## 10. Open decisions for Mark (one at a time)
-2. OpenAPI spec as the contract source, generated Swift client and web types (recommended yes).
+2. DECIDED 21 Dec: OpenAPI spec as the contract source, generated Swift client and web types.
 3. GitHub Actions macOS runners for parallel checks, MacBook keeps the push gate (recommended: trial in phase 0, then
    decide; Mac mini only if it fails).
 4. Server to TypeScript by domain via Node type stripping (recommended yes, after the contract).
