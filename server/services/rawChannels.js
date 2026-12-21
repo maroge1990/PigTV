@@ -17,7 +17,6 @@
 const { getDb } = require('../db/sqlite');
 
 const SUMMARY_TTL_MS = 3600e3;
-let revision = 0; // moves whenever stored rows change (channelLinks.copyIndex reads the names)
 let summaryCache = null; // #129: { at, rows } of archiveSummary
 const { redact } = require('../redact');
 
@@ -55,12 +54,10 @@ function replaceAll(sourceId, rows) {
         for (const r of rows) insert.run(sourceId, r.streamId, r.name, r.epg, r.category, now, r.archiveDays || 0);
     })();
     summaryCache = null;
-    revision++;
 }
 
 function removeFor(sourceId) {
     summaryCache = null;
-    revision++;
     return getDb().prepare('DELETE FROM provider_raw_channels WHERE source_id = ?').run(sourceId).changes;
 }
 
@@ -75,6 +72,13 @@ function loadMap(sourceId) {
         map.set(String(r.stream_id), { name: r.name, epg: r.epg_channel_id, category: r.category_name });
     }
     return map;
+}
+
+/** One stream's raw row ({ name, epg, category }), or null when it is not known (one read by primary key). */
+function rowOf(sourceId, streamId) {
+    const r = getDb().prepare('SELECT name, epg_channel_id, category_name FROM provider_raw_channels WHERE source_id = ? AND stream_id = ?')
+        .get(Number(sourceId), String(streamId));
+    return r ? { name: r.name, epg: r.epg_channel_id, category: r.category_name } : null;
 }
 
 /**
@@ -127,4 +131,4 @@ function archiveSummary(now = Date.now()) {
     return rows.map(r => ({ ...r }));
 }
 
-module.exports = { currentRevision: () => revision, toRows, replaceAll, removeFor, count, loadMap, fetchFor, fetchMissing, archiveSummary, archiveDaysOf };
+module.exports = { toRows, replaceAll, removeFor, count, loadMap, rowOf, fetchFor, fetchMissing, archiveSummary, archiveDaysOf };
