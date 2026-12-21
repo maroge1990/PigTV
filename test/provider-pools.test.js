@@ -44,7 +44,10 @@ const setAccount = (sourceId, maxConnections) => sqlite.getDb().prepare(
 ).run(sourceId, maxConnections, Date.now());
 const clearAccounts = () => sqlite.getDb().prepare('DELETE FROM provider_accounts').run();
 const recordingOn = (providerId, id = 70) => ({ id, title: 'The News', channel_name: 'ABC', program_end: Date.now() + 3600000, post_buffer_min: 2, source_id: A.id, providerId });
-const due = (id, title = 'Match') => ({ id, title, channel_name: 'Fox Sports 505', program_start: Date.now() + 60000, program_end: Date.now() + 3600000, pre_buffer_min: 0 });
+// One clock reading for every airing: a prompt is keyed on program_start, so two due() calls for the same schedule
+// must agree to the millisecond (a tick between them made the answer-timeout test ask afresh, flaky on CI).
+const AIRS_AT = Date.now() + 60000;
+const due = (id, title = 'Match') => ({ id, title, channel_name: 'Fox Sports 505', program_start: AIRS_AT, program_end: Date.now() + 3600000, pre_buffer_min: 0 });
 
 // Only the primary (backups disabled): today's setup.
 async function singleProvider() {

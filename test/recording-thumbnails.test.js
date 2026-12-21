@@ -1282,7 +1282,7 @@ test('completion runs: playback during a final budget pass that cannot fit is no
         if (p !== X) return fs.rmSync(p, { recursive: true, force: true });
         tried = true; thumbs.foreground(); throw Object.assign(new Error('busy'), { code: 'EBUSY' }); // fails, as playback begins
     });
-    setBehaviour({ sheets: 4, bytes: 450 * 1024, delayMs: 300 });
+    setBehaviour({ sheets: 4, bytes: 450 * 1024, delayMs: 2500 }); // ffmpeg outlasts a loaded runner's late test step: the folder must exist before the final budget pass
     const r = await wantedRecording();
     assert.equal(await thumbs.processCompleted(), r.id);
     await until(() => starts().length === 1, 'its ffmpeg runs');
