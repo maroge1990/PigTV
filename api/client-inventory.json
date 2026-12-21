@@ -137,20 +137,25 @@
       "why": "API.request's own fetch (public/js/api.js): each call through it is listed at its call site"
     }
   ],
-  "webQueries": {
-    "GET /api/library/channels": {
+  "webQueries": [
+    {
+      "method": "GET",
+      "path": "/api/library/channels",
+      "site": "public/js/api.js:143",
+      "fragment": "params.join('&')",
       "names": [
         "limit",
         "offset",
         "category",
         "search"
       ],
-      "sites": [
-        "public/js/api.js:143"
-      ],
-      "why": "params array joined into the URL"
+      "why": "API.library.channels(): a params array joined into the URL"
     },
-    "GET /api/library/guide": {
+    {
+      "method": "GET",
+      "path": "/api/library/guide",
+      "site": "public/js/api.js:162",
+      "fragment": "params.join('&')",
       "names": [
         "start",
         "end",
@@ -158,12 +163,13 @@
         "cursor",
         "category"
       ],
-      "sites": [
-        "public/js/api.js:162"
-      ],
-      "why": "x"
+      "why": "API.library.guide(): a params array joined into the URL"
     },
-    "GET /api/links": {
+    {
+      "method": "GET",
+      "path": "/api/links",
+      "site": "public/js/api.js:120",
+      "fragment": "params.join('&')",
       "names": [
         "offset",
         "limit",
@@ -173,12 +179,9 @@
         "search",
         "unlinked"
       ],
-      "sites": [
-        "public/js/api.js:120"
-      ],
-      "why": "x"
+      "why": "API.links.list(): a params array joined into the URL; empty filters are left out"
     }
-  },
+  ],
   "appleStatusNotes": {
     "GET /api/library/search": {
       "404": "older servers only (the route was missing); this server never sends it"

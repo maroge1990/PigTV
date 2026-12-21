@@ -7425,7 +7425,7 @@ components:
                 - "null"
             endsAt:
               type:
-                - integer
+                - number
                 - "null"
             providerId:
               type:

@@ -65,6 +65,20 @@ const clientsOf = (o) => o.op['x-pigtv-clients'] || [];
 const queryNames = (o) => new Set((o.op.parameters || []).filter((p) => p.in === 'query').map((p) => p.name));
 
 // ---- the requests each client makes
+const sourceLines = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n');
+// The `?${expr}` and `&${expr}` pieces at a call site, and the `name=` pieces written by the function that holds it (from the nearest
+// line above that opens a function, at most 20 lines up).
+function queryBuilders(site) {
+    const [file, n] = site.split(':');
+    return [...sourceLines(file)[n - 1].matchAll(/[?&]\$\{([^}]*)\}/g)].map((m) => m[1]);
+}
+function queryNamesWritten(site) {
+    const [file, n] = site.split(':');
+    const lines = sourceLines(file);
+    let from = n - 1;
+    while (from > Math.max(0, n - 21) && !/=>\s*\{\s*$/.test(lines[from])) from--;
+    return new Set(lines.slice(from, n).join('\n').match(/(?<=['"`])\w+(?==)/g) || []);
+}
 const webRequests = [], unreadQueries = [];
 for (const r of webScan.requests) {
     if (extra.webIgnore.some((i) => i.method === r.method && i.path === r.path)) continue;
@@ -72,13 +86,23 @@ for (const r of webScan.requests) {
     // explains every one of its call sites (Codex r1 M8: never a whole path, which would hide a real GET elsewhere).
     if (r.method === 'GET?' && r.sites.every((site) => extra.web.some((e) => pattern(e.path) === pattern(r.path) && e.sites.includes(site)))) continue;
     let queries = r.queries.flatMap((q) => q.split('&').map((kv) => kv.split('=')[0])).filter((q) => q && q !== '{p}');
-    // A query built at run time (`?${params}`) names nothing the scan can read: its names are kept by hand.
-    if (r.queries.includes('{p}')) {
-        // Per call site (fix check): a second builder of the same path is not covered by the first one's names.
-        const kept = extra.webQueries[`${r.method} ${r.path}`];
-        const unexplained = r.sites.filter((site) => !kept || !kept.sites.includes(site));
-        if (unexplained.length) unreadQueries.push(`${r.method} ${r.path} (${unexplained.join(', ')})`);
-        else queries = [...queries, ...kept.names];
+    // A query built at run time (`?${params}`) names nothing the scan can read: its names are kept by hand, one entry
+    // per builder (fix check 2): the call site, the builder's own text, and the names. Each builder on the line must
+    // have its entry, and the entry's names must be exactly the `name=` pieces its function writes.
+    if (r.queries.some((q) => q.split('&').includes('{p}'))) {
+        const kept = [];
+        for (const site of r.sites) {
+            const builders = queryBuilders(site);
+            for (const fragment of builders) {
+                const e = extra.webQueries.find((q) => q.method === r.method && q.path === r.path && q.site === site && q.fragment === fragment);
+                if (!e) { unreadQueries.push(`${r.method} ${r.path} (${site}): no webQueries entry for ?\${${fragment}}`); continue; }
+                const written = queryNamesWritten(site);
+                if ([...e.names].sort().join() !== [...written].sort().join()) unreadQueries.push(`${r.method} ${r.path} (${site}): names ${e.names} but the builder writes ${[...written]}`);
+                kept.push(...e.names);
+            }
+            if (!builders.length) unreadQueries.push(`${r.method} ${r.path} (${site}): no ?\${...} builder on that line`);
+        }
+        queries = [...queries, ...kept];
     }
     webRequests.push({ method: r.method.replace('?', ''), path: r.path, queries, where: r.sites[0] });
 }
@@ -92,8 +116,9 @@ const legacyRequests = appleRoutes.map(([method, route]) => ({ method, path: rou
 // loaded with listen() stubbed, so nothing starts; its app's stack is then walked in order (Codex r1 M7):
 //  - every router mounted on it must be one of the `app.use('<path>', ..., require('./routes/x'))` mounts, at that
 //    path, and hold only routes and plain middleware (a nested router could not be listed, and fails);
-//  - each operation's path, with its parameters filled in, is dispatched as Express would (first matching layer in
-//    order), and must reach that operation's own route: a literal route shadowed by a parameter route fails here.
+//  - each operation's path, with its parameters filled in, is requested from the running app with every route's own
+//    handlers swapped for a marker (route-lister.js), and must reach that operation's own route: a literal route
+//    shadowed by a parameter route, or middleware that ends one method before its route, fails here.
 let sandbox, serverRoutes, dispatched;
 before(() => {
     sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-openapi-')));
@@ -287,8 +312,8 @@ const BRANCHES = [
         body: { total: 1, limit: 25, offset: 0, start: 1, end: 2, now: 1, nextCursor: null, channels: [{ id: '7', sourceId: 1, name: 'Seven', logo: null, category: '3', tvgId: null, stableId: null, number: null, quality: null, health: null, programmes: [] }] } },
     { op: 'GET /api/library/favourites', status: 200, why: 'a measured channel with an unknown frame rate (channelMeasurements: fps null)',
         body: [{ id: '7', sourceId: 1, name: 'Seven', logo: null, category: '3', tvgId: null, stableId: 's', number: 7, quality: 'HD', measured: { label: '1080', fps: null } }] },
-    { op: 'POST /api/playback/resolve', status: 409, why: 'a recording holds the slot (streamCoordinator: recording-in-progress)',
-        body: { error: 'Provider stream is in use', conflict: { type: 'recording-in-progress', scheduleId: 4, title: 'News', channelName: 'Seven', endsAt: 5, message: 'News is recording', providerId: null }, resolution: 'Repeat with force' } },
+    { op: 'POST /api/playback/resolve', status: 409, why: 'a recording holds the slot (streamCoordinator: recording-in-progress; its stop time can be fractional)',
+        body: { error: 'Provider stream is in use', conflict: { type: 'recording-in-progress', scheduleId: 4, title: 'News', channelName: 'Seven', endsAt: 1766300400.5, message: 'News is recording', providerId: null }, resolution: 'Repeat with force' } },
     { op: 'POST /api/playback/resolve', status: 200, why: '#348 placeholder fallback: another feed of the game plays',
         body: { strategy: 'transcode', url: '/api/transcode/a/master.m3u8', sessionId: 'a', fallback: { reason: 'placeholder', from: { sourceId: 1, id: '7', name: null }, to: { sourceId: 2, id: '9', stableId: null, name: 'Nine' } } } },
     { op: 'GET /api/recordings/{id}/position', status: 200, why: 'a fractional position (stored as REAL)', body: { position_sec: 12.5, watched: false, updated_at: 1 } },
@@ -356,16 +381,37 @@ test('the spec keeps what the Apple app relies on: auth, bodies, JSON answers, h
         const o = find(r.method, r.path);
         if (!o) continue; // reported above
         const where = `${r.method} ${r.path}`;
+        // Auth (fix check 2): each way the app authenticates must be one requirement on its own. A requirement that
+        // names two schemes needs both at once, which the app never sends. A token sent to an open route is ignored.
         const security = o.op.security || spec.security || [];
-        const schemes = new Set(security.flatMap((s) => Object.keys(s)));
-        const auth = r.auth.toLowerCase();
-        if (auth === 'none' && security.length) problems.push(`${where}: the app sends no token, the spec asks for one`);
-        if (auth.includes('bearer header') && !schemes.has('bearer') && !auth.startsWith('none') && !auth.includes('unauthenticated')) problems.push(`${where}: no bearer scheme`);
-        if (auth.includes('token query') && !schemes.has('tokenQuery')) problems.push(`${where}: no token-query scheme`);
+        const alone = (scheme) => security.some((s) => Object.keys(s).length === 1 && scheme in s);
+        const anonymous = !security.length || security.some((s) => !Object.keys(s).length);
+        const ways = r.auth.toLowerCase().split(';').map((w) => w.trim());
+        for (const w of ways) {
+            if (/^none\b/.test(w) || /unauthenticated/.test(w)) { if (!anonymous) problems.push(`${where}: the app sends no token (${w}), the spec asks for one`); }
+            else if (/^bearer header/.test(w)) { if (!alone('bearer') && !anonymous) problems.push(`${where}: no requirement of the bearer header alone`); }
+            else if (/^token query/.test(w)) { if (!alone('tokenQuery') && !anonymous) problems.push(`${where}: no requirement of the token query alone`); }
+            else problems.push(`${where}: unknown auth "${w}"`);
+        }
         const sendsBody = r.requestBody && !/^none\b/i.test(r.requestBody);
         if (sendsBody && !o.op.requestBody?.content?.['application/json']) problems.push(`${where}: the app sends a JSON body, the spec declares none`);
+        // JSON per status (fix check 2): the statuses the app decodes (`(200)`, `(202)`, `on 200`) each answer typed JSON;
+        // with none named, every success the spec declares does, other than 204 and an answer marked bodyless.
         const readsJson = !/^(media|data\b|httpurlresponse)/i.test(r.responseType) && !/\(ignored\)/.test(r.responseType);
-        if (readsJson && !Object.entries(o.op.responses).some(([st, resp]) => /^2/.test(st) && responseSchema(o, st) && typed(responseSchema(o, st).schema))) problems.push(`${where}: the app decodes JSON, the spec has no typed JSON success`);
+        if (readsJson) {
+            const named = [...r.responseType.matchAll(/(?:\(|\bon )([1-5]\d\d)\)?/g)].map((m) => m[1]);
+            const empty = [...r.responseType.matchAll(/\bnil on ([1-5]\d\d)/g)].map((m) => m[1]);
+            const decoded = named.length ? named.filter((st) => !empty.includes(st))
+                : Object.keys(o.op.responses).filter((st) => /^2/.test(st) && st !== '204' && !o.op.responses[st]['x-pigtv-no-body']);
+            if (!decoded.length) problems.push(`${where}: the app decodes JSON, the spec has no success to decode`);
+            for (const st of decoded) {
+                const rs = responseSchema(o, st);
+                if (!rs || !typed(rs.schema)) problems.push(`${where}: the app decodes JSON from ${st}, the spec has no typed JSON there`);
+                const other = Object.keys((o.op.responses[st]?.$ref ? spec.components.responses[o.op.responses[st].$ref.split('/').pop()] : o.op.responses[st])?.content || {}).filter((t) => t !== 'application/json');
+                if (other.length) problems.push(`${where}: ${st} may also answer ${other.join(', ')}, which the app cannot decode`);
+            }
+            for (const st of empty) if (o.op.responses[st]?.content) problems.push(`${where}: the app expects no body on ${st}, the spec declares one`);
+        }
         const notes = extra.appleStatusNotes[where] || {};
         for (const st of new Set(r.statusHandling.join(' ').match(/\b[1-5]\d\d\b/g) || [])) {
             if (!o.op.responses[st] && !notes[st]) problems.push(`${where}: the app handles ${st}, the spec does not declare it`);

@@ -1,6 +1,6 @@
 'use strict';
 // Run by test/openapi-contract.test.js in a sandbox copy of server/ (cwd): loads server/index.js with listen() stubbed,
-// then writes the app's API routes, in stack order, and where each given operation path dispatches, to argv[3].
+// then writes the app's API routes, in stack order, and the route each given operation path reaches, to argv[3].
 // argv[2]: JSON [[method, '/api/path/{param}'], ...].
 
 const fs = require('fs'), path = require('path'), express = require('express');
@@ -16,7 +16,6 @@ const mounts = fs.readdirSync('server/routes').filter((f) => f.endsWith('.js')).
     return m ? { at: m[1], mod, router: require(path.resolve('server/routes', mod)) } : null;
 }).filter(Boolean);
 const out = { routes: [], problems: [], dispatch: {} };
-const handles = (route, method) => route._handlesMethod ? route._handlesMethod(method) : !!route.methods[method.toLowerCase()];
 for (const layer of app.router.stack) {
     if (layer.route) { for (const m of Object.keys(layer.route.methods)) if (m !== '_all') out.routes.push([m.toUpperCase(), layer.route.path]); continue; }
     if (!layer.handle || !layer.handle.stack) continue;
@@ -29,30 +28,38 @@ for (const layer of app.router.stack) {
     }
 }
 for (const m of mounts) if (!app.router.stack.some((l) => l.handle === m.router)) out.problems.push('routes/' + m.mod + ' is named in index.js but not on the app');
-// Middleware that never calls next() ends every request it matches (the /api 404 fallback does): reaching one
-// first is a dispatch to it, not past it (fix check M7). Error handlers (four arguments) never see a request.
-const terminal = (l) => {
-    if (l.handle.length >= 4) return false;
-    const src = Function.prototype.toString.call(l.handle);
-    const next = (/^[^(]*\(\s*\w+\s*,\s*\w+\s*,\s*(\w+)/.exec(src) || [])[1];
-    if (!next) return true;
-    return !new RegExp('\\b' + next + '\\b').test(src.slice(src.indexOf(next) + next.length));
-};
-function dispatch(method, p) {
+// Where each operation's path dispatches is asked of the real app (fix check 2 M7): a middleware that ends one method and
+// passes another, or that answers before a route, is seen as Express runs it. After a first-run admin is made with the
+// real handlers, every route's own handlers (route-level middleware included) are swapped for a marker that names the
+// route and ends the request; everything mounted before a route (app and router middleware, mount auth) runs as it
+// would in production. Each operation is then requested with the admin's token, as a bearer header and as ?token=,
+// and a JSON body for anything but GET and HEAD. No route handler runs, so no provider is touched.
+async function realDispatch(list) {
+    const http = require('http');
+    const server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const setup = await fetch(base + '/api/auth/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'owner', password: 'a-long-enough-password' }) });
+    const token = (await setup.json()).token;
+    if (!token) out.problems.push('the sandbox admin could not be made (' + setup.status + ')');
+    const mark = (route, full) => { for (const l of route.stack) l.handle = (req, res) => { res.set('x-pigtv-route', full); res.status(299).end(); }; };
     for (const layer of app.router.stack) {
-        if (!layer.match(p)) continue;
-        if (layer.route) { if (handles(layer.route, method)) return layer.route.path; continue; }
-        if (!layer.handle || !layer.handle.stack) { if (terminal(layer)) return 'middleware ' + (layer.name || 'anonymous'); continue; }
-        const mount = mounts.find((m) => m.router === layer.handle);
-        const sub = p.slice(layer.path.length) || '/';
-        for (const l of layer.handle.stack) {
-            if (!l.match(sub)) continue;
-            if (l.route) { if (handles(l.route, method)) return mount.at + (l.route.path === '/' ? '' : l.route.path); continue; }
-            if (!l.handle.stack && terminal(l)) return 'middleware ' + (l.name || 'anonymous') + ' in routes/' + mount.mod;
-        }
+        if (layer.route) { mark(layer.route, layer.route.path); continue; }
+        const mount = layer.handle && layer.handle.stack && mounts.find((m) => m.router === layer.handle);
+        if (mount) for (const l of layer.handle.stack) if (l.route) mark(l.route, mount.at + (l.route.path === '/' ? '' : l.route.path));
     }
-    return null;
+    for (const [method, p] of list) {
+        const url = base + p.replace(/\{\w+\}/g, 'x1') + '?token=' + encodeURIComponent(token || '');
+        const body = method === 'GET' || method === 'HEAD' ? undefined : '{}';
+        const r = await fetch(url, { method, redirect: 'manual', body,
+            headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) } });
+        await r.arrayBuffer().catch(() => {});
+        out.dispatch[method + ' ' + p] = r.headers.get('x-pigtv-route') || ('no route: answered ' + r.status + ' before one');
+    }
+    await new Promise((r) => server.close(r));
 }
-for (const [method, p] of JSON.parse(process.argv[2])) out.dispatch[method + ' ' + p] = dispatch(method, p.replace(/\{\w+\}/g, 'x1'));
-fs.writeFileSync(process.argv[3], JSON.stringify(out));
-process.exit(0);
+realDispatch(JSON.parse(process.argv[2])).catch((e) => out.problems.push('dispatch failed: ' + e.message)).finally(() => {
+    fs.writeFileSync(process.argv[3], JSON.stringify(out));
+    process.exit(0);
+});
