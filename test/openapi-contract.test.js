@@ -310,7 +310,10 @@ test('observed shapes require nothing and refuse no null', () => {
         const obs = observed || node['x-pigtv-shape'] === 'observed';
         if (obs && Array.isArray(node.required) && node.required.length) problems.push(`${where}: required ${node.required.join(', ')}`);
         if (obs && node.properties) for (const [k, v] of Object.entries(node.properties)) {
-            const allowsNull = !Object.keys(v).length || [].concat(v.type || []).includes('null') || (v.anyOf || []).some((x) => x.type === 'null');
+            // A reference allows null when its component's own type list does (the form the Swift generator keeps).
+            const target = v.$ref && spec.components.schemas[v.$ref.split('/').pop()];
+            const allowsNull = !Object.keys(v).length || [].concat(v.type || []).includes('null') || (v.anyOf || []).some((x) => x.type === 'null')
+                || (target && [].concat(target.type || []).includes('null'));
             if (!allowsNull) problems.push(`${where}.${k}: not nullable`);
         }
         for (const [k, v] of Object.entries(node)) if (v && typeof v === 'object') walk(v, `${where}/${k}`, obs && k !== '$ref');
@@ -443,6 +446,19 @@ test('the spec keeps what the Apple app relies on: auth, bodies, JSON answers, h
         }
     }
     assert.deepEqual(problems, []);
+});
+
+// swift-openapi-generator (PigAPI) drops a property whose schema is `anyOf`/`oneOf` with a `{type: 'null'}` branch
+// ("Schema null is not supported"), so the Swift client could not read it. Null goes in a `type` list instead: on the
+// property, or on a component used only where null is allowed.
+test('no schema spells null as a union branch, which the Swift generator drops', () => {
+    const found = [];
+    (function walk(n, where) {
+        if (!n || typeof n !== 'object') return;
+        for (const k of ['anyOf', 'oneOf']) if (Array.isArray(n[k]) && n[k].some((x) => x && x.type === 'null')) found.push(where);
+        for (const [k, v] of Object.entries(n)) walk(v, `${where}/${k}`);
+    })(spec, '#');
+    assert.deepEqual(found, []);
 });
 
 // Plan 3.1: the web's types are generated from the spec and committed (api/generated/pigtv-api.d.ts, read later by

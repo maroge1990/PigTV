@@ -1685,9 +1685,7 @@ paths:
           content:
             application/json:
               schema:
-                anyOf:
-                  - $ref: "#/components/schemas/RecordingPrompt"
-                  - type: "null"
+                $ref: "#/components/schemas/RecordingPrompt"
         "401":
           $ref: "#/components/responses/StreamUnauthorized"
         "500":
@@ -4706,9 +4704,7 @@ components:
             - boolean
             - "null"
         counts:
-          anyOf:
-            - $ref: "#/components/schemas/SportPageCounts"
-            - type: "null"
+          $ref: "#/components/schemas/SportPageCounts"
         lead:
           type:
             - object
@@ -5291,9 +5287,7 @@ components:
             - boolean
             - "null"
         counts:
-          anyOf:
-            - $ref: "#/components/schemas/SportPageCounts"
-            - type: "null"
+          $ref: "#/components/schemas/SportPageCounts"
         drivers:
           type:
             - array
@@ -5620,9 +5614,7 @@ components:
         - type: object
           properties:
             programmes:
-              anyOf:
-                - $ref: "#/components/schemas/GuideProgrammes"
-                - type: "null"
+              $ref: "#/components/schemas/GuideProgrammes"
           required:
             - programmes
     GuidePage:
@@ -5673,7 +5665,9 @@ components:
         - total
       x-pigtv-shape: observed
     GuideProgrammes:
-      type: array
+      type:
+        - array
+        - "null"
       items:
         type: object
         properties:
@@ -5724,9 +5718,7 @@ components:
             - boolean
             - "null"
         counts:
-          anyOf:
-            - $ref: "#/components/schemas/SportPageCounts"
-            - type: "null"
+          $ref: "#/components/schemas/SportPageCounts"
         following:
           type:
             - string
@@ -6140,9 +6132,7 @@ components:
             - boolean
             - "null"
         counts:
-          anyOf:
-            - $ref: "#/components/schemas/SportPageCounts"
-            - type: "null"
+          $ref: "#/components/schemas/SportPageCounts"
         offSeason: {}
         periods:
           type:
@@ -6620,13 +6610,9 @@ components:
         fallback:
           $ref: "#/components/schemas/PlaybackFallback"
         info:
-          anyOf:
-            - $ref: "#/components/schemas/ProbeInfo"
-            - type: "null"
+          $ref: "#/components/schemas/ProbeInfo"
         provider:
-          anyOf:
-            - $ref: "#/components/schemas/ProviderOnResolve"
-            - type: "null"
+          $ref: "#/components/schemas/ProviderOnResolve"
       required:
         - strategy
         - url
@@ -6742,7 +6728,9 @@ components:
         - status
       x-pigtv-shape: observed
     ProbeInfo:
-      type: object
+      type:
+        - object
+        - "null"
       properties:
         aacLabelBlocked:
           type:
@@ -6852,7 +6840,9 @@ components:
         - width
       x-pigtv-shape: observed
     ProviderOnResolve:
-      type: object
+      type:
+        - object
+        - "null"
       properties:
         failover:
           type:
@@ -7190,7 +7180,9 @@ components:
         - position_sec
         - watched
     RecordingPrompt:
-      type: object
+      type:
+        - object
+        - "null"
       description: A recording about to need this viewer's provider slot (viewer conflict)
       properties:
         scheduleId:
@@ -8542,9 +8534,7 @@ components:
             - boolean
             - "null"
         counts:
-          anyOf:
-            - $ref: "#/components/schemas/SportPageCounts"
-            - type: "null"
+          $ref: "#/components/schemas/SportPageCounts"
         events:
           type:
             - array
@@ -9621,7 +9611,9 @@ components:
         - results
       x-pigtv-shape: observed
     SportPageCounts:
-      type: object
+      type:
+        - object
+        - "null"
       properties:
         finished:
           type:

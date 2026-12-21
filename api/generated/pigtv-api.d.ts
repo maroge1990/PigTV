@@ -2211,7 +2211,7 @@ export interface components {
         };
         CricketPage: {
             available?: boolean | null;
-            counts?: components["schemas"]["SportPageCounts"] | null;
+            counts?: components["schemas"]["SportPageCounts"];
             lead?: {
                 breakLabel?: string | null;
                 card?: string | null;
@@ -2341,7 +2341,7 @@ export interface components {
         };
         F1Page: {
             available?: boolean | null;
-            counts?: components["schemas"]["SportPageCounts"] | null;
+            counts?: components["schemas"]["SportPageCounts"];
             drivers?: {
                 name?: string | null;
                 team?: string | null;
@@ -2413,7 +2413,7 @@ export interface components {
             } | null;
         };
         GuideChannel: components["schemas"]["Channel"] & {
-            programmes: components["schemas"]["GuideProgrammes"] | null;
+            programmes: components["schemas"]["GuideProgrammes"];
         };
         GuidePage: {
             channels?: components["schemas"]["GuideChannel"][] | null;
@@ -2434,10 +2434,10 @@ export interface components {
             live?: boolean | null;
             startTime?: number | null;
             title?: string | null;
-        }[];
+        }[] | null;
         LeaguePage: {
             available?: boolean | null;
-            counts?: components["schemas"]["SportPageCounts"] | null;
+            counts?: components["schemas"]["SportPageCounts"];
             following?: string | null;
             league?: string | null;
             offSeason?: {
@@ -2533,7 +2533,7 @@ export interface components {
         };
         NFLPage: {
             available?: boolean | null;
-            counts?: components["schemas"]["SportPageCounts"] | null;
+            counts?: components["schemas"]["SportPageCounts"];
             offSeason?: unknown;
             periods?: components["schemas"]["SportPagePeriod"][] | null;
             season?: {
@@ -2648,8 +2648,8 @@ export interface components {
             reason?: string;
             warm?: unknown;
             fallback?: components["schemas"]["PlaybackFallback"];
-            info?: components["schemas"]["ProbeInfo"] | null;
-            provider?: components["schemas"]["ProviderOnResolve"] | null;
+            info?: components["schemas"]["ProbeInfo"];
+            provider?: components["schemas"]["ProviderOnResolve"];
         };
         /** @description A player event for the status page and diagnostics (never a URL) */
         PlaybackEvent: {
@@ -2724,14 +2724,14 @@ export interface components {
             videoOk?: boolean | null;
             videoRange?: unknown;
             width?: number | null;
-        };
+        } | null;
         ProviderOnResolve: {
             failover?: boolean | null;
             id?: number | null;
             name?: string | null;
             role?: string | null;
             via?: string | null;
-        };
+        } | null;
         /** @description C-K: a provider whose licence ends within 7 days (or has ended) */
         ProviderReminder: {
             id?: number | string;
@@ -2818,7 +2818,7 @@ export interface components {
             startsAt: number;
             startsInSec?: number;
             programEnd?: number;
-        };
+        } | null;
         RecordingRule: {
             channelId?: string | null;
             channelName?: string | null;
@@ -3157,7 +3157,7 @@ export interface components {
         };
         SportEventsPage: {
             available?: boolean | null;
-            counts?: components["schemas"]["SportPageCounts"] | null;
+            counts?: components["schemas"]["SportPageCounts"];
             events?: {
                 bouts?: {
                     card?: string | null;
@@ -3398,7 +3398,7 @@ export interface components {
             finished?: number | null;
             live?: number | null;
             toCome?: number | null;
-        };
+        } | null;
         SportPagePeriod: {
             end?: number | null;
             key?: string | null;
@@ -5057,7 +5057,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecordingPrompt"] | null;
+                    "application/json": components["schemas"]["RecordingPrompt"];
                 };
             };
             401: components["responses"]["StreamUnauthorized"];
