@@ -71,7 +71,6 @@ test('1143: a logo with its usual file only is served from it, and other sizes w
         const url = 'http://logos.invalid/usual.png', at = 'http://127.0.0.1:' + server.address().port + '/api/logo/' + cache.keyForUrl(url);
         globalThis.fetch = async (u, o) => { if (String(u).startsWith('http://127.0.0.1')) return real(u, o); if (u) asked.push(String(u)); throw new Error('no network'); };
         const usual = (await real(at)).status, full = (await real(at + '?size=full')).status, before = asked.length;
-        load('routes/logo')._resetFetches();
         cache.applyLogoCache([{ logo: url }]);
         await real(at + '?size=full');
         return { usual, full, before, asked };`);

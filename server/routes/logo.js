@@ -306,6 +306,11 @@ function startNext() {
  * all gone away is dropped before it starts. `queue` 96: what 6 slots serve in 8 s at about half a second a logo.
  */
 function fetchShared(req, res, row) {
+    if (!row.url) { // 1144: waiting to be listed again (sqlite.js relistLogos): not a failure to remember
+        const err = new Error('this logo has no address yet');
+        err.code = 'RECENT_FAILURE';
+        return Promise.reject(err);
+    }
     const until = failures.get(row.key);
     if (until !== undefined) {
         if (until > Date.now()) {
