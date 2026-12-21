@@ -26,9 +26,22 @@ test('generator keeps shape and drops what is not allowlisted or real', () => {
     assert.equal(j[0].id, 1);
     assert.ok(!('password' in j[0]) && !('host' in j[0]) && !('stream' in j[0]));
     for (const s of ['Rogers', 'Secret', 'Collingwood', '7731', 'hunter2', 'provider', '192.168']) assert.ok(!text.includes(s), s);
+    assert.equal(j[0].image, '/api/logo/00000000000000000000000000000002', 'an /api/ path keeps its leading slash');
     assert.match(j[0].title, /\s$/, 'trailing-space edge case kept');
     assert.equal(j[0].start, 1793487300000 + Date.parse('2026-11-01T00:00:00Z') - Date.parse('2026-12-21T07:00:00Z'));
     assert.match(r.stderr, /dropped keys.*host.*password|dropped keys.*password.*stream/);
+});
+
+test('an id-keyed map keeps its entries under remapped ids', () => {
+    const c2 = path.join(tmp, 'cap2'), o2 = path.join(tmp, 'out-map');
+    fs.mkdirSync(c2);
+    fs.writeFileSync(path.join(c2, 'page.json'), JSON.stringify({ teams: { 4242: { name: 'Collingwood Magpies' }, 9191: { name: 'Carlton Blues' } } }));
+    fs.writeFileSync(path.join(c2, 'page.meta.json'), JSON.stringify({ method: 'GET', path: '/api/sports/pages/league/AFL', status: 200, capturedAt: '2026-12-21T07:00:00Z' }));
+    assert.equal(run(gen, '--captures', c2, '--out', o2).status, 0);
+    const text = fs.readFileSync(path.join(o2, 'page.json'), 'utf8'), j = JSON.parse(text);
+    assert.equal(Object.keys(j.teams).length, 2);
+    for (const s of ['4242', '9191', 'Collingwood', 'Carlton']) assert.ok(!text.includes(s), s);
+    assert.equal(run(check, o2, '--captures', c2).status, 0);
 });
 
 test('strict mode fails on an unknown key', () => {

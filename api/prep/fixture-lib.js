@@ -52,7 +52,7 @@ class Sanitizer {
         if (ISO.test(s)) return new Date(Date.parse(s) + this.delta).toISOString().replace(/\.000Z$/, 'Z');
         if (/^https?:\/\//i.test(s) || /^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return `https://example.invalid/${key || 'u'}/${this.id('u' + s)}`;
         if (s.startsWith('/api/')) {
-            return s.split('?')[0].split('/').map((seg) => (/^[0-9a-f]{16,}$/i.test(seg) ? this.id(seg).toString(16).padStart(32, '0') : /^\d+$/.test(seg) ? String(this.id(seg)) : /^[A-Za-z0-9_.-]{1,40}$/.test(seg) ? seg : 'seg')).join('/');
+            return s.split('?')[0].split('/').map((seg) => (/^[0-9a-f]{16,}$/i.test(seg) ? this.id(seg).toString(16).padStart(32, '0') : /^\d+$/.test(seg) ? String(this.id(seg)) : /^[A-Za-z0-9_.-]{0,40}$/.test(seg) ? seg : 'seg')).join('/');
         }
         if (/^\d+$/.test(s) && /(^id$|Id$|_id$|^item_id$)/.test(key)) return String(this.id(s));
         if (/^[A-Za-z0-9_-]*$/.test(s) && /(^id$|Id$|_id$)/.test(key)) return `id-${this.id(s)}`;
@@ -74,6 +74,8 @@ class Sanitizer {
         if (v && typeof v === 'object') {
             const o = {};
             for (const [k, x] of Object.entries(v)) {
+                // an id-keyed map (all-digit keys): the key is an id, remapped like any other, never copied
+                if (/^\d+$/.test(k)) { o[String(this.id(k))] = this.walk(x, key); continue; }
                 if (!this.allowed.has(k)) { this.dropped.add(k); continue; }
                 o[k] = this.walk(x, k);
             }

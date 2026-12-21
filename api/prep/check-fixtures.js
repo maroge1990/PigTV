@@ -25,8 +25,19 @@ if (capDir) {
     const real = new Set();
     const walk = (v, k) => { if (Array.isArray(v)) v.forEach((x) => walk(x, k)); else if (v && typeof v === 'object') for (const [kk, x] of Object.entries(v)) walk(x, kk); else if (typeof v === 'string' && v.length >= 5 && !(KEEP_STRING_KEYS.has(k) && /^[A-Za-z0-9_.\- ]{1,32}$/.test(v))) real.add(v); };
     for (const f of fs.readdirSync(capDir)) if (f.endsWith('.json') && !f.endsWith('.meta.json')) walk(JSON.parse(fs.readFileSync(path.join(capDir, f), 'utf8')), '');
-    const all = present.map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
-    for (const s of real) if (all.includes(JSON.stringify(s).slice(1, -1))) problems.push(`a real capture string appears in the fixtures (${s.length} chars, starts "${s.slice(0, 3)}...")`);
+    // Fixture string values, minus the ones kept by design (an enum or public sport name under a KEEP key). Keys are
+    // not scanned: the generator copies only allowlisted key names, and remaps id-keyed maps.
+    const values = new Set(), keys = new Set();
+    const collect = (v, k) => { if (Array.isArray(v)) v.forEach((x) => collect(x, k)); else if (v && typeof v === 'object') for (const [kk, x] of Object.entries(v)) keys.add(kk), collect(x, /^\d+$/.test(kk) ? k : kk); else if (typeof v === 'string' && !(KEEP_STRING_KEYS.has(k) && /^[A-Za-z0-9_.\- ]{1,32}$/.test(v))) values.add(v); };
+    for (const f of present) if (f.endsWith('.json') && f !== 'MANIFEST.json') collect(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')), '');
+    const hexish = /^[0-9a-f]{1,8}$/i; // a colour or short code: only an exact match counts, not a piece of a generated id
+    // A real value that is also a schema key name (a table column list such as played/points) is not data, and synthetic
+    // text starts with its key name, so it would match every synthetic value under that key.
+    for (const s of real) {
+        if (keys.has(s)) continue;
+        const hit = hexish.test(s) ? values.has(s) : [...values].some((v) => v.includes(s));
+        if (hit) problems.push(`a real capture string appears in the fixtures (${s.length} chars, starts "${s.slice(0, 3)}...")`);
+    }
 }
 if (problems.length) { console.error('REFUSED:\n- ' + problems.join('\n- ')); process.exit(1); }
 console.log(`ok: ${present.length} files pass (${capDir ? 'including leak scan against captures' : 'no capture scan'})`);
