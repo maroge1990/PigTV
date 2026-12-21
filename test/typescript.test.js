@@ -34,11 +34,15 @@ test('server TypeScript is .mts only: one module format, never left to detection
 });
 
 // A worker or child entry point may need its launch context (workerData, an IPC channel) at load, so it is only parsed
-// with --check here; its own tests launch it. Entry points are known by name, not by parsing their callers: every one
-// is called <name>Worker or <name>Child (all of today's are), and only those skip the load check. A worker named
-// otherwise fails the load check loudly (rename it); a library cannot be downgraded to a syntax check by accident.
+// with --check here; its own tests launch it. An entry point is called <name>Worker or <name>Child (all of today's are).
+// Any doubt sends a file to the load check, which fails loudly, never to the weaker syntax check.
+// Both must hold to skip the load check: the name, and a module in server/ that resolves the file to start it. So an
+// unlaunched library named ...Worker is still required, and a launched file named otherwise fails loudly (rename it).
 const ENTRY = /(Worker|Child)\.mts$/;
-const isEntry = (f) => ENTRY.test(f);
+const launched = new Set(walk(SERVER).filter((x) => /\.(js|mts)$/.test(x)).flatMap((f) =>
+    [...fs.readFileSync(f, 'utf8').matchAll(/(?:require|import\.meta)\.resolve\(\s*['"](\.\/[\w.-]+)['"]\s*[,)]/g)]
+        .map((m) => path.join(path.dirname(f), m[1]))));
+const isEntry = (f) => ENTRY.test(f) && launched.has(f);
 
 test('every worker and child entry point the server starts is named <name>Worker or <name>Child', () => {
     // What a module hands to new Worker()/fork()/spawn(), it require.resolve()s (test/app-root.test.js): a check on the
