@@ -126,6 +126,8 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   position the server resolves for it). A `POST` answers 200 only once the favourite exists; another favourite still
   recorded at that position from before a reorder is moved to where its own channel is now. Without `stableId` (the
   Apple apps today) the bare id is used exactly as before.
+- `POST /api/playback/resolve` names a channel, `sourceId` + `channelId`; without both it answers **400** `{error}`. Since
+  1136 a `url` in the body is not read (no client sent one).
 - `POST /api/playback/resolve` may also carry the channel's `stableId` (Codex r8, #377; optional, additive) next to
   `sourceId` + `channelId`. With it the server plays the channel that has that identity in its own lineup **now** (the
   client's `channelId` may be a position from before a reorder), or answers **404**

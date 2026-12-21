@@ -329,7 +329,7 @@ test('1082: a late decline from a viewer whose stream has ended declines nothing
 
 // ---------------------------------------------------------------- plumbing --
 
-test('resolve: a channel play carries its source as providerId; a bare url carries null (the primary pool)', async () => {
+test('resolve: a channel play carries its source as providerId', async () => {
     sqlite.getDb().prepare('INSERT OR IGNORE INTO devices (id, user_id, name, platform, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run('tv', String(userId), 'tv', 'test', Date.now(), Date.now());
     const t = jwt.sign({ id: userId, username: 'owner', role: 'admin', deviceId: 'tv' }, process.env.JWT_SECRET, { expiresIn: '1h' });
@@ -339,10 +339,6 @@ test('resolve: a channel play carries its source as providerId; a bare url carri
     assert.equal((await post({ sourceId: A.id, channelId: '505' })).status, 200);
     assert.equal(resolveCalls[0].providerId, A.id);
     assert.deepEqual(coordinator.activeStreams().map(s => s.providerId), [A.id]);
-
-    assert.equal((await post({ url: 'http://provider.invalid/live/9.ts' })).status, 200);
-    assert.equal(resolveCalls[1].providerId, null);
-    assert.deepEqual(coordinator.activeStreams().map(s => s.providerId), [null], 'its own earlier stream was replaced in the same (primary) pool');
 });
 
 test('listActive exposes each recording\'s providerId (its schedule\'s source until P7 chooses)', () => {
