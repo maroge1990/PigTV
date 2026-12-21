@@ -489,8 +489,8 @@ test('#377: a postponed game keeps its rule until its new date, which is then bo
 
 // #377: postponed once its recording had begun: the rule's hit on that recording (nothing of the game in it) held the new
 // date back for good.
-// Codex round 1: seen by the recorder's tick too: the collector may hear the new date before the rules' next pass.
-for (const [n, seen] of [[377, 'the rules\' pass'], [378, 'the recorder\'s tick']]) test(`#377: a game postponed after its recording began is booked again for its new date (seen by ${seen})`, async () => {
+// Codex rounds 1 and 2: the collector may hear the new date before the rules' or the recorder's next look.
+for (const [n, seen] of [[377, 'the rules\' pass'], [378, 'the collector alone']]) test(`#377: a game postponed after its recording began is booked again for its new date (seen by ${seen})`, async () => {
     const rules = load('services/recordingRules');
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
     const gid = `espn:australian-football/afl:${n}`, old = NOW + 47 * H, moved = NOW + 69 * H;
@@ -506,7 +506,7 @@ for (const [n, seen] of [[377, 'the rules\' pass'], [378, 'the recorder\'s tick'
     const off = game(gid, 'AFL', old, a, b);
     off.snapshot = { ...off.snapshot, state: 'postponed' };
     dashboard.store().ingest([off], Date.now() - 2000);
-    if (n === 377) await rules.evaluate(); else rules.checkOffGames();
+    if (n === 377) await rules.evaluate(); // 378: nothing looks between the two (Codex round 2)
     dashboard.store().ingest([game(gid, 'AFL', moved, a, b)], Date.now() - 1000);
     ins.run('ff2', source.id, moved, moved + 3 * H, `AFL: ${a} v ${b}`, '["Sport"]', 8, null);
     sportsEvents.reset();
@@ -570,17 +570,48 @@ test('#377: a game called off while its recording gets ready is not started, and
     assert.equal(s?.rule_id, made.id);
     try {
         assert.equal(engine._startStillWanted(s), true);
-        dashboard.store().ingest([g('postponed')], Date.now() - 2000);
-        assert.equal(engine._startStillWanted(s), false, 'the start under way stops');
         d.exec("CREATE TRIGGER stop_377 BEFORE DELETE ON recording_rule_hits BEGIN SELECT RAISE(ABORT, 'cut off'); END");
+        dashboard.store().ingest([g('postponed')], Date.now() - 2000); // the store acts on it at once, and is cut off
         assert.throws(() => rules.checkOffGames(), /cut off/);
+        assert.equal(engine._startStillWanted(s), false, 'the start under way stops');
         const cut = scheduled.getById(s.id);
         assert.deepEqual([cut.status, cut.rule_id], ['scheduled', made.id], 'cut off half way: as it was, so the next tick does it');
         d.exec('DROP TRIGGER stop_377');
-        assert.equal(rules.checkOffGames(), 1);
+        assert.equal(engine._startStillWanted(s), false);
         assert.equal(scheduled.getById(s.id).status, 'cancelled');
         assert.equal(d.prepare('SELECT COUNT(*) AS n FROM recording_rule_hits WHERE schedule_id = ?').get(s.id).n, 0);
     } finally { d.exec('DROP TRIGGER IF EXISTS stop_377'); rules.remove(made.id); }
+});
+
+// Codex round 2 on 1142: a rule made from the catalogue names no league of its own, so once nobody followed it the new date
+// was never read; and an older build (a rollback) deleted the waiting rule for good.
+test('#377: a postponed game\'s rule keeps its league read, and comes back after a rollback', async (t) => {
+    const rules = load('services/recordingRules'), fixtures = load('services/sportsFixtures'), d = sqlite.getDb(), store = dashboard.store();
+    const gid = 'espn:soccer/eng.fa:740020', DAY = 24 * H, old = Date.now() + 30 * H;
+    const g = (state) => { const x = game(gid, 'FA Cup', old, 'Luton', 'Wrexham'); return { ...x, snapshot: { ...x.snapshot, state } }; };
+    prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
+    store.ingest([g('scheduled')], Date.now() - 2000);
+    const made = (await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gid })).body;
+    assert.equal(d.prepare('SELECT game_league FROM recording_rules WHERE id = ?').get(made.id).game_league, null);
+    store.ingest([g('postponed')], Date.now() - 1000);
+    store.prune(old + 10 * DAY);
+    assert.equal(store.game(gid), null);
+    assert.equal(fixtures.neededLeagues(undefined, { now: old + 10 * DAY }).has('FA Cup'), true, 'the rule alone keeps its league read');
+    // the older build: spent by the old date, deleted; then this build starts again
+    d.prepare('DELETE FROM recording_rules WHERE id = ?').run(made.id);
+    delete require.cache[path.join(sandbox, 'server/services/recordingRules.js')];
+    const again = load('services/recordingRules');
+    again.checkOffGames();
+    const back = d.prepare('SELECT * FROM recording_rules WHERE game_id = ?').all(gid);
+    assert.equal(back.length, 1);
+    assert.deepEqual([back[0].kind, back[0].enabled, back[0].created_by, back[0].game_league, Boolean(back[0].postponed_at)], ['game', 1, user.id, 'FA Cup', true]);
+    again.checkOffGames();
+    assert.equal(d.prepare('SELECT COUNT(*) AS n FROM recording_rules WHERE game_id = ?').get(gid).n, 1, 'once');
+    // removed here, it stays removed
+    again.remove(back[0].id);
+    delete require.cache[path.join(sandbox, 'server/services/recordingRules.js')];
+    load('services/recordingRules').checkOffGames();
+    assert.equal(d.prepare('SELECT COUNT(*) AS n FROM recording_rules WHERE game_id = ?').get(gid).n, 0);
 });
 
 // Codex round 2 on 1.4.3 (medium): a team schedule check the deadline cut short refused the rule as unknown (400). Now a
