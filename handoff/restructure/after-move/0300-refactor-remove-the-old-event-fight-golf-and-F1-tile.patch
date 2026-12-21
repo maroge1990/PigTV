@@ -1,0 +1,893 @@
+From 7c2f68e5928b0bfe66dddfee4cbaaeaec68f52b3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 23:20:42 +0000
+Subject: [PATCH] refactor: remove the old event, fight, golf and F1 tile
+ layouts behind '#if true' (audit S1)
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ PigKit/Sources/PigKit/PageState.swift         |   6 -
+ PigKit/Sources/PigKit/SportEventsModels.swift |  25 --
+ PigKit/Sources/PigKit/SportEventsViews.swift  | 294 ------------------
+ PigKit/Sources/PigKit/SportFixtureView.swift  |  30 --
+ PigKit/Sources/PigKit/SportMotorModels.swift  |  16 -
+ PigKit/Sources/PigKit/SportMotorViews.swift   | 229 --------------
+ PigKit/Sources/PigKit/SportPageParts.swift    |  17 -
+ PigTVTests/PageStateTests.swift               |   3 +-
+ PigTVTests/SportEventsTests.swift             |  33 +-
+ PigTVTests/SportMotorTests.swift              |   7 -
+ 10 files changed, 3 insertions(+), 657 deletions(-)
+
+diff --git a/PigKit/Sources/PigKit/PageState.swift b/PigKit/Sources/PigKit/PageState.swift
+index 19e14ec..e5f8beb 100644
+--- a/PigKit/Sources/PigKit/PageState.swift
++++ b/PigKit/Sources/PigKit/PageState.swift
+@@ -238,12 +238,6 @@ nonisolated enum PageWords {
+     }
+     static let seeAllSports = "See all sports"
+ 
+-    /// A fixture league with no rounds.
+-    static func noRoundsTitle(_ label: String) -> String { "No \(label) games listed" }
+-    static func noRoundsText(_ label: String) -> String { "The scores feed has no rounds for \(label) at the moment." }
+-    /// An events league with nothing this week.
+-    static func emptyWeekTitle(_ label: String) -> String { "Nothing in \(label) this week" }
+-    static let emptyWeekText = "Its next events show here once the scores feed lists them."
+     /// Formula 1 with no weekend.
+     static let noRaceTitle = "No race scheduled"
+     static let noRaceText = "The next race weekend shows here once the scores feed lists it."
+diff --git a/PigKit/Sources/PigKit/SportEventsModels.swift b/PigKit/Sources/PigKit/SportEventsModels.swift
+index 719489b..27e3734 100644
+--- a/PigKit/Sources/PigKit/SportEventsModels.swift
++++ b/PigKit/Sources/PigKit/SportEventsModels.swift
+@@ -293,21 +293,6 @@ nonisolated enum SportEventsText {
+         FightCard(main: event.bouts.filter { $0.card != "prelims" }, prelims: event.bouts.filter { $0.card == "prelims" })
+     }
+ 
+-    /// A bout's line: the winner with round and clock ("Szabová · R3 3:20") once finished (spoiler-free: "Finished"),
+-    /// "Live" while on, the main event or "Up next" before.
+-    static func boutLine(_ bout: FightBout, isMainEvent: Bool, spoilerFree: Bool) -> String {
+-        switch bout.status {
+-        case "finished", "done", "final":
+-            guard !spoilerFree else { return "Finished" }
+-            let winner = bout.fighters.first { $0.winner == true }.map { surname($0.name) }
+-            let result = bout.result.map { r in [r.round.map { "R\($0)" }, r.clock].compactMap { $0 }.joined(separator: " ") }
+-            let parts = [winner, result].compactMap { $0 }.filter { !$0.isEmpty }
+-            return parts.isEmpty ? "Finished" : parts.joined(separator: " · ")
+-        case "live", "break": return "Live"
+-        default: return isMainEvent ? "Main event" : "Up next"
+-        }
+-    }
+-
+     /// The bout's winner to mark (none with spoilers hidden or before the end).
+     static func winner(_ bout: FightBout, spoilerFree: Bool) -> Int? {
+         spoilerFree ? nil : bout.fighters.firstIndex { $0.winner == true }
+@@ -404,16 +389,6 @@ nonisolated enum SportEventsText {
+         (0..<3).map { $0 < row.rounds.count ? row.rounds[$0] : nil }
+     }
+ 
+-    static func golf(_ event: SportEventsEvent, spoilerFree: Bool) -> GolfLayout {
+-        let leader = event.leaderboard.first { $0.pos != nil }
+-        let cards = event.leaderboard.filter { followed($0.name, in: event) }.map { row in
+-            spoilerFree ? GolfCard(name: row.name, pos: nil, toPar: nil, rounds: [], gap: nil)
+-                : GolfCard(name: row.name, pos: row.pos ?? row.status?.uppercased(), toPar: row.toPar, rounds: firstRounds(row),
+-                           gap: gap(row, leader: leader))
+-        }
+-        return GolfLayout(leaderboard: spoilerFree ? [] : Array(event.leaderboard.prefix(11)), yourPlayers: cards)
+-    }
+-
+     /// An Also this week row's right-hand words: the leader and score ("Yamashita -18"), or the state when spoiler-free
+     /// or before it starts ("Round 4 in play", "Thu 5 Nov").
+     static func alsoLine(_ event: SportEventsEvent, now: Date, spoilerFree: Bool, calendar: Calendar = .current) -> String {
+diff --git a/PigKit/Sources/PigKit/SportEventsViews.swift b/PigKit/Sources/PigKit/SportEventsViews.swift
+index 34af7ae..a7b6434 100644
+--- a/PigKit/Sources/PigKit/SportEventsViews.swift
++++ b/PigKit/Sources/PigKit/SportEventsViews.swift
+@@ -11,12 +11,8 @@ import SwiftUI
+ enum SportEventsMetrics {
+     #if os(tvOS)
+     static let matchWidth: CGFloat = 420
+-    static let golfSide: CGFloat = 640
+-    static let setWidth: CGFloat = 30
+     #else
+     static let matchWidth: CGFloat = 300
+-    static let golfSide: CGFloat = 420
+-    static let setWidth: CGFloat = 22
+     #endif
+ }
+ 
+@@ -98,7 +94,6 @@ struct SportEventsContent: View {
+                     if state.isStale {
+                         PigStaleNotice(since: state.staleSince, retry: retry, identifier: "sport.events.stale")
+                     }
+-                    #if true
+                     if let list {
+                         SportEventsFullList(page: page, kind: list.kind, hidden: hidden, now: now, league: league,
+                                             round: list.group, eventID: list.event)
+@@ -111,18 +106,6 @@ struct SportEventsContent: View {
+                                                                               recordings: { app.browse?.recordings ?? [] },
+                                                                               playRecording: { SportGamePress.playFinished(gameId: $0, app: app) }))
+                     }
+-                    #else
+-                    switch page.kind {
+-                    case "race":
+-                        SportRaceContent(app: app, page: page, label: label, front: front, hidden: hidden)
+-                    case "fight":
+-                        fight(page, now: now, hidden: hidden)
+-                    case "golf":
+-                        golf(page, now: now, hidden: hidden)
+-                    default:
+-                        tennis(page, now: now, hidden: hidden)
+-                    }
+-                    #endif
+                 }
+             }
+         }
+@@ -159,188 +142,10 @@ struct SportEventsContent: View {
+ 
+     // MARK: The event's card (Watch, Record)
+ 
+-    @ViewBuilder
+-    private func eventHeader(_ event: SportEventsEvent, now: Date, hidden: Bool, detail: String? = nil) -> some View {
+-        HStack(alignment: .center, spacing: PigSpacing.m) {
+-            if let card = front.game(event.id) {
+-                SportGameCard(game: card, front: front, hidden: hidden, now: now, client: browse.client,
+-                              onSelect: { SportGamePress.select(card, app: app, presenter: presenter) }, flow: flow)
+-            }
+-            VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                Text(event.name).font(SportPageMetrics.cardTitle).lineLimit(1)
+-                    .accessibilityAddTraits(.isHeader)
+-                Text([detail, [event.venue?.name, event.venue?.city].compactMap { $0 }.first,
+-                      event.breakLabel].compactMap { $0 }.joined(separator: " · "))
+-                    .font(SportPageMetrics.note).foregroundStyle(.secondary).lineLimit(1)
+-            }
+-            Spacer(minLength: 0)
+-        }
+-        .tvFocusSection()
+-    }
+-
+-    /// Several events (a tennis week's tournaments): their C-R cards in one row, each with its place.
+-    private func eventCards(_ events: [SportEventsEvent], now: Date, hidden: Bool) -> some View {
+-        ScrollView(.horizontal) {
+-            LazyHStack(alignment: .top, spacing: PigSpacing.m) {
+-                ForEach(events) { event in
+-                    if let card = front.game(event.id) {
+-                        SportGameCard(game: card, front: front, hidden: hidden, now: now, client: browse.client,
+-                                      onSelect: { SportGamePress.select(card, app: app, presenter: presenter) }, flow: flow)
+-                    }
+-                }
+-            }
+-            .padding(.vertical, PigSpacing.xs)
+-        }
+-        .scrollIndicators(.hidden)
+-        .scrollClipDisabled()
+-        .tvFocusSection()
+-    }
+-
+     // MARK: UFC
+ 
+-    @ViewBuilder
+-    private func fight(_ page: SportEventsPage, now: Date, hidden: Bool) -> some View {
+-        if let event = SportEventsText.focus(page.events) {
+-            let card = SportEventsText.card(event)
+-            eventHeader(event, now: now, hidden: hidden)
+-            SportColumns.layout(narrow: narrow, spacing: SportPageMetrics.gap).callAsFunction {
+-                boutList("Main card", card.main, event: event, mainEvent: card.main.last?.id, now: now, hidden: hidden)
+-                boutList("Prelims", card.prelims, event: event, mainEvent: nil, now: now, hidden: hidden)
+-            }
+-            .fixedSize(horizontal: false, vertical: true)
+-            .tvFocusSection()
+-            let others = page.events.filter { $0.id != event.id }
+-            if !others.isEmpty { alsoThisWeek(others, now: now, hidden: hidden) }
+-        } else {
+-            emptyWeek
+-        }
+-    }
+-
+-    private func boutList(_ title: String, _ bouts: [FightBout], event: SportEventsEvent, mainEvent: String?, now: Date,
+-                          hidden: Bool) -> some View {
+-        let from = bouts.compactMap(\.start).min().map { "From \(SportFrontText.when(SportFrontText.date($0), now: now))" }
+-        return SportListCard(title: title, note: from, identifier: "sport.fight.\(title == "Main card" ? "main" : "prelims")") {
+-            if bouts.isEmpty {
+-                Text("No bouts listed.").font(SportPageMetrics.rowDetail).foregroundStyle(.secondary)
+-            }
+-            VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                ForEach(bouts) { bout in
+-                    let winner = SportEventsText.winner(bout, spoilerFree: hidden)
+-                    let followed = bout.fighters.contains { SportEventsText.followed($0.name, in: event) }
+-                    HStack(spacing: PigSpacing.s) {
+-                        VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                            if let weight = bout.weightClass {
+-                                Text(weight).font(SportPageMetrics.kicker).tracking(1.2).foregroundStyle(.secondary)
+-                            }
+-                            HStack(spacing: PigSpacing.xs) {
+-                                ForEach(Array(bout.fighters.enumerated()), id: \.offset) { index, fighter in
+-                                    if index > 0 { Text("v").font(SportPageMetrics.rowDetail).foregroundStyle(.secondary) }
+-                                    SportFollowStar(followed: SportEventsText.followed(fighter.name, in: event))
+-                                    Text(fighter.name).font(SportPageMetrics.rowName.weight(winner == index ? .heavy : .semibold))
+-                                        .lineLimit(1)
+-                                }
+-                            }
+-                        }
+-                        Spacer(minLength: 8)
+-                        let line = SportEventsText.boutLine(bout, isMainEvent: bout.id == mainEvent, spoilerFree: hidden)
+-                        Text(line).font(SportPageMetrics.rowDetail.weight(.bold))
+-                            .foregroundStyle(SportEventsText.ongoing.contains(bout.status) ? Color.pigDanger : Color.secondary)
+-                            .lineLimit(1)
+-                            .accessibilityIdentifier("sport.bout.\(bout.id).line")
+-                    }
+-                    .frame(minHeight: SportPageMetrics.row + 8)
+-                    .sportFollowedRow(followed)
+-                    .accessibilityElement(children: .combine)
+-                    .accessibilityIdentifier("sport.bout.\(bout.id)")
+-                }
+-            }
+-        }
+-    }
+-
+     // MARK: Tennis
+ 
+-    @ViewBuilder
+-    private func tennis(_ page: SportEventsPage, now: Date, hidden: Bool) -> some View {
+-        if page.events.isEmpty {
+-            emptyWeek
+-        } else {
+-            let rails = SportEventsText.rails(page.events, now: now)
+-            eventCards(page.events, now: now, hidden: hidden)
+-            if !rails.yourPlayers.isEmpty {
+-                matchRail("Your players", rails.yourPlayers, events: page.events, now: now, hidden: hidden, id: "yours")
+-            }
+-            matchRail("Live now", rails.liveNow, events: page.events, now: now, hidden: hidden, id: "live",
+-                      empty: "No match in play right now.")
+-            matchRail("Tonight", rails.tonight, events: page.events, now: now, hidden: hidden, id: "tonight",
+-                      empty: "Nothing more today.")
+-            matchRail("Results today", rails.resultsToday, events: page.events, now: now, hidden: hidden, id: "results",
+-                      empty: "No results yet today.")
+-            draws(page.events, now: now, hidden: hidden)
+-        }
+-    }
+-
+-    private func matchRail(_ title: String, _ matches: [TennisMatch], events: [SportEventsEvent], now: Date, hidden: Bool,
+-                           id: String, empty: String? = nil) -> some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            Text(title).font(SportSectionMetrics.sectionTitle).accessibilityAddTraits(.isHeader)
+-            if matches.isEmpty, let empty {
+-                Text(empty).font(SportPageMetrics.rowDetail).foregroundStyle(.secondary)
+-            } else {
+-                ScrollView(.horizontal) {
+-                    LazyHStack(alignment: .top, spacing: PigSpacing.m) {
+-                        ForEach(matches) { match in
+-                            matchCard(match, event: events.first { $0.matches.contains(match) }, now: now, hidden: hidden)
+-                        }
+-                    }
+-                    .padding(.vertical, PigSpacing.xs)
+-                }
+-                .scrollIndicators(.hidden)
+-                .scrollClipDisabled()
+-            }
+-        }
+-        .tvFocusSection()
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("sport.tennis.rail.\(id)")
+-    }
+-
+-    private func matchCard(_ match: TennisMatch, event: SportEventsEvent?, now: Date, hidden: Bool) -> some View {
+-        let followed = event.map { e in match.players.contains { SportEventsText.followed($0.name, in: e) } } ?? false
+-        let live = SportEventsText.ongoing.contains(match.status)
+-        let card = event.flatMap { front.game($0.id) }
+-        return Button {
+-            if let card { SportGamePress.select(card, app: app, presenter: presenter) }
+-        } label: {
+-            VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                HStack {
+-                    Text(SportEventsText.kicker(match)).font(SportPageMetrics.kicker).tracking(1.2).foregroundStyle(.secondary).lineLimit(1)
+-                    Spacer(minLength: 6)
+-                    Text(SportEventsText.state(match, now: now, spoilerFree: hidden)).font(SportPageMetrics.kicker)
+-                        .foregroundStyle(live ? Color.pigDanger : Color.secondary)
+-                }
+-                ForEach(Array(match.players.enumerated()), id: \.offset) { index, player in
+-                    HStack(spacing: PigSpacing.s) {
+-                        SportFollowStar(followed: event.map { SportEventsText.followed(player.name, in: $0) } ?? false)
+-                        Text(SportEventsText.playerName(player))
+-                            .font(SportPageMetrics.rowName.weight(!hidden && player.winner == true ? .heavy : .semibold)).lineLimit(1)
+-                        Spacer(minLength: 6)
+-                        ForEach(Array(SportEventsText.sets(match, player: index, spoilerFree: hidden).enumerated()), id: \.offset) { _, games in
+-                            Text(games).font(SportPageMetrics.score).pigFigures()
+-                                .frame(width: SportEventsMetrics.setWidth, alignment: .trailing)
+-                        }
+-                    }
+-                }
+-                if let court = match.court {
+-                    Text(court).font(SportPageMetrics.note).foregroundStyle(.secondary).lineLimit(1)
+-                }
+-            }
+-            .padding(SportPageMetrics.padding)
+-            .frame(width: SportEventsMetrics.matchWidth, alignment: .topLeading)
+-            .sportFollowedCard(followed)
+-        }
+-        .buttonStyle(PigSurfaceButtonStyle(cornerRadius: SportPageMetrics.radius))
+-        .accessibilityIdentifier("sport.tennis.match.\(match.id)")
+-    }
+-
+     @ViewBuilder
+     private func draws(_ events: [SportEventsEvent], now: Date, hidden: Bool) -> some View {
+         let draws = events.flatMap { event in event.draws.map { (event, $0) } }
+@@ -396,34 +201,6 @@ struct SportEventsContent: View {
+ 
+     // MARK: Golf
+ 
+-    @ViewBuilder
+-    private func golf(_ page: SportEventsPage, now: Date, hidden: Bool) -> some View {
+-        if let event = SportEventsText.focus(page.events) {
+-            let layout = SportEventsText.golf(event, spoilerFree: hidden)
+-            let others = page.events.filter { $0.id != event.id } + leagues.filter { $0 != league }
+-                .compactMap { model.pages[$0] }.filter { $0.kind == "golf" }.flatMap(\.events)
+-            eventHeader(event, now: now, hidden: hidden, detail: event.round.map { "Round \($0)" })
+-            SportColumns.layout(narrow: narrow, spacing: SportPageMetrics.gap).callAsFunction {
+-                leaderboard(layout, event: event, hidden: hidden).frame(maxWidth: .infinity)
+-                VStack(alignment: .leading, spacing: PigSpacing.xl) {
+-                    if !layout.yourPlayers.isEmpty {
+-                        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-                            Text("Your players").font(SportPageMetrics.cardTitle).accessibilityAddTraits(.isHeader)
+-                            ForEach(layout.yourPlayers, id: \.name) { player in playerCard(player, event: event, hidden: hidden) }
+-                        }
+-                        .accessibilityElement(children: .contain)
+-                        .accessibilityIdentifier("sport.golf.yours")
+-                    }
+-                    alsoThisWeek(others, now: now, hidden: hidden)
+-                }
+-                .sportSideWidth(SportEventsMetrics.golfSide, narrow: narrow)
+-            }
+-            .tvFocusSection()
+-        } else {
+-            emptyWeek
+-        }
+-    }
+-
+     private func leaderboard(_ layout: SportEventsText.GolfLayout, event: SportEventsEvent, hidden: Bool) -> some View {
+         SportListCard(title: "Leaderboard", note: hidden ? nil : "Top 11", identifier: "sport.golf.leaderboard") {
+             if hidden {
+@@ -464,76 +241,5 @@ struct SportEventsContent: View {
+         }
+     }
+ 
+-    private func playerCard(_ player: SportEventsText.GolfCard, event: SportEventsEvent, hidden: Bool) -> some View {
+-        Button {} label: {
+-            VStack(alignment: .leading, spacing: PigSpacing.s) {
+-                HStack(spacing: PigSpacing.s) {
+-                    SportFollowStar(followed: true)
+-                    Text(player.name).font(SportPageMetrics.tileTitle).lineLimit(1)
+-                    Spacer(minLength: 6)
+-                    if let pos = player.pos { Text(pos).font(SportPageMetrics.rowPos).foregroundStyle(.secondary) }
+-                    if let toPar = player.toPar { Text(toPar).font(SportPageMetrics.score).pigFigures() }
+-                }
+-                if hidden {
+-                    Text(["In the field", event.round.map { "round \($0) in play" }].compactMap { $0 }.joined(separator: " · "))
+-                        .font(SportPageMetrics.note).foregroundStyle(.secondary)
+-                } else {
+-                    HStack(spacing: PigSpacing.m) {
+-                        ForEach(Array(player.rounds.enumerated()), id: \.offset) { index, strokes in
+-                            Text("R\(index + 1) \(strokes.map(String.init) ?? "–")").font(SportPageMetrics.note).pigFigures()
+-                        }
+-                        Spacer(minLength: 6)
+-                        if let gap = player.gap {
+-                            Text("To the lead").font(SportPageMetrics.kicker).tracking(1).foregroundStyle(.secondary)
+-                            Text(gap).font(SportPageMetrics.note.weight(.bold))
+-                        }
+-                    }
+-                }
+-            }
+-            .padding(SportPageMetrics.padding)
+-            .frame(maxWidth: .infinity, alignment: .leading)
+-            .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: SportPageMetrics.radius, style: .continuous))
+-            .sportFollowedCard(true)
+-        }
+-        .buttonStyle(PigSurfaceButtonStyle(drawSurface: false, cornerRadius: SportPageMetrics.radius))
+-        .accessibilityElement(children: .combine)
+-        .accessibilityIdentifier("sport.golf.player.\(player.name)")
+-    }
+-
+     // MARK: Also this week
+-
+-    private func alsoThisWeek(_ events: [SportEventsEvent], now: Date, hidden: Bool) -> some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            Text("Also this week").font(SportPageMetrics.cardTitle).accessibilityAddTraits(.isHeader)
+-            if events.isEmpty {
+-                Text("Nothing else this week.").font(SportPageMetrics.rowDetail).foregroundStyle(.secondary)
+-            }
+-            ForEach(events) { event in
+-                let card = front.game(event.id)
+-                Button { if let card { SportGamePress.select(card, app: app, presenter: presenter) } } label: {
+-                    HStack(spacing: PigSpacing.s) {
+-                        Text(event.name).font(SportPageMetrics.rowName).lineLimit(1)
+-                        if let league = card?.league {
+-                            Text(SportLabels.label(league, in: labels)).font(SportPageMetrics.kicker).tracking(1)
+-                                .foregroundStyle(.secondary).lineLimit(1)
+-                        }
+-                        Spacer(minLength: 8)
+-                        Text(SportEventsText.alsoLine(event, now: now, spoilerFree: hidden)).font(SportPageMetrics.rowDetail.weight(.semibold))
+-                            .foregroundStyle(.secondary).lineLimit(1)
+-                    }
+-                    .padding(.horizontal, PigSpacing.m).frame(minHeight: max(SportPageMetrics.row + 14, PigFocus.minTarget))
+-                    .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+-                }
+-                .buttonStyle(PigSurfaceButtonStyle(drawSurface: false, cornerRadius: 14))
+-                .accessibilityIdentifier("sport.also.event.\(event.id)")
+-            }
+-        }
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("sport.alsoThisWeek")
+-    }
+-
+-    /// #280 (E1): the league's one action, Open the TV Guide (SportLeagueEmpty).
+-    private var emptyWeek: some View {
+-        SportLeagueEmpty(app: app, title: PageWords.emptyWeekTitle(label), text: PageWords.emptyWeekText, identifier: "sport.events.empty")
+-    }
+ }
+diff --git a/PigKit/Sources/PigKit/SportFixtureView.swift b/PigKit/Sources/PigKit/SportFixtureView.swift
+index e95afb4..7a385c8 100644
+--- a/PigKit/Sources/PigKit/SportFixtureView.swift
++++ b/PigKit/Sources/PigKit/SportFixtureView.swift
+@@ -161,16 +161,12 @@ struct SportFixtureContent: View {
+ 
+     @ViewBuilder
+     private func content(now: Date) -> some View {
+-        #if true
+         // Round 50: the sport skeleton on every screen (SportFixtureSkeleton; phase 3: the iPad and iPhone too).
+         SportFixtureSkeleton(app: app, browse: browse, sport: sport, league: leagueName, label: label, state: state,
+                              fixture: fixture, nflPage: source == .nfl ? nfl.page : nil, following: following, front: front,
+                              hidden: hidesSpoilers, now: now, flow: flow, fullList: fullList, schedule: schedule,
+                              retry: retry, selectPeriod: selectPeriod, navigation: navigation, listKind: listKind, listGroup: listGroup,
+                              committedPeriod: periods.committed, periodRequest: periods.request)
+-        #else
+-        legacyContent(now: now)
+-        #endif
+     }
+ 
+     /// Round 50: a strip period chosen. With the server's periods, that period is asked for (`?period=`); without
+@@ -185,32 +181,6 @@ struct SportFixtureContent: View {
+         }
+     }
+ 
+-    @ViewBuilder
+-    private func legacyContent(now: Date) -> some View {
+-        switch state {
+-        case .loading:
+-            SportLeaguePlaceholder(kind: .fixture)
+-        case .failed(let failure):
+-            PigErrorState(failure: failure, retry: retry, identifier: "sport.fixture.error", schedule: schedule)
+-        case .empty, .emptyStale:
+-            VStack(alignment: .leading, spacing: PigSpacing.m) {
+-                if state.isStale {
+-                    PigStaleNotice(since: state.staleSince, retry: retry, identifier: "sport.fixture.stale")
+-                }
+-                // B2 (off-season, e.g. the AFL in December): what belongs here, when it returns, See all sports.
+-                SportOffSeason(browse: browse, label: label, next: front.flatMap { SportPageRules.nextStart(leagueName, in: $0) },
+-                               now: now, identifier: "sport.fixture.empty")
+-            }
+-        case .content, .stale:
+-            VStack(alignment: .leading, spacing: PigSpacing.m) {
+-                if case .stale(let since) = state {
+-                    PigStaleNotice(since: since, retry: retry, identifier: "sport.fixture.stale")
+-                }
+-                if let fixture { page(fixture, now: now) }
+-            }
+-        }
+-    }
+-
+     /// B2: the iPhone lists the round in one column; the Apple TV and the iPad in two.
+     private var gameColumns: Int {
+         #if os(iOS)
+diff --git a/PigKit/Sources/PigKit/SportMotorModels.swift b/PigKit/Sources/PigKit/SportMotorModels.swift
+index c255828..7c08a50 100644
+--- a/PigKit/Sources/PigKit/SportMotorModels.swift
++++ b/PigKit/Sources/PigKit/SportMotorModels.swift
+@@ -48,22 +48,6 @@ nonisolated enum SportMotorText {
+         return name
+     }
+ 
+-    /// A session's start on two lines, so a narrow tile never cuts it: "Thu 10 Dec" and "2:40 pm".
+-    static func whenLines(_ date: Date, calendar: Calendar = .current, locale: Locale = .current) -> (day: String, time: String) {
+-        let formatter = DateFormatter()
+-        formatter.locale = locale
+-        formatter.calendar = calendar
+-        formatter.timeZone = calendar.timeZone
+-        formatter.setLocalizedDateFormatFromTemplate("EEEdMMM")
+-        let day = formatter.string(from: date).replacingOccurrences(of: ",", with: "")
+-        let time = DateFormatter()
+-        time.locale = locale
+-        time.calendar = calendar
+-        time.timeZone = calendar.timeZone
+-        time.setLocalizedDateFormatFromTemplate("jmm")
+-        return (day, time.string(from: date))
+-    }
+-
+     /// The weekend's sessions as tiles, in order (five on a weekend; six on a sprint weekend's older shape).
+     static func tiles(_ weekend: F1Weekend, now: Date, spoilerFree: Bool) -> [Tile] {
+         weekend.sessions.map { session in
+diff --git a/PigKit/Sources/PigKit/SportMotorViews.swift b/PigKit/Sources/PigKit/SportMotorViews.swift
+index 0db9734..6e830f4 100644
+--- a/PigKit/Sources/PigKit/SportMotorViews.swift
++++ b/PigKit/Sources/PigKit/SportMotorViews.swift
+@@ -9,17 +9,12 @@ import ImageIO
+ enum SportMotorMetrics {
+     #if os(tvOS)
+     static let tileWidth: CGFloat = 262
+-    /// #298: a session tile gives way to this when the row has less room (the Apple TV's page is narrower than five
+-    /// 262 pt tiles and the circuit).
+-    static let tileMinWidth: CGFloat = 208
+     /// Wide enough for "Lap record" and "1:17.774" beside the map (they were cut at 400); five 208 pt tiles and this
+     /// still take the 1,590 pt the row had.
+     static let circuitWidth: CGFloat = 460
+     static let map = CGSize(width: 150, height: 96)
+     #else
+     static let tileWidth: CGFloat = 190
+-    /// #298: an 11-inch iPad in landscape gives the row about 1,146 pt, where five 190 pt tiles and the circuit need 1,330.
+-    static let tileMinWidth: CGFloat = 146
+     static let circuitWidth: CGFloat = 320
+     static let map = CGSize(width: 110, height: 70)
+     #endif
+@@ -76,7 +71,6 @@ struct SportF1Content: View {
+             }
+         case .content, .stale:
+             if let page = model.page, let weekend = page.weekend {
+-                #if true
+                 // Round 50: the F1 skeleton on every screen (phase 3: the iPad and iPhone too) (SportF1Skeleton); a session chip does what its tile did.
+                 // Round 2 M6: a failed refresh keeps the weekend with its age and Try again.
+                 if case .stale(let since) = state {
+@@ -87,35 +81,6 @@ struct SportF1Content: View {
+                                 spoilerFree: spoilerFree, now: now) { session in
+                     press(session, event: F1PageText.event(session, in: weekend, now: Date()))
+                 }
+-                #else
+-                VStack(alignment: .leading, spacing: SportPageMetrics.spacing) {
+-                    if case .stale(let since) = state {
+-                        PigStaleNotice(since: since, retry: { await model.load() }, identifier: "f1.stale")
+-                    }
+-                    // B2: with no banner, the weekend's name heads its sessions (1.4.2: without the place and round).
+-                    SportModuleTitle(title: weekend.name)
+-                        .accessibilityIdentifier("f1.weekend")
+-                    F1TileRow(tiles: SportMotorText.tiles(weekend, now: now, spoilerFree: spoilerFree), weekend: weekend,
+-                              client: browse.client, flow: flow) { session, event in
+-                        // #345: the game cards' one rule (`SportCardRules`): live plays the best of its channels on
+-                        // air, before it the record page; once over, its recording (by its C-R card's id) or nothing,
+-                        // never a channel still airing the coverage after it. Never the event page.
+-                        if SportMotorText.finished(session, now: Date()) {
+-                            SportGamePress.playFinished(gameId: SportMotorText.gameId(session, in: browse.sportFront.front), app: app)
+-                            return
+-                        }
+-                        switch SportCardRules.select(event, now: Date()) {
+-                        case .watch:
+-                            guard let live = SportCardRules.playable(event, now: Date()) else { return }
+-                            if let presenter { presenter.play(live) } else { app.playSportEvent(live) }
+-                        // #347: with the session's front card id, so the recording names its game.
+-                        case .record: app.record(event, card: session.card)
+-                        case .recordWhenListed, .playRecording, .playRecordingFromStart, .none: break
+-                        }
+-                    }
+-                    lists(page, spoilerFree: spoilerFree)
+-                }
+-                #endif
+             }
+         }
+     }
+@@ -284,197 +249,3 @@ struct SportRaceContent: View {
+         SportCardActions.select(card: card, event: nil, app: app, presenter: presenter)
+     }
+ }
+-
+-/// Formula 1's session tiles and the circuit, in one row. #298: the tiles were a fixed width copied from the Apple TV, so
+-/// the row ran 40 pt past the television's page and, on an 11-inch iPad in landscape, made the page wider than the screen
+-/// (the banner and its back button went off the left). The tiles now give way, down to `tileMinWidth`, to fit the width
+-/// they are given; with less room than that, or on a narrow page (an iPad in portrait, the iPhone's league page), the
+-/// row keeps its full tiles and scrolls sideways.
+-struct F1TileRow: View {
+-    let tiles: [SportMotorText.Tile]
+-    let weekend: F1Weekend
+-    let client: APIClient
+-    /// #345: the tiles' hold menu (nil: none).
+-    var flow: SportRecordFlow? = nil
+-    /// A session: what pressing a game card does (`SportCardRules`).
+-    var select: (F1Session, SportEvent) -> Void = { _, _ in }
+-    @Environment(\.sportNarrow) private var narrow
+-    @Environment(\.colorScheme) private var scheme
+-
+-    var body: some View {
+-        if narrow {
+-            scrolling
+-        } else {
+-            ViewThatFits(in: .horizontal) {
+-                row(fill: true).tvFocusSection()
+-                scrolling
+-            }
+-        }
+-    }
+-
+-    private var scrolling: some View {
+-        // #313 item 6: one focus section either way, so up and down leave the row as from the fitted one.
+-        ScrollView(.horizontal) { row(fill: false) }.scrollIndicators(.hidden).scrollClipDisabled().tvFocusSection()
+-    }
+-
+-    private func row(fill: Bool) -> some View {
+-        HStack(alignment: .top, spacing: SportMotorMetrics.tileSpacing) {
+-            ForEach(tiles) { tile in sessionTile(tile, fill: fill) }
+-            circuit
+-        }
+-        .fixedSize(horizontal: false, vertical: true)
+-    }
+-
+-    private func sessionTile(_ tile: SportMotorText.Tile, fill: Bool) -> some View {
+-        let session = weekend.sessions.first { $0.id == tile.id }
+-        let event = session.map { F1PageText.event($0, in: weekend, now: Date()) }
+-        // The hold menu records: it keeps the session's own airing data, never the live overrun's stretched window
+-        // (#345 Codex sign-off: a guessed end would be sent as the recording's end and could cut an overrun short).
+-        let airing = session.map { F1PageText.event($0, in: weekend) }
+-        return Button {
+-            guard let session, let event else { return }
+-            // A finished session plays its recording even when no channel is listed; one to come needs a channel.
+-            guard event.best != nil || SportMotorText.finished(session, now: Date()) else { return }
+-            select(session, event)
+-        } label: {
+-            VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                // The full name beside the pill when it fits, else the short one ("FP1"), never cut
+-                ViewThatFits(in: .horizontal) {
+-                    titleRow(tile, title: tile.title)
+-                    titleRow(tile, title: SportMotorText.shortTitle(tile.title))
+-                    titleStack(tile)
+-                }
+-                let when = SportMotorText.whenLines(tile.when)
+-                Text(when.day).font(SportPageMetrics.tileDetail).foregroundStyle(.secondary).lineLimit(1)
+-                Text(when.time).font(SportPageMetrics.tileDetail).foregroundStyle(.secondary).lineLimit(1)
+-                Spacer(minLength: 0)
+-                if let line = tile.line {
+-                    Text(line).font(SportPageMetrics.tileDetail.weight(.bold))
+-                        .foregroundStyle(tile.state == .live ? Color.pigDanger : Color.primary).lineLimit(1)
+-                }
+-                if let best = event?.best {
+-                    Text(best.name).font(SportPageMetrics.tileDetail).foregroundStyle(.secondary).lineLimit(1)
+-                }
+-            }
+-            .padding(SportPageMetrics.padding)
+-            .frame(minWidth: fill ? SportMotorMetrics.tileMinWidth : SportMotorMetrics.tileWidth,
+-                   idealWidth: fill ? SportMotorMetrics.tileMinWidth : SportMotorMetrics.tileWidth,
+-                   maxWidth: SportMotorMetrics.tileWidth, alignment: .topLeading)
+-            .frame(minHeight: SportPageMetrics.tileHeight, alignment: .topLeading)
+-            // S1/S7 (D-85): live is the pill's red dot and words, no red outline round the tile.
+-        }
+-        .buttonStyle(PigSurfaceButtonStyle(cornerRadius: SportPageMetrics.radius))
+-        .modifier(F1TileMenu(flow: flow, event: airing, finished: session.map { SportMotorText.finished($0, now: Date()) } ?? true,
+-                             card: session?.card, watching: event))
+-        .accessibilityIdentifier("f1.session.\(tile.id)")
+-    }
+-
+-    private func titleRow(_ tile: SportMotorText.Tile, title: String) -> some View {
+-        HStack(spacing: PigSpacing.s) {
+-            Text(title).font(SportPageMetrics.tileTitle).lineLimit(1).fixedSize()
+-            Spacer(minLength: 4)
+-            pill(tile)
+-        }
+-    }
+-
+-    /// The pill on its own line under the name, when even the short name and the pill do not fit side by side.
+-    private func titleStack(_ tile: SportMotorText.Tile) -> some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-            Text(SportMotorText.shortTitle(tile.title)).font(SportPageMetrics.tileTitle).lineLimit(1)
+-            pill(tile)
+-        }
+-    }
+-
+-    @ViewBuilder
+-    private func pill(_ tile: SportMotorText.Tile) -> some View {
+-        if tile.state == .live {
+-            // Round 50 (S1): live is a red dot and red words, never a LIVE badge.
+-            HStack(spacing: PigSpacing.xs) {
+-                SportLiveDot()
+-                Text(tile.liveWord == "Live" ? "Live" : "On air").font(SportPageMetrics.kicker.weight(.bold))
+-                    .foregroundStyle(Color.pigDanger).fixedSize()
+-            }
+-        } else if tile.state == .next {
+-            Text("Next").font(SportPageMetrics.kicker).foregroundStyle(Color.pigAccentText).fixedSize()
+-                .padding(.horizontal, PigSpacing.s).padding(.vertical, PigSpacing.xs)
+-                .background(Color.pigSelection, in: Capsule()) // S7: a tint, never an outline
+-        }
+-    }
+-
+-    private var circuit: some View {
+-        let path = scheme == .dark ? (weekend.info?.mapDark ?? weekend.info?.map) : weekend.info?.map
+-        return HStack(alignment: .top, spacing: PigSpacing.m) {
+-            VStack(alignment: .leading, spacing: PigSpacing.s) {
+-                ForEach(Array(F1PageText.stats(weekend.info).enumerated()), id: \.offset) { _, stat in
+-                    HStack(spacing: PigSpacing.s) {
+-                        Text(stat.label).font(SportPageMetrics.note).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+-                        Spacer(minLength: 6)
+-                        Text(stat.value).font(SportPageMetrics.rowDetail.weight(.bold)).lineLimit(1).fixedSize()
+-                    }
+-                    .accessibilityElement(children: .combine)
+-                }
+-            }
+-            CircuitMap(path: path, client: client)
+-                .frame(width: SportMotorMetrics.map.width, height: SportMotorMetrics.map.height)
+-                .accessibilityLabel("\(weekend.circuit ?? weekend.name) circuit map")
+-        }
+-        .padding(SportPageMetrics.padding)
+-        .frame(width: SportMotorMetrics.circuitWidth, alignment: .topLeading)
+-        .frame(maxHeight: .infinity, alignment: .topLeading)
+-        .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: SportPageMetrics.radius, style: .continuous))
+-        .accessibilityIdentifier("f1.circuit")
+-    }
+-}
+-
+-/// The circuit map (a logo-cache path), decoded large enough for the card; nothing while it loads or when absent.
+-struct CircuitMap: View {
+-    let path: String?
+-    let client: APIClient
+-    @State private var image: UIImage?
+-
+-    var body: some View {
+-        ZStack {
+-            if let image { Image(uiImage: image).resizable().scaledToFit() }
+-            else { Image(systemName: "flag.checkered").font(.system(size: PigType.hero)).foregroundStyle(.tertiary) }
+-        }
+-        .task(id: path) {
+-            guard let path, let data = try? await client.artworkData(path) else { image = nil; return }
+-            image = await Task.detached(priority: .utility) {
+-                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+-                      let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+-                        kCGImageSourceThumbnailMaxPixelSize: 900,
+-                        kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
+-                return UIImage(cgImage: cg)
+-            }.value
+-        }
+-    }
+-}
+-
+-/// #345: a session tile's hold menu (the game cards' `SportCardMenu`), attached only while it has something to offer:
+-/// a finished session, or one with no channel, has no menu at all (sign-off review: not an empty one).
+-private struct F1TileMenu: ViewModifier {
+-    let flow: SportRecordFlow?
+-    let event: SportEvent?
+-    /// A finished session has no hold menu (#345 review: its channels may still air the coverage after it).
+-    let finished: Bool
+-    /// #347: the session's front card id (its recording's game).
+-    var card: String? = nil
+-    /// #384 (Codex sign-off of Apple 319): the session's event at now, for watching (a live overrun stretches the window
+-    /// of a channel with no airing times of its own); `event`, the session's own airing, stays for every recording
+-    /// action. Judged on `event` alone, such a tile lost its hold menu once past its estimated end.
+-    var watching: SportEvent? = nil
+-    @Environment(\.sportPresenter) private var presenter
+-
+-    func body(content: Content) -> some View {
+-        // 1.20.0 (Codex R1 of #384): on the Apple TV and iPad, also when Choose quality is its only row (the rows
+-        // `SportCardMenu` draws from `watching`).
+-        if let flow, let event, event.best != nil,
+-           SportCardRules.tileOffersMenu(watching: watching ?? event, recording: event, finished: finished,
+-                                         choosesQuality: SportHoldMenu.twoRowsHere && presenter != nil, now: Date()) {
+-            content.contextMenu { SportCardMenu(flow: flow, game: nil, event: event, card: card, watchEvent: watching) }
+-        } else {
+-            content
+-        }
+-    }
+-}
+diff --git a/PigKit/Sources/PigKit/SportPageParts.swift b/PigKit/Sources/PigKit/SportPageParts.swift
+index e2f215c..f5c754c 100644
+--- a/PigKit/Sources/PigKit/SportPageParts.swift
++++ b/PigKit/Sources/PigKit/SportPageParts.swift
+@@ -97,23 +97,6 @@ extension View {
+             .background(followed ? Color.pigAccent.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 10))
+             .accessibilityValue(followed ? "Following" : "")
+     }
+-
+-    /// A followed name's card on touch: the follow tint (S4, D-85; no outline). The television marks it by its star alone
+-    /// (brand 1.8, #279).
+-    @ViewBuilder
+-    func sportFollowedCard(_ followed: Bool, radius: CGFloat = SportPageMetrics.radius) -> some View {
+-        #if os(tvOS)
+-        self
+-        #else
+-        background {
+-            if followed {
+-                RoundedRectangle(cornerRadius: radius, style: .continuous)
+-                    .fill(Color.pigAccent.opacity(SportSkeletonMetrics.followTint))
+-                    .accessibilityHidden(true)
+-            }
+-        }
+-        #endif
+-    }
+ }
+ 
+ /// The star before a followed name.
+diff --git a/PigTVTests/PageStateTests.swift b/PigTVTests/PageStateTests.swift
+index f7e2e19..78e0b53 100644
+--- a/PigTVTests/PageStateTests.swift
++++ b/PigTVTests/PageStateTests.swift
+@@ -427,8 +427,7 @@ final class PageStateTests: XCTestCase {
+         texts += [PageWords.stale(since: Date(timeIntervalSince1970: 1_800_000_000)), PageWords.stale(since: nil),
+                   PageWords.followTitle, PageWords.followText(settings: true), PageWords.followText(settings: false),
+                   PageWords.followAction, PageWords.openGuide, PageWords.nothingSoonTitle, PageWords.nothingSoonText("AFL"),
+-                  PageWords.noRoundsTitle("AFL"), PageWords.noRoundsText("AFL"), PageWords.emptyWeekTitle("UFC"),
+-                  PageWords.emptyWeekText, PageWords.noRaceTitle, PageWords.noRaceText, PageWords.noCricketTitle,
++                  PageWords.noRaceTitle, PageWords.noRaceText, PageWords.noCricketTitle,
+                   PageWords.noCricketText, PageWords.notSaved, PageWords.tryAgain, PageWords.tryingAgain]
+         for text in texts {
+             XCTAssertFalse(text.contains(systemText), "the error's own text: \(text)")
+diff --git a/PigTVTests/SportEventsTests.swift b/PigTVTests/SportEventsTests.swift
+index 8c3b796..6134611 100644
+--- a/PigTVTests/SportEventsTests.swift
++++ b/PigTVTests/SportEventsTests.swift
+@@ -31,17 +31,12 @@ final class SportEventsTests: XCTestCase {
+         XCTAssertEqual(card.main.last?.fighters.map(\.name), ["Renato Moicano", "Tom Nolan"], "the main event last")
+     }
+ 
+-    func testAFinishedBoutSaysItsWinnerRoundAndClockUnlessSpoilerFree() throws {
++    func testAFinishedBoutMarksItsWinnerUnlessSpoilerFree() throws {
+         let event = try XCTUnwrap(SportEventsText.focus(try SportPagesFixture.events("UFC").events))
+         let card = SportEventsText.card(event)
+         let first = card.prelims[0]
+-        XCTAssertEqual(SportEventsText.boutLine(first, isMainEvent: false, spoilerFree: false), "Szabová · R3 3:20")
+         XCTAssertEqual(SportEventsText.winner(first, spoilerFree: false), 1)
+-        XCTAssertEqual(SportEventsText.boutLine(first, isMainEvent: false, spoilerFree: true), "Finished")
+         XCTAssertNil(SportEventsText.winner(first, spoilerFree: true))
+-        XCTAssertEqual(SportEventsText.boutLine(card.main[1], isMainEvent: false, spoilerFree: false), "Live")
+-        XCTAssertEqual(SportEventsText.boutLine(card.main[3], isMainEvent: true, spoilerFree: false), "Main event")
+-        XCTAssertEqual(SportEventsText.boutLine(card.main[2], isMainEvent: false, spoilerFree: false), "Up next")
+         XCTAssertTrue(SportEventsText.followed("Lucia Szabová", in: event))
+     }
+ 
+@@ -78,33 +73,9 @@ final class SportEventsTests: XCTestCase {
+ 
+     // MARK: Golf
+ 
+-    func testGolfTopElevenAndTheFollowedPlayersCards() throws {
+-        let event = try XCTUnwrap(SportEventsText.focus(try SportPagesFixture.events("PGA Tour").events))
+-        let layout = SportEventsText.golf(event, spoilerFree: false)
+-        XCTAssertEqual(layout.leaderboard.count, 11)
+-        XCTAssertEqual(layout.leaderboard.first?.name, "Andrew Novak")
+-        XCTAssertEqual(layout.yourPlayers.map(\.name), ["Min Woo Lee", "Adam Scott"])
+-        XCTAssertEqual(layout.yourPlayers.map(\.gap), ["9 behind", "11 behind"])
+-        XCTAssertEqual(layout.yourPlayers[0].rounds, [67, 68, 67], "rounds 1–3")
+-        XCTAssertEqual(layout.yourPlayers[0].pos, "T6")
+-    }
+-
+-    func testGolfWithNoFollowedPlayerHasNoCards() throws {
+-        let page = try SportPagesFixture.events("PGA Tour") { json in
+-            json["events"] = (json["events"] as? [[String: Any]] ?? []).map { var e = $0; e["followed"] = []; return e }
+-        }
+-        let event = try XCTUnwrap(SportEventsText.focus(page.events))
+-        XCTAssertTrue(SportEventsText.golf(event, spoilerFree: false).yourPlayers.isEmpty, "Also this week only")
+-        XCTAssertEqual(SportEventsText.golf(event, spoilerFree: false).leaderboard.count, 11)
+-    }
+-
+-    func testGolfSpoilerFreeHidesTheLeaderboardAndScores() throws {
++    func testAGolfLineNamesNoLeaderWhenSpoilerFree() throws {
+         let page = try SportPagesFixture.events("PGA Tour")
+         let event = try XCTUnwrap(SportEventsText.focus(page.events))
+-        let layout = SportEventsText.golf(event, spoilerFree: true)
+-        XCTAssertTrue(layout.leaderboard.isEmpty)
+-        XCTAssertEqual(layout.yourPlayers.map(\.name), ["Min Woo Lee", "Adam Scott"], "the field stays")
+-        XCTAssertTrue(layout.yourPlayers.allSatisfy { $0.pos == nil && $0.toPar == nil && $0.rounds.isEmpty && $0.gap == nil })
+         XCTAssertEqual(SportEventsText.alsoLine(event, now: now, spoilerFree: true), "Round 4 in play")
+         XCTAssertEqual(SportEventsText.alsoLine(event, now: now, spoilerFree: false), "Novak -23")
+     }
+diff --git a/PigTVTests/SportMotorTests.swift b/PigTVTests/SportMotorTests.swift
+index 3f1638a..08b9c7b 100644
+--- a/PigTVTests/SportMotorTests.swift
++++ b/PigTVTests/SportMotorTests.swift
+@@ -75,12 +75,5 @@ final class SportMotorTests: XCTestCase {
+         XCTAssertEqual(SportMotorText.shortTitle("Sprint Qualifying"), "Sprint Quali")
+         XCTAssertEqual(SportMotorText.shortTitle("Sprint Shootout"), "Sprint Quali")
+         XCTAssertEqual(SportMotorText.shortTitle("Race"), "Race")
+-        var calendar = Calendar(identifier: .gregorian)
+-        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Australia/Sydney"))
+-        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 14, minute: 40)))
+-        let lines = SportMotorText.whenLines(date, calendar: calendar, locale: Locale(identifier: "en_AU"))
+-        XCTAssertEqual(lines.day, "Thu 10 Dec")
+-        XCTAssertTrue(lines.time.hasPrefix("2:40"), lines.time)
+-        XCTAssertFalse(lines.time.contains("Dec"))
+     }
+ }
+-- 
+2.43.0
+
