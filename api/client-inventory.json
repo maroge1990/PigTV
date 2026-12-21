@@ -209,5 +209,49 @@
     "GET /api/sports/upcoming": {
       "404": "older servers only (the route was missing); this server never sends it"
     }
+  },
+  "appleDecodes": {
+    "about": "For each Apple call whose inventory names a success status (in responseType or statusHandling), which 2xx statuses it decodes as JSON and which it expects empty. Read from the call sites in PigTV-Swift; test/openapi-contract.test.js checks the spec against it.",
+    "POST /api/playback/warm": {
+      "json": [
+        "200"
+      ],
+      "empty": [
+        "204"
+      ],
+      "why": "WarmResult on 200; nil on 204 (PlaybackAPI warm)"
+    },
+    "POST /api/recordings/schedule": {
+      "json": [
+        "200",
+        "201"
+      ],
+      "empty": [],
+      "why": "ScheduledRecording from any 2xx: 201 created, 200 already scheduled (#329)"
+    },
+    "GET /api/recordings/{id}/playback": {
+      "json": [
+        "200",
+        "202"
+      ],
+      "empty": [],
+      "why": "RecordingPlayback on 200; RecordingPreparing {status, retryAfterSec} on 202"
+    },
+    "GET /api/recordings/{id}/thumbnails": {
+      "json": [
+        "200",
+        "202"
+      ],
+      "empty": [],
+      "why": "manifest on 200; preparing with retryAfterSec on 202"
+    },
+    "GET /api/recordings/{id}/watch": {
+      "json": [
+        "200",
+        "202"
+      ],
+      "empty": [],
+      "why": "RecordingWatch on 200; preparing with retryAfterSec on 202"
+    }
   }
 }

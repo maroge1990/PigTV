@@ -77,7 +77,7 @@ function queryNamesWritten(site) {
     const lines = sourceLines(file);
     let from = n - 1;
     while (from > Math.max(0, n - 21) && !/=>\s*\{\s*$/.test(lines[from])) from--;
-    return new Set(lines.slice(from, n).join('\n').match(/(?<=['"`])\w+(?==)/g) || []);
+    return new Set(lines.slice(from, n).join('\n').match(/(?<=['"`&])\w+(?==)/g) || []);
 }
 const webRequests = [], unreadQueries = [];
 for (const r of webScan.requests) {
@@ -244,6 +244,8 @@ function responseSchema(o, status) {
     const base = r.$ref ? `#/components/responses/${ptr(r.$ref.split('/').pop())}` : `#/paths/${ptr(o.path)}/${o.method.toLowerCase()}/responses/${status}`;
     return { schema: json.schema, ref: `pigtv-openapi${base}/content/application~1json/schema` };
 }
+// A response, with a reference to components.responses followed.
+const resolved = (o, status) => { const r = o.op.responses[String(status)]; return r && r.$ref ? spec.components.responses[r.$ref.split('/').pop()] : r; };
 const typed = (schema) => schema && Object.keys(schema).some((k) => !k.startsWith('x-') && k !== 'description');
 
 function examples(dir) {
@@ -387,30 +389,36 @@ test('the spec keeps what the Apple app relies on: auth, bodies, JSON answers, h
         const alone = (scheme) => security.some((s) => Object.keys(s).length === 1 && scheme in s);
         const anonymous = !security.length || security.some((s) => !Object.keys(s).length);
         const ways = r.auth.toLowerCase().split(';').map((w) => w.trim());
+        // An open route is allowed only where the app also calls it with no token (fix check 3: an authenticated
+        // operation must not lose its security); there, a token the app sends is ignored.
+        const sendsNone = ways.some((w) => /^none\b/.test(w) || /unauthenticated/.test(w));
+        if (anonymous && !sendsNone) problems.push(`${where}: the app always authenticates, the spec lets it go without`);
         for (const w of ways) {
             if (/^none\b/.test(w) || /unauthenticated/.test(w)) { if (!anonymous) problems.push(`${where}: the app sends no token (${w}), the spec asks for one`); }
-            else if (/^bearer header/.test(w)) { if (!alone('bearer') && !anonymous) problems.push(`${where}: no requirement of the bearer header alone`); }
-            else if (/^token query/.test(w)) { if (!alone('tokenQuery') && !anonymous) problems.push(`${where}: no requirement of the token query alone`); }
+            else if (/^bearer header/.test(w)) { if (!alone('bearer') && !(anonymous && sendsNone)) problems.push(`${where}: no requirement of the bearer header alone`); }
+            else if (/^token query/.test(w)) { if (!alone('tokenQuery') && !(anonymous && sendsNone)) problems.push(`${where}: no requirement of the token query alone`); }
             else problems.push(`${where}: unknown auth "${w}"`);
         }
         const sendsBody = r.requestBody && !/^none\b/i.test(r.requestBody);
         if (sendsBody && !o.op.requestBody?.content?.['application/json']) problems.push(`${where}: the app sends a JSON body, the spec declares none`);
-        // JSON per status (fix check 2): the statuses the app decodes (`(200)`, `(202)`, `on 200`) each answer typed JSON;
-        // with none named, every success the spec declares does, other than 204 and an answer marked bodyless.
+        // JSON per status (fix check 2, 3): where the inventory names a success status, api/client-inventory.json
+        // appleDecodes says which it decodes and which it expects empty; otherwise every success the spec declares is
+        // decoded, other than 204 and an answer marked bodyless. Response references are resolved first.
         const readsJson = !/^(media|data\b|httpurlresponse)/i.test(r.responseType) && !/\(ignored\)/.test(r.responseType);
         if (readsJson) {
-            const named = [...r.responseType.matchAll(/(?:\(|\bon )([1-5]\d\d)\)?/g)].map((m) => m[1]);
-            const empty = [...r.responseType.matchAll(/\bnil on ([1-5]\d\d)/g)].map((m) => m[1]);
-            const decoded = named.length ? named.filter((st) => !empty.includes(st))
-                : Object.keys(o.op.responses).filter((st) => /^2/.test(st) && st !== '204' && !o.op.responses[st]['x-pigtv-no-body']);
+            const namesSuccess = /\b2\d\d\b/.test(r.responseType + ' ' + r.statusHandling.join(' '));
+            const kept = extra.appleDecodes[where];
+            if (namesSuccess && !kept) problems.push(`${where}: names a success status; say in appleDecodes which it decodes`);
+            const decoded = kept ? kept.json
+                : Object.keys(o.op.responses).filter((st) => /^2/.test(st) && st !== '204' && !resolved(o, st)['x-pigtv-no-body']);
             if (!decoded.length) problems.push(`${where}: the app decodes JSON, the spec has no success to decode`);
             for (const st of decoded) {
                 const rs = responseSchema(o, st);
                 if (!rs || !typed(rs.schema)) problems.push(`${where}: the app decodes JSON from ${st}, the spec has no typed JSON there`);
-                const other = Object.keys((o.op.responses[st]?.$ref ? spec.components.responses[o.op.responses[st].$ref.split('/').pop()] : o.op.responses[st])?.content || {}).filter((t) => t !== 'application/json');
+                const other = Object.keys(resolved(o, st)?.content || {}).filter((t) => t !== 'application/json');
                 if (other.length) problems.push(`${where}: ${st} may also answer ${other.join(', ')}, which the app cannot decode`);
             }
-            for (const st of empty) if (o.op.responses[st]?.content) problems.push(`${where}: the app expects no body on ${st}, the spec declares one`);
+            for (const st of kept ? kept.empty : []) if (!o.op.responses[st] || resolved(o, st).content) problems.push(`${where}: the app expects an empty ${st}, the spec ${o.op.responses[st] ? 'declares a body' : 'lacks it'}`);
         }
         const notes = extra.appleStatusNotes[where] || {};
         for (const st of new Set(r.statusHandling.join(' ').match(/\b[1-5]\d\d\b/g) || [])) {
