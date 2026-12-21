@@ -183,26 +183,33 @@ const SMALL_CAPS = { 'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 
     'ᴡ': 'w', 'ʏ': 'y', 'ᴢ': 'z' };
 const SMALL_CAPS_RE = new RegExp(`[${Object.keys(SMALL_CAPS).join('')}]`, 'g');
 
-/**
- * #401: which feed of its network the provider's own (raw) name says a channel is, as the words that tell two feeds apart:
- * "CSN CHICAGO PLUS HD" -> "plus", "DISNEY JR WEST HD" -> "west", "CSN CHICAGO HD" -> "". A leading label ("V+:", "US: V+:")
- * is the provider's own, not the channel's, and MGM+ is a brand; "east" is a US network's standard feed, so it tells
- * nothing apart; numbers are left out (slots, frame rates and station numbers differ between true copies).
- */
-const FEED_WORDS = new Map([['plus', 'plus'], ['extra', 'extra'], ['xtra', 'extra'], ['west', 'west'], ['alternate', 'alt'], ['alt', 'alt'], ['overflow', 'overflow']]);
-function rawVariant(name) {
+/** A raw name folded to plain lower case, without its country prefix and provider label. */
+function channelPart(name) {
     let s = fold(String(name || '').replace(SMALL_CAPS_RE, c => SMALL_CAPS[c]));
     for (let i = 0; i < 2; i++) {
         const m = PREFIX.exec(s);
         if (!m || !country(m[1])) break;
         s = s.slice(m[0].length);
     }
-    s = s.replace(/^\s*[a-z0-9]{1,5}\+\s*[:|]/, ' ').replace(/\bmgm\s*\+/g, 'mgm ').replace(/[()[\]{}]/g, ' ');
+    return s.replace(/^\s*[a-z0-9]{1,5}\+\s*[:|]/, ' ');
+}
+
+/**
+ * #401: which feed of its network the provider's own (raw) name says a channel is, as the words that tell two feeds apart:
+ * "CSN CHICAGO PLUS HD" -> "plus", "DISNEY JR WEST HD" -> "west", "CSN CHICAGO HD" -> "". A leading label ("V+:", "US: V+:")
+ * is the provider's own, not the channel's, and MGM+ and "TV+" (Bloomberg TV+) are brands; "east" is a US network's
+ * standard feed, so it tells nothing apart; numbers are left out (slots, frame rates and station numbers differ between
+ * true copies).
+ */
+const FEED_WORDS = new Map([['plus', 'plus'], ['extra', 'extra'], ['xtra', 'extra'], ['west', 'west'], ['alternate', 'alt'], ['alt', 'alt'], ['overflow', 'overflow']]);
+function rawVariant(name) {
+    const s = channelPart(name).replace(/\b(mgm|tv)\s*\+/g, '$1 ').replace(/[()[\]{}]/g, ' ');
     return [...new Set(nameTokens(s).map(t => FEED_WORDS.get(t)).filter(Boolean))].sort().join(',');
 }
 
-/** rawVariant of a raw row; null when it says nothing: no row, no name, or an event slot (its name is the game's). */
-const rawFeed = raw => (raw && raw.name && !isEventSlot({ name: raw.name, group: raw.category }) ? rawVariant(raw.name) : null);
+/** rawVariant of a raw row; null when it says nothing: no row, no name, or an event slot (its name is the game's;
+ *  asked without the prefix, whose spaced colon, "US : ESPN", reads as a slot's). */
+const rawFeed = raw => (raw && raw.name && !isEventSlot({ name: channelPart(raw.name), group: raw.category }) ? rawVariant(raw.name) : null);
 
 /** Two channels the providers' own names put on different feeds. An unknown one (null) never differs. */
 const feedsDiffer = (a, b) => a !== null && b !== null && a !== b;

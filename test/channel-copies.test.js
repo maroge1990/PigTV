@@ -148,7 +148,7 @@ test('#401: a channel the provider itself names another feed is no copy, whateve
 test('#401: the words that tell two feeds apart, and the labels that do not', () => {
     for (const [name, feed] of [['US: CSN CHICAGO PLUS HD', 'plus'], ['CSN CHICAGO (PLUS)', 'plus'], ['AMC +', 'plus'], ['US: USA NETWORK WEST HD', 'west'], ['MSG XTRA', 'extra'],
         ['US: CSN CHICAGO HD', ''], ['V+: NICK JR HD', ''], ['US: SHOWTIME EAST HD', ''], ['TNT SPORTS 1 ⁵⁰ FPS', ''], ['NBC 12 (KPNX)', ''], ['CRAVE 1 HD+', ''],
-        ['CSN CHICAGO （OVERFLOW）', 'overflow'], ['US: V+: CSN CHICAGO', ''], ['US: V+: CSN CHICAGO PLUS', 'plus'], ['CSN CHICAGO ᴾᴸᵁˢ', 'plus'], ['CSN CHICAGO ᴘʟᴜꜱ', 'plus'], ['US: MGM+ HD', ''], ['US: MGM+ WEST', 'west']]) {
+        ['CSN CHICAGO （OVERFLOW）', 'overflow'], ['US: V+: CSN CHICAGO', ''], ['US: V+: CSN CHICAGO PLUS', 'plus'], ['CSN CHICAGO ᴾᴸᵁˢ', 'plus'], ['CSN CHICAGO ᴘʟᴜꜱ', 'plus'], ['US: MGM+ HD', ''], ['US: MGM+ WEST', 'west'], ['US: BLOOMBERG TV+', '']]) {
         assert.equal(links.rawVariant(name), feed, name);
     }
 });
@@ -168,8 +168,10 @@ test('#401: a sibling already linked is left out once the provider names it anot
     const vias = async () => (await routing.plan(A.id, 'pos_1')).candidates.map(c => c.channelKey);
     raw.replaceAll(A.id, [row('1', 'UK: SKY MAIN EVENT'), row('2', 'UK: SKY MAIN EVENT (BACKUP)')]);
     assert.deepEqual(await vias(), ['s1', 's2', 's4'], 'one feed: used');
-    raw.replaceAll(A.id, [row('1', 'UK: SKY MAIN EVENT'), row('2', 'UK: SKY MAIN EVENT OVERFLOW (BACKUP)')]);
-    assert.deepEqual(await vias(), ['s1', 's4'], 'neither as a sibling nor as a copy');
+    for (const prefix of ['UK: ', 'UK : ', 'UK | V+ : ']) {
+        raw.replaceAll(A.id, [row('1', `${prefix}SKY MAIN EVENT`), row('2', `${prefix}SKY MAIN EVENT OVERFLOW (BACKUP)`)]);
+        assert.deepEqual(await vias(), ['s1', 's4'], `${prefix}: neither as a sibling nor as a copy`);
+    }
     d.prepare(`UPDATE channel_links SET status = 'approved' WHERE method = 'sibling'`).run();
     assert.deepEqual(await vias(), ['s1', 's2', 's4'], 'the admin\'s own choice stands');
     d.prepare(`UPDATE channel_links SET status = 'auto' WHERE method = 'sibling'`).run();
@@ -181,7 +183,8 @@ test('#401: the linker makes no sibling of another feed, and leaves such a backu
     const main = f('Chicago Sports Network', 'US: CSN CHICAGO HD');
     const statusOf = (rawName) => links.candidatesFor(main, [{ streamId: '9', f: f('Chicago Sports Network', rawName) }]).map(c => c.status);
     assert.deepEqual(statusOf('US: CSN CHICAGO FHD'), ['auto']);
-    assert.deepEqual(statusOf('US: CSN CHICAGO PLUS HD'), ['pending']);
+    for (const prefix of ['US: ', 'US : ', 'US | ']) assert.deepEqual(statusOf(`${prefix}CSN CHICAGO PLUS HD`), ['pending'], prefix);
+    assert.deepEqual(statusOf('US : NBA 04 : Bulls v Heat Plus'), ['auto'], 'an event slot says nothing');
     const sib = (rawName) => links.siblingCandidatesFor({ ...main, key: 's1' }, [{ key: 's9', f: f('Chicago Sports Network (Backup)', rawName) }]).length;
     assert.equal(sib('US: CSN CHICAGO (BACKUP)'), 1);
     assert.equal(sib('US: CSN CHICAGO PLUS (BACKUP)'), 0);
