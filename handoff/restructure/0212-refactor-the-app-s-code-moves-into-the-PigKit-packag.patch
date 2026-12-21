@@ -1,470 +1,465 @@
-From 67649105448b8038f270f09c223e8ae994997ff4 Mon Sep 17 00:00:00 2001
+From 244739e8e6e62d71a2aab6b697839c1a9888e7a6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Mon, 21 Dec 2026 11:25:27 +0000
-Subject: [PATCH 4/7] SPIKE (restructure phase 0): the app's code moves into
- the PigKit package; the app target is its entry point
+Date: Mon, 21 Dec 2026 20:00:26 +0000
+Subject: [PATCH 212/213] refactor: the app's code moves into the PigKit
+ package; the app target is its entry point (restructure phase 2)
 
-Throwaway spike branch (PigTV docs/specs/restructure-plan.md, phase 0 [R1-H1][R2-H1]): proves the phase 2 cut builds,
-archives and passes the full Mac gate. Not for main as is.
-- PigTV/*.swift (214) -> PigKit/Sources/PigKit/ and Shared/TopShelfSnapshot.swift -> PigKit/Sources/PigShared/ (git mv).
-- PigKit/Package.swift: one dynamic library target (path Sources, sources PigKit + PigShared), the app's Swift settings
-  (Swift 6, MainActor default isolation, approachable concurrency, member import visibility), iOS/tvOS 26.5, AVKit on tvOS.
-- The app target keeps PigTV/: Assets.xcassets, AppIcon.icon, the entitlements and a new PigTVMain.swift (@main, calls
-  PigTVApp.main()). PigTVApp becomes public (its inits and body): PigKit's only public surface.
-- Top Shelf compiles PigKit/Sources/PigShared (the old Shared/ group, re-pointed) exactly as before: no package link,
-  no access changes.
-- AssetSymbols.swift: the three ColorResource symbols PigKit's code names, from Bundle.main (the catalog stays in the app).
-- Tests: @testable import PigKit; PigTV.Category -> PigKit.Category (GuideCategoriesTests); Bundle(for: AppModel.self) ->
-  Bundle.main in PolishTests and SportCardTintTests (AppModel now lives in PigKit.framework; the catalog in the app).
-- Project: local package reference, PigKit linked by the app and the unit tests; iOS deployment target 26.5 (decision 5).
+Files move; nothing they do changes. `python3 Tools/move-check.py` lists the only edits that are not moves or imports
+(Tools/move-allowlist.txt).
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+- PigTV/*.swift -> PigKit/Sources/PigKit/, Shared/TopShelfSnapshot.swift -> PigKit/Sources/PigShared/.
+- PigKit/Package.swift: one dynamic library (a static copy in the app and in its hosted tests would double its state)
+  with the app target's Swift settings.
+- The app target keeps the catalog, the icon, the entitlements and PigTVMain.swift, and embeds PigKit.framework.
+  PigTVApp is PigKit's only public type.
+- The Top Shelf extension compiles PigShared's file itself, as it did Shared/'s: no package link.
+- AssetSymbols.swift declares the catalog's colour symbols, which Xcode only generates in the module that owns the catalog.
+- Tests import PigKit; two read the catalog from Bundle.main, where it still is.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
 ---
- PigKit/Package.swift                          | 35 ++++++++++++++
- .../Sources/PigKit}/APIClient.swift           |  0
- .../Sources/PigKit}/AppFreshness.swift        |  0
- .../Sources/PigKit}/AppModel.swift            |  0
- .../Sources/PigKit}/AppPresenter.swift        |  0
- .../Sources/PigKit}/AppSearchHost.swift       |  0
- PigKit/Sources/PigKit/AssetSymbols.swift      | 11 +++++
- .../Sources/PigKit}/BrandLayout.swift         |  0
- .../Sources/PigKit}/BrandSplash.swift         |  0
- .../Sources/PigKit}/BrowseModel.swift         |  0
- .../Sources/PigKit}/BrowseStores.swift        |  0
- .../Sources/PigKit}/CardStyles.swift          |  0
- .../Sources/PigKit}/ChannelArtwork.swift      |  0
- .../Sources/PigKit}/ChannelQuality.swift      |  0
- .../Sources/PigKit}/ChannelWarmer.swift       |  0
- .../Sources/PigKit}/ContentView.swift         |  0
- .../Sources/PigKit}/CricketNations.swift      |  0
- .../Sources/PigKit}/CricketPageModel.swift    |  0
- .../Sources/PigKit}/CricketPageModels.swift   |  0
- .../Sources/PigKit}/CricketPageView.swift     |  0
- .../Sources/PigKit}/CustomPlayer.swift        |  0
- .../Sources/PigKit}/DVRModels.swift           |  0
- .../Sources/PigKit}/DetailComponents.swift    |  0
- .../Sources/PigKit}/DetailScreens.swift       |  0
- .../Sources/PigKit}/DisplayMode.swift         |  0
- .../Sources/PigKit}/DisplayModeHold.swift     |  0
- .../Sources/PigKit}/F1PageFixtures.swift      |  0
- .../Sources/PigKit}/F1PageModel.swift         |  0
- .../Sources/PigKit}/F1PageModels.swift        |  0
- .../Sources/PigKit}/FeedQualityLabel.swift    |  0
- .../Sources/PigKit}/FocusAfterToast.swift     |  0
- .../Sources/PigKit}/GuideCategories.swift     |  0
- .../Sources/PigKit}/GuideChrome.swift         |  0
- .../Sources/PigKit}/GuideDayStrip.swift       |  0
- .../Sources/PigKit}/GuideFixtures.swift       |  0
- .../PigKit}/GuideFixturesProduction.swift     |  0
- .../Sources/PigKit}/GuideGridCells.swift      |  0
- .../Sources/PigKit}/GuideGridLayout.swift     |  0
- .../Sources/PigKit}/GuideGridMath.swift       |  0
- .../Sources/PigKit}/GuideGridSupport.swift    |  0
- .../Sources/PigKit}/GuideGridView.swift       |  0
- .../Sources/PigKit}/GuideHeadings.swift       |  0
- .../Sources/PigKit}/GuidePadCards.swift       |  0
- .../Sources/PigKit}/GuidePadRules.swift       |  0
- .../Sources/PigKit}/GuidePadViews.swift       |  0
- .../Sources/PigKit}/GuidePages.swift          |  0
- .../Sources/PigKit}/GuidePerf.swift           |  0
- .../Sources/PigKit}/GuidePerfProbe.swift      |  0
- .../Sources/PigKit}/GuideSheets.swift         |  0
- .../Sources/PigKit}/GuideSpeedReadout.swift   |  0
- .../Sources/PigKit}/GuideStyle.swift          |  0
- .../Sources/PigKit}/GuideTVCardRules.swift    |  0
- .../Sources/PigKit}/GuideTVCards.swift        |  0
- .../Sources/PigKit}/GuideView.swift           |  0
- .../Sources/PigKit}/GuideWatchOnCard.swift    |  0
- .../Sources/PigKit}/KeychainStore.swift       |  0
- {PigTV => PigKit/Sources/PigKit}/Labs.swift   |  0
- .../Sources/PigKit}/LeaguePageModel.swift     |  0
- .../Sources/PigKit}/LeaguePageModels.swift    |  0
- .../Sources/PigKit}/LibrarySearch.swift       |  0
- .../Sources/PigKit}/LibrarySearchModels.swift |  0
- .../Sources/PigKit}/LibraryView.swift         |  0
- .../Sources/PigKit}/LinkGate.swift            |  0
- {PigTV => PigKit/Sources/PigKit}/Models.swift |  0
- .../Sources/PigKit}/NFLPageModel.swift        |  0
- .../Sources/PigKit}/NFLPageModels.swift       |  0
- .../Sources/PigKit}/NextFrame.swift           |  0
- .../Sources/PigKit}/OnNowList.swift           |  0
- .../Sources/PigKit}/PadCard.swift             |  0
- .../Sources/PigKit}/PadLayout.swift           |  0
- .../Sources/PigKit}/PadPlayerChrome.swift     |  0
- .../Sources/PigKit}/PadPlayerModel.swift      |  0
- .../Sources/PigKit}/PadPlayerViews.swift      |  0
- .../Sources/PigKit}/PageBackdrop.swift        |  0
- .../Sources/PigKit}/PagePlaceholders.swift    |  0
- .../Sources/PigKit}/PageState.swift           |  0
- .../Sources/PigKit}/PageStateViews.swift      |  0
- .../Sources/PigKit}/PigBackDeploy.swift       |  0
- .../Sources/PigKit}/PigBrandRoles.swift       |  0
- .../Sources/PigKit}/PigChoice.swift           |  0
- .../Sources/PigKit}/PigContrast.swift         |  0
- .../Sources/PigKit}/PigCornerMark.swift       |  0
- .../Sources/PigKit}/PigFocus.swift            |  0
- .../Sources/PigKit}/PigHaptics.swift          |  0
- .../Sources/PigKit}/PigMotion.swift           |  0
- .../Sources/PigKit}/PigPopUp.swift            |  0
- .../PigKit}/PigPopUpDeferredChoice.swift      |  0
- .../Sources/PigKit}/PigPopUpFlow.swift        |  0
- .../Sources/PigKit}/PigPopUpHost.swift        |  0
- .../Sources/PigKit}/PigPopUpMotion.swift      |  0
- .../Sources/PigKit}/PigRecordingMark.swift    |  0
- .../Sources/PigKit}/PigRootHeader.swift       |  0
- .../Sources/PigKit}/PigSwitch.swift           |  0
- .../Sources/PigKit}/PigTVApp.swift            | 10 ++--
- .../Sources/PigKit}/PigTVSignpost.swift       |  0
- .../PigKit}/PlaybackCapabilities.swift        |  0
- .../Sources/PigKit}/PlaybackFallback.swift    |  0
- .../Sources/PigKit}/PlaybackModel.swift       |  0
- .../Sources/PigKit}/PlaybackWindow.swift      |  0
- .../Sources/PigKit}/PlayerButtons.swift       |  0
- .../Sources/PigKit}/PlayerControls.swift      |  0
- .../Sources/PigKit}/PlayerExtras.swift        |  0
- .../Sources/PigKit}/PlayerGamesFixture.swift  |  0
- .../Sources/PigKit}/PlayerRemoteInput.swift   |  0
- .../Sources/PigKit}/PlayerShared.swift        |  0
- .../Sources/PigKit}/PlayerTVModel.swift       |  0
- .../Sources/PigKit}/PlayerTVViews.swift       |  0
- .../PigKit}/PlayerThumbnailStore.swift        |  0
- .../Sources/PigKit}/PlayerTimeMath.swift      |  0
- .../Sources/PigKit}/PrivateCaches.swift       |  0
- .../Sources/PigKit}/ProgrammeMenu.swift       |  0
- .../Sources/PigKit}/ProgrammeMenuClose.swift  |  0
- .../Sources/PigKit}/ProgrammeTags.swift       |  0
- .../PigKit}/ProviderReminderModel.swift       |  0
- .../Sources/PigKit}/ProviderReminders.swift   |  0
- .../Sources/PigKit}/RecordPage.swift          |  0
- .../Sources/PigKit}/RecordPopUpRules.swift    |  0
- .../Sources/PigKit}/RecordedPage.swift        |  0
- .../Sources/PigKit}/RecordedRules.swift       |  0
- .../Sources/PigKit}/RecordingActions.swift    |  0
- .../Sources/PigKit}/RecordingDownloads.swift  |  0
- .../PigKit}/RecordingDownloadsView.swift      |  0
- .../Sources/PigKit}/RecordingPlayback.swift   |  0
- .../Sources/PigKit}/RecordingPlayer.swift     |  0
- .../Sources/PigKit}/RecordingProgress.swift   |  0
- .../Sources/PigKit}/RecordingResume.swift     |  0
- .../Sources/PigKit}/RecordingThumbnails.swift |  0
- .../PigKit}/RecordingTouchChrome.swift        |  0
- .../Sources/PigKit}/RecordingView.swift       |  0
- .../Sources/PigKit}/RecordingsHome.swift      |  0
- .../Sources/PigKit}/RecordingsPad.swift       |  0
- .../Sources/PigKit}/RecordingsTV.swift        |  0
- .../Sources/PigKit}/RecordingsView.swift      |  0
- .../Sources/PigKit}/ScheduledPage.swift       |  0
- .../Sources/PigKit}/ScheduledRules.swift      |  0
- .../Sources/PigKit}/ScheduledSection.swift    |  0
- .../Sources/PigKit}/SearchTab.swift           |  0
- .../Sources/PigKit}/SearchTabPad.swift        |  0
- .../Sources/PigKit}/SettingsPad.swift         |  0
- .../Sources/PigKit}/SettingsSport.swift       |  0
- .../Sources/PigKit}/SettingsSportHome.swift   |  0
- .../PigKit}/SettingsSportHomeView.swift       |  0
- .../Sources/PigKit}/SettingsView.swift        |  0
- .../Sources/PigKit}/SignInView.swift          |  0
- .../Sources/PigKit}/SportBanner.swift         |  0
- .../Sources/PigKit}/SportBannerModels.swift   |  0
- .../Sources/PigKit}/SportBannerPad.swift      |  0
- .../Sources/PigKit}/SportCardTint.swift       |  0
- .../Sources/PigKit}/SportChannelCard.swift    |  0
- .../Sources/PigKit}/SportEventsModels.swift   |  0
- .../PigKit}/SportEventsPageModel.swift        |  0
- .../Sources/PigKit}/SportEventsSkeleton.swift |  0
- .../Sources/PigKit}/SportEventsViews.swift    |  0
- .../Sources/PigKit}/SportF1Skeleton.swift     |  0
- .../Sources/PigKit}/SportFightSkeleton.swift  |  0
- .../Sources/PigKit}/SportFixtureModels.swift  |  0
- .../PigKit}/SportFixtureSkeleton.swift        |  0
- .../Sources/PigKit}/SportFixtureView.swift    |  0
- .../Sources/PigKit}/SportFollowModels.swift   |  0
- .../PigKit}/SportFollowSettingsModel.swift    |  0
- .../PigKit}/SportFollowSettingsView.swift     |  0
- .../PigKit}/SportFrontBannerModels.swift      |  0
- .../PigKit}/SportFrontBannerRules.swift       |  0
- .../Sources/PigKit}/SportFrontBanners.swift   |  0
- .../Sources/PigKit}/SportFrontLiveRow.swift   |  0
- .../Sources/PigKit}/SportFrontModel.swift     |  0
- .../Sources/PigKit}/SportFrontModels.swift    |  0
- .../Sources/PigKit}/SportFrontPadPage.swift   |  0
- .../PigKit}/SportFrontPhoneCards.swift        |  0
- .../Sources/PigKit}/SportFrontPhonePage.swift |  0
- .../Sources/PigKit}/SportFrontTVPage.swift    |  0
- .../Sources/PigKit}/SportFrontView.swift      |  0
- .../Sources/PigKit}/SportGameCard.swift       |  0
- .../Sources/PigKit}/SportHeroStrip.swift      |  0
- .../Sources/PigKit}/SportHoldMenu.swift       |  0
- .../Sources/PigKit}/SportHomeCards.swift      |  0
- .../Sources/PigKit}/SportHomePage.swift       |  0
- .../Sources/PigKit}/SportHomeRules.swift      |  0
- .../Sources/PigKit}/SportLineArt.swift        |  0
- .../Sources/PigKit}/SportLineArtData.swift    |  0
- .../Sources/PigKit}/SportListCardRules.swift  |  0
- .../Sources/PigKit}/SportListCardTV.swift     |  0
- .../Sources/PigKit}/SportListFilter.swift     |  0
- .../Sources/PigKit}/SportLiveGrid.swift       |  0
- .../Sources/PigKit}/SportLiveGridRules.swift  |  0
- .../Sources/PigKit}/SportMetrics.swift        |  0
- .../Sources/PigKit}/SportModel.swift          |  0
- .../Sources/PigKit}/SportModels.swift         |  0
- .../Sources/PigKit}/SportMotorModels.swift    |  0
- .../Sources/PigKit}/SportMotorViews.swift     |  0
- .../Sources/PigKit}/SportPadPageLayout.swift  |  0
- .../Sources/PigKit}/SportPageParts.swift      |  0
- .../Sources/PigKit}/SportPageView.swift       |  0
- .../Sources/PigKit}/SportPages.swift          |  0
- .../Sources/PigKit}/SportPhoneModels.swift    |  0
- .../Sources/PigKit}/SportPhonePage.swift      |  0
- .../PigKit}/SportPhonePageModels.swift        |  0
- .../Sources/PigKit}/SportPlaceholders.swift   |  0
- .../Sources/PigKit}/SportReorder.swift        |  0
- .../Sources/PigKit}/SportScheduleRules.swift  |  0
- .../Sources/PigKit}/SportScheduleViews.swift  |  0
- .../Sources/PigKit}/SportSkeletonModels.swift |  0
- .../Sources/PigKit}/SportSkeletonViews.swift  |  0
- .../Sources/PigKit}/SportTeamRow.swift        |  0
- .../Sources/PigKit}/SportTileReorder.swift    |  0
- .../Sources/PigKit}/SportUpcomingPaging.swift |  0
- .../Sources/PigKit}/SportsGameModels.swift    |  0
- .../Sources/PigKit}/SportsLandingView.swift   |  0
- .../Sources/PigKit}/StreamInfo.swift          |  0
- .../Sources/PigKit}/TVActionStyle.swift       |  0
- .../Sources/PigKit}/TabBarStyle.swift         |  0
- .../Sources/PigKit}/TabPush.swift             |  0
- .../Sources/PigKit}/TopShelfCards.swift       |  0
- .../Sources/PigKit}/TopShelfExport.swift      |  0
- .../Sources/PigKit}/TuningCardContent.swift   |  0
- .../Sources/PigKit}/WhileVisible.swift        |  0
- .../Sources/PigShared}/TopShelfSnapshot.swift |  0
- PigTV.xcodeproj/project.pbxproj               | 46 +++++++++++++++----
- PigTV/PigTVMain.swift                         | 15 ++++++
- PigTVTests/AiringChoiceTests.swift            |  2 +-
- PigTVTests/AppModelObservationTests.swift     |  2 +-
- PigTVTests/AppPresenterTests.swift            |  2 +-
- PigTVTests/CacheTests.swift                   |  2 +-
- PigTVTests/CancellingFollowsReadsTests.swift  |  2 +-
- PigTVTests/CancellingGuideSlotTests.swift     |  2 +-
- .../CancellingRefusalWithoutFilesTests.swift  |  2 +-
- PigTVTests/CardSlotsCancellingTests.swift     |  2 +-
- PigTVTests/ChannelArtworkTests.swift          |  2 +-
- PigTVTests/ChannelGroupingTests.swift         |  2 +-
- PigTVTests/ChannelNumberTests.swift           |  2 +-
- PigTVTests/ChannelQualityTests.swift          |  2 +-
- PigTVTests/ChannelWarmerTests.swift           |  2 +-
- PigTVTests/ClientIdentityTests.swift          |  2 +-
- PigTVTests/ContractChecks.swift               |  2 +-
- PigTVTests/CricketLeagueTests.swift           |  2 +-
- PigTVTests/CricketPageTests.swift             |  2 +-
- PigTVTests/DetailPagesR53Tests.swift          |  2 +-
- PigTVTests/DetailTextTests.swift              |  2 +-
- PigTVTests/DisplayModeHoldTests.swift         |  2 +-
- PigTVTests/DisplayModeTests.swift             |  2 +-
- PigTVTests/F1PageTests.swift                  |  2 +-
- PigTVTests/FavouritesChipStateTests.swift     |  2 +-
- PigTVTests/FavouritesRetryTests.swift         |  2 +-
- PigTVTests/FeedQualityLabelTests.swift        |  2 +-
- PigTVTests/FocusAfterToastTests.swift         |  2 +-
- PigTVTests/GoldenChecks.swift                 |  2 +-
- PigTVTests/GuideCategoriesTests.swift         |  6 +--
- PigTVTests/GuideChannelIDTests.swift          |  2 +-
- PigTVTests/GuideChromeTests.swift             |  2 +-
- PigTVTests/GuideDayStripTests.swift           |  2 +-
- PigTVTests/GuideExtendOffMainTests.swift      |  2 +-
- PigTVTests/GuideFirstPageTests.swift          |  2 +-
- PigTVTests/GuideGridCorrectionTests.swift     |  2 +-
- PigTVTests/GuideGridMathTests.swift           |  2 +-
- PigTVTests/GuideGridStoreTests.swift          |  2 +-
- PigTVTests/GuideHeadingReviewTests.swift      |  2 +-
- PigTVTests/GuideHeadingRuleTests.swift        |  2 +-
- PigTVTests/GuideHeadingTests.swift            |  2 +-
- PigTVTests/GuideLoadReviewTests.swift         |  2 +-
- PigTVTests/GuideModelTests.swift              |  2 +-
- PigTVTests/GuidePadTests.swift                |  2 +-
- PigTVTests/GuidePagesTests.swift              |  2 +-
- PigTVTests/GuidePerfTests.swift               |  2 +-
- PigTVTests/GuideQuietTests.swift              |  2 +-
- PigTVTests/GuideRefreshSwapTests.swift        |  2 +-
- PigTVTests/GuideRetryPagingTests.swift        |  2 +-
- PigTVTests/GuideStatusMarkTests.swift         |  2 +-
- PigTVTests/GuideTVCardPresentationTests.swift |  2 +-
- PigTVTests/GuideTVCardTests.swift             |  2 +-
- PigTVTests/GuideTVChannelCardTests.swift      |  2 +-
- PigTVTests/LibrarySearchTests.swift           |  2 +-
- PigTVTests/LinkGateTests.swift                |  2 +-
- PigTVTests/MeasuredQualityTests.swift         |  2 +-
- PigTVTests/MinimumServerTests.swift           |  2 +-
- PigTVTests/NFLPageTests.swift                 |  2 +-
- PigTVTests/ObservationTests.swift             |  2 +-
- PigTVTests/OfflineRetryTests.swift            |  2 +-
- PigTVTests/OnNowMenuChoiceTests.swift         |  2 +-
- PigTVTests/OnNowRowTests.swift                |  2 +-
- PigTVTests/OrientationLockTests.swift         |  2 +-
- PigTVTests/PadCornerPigLandingTests.swift     |  2 +-
- PigTVTests/PadPlayerModelTests.swift          |  2 +-
- PigTVTests/PadTopBandTests.swift              |  2 +-
- PigTVTests/PageStateTests.swift               |  2 +-
- PigTVTests/PageStatesTests.swift              |  2 +-
- PigTVTests/PigButtonRestTests.swift           |  2 +-
- PigTVTests/PigChoiceTests.swift               |  2 +-
- PigTVTests/PigCornerMarkTests.swift           |  2 +-
- PigTVTests/PigFocusFillTests.swift            |  2 +-
- PigTVTests/PigFocusRoomTests.swift            |  2 +-
- PigTVTests/PigLogoContrastTests.swift         |  2 +-
- PigTVTests/PigPopUpBackdropTests.swift        |  2 +-
- PigTVTests/PigPopUpDeferredChoiceTests.swift  |  2 +-
- PigTVTests/PigPopUpHostTests.swift            |  2 +-
- PigTVTests/PigPopUpMotionTests.swift          |  2 +-
- PigTVTests/PigRootHeaderTests.swift           |  2 +-
- PigTVTests/PigSwitchTests.swift               |  2 +-
- PigTVTests/PigTVTests.swift                   |  2 +-
- PigTVTests/PlaceholderFallbackTests.swift     |  2 +-
- PigTVTests/PlaceholderWidthTests.swift        |  2 +-
- PigTVTests/PlaybackLifecycleTests.swift       |  2 +-
- PigTVTests/PlayerButtonsTests.swift           |  2 +-
- PigTVTests/PlayerCoverTests.swift             |  2 +-
- PigTVTests/PlayerGamesTests.swift             |  2 +-
- PigTVTests/PlayerQualityListTests.swift       |  2 +-
- PigTVTests/PlayerRowPanelTests.swift          |  2 +-
- PigTVTests/PlayerSharedTests.swift            |  2 +-
- PigTVTests/PlayerTVModelTests.swift           |  2 +-
- PigTVTests/PlayerTimeMathTests.swift          |  2 +-
- PigTVTests/PlayerTrackKeyTests.swift          |  2 +-
- PigTVTests/PlayerTuningCardTests.swift        |  2 +-
- PigTVTests/PolishTests.swift                  |  4 +-
- PigTVTests/ProgrammeMenuCloseTests.swift      |  2 +-
- PigTVTests/ProgrammeMenuTests.swift           |  2 +-
- PigTVTests/ProgrammeTagsTests.swift           |  2 +-
- PigTVTests/ProviderFailoverTests.swift        |  2 +-
- PigTVTests/QuickRecordPressReadTests.swift    |  2 +-
- PigTVTests/RealPlaybackTests.swift            |  2 +-
- PigTVTests/ReconcileKeepsGoingTests.swift     |  2 +-
- .../ReconcileOutlastsOneMarkTests.swift       |  2 +-
- PigTVTests/ReconcileStopsAtSignOutTests.swift |  2 +-
- PigTVTests/RecordAfterHeldCancelTests.swift   |  2 +-
- PigTVTests/RecordAfterRetirementTests.swift   |  2 +-
- PigTVTests/RecordPageR53Tests.swift           |  2 +-
- PigTVTests/RecordPageTests.swift              |  2 +-
- PigTVTests/RecordPopUpRulesTests.swift        |  2 +-
- PigTVTests/RecordPressReadsFreshTests.swift   |  2 +-
- .../RecordPressSupersededReadTests.swift      |  2 +-
- PigTVTests/RecordSheetTests.swift             |  2 +-
- PigTVTests/RecordedDeleteTests.swift          |  2 +-
- PigTVTests/RecordedRulesTests.swift           |  2 +-
- PigTVTests/RecordingActionsTests.swift        |  2 +-
- .../RecordingAlreadyScheduledTests.swift      |  2 +-
- .../RecordingCancelCommittedTests.swift       |  2 +-
- PigTVTests/RecordingChooseTests.swift         |  2 +-
- PigTVTests/RecordingClashTests.swift          |  2 +-
- PigTVTests/RecordingClashWinnerTests.swift    |  2 +-
- PigTVTests/RecordingDownloadsTests.swift      |  2 +-
- PigTVTests/RecordingMarkTests.swift           |  2 +-
- PigTVTests/RecordingMoveTests.swift           |  2 +-
- PigTVTests/RecordingResumeTests.swift         |  2 +-
- PigTVTests/RecordingRuleActionTests.swift     |  2 +-
- PigTVTests/RecordingSportCardTests.swift      |  2 +-
- PigTVTests/RecordingThumbnailsTests.swift     |  2 +-
- PigTVTests/RecordingUndoTests.swift           |  2 +-
- PigTVTests/RecordingsHeroHeightTests.swift    |  2 +-
- PigTVTests/RecordingsHomeResetTests.swift     |  2 +-
- PigTVTests/RecordingsHomeTests.swift          |  2 +-
- PigTVTests/RecordingsPadTests.swift           |  2 +-
- PigTVTests/RecordingsRowsTests.swift          |  2 +-
- PigTVTests/RecordingsStandardsTests.swift     |  2 +-
- PigTVTests/RecordingsTVTests.swift            |  2 +-
- PigTVTests/RefusedAiringWaitsTests.swift      |  2 +-
- PigTVTests/RefusedAiringsAllWaitTests.swift   |  2 +-
- PigTVTests/RemoveDownloadUndoTests.swift      |  2 +-
- PigTVTests/ScheduleCheckContextTests.swift    |  2 +-
- PigTVTests/ScheduleReadAfterWriteTests.swift  |  2 +-
- PigTVTests/ScheduleReadRevisionTests.swift    |  2 +-
- PigTVTests/ScheduleSwappedGameTests.swift     |  2 +-
- PigTVTests/ScheduleTicketsTests.swift         |  2 +-
- PigTVTests/ScheduledRulesTests.swift          |  2 +-
- PigTVTests/SearchPadLayoutTests.swift         |  2 +-
- PigTVTests/SearchTabListTests.swift           |  2 +-
- PigTVTests/SessionTeardownTests.swift         |  2 +-
- PigTVTests/SettingsMenuTests.swift            |  2 +-
- PigTVTests/SettingsPadTests.swift             |  2 +-
- PigTVTests/SettingsRecordingLoadTests.swift   |  2 +-
- PigTVTests/SettingsSportHomeTests.swift       |  2 +-
- PigTVTests/SettingsSportLayoutTests.swift     |  2 +-
- PigTVTests/SettingsSportTests.swift           |  2 +-
- PigTVTests/SharedFetchesTests.swift           |  2 +-
- PigTVTests/SignInFlowTests.swift              |  2 +-
- PigTVTests/SignInRestoreTests.swift           |  2 +-
- PigTVTests/SignInStepTests.swift              |  2 +-
- PigTVTests/SplashTimelineTests.swift          |  2 +-
- PigTVTests/SportBannerSessionBoxTests.swift   |  2 +-
- PigTVTests/SportBannerTests.swift             |  2 +-
- PigTVTests/SportBindingByGameTests.swift      |  2 +-
- PigTVTests/SportCardClockBreakTests.swift     |  2 +-
- PigTVTests/SportCardMarkSizeTests.swift       |  2 +-
- PigTVTests/SportCardRulesTests.swift          |  2 +-
- PigTVTests/SportCardTintTests.swift           |  4 +-
- PigTVTests/SportChannelCardTests.swift        |  2 +-
- PigTVTests/SportEventsFreshnessTests.swift    |  2 +-
- PigTVTests/SportEventsTests.swift             |  2 +-
- PigTVTests/SportFeedsTests.swift              |  2 +-
- PigTVTests/SportFitTests.swift                |  2 +-
- PigTVTests/SportFixtureTests.swift            |  2 +-
- PigTVTests/SportFollowTests.swift             |  2 +-
- PigTVTests/SportFrontBannersTests.swift       |  2 +-
- PigTVTests/SportFrontLaunchTests.swift        |  2 +-
- PigTVTests/SportFrontLayoutTests.swift        |  2 +-
- PigTVTests/SportFrontPhoneTests.swift         |  2 +-
- .../SportFrontRefreshAfterRecordTests.swift   |  2 +-
- PigTVTests/SportFrontTests.swift              |  2 +-
- PigTVTests/SportHeroStripTests.swift          |  2 +-
- PigTVTests/SportHideScoresWriterTests.swift   |  2 +-
- PigTVTests/SportHoldMenuTests.swift           |  2 +-
- PigTVTests/SportHomeRulesTests.swift          |  2 +-
- PigTVTests/SportLabelsTests.swift             |  2 +-
- PigTVTests/SportLineArtTests.swift            |  2 +-
- PigTVTests/SportListCardRulesTests.swift      |  2 +-
- PigTVTests/SportListFilterTests.swift         |  2 +-
- PigTVTests/SportLiveGridRulesTests.swift      |  2 +-
- PigTVTests/SportMotorTests.swift              |  2 +-
- PigTVTests/SportOnAirTests.swift              |  2 +-
- PigTVTests/SportPadHomeLayoutTests.swift      |  2 +-
- PigTVTests/SportPadPageLayoutTests.swift      |  2 +-
- PigTVTests/SportPageCardTests.swift           |  2 +-
- PigTVTests/SportPageSpoilerTests.swift        |  2 +-
- PigTVTests/SportPageTests.swift               |  2 +-
- PigTVTests/SportPagesFixture.swift            |  2 +-
- PigTVTests/SportPhoneLayoutTests.swift        |  2 +-
- PigTVTests/SportPhonePageTests.swift          |  2 +-
- .../SportPreferencesSharedReadTests.swift     |  2 +-
- PigTVTests/SportReorderTests.swift            |  2 +-
- PigTVTests/SportRuleOwnerTests.swift          |  2 +-
- PigTVTests/SportScheduleRulesTests.swift      |  2 +-
- PigTVTests/SportSkeletonTests.swift           |  2 +-
- PigTVTests/SportSpoilerFailClosedTests.swift  |  2 +-
- PigTVTests/SportSpoilersTests.swift           |  2 +-
- PigTVTests/SportStatusTests.swift             |  2 +-
- PigTVTests/SportStripTitleColumnTests.swift   |  2 +-
- PigTVTests/SportTableHeadingTests.swift       |  2 +-
- PigTVTests/SportTeamRowTests.swift            |  2 +-
- PigTVTests/SportTests.swift                   |  2 +-
- PigTVTests/SportTileReorderTests.swift        |  2 +-
- PigTVTests/SportUpcomingPagingTests.swift     |  2 +-
- PigTVTests/StoreObservationTests.swift        |  2 +-
- PigTVTests/StreamInfoTests.swift              |  2 +-
- PigTVTests/Support/FakePigTVServer.swift      |  2 +-
- PigTVTests/Support/Invalidations.swift        |  2 +-
- PigTVTests/TabPushTests.swift                 |  2 +-
- PigTVTests/TestResourcesTests.swift           |  2 +-
- PigTVTests/TopShelfCardTests.swift            |  2 +-
- PigTVTests/TopShelfGamesTests.swift           |  2 +-
- PigTVTests/TopShelfTests.swift                |  2 +-
- PigTVTests/WatchOnTests.swift                 |  2 +-
- PigTVTests/WatchedToggleLayoutTests.swift     |  2 +-
- PigTVTests/WatchedToggleTests.swift           |  2 +-
- PigTVTests/WhileVisibleTests.swift            |  2 +-
- PigTVTests/ZapClockTests.swift                |  2 +-
- PigTVTests/ZapListTests.swift                 |  2 +-
- 443 files changed, 331 insertions(+), 242 deletions(-)
+ PigKit/Package.swift                          |  35 ++++
+ .../Sources/PigKit}/APIClient.swift           |   0
+ .../Sources/PigKit}/AppFreshness.swift        |   0
+ .../Sources/PigKit}/AppModel.swift            |   0
+ .../Sources/PigKit}/AppPresenter.swift        |   0
+ .../Sources/PigKit}/AppSearchHost.swift       |   0
+ PigKit/Sources/PigKit/AssetSymbols.swift      | 189 ++++++++++++++++++
+ .../Sources/PigKit}/BrandLayout.swift         |   0
+ .../Sources/PigKit}/BrandSplash.swift         |   0
+ .../Sources/PigKit}/BrowseModel.swift         |   0
+ .../Sources/PigKit}/BrowseStores.swift        |   0
+ .../Sources/PigKit}/CardStyles.swift          |   0
+ .../Sources/PigKit}/ChannelArtwork.swift      |   0
+ .../Sources/PigKit}/ChannelQuality.swift      |   0
+ .../Sources/PigKit}/ChannelWarmer.swift       |   0
+ .../Sources/PigKit}/ContentView.swift         |   0
+ .../Sources/PigKit}/CricketNations.swift      |   0
+ .../Sources/PigKit}/CricketPageModel.swift    |   0
+ .../Sources/PigKit}/CricketPageModels.swift   |   0
+ .../Sources/PigKit}/CricketPageView.swift     |   0
+ .../Sources/PigKit}/CustomPlayer.swift        |   0
+ .../Sources/PigKit}/DVRModels.swift           |   0
+ .../Sources/PigKit}/DetailComponents.swift    |   0
+ .../Sources/PigKit}/DetailScreens.swift       |   0
+ .../Sources/PigKit}/DisplayMode.swift         |   0
+ .../Sources/PigKit}/DisplayModeHold.swift     |   0
+ .../Sources/PigKit}/F1PageFixtures.swift      |   0
+ .../Sources/PigKit}/F1PageModel.swift         |   0
+ .../Sources/PigKit}/F1PageModels.swift        |   0
+ .../Sources/PigKit}/FeedQualityLabel.swift    |   0
+ .../Sources/PigKit}/FocusAfterToast.swift     |   0
+ .../Sources/PigKit}/GuideCategories.swift     |   0
+ .../Sources/PigKit}/GuideChrome.swift         |   0
+ .../Sources/PigKit}/GuideDayStrip.swift       |   0
+ .../Sources/PigKit}/GuideFixtures.swift       |   0
+ .../PigKit}/GuideFixturesProduction.swift     |   0
+ .../Sources/PigKit}/GuideGridCells.swift      |   0
+ .../Sources/PigKit}/GuideGridLayout.swift     |   0
+ .../Sources/PigKit}/GuideGridMath.swift       |   0
+ .../Sources/PigKit}/GuideGridSupport.swift    |   0
+ .../Sources/PigKit}/GuideGridView.swift       |   0
+ .../Sources/PigKit}/GuideHeadings.swift       |   0
+ .../Sources/PigKit}/GuidePadCards.swift       |   0
+ .../Sources/PigKit}/GuidePadRules.swift       |   0
+ .../Sources/PigKit}/GuidePadViews.swift       |   0
+ .../Sources/PigKit}/GuidePages.swift          |   0
+ .../Sources/PigKit}/GuidePerf.swift           |   0
+ .../Sources/PigKit}/GuidePerfProbe.swift      |   0
+ .../Sources/PigKit}/GuideSheets.swift         |   0
+ .../Sources/PigKit}/GuideSpeedReadout.swift   |   0
+ .../Sources/PigKit}/GuideStyle.swift          |   0
+ .../Sources/PigKit}/GuideTVCardRules.swift    |   0
+ .../Sources/PigKit}/GuideTVCards.swift        |   0
+ .../Sources/PigKit}/GuideView.swift           |   0
+ .../Sources/PigKit}/GuideWatchOnCard.swift    |   0
+ .../Sources/PigKit}/KeychainStore.swift       |   0
+ {PigTV => PigKit/Sources/PigKit}/Labs.swift   |   0
+ .../Sources/PigKit}/LeaguePageModel.swift     |   0
+ .../Sources/PigKit}/LeaguePageModels.swift    |   0
+ .../Sources/PigKit}/LibrarySearch.swift       |   0
+ .../Sources/PigKit}/LibrarySearchModels.swift |   0
+ .../Sources/PigKit}/LibraryView.swift         |   0
+ .../Sources/PigKit}/LinkGate.swift            |   0
+ {PigTV => PigKit/Sources/PigKit}/Models.swift |   0
+ .../Sources/PigKit}/NFLPageModel.swift        |   0
+ .../Sources/PigKit}/NFLPageModels.swift       |   0
+ .../Sources/PigKit}/NextFrame.swift           |   0
+ .../Sources/PigKit}/OnNowList.swift           |   0
+ .../Sources/PigKit}/PadCard.swift             |   0
+ .../Sources/PigKit}/PadLayout.swift           |   0
+ .../Sources/PigKit}/PadPlayerChrome.swift     |   0
+ .../Sources/PigKit}/PadPlayerModel.swift      |   0
+ .../Sources/PigKit}/PadPlayerViews.swift      |   0
+ .../Sources/PigKit}/PageBackdrop.swift        |   0
+ .../Sources/PigKit}/PagePlaceholders.swift    |   0
+ .../Sources/PigKit}/PageState.swift           |   0
+ .../Sources/PigKit}/PageStateViews.swift      |   0
+ .../Sources/PigKit}/PigBrandRoles.swift       |   0
+ .../Sources/PigKit}/PigChoice.swift           |   0
+ .../Sources/PigKit}/PigContrast.swift         |   0
+ .../Sources/PigKit}/PigCornerMark.swift       |   0
+ .../Sources/PigKit}/PigFocus.swift            |   0
+ .../Sources/PigKit}/PigHaptics.swift          |   0
+ .../Sources/PigKit}/PigMotion.swift           |   0
+ .../Sources/PigKit}/PigPopUp.swift            |   0
+ .../PigKit}/PigPopUpDeferredChoice.swift      |   0
+ .../Sources/PigKit}/PigPopUpFlow.swift        |   0
+ .../Sources/PigKit}/PigPopUpHost.swift        |   0
+ .../Sources/PigKit}/PigPopUpMotion.swift      |   0
+ .../Sources/PigKit}/PigRecordingMark.swift    |   0
+ .../Sources/PigKit}/PigRootHeader.swift       |   0
+ .../Sources/PigKit}/PigSwitch.swift           |   0
+ .../Sources/PigKit}/PigTVApp.swift            |  10 +-
+ .../Sources/PigKit}/PigTVSignpost.swift       |   0
+ .../PigKit}/PlaybackCapabilities.swift        |   0
+ .../Sources/PigKit}/PlaybackFallback.swift    |   0
+ .../Sources/PigKit}/PlaybackModel.swift       |   0
+ .../Sources/PigKit}/PlaybackWindow.swift      |   0
+ .../Sources/PigKit}/PlayerButtons.swift       |   0
+ .../Sources/PigKit}/PlayerControls.swift      |   0
+ .../Sources/PigKit}/PlayerExtras.swift        |   0
+ .../Sources/PigKit}/PlayerGamesFixture.swift  |   0
+ .../Sources/PigKit}/PlayerRemoteInput.swift   |   0
+ .../Sources/PigKit}/PlayerShared.swift        |   0
+ .../Sources/PigKit}/PlayerTVModel.swift       |   0
+ .../Sources/PigKit}/PlayerTVViews.swift       |   0
+ .../PigKit}/PlayerThumbnailStore.swift        |   0
+ .../Sources/PigKit}/PlayerTimeMath.swift      |   0
+ .../Sources/PigKit}/PrivateCaches.swift       |   0
+ .../Sources/PigKit}/ProgrammeMenu.swift       |   0
+ .../Sources/PigKit}/ProgrammeMenuClose.swift  |   0
+ .../Sources/PigKit}/ProgrammeTags.swift       |   0
+ .../PigKit}/ProviderReminderModel.swift       |   0
+ .../Sources/PigKit}/ProviderReminders.swift   |   0
+ .../Sources/PigKit}/RecordPage.swift          |   0
+ .../Sources/PigKit}/RecordPopUpRules.swift    |   0
+ .../Sources/PigKit}/RecordedPage.swift        |   0
+ .../Sources/PigKit}/RecordedRules.swift       |   0
+ .../Sources/PigKit}/RecordingActions.swift    |   0
+ .../Sources/PigKit}/RecordingDownloads.swift  |   0
+ .../PigKit}/RecordingDownloadsView.swift      |   0
+ .../Sources/PigKit}/RecordingPlayback.swift   |   0
+ .../Sources/PigKit}/RecordingPlayer.swift     |   0
+ .../Sources/PigKit}/RecordingProgress.swift   |   0
+ .../Sources/PigKit}/RecordingResume.swift     |   0
+ .../Sources/PigKit}/RecordingThumbnails.swift |   0
+ .../PigKit}/RecordingTouchChrome.swift        |   0
+ .../Sources/PigKit}/RecordingView.swift       |   0
+ .../Sources/PigKit}/RecordingsHome.swift      |   0
+ .../Sources/PigKit}/RecordingsPad.swift       |   0
+ .../Sources/PigKit}/RecordingsTV.swift        |   0
+ .../Sources/PigKit}/RecordingsView.swift      |   0
+ .../Sources/PigKit}/ScheduledPage.swift       |   0
+ .../Sources/PigKit}/ScheduledRules.swift      |   0
+ .../Sources/PigKit}/ScheduledSection.swift    |   0
+ .../Sources/PigKit}/SearchTab.swift           |   0
+ .../Sources/PigKit}/SearchTabPad.swift        |   0
+ .../Sources/PigKit}/SettingsPad.swift         |   0
+ .../Sources/PigKit}/SettingsSport.swift       |   0
+ .../Sources/PigKit}/SettingsSportHome.swift   |   0
+ .../PigKit}/SettingsSportHomeView.swift       |   0
+ .../Sources/PigKit}/SettingsView.swift        |   0
+ .../Sources/PigKit}/SignInView.swift          |   0
+ .../Sources/PigKit}/SportBannerModels.swift   |   0
+ .../Sources/PigKit}/SportBannerPad.swift      |   0
+ .../Sources/PigKit}/SportCardTint.swift       |   0
+ .../Sources/PigKit}/SportChannelCard.swift    |   0
+ .../Sources/PigKit}/SportEventsModels.swift   |   0
+ .../PigKit}/SportEventsPageModel.swift        |   0
+ .../Sources/PigKit}/SportEventsSkeleton.swift |   0
+ .../Sources/PigKit}/SportEventsViews.swift    |   0
+ .../Sources/PigKit}/SportF1Skeleton.swift     |   0
+ .../Sources/PigKit}/SportFightSkeleton.swift  |   0
+ .../Sources/PigKit}/SportFixtureModels.swift  |   0
+ .../PigKit}/SportFixtureSkeleton.swift        |   0
+ .../Sources/PigKit}/SportFixtureView.swift    |   0
+ .../Sources/PigKit}/SportFollowModels.swift   |   0
+ .../PigKit}/SportFollowSettingsModel.swift    |   0
+ .../PigKit}/SportFollowSettingsView.swift     |   0
+ .../PigKit}/SportFrontBannerModels.swift      |   0
+ .../PigKit}/SportFrontBannerRules.swift       |   0
+ .../Sources/PigKit}/SportFrontBanners.swift   |   0
+ .../Sources/PigKit}/SportFrontLiveRow.swift   |   0
+ .../Sources/PigKit}/SportFrontModel.swift     |   0
+ .../Sources/PigKit}/SportFrontModels.swift    |   0
+ .../Sources/PigKit}/SportFrontPadPage.swift   |   0
+ .../PigKit}/SportFrontPhoneCards.swift        |   0
+ .../Sources/PigKit}/SportFrontPhonePage.swift |   0
+ .../Sources/PigKit}/SportFrontTVPage.swift    |   0
+ .../Sources/PigKit}/SportFrontView.swift      |   0
+ .../Sources/PigKit}/SportGameCard.swift       |   0
+ .../Sources/PigKit}/SportHoldMenu.swift       |   0
+ .../Sources/PigKit}/SportHomeCards.swift      |   0
+ .../Sources/PigKit}/SportHomePage.swift       |   0
+ .../Sources/PigKit}/SportHomeRules.swift      |   0
+ .../Sources/PigKit}/SportLineArt.swift        |   0
+ .../Sources/PigKit}/SportLineArtData.swift    |   0
+ .../Sources/PigKit}/SportListCardRules.swift  |   0
+ .../Sources/PigKit}/SportListCardTV.swift     |   0
+ .../Sources/PigKit}/SportListFilter.swift     |   0
+ .../Sources/PigKit}/SportLiveGrid.swift       |   0
+ .../Sources/PigKit}/SportLiveGridRules.swift  |   0
+ .../Sources/PigKit}/SportMetrics.swift        |   0
+ .../Sources/PigKit}/SportModel.swift          |   0
+ .../Sources/PigKit}/SportModels.swift         |   0
+ .../Sources/PigKit}/SportMotorModels.swift    |   0
+ .../Sources/PigKit}/SportMotorViews.swift     |   0
+ .../Sources/PigKit}/SportPadPageLayout.swift  |   0
+ .../Sources/PigKit}/SportPageParts.swift      |   0
+ .../Sources/PigKit}/SportPageTopMask.swift    |   0
+ .../Sources/PigKit}/SportPageView.swift       |   0
+ .../Sources/PigKit}/SportPages.swift          |   0
+ .../Sources/PigKit}/SportPhoneModels.swift    |   0
+ .../Sources/PigKit}/SportPhonePage.swift      |   0
+ .../Sources/PigKit}/SportPlaceholders.swift   |   0
+ .../Sources/PigKit}/SportReorder.swift        |   0
+ .../Sources/PigKit}/SportScheduleRules.swift  |   0
+ .../Sources/PigKit}/SportScheduleViews.swift  |   0
+ .../Sources/PigKit}/SportSkeletonModels.swift |   0
+ .../Sources/PigKit}/SportSkeletonViews.swift  |   0
+ .../Sources/PigKit}/SportTeamRow.swift        |   0
+ .../Sources/PigKit}/SportTileReorder.swift    |   0
+ .../Sources/PigKit}/SportUpcomingPaging.swift |   0
+ .../Sources/PigKit}/SportsGameModels.swift    |   0
+ .../Sources/PigKit}/SportsLandingView.swift   |   0
+ .../Sources/PigKit}/StreamInfo.swift          |   0
+ .../Sources/PigKit}/TVActionStyle.swift       |   0
+ .../Sources/PigKit}/TabBarStyle.swift         |   0
+ .../Sources/PigKit}/TabPush.swift             |   0
+ .../Sources/PigKit}/TopShelfCards.swift       |   0
+ .../Sources/PigKit}/TopShelfExport.swift      |   0
+ .../Sources/PigKit}/TuningCardContent.swift   |   0
+ .../Sources/PigKit}/WhileVisible.swift        |   0
+ .../Sources/PigShared}/TopShelfSnapshot.swift |   0
+ PigTV.xcodeproj/project.pbxproj               |  51 ++++-
+ PigTV/PigTVMain.swift                         |  16 ++
+ PigTVTests/AiringChoiceTests.swift            |   2 +-
+ PigTVTests/AppModelObservationTests.swift     |   2 +-
+ PigTVTests/AppPresenterTests.swift            |   2 +-
+ PigTVTests/CacheTests.swift                   |   2 +-
+ PigTVTests/CancellingFollowsReadsTests.swift  |   2 +-
+ PigTVTests/CancellingGuideSlotTests.swift     |   2 +-
+ .../CancellingRefusalWithoutFilesTests.swift  |   2 +-
+ PigTVTests/CardSlotsCancellingTests.swift     |   2 +-
+ PigTVTests/ChannelArtworkTests.swift          |   2 +-
+ PigTVTests/ChannelGroupingTests.swift         |   2 +-
+ PigTVTests/ChannelNumberTests.swift           |   2 +-
+ PigTVTests/ChannelQualityTests.swift          |   2 +-
+ PigTVTests/ChannelWarmerTests.swift           |   2 +-
+ PigTVTests/ClientIdentityTests.swift          |   2 +-
+ PigTVTests/ContractChecks.swift               |   4 +-
+ PigTVTests/CricketLeagueTests.swift           |   2 +-
+ PigTVTests/CricketPageTests.swift             |   2 +-
+ PigTVTests/DetailPagesR53Tests.swift          |   2 +-
+ PigTVTests/DetailTextTests.swift              |   2 +-
+ PigTVTests/DisplayModeHoldTests.swift         |   2 +-
+ PigTVTests/DisplayModeTests.swift             |   2 +-
+ PigTVTests/F1CircuitInfoTests.swift           |   2 +-
+ PigTVTests/F1PageTests.swift                  |   2 +-
+ PigTVTests/FavouritesChipStateTests.swift     |   2 +-
+ PigTVTests/FavouritesRetryTests.swift         |   2 +-
+ PigTVTests/FeedQualityLabelTests.swift        |   2 +-
+ PigTVTests/FocusAfterToastTests.swift         |   2 +-
+ PigTVTests/GoldenChecks.swift                 |   4 +-
+ PigTVTests/GuideCategoriesTests.swift         |   6 +-
+ PigTVTests/GuideChannelIDTests.swift          |   2 +-
+ PigTVTests/GuideChromeTests.swift             |   2 +-
+ PigTVTests/GuideDayStripTests.swift           |   2 +-
+ PigTVTests/GuideExtendOffMainTests.swift      |   2 +-
+ PigTVTests/GuideFirstPageTests.swift          |   2 +-
+ PigTVTests/GuideGridCorrectionTests.swift     |   2 +-
+ PigTVTests/GuideGridMathTests.swift           |   2 +-
+ PigTVTests/GuideGridStoreTests.swift          |   2 +-
+ PigTVTests/GuideHeadingReviewTests.swift      |   2 +-
+ PigTVTests/GuideHeadingRuleTests.swift        |   2 +-
+ PigTVTests/GuideHeadingTests.swift            |   2 +-
+ PigTVTests/GuideLoadReviewTests.swift         |   2 +-
+ PigTVTests/GuideModelTests.swift              |   2 +-
+ PigTVTests/GuidePadTests.swift                |   2 +-
+ PigTVTests/GuidePagesTests.swift              |   2 +-
+ PigTVTests/GuidePerfTests.swift               |   2 +-
+ PigTVTests/GuideQuietTests.swift              |   2 +-
+ PigTVTests/GuideRefreshSwapTests.swift        |   2 +-
+ PigTVTests/GuideRetryPagingTests.swift        |   2 +-
+ PigTVTests/GuideStatusMarkTests.swift         |   2 +-
+ PigTVTests/GuideTVCardPresentationTests.swift |   2 +-
+ PigTVTests/GuideTVCardTests.swift             |   2 +-
+ PigTVTests/GuideTVChannelCardTests.swift      |   2 +-
+ PigTVTests/LibrarySearchTests.swift           |   2 +-
+ PigTVTests/LinkGateTests.swift                |   2 +-
+ PigTVTests/MeasuredQualityTests.swift         |   2 +-
+ PigTVTests/MinimumServerTests.swift           |   2 +-
+ PigTVTests/NFLPageTests.swift                 |   2 +-
+ PigTVTests/ObservationTests.swift             |   2 +-
+ PigTVTests/OfflineRetryTests.swift            |   2 +-
+ PigTVTests/OnNowMenuChoiceTests.swift         |   2 +-
+ PigTVTests/OnNowRowTests.swift                |   2 +-
+ PigTVTests/OrientationLockTests.swift         |   2 +-
+ PigTVTests/PadCornerPigLandingTests.swift     |   2 +-
+ PigTVTests/PadPlayerModelTests.swift          |   2 +-
+ PigTVTests/PadTopBandTests.swift              |   2 +-
+ PigTVTests/PageStateTests.swift               |   2 +-
+ PigTVTests/PageStatesTests.swift              |   2 +-
+ PigTVTests/PigButtonRestTests.swift           |   2 +-
+ PigTVTests/PigChoiceTests.swift               |   2 +-
+ PigTVTests/PigCornerMarkTests.swift           |   2 +-
+ PigTVTests/PigFocusFillTests.swift            |   2 +-
+ PigTVTests/PigFocusRoomTests.swift            |   2 +-
+ PigTVTests/PigLogoContrastTests.swift         |   2 +-
+ PigTVTests/PigPopUpBackdropTests.swift        |   2 +-
+ PigTVTests/PigPopUpDeferredChoiceTests.swift  |   2 +-
+ PigTVTests/PigPopUpHostTests.swift            |   2 +-
+ PigTVTests/PigPopUpMotionTests.swift          |   2 +-
+ PigTVTests/PigRootHeaderTests.swift           |   2 +-
+ PigTVTests/PigSwitchTests.swift               |   2 +-
+ PigTVTests/PigTVTests.swift                   |   2 +-
+ PigTVTests/PlaceholderFallbackTests.swift     |   2 +-
+ PigTVTests/PlaceholderWidthTests.swift        |   2 +-
+ PigTVTests/PlaybackLifecycleTests.swift       |   2 +-
+ PigTVTests/PlayerButtonsTests.swift           |   2 +-
+ PigTVTests/PlayerCoverTests.swift             |   2 +-
+ PigTVTests/PlayerGamesTests.swift             |   2 +-
+ PigTVTests/PlayerQualityListTests.swift       |   2 +-
+ PigTVTests/PlayerRowPanelTests.swift          |   2 +-
+ PigTVTests/PlayerSharedTests.swift            |   2 +-
+ PigTVTests/PlayerTVModelTests.swift           |   2 +-
+ PigTVTests/PlayerTimeMathTests.swift          |   2 +-
+ PigTVTests/PlayerTrackKeyTests.swift          |   2 +-
+ PigTVTests/PlayerTuningCardTests.swift        |   2 +-
+ PigTVTests/PolishTests.swift                  |   4 +-
+ PigTVTests/ProgrammeMenuCloseTests.swift      |   2 +-
+ PigTVTests/ProgrammeMenuTests.swift           |   2 +-
+ PigTVTests/ProgrammeTagsTests.swift           |   2 +-
+ PigTVTests/ProviderFailoverTests.swift        |   2 +-
+ PigTVTests/QuickRecordPressReadTests.swift    |   2 +-
+ PigTVTests/RealPlaybackTests.swift            |   2 +-
+ PigTVTests/ReconcileKeepsGoingTests.swift     |   2 +-
+ .../ReconcileOutlastsOneMarkTests.swift       |   2 +-
+ PigTVTests/ReconcileStopsAtSignOutTests.swift |   2 +-
+ PigTVTests/RecordAfterHeldCancelTests.swift   |   2 +-
+ PigTVTests/RecordAfterRetirementTests.swift   |   2 +-
+ PigTVTests/RecordPageR53Tests.swift           |   2 +-
+ PigTVTests/RecordPageTests.swift              |   2 +-
+ PigTVTests/RecordPopUpRulesTests.swift        |   2 +-
+ PigTVTests/RecordPressReadsFreshTests.swift   |   2 +-
+ .../RecordPressSupersededReadTests.swift      |   2 +-
+ PigTVTests/RecordSheetTests.swift             |   2 +-
+ PigTVTests/RecordedDeleteTests.swift          |   2 +-
+ PigTVTests/RecordedRulesTests.swift           |   2 +-
+ PigTVTests/RecordingActionsTests.swift        |   2 +-
+ .../RecordingAlreadyScheduledTests.swift      |   2 +-
+ .../RecordingCancelCommittedTests.swift       |   2 +-
+ PigTVTests/RecordingChooseTests.swift         |   2 +-
+ PigTVTests/RecordingClashTests.swift          |   2 +-
+ PigTVTests/RecordingClashWinnerTests.swift    |   2 +-
+ PigTVTests/RecordingDownloadsTests.swift      |   2 +-
+ PigTVTests/RecordingMarkTests.swift           |   2 +-
+ PigTVTests/RecordingMoveTests.swift           |   2 +-
+ PigTVTests/RecordingResumeTests.swift         |   2 +-
+ PigTVTests/RecordingRuleActionTests.swift     |   2 +-
+ PigTVTests/RecordingSportCardTests.swift      |   2 +-
+ PigTVTests/RecordingThumbnailsTests.swift     |   2 +-
+ PigTVTests/RecordingUndoTests.swift           |   2 +-
+ PigTVTests/RecordingsHeroHeightTests.swift    |   2 +-
+ PigTVTests/RecordingsHomeResetTests.swift     |   2 +-
+ PigTVTests/RecordingsHomeTests.swift          |   2 +-
+ PigTVTests/RecordingsPadTests.swift           |   2 +-
+ PigTVTests/RecordingsRowsTests.swift          |   2 +-
+ PigTVTests/RecordingsStandardsTests.swift     |   2 +-
+ PigTVTests/RecordingsTVTests.swift            |   2 +-
+ PigTVTests/RefusedAiringWaitsTests.swift      |   2 +-
+ PigTVTests/RefusedAiringsAllWaitTests.swift   |   2 +-
+ PigTVTests/RemoveDownloadUndoTests.swift      |   2 +-
+ PigTVTests/ScheduleCheckContextTests.swift    |   2 +-
+ PigTVTests/ScheduleReadAfterWriteTests.swift  |   2 +-
+ PigTVTests/ScheduleReadRevisionTests.swift    |   2 +-
+ PigTVTests/ScheduleSwappedGameTests.swift     |   2 +-
+ PigTVTests/ScheduleTicketsTests.swift         |   2 +-
+ PigTVTests/ScheduledRulesTests.swift          |   2 +-
+ PigTVTests/SearchPadLayoutTests.swift         |   2 +-
+ PigTVTests/SearchTabListTests.swift           |   2 +-
+ PigTVTests/SessionTeardownTests.swift         |   2 +-
+ PigTVTests/SettingsMenuTests.swift            |   2 +-
+ PigTVTests/SettingsPadTests.swift             |   2 +-
+ PigTVTests/SettingsRecordingLoadTests.swift   |   2 +-
+ PigTVTests/SettingsSportHomeTests.swift       |   2 +-
+ PigTVTests/SettingsSportLayoutTests.swift     |   2 +-
+ PigTVTests/SettingsSportTests.swift           |   2 +-
+ PigTVTests/SharedFetchesTests.swift           |   2 +-
+ PigTVTests/SignInFlowTests.swift              |   2 +-
+ PigTVTests/SignInRestoreTests.swift           |   2 +-
+ PigTVTests/SignInStepTests.swift              |   2 +-
+ PigTVTests/SplashTimelineTests.swift          |   2 +-
+ PigTVTests/SportBannerSessionBoxTests.swift   |   2 +-
+ PigTVTests/SportBindingByGameTests.swift      |   2 +-
+ PigTVTests/SportCardClockBreakTests.swift     |   2 +-
+ PigTVTests/SportCardMarkSizeTests.swift       |   2 +-
+ PigTVTests/SportCardRulesTests.swift          |   2 +-
+ PigTVTests/SportCardTintTests.swift           |   4 +-
+ PigTVTests/SportChannelCardTests.swift        |   2 +-
+ PigTVTests/SportEventsFreshnessTests.swift    |   2 +-
+ PigTVTests/SportEventsTests.swift             |   2 +-
+ PigTVTests/SportFeedsTests.swift              |   2 +-
+ PigTVTests/SportFitTests.swift                |   2 +-
+ PigTVTests/SportFixtureTests.swift            |   2 +-
+ PigTVTests/SportFollowTests.swift             |   2 +-
+ PigTVTests/SportFrontBannersTests.swift       |   2 +-
+ PigTVTests/SportFrontLaunchTests.swift        |   2 +-
+ PigTVTests/SportFrontLayoutTests.swift        |   2 +-
+ PigTVTests/SportFrontPhoneTests.swift         |   2 +-
+ .../SportFrontRefreshAfterRecordTests.swift   |   2 +-
+ PigTVTests/SportFrontTests.swift              |   2 +-
+ PigTVTests/SportHideScoresWriterTests.swift   |   2 +-
+ PigTVTests/SportHoldMenuTests.swift           |   2 +-
+ PigTVTests/SportHomeRulesTests.swift          |   2 +-
+ PigTVTests/SportLabelsTests.swift             |   2 +-
+ PigTVTests/SportLineArtTests.swift            |   2 +-
+ PigTVTests/SportListCardRulesTests.swift      |   2 +-
+ PigTVTests/SportListFilterTests.swift         |   2 +-
+ PigTVTests/SportLiveGridRulesTests.swift      |   2 +-
+ PigTVTests/SportMotorTests.swift              |   2 +-
+ PigTVTests/SportOnAirTests.swift              |   2 +-
+ PigTVTests/SportPadHomeLayoutTests.swift      |   2 +-
+ PigTVTests/SportPadPageLayoutTests.swift      |   2 +-
+ PigTVTests/SportPageCardTests.swift           |   2 +-
+ PigTVTests/SportPageSpoilerTests.swift        |   2 +-
+ PigTVTests/SportPageTests.swift               |   2 +-
+ PigTVTests/SportPageTopMaskTests.swift        |   2 +-
+ PigTVTests/SportPagesFixture.swift            |   2 +-
+ PigTVTests/SportPhoneLayoutTests.swift        |   2 +-
+ .../SportPreferencesSharedReadTests.swift     |   2 +-
+ PigTVTests/SportReorderTests.swift            |   2 +-
+ PigTVTests/SportRuleOwnerTests.swift          |   2 +-
+ PigTVTests/SportScheduleRulesTests.swift      |   2 +-
+ PigTVTests/SportSkeletonTests.swift           |   2 +-
+ PigTVTests/SportSpoilerFailClosedTests.swift  |   2 +-
+ PigTVTests/SportSpoilersTests.swift           |   2 +-
+ PigTVTests/SportStatusTests.swift             |   2 +-
+ PigTVTests/SportStripTitleColumnTests.swift   |   2 +-
+ PigTVTests/SportTableHeadingTests.swift       |   2 +-
+ PigTVTests/SportTeamRowTests.swift            |   2 +-
+ PigTVTests/SportTests.swift                   |   2 +-
+ PigTVTests/SportTileReorderTests.swift        |   2 +-
+ PigTVTests/SportUpcomingPagingTests.swift     |   2 +-
+ PigTVTests/StoreObservationTests.swift        |   2 +-
+ PigTVTests/StreamInfoTests.swift              |   2 +-
+ PigTVTests/Support/FakePigTVServer.swift      |   2 +-
+ PigTVTests/Support/Invalidations.swift        |   2 +-
+ PigTVTests/TabPushTests.swift                 |   2 +-
+ PigTVTests/TestResourcesTests.swift           |   2 +-
+ PigTVTests/TopShelfCardTests.swift            |   2 +-
+ PigTVTests/TopShelfGamesTests.swift           |   2 +-
+ PigTVTests/TopShelfTests.swift                |   2 +-
+ PigTVTests/WatchOnTests.swift                 |   2 +-
+ PigTVTests/WatchedToggleLayoutTests.swift     |   2 +-
+ PigTVTests/WatchedToggleTests.swift           |   2 +-
+ PigTVTests/WhileVisibleTests.swift            |   2 +-
+ PigTVTests/ZapClockTests.swift                |   2 +-
+ PigTVTests/ZapListTests.swift                 |   2 +-
+ Tools/move-allowlist.txt                      |   2 +-
+ 440 files changed, 521 insertions(+), 240 deletions(-)
  create mode 100644 PigKit/Package.swift
  rename {PigTV => PigKit/Sources/PigKit}/APIClient.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/AppFreshness.swift (100%)
@@ -542,7 +537,6 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  rename {PigTV => PigKit/Sources/PigKit}/PagePlaceholders.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/PageState.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/PageStateViews.swift (100%)
- rename {PigTV => PigKit/Sources/PigKit}/PigBackDeploy.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/PigBrandRoles.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/PigChoice.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/PigContrast.swift (100%)
@@ -609,7 +603,6 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  rename {PigTV => PigKit/Sources/PigKit}/SettingsSportHomeView.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SettingsView.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SignInView.swift (100%)
- rename {PigTV => PigKit/Sources/PigKit}/SportBanner.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportBannerModels.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportBannerPad.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportCardTint.swift (100%)
@@ -638,7 +631,6 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  rename {PigTV => PigKit/Sources/PigKit}/SportFrontTVPage.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportFrontView.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportGameCard.swift (100%)
- rename {PigTV => PigKit/Sources/PigKit}/SportHeroStrip.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportHoldMenu.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportHomeCards.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportHomePage.swift (100%)
@@ -657,11 +649,11 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  rename {PigTV => PigKit/Sources/PigKit}/SportMotorViews.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportPadPageLayout.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportPageParts.swift (100%)
+ rename {PigTV => PigKit/Sources/PigKit}/SportPageTopMask.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportPageView.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportPages.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportPhoneModels.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportPhonePage.swift (100%)
- rename {PigTV => PigKit/Sources/PigKit}/SportPhonePageModels.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportPlaceholders.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportReorder.swift (100%)
  rename {PigTV => PigKit/Sources/PigKit}/SportScheduleRules.swift (100%)
@@ -747,20 +739,198 @@ rename from PigTV/AppSearchHost.swift
 rename to PigKit/Sources/PigKit/AppSearchHost.swift
 diff --git a/PigKit/Sources/PigKit/AssetSymbols.swift b/PigKit/Sources/PigKit/AssetSymbols.swift
 new file mode 100644
-index 0000000..e6cbeef
+index 0000000..49c07fa
 --- /dev/null
 +++ b/PigKit/Sources/PigKit/AssetSymbols.swift
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,189 @@
 +import DeveloperToolsSupport
 +import Foundation
++import SwiftUI
++import UIKit
 +
 +// Restructure (phase 2): the asset catalog stays in the app target (PigTV/Assets.xcassets, read from Bundle.main as
-+// before the move), so Xcode generates its colour symbols in the app's module, not here. These are the ones PigKit's
-+// code names (`UIColor(resource:)`), read from the main bundle exactly as the generated ones were.
++// before the move), so Xcode generates its colour symbols (GeneratedAssetSymbols.swift) in the app's module, not here.
++// These are the same symbols for every colour set but AccentColor (Color("AccentColor") reads it by name), in the shape
++// Xcode generates them: a ColorResource from the main bundle, and Color, ShapeStyle and UIColor members.
++// A new colour set needs its lines here (AssetSymbolsTests).
 +extension ColorResource {
++    nonisolated static let launchEdge = ColorResource(name: "LaunchEdge", bundle: .main)
++    nonisolated static let leagueAFL = ColorResource(name: "LeagueAFL", bundle: .main)
++    nonisolated static let leagueCricket = ColorResource(name: "LeagueCricket", bundle: .main)
++    nonisolated static let leagueEPL = ColorResource(name: "LeagueEPL", bundle: .main)
++    nonisolated static let leagueF1 = ColorResource(name: "LeagueF1", bundle: .main)
++    nonisolated static let leagueMLB = ColorResource(name: "LeagueMLB", bundle: .main)
++    nonisolated static let leagueNBA = ColorResource(name: "LeagueNBA", bundle: .main)
++    nonisolated static let leagueNFL = ColorResource(name: "LeagueNFL", bundle: .main)
++    nonisolated static let leagueNRL = ColorResource(name: "LeagueNRL", bundle: .main)
++    nonisolated static let leagueOther = ColorResource(name: "LeagueOther", bundle: .main)
++    nonisolated static let pigAccentText = ColorResource(name: "PigAccentText", bundle: .main)
++    nonisolated static let pigBorder = ColorResource(name: "PigBorder", bundle: .main)
 +    nonisolated static let pigCanvas = ColorResource(name: "PigCanvas", bundle: .main)
++    nonisolated static let pigChoiceChosen = ColorResource(name: "PigChoiceChosen", bundle: .main)
++    nonisolated static let pigChoiceChosenText = ColorResource(name: "PigChoiceChosenText", bundle: .main)
++    nonisolated static let pigChoiceFocusText = ColorResource(name: "PigChoiceFocusText", bundle: .main)
++    nonisolated static let pigChoiceLine = ColorResource(name: "PigChoiceLine", bundle: .main)
++    nonisolated static let pigChoiceText = ColorResource(name: "PigChoiceText", bundle: .main)
++    nonisolated static let pigChoiceTrack = ColorResource(name: "PigChoiceTrack", bundle: .main)
++    nonisolated static let pigControlBoundary = ColorResource(name: "PigControlBoundary", bundle: .main)
++    nonisolated static let pigDanger = ColorResource(name: "PigDanger", bundle: .main)
++    nonisolated static let pigDangerText = ColorResource(name: "PigDangerText", bundle: .main)
++    nonisolated static let pigFillSecondary = ColorResource(name: "PigFillSecondary", bundle: .main)
++    nonisolated static let pigLogoBackingDark = ColorResource(name: "PigLogoBackingDark", bundle: .main)
++    nonisolated static let pigLogoBackingLight = ColorResource(name: "PigLogoBackingLight", bundle: .main)
++    nonisolated static let pigMediaAccent = ColorResource(name: "PigMediaAccent", bundle: .main)
++    nonisolated static let pigMediaCanvas = ColorResource(name: "PigMediaCanvas", bundle: .main)
++    nonisolated static let pigMediaPanel = ColorResource(name: "PigMediaPanel", bundle: .main)
++    nonisolated static let pigMediaSolidPanel = ColorResource(name: "PigMediaSolidPanel", bundle: .main)
++    nonisolated static let pigMediaText = ColorResource(name: "PigMediaText", bundle: .main)
 +    nonisolated static let pigOnAccent = ColorResource(name: "PigOnAccent", bundle: .main)
 +    nonisolated static let pigRaised = ColorResource(name: "PigRaised", bundle: .main)
++    nonisolated static let pigSecondary = ColorResource(name: "PigSecondary", bundle: .main)
++    nonisolated static let pigSelection = ColorResource(name: "PigSelection", bundle: .main)
++    nonisolated static let pigShadow = ColorResource(name: "PigShadow", bundle: .main)
++    nonisolated static let pigSuccess = ColorResource(name: "PigSuccess", bundle: .main)
++    nonisolated static let pigSurface = ColorResource(name: "PigSurface", bundle: .main)
++    nonisolated static let pigSwitchOffEdge = ColorResource(name: "PigSwitchOffEdge", bundle: .main)
++    nonisolated static let pigSwitchOffFill = ColorResource(name: "PigSwitchOffFill", bundle: .main)
++    nonisolated static let pigText = ColorResource(name: "PigText", bundle: .main)
++    nonisolated static let pigWarning = ColorResource(name: "PigWarning", bundle: .main)
++    nonisolated static let sportLineArtStroke = ColorResource(name: "SportLineArtStroke", bundle: .main)
++}
++
++extension Color {
++    nonisolated static var launchEdge: Color { Color(.launchEdge) }
++    nonisolated static var leagueAFL: Color { Color(.leagueAFL) }
++    nonisolated static var leagueCricket: Color { Color(.leagueCricket) }
++    nonisolated static var leagueEPL: Color { Color(.leagueEPL) }
++    nonisolated static var leagueF1: Color { Color(.leagueF1) }
++    nonisolated static var leagueMLB: Color { Color(.leagueMLB) }
++    nonisolated static var leagueNBA: Color { Color(.leagueNBA) }
++    nonisolated static var leagueNFL: Color { Color(.leagueNFL) }
++    nonisolated static var leagueNRL: Color { Color(.leagueNRL) }
++    nonisolated static var leagueOther: Color { Color(.leagueOther) }
++    nonisolated static var pigAccentText: Color { Color(.pigAccentText) }
++    nonisolated static var pigBorder: Color { Color(.pigBorder) }
++    nonisolated static var pigCanvas: Color { Color(.pigCanvas) }
++    nonisolated static var pigChoiceChosen: Color { Color(.pigChoiceChosen) }
++    nonisolated static var pigChoiceChosenText: Color { Color(.pigChoiceChosenText) }
++    nonisolated static var pigChoiceFocusText: Color { Color(.pigChoiceFocusText) }
++    nonisolated static var pigChoiceLine: Color { Color(.pigChoiceLine) }
++    nonisolated static var pigChoiceText: Color { Color(.pigChoiceText) }
++    nonisolated static var pigChoiceTrack: Color { Color(.pigChoiceTrack) }
++    nonisolated static var pigControlBoundary: Color { Color(.pigControlBoundary) }
++    nonisolated static var pigDanger: Color { Color(.pigDanger) }
++    nonisolated static var pigDangerText: Color { Color(.pigDangerText) }
++    nonisolated static var pigFillSecondary: Color { Color(.pigFillSecondary) }
++    nonisolated static var pigLogoBackingDark: Color { Color(.pigLogoBackingDark) }
++    nonisolated static var pigLogoBackingLight: Color { Color(.pigLogoBackingLight) }
++    nonisolated static var pigMediaAccent: Color { Color(.pigMediaAccent) }
++    nonisolated static var pigMediaCanvas: Color { Color(.pigMediaCanvas) }
++    nonisolated static var pigMediaPanel: Color { Color(.pigMediaPanel) }
++    nonisolated static var pigMediaSolidPanel: Color { Color(.pigMediaSolidPanel) }
++    nonisolated static var pigMediaText: Color { Color(.pigMediaText) }
++    nonisolated static var pigOnAccent: Color { Color(.pigOnAccent) }
++    nonisolated static var pigRaised: Color { Color(.pigRaised) }
++    nonisolated static var pigSecondary: Color { Color(.pigSecondary) }
++    nonisolated static var pigSelection: Color { Color(.pigSelection) }
++    nonisolated static var pigShadow: Color { Color(.pigShadow) }
++    nonisolated static var pigSuccess: Color { Color(.pigSuccess) }
++    nonisolated static var pigSurface: Color { Color(.pigSurface) }
++    nonisolated static var pigSwitchOffEdge: Color { Color(.pigSwitchOffEdge) }
++    nonisolated static var pigSwitchOffFill: Color { Color(.pigSwitchOffFill) }
++    nonisolated static var pigText: Color { Color(.pigText) }
++    nonisolated static var pigWarning: Color { Color(.pigWarning) }
++    nonisolated static var sportLineArtStroke: Color { Color(.sportLineArtStroke) }
++}
++
++extension ShapeStyle where Self == Color {
++    nonisolated static var launchEdge: Color { Color(.launchEdge) }
++    nonisolated static var leagueAFL: Color { Color(.leagueAFL) }
++    nonisolated static var leagueCricket: Color { Color(.leagueCricket) }
++    nonisolated static var leagueEPL: Color { Color(.leagueEPL) }
++    nonisolated static var leagueF1: Color { Color(.leagueF1) }
++    nonisolated static var leagueMLB: Color { Color(.leagueMLB) }
++    nonisolated static var leagueNBA: Color { Color(.leagueNBA) }
++    nonisolated static var leagueNFL: Color { Color(.leagueNFL) }
++    nonisolated static var leagueNRL: Color { Color(.leagueNRL) }
++    nonisolated static var leagueOther: Color { Color(.leagueOther) }
++    nonisolated static var pigAccentText: Color { Color(.pigAccentText) }
++    nonisolated static var pigBorder: Color { Color(.pigBorder) }
++    nonisolated static var pigCanvas: Color { Color(.pigCanvas) }
++    nonisolated static var pigChoiceChosen: Color { Color(.pigChoiceChosen) }
++    nonisolated static var pigChoiceChosenText: Color { Color(.pigChoiceChosenText) }
++    nonisolated static var pigChoiceFocusText: Color { Color(.pigChoiceFocusText) }
++    nonisolated static var pigChoiceLine: Color { Color(.pigChoiceLine) }
++    nonisolated static var pigChoiceText: Color { Color(.pigChoiceText) }
++    nonisolated static var pigChoiceTrack: Color { Color(.pigChoiceTrack) }
++    nonisolated static var pigControlBoundary: Color { Color(.pigControlBoundary) }
++    nonisolated static var pigDanger: Color { Color(.pigDanger) }
++    nonisolated static var pigDangerText: Color { Color(.pigDangerText) }
++    nonisolated static var pigFillSecondary: Color { Color(.pigFillSecondary) }
++    nonisolated static var pigLogoBackingDark: Color { Color(.pigLogoBackingDark) }
++    nonisolated static var pigLogoBackingLight: Color { Color(.pigLogoBackingLight) }
++    nonisolated static var pigMediaAccent: Color { Color(.pigMediaAccent) }
++    nonisolated static var pigMediaCanvas: Color { Color(.pigMediaCanvas) }
++    nonisolated static var pigMediaPanel: Color { Color(.pigMediaPanel) }
++    nonisolated static var pigMediaSolidPanel: Color { Color(.pigMediaSolidPanel) }
++    nonisolated static var pigMediaText: Color { Color(.pigMediaText) }
++    nonisolated static var pigOnAccent: Color { Color(.pigOnAccent) }
++    nonisolated static var pigRaised: Color { Color(.pigRaised) }
++    nonisolated static var pigSecondary: Color { Color(.pigSecondary) }
++    nonisolated static var pigSelection: Color { Color(.pigSelection) }
++    nonisolated static var pigShadow: Color { Color(.pigShadow) }
++    nonisolated static var pigSuccess: Color { Color(.pigSuccess) }
++    nonisolated static var pigSurface: Color { Color(.pigSurface) }
++    nonisolated static var pigSwitchOffEdge: Color { Color(.pigSwitchOffEdge) }
++    nonisolated static var pigSwitchOffFill: Color { Color(.pigSwitchOffFill) }
++    nonisolated static var pigText: Color { Color(.pigText) }
++    nonisolated static var pigWarning: Color { Color(.pigWarning) }
++    nonisolated static var sportLineArtStroke: Color { Color(.sportLineArtStroke) }
++}
++
++extension UIColor {
++    nonisolated static var launchEdge: UIColor { UIColor(resource: .launchEdge) }
++    nonisolated static var leagueAFL: UIColor { UIColor(resource: .leagueAFL) }
++    nonisolated static var leagueCricket: UIColor { UIColor(resource: .leagueCricket) }
++    nonisolated static var leagueEPL: UIColor { UIColor(resource: .leagueEPL) }
++    nonisolated static var leagueF1: UIColor { UIColor(resource: .leagueF1) }
++    nonisolated static var leagueMLB: UIColor { UIColor(resource: .leagueMLB) }
++    nonisolated static var leagueNBA: UIColor { UIColor(resource: .leagueNBA) }
++    nonisolated static var leagueNFL: UIColor { UIColor(resource: .leagueNFL) }
++    nonisolated static var leagueNRL: UIColor { UIColor(resource: .leagueNRL) }
++    nonisolated static var leagueOther: UIColor { UIColor(resource: .leagueOther) }
++    nonisolated static var pigAccentText: UIColor { UIColor(resource: .pigAccentText) }
++    nonisolated static var pigBorder: UIColor { UIColor(resource: .pigBorder) }
++    nonisolated static var pigCanvas: UIColor { UIColor(resource: .pigCanvas) }
++    nonisolated static var pigChoiceChosen: UIColor { UIColor(resource: .pigChoiceChosen) }
++    nonisolated static var pigChoiceChosenText: UIColor { UIColor(resource: .pigChoiceChosenText) }
++    nonisolated static var pigChoiceFocusText: UIColor { UIColor(resource: .pigChoiceFocusText) }
++    nonisolated static var pigChoiceLine: UIColor { UIColor(resource: .pigChoiceLine) }
++    nonisolated static var pigChoiceText: UIColor { UIColor(resource: .pigChoiceText) }
++    nonisolated static var pigChoiceTrack: UIColor { UIColor(resource: .pigChoiceTrack) }
++    nonisolated static var pigControlBoundary: UIColor { UIColor(resource: .pigControlBoundary) }
++    nonisolated static var pigDanger: UIColor { UIColor(resource: .pigDanger) }
++    nonisolated static var pigDangerText: UIColor { UIColor(resource: .pigDangerText) }
++    nonisolated static var pigFillSecondary: UIColor { UIColor(resource: .pigFillSecondary) }
++    nonisolated static var pigLogoBackingDark: UIColor { UIColor(resource: .pigLogoBackingDark) }
++    nonisolated static var pigLogoBackingLight: UIColor { UIColor(resource: .pigLogoBackingLight) }
++    nonisolated static var pigMediaAccent: UIColor { UIColor(resource: .pigMediaAccent) }
++    nonisolated static var pigMediaCanvas: UIColor { UIColor(resource: .pigMediaCanvas) }
++    nonisolated static var pigMediaPanel: UIColor { UIColor(resource: .pigMediaPanel) }
++    nonisolated static var pigMediaSolidPanel: UIColor { UIColor(resource: .pigMediaSolidPanel) }
++    nonisolated static var pigMediaText: UIColor { UIColor(resource: .pigMediaText) }
++    nonisolated static var pigOnAccent: UIColor { UIColor(resource: .pigOnAccent) }
++    nonisolated static var pigRaised: UIColor { UIColor(resource: .pigRaised) }
++    nonisolated static var pigSecondary: UIColor { UIColor(resource: .pigSecondary) }
++    nonisolated static var pigSelection: UIColor { UIColor(resource: .pigSelection) }
++    nonisolated static var pigShadow: UIColor { UIColor(resource: .pigShadow) }
++    nonisolated static var pigSuccess: UIColor { UIColor(resource: .pigSuccess) }
++    nonisolated static var pigSurface: UIColor { UIColor(resource: .pigSurface) }
++    nonisolated static var pigSwitchOffEdge: UIColor { UIColor(resource: .pigSwitchOffEdge) }
++    nonisolated static var pigSwitchOffFill: UIColor { UIColor(resource: .pigSwitchOffFill) }
++    nonisolated static var pigText: UIColor { UIColor(resource: .pigText) }
++    nonisolated static var pigWarning: UIColor { UIColor(resource: .pigWarning) }
++    nonisolated static var sportLineArtStroke: UIColor { UIColor(resource: .sportLineArtStroke) }
 +}
 diff --git a/PigTV/BrandLayout.swift b/PigKit/Sources/PigKit/BrandLayout.swift
 similarity index 100%
@@ -1042,10 +1212,6 @@ diff --git a/PigTV/PageStateViews.swift b/PigKit/Sources/PigKit/PageStateViews.s
 similarity index 100%
 rename from PigTV/PageStateViews.swift
 rename to PigKit/Sources/PigKit/PageStateViews.swift
-diff --git a/PigTV/PigBackDeploy.swift b/PigKit/Sources/PigKit/PigBackDeploy.swift
-similarity index 100%
-rename from PigTV/PigBackDeploy.swift
-rename to PigKit/Sources/PigKit/PigBackDeploy.swift
 diff --git a/PigTV/PigBrandRoles.swift b/PigKit/Sources/PigKit/PigBrandRoles.swift
 similarity index 100%
 rename from PigTV/PigBrandRoles.swift
@@ -1351,10 +1517,6 @@ diff --git a/PigTV/SignInView.swift b/PigKit/Sources/PigKit/SignInView.swift
 similarity index 100%
 rename from PigTV/SignInView.swift
 rename to PigKit/Sources/PigKit/SignInView.swift
-diff --git a/PigTV/SportBanner.swift b/PigKit/Sources/PigKit/SportBanner.swift
-similarity index 100%
-rename from PigTV/SportBanner.swift
-rename to PigKit/Sources/PigKit/SportBanner.swift
 diff --git a/PigTV/SportBannerModels.swift b/PigKit/Sources/PigKit/SportBannerModels.swift
 similarity index 100%
 rename from PigTV/SportBannerModels.swift
@@ -1467,10 +1629,6 @@ diff --git a/PigTV/SportGameCard.swift b/PigKit/Sources/PigKit/SportGameCard.swi
 similarity index 100%
 rename from PigTV/SportGameCard.swift
 rename to PigKit/Sources/PigKit/SportGameCard.swift
-diff --git a/PigTV/SportHeroStrip.swift b/PigKit/Sources/PigKit/SportHeroStrip.swift
-similarity index 100%
-rename from PigTV/SportHeroStrip.swift
-rename to PigKit/Sources/PigKit/SportHeroStrip.swift
 diff --git a/PigTV/SportHoldMenu.swift b/PigKit/Sources/PigKit/SportHoldMenu.swift
 similarity index 100%
 rename from PigTV/SportHoldMenu.swift
@@ -1543,6 +1701,10 @@ diff --git a/PigTV/SportPageParts.swift b/PigKit/Sources/PigKit/SportPageParts.s
 similarity index 100%
 rename from PigTV/SportPageParts.swift
 rename to PigKit/Sources/PigKit/SportPageParts.swift
+diff --git a/PigTV/SportPageTopMask.swift b/PigKit/Sources/PigKit/SportPageTopMask.swift
+similarity index 100%
+rename from PigTV/SportPageTopMask.swift
+rename to PigKit/Sources/PigKit/SportPageTopMask.swift
 diff --git a/PigTV/SportPageView.swift b/PigKit/Sources/PigKit/SportPageView.swift
 similarity index 100%
 rename from PigTV/SportPageView.swift
@@ -1559,10 +1721,6 @@ diff --git a/PigTV/SportPhonePage.swift b/PigKit/Sources/PigKit/SportPhonePage.s
 similarity index 100%
 rename from PigTV/SportPhonePage.swift
 rename to PigKit/Sources/PigKit/SportPhonePage.swift
-diff --git a/PigTV/SportPhonePageModels.swift b/PigKit/Sources/PigKit/SportPhonePageModels.swift
-similarity index 100%
-rename from PigTV/SportPhonePageModels.swift
-rename to PigKit/Sources/PigKit/SportPhonePageModels.swift
 diff --git a/PigTV/SportPlaceholders.swift b/PigKit/Sources/PigKit/SportPlaceholders.swift
 similarity index 100%
 rename from PigTV/SportPlaceholders.swift
@@ -1644,19 +1802,38 @@ similarity index 100%
 rename from Shared/TopShelfSnapshot.swift
 rename to PigKit/Sources/PigShared/TopShelfSnapshot.swift
 diff --git a/PigTV.xcodeproj/project.pbxproj b/PigTV.xcodeproj/project.pbxproj
-index f3f684b..6f5fbee 100644
+index a139fae..4fe143a 100644
 --- a/PigTV.xcodeproj/project.pbxproj
 +++ b/PigTV.xcodeproj/project.pbxproj
-@@ -7,6 +7,8 @@
+@@ -7,7 +7,10 @@
  	objects = {
  
  /* Begin PBXBuildFile section */
 +		D0A100063056B8D20018450A /* PigKit in Frameworks */ = {isa = PBXBuildFile; productRef = D0A100023056B8D20018450A /* PigKit */; };
 +		D0A100073056B8D20018450A /* PigKit in Frameworks */ = {isa = PBXBuildFile; productRef = D0A100033056B8D20018450A /* PigKit */; };
  		B2FE9B0C3056B8D20018450A /* PigTVTopShelf.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B2FE9B013056B8D20018450A /* PigTVTopShelf.appex */; platformFilters = (tvos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
++		D0A100093056B8D20018450A /* PigKit in Embed Frameworks */ = {isa = PBXBuildFile; productRef = D0A100023056B8D20018450A /* PigKit */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
  /* End PBXBuildFile section */
  
-@@ -52,6 +54,7 @@
+ /* Begin PBXContainerItemProxy section */
+@@ -46,12 +49,24 @@
+ 			name = "Embed Foundation Extensions";
+ 			runOnlyForDeploymentPostprocessing = 0;
+ 		};
++		D0A1000A3056B8D20018450A /* Embed Frameworks */ = {
++			isa = PBXCopyFilesBuildPhase;
++			buildActionMask = 2147483647;
++			dstPath = "";
++			dstSubfolderSpec = 10;
++			files = (
++				D0A100093056B8D20018450A /* PigKit in Embed Frameworks */,
++			);
++			name = "Embed Frameworks";
++			runOnlyForDeploymentPostprocessing = 0;
++		};
+ /* End PBXCopyFilesBuildPhase section */
+ 
+ /* Begin PBXFileReference section */
  		B2FE99EB3056B8D00018450A /* PigTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PigTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
  		B2FE99F83056B8D20018450A /* PigTVTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PigTVTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
  		B2FE9A023056B8D20018450A /* PigTVUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PigTVUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1664,7 +1841,7 @@ index f3f684b..6f5fbee 100644
  		B2FE9B013056B8D20018450A /* PigTVTopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PigTVTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
  /* End PBXFileReference section */
  
-@@ -114,9 +117,9 @@
+@@ -114,9 +129,9 @@
  			path = PigTVTopShelf;
  			sourceTree = "<group>";
  		};
@@ -1676,7 +1853,7 @@ index f3f684b..6f5fbee 100644
  			sourceTree = "<group>";
  		};
  /* End PBXFileSystemSynchronizedRootGroup section */
-@@ -126,6 +129,7 @@
+@@ -126,6 +141,7 @@
  			isa = PBXFrameworksBuildPhase;
  			buildActionMask = 2147483647;
  			files = (
@@ -1684,7 +1861,7 @@ index f3f684b..6f5fbee 100644
  			);
  			runOnlyForDeploymentPostprocessing = 0;
  		};
-@@ -133,6 +137,7 @@
+@@ -133,6 +149,7 @@
  			isa = PBXFrameworksBuildPhase;
  			buildActionMask = 2147483647;
  			files = (
@@ -1692,7 +1869,7 @@ index f3f684b..6f5fbee 100644
  			);
  			runOnlyForDeploymentPostprocessing = 0;
  		};
-@@ -158,8 +163,9 @@
+@@ -158,8 +175,9 @@
  			children = (
  				B2FE99ED3056B8D00018450A /* PigTV */,
  				B2FE99FB3056B8D20018450A /* PigTVTests */,
@@ -1703,7 +1880,15 @@ index f3f684b..6f5fbee 100644
  				B2FE9B023056B8D20018450A /* PigTVTopShelf */,
  				B2FE99EC3056B8D00018450A /* Products */,
  			);
-@@ -195,10 +201,10 @@
+@@ -187,6 +205,7 @@
+ 				B2FE99E83056B8D00018450A /* Frameworks */,
+ 				B2FE99E93056B8D00018450A /* Resources */,
+ 				B2FE9B0B3056B8D20018450A /* Embed Foundation Extensions */,
++				D0A1000A3056B8D20018450A /* Embed Frameworks */,
+ 			);
+ 			buildRules = (
+ 			);
+@@ -195,10 +214,10 @@
  			);
  			fileSystemSynchronizedGroups = (
  				B2FE99ED3056B8D00018450A /* PigTV */,
@@ -1715,7 +1900,7 @@ index f3f684b..6f5fbee 100644
  			);
  			productName = PigTV;
  			productReference = B2FE99EB3056B8D00018450A /* PigTV.app */;
-@@ -223,6 +229,7 @@
+@@ -223,6 +242,7 @@
  			);
  			name = PigTVTests;
  			packageProductDependencies = (
@@ -1723,7 +1908,7 @@ index f3f684b..6f5fbee 100644
  			);
  			productName = PigTVTests;
  			productReference = B2FE99F83056B8D20018450A /* PigTVTests.xctest */;
-@@ -265,7 +272,7 @@
+@@ -265,7 +285,7 @@
  			);
  			fileSystemSynchronizedGroups = (
  				B2FE9B023056B8D20018450A /* PigTVTopShelf */,
@@ -1732,7 +1917,7 @@ index f3f684b..6f5fbee 100644
  			);
  			name = PigTVTopShelf;
  			packageProductDependencies = (
-@@ -309,6 +316,9 @@
+@@ -309,6 +329,9 @@
  			);
  			mainGroup = B2FE99E23056B8D00018450A;
  			minimizedProjectReferenceProxies = 1;
@@ -1742,43 +1927,7 @@ index f3f684b..6f5fbee 100644
  			preferredProjectObjectVersion = 77;
  			productRefGroup = B2FE99EC3056B8D00018450A /* Products */;
  			projectDirPath = "";
-@@ -481,7 +491,7 @@
- 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
- 				GCC_WARN_UNUSED_FUNCTION = YES;
- 				GCC_WARN_UNUSED_VARIABLE = YES;
--				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
- 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
- 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
- 				MTL_FAST_MATH = YES;
-@@ -542,7 +552,7 @@
- 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
- 				GCC_WARN_UNUSED_FUNCTION = YES;
- 				GCC_WARN_UNUSED_VARIABLE = YES;
--				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
- 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
- 				MTL_ENABLE_DEBUG_INFO = NO;
- 				MTL_FAST_MATH = YES;
-@@ -649,7 +659,7 @@
- 				CURRENT_PROJECT_VERSION = 1;
- 				DEVELOPMENT_TEAM = 6CUZWP49QT;
- 				GENERATE_INFOPLIST_FILE = YES;
--				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
- 				MARKETING_VERSION = 1.21.0;
- 				PRODUCT_BUNDLE_IDENTIFIER = au.markrogers.PigTVTests;
- 				PRODUCT_NAME = "$(TARGET_NAME)";
-@@ -673,7 +683,7 @@
- 				CURRENT_PROJECT_VERSION = 1;
- 				DEVELOPMENT_TEAM = 6CUZWP49QT;
- 				GENERATE_INFOPLIST_FILE = YES;
--				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
- 				MARKETING_VERSION = 1.21.0;
- 				PRODUCT_BUNDLE_IDENTIFIER = au.markrogers.PigTVTests;
- 				PRODUCT_NAME = "$(TARGET_NAME)";
-@@ -853,6 +863,24 @@
+@@ -853,6 +876,24 @@
  			defaultConfigurationName = Release;
  		};
  /* End XCConfigurationList section */
@@ -1805,10 +1954,10 @@ index f3f684b..6f5fbee 100644
  }
 diff --git a/PigTV/PigTVMain.swift b/PigTV/PigTVMain.swift
 new file mode 100644
-index 0000000..8d997c5
+index 0000000..fff7011
 --- /dev/null
 +++ b/PigTV/PigTVMain.swift
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,16 @@
 +//
 +//  PigTVMain.swift
 +//  PigTV
@@ -1817,6 +1966,7 @@ index 0000000..8d997c5
 +//  the app icon and the entitlements. The app itself is `PigTVApp` in the PigKit package (PigKit/Sources/PigKit).
 +
 +import PigKit
++import SwiftUI
 +
 +@main
 +enum PigTVMain {
@@ -1981,13 +2131,14 @@ index ffd4252..22a51ff 100644
  // #19 (Apple 84): every API request says which app build, OS and device it comes from (`X-PigTV-Client`), so the
  // server's Status and Settings → Devices can tell the Apple TV from the iPad and see the build. Before 84 nothing did.
 diff --git a/PigTVTests/ContractChecks.swift b/PigTVTests/ContractChecks.swift
-index 2ab488e..c36d5ee 100644
+index 2ab488e..4ddd832 100644
 --- a/PigTVTests/ContractChecks.swift
 +++ b/PigTVTests/ContractChecks.swift
 @@ -1,6 +1,6 @@
  import Foundation
- #if canImport(PigTV)
+-#if canImport(PigTV)
 -@testable import PigTV
++#if canImport(PigKit)
 +@testable import PigKit
  #endif
  
@@ -2063,6 +2214,17 @@ index ad7b182..d3e439c 100644
  
  // Build 27: the display mode is built from the resolve decision, never by
  // waiting for the asset's criteria.
+diff --git a/PigTVTests/F1CircuitInfoTests.swift b/PigTVTests/F1CircuitInfoTests.swift
+index da79410..bd12cdd 100644
+--- a/PigTVTests/F1CircuitInfoTests.swift
++++ b/PigTVTests/F1CircuitInfoTests.swift
+@@ -1,5 +1,5 @@
+ import XCTest
+-@testable import PigTV
++@testable import PigKit
+ 
+ final class F1CircuitInfoTests: XCTestCase {
+     func testTheCircuitInfoDecodesTheDarkMap() throws {
 diff --git a/PigTVTests/F1PageTests.swift b/PigTVTests/F1PageTests.swift
 index 411ae89..171c87c 100644
 --- a/PigTVTests/F1PageTests.swift
@@ -2120,13 +2282,14 @@ index fe423e2..09fdadf 100644
  /// Mac gate (1.18.1, Codex check of 660): focus after the Undo toast ends goes back only for the page's own toast, only
  /// when its Undo still had focus, and only to an item still shown.
 diff --git a/PigTVTests/GoldenChecks.swift b/PigTVTests/GoldenChecks.swift
-index eaa5cb2..5c4e08e 100644
+index a6d702f..fef5c13 100644
 --- a/PigTVTests/GoldenChecks.swift
 +++ b/PigTVTests/GoldenChecks.swift
 @@ -1,6 +1,6 @@
  import Foundation
- #if canImport(PigTV)
+-#if canImport(PigTV)
 -@testable import PigTV
++#if canImport(PigKit)
 +@testable import PigKit
  #endif
  
@@ -2183,7 +2346,7 @@ index d4125a0..f70d04f 100644
  // D-44 (Apple 106): the TV Guide's chips and focus strip.
  final class GuideChromeTests: XCTestCase {
 diff --git a/PigTVTests/GuideDayStripTests.swift b/PigTVTests/GuideDayStripTests.swift
-index 51f5063..ba89623 100644
+index 8004c44..ee0a190 100644
 --- a/PigTVTests/GuideDayStripTests.swift
 +++ b/PigTVTests/GuideDayStripTests.swift
 @@ -1,7 +1,7 @@
@@ -2713,7 +2876,7 @@ index 02c1e68..61c540c 100644
  /// 1.11.1 (items 13-14, POPUP-MOTION-SPEC option B "Fade and grow", S16): every iPad pop-up's motion values and the one
  /// pop-up slot, pure (`PigPopUpMotion`, `PigPopUpFlow`). On 1.11.0 neither existed: each pop-up was its own full-screen
 diff --git a/PigTVTests/PigRootHeaderTests.swift b/PigTVTests/PigRootHeaderTests.swift
-index 7cfecc9..48867da 100644
+index e6a1d3f..b23c4ae 100644
 --- a/PigTVTests/PigRootHeaderTests.swift
 +++ b/PigTVTests/PigRootHeaderTests.swift
 @@ -1,6 +1,6 @@
@@ -2723,7 +2886,7 @@ index 7cfecc9..48867da 100644
 +@testable import PigKit
  
  /// Round 53, F1 B (TV-TABS-DECISIONS.md): every Apple TV tab root leads with the pig (66 high, was 48) and a 46 pt title
- /// (was 32), filter pills beside it (the chosen one on the rose selection tint) and a Search pill (magnifier and word,
+ /// (was 32), filter pills beside it (the chosen one on the rose selection tint). The splash lands on the pig
 diff --git a/PigTVTests/PigSwitchTests.swift b/PigTVTests/PigSwitchTests.swift
 index 1a91a89..e644c40 100644
 --- a/PigTVTests/PigSwitchTests.swift
@@ -2759,7 +2922,7 @@ index c2a9608..f912206 100644
  // #348 (Apple part): a play from a Sport game names the game in its resolve (`eventId`); a resolve answer's `fallback`
  // (the channel asked for was the provider's placeholder and the server played the game's next channel) gives the player
 diff --git a/PigTVTests/PlaceholderWidthTests.swift b/PigTVTests/PlaceholderWidthTests.swift
-index aadd3a8..9fdbe6f 100644
+index 9d59fad..01b1d18 100644
 --- a/PigTVTests/PlaceholderWidthTests.swift
 +++ b/PigTVTests/PlaceholderWidthTests.swift
 @@ -1,6 +1,6 @@
@@ -2784,7 +2947,7 @@ index f0c883f..50ad32e 100644
  // URLProtocol intercepts every request, including unexpected routes. No fixture
  // can fall through to a real server. Tests run serially in the shared scheme.
 diff --git a/PigTVTests/PlayerButtonsTests.swift b/PigTVTests/PlayerButtonsTests.swift
-index dc956b4..b63f3be 100644
+index 9ba8615..d78bbc5 100644
 --- a/PigTVTests/PlayerButtonsTests.swift
 +++ b/PigTVTests/PlayerButtonsTests.swift
 @@ -1,6 +1,6 @@
@@ -3313,7 +3476,7 @@ index 9be72bd..7a871a5 100644
  /// 1.12.0 (fix 4): selecting the Recordings tab (again while on it, or coming back from another tab) asks its page for
  /// the home page, as Sport does (`LibraryView.tabSelected`, #214). Another tab leaves the request alone.
 diff --git a/PigTVTests/RecordingsHomeTests.swift b/PigTVTests/RecordingsHomeTests.swift
-index 532df8e..c543e89 100644
+index dbc6e3b..9f46955 100644
 --- a/PigTVTests/RecordingsHomeTests.swift
 +++ b/PigTVTests/RecordingsHomeTests.swift
 @@ -1,5 +1,5 @@
@@ -3637,17 +3800,6 @@ index c9e0c79..11161fb 100644
  
  /// 1.12.1 (FIXES.md item G, Mark 17 Dec 2026): on the iPad's F1 banner each session's date sat on the bottom edge of its
  /// 48 pt box (a spacer pinned the name to the top and the date to the bottom, with the TV's 18 pt padding). The iPad's
-diff --git a/PigTVTests/SportBannerTests.swift b/PigTVTests/SportBannerTests.swift
-index 69a4508..d8a46d4 100644
---- a/PigTVTests/SportBannerTests.swift
-+++ b/PigTVTests/SportBannerTests.swift
-@@ -1,5 +1,5 @@
- import XCTest
--@testable import PigTV
-+@testable import PigKit
- 
- // D-43 (1 Nov): the banner's list shows four items (three on the television since Apple 199, #279) and scrolls in place, with a "5 more · …" line; one item runs the
- // banner full width. Before Apple 97 there is no banner: none of these types exist.
 diff --git a/PigTVTests/SportBindingByGameTests.swift b/PigTVTests/SportBindingByGameTests.swift
 index b5a6860..97c80f7 100644
 --- a/PigTVTests/SportBindingByGameTests.swift
@@ -3683,7 +3835,7 @@ index fa6f9ef..007afa3 100644
  /// maroge1990/PigTV#310 (iPad; the card is shared with Apple TV and iPhone): a game card with a record mark was taller than
  /// the others, because the mark was a row of the card. Every record mark is now an icon in the card's top-trailing corner, so
 diff --git a/PigTVTests/SportCardRulesTests.swift b/PigTVTests/SportCardRulesTests.swift
-index 761c9e1..c1d830f 100644
+index a2ce40c..b66b5ad 100644
 --- a/PigTVTests/SportCardRulesTests.swift
 +++ b/PigTVTests/SportCardRulesTests.swift
 @@ -1,5 +1,5 @@
@@ -3760,7 +3912,7 @@ index 4d66631..9b79ab8 100644
  // 1.12.0 (item 12, Q7 B, Mark): Select on a game plays the best feed at once, with no channel picker; a feed chosen in
  // the player's Quality list is kept for that game while it still airs it; the other feeds on air are the quiet step-down
 diff --git a/PigTVTests/SportFitTests.swift b/PigTVTests/SportFitTests.swift
-index 6dab36b..24f78b9 100644
+index d639f8b..ba6b001 100644
 --- a/PigTVTests/SportFitTests.swift
 +++ b/PigTVTests/SportFitTests.swift
 @@ -1,6 +1,6 @@
@@ -3818,7 +3970,7 @@ index fc0dabc..73d05a8 100644
  /// A server whose preferences and front page answers each wait `delay` and answer `status`, recording when each request
  /// started and finished.
 diff --git a/PigTVTests/SportFrontLayoutTests.swift b/PigTVTests/SportFrontLayoutTests.swift
-index a5e03a5..cde48dc 100644
+index ff7c6d6..0ae8ecc 100644
 --- a/PigTVTests/SportFrontLayoutTests.swift
 +++ b/PigTVTests/SportFrontLayoutTests.swift
 @@ -1,5 +1,5 @@
@@ -3851,7 +4003,7 @@ index 4238a91..a1862aa 100644
  /// 1.4.2 (TestFlight 1.4.1 item 14): after a game was set to record from the Sport banner, the banner showed no record
  /// mark until Sport was left and opened again: the front's answer (where the mark comes from) was reloaded only on
 diff --git a/PigTVTests/SportFrontTests.swift b/PigTVTests/SportFrontTests.swift
-index 616642a..ead8bf5 100644
+index 49017b3..154c261 100644
 --- a/PigTVTests/SportFrontTests.swift
 +++ b/PigTVTests/SportFrontTests.swift
 @@ -1,5 +1,5 @@
@@ -3861,18 +4013,6 @@ index 616642a..ead8bf5 100644
  
  // C-R (#21, D-39, Apple 89): the Sport front page. `sport-front-0381.json` is the server's own answer (server 0381's
  // `/api/sports/front` over its fixtures: F1 next, one NFL game live (the followed Packers), one NBA game live, a guide
-diff --git a/PigTVTests/SportHeroStripTests.swift b/PigTVTests/SportHeroStripTests.swift
-index 41e5cde..db58890 100644
---- a/PigTVTests/SportHeroStripTests.swift
-+++ b/PigTVTests/SportHeroStripTests.swift
-@@ -1,6 +1,6 @@
- import XCTest
- import SwiftUI
--@testable import PigTV
-+@testable import PigKit
- 
- // #264 (Mark, 9 Nov 2026, option B): the Sport front page's banner shrinks to a strip pinned under the header once the
- // page scrolls past it. The strip says the hero's game and up to three other follows, the hero's own follow left out;
 diff --git a/PigTVTests/SportHideScoresWriterTests.swift b/PigTVTests/SportHideScoresWriterTests.swift
 index 80fbe3e..101d14f 100644
 --- a/PigTVTests/SportHideScoresWriterTests.swift
@@ -3974,7 +4114,7 @@ index c670a06..3f1638a 100644
  // D-43 (Apple 99, part B, mock-ups V2-Motor-1 and V2-Motor-4): the Motorsport page's content. Formula 1 from the
  // server's own answer (`f1-page-0346.json`): the five sessions as tiles, then the last race (or the grid) and both
 diff --git a/PigTVTests/SportOnAirTests.swift b/PigTVTests/SportOnAirTests.swift
-index ca41351..31a7101 100644
+index 73bf227..9c71285 100644
 --- a/PigTVTests/SportOnAirTests.swift
 +++ b/PigTVTests/SportOnAirTests.swift
 @@ -1,5 +1,5 @@
@@ -3985,7 +4125,7 @@ index ca41351..31a7101 100644
  // maroge1990/PigTV#203 (D-42 point 5, Mark 1 Nov): while a game's coverage is on air and play starts within about 30
  // minutes, it reads "On air · starts 3:10 pm" with the live dot and Watch, for every sport. The server marks it
 diff --git a/PigTVTests/SportPadHomeLayoutTests.swift b/PigTVTests/SportPadHomeLayoutTests.swift
-index 9605235..11fc6f9 100644
+index dc2fa6d..1d06685 100644
 --- a/PigTVTests/SportPadHomeLayoutTests.swift
 +++ b/PigTVTests/SportPadHomeLayoutTests.swift
 @@ -1,6 +1,6 @@
@@ -4041,6 +4181,17 @@ index a0a76ed..fad2e5f 100644
  
  // D-43 (1 Nov) and B2 (8 Dec 2026): a sport page's league pills, the league it opens on and what shows below, from C-R (`sport-front-0427.json`: Football with the
  // followed Liverpool live, Motorsport with F1 only and Piastri next, Basketball with nothing for the account, Tennis with
+diff --git a/PigTVTests/SportPageTopMaskTests.swift b/PigTVTests/SportPageTopMaskTests.swift
+index 28d79b7..07132ba 100644
+--- a/PigTVTests/SportPageTopMaskTests.swift
++++ b/PigTVTests/SportPageTopMaskTests.swift
+@@ -1,5 +1,5 @@
+ import XCTest
+-@testable import PigTV
++@testable import PigKit
+ 
+ final class SportPageTopMaskTests: XCTestCase {
+     /// #339: the page's content rests below the header's fade, with room for a focused card's lift and ring, so the first
 diff --git a/PigTVTests/SportPagesFixture.swift b/PigTVTests/SportPagesFixture.swift
 index e5d3484..9485a35 100644
 --- a/PigTVTests/SportPagesFixture.swift
@@ -4063,17 +4214,6 @@ index c574116..9f646d7 100644
  
  // D-44 (R5-Front-iPhone, Apple 139): the iPhone front page's words from C-R (`sport-front-0427.json`: Liverpool and
  // Chelsea live, Piastri and Arsenal next, three follows with nothing in 72 hours; Football, Motorsport and Basketball
-diff --git a/PigTVTests/SportPhonePageTests.swift b/PigTVTests/SportPhonePageTests.swift
-index bb0f32c..b524451 100644
---- a/PigTVTests/SportPhonePageTests.swift
-+++ b/PigTVTests/SportPhonePageTests.swift
-@@ -1,5 +1,5 @@
- import XCTest
--@testable import PigTV
-+@testable import PigKit
- 
- // D-44 (R5-*-iPhone, #177, #186): a sport's page on the iPhone, from C-R (`sport-front-0427.json`: Liverpool and Chelsea
- // live in the EPL, Arsenal v Tottenham finished, Man United v Aston Villa later today; Arsenal's Champions League game in
 diff --git a/PigTVTests/SportPreferencesSharedReadTests.swift b/PigTVTests/SportPreferencesSharedReadTests.swift
 index faba5ca..62cfe38 100644
 --- a/PigTVTests/SportPreferencesSharedReadTests.swift
@@ -4404,6 +4544,19 @@ index f269450..90f1c16 100644
  
  /// #13: the player's channel list (and channel up/down) never keeps a one-item or stale list. A play that sets no list
  /// of its own (Home's hero, a Top Shelf channel, a programme page's Watch) zaps through the guide; the list a play set
+diff --git a/Tools/move-allowlist.txt b/Tools/move-allowlist.txt
+index 938e95b..41eeacb 100644
+--- a/Tools/move-allowlist.txt
++++ b/Tools/move-allowlist.txt
+@@ -2,7 +2,7 @@
+ PigKit/Package.swift  the package manifest (the app target's Swift settings, iOS/tvOS 26.5, AVKit on tvOS)
+ PigTV/PigTVMain.swift  the app target's entry point (@main, calls PigTVApp.main())
+ PigKit/Sources/PigKit/PigTVApp.swift  PigTVApp public (struct, inits, body); @main moves to PigTVMain.swift
+-PigKit/Sources/PigKit/AssetSymbols.swift  the three ColorResource symbols the catalog generated in the app module
++PigKit/Sources/PigKit/AssetSymbols.swift  every colour-set symbol the catalog generated in the app module (Color, ShapeStyle, UIColor, ColorResource)
+ PigTV.xcodeproj/project.pbxproj  package reference and link, Shared group re-pointed, iOS 26.5 (build check covers it)
+ PigTVTests/GuideCategoriesTests.swift  PigTV.Category -> PigKit.Category (module qualifier)
+ PigTVTests/PolishTests.swift  Bundle(for: AppModel.self) -> Bundle.main (the catalog stays in the app bundle)
 -- 
 2.43.0
 

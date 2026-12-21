@@ -1,0 +1,393 @@
+From af9b305ef6d519ab2bcd26af08d40973f0b8e9bf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 20:03:34 +0000
+Subject: [PATCH 213/213] test: the colour symbols match the catalog, an
+ upgrade check, and paths in the docs (restructure phase 2)
+
+The colours PigKit declares are compared with the asset catalog. Tools/upgrade-check.py installs the new build over the old
+one on each simulator and checks the sign-in, settings and files are kept, against a stub server.
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ AGENTS.md                          |   4 +
+ PigTVTests/AssetSymbolsTests.swift |  23 +++
+ TESTING.md                         |   6 +-
+ Tools/build-check.sh               |   1 +
+ Tools/upgrade-check.py             | 217 +++++++++++++++++++++++++++++
+ docs/ARCHITECTURE.md               |  12 +-
+ 6 files changed, 254 insertions(+), 9 deletions(-)
+ create mode 100644 PigTVTests/AssetSymbolsTests.swift
+ create mode 100644 Tools/upgrade-check.py
+
+diff --git a/AGENTS.md b/AGENTS.md
+index af7e4f4..b93ae8e 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -5,6 +5,9 @@ extension. The server is `../PigTV`, and its [`AGENTS.md`](../PigTV/AGENTS.md) i
+ repos: the session checklist, work tracking in [GitHub Issues](https://github.com/maroge1990/PigTV/issues) (label
+ `apple`), reviews, and the test tiers. `docs/archive/` is frozen history, not instructions.
+ 
++The app's code is in the local package `PigKit/` (`Sources/PigKit`, and `Sources/PigShared`, which the Top Shelf extension
++compiles too); `PigTV/` holds the app target: its entry point, asset catalog, icon and entitlements.
++
+ ## Map of the docs
+ 
+ | File | Holds |
+@@ -31,6 +34,7 @@ sh Tools/mac-gate.sh record   # record the test impact map (Tools/test-impact-ma
+ sh Tools/test.sh visual    # screenshot/appearance UI tests: before a release or a brand change
+ sh Tools/test.sh all       # fast, regression and visual; a pass on a clean tree writes .ui-full-passed (the commit)
+ sh Tools/test.sh cloud     # the Xcode Cloud plan on an iPhone, as Cloud's Test - iOS: once before every tf tag (1.16.0)
++python3 Tools/upgrade-check.py <old> <new>  # the new build installed over the old keeps the sign-in and settings (Apple TV, iPhone, iPad)
+ sh Tools/test.sh perf      # only the speed suites (GuidePerfUITests' GUIDE-SCROLL lines, the 1,000-channel tab switch; TESTING.md)
+ 
+ xcodebuild test -project PigTV.xcodeproj -scheme PigTV \
+diff --git a/PigTVTests/AssetSymbolsTests.swift b/PigTVTests/AssetSymbolsTests.swift
+new file mode 100644
+index 0000000..210135f
+--- /dev/null
++++ b/PigTVTests/AssetSymbolsTests.swift
+@@ -0,0 +1,23 @@
++import XCTest
++
++/// Restructure (phase 2): Xcode generates the catalog's colour symbols only in the app's module, so PigKit declares them
++/// itself (AssetSymbols.swift). A colour set with no lines there, or lines left for one that is gone, fails here instead of
++/// drawing nothing.
++final class AssetSymbolsTests: XCTestCase {
++    func testEveryColourSetHasItsSymbolsInPigKit() throws {
++        let catalog = try SourceFiles.url("Assets.xcassets")
++        let source = try SourceFiles.text("AssetSymbols.swift")
++        let files = try XCTUnwrap(FileManager.default.enumerator(at: catalog, includingPropertiesForKeys: nil))
++        let sets = Set(files.compactMap { ($0 as? URL)?.lastPathComponent }.filter { $0.hasSuffix(".colorset") }
++            .map { String($0.dropLast(".colorset".count)) }).subtracting(["AccentColor"]) // read by name
++        XCTAssertGreaterThan(sets.count, 30, "the catalog was not found")
++        let declared = Set(source.components(separatedBy: "ColorResource(name: \"").dropFirst()
++            .compactMap { $0.components(separatedBy: "\"").first })
++        XCTAssertEqual(declared, sets, "AssetSymbols.swift and the catalog name different colours")
++        for name in sets {
++            let symbol = name.prefix(1).lowercased() + name.dropFirst()
++            XCTAssertEqual(source.components(separatedBy: "static var \(symbol): Color {").count - 1, 2, "\(name): Color and ShapeStyle")
++            XCTAssertEqual(source.components(separatedBy: "static var \(symbol): UIColor {").count - 1, 1, "\(name): UIColor")
++        }
++    }
++}
+diff --git a/TESTING.md b/TESTING.md
+index 2b486ad..420eeae 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -188,7 +188,7 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
+   says so and leaves the output on the Mac, in `~/pigtv-build/perf-kept/`, with its path). The perf tier also prints the Mac's model, CPUs, memory, load and the booted simulator: the figures
+   are the MacBook simulator's, never the Apple TV's.
+ - `TabFlashUITests`: switches tabs in dark and light, failing if a screenshot is over half the wrong colour (the build 32 flash).
+-- `BrandRulesTests` (unit): no typed-in colours, system red/yellow, greys, sub-82 % playback panels or literal radii in `PigTV/`
++- `BrandRulesTests` (unit): no typed-in colours, system red/yellow, greys, sub-82 % playback panels or literal radii in the app's code
+   (allowlist: files of a build under review, each with its reason), and the kit's lockups in the catalog (#190).
+ - `BrandSplashUITests`: the 1.7 splash (launch pig, then the stacked lockup) draws in light and dark and stays up through a breathing half-cycle (`PIGTV_UI_TEST_SCREEN=splash`, `PIGTV_UI_TEST_APPEARANCE`). The Apple TV Guide has no Jump to since 1.12.0: `GuidePagesUITests` checks the day strip has no Jump to or Search chip, and `GuideNoJumpTests` (unit) that the tvOS build has no Jump to while touch keeps it.
+ - `SportSettingsUITests` (#200; 1.16.0 Mock 8; 1.19.0 #436 Board D2; 1.20.0 #438 D1): Settings › Sport shows Hide
+@@ -286,11 +286,11 @@ What to note for a device run, and on-device diagnostics, are in the server's
+ 
+ ## Measuring on the Apple TV
+ 
+-The simulator cannot say how the tabs and playback feel; the device can. Audit R03 added signposts (`PigTV/PigTVSignpost.swift`,
++The simulator cannot say how the tabs and playback feel; the device can. Audit R03 added signposts (`PigTVSignpost.swift`,
+ subsystem = the bundle id, category **Responsiveness**) so Instruments shows each stage.
+ - **Measurement (R03).** `PigTVSignpost` (subsystem = bundle id, category "Responsiveness"): `TabSwitch`, `TabFirstFrame`,
+   `GuideLoad`/`GuidePage`/`GuideExtend`, #362's `GuideApplyRows`, `GuideCellConfigure`, `GuideFocusMove`, `GuideBodyEval`
+-  (event), `GuideFirstScreen` (`PigTV/GuidePerf.swift`), `SportLoad`, `HomeRebuild`, `RecordingsLoad`, `Live*` and
++  (event), `GuideFirstScreen` (`GuidePerf.swift`), `SportLoad`, `HomeRebuild`, `RecordingsLoad`, `Live*` and
+   `Recording*` playback stages, `LogoDecoded`. Device profiling: `TESTING.md` → "Measuring on the Apple TV".
+ 
+ 1. Build **Release** to the Apple TV from Xcode (Product → Profile, or Run with the Release configuration).
+diff --git a/Tools/build-check.sh b/Tools/build-check.sh
+index b80ccf5..f962535 100644
+--- a/Tools/build-check.sh
++++ b/Tools/build-check.sh
+@@ -45,6 +45,7 @@ for target in sorted(data, key=lambda t: t.get("target", "")):
+             continue
+         v = v.replace(tree, "<src>")
+         v = re.sub(r"/Users/[^/ ]+", "<home>", v)
++        v = re.sub(r"DerivedData/PigTV-[a-z]+", "DerivedData/PigTV-<id>", v)  # named from the checkout's path
+         print("%s  %s = %s" % (name, k, v))
+ PY
+         rm -f "$OUT/$label/settings-$sdk.json"
+diff --git a/Tools/upgrade-check.py b/Tools/upgrade-check.py
+new file mode 100644
+index 0000000..57476fc
+--- /dev/null
++++ b/Tools/upgrade-check.py
+@@ -0,0 +1,217 @@
++#!/usr/bin/env python3
++"""Restructure phase 2 upgrade check (PigTV docs/specs/restructure-plan.md): the new build installed over the old one keeps
++the sign-in and this device's settings.
++
++  python3 Tools/upgrade-check.py <old> <new> [tv] [iphone] [ipad]        (commits; default: all three devices)
++
++For each device, on the Mac's simulator, against a stub server this script runs on 127.0.0.1 (never a real one):
++  1. <old> is built (Debug), installed fresh and launched with a saved sign-in, written by its own code
++     (PIGTV_UI_TEST_LAUNCH=saved): the stub must see its token.
++  2. The app and the simulator are stopped, and settings are written into the app's preferences, with a file beside them.
++  3. <new> is built, installed over it and launched plainly: the stub must see the same token (the Keychain item and the
++     server address were read), and afterwards every setting and the file must be as they were.
++The stub's port is new each time, so a sign-in left by an earlier run cannot pass for this one's. Follows, favourites and
++resume points live on the server and are asked for with that sign-in. Screenshots of <new> go to build/upgrade-check/.
++Hold the Mac's gate lock while it runs. Exit 1 when anything was lost.
++"""
++import http.server
++import json
++import os
++import plistlib
++import shutil
++import subprocess
++import sys
++import threading
++import time
++
++ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++OUT = os.path.join(ROOT, "build", "upgrade-check")
++APP = "au.markrogers.PigTV"
++TOKEN = "Bearer fixture"  # LaunchFixture.applySavedSignIn
++DEVICES = {"tv": ("tvOS", "Apple TV 4K (3rd generation)"), "iphone": ("iOS", "iPhone 17e"), "ipad": ("iOS", "iPad Pro 13-inch")}
++SETTINGS = {
++    "pigtv.appearance": "dark",
++    "pigtv.guide.filter": "favourites",
++    "pigtv.recordings.autoSkip": True,
++    "pigtv.search.recent": ["upgrade check"],
++    "pigtv.upgradeCheck.resume.offline": {"position": 754.5, "revision": "upgrade-check"},
++}
++MARKER = os.path.join("Library", "Caches", "upgrade-check.txt")
++ANSWERS = {
++    "/api/info": {"name": "PigTV", "version": "3.14.0", "build": "9999", "apiVersion": 1,
++                  "features": {"library": True, "playbackResolve": True}},
++    "/api/auth/me": {"id": 1, "username": "upgrade-check", "role": "user"},
++}
++
++
++class Stub(http.server.BaseHTTPRequestHandler):
++    """Answers the sign-in restore; everything else is a 404. `seen` = (path, Authorization) of each request."""
++    seen = []
++
++    def answer(self):
++        path = self.path.split("?")[0]
++        Stub.seen.append((path, self.headers.get("Authorization")))
++        body = json.dumps(ANSWERS.get(path, {"error": "not in the stub"})).encode()
++        self.send_response(200 if path in ANSWERS else 404)
++        self.send_header("Content-Type", "application/json")
++        self.send_header("Content-Length", str(len(body)))
++        self.end_headers()
++        self.wfile.write(body)
++
++    do_GET = do_POST = do_PUT = do_DELETE = answer
++
++    def log_message(self, *args):
++        pass
++
++
++def run(*args, env=None, check=True, cwd=None):
++    result = subprocess.run(args, capture_output=True, text=True, env=env, cwd=cwd)
++    if check and result.returncode != 0:
++        sys.exit("upgrade-check: %s failed:\n%s" % (" ".join(args[:4]), (result.stdout + result.stderr)[-3000:]))
++    return result.stdout.strip()
++
++
++def simctl(*args, **kwargs):
++    return run("xcrun", "simctl", *args, **kwargs)
++
++
++def simulator(platform, name):
++    """The udid of the newest runtime's device whose name starts with `name`."""
++    runtimes = json.loads(simctl("list", "devices", "available", "-j"))["devices"]
++
++    def version(runtime):
++        return [int(n) for n in runtime.rsplit("%s-" % platform, 1)[1].split("-")]
++    for runtime in sorted((r for r in runtimes if ".%s-" % platform in r), key=version, reverse=True):
++        for device in runtimes[runtime]:
++            if device["name"].startswith(name):
++                return device["udid"]
++    sys.exit("upgrade-check: no %s simulator named %s" % (platform, name))
++
++
++def build(rev, label, platform):
++    """Builds `rev` in its own worktree. -> the .app, kept under OUT."""
++    app = os.path.join(OUT, "%s-%s.app" % (label, platform))
++    if os.path.isdir(app):
++        return app
++    tree, derived = os.path.join(OUT, "src-" + label), os.path.join(OUT, "dd")
++    if not os.path.isdir(tree):
++        run("git", "-C", ROOT, "worktree", "add", "--detach", tree, rev)
++    run("xcodebuild", "-quiet", "-project", "PigTV.xcodeproj", "-scheme", "PigTV", "-configuration", "Debug",
++        "-destination", "generic/platform=%s Simulator" % platform, "-derivedDataPath", derived, "build", cwd=tree)
++    products = os.path.join(derived, "Build", "Products")
++    built = [os.path.join(products, d, "PigTV.app") for d in os.listdir(products) if d.startswith("Debug-")]
++    shutil.move(next(p for p in built if os.path.isdir(p)), app)
++    shutil.rmtree(derived)
++    return app
++
++
++def container(udid):
++    return simctl("get_app_container", udid, APP, "data")
++
++
++def boot(udid):
++    simctl("boot", udid, check=False)
++    simctl("bootstatus", udid, "-b")
++
++
++def stop(udid):
++    """The app, then the simulator: its preferences are then on disk, and nothing caches them."""
++    simctl("terminate", udid, APP, check=False)
++    simctl("shutdown", udid)
++
++
++def wait_for_token(seconds=90):
++    """True once a request to auth/me carried the fixture's token."""
++    until = time.time() + seconds
++    while time.time() < until:
++        if ("/api/auth/me", TOKEN) in Stub.seen:
++            return True
++        time.sleep(1)
++    return False
++
++
++def check(device, old, new):
++    platform, name = DEVICES[device]
++    udid = simulator(platform, name)
++    apps = [build(old, "old", platform), build(new, "new", platform)]
++    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stub)
++    threading.Thread(target=server.serve_forever, daemon=True).start()
++    address = "http://127.0.0.1:%d" % server.server_port
++    problems = []
++    try:
++        boot(udid)
++        simctl("uninstall", udid, APP, check=False)
++        simctl("install", udid, apps[0])
++        Stub.seen.clear()
++        simctl("launch", udid, APP, env=dict(os.environ, SIMCTL_CHILD_PIGTV_UI_TEST_LAUNCH="saved",
++                                             SIMCTL_CHILD_PIGTV_UI_TEST_LAUNCH_SERVER=address))
++        if not wait_for_token():
++            return ["the old build never signed in to the stub (nothing was checked); it asked for %s" % Stub.seen]
++        data = container(udid)
++        stop(udid)
++        preferences = os.path.join(data, "Library", "Preferences", APP + ".plist")
++        with open(preferences, "rb") as f:
++            before = plistlib.load(f)
++        if before.get("pigtv.server") != address:
++            return ["the old build did not save the stub's address (nothing was checked)"]
++        before.update(SETTINGS)
++        with open(preferences, "wb") as f:
++            plistlib.dump(before, f, fmt=plistlib.FMT_BINARY)
++        os.makedirs(os.path.dirname(os.path.join(data, MARKER)), exist_ok=True)
++        with open(os.path.join(data, MARKER), "w") as f:
++            f.write(address)
++
++        boot(udid)
++        simctl("install", udid, apps[1])
++        Stub.seen.clear()
++        simctl("launch", udid, APP)
++        if not wait_for_token():
++            problems.append("the new build did not use the saved sign-in; it asked for %s" % Stub.seen)
++        time.sleep(8)  # past the splash
++        simctl("io", udid, "screenshot", os.path.join(OUT, device + ".png"), check=False)
++        data = container(udid)
++        stop(udid)
++        with open(os.path.join(data, "Library", "Preferences", APP + ".plist"), "rb") as f:
++            after = plistlib.load(f)
++        for key, value in dict(SETTINGS, **{"pigtv.server": address}).items():
++            if after.get(key) != value:
++                problems.append("%s was %r, is now %r" % (key, value, after.get(key)))
++        lost = sorted(set(before) - set(after))
++        if lost:
++            problems.append("preferences gone: %s" % ", ".join(lost))
++        if not os.path.exists(os.path.join(data, MARKER)):
++            problems.append("the app's files were not kept")
++    finally:
++        server.shutdown()
++        server.server_close()
++        simctl("shutdown", udid, check=False)
++    return problems
++
++
++def main():
++    args = sys.argv[1:]
++    devices = args[2:] or list(DEVICES)
++    if len(args) < 2 or any(d not in DEVICES for d in devices):
++        sys.exit(__doc__)
++    os.environ.setdefault("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer")
++    shutil.rmtree(OUT, ignore_errors=True)
++    run("git", "-C", ROOT, "worktree", "prune")
++    os.makedirs(OUT)
++    failed = False
++    try:
++        for device in devices:
++            problems = check(device, args[0], args[1])
++            failed = failed or bool(problems)
++            print("upgrade-check: %-6s %s" % (device, "FAILED" if problems else "kept the sign-in and %d settings" % (len(SETTINGS) + 1)))
++            for problem in problems:
++                print("   " + problem)
++    finally:
++        for name in os.listdir(OUT):
++            if not name.endswith(".png"):
++                shutil.rmtree(os.path.join(OUT, name), ignore_errors=True)
++        run("git", "-C", ROOT, "worktree", "prune")
++    sys.exit(1 if failed else 0)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index fbb9f8c..6e19cb5 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -11,7 +11,7 @@ detail, oldest feature first within each area; a later build's paragraph overrid
+ 
+ | Item | Reference |
+ |---|---|
+-| Project | `PigTV.xcodeproj`, shared scheme `PigTV`; deployment targets iOS/iPadOS 26.5 and tvOS 26.5 (raised from iOS 17 in the restructure; tests run on the 27 simulators); Xcode 27. Targets: `PigTV` (app, **Swift 6 language mode**, default MainActor isolation), `PigTVTopShelf` (tvOS extension, Swift 6), `PigTVTests`, `PigTVUITests` (Swift 5). Synchronized folders: `PigTV/`, `Shared/` (app + extension), `PigTVTopShelf/`, tests. If Xcode is open while `project.pbxproj` is edited by hand, it may re-save the file: check `platformFilters = (tvos)` on the extension's dependency and embed entry survived (it dropped a singular `platformFilter = tvos` once). |
++| Project | `PigTV.xcodeproj`, shared scheme `PigTV`; deployment targets iOS/iPadOS 26.5 and tvOS 26.5 (raised from iOS 17 in the restructure; tests run on the 27 simulators); Xcode 27. Targets: `PigTV` (app, **Swift 6 language mode**, default MainActor isolation), `PigTVTopShelf` (tvOS extension, Swift 6), `PigTVTests`, `PigTVUITests` (Swift 5). The app's code is the local package `PigKit/` (one dynamic library, embedded): `PigKit/Sources/PigKit/`, and `PigKit/Sources/PigShared/`, which the Top Shelf extension also compiles. The app target holds only `PigTVMain.swift`, the catalog, the icon and the entitlements. A new colour set needs its lines in `AssetSymbols.swift` (`AssetSymbolsTests`). Synchronized folders: `PigTV/`, `PigKit/Sources/PigShared/` (extension), `PigTVTopShelf/`, tests. If Xcode is open while `project.pbxproj` is edited by hand, it may re-save the file: check `platformFilters = (tvos)` on the extension's dependency and embed entry survived (it dropped a singular `platformFilter = tvos` once). |
+ | Contract runner | `sh Tools/test-contracts.sh` (synthetic API/model fixtures, no simulator, no server) |
+ | Server requests | Raised in the server repo, described by what the screen needs (`../PigTV/AGENTS.md`). The old request log is `docs/archive/SERVER-REQUESTS-2026-09-26.md` (SR-1, SR-2, both resolved). |
+ 
+@@ -454,10 +454,10 @@ controls are not used for live play.
+ 
+ ## Top Shelf
+ 
+-- **Top Shelf (A4.1, build 22, tvOS):** a TV Top Shelf extension target **`PigTVTopShelf`** (`PigTVTopShelf/ContentProvider.swift`, `TVTopShelfContentProvider`, sectioned content; bundle `au.markrogers.PigTV.TopShelf`; tvOS only, embedded in the app's "Embed Foundation Extensions" phase and depended on with `platformFilters = (tvos)` so the iOS build skips it — keep that filter, an iOS build fails without it). One section ("Favourites", else "Channels" = the lineup's first rows) of up to 12 items: logo from its absolute URL (`.hdtv` shape), title `Fox Footy — <programme on now>` (no number since build 29) (sectioned items have no subtitle, so the programme follows the channel), play/display action `pigtv://play?sourceId=…&id=…&name=…&number=…`. Data: the app writes `topshelf-snapshot.json` into the **App Group `group.au.markrogers.PigTV`** (under `Library/Caches` since build 29) (`Shared/TopShelfSnapshot.swift`, a synchronized folder compiled into both targets; `PigTV/TopShelfExport.swift` builds it from favourites or guide rows with now/next and absolute, credential-free logo URLs) after favourites load, after the guide's first and last page and after the cached guide loads; unchanged content is not rewritten; `topShelfContentDidChange()` is posted; sign-out deletes it. The extension never uses the network. Deep links (`PigTVLink`): `ContentView.onOpenURL` → `AppModel.open(_:)`: signed in → play (switch if already playing) the guide's channel, else a favourite, else one built from the link's fields; a link arriving before the launch restore finishes is held and played only if that restore succeeds within a minute. Entitlements: `PigTV/PigTV.entitlements`, `PigTVTopShelf/PigTVTopShelf.entitlements` (App Group only); URL scheme `pigtv` in `AppConfiguration.plist`. Tests `TopShelfTests`. **Signing:** automatic signing; Mark's first device build may need Xcode to register the App Group for both bundle IDs (target → Signing & Capabilities; confirm App Groups lists `group.au.markrogers.PigTV` ticked for PigTV and PigTVTopShelf). Until it is registered, the snapshot write fails and the Top Shelf shows the static image.
++- **Top Shelf (A4.1, build 22, tvOS):** a TV Top Shelf extension target **`PigTVTopShelf`** (`PigTVTopShelf/ContentProvider.swift`, `TVTopShelfContentProvider`, sectioned content; bundle `au.markrogers.PigTV.TopShelf`; tvOS only, embedded in the app's "Embed Foundation Extensions" phase and depended on with `platformFilters = (tvos)` so the iOS build skips it — keep that filter, an iOS build fails without it). One section ("Favourites", else "Channels" = the lineup's first rows) of up to 12 items: logo from its absolute URL (`.hdtv` shape), title `Fox Footy — <programme on now>` (no number since build 29) (sectioned items have no subtitle, so the programme follows the channel), play/display action `pigtv://play?sourceId=…&id=…&name=…&number=…`. Data: the app writes `topshelf-snapshot.json` into the **App Group `group.au.markrogers.PigTV`** (under `Library/Caches` since build 29) (`PigKit/Sources/PigShared/TopShelfSnapshot.swift`, a synchronized folder compiled into both targets; `PigKit/Sources/PigKit/TopShelfExport.swift` builds it from favourites or guide rows with now/next and absolute, credential-free logo URLs) after favourites load, after the guide's first and last page and after the cached guide loads; unchanged content is not rewritten; `topShelfContentDidChange()` is posted; sign-out deletes it. The extension never uses the network. Deep links (`PigTVLink`): `ContentView.onOpenURL` → `AppModel.open(_:)`: signed in → play (switch if already playing) the guide's channel, else a favourite, else one built from the link's fields; a link arriving before the launch restore finishes is held and played only if that restore succeeds within a minute. Entitlements: `PigTV/PigTV.entitlements`, `PigTVTopShelf/PigTVTopShelf.entitlements` (App Group only); URL scheme `pigtv` in `AppConfiguration.plist`. Tests `TopShelfTests`. **Signing:** automatic signing; Mark's first device build may need Xcode to register the App Group for both bundle IDs (target → Signing & Capabilities; confirm App Groups lists `group.au.markrogers.PigTV` ticked for PigTV and PigTVTopShelf). Until it is registered, the snapshot write fails and the Top Shelf shows the static image.
+   **Build 32 — rendered cards (Mark: the logos were "very pixelated when blown up to that size … worse than nothing").**
+   Items were logo URLs (mostly the server's 320 px thumbnails) stretched to the 16:9 shape. Now the app renders its own
+-  cards (`PigTV/TopShelfCards.swift`) and items point at their **file URLs** in the App Group; confirmed in the tvOS
++  cards (`TopShelfCards.swift`) and items point at their **file URLs** in the App Group; confirmed in the tvOS
+   simulator that `TVTopShelfSectionedItem.setImageURL` loads a file URL from the shared container
+   (`docs/evidence/2026-09-26-b32-topshelf-sim.jpg`; fixture `docs/evidence/2026-09-26-b32-topshelf-cards-fixture.jpg`).
+   **Size:** Apple's sectioned 16:9 size, 908×512 pt, rendered with `ImageRenderer` at scale 2 → **1816×1024 px PNG**
+@@ -484,7 +484,7 @@ controls are not used for live play.
+   and screenshots the shelf (`TEST_RUNNER_PIGTV_SCREENSHOT_DIR=<dir>` saves both). Device check: favourites' cards look
+   sharp; logos from `size=full` once the server has it; the item title still reads "Channel — Programme".
+   **Build 31 — the real cause (Mark: still only the pig in build 30).** `topShelfContentDidChange()` was already posted after every write; the extension never ran at all. Reproduced in the tvOS simulator (a UI test pressing Home and focusing PigTV: HeadBoard logged "Connection to plugin interrupted while in use", the extension process logged nothing) and traced with lldb: the `tv-app-extension` product type links the entry point **`_TVExtensionMain`, which the current tvOS runtime implements as an empty function (`ret`)**, so `main` returned immediately (exit status 3) and tvOS fell back to the static image. Fix: the extension links with **`OTHER_LDFLAGS = -e _NSExtensionMain`** (both configurations); the simulator's Top Shelf then shows the "Favourites" section from the snapshot (`docs/evidence/2026-09-25-b31-topshelf-sim.jpg`, placeholder art because that test snapshot had no logos). `testTopShelfExtensionEntryPoint` checks the embedded binary references `_NSExtensionMain` and not `_TVExtensionMain`. Principal class (`$(PRODUCT_MODULE_NAME).ContentProvider` → `PigTVTopShelf.ContentProvider`) and deployment target (26.5, same as the app) were correct. **Diagnostics:** the extension records each request (`TopShelfExtensionStatus`, `topshelf-extension-status.json` in the group's `Library/Caches`: time, items, note), and **Settings → Diagnostics (tvOS)** shows "Top Shelf: Written <date>, N items · App Group OK" (or "Not written yet" / "no App Group") and "Top Shelf extension: Last asked <date>: returned N items" (or "Not asked yet"), read by `TopShelfDiagnostics.lines` (tested with a temporary container). On device (R4.4) the shelf then worked, but the 320 px logos looked stretched and pixelated; build 32's rendered cards (above) replace them with file URLs in the App Group.
+-  **Build 29 (device console: `write: failed at …/AppGroup/<uuid>/topshelf-snapshot.json: … Code=513 … POSIX 1 "Operation not permitted"`).** On tvOS the **root of an App Group container is not writable**; apps may write only under `Library/Caches` inside it (no persistent Documents on tvOS; Caches is purgeable, fine for data rewritten on every guide/favourites load). `AppGroupStorage` (`Shared/TopShelfSnapshot.swift`) is the one path helper: `directory(in:)` = `<container>/Library/Caches`, `fileURL(_:in:)`, `createDirectory(for:)` (writers create it; readers only look). The snapshot (app writer, extension reader) uses it; sign-out also removes any root-level copies an older iOS build left. The simulator's container root is writable, so only the device showed the failure. Tests: `testSnapshotFileRoundTripThroughTheSharedPath` (path ends in `Library/Caches`, the writer creates it), `testAppGroupPathsEndInLibraryCaches` (directory round trip; on tvOS a real write under the real group's Library/Caches).
++  **Build 29 (device console: `write: failed at …/AppGroup/<uuid>/topshelf-snapshot.json: … Code=513 … POSIX 1 "Operation not permitted"`).** On tvOS the **root of an App Group container is not writable**; apps may write only under `Library/Caches` inside it (no persistent Documents on tvOS; Caches is purgeable, fine for data rewritten on every guide/favourites load). `AppGroupStorage` (`PigKit/Sources/PigShared/TopShelfSnapshot.swift`) is the one path helper: `directory(in:)` = `<container>/Library/Caches`, `fileURL(_:in:)`, `createDirectory(for:)` (writers create it; readers only look). The snapshot (app writer, extension reader) uses it; sign-out also removes any root-level copies an older iOS build left. The simulator's container root is writable, so only the device showed the failure. Tests: `testSnapshotFileRoundTripThroughTheSharedPath` (path ends in `Library/Caches`, the writer creates it), `testAppGroupPathsEndInLibraryCaches` (directory round trip; on tvOS a real write under the real group's Library/Caches).
+   **Build 27 (Mark: the Top Shelf showed only the pig on device).** End-to-end review: both targets reference their entitlements (`group.au.markrogers.PigTV`) in Debug and Release; the extension's built Info.plist has `com.apple.tv-top-shelf` and `PigTVTopShelf.ContentProvider`; the app writes after favourites load, after the guide's first/last page and after the cached guide loads (verified in the simulator's App Group). **Found:** the extension's Info.plist had **no App Transport Security exception**, while every logo URL is plain `http://<LAN server>/api/logo/…` (the app's `NSAllowsArbitraryLoads` does not cover an extension), so the logos could not load and the shelf fell back to the static image — the probable cause, to be confirmed on the TV. Fixed: `NSAllowsArbitraryLoads` + `NSAllowsLocalNetworking` in `PigTVTopShelf/Info.plist`. Also: a failed snapshot write is no longer remembered as written (the next export retries). **Diagnostics:** `TopShelfLog` (os `Logger`, subsystem `au.markrogers.PigTV.TopShelf`, category = process bundle id) logs the app's export/write (`write: N favourites channels to …`, or `no App Group container`), `topShelfContentDidChange posted`, and the extension's `loadTopShelfContent called`, `read: … bytes, N channels` / `no snapshot` / `no App Group container`, each item's logo URL (debug) and `returning N items`. Storage goes through `TopShelfSnapshot.fileURL(in:)`, `read(container:)`, `write(container:)` (tests: temp-dir round trip; the app's container exists; the embedded appex has the ATS exception and principal class).
+ - **Live games (#232, D-66):** while a game is live the Top Shelf is a carousel (`TVTopShelfCarouselContent`, `.actions`)
+   instead of the channels: one slide per game from the Sport front page's answer (`TopShelfGames`, the player's live
+@@ -809,7 +809,7 @@ It copies `mark.svg` → `PigLogo.imageset` (vector), `lockup-horizontal-*/locku
+ `AppleTV/dark` brandassets → `App Icon & Top Shelf Image.brandassets` (tvOS icon + Top Shelf; one appearance only, asset names are shared),
+ the Icon Composer layers → `PigTV/AppIcon.icon/Assets` (`background-*.png` → `halo-*.png`, `layer-1-body.svg` → `body.svg`, `layer-2-face.svg`
+ → `face.svg`, `mono/*` → `body-mono.svg`/`face-mono.svg`), and renders `LaunchBrand.imageset` with `Tools/render-launch.swift` (compiled
+-with `PigTV/BrandLayout.swift`). `AppIcon.icon/icon.json` is hand-maintained in Icon Composer and is never touched. The Top Shelf extension
++with `BrandLayout.swift`). `AppIcon.icon/icon.json` is hand-maintained in Icon Composer and is never touched. The Top Shelf extension
+ (dynamic content) references no brand asset.
+ - **iOS icon:** `PigTV/AppIcon.icon` (Icon Composer; iOS only, `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`). There is no `AppIcon.appiconset`.
+   The tvOS build is unaffected by it.
+@@ -889,7 +889,7 @@ with `PigTV/BrandLayout.swift`). `AppIcon.icon/icon.json` is hand-maintained in
+   the one content colour (a logo's tint) is `Color(artworkRGB:)`. Figures use `.fontDesign(.rounded).monospacedDigit()` (§5).
+   Since Apple 104 black and white are roles too: labels on a status fill (LIVE on `pigDanger`) or a team disc are `pigOnStatus` (the
+   kit has no on-danger role; it is `PigMediaText`), on the accent `pigOnAccent`; the player host uses the media roles (player files
+-  keep their literals until their own pass). `BrandRulesTests` scans `PigTV/` for literals (black/white too, outside the player
++  keep their literals until their own pass). `BrandRulesTests` scans the app's code for literals (black/white too, outside the player
+   files and fixtures), checks every tab root draws the page canvas and corner bloom, and checks the lockup assets.
+ 
+ ## Implementation map
+-- 
+2.43.0
+

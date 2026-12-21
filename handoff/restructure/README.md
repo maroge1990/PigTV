@@ -1,10 +1,19 @@
 # App restructure hand-off (PigTV-Swift, base 8687124)
 
-Apply 0200 to 0211 in order with `git am -3` on PigTV-Swift main 8687124.
+Apply 0200 to 0213 in order with `git am -3` on PigTV-Swift main 8687124.
 
 - 0200 to 0205: snapshot harness, dead-code sweep, iOS 26.5 minimum, two test fixes, failed result bundles kept. One full
   `changed` gate on 0205 is reliability run 2.
 - 0206 to 0211: the gate reads either source layout, and the move's checks. One full gate on 0211 is reliability run 3.
-- 0004 and 0005 are the trial move (not for main); the real move is written from them.
+- 0212 and 0213: the move itself, then its follow-ups. After 0211's gate passes, on 0213:
+  - `python3 Tools/move-check.py <0211> <0212>` says mechanical (12 allowlisted).
+  - One full `changed` gate, then `cloud`.
+  - `sh Tools/build-check.sh <0211> <0213>`: expect only PigKit.framework added. Its bundle id stays `pigkit.PigKit`
+    (a package cannot set one); the TestFlight upload validates it.
+  - `sh Tools/snapshots.sh capture move`, then `compare base-1210 move base-1210b`: any difference is explained or fixed.
+  - `python3 Tools/upgrade-check.py 5d1489e <0213>` (1.21.0 to the move; Apple TV, iPhone, iPad; four builds,
+    one kept app each). Needs the gate lock.
+
+Nothing from 0200 on has been compiled with Xcode or run on a simulator yet, only parsed off the Mac.
 
 App commits get their build number just before the push to main.
