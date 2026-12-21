@@ -87,8 +87,8 @@ test. Never batch unrelated areas to save time; a fix whose live effect must be 
   what a test can't say, and prove it by reintroducing the bug.
 - **Test, don't ask:** T1–T3 touch no real provider, so run them. T3 (the Unraid rig's fake provider, browser pane,
   simulators, before/after screenshots) is required for user-visible changes; say which T3 checks could not run.
-- A change the Apple client can see goes into `docs/CLIENT-CONTRACT.md` in the same commit; a new endpoint it calls goes
-  into `APPLE_CLIENT_ROUTES` in `test/api-404.test.js`.
+- A change a client can see goes into `api/openapi.yaml` (shapes) and `docs/CLIENT-CONTRACT.md` (meaning) in the same
+  commit; a new Apple endpoint also goes into `test/helpers/apple-client-routes.js` (`test/openapi-contract.test.js`).
 - Never return or log a provider URL, password or token (`redact()`, opaque handles, C-B error texts).
 - Ask Mark before changing the production container or opening a real provider connection (a capture, a probe, a play);
   read-only production status (T4) is fine.

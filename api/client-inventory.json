@@ -1,0 +1,257 @@
+{
+  "about": "Hand-kept part of the client request inventory (restructure plan 3.1). The rest is generated: api/prep/client-inventory-web.json (node api/prep/web-inventory.js) and api/prep/client-inventory-apple.json (read from PigTV-Swift); legacy Apple routes are test/helpers/apple-client-routes.js. test/openapi-contract.test.js matches all of them against api/openapi.yaml in both directions.",
+  "web": [
+    {
+      "method": "POST",
+      "path": "/api/auth/login",
+      "sites": [
+        "public/login.html:284"
+      ],
+      "why": "fetch(endpoint, { method: 'POST' }): the path is a variable (login or first-run setup)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/setup",
+      "sites": [
+        "public/login.html:284"
+      ],
+      "why": "as above, in setup mode"
+    },
+    {
+      "method": "GET",
+      "path": "/api/status",
+      "query": [
+        "details"
+      ],
+      "sites": [
+        "public/js/api.js:172"
+      ],
+      "why": "path chosen by a ternary"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/hw-info",
+      "sites": [
+        "public/js/pages/settings/Hardware.js:90"
+      ],
+      "why": "method and path chosen by a ternary"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/hw-info/refresh",
+      "sites": [
+        "public/js/pages/settings/Hardware.js:90"
+      ],
+      "why": "method and path chosen by a ternary"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/transcode/sessions/all",
+      "sites": [
+        "public/js/api.js:245"
+      ],
+      "why": "the scan files this authFetch as a literal GET"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sports/pages/nfl",
+      "query": [
+        "period"
+      ],
+      "sites": [
+        "public/js/pages/SportsPage.js:252"
+      ],
+      "why": "URL built in a variable (askLeague)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sports/pages/cricket",
+      "sites": [
+        "public/js/pages/SportsPage.js:252"
+      ],
+      "why": "URL built in a variable (askLeague)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sports/pages/f1",
+      "query": [
+        "period"
+      ],
+      "sites": [
+        "public/js/pages/SportsPage.js:252"
+      ],
+      "why": "URL built in a variable (askLeague)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sports/pages/league/{league}",
+      "query": [
+        "period"
+      ],
+      "sites": [
+        "public/js/pages/SportsPage.js:252"
+      ],
+      "why": "URL built in a variable (askLeague)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sports/pages/events",
+      "query": [
+        "league",
+        "period"
+      ],
+      "sites": [
+        "public/js/pages/SportsPage.js:252"
+      ],
+      "why": "URL built in a variable (askLeague)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/recordings/rules/{id}",
+      "sites": [
+        "public/js/pages/RecordingsPage.js:727"
+      ],
+      "why": "method and path from the pending Undo entry"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/recordings/scheduled/{id}",
+      "sites": [
+        "public/js/pages/RecordingsPage.js:727"
+      ],
+      "why": "method and path from the pending Undo entry"
+    },
+    {
+      "method": "POST",
+      "path": "/api/recordings/scheduled/{id}/cancel",
+      "sites": [
+        "public/js/pages/RecordingsPage.js:727"
+      ],
+      "why": "method and path from the pending Undo entry"
+    }
+  ],
+  "webIgnore": [
+    {
+      "method": "GET",
+      "path": "/api{p}",
+      "why": "API.request's own fetch (public/js/api.js): each call through it is listed at its call site"
+    }
+  ],
+  "webQueries": [
+    {
+      "method": "GET",
+      "path": "/api/library/channels",
+      "site": "public/js/api.js:143",
+      "fragment": "params.join('&')",
+      "names": [
+        "limit",
+        "offset",
+        "category",
+        "search"
+      ],
+      "why": "API.library.channels(): a params array joined into the URL"
+    },
+    {
+      "method": "GET",
+      "path": "/api/library/guide",
+      "site": "public/js/api.js:162",
+      "fragment": "params.join('&')",
+      "names": [
+        "start",
+        "end",
+        "limit",
+        "cursor",
+        "category"
+      ],
+      "why": "API.library.guide(): a params array joined into the URL"
+    },
+    {
+      "method": "GET",
+      "path": "/api/links",
+      "site": "public/js/api.js:120",
+      "fragment": "params.join('&')",
+      "names": [
+        "offset",
+        "limit",
+        "status",
+        "backupSourceId",
+        "categoryId",
+        "search",
+        "unlinked"
+      ],
+      "why": "API.links.list(): a params array joined into the URL; empty filters are left out"
+    }
+  ],
+  "appleStatusNotes": {
+    "GET /api/library/search": {
+      "404": "older servers only (the route was missing); this server never sends it"
+    },
+    "GET /api/playback/conflict": {
+      "404": "older servers only (the route was missing); this server never sends it"
+    },
+    "DELETE /api/playback/{sessionId}": {
+      "404": "the app treats it as already released; this server answers 200 for an unknown session"
+    },
+    "PUT /api/recordings/scheduled/{id}": {
+      "300": "not a status: the app caps the server's message at 300 characters",
+      "405": "older servers only (the route was missing); this server never sends it"
+    },
+    "POST /api/recordings/scheduled/{id}/cancel": {
+      "404": "older servers only (no cancel route); this server answers 410 for a gone schedule"
+    },
+    "POST /api/recordings/scheduled/{id}/choose/checked": {
+      "404": "older servers only (no checked route); this server answers 410 for a gone schedule"
+    },
+    "GET /api/recordings/{id}/thumbnails": {
+      "403": "the app's generic handling; this route never answers 403",
+      "429": "the app's generic handling; this route never answers 429"
+    },
+    "GET /api/sports/upcoming": {
+      "404": "older servers only (the route was missing); this server never sends it"
+    }
+  },
+  "appleDecodes": {
+    "about": "For each Apple call whose inventory names a success status (in responseType or statusHandling), which 2xx statuses it decodes as JSON and which it expects empty. Read from the call sites in PigTV-Swift; test/openapi-contract.test.js checks the spec against it.",
+    "POST /api/playback/warm": {
+      "json": [
+        "200"
+      ],
+      "empty": [
+        "204"
+      ],
+      "why": "WarmResult on 200; nil on 204 (PlaybackAPI warm)"
+    },
+    "POST /api/recordings/schedule": {
+      "json": [
+        "200",
+        "201"
+      ],
+      "empty": [],
+      "why": "ScheduledRecording from any 2xx: 201 created, 200 already scheduled (#329)"
+    },
+    "GET /api/recordings/{id}/playback": {
+      "json": [
+        "200",
+        "202"
+      ],
+      "empty": [],
+      "why": "RecordingPlayback on 200; RecordingPreparing {status, retryAfterSec} on 202"
+    },
+    "GET /api/recordings/{id}/thumbnails": {
+      "json": [
+        "200",
+        "202"
+      ],
+      "empty": [],
+      "why": "manifest on 200; preparing with retryAfterSec on 202"
+    },
+    "GET /api/recordings/{id}/watch": {
+      "json": [
+        "200",
+        "202"
+      ],
+      "empty": [],
+      "why": "RecordingWatch on 200; preparing with retryAfterSec on 202"
+    }
+  }
+}
