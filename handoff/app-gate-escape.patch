@@ -1,0 +1,40 @@
+From 2e422771bf67a9483740d4ffaee4a3254ffbf964 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 03:10:34 +0000
+Subject: [PATCH] test: the iPad Escape check reports without XCTExpectFailure
+
+Its "Expected Failure" result left IPadPopUpMotionUITests unverified on iPad, which
+failed every changed-tier run there. Escape is still reported (an activity with a
+note) and still not gating; Command-. still gates.
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVQFDJtd14WhZefN94
+---
+ PigTVUITests/IPadPopUpMotionUITests.swift | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/PigTVUITests/IPadPopUpMotionUITests.swift b/PigTVUITests/IPadPopUpMotionUITests.swift
+index b87c44f..558b3e9 100644
+--- a/PigTVUITests/IPadPopUpMotionUITests.swift
++++ b/PigTVUITests/IPadPopUpMotionUITests.swift
+@@ -283,9 +283,12 @@ final class IPadPopUpMotionUITests: XCTestCase {
+             XCTAssertTrue(commandPeriod, "\(name): Command-. closes it")
+             // 1.11.1 gate (Xcode 27.3, iOS 27.0 simulator): typeKey's Escape never reaches the app, while Command-. reaches
+             // the same key view (PigPopUpCloseKeys answers both, as a key command and as a raw press). Escape is checked on
+-            // a device; here it is reported, not gating.
+-            XCTExpectFailure("the simulator does not deliver typeKey Escape", strict: false) {
+-                XCTAssertTrue(escape, "\(name): Escape closes it")
++            // a device; here it is reported, not gating. Not XCTExpectFailure: its "Expected Failure" result is neither a pass
++            // nor a fail, so the changed gate (Tools/test.sh impact_results) could not count this suite as run (#443).
++            if !escape {
++                XCTContext.runActivity(named: "\(name): Escape did not close it (the simulator does not deliver typeKey Escape)") { activity in
++                    activity.add(XCTAttachment(string: "Escape is checked on a device"))
++                }
+             }
+             app.terminate()
+         }
+-- 
+2.43.0
+
