@@ -28,7 +28,7 @@ const { MESSAGES: FAILURE_TEXT } = require('./playbackErrors');
 const sessions = new Map();
 
 // Cache directory for transcoded segments
-const CACHE_DIR = path.join(process.cwd(), 'transcode-cache');
+const CACHE_DIR = require('../appRoot').transcodeCacheDir();
 
 // Session settings
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes idle timeout (seekable/VOD sessions)

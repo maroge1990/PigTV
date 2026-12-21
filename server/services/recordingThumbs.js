@@ -49,7 +49,8 @@ const TOUCH_EVERY_MS = 60 * 60 * 1000;
 const GEN = /^[0-9a-f]{8}$/;
 
 let rootOverride = null;
-function root() { return rootOverride || path.join(__dirname, '..', '..', 'data', 'recording-thumbs'); }
+const { RECORDING_THUMBS_DIR } = require('../appRoot');
+function root() { return rootOverride || RECORDING_THUMBS_DIR; }
 const dirFor = (id) => path.join(root(), `rec-${Number(id)}`);
 
 // Test seams.
@@ -83,7 +84,7 @@ const DEFAULT_DEPS = {
 };
 const deps = { ...DEFAULT_DEPS };
 const fsp = fs.promises;
-const WORKER = path.join(__dirname, 'shareFsWorker.js');
+const WORKER = require.resolve('./shareFsWorker.js');
 // The worker's own calls, in a child of this run's: `protect` first when asked (a finished recording made read-only, as
 // the first byte-range request does, so that request does not change the change time afterwards), then the version as
 // JSON on stdout; an error's code on stderr.

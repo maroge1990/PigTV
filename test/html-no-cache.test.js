@@ -8,5 +8,5 @@ const path = require('path');
 test('index.html is served with Cache-Control: no-cache', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'index.js'), 'utf8');
     assert.match(src, /setHeaders: noCacheHtml/);
-    assert.match(src, /res\.set\('Cache-Control', 'no-cache'\);\s*\n\s*res\.sendFile\(path\.join\(__dirname, '\.\.', 'public', 'index\.html'\)\)/);
+    assert.match(src, /res\.set\('Cache-Control', 'no-cache'\);\s*\n\s*res\.sendFile\(path\.join\(PUBLIC_DIR, 'index\.html'\)\)/);
 });

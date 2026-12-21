@@ -33,9 +33,8 @@ const { spawn } = require('child_process');
 const { getDb } = require('../db/sqlite');
 const { LOGO_CACHE_VERSION } = require('../services/logoCache');
 
-// Same relative depth as services/cache.js's cacheDir - data/ at the repo/
-// image root, not inside server/.
-const LOGOS_DIR = path.join(__dirname, '..', '..', 'data', 'logos');
+// data/logos at the repo/image root, not inside server/ (server/appRoot.js).
+const { LOGOS_DIR } = require('../appRoot');
 if (!fs.existsSync(LOGOS_DIR)) fs.mkdirSync(LOGOS_DIR, { recursive: true });
 
 // S6 (0249): one deadline for the whole download, headers AND body (it used to end at the headers,

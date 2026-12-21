@@ -30,7 +30,7 @@ function normText(s) {
 }
 // #222: letters a guide spells plainly and ESPN with marks ("Bodo/Glimt" ~ "Bodø/Glimt", "Malmo" ~ "Malmö"). Team
 // names only (parseSide): normText itself is unchanged, since session keys are hashed from it.
-const { foldText } = require('./textFold');
+const { foldText } = require('./textFold.mts');
 const words = (list) => new RegExp(`(?:^| )(?:${list.join('|')})(?= |$)`);
 
 // ---- leagues ------------------------------------------------------------------------

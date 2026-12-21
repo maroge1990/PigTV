@@ -147,7 +147,7 @@ function prioritize(prefs, tiles, now, upcoming, upcomingInRow = upcoming) {
  * `{ spoilerFree, sports: [{ sport, leagues, teams }] }`). Pure. #193 (D-41): a sport's followed name is one follow
  * however many of its leagues it plays in; tiles and rails stay one per league, each naming its `sport`.
  */
-function arrange(response, prefs, { logoFor = () => null } = {}) {
+function arrange(response, prefs, { logoFor = () => null, competitionLogoFor = () => null } = {}) {
     const order = prefs.sports.flatMap(s => s.leagues);
     const sportOf = new Map(prefs.sports.flatMap(s => s.leagues.map(l => [l, s.sport])));
     const matches = response.followMatches || {};
@@ -197,7 +197,15 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
         // catalogue or the league's roster (`logoFor`, front()); a card's own badge comes first.
         const logo = ['F1', 'MotoGP', 'Supercars'].includes(league) ? null
             : (pick && logoOf(pick)) || cards.map(logoOf).find(Boolean) || logoFor(leagues, name) || null;
-        follows.push({ league, sport, name, logo, state: !pick ? 'none' : playingNow(pick) ? 'live' : 'next',
+        // #463 (C-R additive): the follow's competition logo, for a favourite with no badge of its own (F1, a club ESPN
+        // draws none for): its pick's, else a card of its league that has one, else the league's own (competitionLogoFor).
+        // Codex R1 (medium): a group (Internationals) holds several competitions, so it lends no league-wide logo: only
+        // the follow's own card's.
+        const grouped = require('./sportGroups').isGroup(league);
+        const competitionLogo = (pick?.league === league && cacheLogo(pick.competitionLogo)) || (grouped ? null
+            : games.filter(g => g.league === league).map(g => cacheLogo(g.competitionLogo)).find(Boolean)
+                || cacheLogo(competitionLogoFor(league))) || null;
+        follows.push({ league, sport, name, logo, competitionLogo, state: !pick ? 'none' : playingNow(pick) ? 'live' : 'next',
             gameId: pick?.id ?? null, start: !pick ? null : playingNow(pick) ? pick.start : at.get(pick.id) });
         followed.push(new Set(cards.map(g => g.id)));
     }
@@ -233,6 +241,9 @@ function arrange(response, prefs, { logoFor = () => null } = {}) {
     return { now: response.now, timezone: response.timezone, spoilerFree: prefs.spoilerFree, scores,
         ...prioritize(prefs, sports, response.now, upcoming, upcomingInRow), sports, follows, hero, rails, games };
 }
+
+/** A logo-cache path (`/api/logo/<key>`), else null: never an address. */
+const cacheLogo = v => (typeof v === 'string' && v.startsWith('/api/logo/') ? v : null);
 
 const bare = (id) => bareChannelId(id ?? '');
 /** A card channel `c` is the channel schedule row `r` records (its identity when both have one, else its item). */
@@ -318,7 +329,7 @@ async function front({ userId, events, ended = null, now = Date.now(), matches =
     if (!dashboard.collectorEnabled()) {
         if (require('./sportsFixtures').enabled()) return scheduleFront({ userId, prefs, leagues, nations, timezone, events, now, matches });
         const response = { now, timezone, games: [], followMatches: {} };
-        return { ...arrange(response, prefs, { logoFor: followLogos(null, { catalogue: false }) }), rails: [] };
+        return { ...arrange(response, prefs, { logoFor: followLogos(null, { catalogue: false }), competitionLogoFor: leagueLogos(null) }), rails: [] };
     }
     dashboard.store(); // the tables exist before the read-only worker opens them
     const cached = await events();
@@ -329,7 +340,7 @@ async function front({ userId, events, ended = null, now = Date.now(), matches =
     await withRecordings(response.games, { userId, now });
     safeFollows(response, store.view(prefs).teams);
     if (matches) Object.assign(matches, response.followMatches || {});
-    return arrange(response, prefs, { logoFor: followLogos(dashboard.store()) });
+    return arrange(response, prefs, { logoFor: followLogos(dashboard.store()), competitionLogoFor: leagueLogos(dashboard.store()) });
 }
 
 /**
@@ -529,7 +540,36 @@ async function scheduleFront({ userId, prefs, leagues, nations, timezone, events
         .sort(byStart);
     await withRecordings(response.games, { userId, now });
     if (matches) Object.assign(matches, response.followMatches || {});
-    return { ...arrange(response, prefs, { logoFor: followLogos(null, { catalogue: false }) }), scores: 'unavailable' };
+    return { ...arrange(response, prefs, { logoFor: followLogos(null, { catalogue: false }), competitionLogoFor: leagueLogos(null) }), scores: 'unavailable' };
+}
+
+/**
+ * #463: a league's competition logo when no card of it has one, as a logo-cache path: F1's series logo, else the
+ * competition logo a stored catalogue game of the league kept (re-checked as ESPN's). Read once, on the first follow
+ * that needs it; never throws (null).
+ */
+function leagueLogos(store) {
+    let kept = null;
+    return league => {
+        let raw = null;
+        if (league === 'F1') raw = require('./sportFrontBanners').F1_LOGO;
+        else if (store) {
+            if (!kept) {
+                kept = new Map();
+                try {
+                    const { leagueLogo } = require('./sportsFixturesEspn');
+                    for (const g of store.catalog()) {
+                        if (typeof g.competitionLogo !== 'string') continue; // the latest start wins
+                        const ok = leagueLogo({ leagues: [{ logos: [{ href: g.competitionLogo }] }] });
+                        if (ok) kept.set(g.league, ok);
+                    }
+                } catch (err) { console.warn('[Sports] competition logos (catalogue):', err.message); }
+            }
+            raw = kept.get(league) || null;
+        }
+        if (!raw) return null;
+        try { return cacheLogo(require('./logoCache').registerLogo(raw)); } catch { return null; }
+    };
 }
 
 /**
@@ -597,4 +637,4 @@ function followLogos(store, { catalogue: useCatalogue = true } = {}) {
     };
 }
 
-module.exports = { front, arrange, prioritize, sportOrderOf, DEFAULT_SPORT_ORDER, followLogos, finishEstimate, annotateRecordings, withRecordings, onChannel };
+module.exports = { front, arrange, prioritize, sportOrderOf, DEFAULT_SPORT_ORDER, followLogos, leagueLogos, finishEstimate, annotateRecordings, withRecordings, onChannel };

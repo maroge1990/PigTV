@@ -41,6 +41,11 @@ jobs:
       - name: Verify build
         run: bash scripts/verify-build.sh .
 
+      # The server's type check (docs/architecture/typescript.md). The image installs no dev dependencies, so its
+      # test run skips tsc: this step is what keeps a type error from being published.
+      - name: Type check
+        run: npm run typecheck
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 

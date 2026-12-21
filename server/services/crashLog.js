@@ -29,8 +29,7 @@ const clean = (text, max) => String(maskSecrets(stripUrls(String(text))) || '').
 const KEEP = 50;
 const FRAMES = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const APP_ROOT = path.join(__dirname, '..', '..');
-const DEFAULT_FILE = path.join(APP_ROOT, 'data', 'crashes.jsonl');
+const { APP_ROOT, CRASH_LOG_FILE: DEFAULT_FILE } = require('../appRoot');
 
 let cached = null; // { file, records } read once: the file only changes when this process is about to exit
 let installed = false;

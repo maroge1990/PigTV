@@ -1,0 +1,26 @@
+// The server's type check (docs/architecture/typescript.md). Node runs the .mts files itself (type stripping);
+// tsc only checks them: npm run typecheck, and test/typescript.test.js.
+{
+    "compilerOptions": {
+        "noEmit": true,
+        "target": "es2024",
+        "lib": ["es2024"],
+        "module": "nodenext",
+        "moduleResolution": "nodenext",
+        "types": ["node"],
+        "allowImportingTsExtensions": true,
+        "erasableSyntaxOnly": true,
+        "verbatimModuleSyntax": true,
+        "isolatedModules": true,
+        "strict": true,
+        "noUncheckedIndexedAccess": true,
+        "exactOptionalPropertyTypes": true,
+        "noImplicitOverride": true,
+        "noFallthroughCasesInSwitch": true,
+        "skipLibCheck": true,
+        // A .mts module importing a not-yet-converted .js one gets its types inferred from the JavaScript, unchecked.
+        "allowJs": true,
+        "checkJs": false
+    },
+    "include": ["server/**/*.mts", "server/**/*.cts", "server/**/*.ts"]
+}

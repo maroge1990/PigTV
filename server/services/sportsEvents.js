@@ -702,7 +702,7 @@ function failWaiting(err) {
 }
 
 function startWorker() {
-    const w = new Worker(path.join(__dirname, 'sportsEventsWorker.js'), { workerData: { pigtvReadOnlyDb: true } });
+    const w = new Worker(require.resolve('./sportsEventsWorker.js'), { workerData: { pigtvReadOnlyDb: true } });
     w.on('message', ({ id, channels, events, done, error }) => {
         const pending = waiting.get(id);
         if (!pending) return;

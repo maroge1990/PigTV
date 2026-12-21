@@ -985,6 +985,11 @@ turns it off) and C-I's guide events. The legacy C-O routes and `features.sports
     is `"live"` | `"next"` | `"quiet"` (the client words it: "Race live", "2 live", a start time, "Nothing scheduled").
   - `follows[]`, one per followed team or driver (order: the 0427 and 0433 bullets below): `{ league, name, logo, state,
     gameId, start }`; `state` `"live"` | `"next"` | `"none"`; `logo` the competitor's logo-cache path or null (drivers: null).
+  - Since 1131 (3.16.0, #463, additive, no flag): each follow also carries `competitionLogo`: its `league`'s logo as a
+    logo-cache path (as a card's `competitionLogo`), or `null` when none is known (always present). The follow's card's,
+    else any card of the league's, else F1's series logo or the logo a stored game of the league kept (so an F1 driver
+    has it with no race in range). Clients draw it for a favourite with no `logo` before any art of their own; older
+    clients ignore it.
   - Since 1006: a multi-day cricket match (Test, first-class) between days, which the collector draws `unknown` once
     stale, counts as next up: `sports[].next.start`, a follow's `start` (`state: "next"`) and the hero's `follow-next` are its
     next day's start (the first day's hour), or `now` while the day's play may still be on; never past its last day.

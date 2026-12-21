@@ -1,5 +1,4 @@
 const fs = require('fs');
-const path = require('path');
 
 /**
  * Sources, settings and users (0135, roadmap S4.3a).
@@ -33,7 +32,7 @@ const path = require('path');
  * the log and on .cause.
  */
 
-const dataDir = path.join(__dirname, '..', 'data');
+const dataDir = require('./appRoot').DATA_DIR;
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
 // Default settings

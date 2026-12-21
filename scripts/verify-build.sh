@@ -741,7 +741,7 @@ for f in server/routes/users.js server/services/m3uXtreamAdapter.js server/plugi
   if [ -e "$f" ]; then echo "  ✗ MISSING: $f should have been deleted"; FAIL=1; else echo "  ✓ $f is gone"; fi
 done
 # Nothing may still load them (a require of a deleted file is a startup crash).
-if grep -rn "routes/users\|m3uXtreamAdapter\|plugins/hello" server test public --include=*.js | grep -v node_modules | grep -q .; then
+if grep -rn "routes/users\|m3uXtreamAdapter\|plugins/hello" server test public --include=*.js --include=*.mts --include=*.ts --include=*.cts | grep -v node_modules | grep -q .; then
   echo "  ✗ MISSING: something still refers to a deleted file"; FAIL=1
 else
   echo "  ✓ nothing refers to them"
@@ -1048,7 +1048,7 @@ for f in public/js/pages/MoviesPage.js public/js/pages/SeriesPage.js public/js/p
          server/services/cache.js server/plugins server/routes/history.js server/routes/probe.js server/routes/subtitle.js; do
   if [ -e "$f" ]; then echo "  ✗ MISSING: $f should have been deleted"; FAIL=1; else echo "  ✓ $f is gone"; fi
 done
-if grep -rn "services/cache'\|routes/history'\|routes/probe'\|routes/subtitle'\|MoviesPage\|SeriesPage\|WatchPage" server public scripts --include=*.js --include=*.html | grep -q .; then
+if grep -rn "services/cache'\|routes/history'\|routes/probe'\|routes/subtitle'\|MoviesPage\|SeriesPage\|WatchPage" server public scripts --include=*.js --include=*.mts --include=*.ts --include=*.cts --include=*.html | grep -q .; then
   echo "  ✗ MISSING: something still loads a deleted file"; FAIL=1
 else
   echo "  ✓ nothing loads them"
@@ -1273,7 +1273,7 @@ fi
 echo "=== D-6: one composite-id strip (#274) ==="
 # Playback and recording each stripped the web's composite id (m3u_<source>_<item>) with their own inline copy of the
 # regex, which is how they came to disagree about a channel. services/channelIds.js (bareChannelId) is the one copy.
-if grep -rnF "m3u|xtream)_" server --include=*.js | grep -v "^server/services/channelIds.js:" | grep -q .; then
+if grep -rnF "m3u|xtream)_" server --include=*.js --include=*.mts --include=*.ts --include=*.cts | grep -v "^server/services/channelIds.js:" | grep -q .; then
     echo "  ✗ STILL PRESENT: an inline composite-id regex under server/ (use bareChannelId from services/channelIds.js)"; FAIL=1
 else
     echo "  ✓ the composite-id prefix is written only in services/channelIds.js"
@@ -1287,7 +1287,7 @@ if grep -nE "require\(['\"]\./recordingEngine['\"]\)" server/services/streamCoor
 else
     echo "  ✓ the coordinator does not require recordingEngine"
 fi
-if grep -rn "_registry" server --include=*.js | grep -v "^server/services/ingest.js:" | grep -q .; then
+if grep -rn "_registry" server --include=*.js --include=*.mts --include=*.ts --include=*.cts | grep -v "^server/services/ingest.js:" | grep -q .; then
     echo "  ✗ STILL PRESENT: ingest's private _registry is read outside ingest.js (use its exported functions)"; FAIL=1
 else
     echo "  ✓ ingest's registry is read only inside ingest.js"

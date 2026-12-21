@@ -56,7 +56,8 @@ app.use((req, res, next) => { if (req.body === undefined) req.body = {}; next();
 const noCacheHtml = (res, filePath) => {
     if (filePath.endsWith('.html')) res.set('Cache-Control', 'no-cache');
 };
-app.use(express.static(path.join(__dirname, '..', 'public'), { setHeaders: noCacheHtml }));
+const { PUBLIC_DIR } = require('./appRoot');
+app.use(express.static(PUBLIC_DIR, { setHeaders: noCacheHtml }));
 
 // FFMPEG Configuration (optional - for transcoding support)
 // Priority: 1. System FFmpeg (better Docker DNS support), 2. ffmpeg-static npm package
@@ -216,7 +217,7 @@ app.use('/api', (req, res) => {
 // Express 5 path syntax (0137): a named wildcard, where Express 4 took '*'.
 app.get('/{*splat}', (req, res) => {
     res.set('Cache-Control', 'no-cache');
-    res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
+    res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
 });
 
 // Error handling

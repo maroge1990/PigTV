@@ -64,7 +64,8 @@ test('L1: a hung worker job times out, is terminated, and queued/subsequent work
     }
     const module={exports:{}};
     const context={module,exports:module.exports,__dirname:path.join(sandbox,'server/services'),Buffer,Promise,
-        require:name=>name==='node:worker_threads'?{Worker:FakeWorker}:name==='../db/sqlite'?{databasePath:()=>'/unused'}:require(name),
+        require:Object.assign(name=>name==='node:worker_threads'?{Worker:FakeWorker}:name==='../db/sqlite'?{databasePath:()=>'/unused'}:require(name),
+            {resolve:name=>path.join(sandbox,'server/services',name)}), // the worker entry (1132: require.resolve, not __dirname)
         setTimeout:(fn,ms)=>{const key=++nextTimer;timers.set(key,{fn,ms});return {key,unref(){}};},clearTimeout:handle=>timers.delete(handle?.key)};
     vm.runInNewContext(fs.readFileSync(path.join(sandbox,'server/services/sportsDashboardResponse.js'),'utf8'),context);
     const client=module.exports;
