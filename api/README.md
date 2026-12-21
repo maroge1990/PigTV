@@ -14,12 +14,17 @@ inventory. `docs/CLIENT-CONTRACT.md` keeps the meaning, rules and error texts; t
 
 1. The spec is valid OpenAPI 3.1; every operation has a unique `operationId`, its clients (`x-pigtv-clients`), its
    path parameters and a 2xx answer.
-2. Spec and server agree: every Express route is an operation and every operation a route (read from the real routers).
-3. Both directions against the clients: every request in the inventories is an operation naming that client, with its
-   query parameters declared; every operation naming `web`, `apple` or `apple-legacy` is a request that client makes.
+2. Spec and server agree: every route on the real app (server/index.js loaded with listen() stubbed, its stack walked
+   in order) is an operation and every operation a route; each operation's path, dispatched as Express would, reaches
+   its own route (a literal route shadowed by a parameter route fails).
+3. Both directions against the clients, with exact methods: every request in the inventories is an operation naming
+   that client, with its query parameters declared (queries built at run time are named in `webQueries`); every
+   operation naming `web`, `apple` or `apple-legacy` is a request that client makes.
 4. Every golden (`test/golden`) and real-shaped fixture (`test/fixtures/real-shaped`) validates against its
-   operation's answer schema.
-5. Every JSON answer today's Apple app reads has a typed schema.
+   operation's answer schema, and so do answers from branches no stored answer covers (direct play, a favourites row,
+   an unnumbered guide row, a fractional position, duplicate schedule and rule, the resolve 409).
+5. Every JSON answer today's Apple app reads has a typed schema; observed shapes require nothing and allow null.
+6. Each 401 is declared as its middleware sends it: `requireAuth` plain text, `streamAuth` JSON.
 
 ## Changing an endpoint
 
@@ -34,9 +39,12 @@ inventory. `docs/CLIENT-CONTRACT.md` keeps the meaning, rules and error texts; t
 
 - The first draft was generated from the routers, the goldens and the real-shaped fixtures, then written by hand where
   no stored answer exists (pairing, favourites, playback control, recording actions, thumbnails, preferences, media).
-  Components marked `x-pigtv-shape: observed` are as the stored answers show them: a field never seen as `null` there is
-  not nullable here unless `CLIENT-CONTRACT.md` says so, and the real-shaped fixtures keep only keys the goldens have.
-  Before the app adopts an operation (plan 3.1, transport check), its schema is compared with the app's own type.
+  Shapes marked `x-pigtv-shape: observed` come from the stored answers, which cover only some branches, so they
+  require nothing and allow `null` everywhere (the keys every stored answer had are listed in `x-pigtv-seen-always`);
+  a generated client decodes them leniently. Unmarked shapes were written from the server code (Channel,
+  PlaybackDecision, ResolveConflict, RecordingPosition, the pairing, playback-control and recording-action answers).
+  Before the app adopts an operation (plan 3.1, transport check), its shape is compared with the app's own type and
+  written out in full.
 - Answers only the web reads (admin: sources, links, EPG, lineup, users, status) are declared but untyped (`schema: {}`);
   they are typed when the web's declarations are generated.
 - `additionalProperties` is left open: the server may add fields at any time (CLIENT-CONTRACT: changes are additive).

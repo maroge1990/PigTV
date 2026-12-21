@@ -110,14 +110,19 @@ paths:
                 type: object
                 properties:
                   id:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   role:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - id
                   - role
+                x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -186,7 +191,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -206,7 +211,7 @@ paths:
               properties:
                 password: {}
                 role: {}
-                try: {}
+                username: {}
       responses:
         "201":
           description: OK
@@ -216,7 +221,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -253,7 +258,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -280,7 +285,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -301,7 +306,7 @@ paths:
               properties:
                 itemId: {}
                 itemType: {}
-                try: {}
+                sourceId: {}
       responses:
         "200":
           description: OK
@@ -311,7 +316,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -330,7 +335,7 @@ paths:
             schema:
               type: object
               properties:
-                try: {}
+                items: {}
       responses:
         "200":
           description: OK
@@ -340,7 +345,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -369,7 +374,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -399,7 +404,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -420,7 +425,7 @@ paths:
               properties:
                 itemId: {}
                 itemType: {}
-                try: {}
+                sourceId: {}
       responses:
         "200":
           description: OK
@@ -430,7 +435,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -449,7 +454,7 @@ paths:
             schema:
               type: object
               properties:
-                try: {}
+                items: {}
       responses:
         "200":
           description: OK
@@ -459,7 +464,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -480,7 +485,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/devices/{id}:
@@ -503,7 +508,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -521,9 +526,9 @@ paths:
             schema:
               type: object
               properties:
+                code: {}
                 name: {}
                 platform: {}
-                try: {}
       responses:
         "200":
           description: OK
@@ -533,7 +538,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
   /api/devices/pair/pending:
     get:
       operationId: getDevicesPairPending
@@ -542,10 +547,6 @@ paths:
       x-pigtv-clients:
         - web
       parameters:
-        - name: const
-          in: query
-          schema:
-            type: string
         - name: code
           in: query
           schema:
@@ -559,7 +560,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/Error"
   /api/devices/pair/poll:
@@ -572,10 +573,6 @@ paths:
         - apple
       security: []
       parameters:
-        - name: try
-          in: query
-          schema:
-            type: string
         - name: code
           in: query
           schema:
@@ -642,7 +639,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -668,7 +665,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -696,7 +693,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -721,7 +718,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -741,7 +738,7 @@ paths:
               type: object
               properties:
                 channelId: {}
-                const: {}
+                sourceId: {}
                 tvgId: {}
       responses:
         "200":
@@ -752,7 +749,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -774,7 +771,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -803,7 +800,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -848,7 +845,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "409":
           $ref: "#/components/responses/Error"
         "500":
@@ -892,7 +889,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/health:
@@ -984,8 +981,9 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Category"
+                x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/library/categories/sport:
@@ -1003,7 +1001,7 @@ paths:
               type: object
               properties:
                 categoryId: {}
-                const: {}
+                sourceId: {}
                 sport: {}
       responses:
         "200":
@@ -1014,7 +1012,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -1037,31 +1035,7 @@ paths:
           in: query
           schema:
             type: string
-        - name: try
-          in: query
-          schema:
-            type: string
-        - name: "1"
-          in: query
-          schema:
-            type: string
-        - name: "200"
-          in: query
-          schema:
-            type: string
-        - name: 50);
-          in: query
-          schema:
-            type: string
-        - name: "0"
-          in: query
-          schema:
-            type: string
-        - name: "1e7"
-          in: query
-          schema:
-            type: string
-        - name: 0);
+        - name: category
           in: query
           schema:
             type: string
@@ -1076,7 +1050,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/library/favourites:
@@ -1098,7 +1072,7 @@ paths:
                 items:
                   $ref: "#/components/schemas/Channel"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/library/guide:
@@ -1130,31 +1104,7 @@ paths:
           schema:
             type: integer
           description: Epoch ms (at most start + 24 h)
-        - name: try
-          in: query
-          schema:
-            type: string
-        - name: "1"
-          in: query
-          schema:
-            type: string
-        - name: "500"
-          in: query
-          schema:
-            type: string
-        - name: 25);
-          in: query
-          schema:
-            type: string
-        - name: "0"
-          in: query
-          schema:
-            type: string
-        - name: "1e7"
-          in: query
-          schema:
-            type: string
-        - name: 0);
+        - name: category
           in: query
           schema:
             type: string
@@ -1163,10 +1113,6 @@ paths:
           schema:
             type: string
           description: nextCursor of the previous page
-        - name: category
-          in: query
-          schema:
-            type: string
       responses:
         "200":
           description: OK
@@ -1177,7 +1123,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/library/guide/version:
@@ -1197,11 +1143,14 @@ paths:
                 type: object
                 properties:
                   version:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - version
+                x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/library/recent:
@@ -1228,7 +1177,7 @@ paths:
                 items:
                   $ref: "#/components/schemas/Channel"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/library/search:
@@ -1262,7 +1211,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/lineup:
@@ -1280,7 +1229,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -1309,7 +1258,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -1360,7 +1309,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -1387,7 +1336,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -1422,7 +1371,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -1444,7 +1393,7 @@ paths:
               type: object
               properties:
                 backupSourceId: {}
-                const: {}
+                categoryId: {}
       responses:
         "200":
           description: OK
@@ -1454,7 +1403,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -1474,7 +1423,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -1494,7 +1443,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -1575,7 +1524,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/playback/{sessionId}:
@@ -1603,7 +1552,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Success"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -1653,7 +1602,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -1689,7 +1638,7 @@ paths:
                 required:
                   - status
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
   /api/playback/client-event:
     post:
       operationId: postPlaybackClientEvent
@@ -1715,7 +1664,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
   /api/playback/conflict:
     get:
       operationId: getPlaybackConflict
@@ -1738,7 +1687,7 @@ paths:
                   - $ref: "#/components/schemas/RecordingPrompt"
                   - type: "null"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/playback/conflict/decline:
@@ -1774,7 +1723,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/playback/resolve:
@@ -1805,11 +1754,15 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
-          $ref: "#/components/responses/Error"
+          description: The provider slot is in use (viewer or recording)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResolveConflict"
         "499":
           $ref: "#/components/responses/Error"
         "500":
@@ -1844,7 +1797,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "409":
           $ref: "#/components/responses/Error"
   /api/providers/reminders:
@@ -1866,7 +1819,7 @@ paths:
                 items:
                   $ref: "#/components/schemas/ProviderReminder"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/proxy/stream:
@@ -1900,7 +1853,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -1922,8 +1875,9 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Recording"
+                x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/recordings/{id}:
@@ -1949,7 +1903,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Success"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
   /api/recordings/{id}/compress:
     post:
       operationId: postRecordingsCompress
@@ -1981,7 +1935,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2020,7 +1974,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2051,7 +2005,7 @@ paths:
             application/octet-stream:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2093,7 +2047,7 @@ paths:
             video/mp4:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
   /api/recordings/{id}/live/master.m3u8:
@@ -2120,7 +2074,7 @@ paths:
             application/vnd.apple.mpegurl:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
   /api/recordings/{id}/live/stream.m3u8:
@@ -2148,7 +2102,7 @@ paths:
             application/vnd.apple.mpegurl:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
   /api/recordings/{id}/markers:
@@ -2173,7 +2127,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/RecordingMarkers"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2207,7 +2161,7 @@ paths:
             video/mp4:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2234,10 +2188,16 @@ paths:
             type: string
       responses:
         "200":
-          description: Headers only (Content-Length)
+          description: Headers only
           x-pigtv-no-body: true
+          headers:
+            Content-Length:
+              required: true
+              schema:
+                type: integer
+              description: The file size in bytes
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2282,7 +2242,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Preparing"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2313,14 +2273,19 @@ paths:
                 type: object
                 properties:
                   position_sec:
-                    type: integer
+                    type:
+                      - number
+                      - "null"
                   watched:
-                    type: boolean
-                required:
+                    type:
+                      - boolean
+                      - "null"
+                x-pigtv-seen-always:
                   - position_sec
                   - watched
+                x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2360,7 +2325,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2389,7 +2354,7 @@ paths:
             video/*:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2426,7 +2391,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Preparing"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2466,7 +2431,7 @@ paths:
             image/jpeg:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
         "503":
@@ -2499,7 +2464,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Preparing"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -2521,8 +2486,9 @@ paths:
               schema:
                 type: array
                 items: {}
+                x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/recordings/rules:
@@ -2542,8 +2508,9 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/RecordingRule"
+                x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
     post:
@@ -2593,16 +2560,22 @@ paths:
               required:
                 - kind
       responses:
-        "201":
-          description: OK
+        "200":
+          description: The same rule already existed
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RecordingRule"
+                $ref: "#/components/schemas/RuleAnswer"
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuleAnswer"
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
         "503":
@@ -2641,7 +2614,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2668,7 +2641,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/RuleDeleted"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2722,16 +2695,22 @@ paths:
                 - programStart
                 - programEnd
       responses:
-        "201":
-          description: OK
+        "200":
+          description: "This game was already set to record (alreadyScheduled: true); nothing made"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ScheduledRecording"
+                $ref: "#/components/schemas/ScheduleAnswer"
+        "201":
+          description: Scheduled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleAnswer"
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "409":
           $ref: "#/components/responses/Error"
         "500":
@@ -2761,8 +2740,9 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ScheduledRecording"
+                x-pigtv-shape: observed
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/recordings/scheduled/{id}:
@@ -2801,7 +2781,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
     delete:
@@ -2826,7 +2806,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ScheduleCancelResult"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
   /api/recordings/scheduled/{id}/cancel:
     post:
       operationId: postRecordingsScheduledCancel
@@ -2850,7 +2830,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ScheduledRecording"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "409":
           $ref: "#/components/responses/Error"
         "410":
@@ -2879,7 +2859,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ScheduledRecording"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -2922,7 +2902,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "409":
           $ref: "#/components/responses/Error"
         "410":
@@ -2979,7 +2959,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ScheduledRecording"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/settings:
@@ -3008,7 +2988,7 @@ paths:
                       - number
                       - string
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
     put:
@@ -3033,7 +3013,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -3053,7 +3033,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -3073,7 +3053,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -3093,7 +3073,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
   /api/settings/sync-status:
@@ -3110,7 +3090,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
   /api/sources:
     get:
       operationId: getSources
@@ -3126,7 +3106,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
     post:
@@ -3144,7 +3124,7 @@ paths:
               properties:
                 name: {}
                 password: {}
-                try: {}
+                type: {}
                 url: {}
                 username: {}
       responses:
@@ -3156,7 +3136,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -3182,7 +3162,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3221,7 +3201,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3248,7 +3228,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3276,7 +3256,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3304,7 +3284,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3340,7 +3320,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3374,7 +3354,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3402,7 +3382,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3436,7 +3416,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3466,7 +3446,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3501,7 +3481,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3529,7 +3509,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3555,7 +3535,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -3576,7 +3556,6 @@ paths:
             schema:
               type: object
               properties:
-                try: {}
                 type: {}
                 url: {}
       responses:
@@ -3588,7 +3567,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -3617,7 +3596,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "409":
@@ -3639,7 +3618,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -3659,7 +3638,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -3691,7 +3670,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
   /api/sports/catalog:
@@ -3710,7 +3689,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SportCatalog"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
   /api/sports/categories:
     get:
       operationId: getSportsCategories
@@ -3726,7 +3705,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -3752,7 +3731,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/sports/events:
@@ -3782,7 +3761,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SportEventsResponse"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/Error"
         "500":
@@ -3802,7 +3781,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -3823,7 +3802,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SportFollows"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
     put:
@@ -3859,7 +3838,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SportFollows"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
   /api/sports/front:
     get:
       operationId: getSportsFront
@@ -3876,7 +3855,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SportFront"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/sports/front/banners:
@@ -3894,7 +3873,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SportBanners"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/sports/names:
@@ -3922,7 +3901,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/sports/names/search:
@@ -3950,7 +3929,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/sports/pages/cricket:
@@ -3969,7 +3948,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/CricketPage"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
   /api/sports/pages/events:
     get:
       operationId: getSportsPagesEvents
@@ -3999,7 +3978,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
   /api/sports/pages/f1:
     get:
       operationId: getSportsPagesF1
@@ -4022,7 +4001,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/F1Page"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
   /api/sports/pages/league/{league}:
     get:
       operationId: getSportsPagesLeague
@@ -4050,7 +4029,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/LeaguePage"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/Error"
   /api/sports/pages/nfl:
@@ -4075,7 +4054,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/NFLPage"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
   /api/sports/pages/preferences:
     get:
       operationId: getSportsPagesPreferences
@@ -4092,7 +4071,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SportPagePreferences"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
     put:
@@ -4114,7 +4093,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
   /api/sports/preferences:
     get:
       operationId: getSportsPreferences
@@ -4132,7 +4111,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SportsPreferences"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
     put:
@@ -4166,7 +4145,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SportsPreferences"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
   /api/sports/preview:
     get:
       operationId: getSportsPreview
@@ -4182,7 +4161,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -4203,7 +4182,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SportSuggestions"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/sports/suggestions/decline:
@@ -4234,7 +4213,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Success"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
   /api/sports/upcoming:
     get:
       operationId: getSportsUpcoming
@@ -4277,7 +4256,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Error"
   /api/status:
@@ -4303,7 +4282,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -4323,7 +4302,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "404":
@@ -4353,7 +4332,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -4388,7 +4367,7 @@ paths:
             video/mp2t:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
   /api/transcode/{sessionId}/master.m3u8:
@@ -4415,7 +4394,7 @@ paths:
             application/vnd.apple.mpegurl:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
   /api/transcode/{sessionId}/stream.m3u8:
@@ -4442,7 +4421,7 @@ paths:
             application/vnd.apple.mpegurl:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "404":
           $ref: "#/components/responses/Error"
   /api/transcode/sessions/all:
@@ -4463,7 +4442,7 @@ paths:
             application/json:
               schema: {}
         "401":
-          $ref: "#/components/responses/Error"
+          $ref: "#/components/responses/StreamUnauthorized"
         "403":
           $ref: "#/components/responses/Error"
         "500":
@@ -4490,16 +4469,26 @@ components:
       type: object
       properties:
         id:
-          type: string
+          type:
+            - string
+            - "null"
         name:
-          type: string
+          type:
+            - string
+            - "null"
         position:
-          type: integer
+          type:
+            - number
+            - "null"
         sourceId:
-          type: integer
+          type:
+            - integer
+            - "null"
         sport:
-          type: boolean
-      required:
+          type:
+            - boolean
+            - "null"
+      x-pigtv-seen-always:
         - id
         - name
         - sourceId
@@ -4520,108 +4509,166 @@ components:
         - id
     Channel:
       type: object
+      description: A channel row (library decorate() for /favourites, /channels, /recent; guideChannelRow() for the guide and search). Only the fields every path sends are required.
       properties:
-        category:
-          type: string
-        health: {}
         id:
+          type: string
+        sourceId:
+          type: integer
+        name:
           type: string
         logo:
           type:
             - string
             - "null"
-        measured:
-          type: object
-          properties:
-            fps:
-              type: number
-            label:
-              type: string
-          required:
-            - fps
-            - label
-        name:
-          type: string
-        nameKey:
-          type: string
-        number:
-          type: integer
-        quality:
+        category:
           type:
             - string
+            - integer
             - "null"
-        sourceId:
-          type: integer
-        stableId:
-          type: string
         tvgId:
           type:
             - string
             - "null"
+        stableId:
+          type:
+            - string
+            - "null"
+        number:
+          type:
+            - integer
+            - "null"
+        quality:
+          type:
+            - string
+            - "null"
+          description: "C-X: 'UHD' | 'FHD' | 'HD' | 'SD' | null"
+        order:
+          type:
+            - integer
+            - "null"
+          description: decorate() only
+        health:
+          type:
+            - string
+            - "null"
+          description: "C-G: 'ok' | 'flaky' | 'blank' | null; guide, search and /channels only"
+        measured:
+          type: object
+          properties:
+            label:
+              type: string
+            fps:
+              type: number
+          description: "D-65: only where the channel was measured"
+        nameKey:
+          type: string
+        now:
+          type:
+            - object
+            - "null"
+        next:
+          type:
+            - object
+            - "null"
+        isFavorite:
+          type: boolean
+        isFavourite:
+          type: boolean
       required:
-        - category
-        - health
         - id
-        - logo
+        - sourceId
         - name
-        - nameKey
+        - logo
+        - tvgId
+        - stableId
         - number
         - quality
-        - sourceId
-        - stableId
-        - tvgId
-      x-pigtv-shape: observed
     CricketPage:
       type: object
       properties:
         available:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         counts:
-          $ref: "#/components/schemas/SportPageCounts"
+          anyOf:
+            - $ref: "#/components/schemas/SportPageCounts"
+            - type: "null"
         lead:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             breakLabel:
               type:
                 - string
                 - "null"
             card:
-              type: string
+              type:
+                - string
+                - "null"
             channels:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: object
                 properties:
                   end:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   id:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   logo:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   measured:
-                    type: object
+                    type:
+                      - object
+                      - "null"
                     properties:
                       fps:
-                        type: number
+                        type:
+                          - number
+                          - "null"
                       label:
-                        type: string
-                    required:
+                        type:
+                          - string
+                          - "null"
+                    x-pigtv-seen-always:
                       - fps
                       - label
                   name:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   nameKey:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   number:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   quality: {}
                   sourceId:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   stableId:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   start:
-                    type: integer
-                required:
+                    type:
+                      - integer
+                      - "null"
+                x-pigtv-seen-always:
                   - end
                   - id
                   - logo
@@ -4633,9 +4680,13 @@ components:
                   - stableId
                   - start
             city:
-              type: string
+              type:
+                - string
+                - "null"
             competition:
-              type: string
+              type:
+                - string
+                - "null"
             crease:
               type:
                 - array
@@ -4644,99 +4695,155 @@ components:
                 type: object
                 properties:
                   name:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   runs:
-                    type: number
-                required:
+                    type:
+                      - number
+                      - "null"
+                x-pigtv-seen-always:
                   - name
                   - runs
             day:
-              type: string
+              type:
+                - string
+                - "null"
             days:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: object
                 properties:
                   date:
-                    type: number
+                    type:
+                      - number
+                      - "null"
                   number:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   state:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - date
                   - number
                   - state
             end:
-              type: integer
+              type:
+                - integer
+                - "null"
             format:
-              type: string
+              type:
+                - string
+                - "null"
             id:
-              type: string
+              type:
+                - string
+                - "null"
             innings:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: array
                 items:
                   type: object
                   properties:
                     current:
-                      type: boolean
+                      type:
+                        - boolean
+                        - "null"
                     declared:
-                      type: boolean
+                      type:
+                        - boolean
+                        - "null"
                     overs:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     runs:
-                      type: number
+                      type:
+                        - number
+                        - "null"
                     wickets:
-                      type: number
-                  required:
+                      type:
+                        - number
+                        - "null"
+                  x-pigtv-seen-always:
                     - current
                     - declared
                     - overs
                     - runs
                     - wickets
             label:
-              type: string
+              type:
+                - string
+                - "null"
             league:
-              type: string
+              type:
+                - string
+                - "null"
             nextStart:
               type:
                 - number
                 - "null"
             rec: {}
             seriesId:
-              type: string
+              type:
+                - string
+                - "null"
             seriesLine:
-              type: string
+              type:
+                - string
+                - "null"
             session:
               type:
                 - number
                 - "null"
             start:
-              type: integer
+              type:
+                - integer
+                - "null"
             status:
-              type: string
+              type:
+                - string
+                - "null"
             summary:
-              type: string
+              type:
+                - string
+                - "null"
             teams:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: object
                 properties:
                   abbr:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   logo:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   name:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - abbr
                   - logo
                   - name
             venue:
-              type: string
-          required:
+              type:
+                - string
+                - "null"
+          x-pigtv-seen-always:
             - breakLabel
             - card
             - channels
@@ -4763,47 +4870,77 @@ components:
             - venue
         offSeason: {}
         others:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               card:
-                type: string
+                type:
+                  - string
+                  - "null"
               channels:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     end:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     id:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     logo:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     measured:
-                      type: object
+                      type:
+                        - object
+                        - "null"
                       properties:
                         fps:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         label:
-                          type: string
-                      required:
+                          type:
+                            - string
+                            - "null"
+                      x-pigtv-seen-always:
                         - fps
                         - label
                     name:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     nameKey:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     number:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     quality: {}
                     sourceId:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     stableId:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     start:
-                      type: integer
-                  required:
+                      type:
+                        - integer
+                        - "null"
+                  x-pigtv-seen-always:
                     - end
                     - id
                     - logo
@@ -4815,11 +4952,17 @@ components:
                     - stableId
                     - start
               competition:
-                type: string
+                type:
+                  - string
+                  - "null"
               id:
-                type: string
+                type:
+                  - string
+                  - "null"
               league:
-                type: string
+                type:
+                  - string
+                  - "null"
               line:
                 type:
                   - string
@@ -4830,33 +4973,49 @@ components:
                   - "null"
               rec: {}
               scores:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type:
                     - string
                     - "null"
               seriesId:
-                type: string
+                type:
+                  - string
+                  - "null"
               start:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               status:
-                type: string
+                type:
+                  - string
+                  - "null"
               teams:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     abbr:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     logo:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     name:
-                      type: string
-                  required:
+                      type:
+                        - string
+                        - "null"
+                  x-pigtv-seen-always:
                     - abbr
                     - logo
                     - name
-            required:
+            x-pigtv-seen-always:
               - card
               - channels
               - competition
@@ -4871,26 +5030,40 @@ components:
               - status
               - teams
         periods:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               end: {}
               key:
-                type: string
+                type:
+                  - string
+                  - "null"
               label:
-                type: string
+                type:
+                  - string
+                  - "null"
               live:
-                type: integer
+                type:
+                  - number
+                  - "null"
               rec: {}
               selected:
-                type: boolean
+                type:
+                  - boolean
+                  - "null"
               start:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               state:
-                type: string
+                type:
+                  - string
+                  - "null"
               sub: {}
-            required:
+            x-pigtv-seen-always:
               - end
               - key
               - label
@@ -4901,35 +5074,55 @@ components:
               - state
               - sub
         series:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             id:
-              type: string
+              type:
+                - string
+                - "null"
             matches:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: object
                 properties:
                   card:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   current:
-                    type: boolean
+                    type:
+                      - boolean
+                      - "null"
                   end:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   id:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   label:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   rec: {}
                   result:
                     type:
                       - string
                       - "null"
                   start:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   status:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - card
                   - current
                   - end
@@ -4940,17 +5133,23 @@ components:
                   - start
                   - status
             name:
-              type: string
+              type:
+                - string
+                - "null"
             season:
-              type: string
-          required:
+              type:
+                - string
+                - "null"
+          x-pigtv-seen-always:
             - id
             - matches
             - name
             - season
         updatedAt:
-          type: integer
-      required:
+          type:
+            - integer
+            - "null"
+      x-pigtv-seen-always:
         - available
         - counts
         - lead
@@ -4974,27 +5173,41 @@ components:
       type: object
       properties:
         available:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         counts:
-          $ref: "#/components/schemas/SportPageCounts"
+          anyOf:
+            - $ref: "#/components/schemas/SportPageCounts"
+            - type: "null"
         drivers:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               name:
-                type: string
+                type:
+                  - string
+                  - "null"
               team:
-                type: string
+                type:
+                  - string
+                  - "null"
               teamColor:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - name
               - team
               - teamColor
         offSeason: {}
         periods:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             $ref: "#/components/schemas/SportPagePeriod"
         results:
@@ -5003,32 +5216,48 @@ components:
             - "null"
           properties:
             date:
-              type: number
+              type:
+                - number
+                - "null"
             kind:
-              type: string
+              type:
+                - string
+                - "null"
             rows:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: object
                 properties:
                   driver:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   points: {}
                   pos:
-                    type: number
+                    type:
+                      - number
+                      - "null"
                   team:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   teamColor:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - driver
                   - points
                   - pos
                   - team
                   - teamColor
             title:
-              type: string
-          required:
+              type:
+                - string
+                - "null"
+          x-pigtv-seen-always:
             - date
             - kind
             - rows
@@ -5039,83 +5268,131 @@ components:
             - "null"
           properties:
             afterRound:
-              type: number
+              type:
+                - number
+                - "null"
             constructors:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: object
                 properties:
                   name:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   points:
-                    type: number
+                    type:
+                      - number
+                      - "null"
                   pos:
-                    type: number
+                    type:
+                      - number
+                      - "null"
                   team: {}
                   teamColor:
                     type:
                       - string
                       - "null"
-                required:
+                x-pigtv-seen-always:
                   - name
                   - points
                   - pos
                   - team
                   - teamColor
             drivers:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: object
                 properties:
                   name:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   points:
-                    type: number
+                    type:
+                      - number
+                      - "null"
                   pos:
-                    type: number
+                    type:
+                      - number
+                      - "null"
                   team:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   teamColor:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - name
                   - points
                   - pos
                   - team
                   - teamColor
-          required:
+          x-pigtv-seen-always:
             - afterRound
             - constructors
             - drivers
         updatedAt:
-          type: integer
+          type:
+            - integer
+            - "null"
         weekend:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             circuit:
-              type: string
+              type:
+                - string
+                - "null"
             city:
-              type: string
+              type:
+                - string
+                - "null"
             country:
-              type: string
+              type:
+                - string
+                - "null"
             info:
-              type: object
+              type:
+                - object
+                - "null"
               properties:
                 lapRecord:
-                  type: string
+                  type:
+                    - string
+                    - "null"
                 lapRecordYear:
-                  type: number
+                  type:
+                    - number
+                    - "null"
                 laps:
-                  type: number
+                  type:
+                    - number
+                    - "null"
                 length:
-                  type: string
+                  type:
+                    - string
+                    - "null"
                 map:
-                  type: string
+                  type:
+                    - string
+                    - "null"
                 mapDark:
-                  type: string
+                  type:
+                    - string
+                    - "null"
                 turns:
-                  type: number
-              required:
+                  type:
+                    - number
+                    - "null"
+              x-pigtv-seen-always:
                 - lapRecord
                 - lapRecordYear
                 - laps
@@ -5124,47 +5401,75 @@ components:
                 - mapDark
                 - turns
             name:
-              type: string
+              type:
+                - string
+                - "null"
             phase:
-              type: string
+              type:
+                - string
+                - "null"
             round:
-              type: integer
+              type:
+                - number
+                - "null"
             rounds:
-              type: integer
+              type:
+                - number
+                - "null"
             sessions:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: object
                 properties:
                   card:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   channels:
-                    type: array
+                    type:
+                      - array
+                      - "null"
                     items: {}
                   end:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   id:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   name:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   rec: {}
                   start:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   status:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   top:
                     type:
                       - object
                       - "null"
                     properties:
                       driver:
-                        type: string
+                        type:
+                          - string
+                          - "null"
                       kind:
-                        type: string
-                    required:
+                        type:
+                          - string
+                          - "null"
+                    x-pigtv-seen-always:
                       - driver
                       - kind
-                required:
+                x-pigtv-seen-always:
                   - card
                   - channels
                   - end
@@ -5174,7 +5479,7 @@ components:
                   - start
                   - status
                   - top
-          required:
+          x-pigtv-seen-always:
             - circuit
             - city
             - country
@@ -5184,7 +5489,7 @@ components:
             - round
             - rounds
             - sessions
-      required:
+      x-pigtv-seen-always:
         - available
         - counts
         - drivers
@@ -5201,61 +5506,49 @@ components:
         - type: object
           properties:
             programmes:
-              type: array
-              items:
-                type: object
-                properties:
-                  description:
-                    type:
-                      - string
-                      - "null"
-                  endTime:
-                    type: number
-                  episode:
-                    type: string
-                  image:
-                    type: string
-                  isNow:
-                    type: boolean
-                  live:
-                    type: boolean
-                  startTime:
-                    type: number
-                  title:
-                    type: string
-                required:
-                  - description
-                  - endTime
-                  - isNow
-                  - startTime
-                  - title
+              anyOf:
+                - $ref: "#/components/schemas/GuideProgrammes"
+                - type: "null"
           required:
             - programmes
-      x-pigtv-shape: observed
     GuidePage:
       type: object
       properties:
         channels:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             $ref: "#/components/schemas/GuideChannel"
         end:
-          type: integer
+          type:
+            - integer
+            - "null"
         limit:
-          type: integer
+          type:
+            - integer
+            - "null"
         nextCursor:
           type:
             - string
             - "null"
         now:
-          type: integer
+          type:
+            - integer
+            - "null"
         offset:
-          type: integer
+          type:
+            - integer
+            - "null"
         start:
-          type: integer
+          type:
+            - integer
+            - "null"
         total:
-          type: integer
-      required:
+          type:
+            - integer
+            - "null"
+      x-pigtv-seen-always:
         - channels
         - end
         - limit
@@ -5265,19 +5558,69 @@ components:
         - start
         - total
       x-pigtv-shape: observed
+    GuideProgrammes:
+      type: array
+      items:
+        type: object
+        properties:
+          description:
+            type:
+              - string
+              - "null"
+          endTime:
+            type:
+              - number
+              - "null"
+          episode:
+            type:
+              - string
+              - "null"
+          image:
+            type:
+              - string
+              - "null"
+          isNow:
+            type:
+              - boolean
+              - "null"
+          live:
+            type:
+              - boolean
+              - "null"
+          startTime:
+            type:
+              - number
+              - "null"
+          title:
+            type:
+              - string
+              - "null"
+        x-pigtv-seen-always:
+          - description
+          - endTime
+          - isNow
+          - startTime
+          - title
+      x-pigtv-shape: observed
     LeaguePage:
       type: object
       properties:
         available:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         counts:
-          $ref: "#/components/schemas/SportPageCounts"
+          anyOf:
+            - $ref: "#/components/schemas/SportPageCounts"
+            - type: "null"
         following:
           type:
             - string
             - "null"
         league:
-          type: string
+          type:
+            - string
+            - "null"
         offSeason:
           type:
             - object
@@ -5291,77 +5634,119 @@ components:
               type:
                 - integer
                 - "null"
-          required:
+          x-pigtv-seen-always:
             - label
             - startsAt
         periods:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             $ref: "#/components/schemas/SportPagePeriod"
         rounds:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               current:
-                type: boolean
+                type:
+                  - boolean
+                  - "null"
               games:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     away:
-                      type: object
+                      type:
+                        - object
+                        - "null"
                       properties:
                         abbr:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         id:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         score:
                           type:
                             - string
                             - "null"
-                      required:
+                      x-pigtv-seen-always:
                         - abbr
                         - id
                         - score
                     card:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     channels:
-                      type: array
+                      type:
+                        - array
+                        - "null"
                       items:
                         type: object
                         properties:
                           end:
-                            type: integer
+                            type:
+                              - integer
+                              - "null"
                           id:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           logo:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           measured:
-                            type: object
+                            type:
+                              - object
+                              - "null"
                             properties:
                               fps:
-                                type: number
+                                type:
+                                  - number
+                                  - "null"
                               label:
-                                type: string
-                            required:
+                                type:
+                                  - string
+                                  - "null"
+                            x-pigtv-seen-always:
                               - fps
                               - label
                           name:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           nameKey:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           number:
-                            type: integer
+                            type:
+                              - integer
+                              - "null"
                           quality: {}
                           sourceId:
-                            type: integer
+                            type:
+                              - integer
+                              - "null"
                           stableId:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           start:
-                            type: integer
-                        required:
+                            type:
+                              - integer
+                              - "null"
+                        x-pigtv-seen-always:
                           - end
                           - id
                           - logo
@@ -5378,30 +5763,44 @@ components:
                         - string
                         - "null"
                     home:
-                      type: object
+                      type:
+                        - object
+                        - "null"
                       properties:
                         abbr:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         id:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         score:
                           type:
                             - string
                             - "null"
-                      required:
+                      x-pigtv-seen-always:
                         - abbr
                         - id
                         - score
                     id:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     rec: {}
                     start:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     status:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     venue:
-                      type: string
-                  required:
+                      type:
+                        - string
+                        - "null"
+                  x-pigtv-seen-always:
                     - away
                     - card
                     - channels
@@ -5414,120 +5813,176 @@ components:
                     - status
                     - venue
               key:
-                type: string
+                type:
+                  - string
+                  - "null"
               label:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - current
               - games
               - key
               - label
         season:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             label:
-              type: string
+              type:
+                - string
+                - "null"
             type:
               type:
                 - string
                 - "null"
             year:
-              type: integer
-          required:
+              type:
+                - integer
+                - "null"
+          x-pigtv-seen-always:
             - label
             - type
             - year
         sport:
-          type: string
+          type:
+            - string
+            - "null"
         standings:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             groups:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: object
                 properties:
                   columns:
-                    type: array
+                    type:
+                      - array
+                      - "null"
                     items:
                       type: object
                       properties:
                         key:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         label:
-                          type: string
-                      required:
+                          type:
+                            - string
+                            - "null"
+                      x-pigtv-seen-always:
                         - key
                         - label
                   name: {}
                   rows:
-                    type: array
+                    type:
+                      - array
+                      - "null"
                     items:
                       type: object
                       properties:
                         abbr:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         id:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         rank:
-                          type: integer
+                          type:
+                            - number
+                            - "null"
                         values:
-                          type: object
+                          type:
+                            - object
+                            - "null"
                           properties:
                             draws:
-                              type: string
+                              type:
+                                - string
+                                - "null"
                             losses:
-                              type: string
+                              type:
+                                - string
+                                - "null"
                             percentage:
-                              type: string
+                              type:
+                                - string
+                                - "null"
                             played:
-                              type: string
+                              type:
+                                - string
+                                - "null"
                             points:
-                              type: string
+                              type:
+                                - string
+                                - "null"
                             wins:
-                              type: string
-                          required:
+                              type:
+                                - string
+                                - "null"
+                          x-pigtv-seen-always:
                             - draws
                             - losses
                             - percentage
                             - played
                             - points
                             - wins
-                      required:
+                      x-pigtv-seen-always:
                         - abbr
                         - id
                         - rank
                         - values
-                required:
+                x-pigtv-seen-always:
                   - columns
                   - name
                   - rows
-          required:
+          x-pigtv-seen-always:
             - groups
         teams:
-          type: object
+          type:
+            - object
+            - "null"
           additionalProperties:
             type: object
             properties:
               abbr:
-                type: string
+                type:
+                  - string
+                  - "null"
               color:
                 type:
                   - string
                   - "null"
               full:
-                type: string
+                type:
+                  - string
+                  - "null"
               id:
-                type: string
+                type:
+                  - string
+                  - "null"
               location:
                 type:
                   - string
                   - "null"
               logo:
-                type: string
+                type:
+                  - string
+                  - "null"
               name:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - abbr
               - color
               - full
@@ -5536,8 +5991,10 @@ components:
               - logo
               - name
         updatedAt:
-          type: integer
-      required:
+          type:
+            - integer
+            - "null"
+      x-pigtv-seen-always:
         - available
         - counts
         - following
@@ -5565,56 +6022,92 @@ components:
       type: object
       properties:
         available:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         counts:
-          $ref: "#/components/schemas/SportPageCounts"
+          anyOf:
+            - $ref: "#/components/schemas/SportPageCounts"
+            - type: "null"
         offSeason: {}
         periods:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             $ref: "#/components/schemas/SportPagePeriod"
         season:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             type:
-              type: string
+              type:
+                - string
+                - "null"
             year:
-              type: integer
-          required:
+              type:
+                - integer
+                - "null"
+          x-pigtv-seen-always:
             - type
             - year
         standings:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             conferences:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: object
                 properties:
                   name:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   teams:
-                    type: array
+                    type:
+                      - array
+                      - "null"
                     items:
                       type: object
                       properties:
                         abbr:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         followed:
-                          type: boolean
+                          type:
+                            - boolean
+                            - "null"
                         losses:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         name:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         pct:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         seed:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         ties:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         wins:
-                          type: number
-                      required:
+                          type:
+                            - number
+                            - "null"
+                      x-pigtv-seen-always:
                         - abbr
                         - followed
                         - losses
@@ -5623,42 +6116,68 @@ components:
                         - seed
                         - ties
                         - wins
-                required:
+                x-pigtv-seen-always:
                   - name
                   - teams
             divisions:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: object
                 properties:
                   conference:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   name:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   teams:
-                    type: array
+                    type:
+                      - array
+                      - "null"
                     items:
                       type: object
                       properties:
                         abbr:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         losses:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         pointsAgainst:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         pointsFor:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         record:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         seed:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         streak:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         ties:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         wins:
-                          type: number
-                      required:
+                          type:
+                            - number
+                            - "null"
+                      x-pigtv-seen-always:
                         - abbr
                         - losses
                         - pointsAgainst
@@ -5668,34 +6187,50 @@ components:
                         - streak
                         - ties
                         - wins
-                required:
+                x-pigtv-seen-always:
                   - conference
                   - name
                   - teams
             focus:
-              type: string
-          required:
+              type:
+                - string
+                - "null"
+          x-pigtv-seen-always:
             - conferences
             - divisions
             - focus
         teams:
-          type: object
+          type:
+            - object
+            - "null"
           additionalProperties:
             type: object
             properties:
               abbr:
-                type: string
+                type:
+                  - string
+                  - "null"
               color:
-                type: string
+                type:
+                  - string
+                  - "null"
               full:
-                type: string
+                type:
+                  - string
+                  - "null"
               location:
-                type: string
+                type:
+                  - string
+                  - "null"
               logo:
-                type: string
+                type:
+                  - string
+                  - "null"
               name:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - abbr
               - color
               - full
@@ -5703,28 +6238,42 @@ components:
               - logo
               - name
         updatedAt:
-          type: integer
+          type:
+            - integer
+            - "null"
         weeks:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               byes:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: string
               current:
-                type: boolean
+                type:
+                  - boolean
+                  - "null"
               games:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     away:
-                      type: object
+                      type:
+                        - object
+                        - "null"
                       properties:
                         abbr:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         record:
                           type:
                             - string
@@ -5733,54 +6282,84 @@ components:
                           type:
                             - number
                             - "null"
-                      required:
+                      x-pigtv-seen-always:
                         - abbr
                         - record
                         - score
                     broadcasts:
-                      type: array
+                      type:
+                        - array
+                        - "null"
                       items:
                         type: string
                     card:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     channels:
-                      type: array
+                      type:
+                        - array
+                        - "null"
                       items:
                         type: object
                         properties:
                           end:
-                            type: integer
+                            type:
+                              - integer
+                              - "null"
                           id:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           logo:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           measured:
-                            type: object
+                            type:
+                              - object
+                              - "null"
                             properties:
                               fps:
-                                type: number
+                                type:
+                                  - number
+                                  - "null"
                               label:
-                                type: string
-                            required:
+                                type:
+                                  - string
+                                  - "null"
+                            x-pigtv-seen-always:
                               - fps
                               - label
                           name:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           nameKey:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           number:
-                            type: integer
+                            type:
+                              - integer
+                              - "null"
                           quality:
                             type:
                               - string
                               - "null"
                           sourceId:
-                            type: integer
+                            type:
+                              - integer
+                              - "null"
                           stableId:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           start:
-                            type: integer
-                        required:
+                            type:
+                              - integer
+                              - "null"
+                        x-pigtv-seen-always:
                           - end
                           - id
                           - logo
@@ -5796,10 +6375,14 @@ components:
                         - string
                         - "null"
                     home:
-                      type: object
+                      type:
+                        - object
+                        - "null"
                       properties:
                         abbr:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         record:
                           type:
                             - string
@@ -5808,19 +6391,25 @@ components:
                           type:
                             - number
                             - "null"
-                      required:
+                      x-pigtv-seen-always:
                         - abbr
                         - record
                         - score
                     id:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     rec: {}
                     situation: {}
                     start:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     status:
-                      type: string
-                  required:
+                      type:
+                        - string
+                        - "null"
+                  x-pigtv-seen-always:
                     - away
                     - broadcasts
                     - card
@@ -5833,19 +6422,25 @@ components:
                     - start
                     - status
               key:
-                type: string
+                type:
+                  - string
+                  - "null"
               label:
-                type: string
+                type:
+                  - string
+                  - "null"
               number:
-                type: integer
-            required:
+                type:
+                  - integer
+                  - "null"
+            x-pigtv-seen-always:
               - byes
               - current
               - games
               - key
               - label
               - number
-      required:
+      x-pigtv-seen-always:
         - available
         - counts
         - offSeason
@@ -5889,120 +6484,37 @@ components:
         - expiresInSec
     PlaybackDecision:
       type: object
+      description: "How to play: direct (url is /api/proxy/stream?h=...) or an HLS session (transcode/remux: sessionId, segmentType, videoMode). Only strategy and url are always there."
       properties:
-        container:
-          type: string
-        info:
-          type: object
-          properties:
-            aacLabelBlocked:
-              type: boolean
-            aacObjectType:
-              type: number
-            audio:
-              type: string
-            audioChannels:
-              type: number
-            audioOk:
-              type: boolean
-            audioProfile:
-              type: string
-            compatible:
-              type: boolean
-            container:
-              type: string
-            dtsUneven:
-              type: boolean
-            durationSec: {}
-            finite:
-              type: boolean
-            fps:
-              type: string
-            height:
-              type: number
-            isHeAac:
-              type: boolean
-            needsRemux:
-              type: boolean
-            needsTranscode:
-              type: boolean
-            subtitles:
-              type: array
-              items: {}
-            video:
-              type: string
-            videoIsHevc:
-              type: boolean
-            videoOk:
-              type: boolean
-            videoRange: {}
-            width:
-              type: number
-          required:
-            - aacLabelBlocked
-            - aacObjectType
-            - audio
-            - audioChannels
-            - audioOk
-            - audioProfile
-            - compatible
-            - container
-            - dtsUneven
-            - durationSec
-            - finite
-            - fps
-            - height
-            - isHeAac
-            - needsRemux
-            - needsTranscode
-            - subtitles
-            - video
-            - videoIsHevc
-            - videoOk
-            - videoRange
-            - width
-        provider:
-          type: object
-          properties:
-            failover:
-              type: boolean
-            id:
-              type: integer
-            name:
-              type: string
-            role:
-              type: string
-            via:
-              type: string
-          required:
-            - failover
-            - id
-            - name
-            - role
-            - via
-        reason:
-          type: string
-        segmentType:
-          type: string
-        sessionId:
-          type: string
         strategy:
           type: string
         url:
           type: string
+        container:
+          type:
+            - string
+            - "null"
+        sessionId:
+          type: string
+        segmentType:
+          type: string
         videoMode:
           type: string
+        reason:
+          type: string
+        warm: {}
+        fallback: {}
+        info:
+          anyOf:
+            - $ref: "#/components/schemas/ProbeInfo"
+            - type: "null"
+        provider:
+          anyOf:
+            - $ref: "#/components/schemas/ProviderOnResolve"
+            - type: "null"
       required:
-        - container
-        - info
-        - provider
-        - reason
-        - segmentType
-        - sessionId
         - strategy
         - url
-        - videoMode
-      x-pigtv-shape: observed
     PlaybackEvent:
       type: object
       description: A player event for the status page and diagnostics (never a URL)
@@ -6059,12 +6571,156 @@ components:
       type: object
       properties:
         retryAfterSec:
-          type: integer
+          type:
+            - number
+            - "null"
         status:
-          type: string
-      required:
+          type:
+            - string
+            - "null"
+      x-pigtv-seen-always:
         - retryAfterSec
         - status
+      x-pigtv-shape: observed
+    ProbeInfo:
+      type: object
+      properties:
+        aacLabelBlocked:
+          type:
+            - boolean
+            - "null"
+        aacObjectType:
+          type:
+            - number
+            - "null"
+        audio:
+          type:
+            - string
+            - "null"
+        audioChannels:
+          type:
+            - number
+            - "null"
+        audioOk:
+          type:
+            - boolean
+            - "null"
+        audioProfile:
+          type:
+            - string
+            - "null"
+        compatible:
+          type:
+            - boolean
+            - "null"
+        container:
+          type:
+            - string
+            - "null"
+        dtsUneven:
+          type:
+            - boolean
+            - "null"
+        durationSec: {}
+        finite:
+          type:
+            - boolean
+            - "null"
+        fps:
+          type:
+            - string
+            - "null"
+        height:
+          type:
+            - number
+            - "null"
+        isHeAac:
+          type:
+            - boolean
+            - "null"
+        needsRemux:
+          type:
+            - boolean
+            - "null"
+        needsTranscode:
+          type:
+            - boolean
+            - "null"
+        subtitles:
+          type:
+            - array
+            - "null"
+          items: {}
+        video:
+          type:
+            - string
+            - "null"
+        videoIsHevc:
+          type:
+            - boolean
+            - "null"
+        videoOk:
+          type:
+            - boolean
+            - "null"
+        videoRange: {}
+        width:
+          type:
+            - number
+            - "null"
+      x-pigtv-seen-always:
+        - aacLabelBlocked
+        - aacObjectType
+        - audio
+        - audioChannels
+        - audioOk
+        - audioProfile
+        - compatible
+        - container
+        - dtsUneven
+        - durationSec
+        - finite
+        - fps
+        - height
+        - isHeAac
+        - needsRemux
+        - needsTranscode
+        - subtitles
+        - video
+        - videoIsHevc
+        - videoOk
+        - videoRange
+        - width
+      x-pigtv-shape: observed
+    ProviderOnResolve:
+      type: object
+      properties:
+        failover:
+          type:
+            - boolean
+            - "null"
+        id:
+          type:
+            - integer
+            - "null"
+        name:
+          type:
+            - string
+            - "null"
+        role:
+          type:
+            - string
+            - "null"
+        via:
+          type:
+            - string
+            - "null"
+      x-pigtv-seen-always:
+        - failover
+        - id
+        - name
+        - role
+        - via
       x-pigtv-shape: observed
     ProviderReminder:
       type: object
@@ -6095,18 +6751,22 @@ components:
             - string
             - "null"
         channel_item_id:
-          type: string
+          type:
+            - string
+            - "null"
         channel_logo:
           type:
             - string
             - "null"
         channel_name:
-          type: string
+          type:
+            - string
+            - "null"
         compress_error: {}
         compress_status: {}
         duration_sec:
           type:
-            - integer
+            - number
             - "null"
         ended_at:
           type:
@@ -6117,7 +6777,9 @@ components:
             - string
             - "null"
         file_path:
-          type: string
+          type:
+            - string
+            - "null"
         file_size_bytes:
           type:
             - integer
@@ -6127,13 +6789,17 @@ components:
             - string
             - "null"
         id:
-          type: integer
+          type:
+            - integer
+            - "null"
         image:
           type:
             - string
             - "null"
         is_partial:
-          type: number
+          type:
+            - number
+            - "null"
         league:
           type:
             - string
@@ -6143,7 +6809,9 @@ components:
             - integer
             - "null"
         native_attempts:
-          type: number
+          type:
+            - number
+            - "null"
         native_error: {}
         native_status:
           type:
@@ -6159,7 +6827,9 @@ components:
             - number
             - "null"
         position_sec:
-          type: integer
+          type:
+            - number
+            - "null"
         provider_id:
           type:
             - integer
@@ -6173,7 +6843,9 @@ components:
             - integer
             - "null"
         segment_attempts:
-          type: number
+          type:
+            - number
+            - "null"
         segment_folder:
           type:
             - string
@@ -6189,15 +6861,21 @@ components:
             - string
             - "null"
         source_id:
-          type: integer
+          type:
+            - integer
+            - "null"
         sport:
           type:
             - string
             - "null"
         started_at:
-          type: integer
+          type:
+            - integer
+            - "null"
         status:
-          type: string
+          type:
+            - string
+            - "null"
         teams:
           type:
             - array
@@ -6206,29 +6884,41 @@ components:
             type: object
             properties:
               alternateColor:
-                type: string
+                type:
+                  - string
+                  - "null"
               color:
-                type: string
+                type:
+                  - string
+                  - "null"
               logo:
                 type:
                   - string
                   - "null"
               name:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - logo
               - name
         title:
-          type: string
+          type:
+            - string
+            - "null"
         watch_live:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         watched:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         work_dir:
           type:
             - string
             - "null"
-      required:
+      x-pigtv-seen-always:
         - ad_detect_error
         - ad_detect_status
         - channel_item_id
@@ -6276,26 +6966,38 @@ components:
       properties:
         error: {}
         markers:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               endMs:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               id:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               startMs:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               type:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - endMs
               - id
               - startMs
               - type
         status:
-          type: string
-      required:
+          type:
+            - string
+            - "null"
+      x-pigtv-seen-always:
         - error
         - markers
         - status
@@ -6315,6 +7017,7 @@ components:
         - url
     RecordingPosition:
       type: object
+      description: position_sec may be fractional (stored as REAL)
       properties:
         position_sec:
           type: number
@@ -6358,46 +7061,74 @@ components:
             - string
             - "null"
         createdAt:
-          type: integer
+          type:
+            - integer
+            - "null"
         createdBy:
-          type: number
+          type:
+            - number
+            - "null"
         createdByName:
-          type: string
+          type:
+            - string
+            - "null"
         dormant:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         enabled:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         espnId: {}
         espnLeague: {}
         gameId:
-          type: string
+          type:
+            - string
+            - "null"
         id:
-          type: integer
+          type:
+            - integer
+            - "null"
         kind:
-          type: string
+          type:
+            - string
+            - "null"
         match:
-          type: string
+          type:
+            - string
+            - "null"
         newOnly:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         nextGame:
           type:
             - object
             - "null"
           properties:
             booked:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             gameId:
-              type: string
+              type:
+                - string
+                - "null"
             start:
-              type: integer
-          required:
+              type:
+                - integer
+                - "null"
+          x-pigtv-seen-always:
             - booked
             - gameId
             - start
         postBufferMin: {}
         preBufferMin: {}
         scheduled:
-          type: number
+          type:
+            - number
+            - "null"
         sourceId:
           type:
             - integer
@@ -6411,8 +7142,10 @@ components:
             - string
             - "null"
         upcoming:
-          type: number
-      required:
+          type:
+            - number
+            - "null"
+      x-pigtv-seen-always:
         - channelId
         - channelName
         - createdAt
@@ -6466,17 +7199,27 @@ components:
       type: object
       properties:
         container:
-          type: string
+          type:
+            - string
+            - "null"
         durationSec:
-          type: integer
+          type:
+            - number
+            - "null"
         fps: {}
         recording:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         url:
-          type: string
+          type:
+            - string
+            - "null"
         videoRange:
-          type: string
-      required:
+          type:
+            - string
+            - "null"
+      x-pigtv-seen-always:
         - container
         - durationSec
         - fps
@@ -6484,6 +7227,34 @@ components:
         - url
         - videoRange
       x-pigtv-shape: observed
+    ResolveConflict:
+      type: object
+      description: "C-B/C-E 409: the provider slot is in use. conflict.type viewer-in-progress (another viewer) or a recording; repeat with force to take over."
+      properties:
+        error:
+          type: string
+        resolution:
+          type: string
+        conflict:
+          type: object
+          properties:
+            type:
+              type: string
+            message:
+              type: string
+            streamId:
+              type: string
+            lastActiveSec:
+              type: number
+            scheduleId:
+              type: integer
+            title:
+              type: string
+          required:
+            - type
+      required:
+        - error
+        - conflict
     ResolveRequest:
       type: object
       properties:
@@ -6513,6 +7284,14 @@ components:
         url:
           type: string
           description: Refused for the Apple apps' playback; kept for older web pages
+    RuleAnswer:
+      allOf:
+        - $ref: "#/components/schemas/RecordingRule"
+        - type: object
+          properties:
+            scheduled:
+              type: integer
+              description: How many schedules the rule made at once
     RuleDeleted:
       type: object
       properties:
@@ -6522,6 +7301,20 @@ components:
           type: integer
       required:
         - success
+    ScheduleAnswer:
+      allOf:
+        - $ref: "#/components/schemas/ScheduledRecording"
+        - type: object
+          properties:
+            alreadyScheduled:
+              type: boolean
+              description: "#329: 200 answer, nothing made"
+            conflictsWith:
+              type: array
+              items:
+                type: integer
+            endsWith: {}
+            stopsAt: {}
     ScheduleCancelResult:
       description: "The cancelled schedule, or `{deleted: true}` when a failed or missed one was removed"
       anyOf:
@@ -6536,17 +7329,23 @@ components:
       type: object
       properties:
         beatenBy:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: number
         channel_item_id:
-          type: string
+          type:
+            - string
+            - "null"
         channel_logo:
           type:
             - string
             - "null"
         channel_name:
-          type: string
+          type:
+            - string
+            - "null"
         channel_stable_id:
           type:
             - string
@@ -6554,26 +7353,36 @@ components:
         chosen_at: {}
         clash_winner: {}
         conflictsWith:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: number
         created_at:
-          type: integer
+          type:
+            - integer
+            - "null"
         created_by:
-          type: number
+          type:
+            - number
+            - "null"
         description:
           type:
             - string
             - "null"
         endsWith:
-          type: string
+          type:
+            - string
+            - "null"
         error: {}
         gameId:
           type:
             - string
             - "null"
         id:
-          type: integer
+          type:
+            - integer
+            - "null"
         image:
           type:
             - string
@@ -6583,29 +7392,43 @@ components:
             - string
             - "null"
         post_buffer_min:
-          type: integer
+          type:
+            - number
+            - "null"
         pre_buffer_min:
-          type: integer
+          type:
+            - number
+            - "null"
         program_end:
-          type: number
+          type:
+            - number
+            - "null"
         program_end_original: {}
         program_start:
-          type: number
+          type:
+            - number
+            - "null"
         recording_id: {}
         rule_id:
           type:
             - integer
             - "null"
         source_id:
-          type: integer
+          type:
+            - integer
+            - "null"
         sport:
           type:
             - string
             - "null"
         status:
-          type: string
+          type:
+            - string
+            - "null"
         stopsAt:
-          type: integer
+          type:
+            - integer
+            - "null"
         teams:
           type:
             - array
@@ -6614,21 +7437,29 @@ components:
             type: object
             properties:
               alternateColor:
-                type: string
+                type:
+                  - string
+                  - "null"
               color:
-                type: string
+                type:
+                  - string
+                  - "null"
               logo:
                 type:
                   - string
                   - "null"
               name:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - logo
               - name
         title:
-          type: string
-      required:
+          type:
+            - string
+            - "null"
+      x-pigtv-seen-always:
         - channel_item_id
         - channel_logo
         - channel_name
@@ -6657,55 +7488,87 @@ components:
       type: object
       properties:
         channels:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             $ref: "#/components/schemas/Channel"
         events:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             $ref: "#/components/schemas/SportEvent"
         programmes:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               channel:
-                type: object
+                type:
+                  - object
+                  - "null"
                 properties:
                   category:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   health: {}
                   id:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   logo:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   measured:
-                    type: object
+                    type:
+                      - object
+                      - "null"
                     properties:
                       fps:
-                        type: number
+                        type:
+                          - number
+                          - "null"
                       label:
-                        type: string
-                    required:
+                        type:
+                          - string
+                          - "null"
+                    x-pigtv-seen-always:
                       - fps
                       - label
                   name:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   nameKey:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   number:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   quality:
                     type:
                       - string
                       - "null"
                   sourceId:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   stableId:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   tvgId:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - category
                   - health
                   - id
@@ -6718,47 +7581,73 @@ components:
                   - stableId
                   - tvgId
               end:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               episode:
-                type: string
+                type:
+                  - string
+                  - "null"
               image:
-                type: string
+                type:
+                  - string
+                  - "null"
               live:
-                type: boolean
+                type:
+                  - boolean
+                  - "null"
               start:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               title:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - channel
               - end
               - start
               - title
         q:
-          type: string
+          type:
+            - string
+            - "null"
         recordings:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             $ref: "#/components/schemas/Recording"
         teams:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               followed:
-                type: boolean
+                type:
+                  - boolean
+                  - "null"
               id:
-                type: string
+                type:
+                  - string
+                  - "null"
               league:
-                type: string
+                type:
+                  - string
+                  - "null"
               name:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - followed
               - id
               - league
               - name
-      required:
+      x-pigtv-seen-always:
         - channels
         - events
         - programmes
@@ -6770,147 +7659,267 @@ components:
       type: object
       properties:
         apiVersion:
-          type: integer
+          type:
+            - integer
+            - "null"
         build:
-          type: string
+          type:
+            - string
+            - "null"
         builtAt:
           type:
             - string
             - "null"
         commit:
-          type: string
+          type:
+            - string
+            - "null"
         comskipAvailable:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         display:
-          type: string
+          type:
+            - string
+            - "null"
         features:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             channelHealth:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             channelNumbers:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             channelQuality:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             clientEvents:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             devicePairing:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             epgLogoFallback:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             guide:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             guideCategories:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             guideCursor:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             guideVersion:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             library:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             librarySearch:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             livePause:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             logoCache:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             playbackResolve:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             playbackTerminalStatus:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             providerReminders:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             providers:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordGameRules:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordingArtwork:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordingCancelOnly:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordingChooseChecked:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordingMoveStableId:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordingPlaybackPolling:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordingPositions:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordingRules:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordingThumbnails:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordingWatchLive:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordingWatchedFlag:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             recordings:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             scheduleHistory:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             scheduledWaiting:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportCategories:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportFollows:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportFront:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportFrontBanners:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportPageCricket:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportPageEvents:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportPageLeagues:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: string
             sportPageNfl:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportPages:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportTeamIds:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportUpcoming:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportsDashboard:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             sportsEvents:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             viewerConflict:
-              type: boolean
+              type:
+                - boolean
+                - "null"
             warming:
-              type: boolean
-          required:
+              type:
+                - boolean
+                - "null"
+          x-pigtv-seen-always:
             - devicePairing
             - guide
             - library
             - playbackResolve
         name:
-          type: string
+          type:
+            - string
+            - "null"
         playback:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             hlsSegmentDuration:
-              type: number
+              type:
+                - number
+                - "null"
             segmentTypes:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: string
             strategies:
-              type: array
+              type:
+                - array
+                - "null"
               items:
                 type: string
-          required:
+          x-pigtv-seen-always:
             - hlsSegmentDuration
             - segmentTypes
             - strategies
         version:
-          type: string
+          type:
+            - string
+            - "null"
         warmingEnabled:
-          type: boolean
-      required:
+          type:
+            - boolean
+            - "null"
+      x-pigtv-seen-always:
         - apiVersion
         - build
         - display
@@ -6922,12 +7931,16 @@ components:
       type: object
       properties:
         banners:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               events:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
@@ -6942,19 +7955,25 @@ components:
                         - string
                         - "null"
                     id:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     logo:
                       type:
                         - string
                         - "null"
                     name:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     opponent:
                       type:
                         - string
                         - "null"
                     recordable:
-                      type: boolean
+                      type:
+                        - boolean
+                        - "null"
                     result:
                       type:
                         - string
@@ -6964,34 +7983,50 @@ components:
                         - string
                         - "null"
                     sessions:
-                      type: array
+                      type:
+                        - array
+                        - "null"
                       items:
                         type: object
                         properties:
                           end:
-                            type: integer
+                            type:
+                              - integer
+                              - "null"
                           id:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           name:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           start:
-                            type: integer
+                            type:
+                              - integer
+                              - "null"
                           status:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           watch:
-                            type: object
+                            type:
+                              - object
+                              - "null"
                             properties:
                               durationSec: {}
                               positionSec: {}
                               recordingId: {}
                               state:
-                                type: string
-                            required:
+                                type:
+                                  - string
+                                  - "null"
+                            x-pigtv-seen-always:
                               - durationSec
                               - positionSec
                               - recordingId
                               - state
-                        required:
+                        x-pigtv-seen-always:
                           - end
                           - id
                           - name
@@ -6999,33 +8034,43 @@ components:
                           - status
                           - watch
                     short:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     stage:
                       type:
                         - string
                         - "null"
                     start:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     status:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     venue:
                       type:
                         - string
                         - "null"
                     watch:
-                      type: object
+                      type:
+                        - object
+                        - "null"
                       properties:
                         durationSec: {}
                         positionSec: {}
                         recordingId: {}
                         state:
-                          type: string
-                      required:
+                          type:
+                            - string
+                            - "null"
+                      x-pigtv-seen-always:
                         - durationSec
                         - positionSec
                         - recordingId
                         - state
-                  required:
+                  x-pigtv-seen-always:
                     - channel
                     - competition
                     - end
@@ -7048,22 +8093,36 @@ components:
                   - number
                   - "null"
               follow:
-                type: object
+                type:
+                  - object
+                  - "null"
                 properties:
                   color:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   kind:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   league:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   logo: {}
                   name:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   seriesLogo:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   sport:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - kind
                   - league
                   - logo
@@ -7075,37 +8134,53 @@ components:
                   - "null"
                 properties:
                   rows:
-                    type: array
+                    type:
+                      - array
+                      - "null"
                     items:
                       type: object
                       properties:
                         followed:
-                          type: boolean
+                          type:
+                            - boolean
+                            - "null"
                         name:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         pos:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         value:
-                          type: string
-                      required:
+                          type:
+                            - string
+                            - "null"
+                      x-pigtv-seen-always:
                         - followed
                         - name
                         - pos
                         - value
-                required:
+                x-pigtv-seen-always:
                   - rows
-            required:
+            x-pigtv-seen-always:
               - events
               - featured
               - follow
               - ladder
         now:
-          type: integer
+          type:
+            - integer
+            - "null"
         scores:
-          type: string
+          type:
+            - string
+            - "null"
         spoilerFree:
-          type: boolean
-      required:
+          type:
+            - boolean
+            - "null"
+      x-pigtv-seen-always:
         - banners
         - now
         - scores
@@ -7115,12 +8190,16 @@ components:
       type: object
       properties:
         sports:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               leagues:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
@@ -7129,66 +8208,100 @@ components:
                         - string
                         - "null"
                     label:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     league:
-                      type: string
-                  required:
+                      type:
+                        - string
+                        - "null"
+                  x-pigtv-seen-always:
                     - heading
                     - label
                     - league
               sport:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - leagues
               - sport
-      required:
+      x-pigtv-seen-always:
         - sports
       x-pigtv-shape: observed
     SportEvent:
       type: object
       properties:
         aliases:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: string
         channels:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               end:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               id:
-                type: string
+                type:
+                  - string
+                  - "null"
               logo:
-                type: string
+                type:
+                  - string
+                  - "null"
               measured:
-                type: object
+                type:
+                  - object
+                  - "null"
                 properties:
                   fps:
-                    type: number
+                    type:
+                      - number
+                      - "null"
                   label:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - fps
                   - label
               name:
-                type: string
+                type:
+                  - string
+                  - "null"
               nameKey:
-                type: string
+                type:
+                  - string
+                  - "null"
               number:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               quality:
                 type:
                   - string
                   - "null"
               sourceId:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               stableId:
-                type: string
+                type:
+                  - string
+                  - "null"
               start:
-                type: integer
-            required:
+                type:
+                  - integer
+                  - "null"
+            x-pigtv-seen-always:
               - end
               - id
               - logo
@@ -7200,20 +8313,34 @@ components:
               - stableId
               - start
         end:
-          type: integer
+          type:
+            - integer
+            - "null"
         id:
-          type: string
+          type:
+            - string
+            - "null"
         kind:
-          type: string
+          type:
+            - string
+            - "null"
         league:
-          type: string
+          type:
+            - string
+            - "null"
         live:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         start:
-          type: integer
+          type:
+            - integer
+            - "null"
         title:
-          type: string
-      required:
+          type:
+            - string
+            - "null"
+      x-pigtv-seen-always:
         - aliases
         - channels
         - end
@@ -7228,58 +8355,86 @@ components:
       type: object
       properties:
         available:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         counts:
-          $ref: "#/components/schemas/SportPageCounts"
+          anyOf:
+            - $ref: "#/components/schemas/SportPageCounts"
+            - type: "null"
         events:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               bouts:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     card:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     fighters:
-                      type: array
+                      type:
+                        - array
+                        - "null"
                       items:
                         type: object
                         properties:
                           name:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           winner:
                             type:
                               - boolean
                               - "null"
-                        required:
+                        x-pigtv-seen-always:
                           - name
                           - winner
                     id:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     part:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     result:
                       type:
                         - object
                         - "null"
                       properties:
                         clock:
-                          type: string
+                          type:
+                            - string
+                            - "null"
                         round:
-                          type: integer
-                      required:
+                          type:
+                            - number
+                            - "null"
+                      x-pigtv-seen-always:
                         - clock
                         - round
                     start:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     status:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     weightClass:
-                      type: string
-                  required:
+                      type:
+                        - string
+                        - "null"
+                  x-pigtv-seen-always:
                     - card
                     - fighters
                     - id
@@ -7289,64 +8444,96 @@ components:
                     - status
                     - weightClass
               breakLabel:
-                type: string
+                type:
+                  - string
+                  - "null"
               draws:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     name:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     rounds:
-                      type: array
+                      type:
+                        - array
+                        - "null"
                       items:
                         type: object
                         properties:
                           matchIds:
-                            type: array
+                            type:
+                              - array
+                              - "null"
                             items:
                               type: string
                           name:
-                            type: string
-                        required:
+                            type:
+                              - string
+                              - "null"
+                        x-pigtv-seen-always:
                           - matchIds
                           - name
-                  required:
+                  x-pigtv-seen-always:
                     - name
                     - rounds
               end:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               entryList:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     name:
-                      type: string
-                  required:
+                      type:
+                        - string
+                        - "null"
+                  x-pigtv-seen-always:
                     - name
               fieldCount:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               followed:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items: {}
               id:
-                type: string
+                type:
+                  - string
+                  - "null"
               leaderboard:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     country:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     name:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     pos:
                       type:
                         - string
                         - "null"
                     rounds:
-                      type: array
+                      type:
+                        - array
+                        - "null"
                       items:
                         type:
                           - number
@@ -7356,8 +8543,10 @@ components:
                         - string
                         - "null"
                     toPar:
-                      type: string
-                  required:
+                      type:
+                        - string
+                        - "null"
+                  x-pigtv-seen-always:
                     - country
                     - name
                     - pos
@@ -7365,7 +8554,9 @@ components:
                     - status
                     - toPar
               matches:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
@@ -7374,11 +8565,17 @@ components:
                         - string
                         - "null"
                     draw:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     id:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     players:
-                      type: array
+                      type:
+                        - array
+                        - "null"
                       items:
                         type: object
                         properties:
@@ -7398,13 +8595,15 @@ components:
                             type:
                               - boolean
                               - "null"
-                        required:
+                        x-pigtv-seen-always:
                           - country
                           - name
                           - seed
                           - winner
                     round:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     sets:
                       type:
                         - array
@@ -7414,10 +8613,14 @@ components:
                         items:
                           type: number
                     start:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     status:
-                      type: string
-                  required:
+                      type:
+                        - string
+                        - "null"
+                  x-pigtv-seen-always:
                     - court
                     - draw
                     - id
@@ -7427,32 +8630,48 @@ components:
                     - start
                     - status
               name:
-                type: string
+                type:
+                  - string
+                  - "null"
               rec: {}
               resultsWithheld:
-                type: boolean
+                type:
+                  - boolean
+                  - "null"
               round:
-                type: integer
+                type:
+                  - number
+                  - "null"
               start:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               status:
-                type: string
+                type:
+                  - string
+                  - "null"
               venue:
                 type:
                   - object
                   - "null"
                 properties:
                   city:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   country:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   name:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - city
                   - country
                   - name
-            required:
+            x-pigtv-seen-always:
               - end
               - followed
               - id
@@ -7462,30 +8681,48 @@ components:
               - status
               - venue
         kind:
-          type: string
+          type:
+            - string
+            - "null"
         lastWinner:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             date:
-              type: number
+              type:
+                - number
+                - "null"
             name:
-              type: string
+              type:
+                - string
+                - "null"
             race:
-              type: string
-          required:
+              type:
+                - string
+                - "null"
+          x-pigtv-seen-always:
             - date
             - name
             - race
         league:
-          type: string
+          type:
+            - string
+            - "null"
         next:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             name:
-              type: string
+              type:
+                - string
+                - "null"
             start:
-              type: integer
-          required:
+              type:
+                - integer
+                - "null"
+          x-pigtv-seen-always:
             - name
             - start
         offSeason:
@@ -7495,7 +8732,7 @@ components:
           properties:
             label: {}
             startsAt: {}
-          required:
+          x-pigtv-seen-always:
             - label
             - startsAt
         periodEvent:
@@ -7503,14 +8740,20 @@ components:
             - string
             - "null"
         periods:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             $ref: "#/components/schemas/SportPagePeriod"
         sport:
-          type: string
+          type:
+            - string
+            - "null"
         updatedAt:
-          type: integer
-      required:
+          type:
+            - integer
+            - "null"
+      x-pigtv-seen-always:
         - available
         - counts
         - events
@@ -7526,12 +8769,16 @@ components:
       type: object
       properties:
         events:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             $ref: "#/components/schemas/SportEvent"
         now:
-          type: integer
-      required:
+          type:
+            - integer
+            - "null"
+      x-pigtv-seen-always:
         - events
         - now
       x-pigtv-shape: observed
@@ -7539,42 +8786,60 @@ components:
       type: object
       properties:
         spoilerFree:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         sports:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               leagues:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: string
               sport:
-                type: string
+                type:
+                  - string
+                  - "null"
               teamIds:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     espnId:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     league:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     name:
-                      type: string
-                  required:
+                      type:
+                        - string
+                        - "null"
+                  x-pigtv-seen-always:
                     - espnId
                     - league
                     - name
               teams:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: string
-            required:
+            x-pigtv-seen-always:
               - leagues
               - sport
               - teams
-      required:
+      x-pigtv-seen-always:
         - spoilerFree
         - sports
       x-pigtv-shape: observed
@@ -7582,7 +8847,9 @@ components:
       type: object
       properties:
         follows:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
@@ -7591,19 +8858,27 @@ components:
                   - string
                   - "null"
               league:
-                type: string
+                type:
+                  - string
+                  - "null"
               logo: {}
               name:
-                type: string
+                type:
+                  - string
+                  - "null"
               sport:
-                type: string
+                type:
+                  - string
+                  - "null"
               start:
                 type:
                   - integer
                   - "null"
               state:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - gameId
               - league
               - logo
@@ -7612,51 +8887,85 @@ components:
               - start
               - state
         games:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               availability:
-                type: string
+                type:
+                  - string
+                  - "null"
               broadcastStatus:
-                type: string
+                type:
+                  - string
+                  - "null"
               canWatch:
-                type: boolean
+                type:
+                  - boolean
+                  - "null"
               channels:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     end:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     id:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     logo: {}
                     measured:
-                      type: object
+                      type:
+                        - object
+                        - "null"
                       properties:
                         fps:
-                          type: number
+                          type:
+                            - number
+                            - "null"
                         label:
-                          type: string
-                      required:
+                          type:
+                            - string
+                            - "null"
+                      x-pigtv-seen-always:
                         - fps
                         - label
                     name:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     nameKey:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     number:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     quality:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     sourceId:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     stableId:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     start:
-                      type: integer
-                  required:
+                      type:
+                        - integer
+                        - "null"
+                  x-pigtv-seen-always:
                     - end
                     - id
                     - logo
@@ -7674,86 +8983,138 @@ components:
                   - string
                   - "null"
               competitors:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     abbreviation:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     id:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     logo: {}
                     name:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     record:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     shortName:
-                      type: string
-                  required:
+                      type:
+                        - string
+                        - "null"
+                  x-pigtv-seen-always:
                     - id
                     - logo
                     - name
               end: {}
               events:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: object
                   properties:
                     end:
-                      type: integer
+                      type:
+                        - integer
+                        - "null"
                     id:
-                      type: string
+                      type:
+                        - string
+                        - "null"
                     start:
-                      type: integer
-                  required:
+                      type:
+                        - integer
+                        - "null"
+                  x-pigtv-seen-always:
                     - end
                     - id
                     - start
               followed:
-                type: boolean
+                type:
+                  - boolean
+                  - "null"
               followedSides:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: number
               format: {}
               freshness:
-                type: string
+                type:
+                  - string
+                  - "null"
               id:
-                type: string
+                type:
+                  - string
+                  - "null"
               inRow:
-                type: boolean
+                type:
+                  - boolean
+                  - "null"
               league:
-                type: string
+                type:
+                  - string
+                  - "null"
               observedAt:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               onAir:
-                type: boolean
+                type:
+                  - boolean
+                  - "null"
               progress:
-                type: object
+                type:
+                  - object
+                  - "null"
                 properties:
                   clock:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   period:
-                    type: number
+                    type:
+                      - number
+                      - "null"
               recording:
-                type: object
+                type:
+                  - object
+                  - "null"
                 properties:
                   clashesWith:
-                    type: array
+                    type:
+                      - array
+                      - "null"
                     items:
                       type: string
                   ruleId: {}
                   scheduleId:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                   status:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - clashesWith
                   - ruleId
                   - scheduleId
                   - status
               scores:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: string
               session:
@@ -7761,33 +9122,49 @@ components:
                   - string
                   - "null"
               situation:
-                type: object
+                type:
+                  - object
+                  - "null"
                 properties:
                   down:
-                    type: number
-                required:
+                    type:
+                      - number
+                      - "null"
+                x-pigtv-seen-always:
                   - down
               stage:
-                type: string
+                type:
+                  - string
+                  - "null"
               start:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               status:
-                type: string
+                type:
+                  - string
+                  - "null"
               title:
-                type: string
+                type:
+                  - string
+                  - "null"
               venue:
                 type:
                   - object
                   - "null"
                 properties:
                   city:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   name:
-                    type: string
-                required:
+                    type:
+                      - string
+                      - "null"
+                x-pigtv-seen-always:
                   - city
                   - name
-            required:
+            x-pigtv-seen-always:
               - availability
               - broadcastStatus
               - canWatch
@@ -7811,7 +9188,9 @@ components:
               - title
               - venue
         hero:
-          type: object
+          type:
+            - object
+            - "null"
           properties:
             followIndex:
               type:
@@ -7822,111 +9201,161 @@ components:
                 - string
                 - "null"
             reason:
-              type: string
-          required:
+              type:
+                - string
+                - "null"
+          x-pigtv-seen-always:
             - followIndex
             - gameId
             - reason
         more:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               leagues:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: string
               live:
-                type: integer
+                type:
+                  - number
+                  - "null"
               next:
                 type:
                   - number
                   - "null"
               sport:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - leagues
               - live
               - next
               - sport
         now:
-          type: integer
+          type:
+            - integer
+            - "null"
         rails:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               gameIds:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: string
               league:
-                type: string
+                type:
+                  - string
+                  - "null"
               sport:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - gameIds
               - league
               - sport
         scores:
-          type: string
+          type:
+            - string
+            - "null"
         sections:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               leagues:
-                type: array
+                type:
+                  - array
+                  - "null"
                 items:
                   type: string
               reason:
-                type: string
+                type:
+                  - string
+                  - "null"
               sport:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - leagues
               - reason
               - sport
         spoilerFree:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         sportOrder:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: string
         sports:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               league:
-                type: string
+                type:
+                  - string
+                  - "null"
               line:
-                type: string
+                type:
+                  - string
+                  - "null"
               live:
-                type: integer
+                type:
+                  - number
+                  - "null"
               next:
                 type:
                   - object
                   - "null"
                 properties:
                   gameId:
-                    type: string
+                    type:
+                      - string
+                      - "null"
                   start:
-                    type: integer
-                required:
+                    type:
+                      - integer
+                      - "null"
+                x-pigtv-seen-always:
                   - gameId
                   - start
               sport:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - league
               - line
               - live
               - next
               - sport
         timezone:
-          type: string
-      required:
+          type:
+            - string
+            - "null"
+      x-pigtv-seen-always:
         - follows
         - games
         - hero
@@ -7944,14 +9373,20 @@ components:
       type: object
       properties:
         kind:
-          type: string
+          type:
+            - string
+            - "null"
         league:
-          type: string
+          type:
+            - string
+            - "null"
         names:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: string
-      required:
+      x-pigtv-seen-always:
         - kind
         - league
         - names
@@ -7960,31 +9395,45 @@ components:
       type: object
       properties:
         query:
-          type: string
+          type:
+            - string
+            - "null"
         results:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               espnId:
-                type: string
+                type:
+                  - string
+                  - "null"
               kind:
-                type: string
+                type:
+                  - string
+                  - "null"
               league:
-                type: string
+                type:
+                  - string
+                  - "null"
               logo: {}
               name:
-                type: string
+                type:
+                  - string
+                  - "null"
               sport:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - espnId
               - kind
               - league
               - logo
               - name
               - sport
-      required:
+      x-pigtv-seen-always:
         - query
         - results
       x-pigtv-shape: observed
@@ -7992,12 +9441,18 @@ components:
       type: object
       properties:
         finished:
-          type: number
+          type:
+            - number
+            - "null"
         live:
-          type: integer
+          type:
+            - number
+            - "null"
         toCome:
-          type: number
-      required:
+          type:
+            - number
+            - "null"
+      x-pigtv-seen-always:
         - finished
         - live
         - toCome
@@ -8010,22 +9465,32 @@ components:
             - integer
             - "null"
         key:
-          type: string
+          type:
+            - string
+            - "null"
         label:
-          type: string
+          type:
+            - string
+            - "null"
         live:
-          type: integer
+          type:
+            - number
+            - "null"
         rec: {}
         selected:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         start:
           type:
             - integer
             - "null"
         state:
-          type: string
+          type:
+            - string
+            - "null"
         sub: {}
-      required:
+      x-pigtv-seen-always:
         - end
         - key
         - label
@@ -8040,24 +9505,32 @@ components:
       type: object
       properties:
         following:
-          type: object
+          type:
+            - object
+            - "null"
           additionalProperties:
             type:
               - string
               - "null"
         spoilerFree:
-          type: boolean
+          type:
+            - boolean
+            - "null"
         sports:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: string
         teams:
-          type: object
+          type:
+            - object
+            - "null"
           additionalProperties:
             type: array
             items:
               type: string
-      required:
+      x-pigtv-seen-always:
         - following
         - spoilerFree
         - sports
@@ -8080,27 +9553,39 @@ components:
       type: object
       properties:
         suggestions:
-          type: array
+          type:
+            - array
+            - "null"
           items:
             type: object
             properties:
               label:
-                type: string
+                type:
+                  - string
+                  - "null"
               league:
-                type: string
+                type:
+                  - string
+                  - "null"
               sport:
-                type: string
+                type:
+                  - string
+                  - "null"
               start:
-                type: integer
+                type:
+                  - integer
+                  - "null"
               team:
-                type: string
-            required:
+                type:
+                  - string
+                  - "null"
+            x-pigtv-seen-always:
               - label
               - league
               - sport
               - start
               - team
-      required:
+      x-pigtv-seen-always:
         - suggestions
       x-pigtv-shape: observed
     SportUpcomingItem:
@@ -8210,16 +9695,26 @@ components:
       type: object
       properties:
         build:
-          type: string
+          type:
+            - string
+            - "null"
         builtAt:
-          type: string
+          type:
+            - string
+            - "null"
         commit:
-          type: string
+          type:
+            - string
+            - "null"
         display:
-          type: string
+          type:
+            - string
+            - "null"
         version:
-          type: string
-      required:
+          type:
+            - string
+            - "null"
+      x-pigtv-seen-always:
         - build
         - builtAt
         - commit
@@ -8238,6 +9733,18 @@ components:
       required:
         - warm
   responses:
+    Unauthorized:
+      description: 'No valid bearer token (requireAuth): plain text "Unauthorized", not JSON'
+      content:
+        text/plain:
+          schema:
+            type: string
+    StreamUnauthorized:
+      description: "No valid token in the header or the token query (streamAuth): JSON"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     Error:
       description: An error
       content:

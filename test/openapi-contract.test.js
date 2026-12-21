@@ -39,13 +39,15 @@ const segMatch = (specSeg, seg) => {
     const re = new RegExp('^' + specSeg.split('{}').map((s) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&')).join('[^/]+') + '$');
     return re.test(seg) ? 1 : 0;
 };
-// The operation a request reaches: same method (HEAD also reaches a GET, as Express answers it), each segment equal or
-// a parameter; the most literal match wins, as Express's own order puts literal routes first where it matters.
-function find(method, rawPath, { anyMethod = false } = {}) {
+// The operation a request names: same method, each segment equal or a parameter, the most literal match winning. That
+// this is also the route Express dispatches it to is checked against the real routers below.
+// A client's request must name its own method: a HEAD the app sends needs a HEAD operation (Codex r1 M6), even though
+// Express answers it through the GET route.
+function find(method, rawPath) {
     const segs = pattern(rawPath).split('/');
     let best = null, bestScore = -1;
     for (const o of ops) {
-        if (!anyMethod && o.method !== method && !(method === 'HEAD' && o.method === 'GET' && !ops.some((x) => x.method === 'HEAD' && x.pat === o.pat))) continue;
+        if (o.method !== method) continue;
         const ss = o.pat.split('/');
         if (ss.length !== segs.length) continue;
         let score = 0, ok = true;
@@ -58,13 +60,19 @@ const clientsOf = (o) => o.op['x-pigtv-clients'] || [];
 const queryNames = (o) => new Set((o.op.parameters || []).filter((p) => p.in === 'query').map((p) => p.name));
 
 // ---- the requests each client makes
-const webRequests = [];
+const webRequests = [], unreadQueries = [];
 for (const r of webScan.requests) {
     if (extra.webIgnore.some((i) => i.method === r.method && i.path === r.path)) continue;
-    // A bare string literal (`GET?`: an href, a src, a path kept in a variable) is a GET unless the hand-kept list
-    // says what that path is really asked with.
-    if (r.method === 'GET?' && extra.web.some((e) => pattern(e.path) === pattern(r.path))) continue;
-    const queries = r.queries.flatMap((q) => q.split('&').map((kv) => kv.split('=')[0])).filter((q) => q && q !== '{p}');
+    // A bare string literal (`GET?`: an href, a src, a path kept in a variable) is a GET, unless the hand-kept list
+    // explains every one of its call sites (Codex r1 M8: never a whole path, which would hide a real GET elsewhere).
+    if (r.method === 'GET?' && r.sites.every((site) => extra.web.some((e) => pattern(e.path) === pattern(r.path) && e.sites.includes(site)))) continue;
+    let queries = r.queries.flatMap((q) => q.split('&').map((kv) => kv.split('=')[0])).filter((q) => q && q !== '{p}');
+    // A query built at run time (`?${params}`) names nothing the scan can read: its names are kept by hand.
+    if (r.queries.includes('{p}')) {
+        const kept = extra.webQueries[`${r.method} ${r.path}`];
+        if (!kept) unreadQueries.push(`${r.method} ${r.path} (${r.sites[0]})`);
+        else queries = [...queries, ...kept.names];
+    }
     webRequests.push({ method: r.method.replace('?', ''), path: r.path, queries, where: r.sites[0] });
 }
 for (const e of extra.web) webRequests.push({ method: e.method, path: e.path, queries: e.query || [], where: e.sites[0] });
@@ -73,28 +81,64 @@ const appleRequests = apple.map((r) => ({ method: r.method, path: r.path, where:
 const legacyRequests = appleRoutes.map(([method, route]) => ({ method, path: route, where: 'test/helpers/apple-client-routes.js',
     queries: [...new URLSearchParams(route.split('?')[1] || '').keys()] }));
 
-// ---- the server's routes, read from the real routers in a sandbox copy (loading them opens a database)
-let sandbox, serverRoutes;
+// ---- the server's routes, read from the real app in a sandbox copy (loading it opens a database). server/index.js is
+// loaded with listen() stubbed, so nothing starts; its app's stack is then walked in order (Codex r1 M7):
+//  - every router mounted on it must be one of the `app.use('<path>', ..., require('./routes/x'))` mounts, at that
+//    path, and hold only routes and plain middleware (a nested router could not be listed, and fails);
+//  - each operation's path, with its parameters filled in, is dispatched as Express would (first matching layer in
+//    order), and must reach that operation's own route: a literal route shadowed by a parameter route fails here.
+let sandbox, serverRoutes, dispatched;
 before(() => {
     sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-openapi-')));
     fs.cpSync(path.join(ROOT, 'server'), path.join(sandbox, 'server'), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(sandbox, 'package.json'));
     fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(sandbox, 'node_modules'), 'junction');
     const lister = `
-        const fs = require('fs'), path = require('path');
+        const fs = require('fs'), path = require('path'), express = require('express');
+        let app = null;
+        express.application.listen = function () { app = this; return { close() {}, on() {} }; };
+        require(path.resolve('server/index.js'));
+        if (!app) throw new Error('server/index.js never called listen()');
         const index = fs.readFileSync('server/index.js', 'utf8');
-        const out = [];
-        for (const m of index.matchAll(/app\\.use\\('(\\/api\\/[^']+)'[^\\n]*?require\\('\\.\\/routes\\/(\\w+)'\\)/g)) {
-            for (const layer of require(path.resolve('server/routes', m[2])).stack) {
-                if (!layer.route) continue;
-                for (const method of Object.keys(layer.route.methods)) out.push([method.toUpperCase(), m[1] + (layer.route.path === '/' ? '' : layer.route.path)]);
+        const mounts = [...index.matchAll(/app\\.use\\(\\s*'(\\/api[^']*)'[\\s\\S]*?\\)\\s*;/g)]
+            .map((m) => ({ at: m[1], mod: (/require\\('\\.\\/routes\\/(\\w+)'\\)/.exec(m[0]) || [])[1] }))
+            .filter((m) => m.mod).map((m) => ({ ...m, router: require(path.resolve('server/routes', m.mod)) }));
+        const out = { routes: [], problems: [], dispatch: {} };
+        const handles = (route, method) => route._handlesMethod ? route._handlesMethod(method) : !!route.methods[method.toLowerCase()];
+        for (const layer of app.router.stack) {
+            if (layer.route) { for (const m of Object.keys(layer.route.methods)) if (m !== '_all') out.routes.push([m.toUpperCase(), layer.route.path]); continue; }
+            if (!layer.handle || !layer.handle.stack) continue;
+            const mount = mounts.find((m) => m.router === layer.handle);
+            if (!mount) { out.problems.push('a router mounted on the app that no app.use(...require(./routes/x)) names'); continue; }
+            if (!layer.match(mount.at + '/x') || layer.path !== mount.at) out.problems.push(mount.mod + ' is not mounted at ' + mount.at);
+            for (const l of layer.handle.stack) {
+                if (l.route) { for (const m of Object.keys(l.route.methods)) if (m !== '_all') out.routes.push([m.toUpperCase(), mount.at + (l.route.path === '/' ? '' : l.route.path)]); }
+                else if (l.handle && l.handle.stack) out.problems.push('a nested router in routes/' + mount.mod + ' cannot be listed');
             }
         }
-        for (const m of index.matchAll(/app\\.(get|post|put|delete)\\('(\\/api\\/[^']+)'/g)) out.push([m[1].toUpperCase(), m[2]]);
-        process.stdout.write(JSON.stringify(out));
+        for (const m of mounts) if (!app.router.stack.some((l) => l.handle === m.router)) out.problems.push('routes/' + m.mod + ' is named in index.js but not on the app');
+        function dispatch(method, p) {
+            for (const layer of app.router.stack) {
+                if (!layer.match(p)) continue;
+                if (layer.route) { if (handles(layer.route, method)) return layer.route.path; continue; }
+                if (!layer.handle || !layer.handle.stack) continue;
+                const mount = mounts.find((m) => m.router === layer.handle);
+                const sub = p.slice(layer.path.length) || '/';
+                for (const l of layer.handle.stack) if (l.route && l.match(sub) && handles(l.route, method)) return mount.at + (l.route.path === '/' ? '' : l.route.path);
+            }
+            return null;
+        }
+        for (const [method, p] of JSON.parse(process.argv[1])) out.dispatch[method + ' ' + p] = dispatch(method, p.replace(/\\{\\w+\\}/g, 'x1'));
+        fs.writeFileSync(process.argv[2], JSON.stringify(out));
         process.exit(0);`;
     const env = { ...process.env, JWT_SECRET: 'test-only-openapi-signing-key-at-least-32-chars', PIGTV_DB_BACKUPS: '0' };
-    serverRoutes = JSON.parse(execFileSync(process.execPath, ['-e', lister], { cwd: sandbox, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+    // The answer goes to a file: loading index.js logs to stdout.
+    const answer = path.join(sandbox, 'routes.json');
+    execFileSync(process.execPath, ['-e', lister, JSON.stringify(ops.map((o) => [o.method, o.path])), answer], { cwd: sandbox, env, stdio: 'ignore' });
+    const out = JSON.parse(fs.readFileSync(answer, 'utf8'));
+    assert.deepEqual(out.problems, [], 'every API route can be listed');
+    serverRoutes = out.routes.filter(([, p]) => p.startsWith('/api/'));
+    dispatched = out.dispatch;
 });
 after(() => {
     try { fs.rmSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
@@ -119,6 +163,7 @@ test('every operation has a unique id, its clients, and declares its path parame
         assert.ok(clients.length, `${where}: x-pigtv-clients names who calls it`);
         for (const c of clients) assert.ok(CLIENTS.has(c), `${where}: unknown client ${c}`);
         if (clients.includes('media') || clients.includes('ops')) assert.ok(o.op['x-pigtv-caller'], `${where}: x-pigtv-caller says what reaches it`);
+        for (const p of o.op.parameters || []) assert.match(p.name, /^[A-Za-z_]\w*$/, `${where}: parameter name ${p.name}`);
         const declared = (o.op.parameters || []).filter((p) => p.in === 'path').map((p) => p.name).sort();
         const inPath = [...o.path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
         assert.deepEqual(declared, inPath, `${where}: path parameters`);
@@ -140,6 +185,15 @@ test('the spec and the server have the same routes', () => {
     assert.deepEqual(extraOps, [], 'operations no server route answers');
 });
 
+test('each operation\'s path reaches its own route, in the server\'s order', () => {
+    const wrong = [];
+    for (const o of ops) {
+        const got = dispatched[`${o.method} ${o.path}`];
+        if (!got || pattern(got) !== o.pat) wrong.push(`${o.method} ${o.path} -> ${got || 'nothing'}`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
 function checkClient(requests, client, { also = [] } = {}) {
     const problems = [];
     for (const r of requests) {
@@ -153,6 +207,7 @@ function checkClient(requests, client, { also = [] } = {}) {
 }
 
 test('every request the web app makes is an operation for the web', () => {
+    assert.deepEqual(unreadQueries, [], 'queries built at run time need their names in api/client-inventory.json webQueries');
     assert.deepEqual(checkClient(webRequests, 'web'), []);
 });
 
@@ -230,4 +285,70 @@ test('every JSON answer the Apple app reads is typed', () => {
         }
     }
     assert.deepEqual([...new Set(problems)], []);
+});
+
+// Codex r1 H1-H3: an observed shape (x-pigtv-shape: observed) is what the stored answers happened to hold, so it may not
+// require a field or refuse a null: a generated client would otherwise reject answers from branches no stored answer
+// took. Written shapes (no marker) are checked against the server's own branches below.
+test('observed shapes require nothing and refuse no null', () => {
+    const problems = [];
+    (function walk(node, where, observed) {
+        if (!node || typeof node !== 'object') return;
+        const obs = observed || node['x-pigtv-shape'] === 'observed';
+        if (obs && Array.isArray(node.required) && node.required.length) problems.push(`${where}: required ${node.required.join(', ')}`);
+        if (obs && node.properties) for (const [k, v] of Object.entries(node.properties)) {
+            const allowsNull = !Object.keys(v).length || [].concat(v.type || []).includes('null') || (v.anyOf || []).some((x) => x.type === 'null');
+            if (!allowsNull) problems.push(`${where}.${k}: not nullable`);
+        }
+        for (const [k, v] of Object.entries(node)) if (v && typeof v === 'object') walk(v, `${where}/${k}`, obs && k !== '$ref');
+    })(spec, '#', false);
+    assert.deepEqual(problems, []);
+});
+
+// Answers from branches no golden covers, shaped as the server code builds them (Codex r1 H1-H5, M9). Each must fit.
+const BRANCHES = [
+    { op: 'POST /api/playback/resolve', status: 200, why: 'a direct decision (playbackStrategy.directDecision): no session fields',
+        body: { strategy: 'direct', url: '/api/proxy/stream?h=abc', container: 'mpegts', info: null, reason: 'Client can play the source directly' } },
+    { op: 'POST /api/playback/resolve', status: 409, why: 'sendConflict: the typed conflict the app chooses its prompt from',
+        body: { error: 'Provider stream is in use', conflict: { type: 'viewer-in-progress', message: 'Someone is watching', streamId: 's1', lastActiveSec: 4 }, resolution: 'Repeat this request with "force": true to stop the other stream and watch.' } },
+    { op: 'GET /api/library/favourites', status: 200, why: 'library decorate(): no health, nameKey or measured',
+        body: [{ id: '7', sourceId: 1, name: 'Seven', logo: null, category: '3', tvgId: null, order: 2, stableId: null, number: null, quality: null, now: null, next: null }] },
+    { op: 'GET /api/library/guide', status: 200, why: 'guideChannelRow(): an unnumbered channel with no stable identity, last page',
+        body: { total: 1, limit: 25, offset: 0, start: 1, end: 2, now: 1, nextCursor: null, channels: [{ id: '7', sourceId: 1, name: 'Seven', logo: null, category: '3', tvgId: null, stableId: null, number: null, quality: null, health: null, programmes: [] }] } },
+    { op: 'GET /api/recordings/{id}/position', status: 200, why: 'a fractional position (stored as REAL)', body: { position_sec: 12.5, watched: false, updated_at: 1 } },
+    { op: 'GET /api/recordings', status: 200, why: 'a recording with a fractional position', body: [{ id: 1, title: 'x', position_sec: 12.5, watched: null }] },
+    { op: 'POST /api/recordings/schedule', status: 200, why: '#329: the game was already set to record', body: { id: 4, title: 'x', alreadyScheduled: true } },
+    { op: 'POST /api/recordings/rules', status: 200, why: 'the same rule already existed', body: { id: 3, kind: 'series', match: 'x', enabled: true, scheduled: 0 } },
+];
+test('answers from branches no stored answer covers fit their schemas', () => {
+    const problems = [];
+    for (const b of BRANCHES) {
+        const [method, p] = b.op.split(' ');
+        const o = ops.find((x) => x.method === method && x.path === p);
+        const rs = o && responseSchema(o, b.status);
+        if (!rs) { problems.push(`${b.op} ${b.status}: no JSON answer declared (${b.why})`); continue; }
+        const validate = ajv.getSchema(rs.ref) || ajv.compile({ $ref: rs.ref });
+        if (!validate(b.body)) problems.push(`${b.op} ${b.status} (${b.why}): ${ajv.errorsText(validate.errors.slice(0, 3), { dataVar: 'answer' })}`);
+    }
+    // The 409's conflict is typed, not left to the generic error (H5).
+    const resolve = ops.find((x) => x.method === 'POST' && x.path === '/api/playback/resolve');
+    const r409 = resolve && responseSchema(resolve, 409);
+    if (!r409 || !JSON.stringify(r409.schema).includes('ResolveConflict')) problems.push('resolve 409 is not the typed ResolveConflict');
+    assert.deepEqual(problems, []);
+});
+
+// Codex r1 M9: requireAuth answers 401 with plain text "Unauthorized"; streamAuth (and requireToken) with JSON.
+test('each 401 is declared as its middleware sends it', () => {
+    const problems = [];
+    const text = spec.components.responses.Unauthorized, json = spec.components.responses.StreamUnauthorized;
+    assert.ok(text && text.content['text/plain'] && !text.content['application/json'], 'Unauthorized is text/plain');
+    assert.ok(json && json.content['application/json'], 'StreamUnauthorized is JSON');
+    const expect = { 'GET /api/library/guide': 'Unauthorized', 'GET /api/auth/me': 'Unauthorized', 'GET /api/sports/front': 'Unauthorized',
+        'POST /api/playback/resolve': 'StreamUnauthorized', 'GET /api/recordings': 'StreamUnauthorized', 'GET /api/proxy/stream': 'StreamUnauthorized' };
+    for (const [k, want] of Object.entries(expect)) {
+        const [method, p] = k.split(' ');
+        const got = ops.find((x) => x.method === method && x.path === p).op.responses['401'];
+        if (!got || got.$ref !== `#/components/responses/${want}`) problems.push(`${k}: 401 is ${got && got.$ref}, not ${want}`);
+    }
+    assert.deepEqual(problems, []);
 });
