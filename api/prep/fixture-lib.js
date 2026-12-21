@@ -3,6 +3,14 @@
 // only known keys survive, and every free-text value is replaced by synthetic text of the same shape.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 
+// Maps keyed by real names (a sport page's `teams`, keyed by team abbreviation): every key is remapped, never copied.
+const MAP_PARENTS = new Set(['teams']);
+// Per-user markers that point at one real game or programme ("you recorded this"): always null in a fixture.
+const NULL_KEYS = new Set(['rec']);
+// Each file gets its own random extra time shift (30-365 days plus up to a day), so times in different files cannot be
+// lined up (a recording's start against a game's kickoff) and public results cannot give the shift back for another file.
+const randomShiftMs = () => crypto.randomInt(30, 366) * 86400000 + crypto.randomInt(0, 86400) * 1000;
+
 // Keys copied verbatim when the value is a short plain token (enums and flags, public sport names). Nothing else is.
 const KEEP_STRING_KEYS = new Set(['status', 'state', 'kind', 'type', 'quality', 'sport', 'league', 'container', 'codec',
     'mode', 'code', 'reason', 'role', 'format', 'resolution', 'phase', 'result', 'source_type', 'ad_detect_status',
@@ -27,9 +35,9 @@ function shapeSig(v) {
 }
 
 class Sanitizer {
-    constructor({ allowed, capturedAt, maxArray = 40, strict = false }) {
+    constructor({ allowed, capturedAt, maxArray = 40, strict = false, extraShiftMs = randomShiftMs() }) {
         this.allowed = allowed; this.strict = strict; this.maxArray = maxArray;
-        this.delta = BASE_TIME - capturedAt;
+        this.delta = BASE_TIME - capturedAt - extraShiftMs;
         this.ids = new Map(); this.words = new Map(); this.dropped = new Set(); this.nWord = 0;
     }
     id(v) { const k = String(v); if (!this.ids.has(k)) this.ids.set(k, this.ids.size + 1); return this.ids.get(k); }
@@ -76,6 +84,8 @@ class Sanitizer {
             for (const [k, x] of Object.entries(v)) {
                 // an id-keyed map (all-digit keys): the key is an id, remapped like any other, never copied
                 if (/^\d+$/.test(k)) { o[String(this.id(k))] = this.walk(x, key); continue; }
+                if (MAP_PARENTS.has(key)) { o[`K${this.id('key:' + k)}`] = this.walk(x, key); continue; }
+                if (NULL_KEYS.has(k) && this.allowed.has(k)) { o[k] = null; continue; }
                 if (!this.allowed.has(k)) { this.dropped.add(k); continue; }
                 o[k] = this.walk(x, k);
             }
@@ -101,4 +111,4 @@ const FORBIDDEN = [
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
-module.exports = { Sanitizer, allowedKeys, FORBIDDEN, sha, KEEP_STRING_KEYS };
+module.exports = { Sanitizer, allowedKeys, FORBIDDEN, sha, KEEP_STRING_KEYS, BASE_TIME };

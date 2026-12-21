@@ -28,7 +28,9 @@ test('generator keeps shape and drops what is not allowlisted or real', () => {
     for (const s of ['Rogers', 'Secret', 'Collingwood', '7731', 'hunter2', 'provider', '192.168']) assert.ok(!text.includes(s), s);
     assert.equal(j[0].image, '/api/logo/00000000000000000000000000000002', 'an /api/ path keeps its leading slash');
     assert.match(j[0].title, /\s$/, 'trailing-space edge case kept');
-    assert.equal(j[0].start, 1793487300000 + Date.parse('2026-11-01T00:00:00Z') - Date.parse('2026-12-21T07:00:00Z'));
+    // shifted to the fixture timeline, then back a further random 30-366 days (per file)
+    const extra = (1793487300000 + Date.parse('2026-11-01T00:00:00Z') - Date.parse('2026-12-21T07:00:00Z')) - j[0].start;
+    assert.ok(extra >= 30 * 86400000 && extra < 367 * 86400000, `extra shift ${extra}`);
     assert.match(r.stderr, /dropped keys.*host.*password|dropped keys.*password.*stream/);
 });
 
@@ -55,6 +57,18 @@ test('ids are not joinable across files', () => {
     assert.equal(run(gen, '--captures', c3, '--out', o3).status, 0);
     const a = JSON.parse(fs.readFileSync(path.join(o3, 'a.json'), 'utf8')), b = JSON.parse(fs.readFileSync(path.join(o3, 'b.json'), 'utf8'));
     assert.notEqual(a[1].id, b[0].id, 'the same real id maps independently in each file');
+});
+
+test('team-keyed maps are remapped and per-user rec markers are nulled', () => {
+    const c4 = path.join(tmp, 'cap4'), o4 = path.join(tmp, 'out-rec');
+    fs.mkdirSync(c4);
+    fs.writeFileSync(path.join(c4, 'nfl.json'), JSON.stringify({ teams: { PHI: { abbr: 'PHI' }, DAL: { abbr: 'DAL' } }, weeks: [{ games: [{ rec: 'Recorded: Eagles at Cowboys' }] }] }));
+    fs.writeFileSync(path.join(c4, 'nfl.meta.json'), JSON.stringify({ method: 'GET', path: '/api/sports/pages/nfl', status: 200, capturedAt: '2026-12-21T07:00:00Z' }));
+    assert.equal(run(gen, '--captures', c4, '--out', o4).status, 0);
+    const text = fs.readFileSync(path.join(o4, 'nfl.json'), 'utf8'), j = JSON.parse(text);
+    assert.equal(Object.keys(j.teams).length, 2);
+    for (const s of ['PHI', 'DAL', 'Eagles', 'Cowboys']) assert.ok(!text.includes(s), s);
+    assert.equal(j.weeks[0].games[0].rec, null);
 });
 
 test('strict mode fails on an unknown key', () => {
