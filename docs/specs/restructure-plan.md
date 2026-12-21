@@ -270,8 +270,8 @@ into its end-state target is its own commit with the source and build checks.
 **Freeze exit checklist [R2-M4]:** every phase 4 area accepted; every phase 5 server release accepted on its
 rehearsed digest (deployed by digest, or under `:latest` verified equal after the update, per decision 9); web equivalence passed; selector cutover accepted, or the coverage-map gate kept in service with its tools (never removed without an
 accepted cutover); generated-client
-adoption complete or explicitly left on the old transport; docs and decisions recorded. The freeze lifts only when all
-are ticked.
+adoption complete or explicitly left on the old transport; docs and decisions recorded; **Unraid switched back from the pinned digest to `:latest`** (Mark's condition for
+decision 9; D-58 applies again), with the running image checked. The freeze lifts only when all are ticked.
 - Remove the old target, `#if os` leftovers and the old-layout gate paths. [FC-2] **Only if the selector cutover was
   accepted:** activate the package-graph selector and remove the coverage-map tools. Otherwise keep the coverage-map
   gate and its tools in service (map re-recorded for the package paths), and shadowing continues after the freeze
@@ -416,4 +416,4 @@ batch. The brief names which applies; the coordinator tells Mark before a review
 8. App version for the post-move build (2.0.0 recommended).
 9. DECIDED 21 Dec 08:05Z (Mark): server deploys during the restructure by the exact rehearsed image ID (digest) only,
    no `:latest` (overrides D-58 for the restructure; Claude gives the exact string per release, Mark pastes it in the
-   Unraid template). Whether to return to `:latest` afterwards: decided at phase 6.
+   Unraid template). Mark's condition (08:05Z): Unraid goes back to `:latest` when the restructure is complete (phase 6 exit item).
