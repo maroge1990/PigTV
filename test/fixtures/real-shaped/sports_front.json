@@ -1,0 +1,33 @@
+{
+  "now": 1765803898854,
+  "timezone": "timezone 1 x x x",
+  "spoilerFree": false,
+  "scores": "scores 2 x",
+  "sportOrder": [
+    "sportOrder 3",
+    "sportOrder 4",
+    "sportOrder 5",
+    "sportOrder 6 x x",
+    "sportOrder 7",
+    "sportOrder 8",
+    "sportOrder 9",
+    "sportOrder 10",
+    "sportOrder 11",
+    "sportOrder 12 x x x",
+    "sportOrder 13",
+    "sportOrder 14",
+    "sportOrder 15",
+    "sportOrder 16"
+  ],
+  "sections": [],
+  "more": [],
+  "sports": [],
+  "follows": [],
+  "hero": {
+    "reason": "none",
+    "followIndex": null,
+    "gameId": null
+  },
+  "rails": [],
+  "games": []
+}
