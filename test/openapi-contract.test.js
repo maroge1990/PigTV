@@ -247,7 +247,9 @@ function follow(o, status) {
         if (!m) throw new Error(`${o.op.operationId} ${status}: unsupported reference ${r.$ref}`);
         if (seen.has(m[1])) throw new Error(`${o.op.operationId} ${status}: reference loop at ${m[1]}`);
         seen.add(m[1]);
-        r = spec.components.responses?.[m[1]];
+        // Own properties only (fix check 5): `constructor` is not a response.
+        const all = spec.components.responses || {};
+        r = Object.hasOwn(all, m[1]) && all[m[1]] && typeof all[m[1]] === 'object' ? all[m[1]] : null;
         if (!r) throw new Error(`${o.op.operationId} ${status}: ${m[1]} is not a response`);
         base = `#/components/responses/${ptr(m[1])}`;
     }
