@@ -183,7 +183,7 @@ const SMALL_CAPS = { 'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 
     'ᴡ': 'w', 'ʏ': 'y', 'ᴢ': 'z' };
 const SMALL_CAPS_RE = new RegExp(`[${Object.keys(SMALL_CAPS).join('')}]`, 'g');
 
-/** A raw name folded to plain lower case, without its country prefix and provider label. */
+/** A raw name folded to plain lower case, without its country prefix and provider label ("ESPN+ |" stays: it marks an event). */
 function channelPart(name) {
     let s = fold(String(name || '').replace(SMALL_CAPS_RE, c => SMALL_CAPS[c]));
     for (let i = 0; i < 2; i++) {
@@ -191,7 +191,7 @@ function channelPart(name) {
         if (!m || !country(m[1])) break;
         s = s.slice(m[0].length);
     }
-    return s.replace(/^\s*[a-z0-9]{1,5}\+\s*[:|]/, ' ');
+    return s.replace(/^\s*(?!espn)[a-z0-9]{1,5}\+\s*[:|]/, ' ');
 }
 
 /**
