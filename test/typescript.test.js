@@ -35,9 +35,17 @@ test('server TypeScript is .mts only: one module format, never left to detection
 
 // A worker or child entry point (a file some server module require.resolve()s or import.meta.resolve()s) may need its
 // launch context (workerData, an IPC channel) at load, so it is only parsed with --check here; its own tests launch it.
-const entryPoints = new Set(walk(SERVER).filter((f) => /\.(js|mts)$/.test(f)).flatMap((f) =>
-    [...fs.readFileSync(f, 'utf8').matchAll(/(?:require|import\.meta)\.resolve\(\s*['"](\.[^'"]+)['"]\s*\)/g)]
-        .map((m) => path.join(path.dirname(f), m[1]))));
+// The literal first argument, whatever follows it (options, a trailing comma) and with comments before it.
+const RESOLVE = /(?:require|import\.meta)\.resolve\(\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)\s*)*['"`](\.[^'"`]+)['"`]/g;
+const resolvedFrom = (file, text) => [...text.matchAll(RESOLVE)].map((m) => path.join(path.dirname(file), m[1]));
+const entryPoints = new Set(walk(SERVER).filter((f) => /\.(js|mts)$/.test(f))
+    .flatMap((f) => resolvedFrom(f, fs.readFileSync(f, 'utf8'))));
+
+test('a worker entry is recognised however its resolve() call is written', () => {
+    const forms = ["require.resolve('./w.mts')", 'require.resolve(\n    "./w.mts",\n)', "require.resolve('./w.mts', { paths: [x] })",
+        "import.meta.resolve(/* the worker */ './w.mts')", 'require.resolve(// the worker\n`./w.mts`)'];
+    for (const form of forms) assert.deepEqual(resolvedFrom(path.join(SERVER, 'services/a.js'), form), [path.join(SERVER, 'services/w.mts')], form);
+});
 
 test('every server TypeScript library module loads from CommonJS with no warning', () => {
     const libraries = tsModules.filter((f) => !entryPoints.has(f));

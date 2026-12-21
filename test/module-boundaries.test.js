@@ -77,13 +77,18 @@ test('the playback core loads no Sport module, recording rule or router', () => 
 });
 
 test('the rules still hold when a core module becomes TypeScript (a renamed root guards as before)', () => {
+    // A self-contained fixture (not a copy of server/, so it holds whichever files later convert): the core as stubs,
+    // streamCoordinator converted, with an import the rules forbid.
     const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-boundaries-'));
+    const put = (rel, text = '') => { fs.mkdirSync(path.dirname(path.join(copy, rel)), { recursive: true }); fs.writeFileSync(path.join(copy, rel), text); };
     try {
-        fs.cpSync(SERVER, copy, { recursive: true });
-        const js = path.join(copy, 'services/streamCoordinator.js');
-        fs.renameSync(js, js.replace(/\.js$/, '.mts'));
-        fs.appendFileSync(js.replace(/\.js$/, '.mts'), "\nimport sportsDashboard from './sportsDashboard.js';\n");
-        assert.ok(coreViolations(graph(copy)).includes('services/streamCoordinator reaches services/sportsDashboard'));
+        for (const id of CORE_IDS) if (id !== 'services/streamCoordinator') put(`${id}.js`, 'module.exports = {};\n');
+        put('services/streamCoordinator.mts', "import sportsDashboard from './sportsDashboard.js';\nexport const x = sportsDashboard;\n");
+        put('services/sportsDashboard.js', 'module.exports = {};\n');
+        assert.deepEqual(coreViolations(graph(copy)), ['services/streamCoordinator reaches services/sportsDashboard']);
+        put('services/ingest.mts', 'export {};\n');
+        assert.throws(() => graph(copy), /services\/ingest exists twice/);
+        fs.rmSync(path.join(copy, 'services/ingest.mts'));
         fs.rmSync(path.join(copy, 'services/feedLag.js'));
         assert.throws(() => coreViolations(graph(copy)), /services\/feedLag: no such module/);
     } finally { fs.rmSync(copy, { recursive: true, force: true }); }
