@@ -253,6 +253,11 @@ function initSchema() {
     for (const col of ['game_start INTEGER', 'game_league TEXT']) {
         try { db.exec(`ALTER TABLE recording_rules ADD COLUMN ${col}`); } catch (e) { /* already present */ }
     }
+    // #377: when a 'game' rule's game was first seen postponed (null: it is not): the rule waits for the new date
+    // (gameRuleLife.gameRuleSpent). Additive: an older build ignores it.
+    try {
+        db.exec('ALTER TABLE recording_rules ADD COLUMN postponed_at INTEGER');
+    } catch (e) { /* already present */ }
     // #12 (D-42): when someone chose this schedule over the ones it clashes with (null: never chosen).
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN chosen_at INTEGER');

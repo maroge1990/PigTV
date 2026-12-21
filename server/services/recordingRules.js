@@ -91,6 +91,34 @@ async function cancelOffGame(rule) {
 }
 
 /**
+ * #377: a 'game' rule's postponed_at follows what the collector last said of its game: set when first seen postponed,
+ * cleared once the game is on again (or cancelled). A game the collector no longer holds, or whose state it cannot tell,
+ * leaves it: the old date's row is pruned about a week on, the new date's may come months later.
+ */
+function notePostponed(rule, now) {
+    const state = gameStateOf(rule.game_id);
+    const at = state === 'postponed' ? rule.postponed_at ?? now : state === null || state === 'unknown' ? rule.postponed_at ?? null : null;
+    if (at === (rule.postponed_at ?? null)) return;
+    db().prepare('UPDATE recording_rules SET postponed_at = ? WHERE id = ?').run(at, rule.id);
+    rule.postponed_at = at;
+}
+
+/**
+ * #377: a game postponed once its recording had begun (or run, or failed): that schedule recorded nothing of the game, so
+ * the rules' hits on it go, and the new date is booked afresh. A cancelled schedule's hit stays (a viewer said no to the
+ * game), a pending one's too (cancelOffGame's).
+ */
+function releasePostponed(rule) {
+    const hits = db().prepare(`SELECT h.identity, h.schedule_id FROM recording_rule_hits h JOIN scheduled_recordings s ON s.id = h.schedule_id
+        WHERE h.rule_id = ? AND h.identity LIKE 'game:%' AND s.status NOT IN ('scheduled', 'waiting', 'cancelled')`).all(rule.id);
+    for (const h of hits) {
+        if (gameStateOf(h.identity.slice(5)) !== 'postponed') continue;
+        db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND identity = ? AND schedule_id = ?').run(rule.id, h.identity, h.schedule_id);
+        console.log(`[Rules] Rule #${rule.id} ("${rule.match}"): a game was postponed after schedule #${h.schedule_id} began; its new date will be booked`);
+    }
+}
+
+/**
  * #409: an account stopped following a sport or one of its competitions (sportPagePrefs). The bookings its own team
  * rules made there and that have not started are cancelled (the cancel-only path: never a recording under way, never
  * a file), left no longer the rule's and their hits cleared, so following it again books them afresh on the rules'
@@ -835,6 +863,7 @@ function evaluate({ now, fresh = false } = {}) {
         // from its making, which would drop it before the catalogue reaches its game).
         const catalog = new Map(require('./sportsDashboard').store().catalog().map(g => [g.id, g]));
         for (const r of rules.filter(x => x.kind === 'game')) {
+            notePostponed(r, now); // #377: before the check, so a postponed game's rule waits for its new date
             if (gameRuleSpent(r, catalog.get(r.game_id), now)) {
                 db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(r.id);
                 db().prepare('DELETE FROM recording_rules WHERE id = ?').run(r.id);
@@ -849,6 +878,7 @@ function evaluate({ now, fresh = false } = {}) {
         const hit = (ruleId, identity, scheduleId) => hitStmt.run(ruleId, identity, scheduleId, Date.now());
         const priorHit = db().prepare('SELECT schedule_id FROM recording_rule_hits WHERE rule_id = ? AND identity = ?');
         for (const rule of rules) {
+            if (rule.kind === 'game' || rule.kind === 'team') releasePostponed(rule);
             // Codex round 2 on 1.4.3 (medium): the collector says the game is postponed or cancelled: what this rule
             // scheduled and has not started is cancelled (never a viewer's, never a recording under way), and left no
             // longer the rule's with its hits cleared, so a confirmed new slot is scheduled afresh once the game is on again
