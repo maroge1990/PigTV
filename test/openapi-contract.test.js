@@ -235,17 +235,31 @@ test('the committed web inventory is what the scan finds today', () => {
 const ajv = new Ajv2020({ strict: false, allErrors: true, validateFormats: false });
 ajv.addSchema(spec, 'pigtv-openapi');
 const ptr = (s) => s.replace(/~/g, '~0').replace(/\//g, '~1');
-function responseSchema(o, status) {
-    const r = o.op.responses[String(status)];
+// A response with its local references followed to the end (fix check 4: an alias of an alias), and the JSON pointer
+// of where it ends. A reference that leaves the document, points nowhere or loops throws.
+function follow(o, status) {
+    let r = o.op.responses[String(status)];
     if (!r) return null;
-    const resolved = r.$ref ? spec.components.responses[r.$ref.split('/').pop()] : r;
-    const json = resolved.content && resolved.content['application/json'];
-    if (!json) return null;
-    const base = r.$ref ? `#/components/responses/${ptr(r.$ref.split('/').pop())}` : `#/paths/${ptr(o.path)}/${o.method.toLowerCase()}/responses/${status}`;
-    return { schema: json.schema, ref: `pigtv-openapi${base}/content/application~1json/schema` };
+    let base = `#/paths/${ptr(o.path)}/${o.method.toLowerCase()}/responses/${status}`;
+    const seen = new Set();
+    while (r.$ref) {
+        const m = /^#\/components\/responses\/([^/]+)$/.exec(r.$ref);
+        if (!m) throw new Error(`${o.op.operationId} ${status}: unsupported reference ${r.$ref}`);
+        if (seen.has(m[1])) throw new Error(`${o.op.operationId} ${status}: reference loop at ${m[1]}`);
+        seen.add(m[1]);
+        r = spec.components.responses?.[m[1]];
+        if (!r) throw new Error(`${o.op.operationId} ${status}: ${m[1]} is not a response`);
+        base = `#/components/responses/${ptr(m[1])}`;
+    }
+    return { resp: r, base };
 }
-// A response, with a reference to components.responses followed.
-const resolved = (o, status) => { const r = o.op.responses[String(status)]; return r && r.$ref ? spec.components.responses[r.$ref.split('/').pop()] : r; };
+function responseSchema(o, status) {
+    const f = follow(o, status);
+    const json = f && f.resp.content && f.resp.content['application/json'];
+    if (!json) return null;
+    return { schema: json.schema, ref: `pigtv-openapi${f.base}/content/application~1json/schema` };
+}
+const resolved = (o, status) => follow(o, status)?.resp;
 const typed = (schema) => schema && Object.keys(schema).some((k) => !k.startsWith('x-') && k !== 'description');
 
 function examples(dir) {
@@ -278,7 +292,7 @@ test('every JSON answer the Apple app reads is typed', () => {
             if (!/^2/.test(status)) continue;
             const rs = responseSchema(o, status);
             if (rs && !typed(rs.schema)) problems.push(`${o.op.operationId} ${status}`);
-            if (!rs && !resp.content && status !== '204' && !resp['x-pigtv-no-body']) problems.push(`${o.op.operationId} ${status}: no content and not marked bodyless`);
+            if (!rs && !resolved(o, status).content && status !== '204' && !resolved(o, status)['x-pigtv-no-body']) problems.push(`${o.op.operationId} ${status}: no content and not marked bodyless`);
         }
     }
     assert.deepEqual([...new Set(problems)], []);
