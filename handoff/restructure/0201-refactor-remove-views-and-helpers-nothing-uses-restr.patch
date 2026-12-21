@@ -1,0 +1,2410 @@
+From e123e6d3aa97502a8bdd3246a0849b427515eec5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:53:19 +0000
+Subject: [PATCH 201/211] refactor: remove views and helpers nothing uses
+ (restructure phase 0b, part 1)
+
+Declarations that no app code and no test refers to: the pages the redesigns replaced (the Sport banner view, the
+iPhone's sport page, the old iPad Sport home and its tiles, the iPad recordings page of 1.11.0, the pinned page header
+and its pills), and small unused helpers. No screen changes.
+
+Tests: GuideDayStripTests.testTheLastPillModifierKeepsThePillsIdentity read a modifier nothing applied and goes with
+it; three source checks no longer list the removed files.
+
+Refs #444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ PigTV/APIClient.swift                   |  10 -
+ PigTV/BrandLayout.swift                 |   4 -
+ PigTV/BrowseModel.swift                 |   6 -
+ PigTV/CricketPageView.swift             |  88 -----
+ PigTV/GuideHeadings.swift               |   5 -
+ PigTV/PadPlayerModel.swift              |   1 -
+ PigTV/PigBackDeploy.swift               |  31 --
+ PigTV/PigMotion.swift                   |  11 -
+ PigTV/PigRootHeader.swift               | 204 -----------
+ PigTV/PlayerShared.swift                |  15 +-
+ PigTV/RecordingResume.swift             |   6 -
+ PigTV/RecordingsPad.swift               | 286 ----------------
+ PigTV/SportBanner.swift                 | 238 -------------
+ PigTV/SportFrontBannerRules.swift       |   4 -
+ PigTV/SportFrontPadPage.swift           | 435 ------------------------
+ PigTV/SportFrontPhonePage.swift         |  65 ----
+ PigTV/SportGameCard.swift               |   2 -
+ PigTV/SportHoldMenu.swift               |   3 -
+ PigTV/SportHomeCards.swift              |  26 --
+ PigTV/SportHomePage.swift               |  22 --
+ PigTV/SportMetrics.swift                |   2 -
+ PigTV/SportPadPageLayout.swift          |   1 -
+ PigTV/SportPages.swift                  |   2 -
+ PigTV/SportPhonePage.swift              | 341 -------------------
+ PigTV/SportPlaceholders.swift           |  29 --
+ PigTV/SportSkeletonModels.swift         |   4 -
+ PigTVTests/BrandRulesTests.swift        |   4 +-
+ PigTVTests/GuideDayStripTests.swift     |  14 -
+ PigTVTests/PigPopUpStructureTests.swift |   2 +-
+ PigTVTests/PigRootPillWidthTests.swift  |   2 +-
+ 30 files changed, 7 insertions(+), 1856 deletions(-)
+
+diff --git a/PigTV/APIClient.swift b/PigTV/APIClient.swift
+index 8787318..43883e6 100644
+--- a/PigTV/APIClient.swift
++++ b/PigTV/APIClient.swift
+@@ -550,10 +550,6 @@ final class APIClient {
+     private nonisolated static func onMainThread() -> Bool { Thread.isMainThread }
+     #endif
+ 
+-    func guidePage(query: [URLQueryItem]) async throws -> GuidePage {
+-        try await sizedGuidePage(query: query).page
+-    }
+-
+     /// A guide page and its body's size in bytes as received (after any transfer decoding): the speed figures'
+     /// `firstPageBytes` (#360/#361, GuidePerf).
+     func sizedGuidePage(query: [URLQueryItem]) async throws -> (page: GuidePage, bytes: Int) {
+@@ -639,12 +635,6 @@ final class APIClient {
+         return max(0, http.expectedContentLength)
+     }
+ 
+-    /// "bytes 0-0/12345" → 12345.
+-    nonisolated static func totalSize(contentRange: String?) -> Int64? {
+-        guard let contentRange, let slash = contentRange.lastIndex(of: "/") else { return nil }
+-        return Int64(contentRange[contentRange.index(after: slash)...].trimmingCharacters(in: .whitespaces))
+-    }
+-
+     /// #374: which saved credential this client signs in with (a hash, never the token): the offline downloads are shown
+     /// only while the saved sign-in is still the one their owner was recorded with (Codex sign-off of 412, H2).
+     var credentialFingerprint: String? { token.map(Self.fingerprint(token:)) }
+diff --git a/PigTV/BrandLayout.swift b/PigTV/BrandLayout.swift
+index 3032578..7e1719d 100644
+--- a/PigTV/BrandLayout.swift
++++ b/PigTV/BrandLayout.swift
+@@ -44,10 +44,6 @@ nonisolated enum BrandLayout {
+     nonisolated struct LockupGeometry: Sendable {
+         let canvas: CGSize
+         let pigInk: CGRect
+-        /// How far the canvas centre is from the pig's centre, in units of the pig's ink width (to centre the pig).
+-        var canvasCentreFromPig: CGPoint {
+-            CGPoint(x: (canvas.width / 2 - pigInk.midX) / pigInk.width, y: (canvas.height / 2 - pigInk.midY) / pigInk.width)
+-        }
+     }
+     static func lockup(_ kind: LockupKind) -> LockupGeometry {
+         switch kind {
+diff --git a/PigTV/BrowseModel.swift b/PigTV/BrowseModel.swift
+index 81f12e2..6d61f45 100644
+--- a/PigTV/BrowseModel.swift
++++ b/PigTV/BrowseModel.swift
+@@ -933,8 +933,6 @@ final class BrowseModel: ObservableObject {
+     var eventPagesEnabled: Bool { client.info?.features.sportPageEvents == true }
+     /// C-R (#21, D-39): the Sport front page (the Sport tab).
+     private(set) lazy var sportFront = SportFrontModel(client: client)
+-    /// C-Z (#21): the front page's banners, only with the server's `sportFrontBanners` flag.
+-    var sportFrontBannersEnabled: Bool { client.info?.features.sportFrontBanners == true }
+     /// #232: the minute pass has asked for the account's Hide scores for the Top Shelf this session (`AppFreshness`).
+     var topShelfPreferencesAsked = false
+     /// #214: the Sport tab's pushed sport pages (the tab bar returns it to the front page).
+@@ -2351,10 +2349,6 @@ final class BrowseModel: ObservableObject {
+         }
+     }
+ 
+-    func detectAds(_ item: Recording) async {
+-        await mutate("recordings/\(item.id)/detect-ads", method: "POST", success: "Commercial-break analysis queued.")
+-    }
+-
+     private func mutate(_ path: String, method: String, success: String) async {
+         guard !mutationBusy else { return }
+         mutationBusy = true
+diff --git a/PigTV/CricketPageView.swift b/PigTV/CricketPageView.swift
+index eae55d4..8acb38b 100644
+--- a/PigTV/CricketPageView.swift
++++ b/PigTV/CricketPageView.swift
+@@ -411,94 +411,6 @@ struct CricketPageView: View {
+         .accessibilityIdentifier("cricket.other.\(other.id)")
+     }
+ 
+-    @ViewBuilder
+-    private func legacyScoped(_ page: CricketLeagueFilter.Scoped, scope: CricketLeagueScope, now: Date, spoilerFree: Bool) -> some View {
+-        let label = SportLabels.label(scope.league, in: scope.labels)
+-        if let lead = page.lead {
+-            SportColumns.layout(narrow: !wide, spacing: CricketMetrics.columnGap).callAsFunction {
+-                VStack(alignment: .leading, spacing: PigSpacing.m) {
+-                    // B2: "1st Test · Perth" with the series line quieter after it ("NZ lead by 31 · 7 wickets left").
+-                    // #211: the whole line (it wraps to a second line rather than cutting the series words).
+-                    HStack(alignment: .firstTextBaseline, spacing: PigSpacing.m) {
+-                        Text([lead.label ?? lead.competition ?? label, lead.venue].compactMap { $0 }.joined(separator: " · "))
+-                            .font(SportB2Metrics.moduleTitle).lineLimit(1).layoutPriority(1)
+-                            .accessibilityAddTraits(.isHeader)
+-                            .accessibilityIdentifier("cricket.lead.title")
+-                        if !spoilerFree, let series = lead.seriesLine {
+-                            Text(series).font(SportB2Metrics.moduleNote).foregroundStyle(.secondary)
+-                                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+-                        }
+-                        pill(lead, now: now).fixedSize()
+-                    }
+-                    scoreboard(lead, spoilerFree: spoilerFree)
+-                    days(lead, now: now)
+-                    actions(lead, now: now)
+-                }
+-                .frame(maxWidth: .infinity, alignment: .topLeading)
+-                if let series = page.series, !series.matches.isEmpty {
+-                    seriesPanel(series, lead: lead, now: now, spoilerFree: spoilerFree)
+-                        .sportSideWidth(CricketMetrics.sideWidth, narrow: !wide)
+-                }
+-            }
+-            .accessibilityElement(children: .contain)
+-            .accessibilityIdentifier("cricket.lead.\(lead.id)")
+-        }
+-        if !page.mine.isEmpty {
+-            // B2: the league's other matches as rows, 52 pt below the scoreboard and tour.
+-            alsoToday(page.lead == nil ? label : "Also today", page.mine, now: now)
+-                .padding(.top, page.lead == nil ? 0 : SportB2Metrics.sectionGap - CricketMetrics.spacing)
+-        }
+-        if page.isEmpty {
+-            if let fallback { fallback } else { nothingOn }
+-        }
+-    }
+-
+-    /// B2: the matches as two-line rows (teams and scores, then the status and channel), three cards across on the
+-    /// television, two on an iPad, one on the iPhone.
+-    private func alsoToday(_ title: String, _ list: [CricketOther], now: Date) -> some View {
+-        let columns = SportPageLayout.split(list, columns: compact ? 1 : wide ? 3 : 2)
+-        return VStack(alignment: .leading, spacing: PigSpacing.m) {
+-            SportModuleTitle(title: title, note: competitions(list))
+-            HStack(alignment: .top, spacing: SportB2Metrics.rowGap) {
+-                ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+-                    SportRowsCard {
+-                        ForEach(Array(column.enumerated()), id: \.element.id) { offset, other in
+-                            if offset > 0 { Divider().overlay(Color.pigBorder) }
+-                            otherRow(other, now: now)
+-                        }
+-                    }
+-                }
+-                // Fewer matches than columns: the cards keep their width.
+-                ForEach(0..<max(0, (compact ? 1 : wide ? 3 : 2) - columns.count), id: \.self) { _ in
+-                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1).accessibilityHidden(true)
+-                }
+-            }
+-            .tvFocusSection()
+-        }
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("cricket.alsoToday")
+-    }
+-
+-    private func otherRow(_ other: CricketOther, now: Date) -> some View {
+-        let event = CricketPageText.event(other)
+-        let live = other.status == .live
+-        let sides = other.teams.enumerated().map { index, team in
+-            SportRowSide(name: team.name, logo: team.logo, score: index < other.scores.count ? other.scores[index] : nil,
+-                         followed: isFollowed(team.name))
+-        }
+-        let status = SportRowStatus(text: live ? (other.line ?? CricketPageText.otherStatus(other, now: now))
+-                                        : CricketPageText.otherStatus(other, now: now),
+-                                    live: live, dim: other.status == .done,
+-                                    detail: event.best?.name ?? (other.status == .done ? nil : "Not in guide yet"))
+-        return Button { select(other) } label: {
+-            SportGameRowLabel(sides: sides, league: "Cricket", status: status, client: browse.client)
+-        }
+-        .sportRowButton()
+-        // #345: the game cards' hold menu (Watch another channel, RECORD, Remind me), while it is not over.
+-        .contextMenu { if other.status != .done { SportCardMenu(flow: flow, game: nil, event: event, card: other.card) } }
+-        .accessibilityIdentifier("cricket.other.\(other.id)")
+-    }
+-
+     /// The lead's teams with their innings in columns and the open innings' overs (V2-Cricket-1); spoiler-free: the teams.
+     private func scoreboard(_ lead: CricketLead, spoilerFree: Bool) -> some View {
+         let board = CricketPageText.scoreboard(lead)
+diff --git a/PigTV/GuideHeadings.swift b/PigTV/GuideHeadings.swift
+index 78c9e3e..4d8ddb8 100644
+--- a/PigTV/GuideHeadings.swift
++++ b/PigTV/GuideHeadings.swift
+@@ -73,11 +73,6 @@ nonisolated enum GuideHeading {
+         channels.filter { !isHeading($0) }
+     }
+ 
+-    /// A letter (any script) or a digit (any numeral).
+-    static func hasLetterOrDigit(_ text: String) -> Bool {
+-        text.unicodeScalars.contains(where: isLetterOrDigit)
+-    }
+-
+     private static func isLetterOrDigit(_ scalar: Unicode.Scalar) -> Bool {
+         scalar.properties.isAlphabetic || scalar.properties.numericType != nil
+     }
+diff --git a/PigTV/PadPlayerModel.swift b/PigTV/PadPlayerModel.swift
+index 45b53f4..2960399 100644
+--- a/PigTV/PadPlayerModel.swift
++++ b/PigTV/PadPlayerModel.swift
+@@ -89,7 +89,6 @@ nonisolated enum PadPlayerLayout {
+ 
+     /// Top and height of the identity's block (the teams and score, or the artwork and its words).
+     static let identityTop: CGFloat = 16
+-    static func identityHeight(_ orientation: Orientation) -> CGFloat { orientation == .landscape ? 96 : 92 }
+     /// The live sport identity: logos 56, the score 48 heavy, the red dot and clock 13 semibold under it, names 20 bold.
+     static let logo: CGFloat = 56
+     static let score: CGFloat = 48
+diff --git a/PigTV/PigBackDeploy.swift b/PigTV/PigBackDeploy.swift
+index 8271870..4e33a56 100644
+--- a/PigTV/PigBackDeploy.swift
++++ b/PigTV/PigBackDeploy.swift
+@@ -34,37 +34,6 @@ extension View {
+             background(.regularMaterial, in: shape)
+         }
+     }
+-
+-    /// On a vertical ScrollView: calls `action` with `isPast(scrolled)` as it changes, where `scrolled` is how far the
+-    /// content has moved up from where it rests. iOS 18+ (and tvOS) read the scroll geometry; iOS 17 reads the probe
+-    /// that the scroll's content carries (`pigScrollProbe()`), which must be at the content's resting top.
+-    @ViewBuilder
+-    func onScrollPast(_ isPast: @escaping (CGFloat) -> Bool, action: @escaping (Bool) -> Void) -> some View {
+-        if #available(iOS 18.0, *) {
+-            onScrollGeometryChange(for: Bool.self) { isPast($0.contentOffset.y + $0.contentInsets.top) } action: { _, past in action(past) }
+-        } else {
+-            coordinateSpace(name: PigScrollProbe.space)
+-                .backgroundPreferenceValue(PigScrollProbe.Key.self) { top in
+-                    Color.clear.onChange(of: top.map { isPast(PigScrollProbe.scrolled(probeTop: $0)) } ?? false, initial: true) { _, past in
+-                        action(past)
+-                    }
+-                }
+-        }
+-    }
+-
+-    /// iOS 17's half of `onScrollPast`: put on the scroll's content, at its resting top. Nothing on iOS 18+.
+-    @ViewBuilder
+-    func pigScrollProbe() -> some View {
+-        if #available(iOS 18.0, *) {
+-            self
+-        } else {
+-            background(alignment: .top) {
+-                GeometryReader { proxy in
+-                    Color.clear.preference(key: PigScrollProbe.Key.self, value: proxy.frame(in: .named(PigScrollProbe.space)).minY)
+-                }
+-            }
+-        }
+-    }
+ }
+ 
+ /// iOS 17's scroll offset: a probe at the content's top, measured in the ScrollView's own frame.
+diff --git a/PigTV/PigMotion.swift b/PigTV/PigMotion.swift
+index 6f67397..3afec78 100644
+--- a/PigTV/PigMotion.swift
++++ b/PigTV/PigMotion.swift
+@@ -25,9 +25,6 @@ nonisolated enum PigMotion {
+     /// curve (0.3 s, ease-out, no bounce). The stack's rise and fall are `playerRise`.
+     static let playerDuration: Double = 0.3
+     static var player: Animation { .easeOut(duration: playerDuration) }
+-    /// The switcher's section change: `player`, or the standard fade under Reduce Motion (its transitions are fades
+-    /// there).
+-    static func playerStack(reduceMotion: Bool) -> Animation { reduceMotion ? standard : player }
+ 
+     /// 1.4.3 (item 17, Mark 13 Dec): the stack's rise and fall at about a row's speed. They used `player` (one row step,
+     /// one pitch in 0.3 s) to carry the whole stack past the screen's bottom edge, several pitches, so the close read as a
+@@ -54,14 +51,6 @@ nonisolated enum PigMotion {
+         reduceMotion ? .opacity : .offset(y: PlayerSwitcherLayout.riseDistance(game: game))
+     }
+ 
+-    /// A section change: Right pushes the old rows out to the left and brings the new ones in from the right; Left mirrors
+-    /// it. A fade under Reduce Motion.
+-    static func push(forward: Bool, reduceMotion: Bool) -> AnyTransition {
+-        if reduceMotion { return .opacity }
+-        return .asymmetric(insertion: .move(edge: forward ? .trailing : .leading),
+-                           removal: .move(edge: forward ? .leading : .trailing))
+-    }
+-
+     /// The animation for a change, or none: under Reduce Motion a change that moves or scales has none (a fade keeps
+     /// the standard animation, which moves nothing).
+     static func animation(moves: Bool, momentum: Bool = false, glide: Bool = false, reduceMotion: Bool) -> Animation? {
+diff --git a/PigTV/PigRootHeader.swift b/PigTV/PigRootHeader.swift
+index 641ed46..a559e45 100644
+--- a/PigTV/PigRootHeader.swift
++++ b/PigTV/PigRootHeader.swift
+@@ -68,136 +68,6 @@ struct PigRootPillStyle: ButtonStyle {
+     }
+ }
+ 
+-/// The trailing Search pill (D-66: Search from every tab root but Settings).
+-struct PigRootSearchPill: View {
+-    @Environment(\.pigOpenSearch) private var openSearch
+-    #if os(tvOS)
+-    /// #377: the header's hold on the pill's focus, so Right from the last pill can land here.
+-    var focus: FocusState<Bool>.Binding
+-    #endif
+-
+-    var body: some View {
+-        if let openSearch {
+-            Button { openSearch() } label: {
+-                HStack(spacing: PigSpacing.s) {
+-                    Image(systemName: "magnifyingglass")
+-                    Text("Search")
+-                }
+-                .frame(minWidth: PigRootHeaderMetrics.searchWidth - 2 * PigRootHeaderMetrics.pillPadding)
+-            }
+-            .buttonStyle(PigRootPillStyle())
+-            .fixedSize()
+-            .accessibilityIdentifier("page.header.search")
+-            #if os(tvOS)
+-            .focused(focus)
+-            #endif
+-        }
+-    }
+-}
+-
+-/// F1 B: the tab root's header. `pills` are the page's filters (PigRootPillStyle buttons); `trailing` anything else
+-/// the page puts before Search (the Sport front's scores chip).
+-struct PigRootHeader<Pills: View, Trailing: View>: View {
+-    let title: String
+-    var subtitle: Text? = nil
+-    /// Settings has no Search pill (README departure 3).
+-    var search: Bool = true
+-    @ViewBuilder var pills: Pills
+-    @ViewBuilder var trailing: Trailing
+-    #if os(tvOS)
+-    @FocusState private var searchFocused: Bool
+-    /// The page's own hold on the Search pill's focus (`searchFocus(_:)`), else the header's.
+-    var pageSearchFocus: FocusState<Bool>.Binding? = nil
+-    private var searchBinding: FocusState<Bool>.Binding { pageSearchFocus ?? $searchFocused }
+-
+-    /// Moves focus to the Search pill (nil when the header has none).
+-    private var focusSearch: (@MainActor () -> Void)? {
+-        guard search else { return nil }
+-        let focus = searchBinding
+-        return { focus.wrappedValue = true }
+-    }
+-
+-    /// The page watches (and can set) the Search pill's focus: the Guide claims its grid once a pop has put focus back
+-    /// on Search.
+-    func searchFocus(_ binding: FocusState<Bool>.Binding) -> Self {
+-        var copy = self
+-        copy.pageSearchFocus = binding
+-        return copy
+-    }
+-
+-    /// The pill row's width, for a page that shows only the pills that fit in two rows (`PigRootPillFlow.cut`).
+-    var pageRowWidth: Binding<CGFloat>? = nil
+-
+-    /// #377: the page reads the pill row's width (the Guide cuts its categories to two rows and a More pill).
+-    func pillRowWidth(_ binding: Binding<CGFloat>) -> Self {
+-        var copy = self
+-        copy.pageRowWidth = binding
+-        return copy
+-    }
+-    #endif
+-
+-    var body: some View {
+-        // #377: everything is centred on the pills' first row (`pigRootFirstRow`), so when the pills wrap their further
+-        // rows grow the header downwards (the page below it moves down); with one row the header is as before.
+-        HStack(alignment: .pigRootFirstRow, spacing: PigRootHeaderMetrics.gap) {
+-            HStack(alignment: .pigRootFirstRow, spacing: PigRootHeaderMetrics.gap) {
+-            // Build 2 (D4): the splash lands on the tab view's corner pig (PigCornerMark), not here.
+-            PigBrandMark(width: PigRootHeaderMetrics.markWidth, height: PigRootHeaderMetrics.markHeight)
+-            Text(title).font(.system(size: PigRootHeaderMetrics.titleSize, weight: .bold)).lineLimit(1)
+-                .fixedSize()
+-                .accessibilityAddTraits(.isHeader)
+-                .accessibilityIdentifier("page.header.title")
+-            if let subtitle {
+-                subtitle.font(.system(size: PigType.body)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+-            }
+-            #if os(tvOS)
+-            PigRootPillRow(width: pageRowWidth) { pills }
+-                .alignmentGuide(.pigRootFirstRow) { _ in PigRootHeaderMetrics.pillHeight / 2 }
+-                .focusSection()
+-                // #377: the page marks its last pill with `pigRootLastPill(_:)`, which sends Right to Search.
+-                .environment(\.pigFocusRootSearch, focusSearch)
+-            #else
+-            HStack(spacing: PigRootHeaderMetrics.pillSpacing) { pills }.fixedSize(horizontal: true, vertical: false)
+-            #endif
+-            }
+-            #if os(tvOS)
+-            // The pig, the title and the pills are one section: Up from anything under the pig and the title (the
+-            // Guide's Now chip) enters the pills instead of jumping to the tab bar. Search stays outside it, so Left
+-            // from Search still reaches the pills.
+-            .focusSection()
+-            #endif
+-            Spacer(minLength: 0)
+-            trailing
+-            #if os(tvOS)
+-            if search { PigRootSearchPill(focus: searchBinding) }
+-            #else
+-            if search { PigRootSearchPill() }
+-            #endif
+-        }
+-        .frame(minHeight: PigRootHeaderMetrics.rowHeight, alignment: .top)
+-    }
+-}
+-
+-extension VerticalAlignment {
+-    /// #377: the middle of the root header's first row (the pills' first row when they wrap; else each view's centre).
+-    nonisolated private enum PigRootFirstRow: AlignmentID {
+-        static func defaultValue(in d: ViewDimensions) -> CGFloat { d[VerticalAlignment.center] }
+-    }
+-    static let pigRootFirstRow = VerticalAlignment(PigRootFirstRow.self)
+-}
+-
+-extension PigRootHeader where Trailing == EmptyView {
+-    init(title: String, subtitle: Text? = nil, search: Bool = true, @ViewBuilder pills: () -> Pills) {
+-        self.init(title: title, subtitle: subtitle, search: search, pills: pills) { EmptyView() }
+-    }
+-}
+-
+-extension PigRootHeader where Pills == EmptyView, Trailing == EmptyView {
+-    init(title: String, subtitle: Text? = nil, search: Bool = true) {
+-        self.init(title: title, subtitle: subtitle, search: search, pills: { EmptyView() }) { EmptyView() }
+-    }
+-}
+-
+ /// #377: the header pills' flow: left to right, `spacing` apart, onto a further row (`spacing` below) when the next pill
+ /// does not fit the row's `width`. A pill wider than the row is capped at its width (its label ends in an ellipsis).
+ /// Nothing is clipped, slid or hidden: the tvOS focus engine would not move to or from a pill partly clipped or slid
+@@ -260,43 +130,6 @@ nonisolated enum PigRootPillFlow {
+ }
+ 
+ #if os(tvOS)
+-/// The flow as a SwiftUI layout (PigRootPillFlow does the arithmetic).
+-struct PigRootPillFlowLayout: Layout {
+-    var spacing: CGFloat
+-
+-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+-        return PigRootPillFlow.size(of: PigRootPillFlow.frames(sizes, width: proposal.width, spacing: spacing))
+-    }
+-
+-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+-        let frames = PigRootPillFlow.frames(sizes, width: proposal.width ?? bounds.width, spacing: spacing)
+-        for (subview, frame) in zip(subviews, frames) {
+-            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), anchor: .topLeading,
+-                          proposal: ProposedViewSize(width: frame.width, height: frame.height))
+-        }
+-    }
+-}
+-
+-/// #377: the header's pills, as wide as the header leaves them, wrapping onto further rows when they do not fit (left
+-/// aligned, the pill spacing across and down). Not a ScrollView: with the Guide's pills inside a horizontal ScrollView
+-/// (468) the focus engine found nothing above or beside them, so Up from a pill never reached the tab bar, Left from
+-/// Search never reached the pills and Down from the tab bar passed over them (every ScrollView setup tried).
+-/// Wrapped, the pills are a grid to the focus engine: Up and Down move between the rows, Right and Left along a row (Right
+-/// at the end of the top row goes on to Search, Left at the start of a row stays), so every pill is reachable.
+-/// The rows are not bounded here: a page with many pills shows two rows and a More pill (`PigRootPillFlow.cut`), reading
+-/// the row's width through `width`.
+-struct PigRootPillRow<Pills: View>: View {
+-    var width: Binding<CGFloat>? = nil
+-    @ViewBuilder var pills: Pills
+-
+-    var body: some View {
+-        PigRootPillFlowLayout(spacing: PigRootHeaderMetrics.pillSpacing) { pills }
+-            .frame(maxWidth: .infinity, alignment: .leading)
+-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width?.wrappedValue = $0 }
+-    }
+-}
+ 
+ extension PigRootPillFlow {
+     /// A header pill's size for `title` (26 pt, bold when chosen; the pill's padding each side), for the page's cut.
+@@ -309,41 +142,4 @@ extension PigRootPillFlow {
+     }
+ }
+ 
+-private struct PigFocusRootSearchKey: EnvironmentKey {
+-    static let defaultValue: (@MainActor () -> Void)? = nil
+-}
+-
+-extension EnvironmentValues {
+-    /// #377: moves focus to the root header's Search pill (PigRootHeader sets it on its pills; nil without Search).
+-    var pigFocusRootSearch: (@MainActor () -> Void)? {
+-        get { self[PigFocusRootSearchKey.self] }
+-        set { self[PigFocusRootSearchKey.self] = newValue }
+-    }
+-}
+-
+-/// #377: on the page's last header pill, Right moves to the header's Search pill. The pills are a focus section of their
+-/// own and Search is outside it, so the focus engine alone sent Right from the last pill to the tab bar.
+-/// Every pill carries the handler, so a pill keeps its view identity when it becomes or stops being the last one (the
+-/// categories arriving while Favourites is focused); a branch here replaced the button and could drop focus. The handler
+-/// runs only for the focused pill, and only the last one acts on it: the others keep the engine's Right to the next pill.
+-private struct PigRootLastPill: ViewModifier {
+-    let isLast: Bool
+-    /// A17: a pill in a strip under the header (the TV Guide's categories): Up moves to Search too. Search sits at the
+-    /// header's right end with nothing focusable above the strip's pills, so the engine alone sent Up to the tab bar.
+-    var upToSearch = false
+-    @Environment(\.pigFocusRootSearch) private var focusSearch
+-    func body(content: Content) -> some View {
+-        content.onMoveCommand { direction in
+-            if isLast, direction == .right { focusSearch?() }
+-            if upToSearch, direction == .up { focusSearch?() }
+-        }
+-    }
+-}
+-
+-extension View {
+-    /// On a root header pill: `isLast` marks the page's last one (see PigRootLastPill).
+-    func pigRootLastPill(_ isLast: Bool, upToSearch: Bool = false) -> some View {
+-        modifier(PigRootLastPill(isLast: isLast, upToSearch: upToSearch))
+-    }
+-}
+ #endif
+diff --git a/PigTV/PlayerShared.swift b/PigTV/PlayerShared.swift
+index ea4a3e0..c5a3658 100644
+--- a/PigTV/PlayerShared.swift
++++ b/PigTV/PlayerShared.swift
+@@ -7,27 +7,21 @@ import SwiftUI
+ 
+ enum PlayerMetrics {
+     #if os(tvOS)
+-    static let tuningLogo = CGSize(width: 200, height: 110)
+     // Brand 1.8 §15 (#279): no text under 23 pt on the television (rowIcon is a symbol).
+-    static let tuningName: CGFloat = 24, tuningTitle: CGFloat = 32, tuningDetail: CGFloat = 23
+-    static let tuningNext: CGFloat = 23, tuningBar: CGFloat = 360, tuningPadding: CGFloat = 48, tuningWidth: CGFloat = 720
++    static let tuningNext: CGFloat = 23, tuningPadding: CGFloat = 48, tuningWidth: CGFloat = 720
+     static let rowLogo = CGSize(width: 120, height: 66)
+     static let rowName: CGFloat = 23, rowNumber: CGFloat = 23, rowTitle: CGFloat = 24, rowIcon: CGFloat = 16
+     static let rowPadding = CGSize(width: 16, height: 10), rowRadius = PigRadius.compact, rowBar: CGFloat = 4
+     /// #334: a live game row's score bug, in fixed columns (badge, team code, score) so the divider after it is at the
+     /// same x on every row.
+-    static let gameBadge: CGFloat = 28, gameCode: CGFloat = 72, gameScore: CGFloat = 52, gameDivider: CGFloat = 2
++    static let gameBadge: CGFloat = 28
+     #else
+-    static let tuningLogo = CGSize(width: 150, height: 84)
+-    static let tuningName: CGFloat = 17, tuningTitle: CGFloat = 22, tuningDetail: CGFloat = 14
+-    static let tuningNext: CGFloat = 13, tuningBar: CGFloat = 260, tuningPadding: CGFloat = 28, tuningWidth: CGFloat = 440
++    static let tuningNext: CGFloat = 13, tuningPadding: CGFloat = 28, tuningWidth: CGFloat = 440
+     static let rowLogo = CGSize(width: 92, height: 52)
+     static let rowName: CGFloat = 14, rowNumber: CGFloat = 12, rowTitle: CGFloat = 17, rowIcon: CGFloat = 13
+     static let rowPadding = CGSize(width: 12, height: 8), rowRadius = PigRadius.compact, rowBar: CGFloat = 3
+-    static let gameBadge: CGFloat = 20, gameCode: CGFloat = 44, gameScore: CGFloat = 32, gameDivider: CGFloat = 1
++    static let gameBadge: CGFloat = 20
+     #endif
+-    /// The score bug's width: its three columns and the two gaps between them.
+-    static var gameBug: CGFloat { gameBadge + gameCode + gameScore + 2 * PigSpacing.s }
+ }
+ 
+ /// Pure text and numbers for the player's overlays (tested in
+@@ -607,7 +601,6 @@ nonisolated enum PlayerGames {
+     static let header = "Live games"
+     static let channelsHeader = "Channels"
+     static let noOthers = "No other games live"
+-    static let recordingTag = "Recording"
+ 
+     /// A game picked from the list is no longer on air on its channel.
+     static func notOnAir(_ title: String) -> String { "\(title) isn’t on air now" }
+diff --git a/PigTV/RecordingResume.swift b/PigTV/RecordingResume.swift
+index f41673d..4bf6eee 100644
+--- a/PigTV/RecordingResume.swift
++++ b/PigTV/RecordingResume.swift
+@@ -141,12 +141,6 @@ extension APIClient {
+         else { return false }
+         return (200..<300).contains(reply.status)
+     }
+-
+-    /// Fire-and-forget by design: failures are ignored, the server decides `watched`.
+-    func saveRecordingPosition(id: Int, seconds: Double) async {
+-        guard RecordingResume.shouldSave(seconds) else { return }
+-        _ = try? await response("recordings/\(id)/position", method: "PUT", body: PositionBody(position_sec: seconds), timeout: 8)
+-    }
+ }
+ 
+ /// #17: "Play from live" on a recording being made: where it joins its playlist. The last seekable range's end, less the
+diff --git a/PigTV/RecordingsPad.swift b/PigTV/RecordingsPad.swift
+index 96ca60c..4d7bb75 100644
+--- a/PigTV/RecordingsPad.swift
++++ b/PigTV/RecordingsPad.swift
+@@ -11,9 +11,6 @@ import SwiftUI
+ // RecordingsPadTests).
+ 
+ nonisolated enum RecordingsPad {
+-    static let continueTitle = "Continue"
+-    static let latestTitle = "Latest"
+-    static let comingUpTitle = "Coming up"
+ 
+     /// R1: the part-watched recordings, newest first (a recording is part-watched while it has a resume point and is not
+     /// marked watched, so Watched and Unwatched both take it out: R5).
+@@ -52,10 +49,6 @@ nonisolated enum RecordingsPad {
+         case .done: "Downloaded"
+         }
+     }
+-
+-    /// R4: "All 12 recordings", "All 1 recording" (the link adds its "›").
+-    static func allRecordings(_ count: Int) -> String? { RecordingsTV.allRecordingsTitle(count) }
+-    static func allScheduled(_ count: Int) -> String? { RecordingsTV.allScheduledTitle(count) }
+ }
+ 
+ /// R3: where the page's parts go, in the window's points (A3: the content starts at y 100 (1.11.1 R1; 80 before) under the tab line).
+@@ -179,249 +172,6 @@ private enum RecordingsPadType {
+     static let bar: CGFloat = 4
+ }
+ 
+-/// What the page shows (RecordingsView decides; this view only draws).
+-struct RecordingsPadPage: View {
+-    let state: PageState
+-    let continuing: [Recording]
+-    let latest: [Recording]
+-    let total: Int
+-    let comingUp: [ScheduledRecording]
+-    let comingUpEmpty: String
+-    let progress: (Recording) -> RecordingProgress
+-    let teams: (Recording) -> [RecordTeam]?
+-    let league: (Recording) -> String?
+-    let client: APIClient
+-    /// Downloads on this device (R4's link style, top-right on Continue's or Latest's label line).
+-    let showsDownloads: Bool
+-    let open: (Recording) -> Void
+-    let openAll: () -> Void
+-    let openScheduled: () -> Void
+-    let openDownloads: () -> Void
+-    let openGuide: () -> Void
+-    let retry: () async -> Void
+-    var schedule: RefreshSchedule? = nil
+-    /// Codex r2: a failed delete or cancel (or another action's words), on the page under the tab line.
+-    var message: String? = nil
+-
+-    var body: some View {
+-        GeometryReader { outer in
+-            GeometryReader { proxy in
+-                page(size: proxy.size, bottomInset: outer.safeAreaInsets.bottom)
+-            }
+-            // A3: the page lays itself out in the window's points; the tab bar floats over its top.
+-            .ignoresSafeArea()
+-        }
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("recordings.pad")
+-    }
+-
+-    @ViewBuilder
+-    private func page(size: CGSize, bottomInset: Double) -> some View {
+-        // Codex r2 check: a failed action shows under the stale notice too (each takes a 44 pt line).
+-        let staleLine: Double = state.isStale ? 44 : 0
+-        let notice: Double = staleLine + (message != nil ? 44 : 0)
+-        let layout = RecordingsPadLayout.make(width: size.width, height: size.height, continuing: continuing.count,
+-                                              latest: latest.count, comingUp: comingUp.count, notice: notice,
+-                                              total: total, bottomInset: bottomInset)
+-        ZStack(alignment: .topLeading) {
+-            switch state {
+-            case .loading:
+-                RecordingsPlaceholder().padding(.top, PadMetrics.contentTop)
+-            case .failed(let failure):
+-                PigErrorState(failure: failure, retry: retry, identifier: "recordings.error", schedule: schedule)
+-                    .pigStateFillsPage()
+-                    .padding(.top, PadMetrics.contentTop)
+-            case .empty, .emptyStale:
+-                // Codex r1 (low): Coming up keeps its own place: column three in landscape, the full width upright.
+-                // Codex r2 (high): the empty words take only the room Coming up leaves, so Scheduled stays on screen:
+-                // beside them in column three in landscape, under them upright.
+-                let empty = RecordingsEmpty(openGuide: openGuide)
+-                    .frame(maxWidth: .infinity)
+-                    .frame(height: CGFloat(layout.emptyHeight))
+-                if layout.landscape {
+-                    HStack(alignment: .top, spacing: CGFloat(RecordingsPadLayout.columnGap)) {
+-                        empty
+-                        comingUpSection(layout: layout).frame(width: CGFloat(layout.columnWidth), alignment: .topLeading)
+-                    }
+-                    .frame(width: CGFloat(layout.metrics.contentWidth))
+-                    .padding(.top, PadMetrics.contentTop + notice)
+-                } else {
+-                    VStack(alignment: .leading, spacing: CGFloat(RecordingsPadLayout.sectionGap)) {
+-                        empty
+-                        comingUpSection(layout: layout)
+-                    }
+-                    .frame(width: CGFloat(layout.metrics.contentWidth))
+-                    .padding(.top, PadMetrics.contentTop + notice)
+-                }
+-            case .content, .stale:
+-                content(layout: layout)
+-            }
+-        }
+-        .overlay(alignment: .topLeading) {
+-            if let message {
+-                Text(message).font(RecordingsPadType.second).foregroundStyle(Color.pigSecondary)
+-                    .lineLimit(2)
+-                    .frame(width: CGFloat(layout.metrics.contentWidth) - 160, height: 44, alignment: .leading)
+-                    .offset(y: CGFloat(PadMetrics.contentTop + staleLine))
+-                    .accessibilityIdentifier("recordings.message")
+-            }
+-        }
+-        .overlay(alignment: .topTrailing) {
+-            // Codex r1 (medium): Downloads in one place in every state (loading, failed, empty, content), so the files on
+-            // this device are always reachable from Recordings.
+-            if showsDownloads { downloadsLink.offset(y: CGFloat(PadMetrics.contentTop + notice) - 12) }
+-        }
+-        .padding(.horizontal, layout.metrics.margin)
+-        .frame(width: size.width, height: size.height, alignment: .topLeading)
+-    }
+-
+-    private var downloadsLink: some View {
+-        Button(action: openDownloads) {
+-            Text("Downloads ›").font(.system(size: CGFloat(PadMetrics.linkSize), weight: .semibold))
+-                .foregroundStyle(Color.pigAccentText)
+-                .frame(minHeight: CGFloat(PadMetrics.minTarget))
+-                .contentShape(Rectangle())
+-        }
+-        .buttonStyle(.plain)
+-        .accessibilityIdentifier("recordings.downloads")
+-    }
+-
+-    @ViewBuilder
+-    private func content(layout: RecordingsPadLayout) -> some View {
+-        let width = CGFloat(layout.columnWidth)
+-        let gap = CGFloat(RecordingsPadLayout.columnGap)
+-        ZStack(alignment: .topLeading) {
+-            if state.isStale {
+-                PigStaleNotice(since: state.staleSince, retry: retry, identifier: "recordings.stale")
+-                    .frame(height: 44)
+-                    .offset(y: PadMetrics.contentTop)
+-            }
+-            if layout.continueShown > 0 {
+-                heading(RecordingsPad.continueTitle, width: layout.metrics.contentWidth)
+-                    .offset(y: layout.continueTop - RecordingsPadLayout.heading)
+-                HStack(spacing: gap) {
+-                    ForEach(continuing.prefix(layout.continueShown)) { item in
+-                        row(item, bar: true)
+-                            .frame(width: width)
+-                            .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-                            .clipShape(RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-                    }
+-                }
+-                .accessibilityElement(children: .contain)
+-                .accessibilityIdentifier("recordings.continue")
+-                .offset(y: layout.continueTop)
+-            }
+-            heading(RecordingsPad.latestTitle,
+-                    width: layout.landscape ? 2 * layout.columnWidth + RecordingsPadLayout.columnGap : layout.metrics.contentWidth)
+-                .offset(y: layout.latestTop - RecordingsPadLayout.heading)
+-            latestColumns(layout: layout)
+-                .offset(y: layout.latestTop)
+-            if let all = RecordingsPad.allRecordings(total) {
+-                SportPadAllLink(text: all, identifier: "recordings.all", action: openAll)
+-                    .frame(width: layout.landscape ? 2 * width + gap : CGFloat(layout.metrics.contentWidth))
+-                    .offset(y: layout.latestBottom + RecordingsPadLayout.linkGap)
+-            }
+-            comingUpSection(layout: layout)
+-                .frame(width: layout.landscape ? width : CGFloat(layout.metrics.contentWidth), alignment: .topLeading)
+-                .offset(x: layout.landscape ? 2 * (width + gap) : 0, y: layout.comingUpTop - RecordingsPadLayout.heading)
+-        }
+-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+-    }
+-
+-    private func heading(_ title: String, width: Double) -> some View {
+-        HStack {
+-            Text(title).font(RecordingsPadType.label).foregroundStyle(Color.pigText).accessibilityAddTraits(.isHeader)
+-            Spacer(minLength: 0)
+-        }
+-        .frame(width: CGFloat(width), height: CGFloat(RecordingsPadLayout.heading - PadMetrics.labelBelow), alignment: .leading)
+-    }
+-
+-    @ViewBuilder
+-    private func latestColumns(layout: RecordingsPadLayout) -> some View {
+-        let shown = Array(latest.prefix(layout.latestShown))
+-        let rows = layout.latestRows
+-        HStack(alignment: .top, spacing: CGFloat(RecordingsPadLayout.columnGap)) {
+-            column(Array(shown.prefix(rows)))
+-            column(Array(shown.dropFirst(rows)))
+-        }
+-        .frame(width: CGFloat(layout.landscape ? 2 * layout.columnWidth + RecordingsPadLayout.columnGap : layout.metrics.contentWidth),
+-               alignment: .topLeading)
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("recordings.latest")
+-    }
+-
+-    @ViewBuilder
+-    private func column(_ items: [Recording]) -> some View {
+-        VStack(spacing: 0) {
+-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+-                row(item, bar: false)
+-                if index < items.count - 1 { Rectangle().fill(Color.pigBorder).frame(height: CGFloat(RecordingsPadLayout.divider)) }
+-            }
+-        }
+-        .background(items.isEmpty ? Color.clear : Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-        .clipShape(RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-        .frame(maxWidth: .infinity, alignment: .top)
+-    }
+-
+-    private func row(_ item: Recording, bar: Bool) -> some View {
+-        RecordingsPadRow(item: item, progress: progress(item), teams: teams(item), league: league(item), client: client,
+-                         showsBar: bar) { open(item) }
+-    }
+-
+-    @ViewBuilder
+-    private func comingUpSection(layout: RecordingsPadLayout) -> some View {
+-        let shown = Array(comingUp.prefix(layout.comingUpShown))
+-        VStack(alignment: .leading, spacing: 0) {
+-            HStack(spacing: PigSpacing.s) {
+-                Text(RecordingsPad.comingUpTitle).font(RecordingsPadType.label).foregroundStyle(Color.pigText)
+-                    .accessibilityAddTraits(.isHeader)
+-                if let clashes = RecordingsTV.clashSummary(comingUp) {
+-                    Text(clashes).font(RecordingsPadType.label).foregroundStyle(Color.pigWarning)
+-                }
+-            }
+-            .frame(height: CGFloat(RecordingsPadLayout.heading - PadMetrics.labelBelow), alignment: .leading)
+-            .padding(.bottom, CGFloat(PadMetrics.labelBelow))
+-            if shown.isEmpty {
+-                Button(action: openScheduled) {
+-                    Text(comingUpEmpty).font(RecordingsPadType.second).foregroundStyle(Color.pigSecondary)
+-                        .padding(.horizontal, PigSpacing.m)
+-                        .frame(maxWidth: .infinity, minHeight: CGFloat(RecordingsPadLayout.comingUpRow), alignment: .leading)
+-                        .contentShape(Rectangle())
+-                }
+-                .buttonStyle(.plain)
+-                .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-                .accessibilityIdentifier("recordings.comingUp.empty")
+-            } else {
+-                let columns = layout.comingUpColumns
+-                let perColumn = (shown.count + columns - 1) / columns
+-                HStack(alignment: .top, spacing: CGFloat(RecordingsPadLayout.columnGap)) {
+-                    ForEach(0..<columns, id: \.self) { index in
+-                        let part = Array(shown.dropFirst(index * perColumn).prefix(perColumn))
+-                        VStack(spacing: 0) {
+-                            ForEach(Array(part.enumerated()), id: \.element.id) { offset, item in
+-                                RecordingsPadComingUpRow(item: item, height: layout.comingUpRowHeight, action: openScheduled)
+-                                if offset < part.count - 1 {
+-                                    Rectangle().fill(Color.pigBorder).frame(height: CGFloat(RecordingsPadLayout.divider))
+-                                }
+-                            }
+-                        }
+-                        .background(part.isEmpty ? Color.clear : Color.pigSurface,
+-                                    in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-                        .clipShape(RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-                        .frame(maxWidth: .infinity, alignment: .top)
+-                    }
+-                }
+-            }
+-            if let all = RecordingsPad.allScheduled(comingUp.count) {
+-                SportPadAllLink(text: all, identifier: "recordings.comingUp.all", action: openScheduled)
+-                    .padding(.top, CGFloat(RecordingsPadLayout.linkGap))
+-            }
+-        }
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("recordings.comingUp")
+-    }
+-}
+-
+ /// R2: the Apple TV's recording row at the iPad's size: a game's two teams (logo and name each), else the title on one or
+ /// two lines; the status column (Recording in red, Preparing, Watched or the date, with the league or channel under
+ /// it); the mark top-right; Continue's rose progress bar along the foot.
+@@ -508,42 +258,6 @@ private struct RecordingsPadTeamBadge: View {
+     }
+ }
+ 
+-/// A Coming up row: the time (with "Clash"), the title under it (the provider's live prefix dropped), the ring top-right.
+-private struct RecordingsPadComingUpRow: View {
+-    let item: ScheduledRecording
+-    let height: Double
+-    let action: () -> Void
+-
+-    var body: some View {
+-        let now = Date()
+-        let clash = RecordingsHome.clashes(item)
+-        Button(action: action) {
+-            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                HStack(spacing: PigSpacing.s) {
+-                    Text(RecordingsTV.time(item.start, now: now)).font(RecordingsPadType.status).pigFigures()
+-                    if clash { Text("Clash").font(RecordingsPadType.status).foregroundStyle(Color.pigWarning) }
+-                    if item.isWaitingForChannel {
+-                        Text(PendingGames.words).font(RecordingsPadType.second).foregroundStyle(Color.pigSecondary).lineLimit(1)
+-                    }
+-                }
+-                Text(RecordingsPad.title(item.title)).font(RecordingsPadType.second).foregroundStyle(Color.pigText).lineLimit(1)
+-            }
+-            .foregroundStyle(Color.pigText)
+-            .padding(.horizontal, PigSpacing.m)
+-            .frame(maxWidth: .infinity, minHeight: CGFloat(height), maxHeight: CGFloat(height), alignment: .leading)
+-            .overlay(alignment: .topTrailing) {
+-                if let mark = item.markState { PigRecordingMark(state: mark).padding(PigSpacing.s).accessibilityHidden(true) }
+-            }
+-            .background(clash ? Color.pigWarning.opacity(RecordingsMetrics.clashTint) : Color.clear)
+-            .contentShape(Rectangle())
+-        }
+-        .buttonStyle(.plain)
+-        .accessibilityLabel([RecordingsPad.title(item.title), RecordingsHome.chip(item, now: now),
+-                             item.isWaitingForChannel ? PendingGames.words : nil].compactMap { $0 }.joined(separator: ", "))
+-        .accessibilityIdentifier("recordings.comingUp.item")
+-    }
+-}
+-
+ /// A ScrollView exactly as tall as its content, up to `cap` (R7: a card hugs its content and scrolls inside only past its
+ /// cap).
+ struct PadHugScroll<Content: View>: View {
+diff --git a/PigTV/SportBanner.swift b/PigTV/SportBanner.swift
+index 6f3201c..c99d9ab 100644
+--- a/PigTV/SportBanner.swift
++++ b/PigTV/SportBanner.swift
+@@ -11,9 +11,6 @@ import ImageIO
+ // is the caller's: spoiler-free is applied before the hero's words reach it.
+ 
+ enum SportBannerMetrics {
+-    /// The backdrop's distance from the banner's edge: on the right when full width, past the list when split.
+-    static let artworkInsetFull: CGFloat = 80, artworkInsetSplit: CGFloat = 820
+-    static let mapInsetFull: CGFloat = 60, mapInsetSplit: CGFloat = 720
+     #if os(tvOS)
+     static let height: CGFloat = 250
+     static let radius = PigRadius.hero
+@@ -28,21 +25,12 @@ enum SportBannerMetrics {
+     /// Room around the list's rows inside the list (which clips): a focused row's ring, lift and shadow
+     /// (`PigFocusLift.listRow`) stay visible; less than `rowGap`, so a row outside the window never shows.
+     static let focusRoom: CGFloat = 6
+-    /// The list column's own distance from the banner's top and bottom edges.
+-    static let listVertical: CGFloat = 8
+-    /// The "N more" count sits at the end of the header line (the three rows need the line below them).
+-    static let moreInHeader = true
+-    static let listSpacing: CGFloat = PigSpacing.xxs
+     static let back: CGFloat = 56
+     static let kicker: Font = .system(size: PigType.kicker, weight: .bold)
+     static let title: Font = .system(size: PigType.pageTitle, weight: .heavy)
+-    static let wideTitle: Font = .system(size: PigType.pageTitle, weight: .heavy)
+     static let line: Font = .system(size: PigType.secondary)
+-    static let listTitle: Font = .system(size: PigType.caption, weight: .bold)
+     static let rowTitle: Font = .system(size: PigType.caption, weight: .bold)
+-    static let rowTrailing: Font = .system(size: PigType.caption, weight: .semibold)
+     static let badgeSize: CGFloat = 300
+-    static let wideBadgeSize: CGFloat = 310
+     static let map = CGSize(width: 420, height: 220)
+     #else
+     static let height: CGFloat = 220
+@@ -55,216 +43,18 @@ enum SportBannerMetrics {
+     static let rowGap: CGFloat = 5
+     static let rowBadge: CGFloat = 20
+     static let focusRoom: CGFloat = 0
+-    static let listVertical: CGFloat = 16
+-    static let moreInHeader = false
+-    static let listSpacing: CGFloat = rowGap
+     static let back: CGFloat = 44
+     static let kicker: Font = .caption.weight(.bold)
+     static let title: Font = .title.weight(.heavy)
+-    static let wideTitle: Font = .title.weight(.heavy)
+     static let line: Font = .subheadline
+-    static let listTitle: Font = .caption2.weight(.bold)
+     static let rowTitle: Font = .subheadline.weight(.bold)
+-    static let rowTrailing: Font = .caption.weight(.semibold)
+     static let badgeSize: CGFloat = 200
+-    static let wideBadgeSize: CGFloat = 200
+     static let map = CGSize(width: 280, height: 150)
+     #endif
+     /// The window's rows: the list's fixed height.
+     static var listHeight: CGFloat { CGFloat(SportBannerWindow.visible) * row + CGFloat(SportBannerWindow.visible - 1) * rowGap }
+ }
+ 
+-struct SportBanner<Actions: View>: View {
+-    let hero: SportBannerHero
+-    let items: [SportBannerItem]
+-    /// "Following", "FOOTBALL · YOUR LEAGUES".
+-    let listTitle: String
+-    /// The item the hero (front page) or the page below (sport page) belongs to.
+-    let selected: Int?
+-    let backdrop: SportBannerBackdrop?
+-    let client: APIClient?
+-    /// A sport page: a back button before the hero (Menu goes back too).
+-    var showsBack = false
+-    let onSelect: (Int) -> Void
+-    /// A second action on an item (long press): "Open Football".
+-    var secondary: ((Int) -> (label: String, action: () -> Void)?)? = nil
+-    @ViewBuilder let actions: () -> Actions
+-
+-    @Environment(\.dismiss) private var dismiss
+-    @Environment(\.colorScheme) private var scheme
+-    @FocusState private var focusedItem: Int?
+-    @State private var window = SportBannerWindow(count: 0)
+-
+-    private var fullWidth: Bool { SportBannerLayout.fullWidth(itemCount: items.count) }
+-
+-    var body: some View {
+-        HStack(alignment: .center, spacing: SportBannerMetrics.gap) {
+-            heroColumn.frame(maxWidth: .infinity, alignment: .leading)
+-                .padding(.top, SportBannerMetrics.padding.top).padding(.bottom, SportBannerMetrics.padding.bottom)
+-            if !fullWidth { list.frame(width: SportBannerMetrics.listWidth).padding(.vertical, SportBannerMetrics.listVertical) }
+-        }
+-        .padding(.leading, SportBannerMetrics.padding.leading).padding(.trailing, SportBannerMetrics.padding.trailing)
+-        .frame(maxWidth: .infinity)
+-        .frame(height: SportBannerMetrics.height)
+-        // The backdrop (a 300 pt badge) may be taller than the banner: the banner clips it and never grows.
+-        .background(alignment: fullWidth ? .trailing : .leading) { backdropView }
+-        .background(Color.pigSurface)
+-        .clipShape(RoundedRectangle(cornerRadius: SportBannerMetrics.radius, style: .continuous))
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("sport.banner")
+-        .onChange(of: items.count, initial: true) { _, count in window = SportBannerWindow(count: count, start: window.start) }
+-    }
+-
+-    // MARK: The hero
+-
+-    private var heroColumn: some View {
+-        HStack(alignment: .center, spacing: PigSpacing.xl) {
+-            if showsBack {
+-                Button { dismiss() } label: {
+-                    Image(systemName: "chevron.left").font(.system(size: PigType.body, weight: .bold))
+-                        .frame(width: SportBannerMetrics.back, height: SportBannerMetrics.back)
+-                }
+-                .buttonStyle(PigSurfaceButtonStyle(cornerRadius: PigRadius.card))
+-                .accessibilityLabel("Back to Sport")
+-                .accessibilityIdentifier("sport.banner.back")
+-            }
+-            // The banner is a fixed 250 pt (D-43): its hero keeps the small steps so the title and actions fit inside it.
+-            VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                HStack(spacing: PigSpacing.s) {
+-                    if hero.live {
+-                        Circle().fill(Color.pigDanger).frame(width: 12, height: 12).accessibilityHidden(true)
+-                    }
+-                    Text(hero.kicker).font(SportBannerMetrics.kicker).tracking(1).lineLimit(1)
+-                        .foregroundStyle(hero.live ? Color.pigDanger : Color.pigAccentText)
+-                        .accessibilityIdentifier("sport.banner.hero.kicker")
+-                }
+-                Text(hero.title).font(fullWidth ? SportBannerMetrics.wideTitle : SportBannerMetrics.title)
+-                    .lineLimit(1).pigMinimumScale(0.7, size: PigType.pageTitle)
+-                    .accessibilityAddTraits(.isHeader)
+-                    .accessibilityIdentifier("sport.banner.hero.title")
+-                if !hero.line.isEmpty {
+-                    Text(hero.line).font(SportBannerMetrics.line).foregroundStyle(.secondary).lineLimit(1)
+-                        .accessibilityIdentifier("sport.banner.hero.line")
+-                }
+-                SportBannerActions(actions: actions)
+-                    .padding(.top, PigSpacing.xs)
+-                    .tvFocusSection()
+-            }
+-        }
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("sport.banner.hero")
+-    }
+-
+-    @ViewBuilder
+-    private var backdropView: some View {
+-        if let backdrop, let client {
+-            switch backdrop {
+-            case .badge(let path):
+-                let side = fullWidth ? SportBannerMetrics.wideBadgeSize : SportBannerMetrics.badgeSize
+-                ChannelArtwork(logo: path, client: client, fill: true)
+-                    .frame(width: side, height: side)
+-                    .opacity(fullWidth ? 0.22 : 0.16)
+-                    // Split: beside the list, in the hero's half; full width: on the right.
+-                    .padding(fullWidth ? .trailing : .leading, fullWidth ? SportBannerMetrics.artworkInsetFull : SportBannerMetrics.artworkInsetSplit)
+-                    .accessibilityHidden(true)
+-            case .map:
+-                SportBannerMap(path: backdrop.path(dark: scheme == .dark), client: client)
+-                    .frame(width: SportBannerMetrics.map.width, height: SportBannerMetrics.map.height)
+-                    .opacity(fullWidth ? 0.45 : 0.22)
+-                    .padding(fullWidth ? .trailing : .leading, fullWidth ? SportBannerMetrics.mapInsetFull : SportBannerMetrics.mapInsetSplit)
+-                    .accessibilityHidden(true)
+-            }
+-        }
+-    }
+-
+-    // MARK: The list
+-
+-    private var list: some View {
+-        let names = items.map(\.title)
+-        return VStack(alignment: .leading, spacing: SportBannerMetrics.listSpacing) {
+-            if SportBannerMetrics.moreInHeader {
+-                // #279 (Apple 199): one header line, the list's name at the left and the count at the right. The words
+-                // after the name ("· your order, playing now on top") and the names after the count do not fit beside
+-                // each other at 23 pt; the count is the "more" line's (the names are in Settings › Sport).
+-                HStack(alignment: .firstTextBaseline, spacing: PigSpacing.s) {
+-                    Text(SportBannerLayout.shortTitle(listTitle)).font(SportBannerMetrics.listTitle).tracking(1.4)
+-                        .foregroundStyle(.secondary).lineLimit(1)
+-                    Spacer(minLength: PigSpacing.s)
+-                    Text(window.below > 0 ? "\(window.below) more" : " ").font(SportBannerMetrics.rowTrailing)
+-                        .foregroundStyle(.secondary).lineLimit(1)
+-                        .accessibilityIdentifier("sport.banner.more")
+-                }
+-            } else {
+-                Text(listTitle).font(SportBannerMetrics.listTitle).tracking(1.4).foregroundStyle(.secondary).lineLimit(1)
+-            }
+-            ScrollViewReader { proxy in
+-                ScrollView(.vertical) {
+-                    VStack(spacing: SportBannerMetrics.rowGap) {
+-                        ForEach(items.indices, id: \.self) { index in row(index).id(index) }
+-                    }
+-                }
+-                // Room on every side inside the clipping list, so a focused row's ring is never cut (#279).
+-                .contentMargins(SportBannerMetrics.focusRoom, for: .scrollContent)
+-                .scrollIndicators(.hidden)
+-                .frame(height: SportBannerMetrics.listHeight + 2 * SportBannerMetrics.focusRoom)
+-                .accessibilityIdentifier("sport.banner.list")
+-                .onChange(of: focusedItem) { _, index in
+-                    guard let index else { return }
+-                    let moved = window.focusing(index)
+-                    guard moved != window else { return }
+-                    window = moved
+-                    // #233 (Mark, Apple 149): an animated scroll moved the rows while tvOS chose the next focus (and scrolled
+-                    // the list itself), so scrolling up focus jumped past a row and back. The window moves at once.
+-                    var instant = Transaction()
+-                    instant.disablesAnimations = true
+-                    withTransaction(instant) { proxy.scrollTo(moved.start, anchor: .top) }
+-                }
+-            }
+-            if !SportBannerMetrics.moreInHeader {
+-                Text(window.moreLine(names: names) ?? " ").font(SportBannerMetrics.rowTrailing).foregroundStyle(.secondary)
+-                    .lineLimit(1)
+-                    .accessibilityIdentifier("sport.banner.more")
+-            }
+-        }
+-        .padding(.leading, SportBannerMetrics.listInset)
+-        .overlay(alignment: .leading) {
+-            Rectangle().fill(Color.pigBorder).frame(width: 1).accessibilityHidden(true)
+-        }
+-        .tvFocusSection()
+-    }
+-
+-    private func row(_ index: Int) -> some View {
+-        let item = items[index]
+-        let isSelected = selected == index
+-        return Button { onSelect(index) } label: {
+-            HStack(spacing: PigSpacing.s) {
+-                if let badge = item.badge {
+-                    SportBadge(name: badge.name, logo: badge.logo, league: badge.league, client: client,
+-                               size: SportBannerMetrics.rowBadge)
+-                }
+-                Text(item.title).font(SportBannerMetrics.rowTitle).lineLimit(1)
+-                    .foregroundStyle(isSelected ? Color.pigAccentText : Color.primary)
+-                Spacer(minLength: 8)
+-                Text(item.trailing).font(SportBannerMetrics.rowTrailing).lineLimit(1)
+-                    .foregroundStyle(item.live ? Color.pigDanger : Color.secondary)
+-            }
+-            .padding(.horizontal, PigSpacing.m)
+-            .frame(height: SportBannerMetrics.row)
+-            .frame(maxWidth: .infinity, alignment: .leading)
+-        }
+-        .buttonStyle(PigSurfaceButtonStyle(cornerRadius: PigRadius.compact, lift: .listRow))
+-        .focused($focusedItem, equals: index)
+-        .contextMenu {
+-            if let second = secondary?(index) {
+-                Button(second.label, systemImage: "arrow.right.circle") { second.action() }
+-            }
+-        }
+-        .accessibilityLabel([item.title, item.trailing].filter { !$0.isEmpty }.joined(separator: ", "))
+-        .accessibilityValue(isSelected ? "Selected" : "")
+-        .accessibilityIdentifier("sport.banner.item.\(index)")
+-    }
+-}
+-
+ /// The hero's buttons in one row. #298: in an iPad's portrait banner the hero is about 300 pt wide, and the buttons
+ /// squeezed their words onto two lines, breaking inside them ("Watc/h", "Recor/d"). The row now takes the first that
+ /// fits: the buttons as drawn; without their symbols; then on one line, the words shrunk (to `minimumScale`) and, past
+@@ -287,31 +77,3 @@ struct SportBannerActions<Actions: View>: View {
+         #endif
+     }
+ }
+-
+-/// The circuit map (a logo-cache path, a 3840 px PNG since server 0424), decoded at the banner's size; nothing while it
+-/// loads, when absent or when it fails.
+-private struct SportBannerMap: View {
+-    let path: String
+-    let client: APIClient
+-    @State private var image: UIImage?
+-
+-    var body: some View {
+-        ZStack {
+-            if let image { Image(uiImage: image).resizable().scaledToFit() }
+-        }
+-        .task(id: path) {
+-            image = nil
+-            guard let data = try? await client.artworkData(path) else { return }
+-            let decoded = await Task.detached(priority: .utility) { () -> UIImage? in
+-                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+-                      let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+-                        kCGImageSourceThumbnailMaxPixelSize: 1200,
+-                        kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
+-                return UIImage(cgImage: cg)
+-            }.value
+-            guard !Task.isCancelled else { return }
+-            image = decoded
+-        }
+-    }
+-}
+diff --git a/PigTV/SportFrontBannerRules.swift b/PigTV/SportFrontBannerRules.swift
+index 120b19d..48ad9f1 100644
+--- a/PigTV/SportFrontBannerRules.swift
++++ b/PigTV/SportFrontBannerRules.swift
+@@ -432,10 +432,6 @@ nonisolated enum SportFrontBannerRules {
+         a.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(b.trimmingCharacters(in: .whitespaces)) == .orderedSame
+     }
+ 
+-    private static func mentions(_ text: String, _ name: String) -> Bool {
+-        !name.isEmpty && text.range(of: name, options: .caseInsensitive) != nil
+-    }
+-
+     /// The chip at a tile's bottom-left: "Live" for a live event, the result of a finished one (only as the answer sent
+     /// it, and never while scores are hidden or the scores feed is off), else nil.
+     static func chip(_ event: SportBanners.Event, hidden: Bool, scoresUnavailable: Bool) -> String? {
+diff --git a/PigTV/SportFrontPadPage.swift b/PigTV/SportFrontPadPage.swift
+index 43ba099..04fbd24 100644
+--- a/PigTV/SportFrontPadPage.swift
++++ b/PigTV/SportFrontPadPage.swift
+@@ -7,346 +7,6 @@ import SwiftUI
+ // (B2), "All N games ›" when some do not fit (B4), the sport buttons at the foot (B6). `SportPadHomeLayout` is the maths.
+ 
+ #if os(iOS)
+-struct SportFrontPadPage: View {
+-    let app: AppModel
+-    let browse: BrowseModel
+-    /// Pushes a sport page.
+-    let open: (String) -> Void
+-    @ObservedObject private var model: SportFrontModel
+-    @ObservedObject private var f1: F1PageModel
+-    @StateObject private var flow = SportRecordFlow()
+-    /// B4: the full list's card is up.
+-    @State private var showsAll = false
+-    /// A2 (cards never stack): a game chosen in the full list, selected once its card has gone.
+-    @State private var chosen: SportsGame?
+-
+-    init(app: AppModel, browse: BrowseModel, open: @escaping (String) -> Void) {
+-        self.app = app
+-        self.browse = browse
+-        self.open = open
+-        _model = ObservedObject(wrappedValue: browse.sportFront)
+-        _f1 = ObservedObject(wrappedValue: browse.f1Page)
+-        browse.sportFront.bannersWanted = true
+-    }
+-
+-    /// The same decision as the TV page (#278).
+-    private var hidden: Bool { SportSpoilers.hidden(preference: f1.hidesSpoilers, answer: model.front?.spoilerFree, page: false) }
+-
+-    var body: some View {
+-        TimelineView(.periodic(from: .now, by: 30)) { context in
+-            GeometryReader { proxy in
+-                page(size: proxy.size, now: context.date)
+-            }
+-            // The page lays itself out in the window's points (A3: the tab bar floats over its top).
+-            .ignoresSafeArea()
+-        }
+-        .whileVisible { await model.keepFresh(preferences: f1) }
+-        .splashPageReady("Sport", when: model.state != .loading)
+-        .task { await model.loadLabels(enabled: browse.sportFollowsEnabled) }
+-        .onChange(of: f1.hidesSpoilers) { Task { await model.load() } }
+-        .sportRecordFlow(flow, app: app)
+-    }
+-
+-    @ViewBuilder
+-    private func page(size: CGSize, now: Date) -> some View {
+-        let metrics = PadMetrics(width: size.width, height: size.height)
+-        VStack(alignment: .leading, spacing: 0) {
+-            switch model.state {
+-            case .loading:
+-                SportFrontPlaceholder()
+-                    .padding(.top, SportPadHomeLayout.bannerTop)
+-            case .failed(let failure):
+-                PigErrorState(failure: failure, retry: { await model.load() }, identifier: "sport.front.error", schedule: model.schedule)
+-                    .pigStateFillsPage()
+-                    .padding(.top, SportPadHomeLayout.bannerTop)
+-            case .empty, .emptyStale, .content, .stale:
+-                if let front = model.front { content(front, size: size, now: now) }
+-            }
+-        }
+-        .padding(.horizontal, metrics.margin)
+-        .frame(width: size.width, height: size.height, alignment: .topLeading)
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("sport.front")
+-    }
+-
+-    @ViewBuilder
+-    private func content(_ front: SportFront, size: CGSize, now: Date) -> some View {
+-        let row = SportFrontBannerRules.tvRow(front)
+-        // B2: live first, then starting soon (rule 48), as on the TV.
+-        let games = row.live + row.soon
+-        let chips = SportFrontBannerRules.chips(front, labels: model.labels)
+-        let stale = model.state.isStale
+-        let layout = SportPadHomeLayout.make(width: size.width, height: size.height, games: games.count, sports: chips.count,
+-                                             notice: stale ? SportPadHomeMetrics.notice : 0)
+-        let banners = model.banners ?? SportFrontBannerRules.fallback(front)
+-        let shown = SportSpoilers.hidden(preference: false, answer: banners.spoilerFree, page: hidden)
+-        let barSaysIt = !banners.fallback && !banners.banners.isEmpty
+-        ZStack(alignment: .topLeading) {
+-            VStack(alignment: .leading, spacing: 0) {
+-                if stale {
+-                    PigStaleNotice(since: model.state.staleSince, retry: { await model.load() }, identifier: "sport.front.stale")
+-                        .frame(height: SportPadHomeMetrics.notice, alignment: .center)
+-                }
+-                // B5: the TV banner's content at the iPad's size, never slimmer on a busy day.
+-                SportBannerCarousel(banners: banners, front: front, hidden: shown, now: now, app: app, client: browse.client,
+-                                    flow: flow, settings: browse.sportFollowsEnabled, labels: model.labels, reveal: model.reveal,
+-                                    revealed: { model.revealed() })
+-                    // 1.11.1 (R2.5): a window under 900 wide (the 11-inch upright) takes the narrow bar.
+-                    .environment(\.sportBannerMetrics,
+-                                 .pad(layout.metrics.size, narrow: SportBannerPad.narrow(width: layout.metrics.width)))
+-                    .frame(height: layout.bannerHeight)
+-                    .clipped()
+-            }
+-            .padding(.top, SportPadHomeLayout.bannerTop)
+-
+-            label(row: row, note: front.scoresUnavailable && !barSaysIt)
+-                .frame(height: SportPadHomeLayout.labelHeight)
+-                .offset(y: layout.labelTop)
+-
+-            if row.isEmpty {
+-                quiet.offset(y: layout.gridTop)
+-            } else {
+-                grid(Array(games.prefix(layout.shown)), front: front, layout: layout, hidden: shown, now: now)
+-                    .offset(y: layout.gridTop)
+-            }
+-
+-            if layout.showsLink {
+-                allGamesLink(count: games.count)
+-                    .frame(width: layout.metrics.contentWidth, height: SportPadHomeLayout.linkHeight, alignment: .trailing)
+-                    .offset(y: layout.linkTop)
+-            }
+-
+-            if !chips.isEmpty {
+-                SportPadChips(chips: chips, portrait: !layout.metrics.landscape, width: layout.buttonWidth, now: now,
+-                              open: open)
+-                    .offset(y: layout.buttonsTop)
+-            }
+-        }
+-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+-        // 1.11.1 (item 13): the full games list in the pop-up host, over the blurred page (the wide card grows from 97 %).
+-        .pigPopUp(isPresented: $showsAll, afterClose: {
+-            if let action = pendingMenu {
+-                pendingMenu = nil
+-                action()
+-            }
+-            guard let game = chosen else { return }
+-            chosen = nil
+-            SportGamePress.select(game, app: app, presenter: presenter)
+-        }) {
+-            PadCard(width: .wide, hug: false, close: { showsAll = false }) {
+-                SportPadAllGames(games: games, front: front, labels: model.labels, hidden: shown, now: now, app: app,
+-                                 client: browse.client, flow: flow, choose: { game in
+-                                     chosen = game
+-                                     showsAll = false
+-                                 })
+-            }
+-            .environment(\.sportPresenter, presenter)
+-            .environment(\.sportMenuGate) { action in
+-                pendingMenu = action
+-                showsAll = false
+-            }
+-        }
+-        // Playback started elsewhere (Watch when it starts) closes every cover: the list too, with nothing queued.
+-        .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in
+-            chosen = nil
+-            pendingMenu = nil
+-            showsAll = false
+-        }
+-    }
+-
+-    /// A hold menu's action from a tile in the All games card, run once the card has gone (A2).
+-    @State private var pendingMenu: (@MainActor () -> Void)?
+-
+-    @Environment(\.sportPresenter) private var presenter
+-
+-    /// "● 10 live" alone (IP7: the row label is the live count), "Starting soon" with nothing live; without the scores
+-    /// feed the note sits at its right, once.
+-    private func label(row: SportFrontBannerRules.TVRow, note: Bool) -> some View {
+-        let words = SportFrontBannerRules.rowLabel(live: row.live.count, soon: !row.soon.isEmpty)
+-        return HStack(spacing: PigSpacing.xs) {
+-            if let count = words.live {
+-                Circle().fill(Color.pigDanger).frame(width: SportPadHomeMetrics.liveDot, height: SportPadHomeMetrics.liveDot)
+-                    .accessibilityHidden(true)
+-                Text(count).foregroundStyle(Color.pigLiveText)
+-            }
+-            if let rest = words.rest, !row.isEmpty { Text(rest).foregroundStyle(Color.pigSecondary) }
+-            if note {
+-                Spacer(minLength: PigSpacing.m)
+-                Text(SportFrontBannerRules.noScoresTitle).foregroundStyle(Color.pigSecondary)
+-                    .accessibilityIdentifier("sport.front.scoresUnavailable")
+-            }
+-        }
+-        .font(SportPadHomeMetrics.label).pigFigures().lineLimit(1)
+-        .accessibilityElement(children: .combine)
+-        .accessibilityAddTraits(.isHeader)
+-        .accessibilityIdentifier("sport.front.row.label")
+-    }
+-
+-    private var quiet: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-            Text(SportFrontBannerRules.quietTitle).font(SportPadHomeMetrics.noteTitle)
+-            Text(SportFrontBannerRules.quietText).font(SportPadHomeMetrics.small).foregroundStyle(Color.pigSecondary)
+-        }
+-        .accessibilityElement(children: .combine)
+-        .accessibilityIdentifier("sport.front.quiet")
+-    }
+-
+-    private func grid(_ games: [SportsGame], front: SportFront, layout: SportPadHomeLayout, hidden: Bool,
+-                      now: Date) -> some View {
+-        let columns = Array(repeating: GridItem(.fixed(layout.tileWidth), spacing: PadMetrics.gap, alignment: .topLeading),
+-                            count: layout.columns)
+-        return LazyVGrid(columns: columns, alignment: .leading, spacing: PadMetrics.gap) {
+-            ForEach(games) { game in
+-                SportPadTile(game: game, front: front, labels: model.labels, hidden: hidden, now: now, app: app,
+-                             client: browse.client, flow: flow, height: layout.tileHeight)
+-                    .frame(width: layout.tileWidth, height: layout.tileHeight)
+-            }
+-        }
+-        .frame(width: layout.metrics.contentWidth, alignment: .leading)
+-        .accessibilityElement(children: .contain)
+-        .accessibilityLabel(SportFrontBannerRules.rowTitle)
+-        .accessibilityIdentifier("sport.front.row")
+-    }
+-
+-    /// B4: "All 24 games ›", rose, 14 pt semibold; a tap opens every game as a centred card (A2).
+-    private func allGamesLink(count: Int) -> some View {
+-        Button { showsAll = true } label: {
+-            Text(SportPadHomeMetrics.allGames(count))
+-                .font(.system(size: PadMetrics.linkSize, weight: .semibold))
+-                .foregroundStyle(Color.pigAccentText)
+-                .frame(minHeight: PadMetrics.minTarget)
+-                .contentShape(Rectangle())
+-        }
+-        .buttonStyle(.plain)
+-        .accessibilityIdentifier("sport.front.allGames")
+-    }
+-}
+-
+-/// B1: a game tile, always open (A4: the TV shows it open only on focus). Both sides (disc 16, name 14, the score live or
+-/// finished, else the record), then the clock or start bottom-left and the competition badge bottom-right. Padding 8/12
+-/// (6 above and below on a 72 pt tile). 1.11.1 (R2.7): no "venue · channel" line (the tile's pop-up has it). A followed
+-/// team: the pink tint and ★. Tap is the TV's Select (Watch), touch and hold its long press (the card menu).
+-struct SportPadTile: View {
+-    let game: SportsGame
+-    let front: SportFront
+-    var labels: [String: String] = [:]
+-    let hidden: Bool
+-    let now: Date
+-    let app: AppModel
+-    let client: APIClient?
+-    let flow: SportRecordFlow
+-    /// R2.7: the tile's height, for its padding (`SportPadHomeLayout.tilePadding`).
+-    var height: Double = SportPadHomeLayout.hug(.small)
+-    /// In a card (B4): the choice goes to the card's owner, which selects it once the card has gone (A2).
+-    var choose: ((SportsGame) -> Void)? = nil
+-    @Environment(\.sportPresenter) private var presenter
+-    @Environment(\.colorScheme) private var scheme
+-
+-    var body: some View {
+-        // 1.11.1 (item 5): this device's own waiting-rule answer shows at once (the reader observes the presenter).
+-        if let presenter {
+-            SportCardMarkReader(presenter: presenter, game: game) { tile(mark: $0) }
+-        } else {
+-            tile(mark: SportCardMark(game, waiting: game.recordWhenListed != nil))
+-        }
+-    }
+-
+-    private func tile(mark: SportCardMark?) -> some View {
+-        let followed = game.followed == true
+-        let scores = SportFrontBannerRules.miniScores(game, in: front, hidden: hidden)
+-        let words = SportRowTile.words(game, in: front, hidden: hidden, labels: labels, now: now)
+-        let stars = SportFrontLayout.cardStars(game, names: front.follows.map(\.name), firstWhenUnknown: true).sides
+-        let records = SportRowTile.records(game, in: front, hidden: hidden)
+-        return Button {
+-            if let choose { choose(game) } else { SportGamePress.select(game, app: app, presenter: presenter) }
+-        } label: {
+-            face(scores: SportFrontBannerRules.tileScores(scores, open: true), records: records, words: words,
+-                 stars: stars, followed: followed, mark: mark)
+-        }
+-        .buttonStyle(SportGameTileStyle())
+-        .contextMenu { SportCardMenu(flow: flow, game: game) }
+-        .accessibilityLabel(SportRowTile.accessibilityLabel(game, words: words, scores: scores, followed: followed, mark: mark))
+-        .accessibilityIdentifier("sport.front.game.\(game.id)")
+-    }
+-
+-    private func face(scores: [String]?, records: [String]?, words: SportRowTile.Words, stars: [Int], followed: Bool,
+-                      mark: SportCardMark?) -> some View {
+-        let shape = RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous)
+-        let light = scheme == .light
+-        return VStack(alignment: .leading, spacing: 0) {
+-            sides(scores: scores, records: records, stars: stars, followed: followed)
+-            Spacer(minLength: SportPadTileMetrics.timeGap)
+-            bottomLine(words, mark: mark)
+-        }
+-        .padding(.vertical, CGFloat(SportPadHomeLayout.tilePadding(height)))
+-        .padding(.horizontal, SportPadTileMetrics.horizontal)
+-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+-        .background {
+-            ZStack {
+-                shape.fill(light ? Color.pigSurface : Color.pigRaised)
+-                if followed { shape.fill(Color.pigSelection) }
+-            }
+-            .accessibilityHidden(true)
+-        }
+-        .clipShape(shape)
+-    }
+-
+-    @ViewBuilder
+-    private func sides(scores: [String]?, records: [String]?, stars: [Int], followed: Bool) -> some View {
+-        if game.competitors.count == 2 {
+-            VStack(alignment: .leading, spacing: SportPadTileMetrics.sidesGap) {
+-                ForEach(0..<2, id: \.self) { index in
+-                    let side = game.competitors[index]
+-                    HStack(spacing: PigSpacing.s) {
+-                        SportBadge(name: side.name, logo: side.cachedLogo, league: game.league, client: client,
+-                                   size: SportPadTileMetrics.disc, monogram: side.abbreviation, ground: scheme == .light ? .surface : .raised)
+-                        Text(side.name).font(SportPadTileMetrics.name).lineLimit(1).truncationMode(.tail)
+-                        if stars.contains(index) { star }
+-                        Spacer(minLength: PigSpacing.xs)
+-                        if let scores, scores.indices.contains(index) {
+-                            Text(scores[index]).font(SportPadTileMetrics.score).pigFigures().lineLimit(1)
+-                                .fixedSize().layoutPriority(1)
+-                        } else if let records, records.indices.contains(index), !records[index].isEmpty {
+-                            Text(records[index]).font(SportPadTileMetrics.record).foregroundStyle(Color.pigSecondary)
+-                                .pigFigures().lineLimit(1).fixedSize().layoutPriority(1)
+-                        }
+-                    }
+-                    .frame(height: SportPadTileMetrics.sideHeight)
+-                }
+-            }
+-        } else {
+-            HStack(spacing: PigSpacing.s) {
+-                Text(game.session ?? game.title).font(SportPadTileMetrics.name).lineLimit(2)
+-                if followed { star }
+-            }
+-        }
+-    }
+-
+-    private var star: some View {
+-        Image(systemName: "star.fill").font(SportPadTileMetrics.small).foregroundStyle(Color.pigAccentText)
+-            .accessibilityHidden(true)
+-    }
+-
+-    private func bottomLine(_ words: SportRowTile.Words, mark: SportCardMark?) -> some View {
+-        HStack(spacing: PigSpacing.xs) {
+-            if words.live && words.rest.isEmpty {
+-                SportBannerChip(text: "Live")
+-            } else if words.live {
+-                Circle().fill(Color.pigDanger).frame(width: SportPadHomeMetrics.liveDot, height: SportPadHomeMetrics.liveDot)
+-                    .accessibilityHidden(true)
+-                Text(words.rest).font(SportPadTileMetrics.status).foregroundStyle(Color.pigLiveText).pigFigures().lineLimit(1)
+-            } else {
+-                Text(words.rest).font(SportPadTileMetrics.status).pigFigures().lineLimit(1)
+-            }
+-            Spacer(minLength: 0)
+-            if let mark {
+-                SportCardMarkIcon(mark: mark).frame(width: SportLiveTileLayout.disc, height: SportLiveTileLayout.disc)
+-            }
+-            SportCompetitionBadge(text: words.badge, colorName: words.badgeColor)
+-        }
+-        .frame(height: SportRowTile.badgeHeight)
+-    }
+-}
+ 
+ /// B1's sizes, pure (A6: type at least 12 pt). The padding above and below is `SportPadHomeLayout.tilePadding`.
+ nonisolated enum SportPadTileMetrics {
+@@ -383,101 +43,6 @@ nonisolated enum SportPadHomeMetrics {
+     }
+ }
+ 
+-/// B6: the sport buttons, six across at the foot (48 high, the league's colours), each opening its page.
+-struct SportPadChips: View {
+-    let chips: [SportFrontBannerRules.Chip]
+-    let portrait: Bool
+-    let width: Double
+-    var now: Date = Date()
+-    let open: (String) -> Void
+-
+-    var body: some View {
+-        HStack(spacing: PadMetrics.gap) {
+-            ForEach(chips) { chip in
+-                let colour = Color(SportFrontText.leagueColorName(chip.league ?? ""))
+-                Button { open(chip.sport) } label: {
+-                    VStack(alignment: .leading, spacing: 0) {
+-                        Text(chip.title.isEmpty ? chip.sport : chip.title)
+-                            .font(.system(size: PigPadType.label, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.86)
+-                        if chip.live > 0 {
+-                            HStack(spacing: PigSpacing.xs) {
+-                                Circle().fill(Color.pigDanger)
+-                                    .frame(width: SportPadHomeMetrics.liveDot, height: SportPadHomeMetrics.liveDot)
+-                                Text("\(chip.live) live").pigFigures()
+-                            }
+-                            .font(.system(size: PigPadType.small, weight: .semibold))
+-                            .accessibilityHidden(true)
+-                        } else if let next = SportPadHomeMetrics.chipLine(SportFrontBannerRules.nextWords(chip.next, now: now),
+-                                                                          portrait: portrait) {
+-                            Text(next).font(.system(size: PigPadType.small, weight: .semibold)).pigFigures().lineLimit(1)
+-                                .accessibilityHidden(true)
+-                        }
+-                    }
+-                    .foregroundStyle(Color.pigOnStatus)
+-                    .padding(.horizontal, PigSpacing.m)
+-                    .frame(width: width, height: SportPadHomeLayout.buttonHeight, alignment: .leading)
+-                    .background(LinearGradient(colors: [colour, colour.opacity(0.25)], startPoint: .topLeading,
+-                                               endPoint: .bottomTrailing),
+-                                in: RoundedRectangle(cornerRadius: PigRadius.card))
+-                    .background(Color.pigMediaSolidPanel, in: RoundedRectangle(cornerRadius: PigRadius.card))
+-                }
+-                .buttonStyle(PigSurfaceButtonStyle(drawSurface: false, cornerRadius: PigRadius.card))
+-                .accessibilityLabel(SportFrontChips.label(chip, showsLive: true, now: now))
+-                .accessibilityIdentifier("sport.chip.\(chip.sport)")
+-            }
+-        }
+-    }
+-}
+-
+-/// B4: every game in a centred card (A2), in columns before it would scroll.
+-struct SportPadAllGames: View {
+-    let games: [SportsGame]
+-    let front: SportFront
+-    var labels: [String: String] = [:]
+-    let hidden: Bool
+-    let now: Date
+-    let app: AppModel
+-    let client: APIClient?
+-    let flow: SportRecordFlow
+-    let choose: (SportsGame) -> Void
+-
+-    var body: some View {
+-        GeometryReader { proxy in
+-            let room = proxy.size.height - SportPadAllGamesMetrics.title - PadMetrics.gap
+-            let fit = SportPadAllGamesMetrics.layout(items: games.count, width: proxy.size.width, height: room)
+-            VStack(alignment: .leading, spacing: PadMetrics.gap) {
+-                Text(SportPadHomeMetrics.allGames(games.count).replacingOccurrences(of: " ›", with: ""))
+-                    .font(.system(size: PigPadType.cardTitle, weight: .heavy)).accessibilityAddTraits(.isHeader)
+-                    .frame(height: SportPadAllGamesMetrics.title, alignment: .leading)
+-                    // 1.11.1 (gate): the list's name is on its title. On the whole grid it overrode every tile's own
+-                    // identifier ("sport.front.game.<id>"); PadCard ("pad.card") is the container.
+-                    .accessibilityIdentifier("sport.front.allGames.card")
+-                if fit.scrolls {
+-                    // A2's last resort: more games than four columns of compact rows hold scroll inside the card.
+-                    ScrollView { grid(fit) }.scrollIndicators(.hidden)
+-                } else {
+-                    grid(fit)
+-                }
+-            }
+-        }
+-    }
+-
+-    private func grid(_ fit: SportPadAllGamesMetrics.Fit) -> some View {
+-        HStack(alignment: .top, spacing: PadMetrics.gap) {
+-            ForEach(0..<fit.columns, id: \.self) { column in
+-                VStack(spacing: PadMetrics.gap) {
+-                    ForEach(Array(games.dropFirst(column * fit.rows).prefix(fit.rows))) { game in
+-                        SportPadTile(game: game, front: front, labels: labels, hidden: hidden, now: now, app: app,
+-                                     client: client, flow: flow, height: fit.row, choose: choose)
+-                            .frame(height: fit.row)
+-                    }
+-                }
+-                .frame(maxWidth: .infinity, alignment: .top)
+-            }
+-        }
+-    }
+-}
+-
+ nonisolated enum SportPadAllGamesMetrics {
+     static let title: Double = 28
+     static let row: Double = 90
+diff --git a/PigTV/SportFrontPhonePage.swift b/PigTV/SportFrontPhonePage.swift
+index 494d2e6..11bda13 100644
+--- a/PigTV/SportFrontPhonePage.swift
++++ b/PigTV/SportFrontPhonePage.swift
+@@ -18,8 +18,6 @@ enum SportPhoneMetrics {
+     /// #280 (Mark, 10 Nov): the sport page's card's height in the design, now its minimum: a card grows with its content.
+     static let cardMinHeight: CGFloat = 212
+     static let heroBadge: CGFloat = 48
+-    /// #254: the hero card's score column between the two names (a longer score takes a smaller size).
+-    static let heroScoreWidth: CGFloat = 100
+     static let rowBadge: CGFloat = 22
+     static let edge: CGFloat = 16
+     /// The follow card's crests ("ARS v BRE").
+@@ -344,67 +342,4 @@ struct SportFrontPhonePage: View {
+     }
+ }
+ 
+-/// D-44's fixture row (#205, #213): logo · Team v Team · logo on the left, the score on the right; the state (red while
+-/// live), time and channel on a second line. A session's row has its league's square badge and title instead. Real
+-/// logos from the logo cache; the monogram disc only without one. VoiceOver reads the row's label (no hidden score).
+-struct SportFixtureRow: View {
+-    let row: SportFixtureRowModel
+-    let client: APIClient?
+-
+-    var body: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-            HStack(spacing: PigSpacing.s) {
+-                if row.sides.count == 2 {
+-                    SportBadge(name: row.sides[0].name, logo: row.sides[0].logo, league: row.league, client: client,
+-                               size: SportPhoneMetrics.rowBadge)
+-                    title.font(.subheadline.weight(.bold)).lineLimit(1)
+-                    SportBadge(name: row.sides[1].name, logo: row.sides[1].logo, league: row.league, client: client,
+-                               size: SportPhoneMetrics.rowBadge)
+-                } else {
+-                    // #280: 11 pt letters (they were 9): the badge widens to hold them rather than cut them off.
+-                    Text(row.badge ?? "").font(.system(size: PigType.micro, weight: .heavy)).foregroundStyle(Color.pigOnStatus)
+-                        .lineLimit(1).fixedSize()
+-                        .padding(.horizontal, PigSpacing.xxs)
+-                        .frame(minWidth: SportPhoneMetrics.rowBadge, minHeight: SportPhoneMetrics.rowBadge)
+-                        .background(Color(SportFrontText.leagueColorName(row.league)),
+-                                    in: RoundedRectangle(cornerRadius: PigRadius.inner, style: .continuous))
+-                        .accessibilityHidden(true)
+-                    Text(row.title).font(.subheadline.weight(.bold)).lineLimit(1)
+-                }
+-                Spacer(minLength: 10)
+-                if let score = row.shortScore ?? row.score {
+-                    Text(score).font(.system(.subheadline, design: .rounded).weight(.heavy)).pigFigures().lineLimit(1)
+-                        .fixedSize()
+-                }
+-            }
+-            HStack(spacing: PigSpacing.s) {
+-                if let live = row.live {
+-                    Text("● \(live)").font(.caption.weight(.bold)).foregroundStyle(Color.pigDanger).pigFigures()
+-                        .fixedSize()
+-                    if !row.sub.isEmpty { Text("·") }
+-                }
+-                Text(row.sub).lineLimit(1)
+-            }
+-            .font(.caption).foregroundStyle(.secondary).pigFigures()
+-            .padding(.leading, PigSpacing.section)
+-        }
+-        .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.m)
+-        .frame(maxWidth: .infinity, alignment: .leading)
+-        .contentShape(Rectangle())
+-        .accessibilityElement(children: .ignore)
+-        .accessibilityLabel(row.accessibilityLabel)
+-    }
+-
+-    /// "★ Packers v Lions": the followed side starred in pink.
+-    private var title: Text {
+-        var text = Text("")
+-        for (index, side) in row.sides.enumerated() {
+-            if index > 0 { text = text + Text(" v ") }
+-            if side.followed { text = text + Text("★ ").foregroundStyle(Color.pigAccentText) }
+-            text = text + Text(side.name)
+-        }
+-        return text
+-    }
+-}
+-
+ #endif
+diff --git a/PigTV/SportGameCard.swift b/PigTV/SportGameCard.swift
+index d0c7d01..6a23c84 100644
+--- a/PigTV/SportGameCard.swift
++++ b/PigTV/SportGameCard.swift
+@@ -41,10 +41,8 @@ enum SportCardMetrics {
+ enum SportSectionMetrics {
+     #if os(tvOS)
+     static let sectionTitle: Font = .system(size: PigType.cardTitle, weight: .heavy)
+-    static let sectionLine: Font = .system(size: PigType.caption)
+     #else
+     static let sectionTitle: Font = .title3.bold()
+-    static let sectionLine: Font = .subheadline
+     #endif
+ }
+ 
+diff --git a/PigTV/SportHoldMenu.swift b/PigTV/SportHoldMenu.swift
+index 0ab6148..62352cf 100644
+--- a/PigTV/SportHoldMenu.swift
++++ b/PigTV/SportHoldMenu.swift
+@@ -156,9 +156,6 @@ nonisolated struct SportListReturn: Equatable, Sendable {
+     let list: String
+     let row: String
+ 
+-    /// How often the page looks while it waits.
+-    static let lookEvery: Duration = .milliseconds(400)
+-
+     /// One look: `covered` another pop-up is up, closing, queued or waiting to act once closed; `played` a play started
+     /// since the action ran (a player is up, or the playback changed); `listUp` a list has been opened meanwhile.
+     func step(covered: Bool, played: Bool, listUp: Bool) -> Step {
+diff --git a/PigTV/SportHomeCards.swift b/PigTV/SportHomeCards.swift
+index 65d5dc1..6ab0c53 100644
+--- a/PigTV/SportHomeCards.swift
++++ b/PigTV/SportHomeCards.swift
+@@ -209,32 +209,6 @@ struct SportCompetitionLogo: View {
+     }
+ }
+ 
+-/// The top line: the competition at the left; at the right the live status (red dot, red words), a stage or day.
+-struct SportHomeTopLine: View {
+-    let left: String?
+-    var right: String? = nil
+-    var live = false
+-    var mark: PigRecordingState? = nil
+-    let metrics: SportHomeCardMetrics
+-
+-    var body: some View {
+-        HStack(spacing: PigSpacing.xs) {
+-            if let left { Text(left).foregroundStyle(Color.pigSecondary).lineLimit(1) }
+-            Spacer(minLength: PigSpacing.s)
+-            if let mark { PigRecordingMark(state: mark, size: metrics.mark) }
+-            if live {
+-                Circle().fill(Color.pigDanger).frame(width: metrics.liveDot, height: metrics.liveDot)
+-                    .accessibilityHidden(true)
+-            }
+-            if let right {
+-                Text(right).foregroundStyle(live ? Color.pigLiveText : Color.pigSecondary)
+-                    .fontWeight(live ? .semibold : .regular).pigFigures().lineLimit(1).layoutPriority(1)
+-            }
+-        }
+-        .font(.system(size: metrics.topLine))
+-    }
+-}
+-
+ /// One side: badge, name, the followed star after it (Q2: `SportFollowStar`), and on a live card its score (cricket: the
+ /// batting side's overs beside it).
+ struct SportHomeSideRow: View {
+diff --git a/PigTV/SportHomePage.swift b/PigTV/SportHomePage.swift
+index 752af8a..5941919 100644
+--- a/PigTV/SportHomePage.swift
++++ b/PigTV/SportHomePage.swift
+@@ -889,28 +889,6 @@ nonisolated enum SportHomeHeadingMetrics {
+     #endif
+ }
+ 
+-/// A heading's button: the text alone at rest; on the Apple TV a capsule focus ring round it.
+-struct SportHomeHeadingStyle: ButtonStyle {
+-    @Environment(\.isFocused) private var focused
+-
+-    func makeBody(configuration: Configuration) -> some View {
+-        #if os(tvOS)
+-        configuration.label
+-            .foregroundStyle(Color.pigText)
+-            .padding(.vertical, PigSpacing.xxs)
+-            .pigTarget()
+-            .background(focused ? PigFocus.fill : Color.clear, in: Capsule())
+-            .pigFocus(focused, in: Capsule(), lift: .control)
+-        #else
+-        configuration.label
+-            .foregroundStyle(Color.pigText)
+-            .frame(minHeight: PadMetrics.minTarget)
+-            .contentShape(Rectangle())
+-            .opacity(PigPress.opacity(pressed: configuration.isPressed))
+-        #endif
+-    }
+-}
+-
+ /// #432 (Board A, A2; Board B, B2): a lane's full-width button under its cards, with the cards' corner radius (not a
+ /// pill). Apple TV (A2-btnfocus): translucent white at rest, the rose fill with dark words when focused, the shared lift
+ /// and ring (the primary action's colours, `PigPrimaryButtonStyle`); iPad: the translucent bar with the text colour.
+diff --git a/PigTV/SportMetrics.swift b/PigTV/SportMetrics.swift
+index 603caa9..2763e1e 100644
+--- a/PigTV/SportMetrics.swift
++++ b/PigTV/SportMetrics.swift
+@@ -7,7 +7,6 @@ enum SportMetrics {
+     static let cardWidth: CGFloat = 380
+     static let cardPadding: CGFloat = 20
+     static let cardSpacing: CGFloat = 30
+-    static let sectionSpacing: CGFloat = 30
+     static let pagePadding: CGFloat = 0
+     static let radius = PigRadius.card
+     static let logo = CGSize(width: 112, height: 63)
+@@ -20,7 +19,6 @@ enum SportMetrics {
+     static let cardWidth: CGFloat = 264
+     static let cardPadding: CGFloat = 14
+     static let cardSpacing: CGFloat = 14
+-    static let sectionSpacing: CGFloat = 24
+     static let pagePadding: CGFloat = 20
+     static let radius = PigRadius.card
+     static let logo = CGSize(width: 64, height: 36)
+diff --git a/PigTV/SportPadPageLayout.swift b/PigTV/SportPadPageLayout.swift
+index 56f313d..a3d2fc2 100644
+--- a/PigTV/SportPadPageLayout.swift
++++ b/PigTV/SportPadPageLayout.swift
+@@ -91,7 +91,6 @@ nonisolated struct SportPadPageLayout: Equatable, Sendable {
+         return metrics.size == .large ? Self.tableWidthLarge : Self.tableWidthSmall
+     }
+     var mainWidth: Double { landscape ? max(0, contentWidth - sideWidth - Self.tableGap) : contentWidth }
+-    var gameColumnWidth: Double { max(0, (mainWidth - Self.gap) / 2) }
+ 
+     // MARK: The side column
+ 
+diff --git a/PigTV/SportPages.swift b/PigTV/SportPages.swift
+index fac0b48..31d7f96 100644
+--- a/PigTV/SportPages.swift
++++ b/PigTV/SportPages.swift
+@@ -79,8 +79,6 @@ final class SportPresenter: ObservableObject {
+     func noteFuture(_ game: SportsGame, rule: Int?) {
+         futureAnswers[game.id] = .init(basis: game.recordWhenListed?.ruleId, rule: rule)
+     }
+-    /// The rule this card waits on, this device's answers first.
+-    func futureRule(_ game: SportsGame) -> Int? { SportFutureRecord.waiting(game, answered: futureAnswers[game.id]) }
+     /// The answer: add or remove the game's `game` rule (C-M). The card says so at its next refresh.
+     func answerFuture(_ game: SportsGame) {
+         guard let offer = futureOffer(game), let browse = app.browse else { return }
+diff --git a/PigTV/SportPhonePage.swift b/PigTV/SportPhonePage.swift
+index cad2626..5d32ee2 100644
+--- a/PigTV/SportPhonePage.swift
++++ b/PigTV/SportPhonePage.swift
+@@ -8,216 +8,6 @@ import SwiftUI
+ // `SportPageView`.
+ 
+ #if os(iOS)
+-/// The carousel shared by the front page (the follows) and a sport's page (the league's games): 212 pt cards swiped
+-/// sideways, each with Watch (on now) and Record (every game of the card's team when it has one, #49), its hold menu
+-/// (#345: Remind me is there), the dots and the position line beneath.
+-struct SportPhoneCarousel: View {
+-    let app: AppModel
+-    let browse: BrowseModel
+-    let flow: SportRecordFlow
+-    let front: SportFront
+-    let now: Date
+-    let cards: [SportPhoneCard]
+-    /// "1 of 7 follows", "1 of 4".
+-    let position: (Int, Int) -> String
+-    /// "sport.front" or "sport.page.phone": the accessibility identifiers' prefix.
+-    let identifier: String
+-    /// A card without a game (a follow with nothing in the next three days).
+-    let open: (SportPhoneCard) -> Void
+-    @Environment(\.sportPresenter) private var presenter
+-    /// #280: at the accessibility text sizes the card's buttons stack and its names may scale down to fit.
+-    @Environment(\.dynamicTypeSize) private var typeSize
+-    @State private var shown: String?
+-
+-    var body: some View {
+-        if !cards.isEmpty {
+-            ScrollView(.horizontal) {
+-                // #280: the row is as tall as its tallest card (each card fills it), and no card has a fixed height.
+-                HStack(alignment: .top, spacing: PigSpacing.m) {
+-                    ForEach(cards) { card in
+-                        followCard(card)
+-                            .opacity(card.id == (shown ?? cards[0].id) ? 1 : 0.6)
+-                    }
+-                }
+-                .fixedSize(horizontal: false, vertical: true)
+-                .scrollTargetLayout()
+-                .padding(.horizontal, SportPhoneMetrics.edge)
+-            }
+-            .scrollTargetBehavior(.viewAligned)
+-            .scrollPosition(id: $shown)
+-            .scrollIndicators(.hidden)
+-            .accessibilityIdentifier("\(identifier).carousel")
+-            let index = cards.firstIndex { $0.id == shown } ?? 0
+-            HStack(spacing: PigSpacing.s) {
+-                ForEach(Array(cards.prefix(12).enumerated()), id: \.offset) { offset, _ in
+-                    Capsule().fill(offset == index ? Color.pigAccent : Color.secondary.opacity(0.6))
+-                        .frame(width: offset == index ? 18 : 6, height: 6)
+-                }
+-                Text(position(index, cards.count)).font(.caption).pigFigures().foregroundStyle(.secondary)
+-                    .padding(.leading, PigSpacing.s)
+-            }
+-            .accessibilityElement(children: .ignore)
+-            .accessibilityLabel(position(index, cards.count))
+-            .frame(maxWidth: .infinity)
+-        }
+-    }
+-
+-    private func followCard(_ card: SportPhoneCard) -> some View {
+-        let game = front.game(card.gameId)
+-        let league = game?.league ?? (front.follows.indices.contains(card.index) ? front.follows[card.index].league : "")
+-        return VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            HStack(spacing: PigSpacing.s) {
+-                if card.live { Circle().fill(Color.pigDanger).frame(width: 8, height: 8).accessibilityHidden(true) }
+-                Text(card.kicker).font(.caption2.weight(.bold)).tracking(1).lineLimit(1)
+-                    .foregroundStyle(card.live ? Color.pigDanger : Color.secondary)
+-            }
+-            Button {
+-                if let game { SportGamePress.select(game, app: app, presenter: presenter) } else { open(card) }
+-            } label: {
+-                VStack(spacing: PigSpacing.s) {
+-                    if card.sides.count == 2 {
+-                        HStack(alignment: .center) {
+-                            side(card.sides[0], league: league)
+-                            // #254 (Mark, 8 Nov): the short score in the middle, the rest small under it; never wider than
+-                            // the two names leave (a cricket score filled the card).
+-                            VStack(spacing: PigSpacing.xxs) {
+-                                if let score = card.score {
+-                                    // The largest size that fits the column, never cut off ("60–47" large, "245/6–180/3" smaller).
+-                                    ViewThatFits(in: .horizontal) {
+-                                        ForEach(Self.scoreSizes, id: \.self) { size in
+-                                            Text(score).font(.system(size, design: .rounded).weight(.heavy)).pigFigures()
+-                                                .lineLimit(1).fixedSize()
+-                                        }
+-                                    }
+-                                } else {
+-                                    Text("v").font(.title3.weight(.semibold)).foregroundStyle(.secondary)
+-                                }
+-                                if let detail = card.scoreDetail {
+-                                    Text(detail).font(.caption).pigFigures().foregroundStyle(.secondary).lineLimit(1)
+-                                        .fixedSize() // one size on every card; it may run a little past the column
+-                                }
+-                            }
+-                            .frame(width: SportPhoneMetrics.heroScoreWidth) // the names share the rest
+-                            side(card.sides[1], league: league)
+-                        }
+-                    } else {
+-                        HStack(spacing: PigSpacing.m) {
+-                            if let badge = card.sides.first {
+-                                SportBadge(name: badge.name, logo: badge.logo, league: league, client: browse.client,
+-                                           size: SportPhoneMetrics.heroBadge, ground: .raised)
+-                            }
+-                            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                                Text(card.title ?? "").font(.headline).lineLimit(2)
+-                                if let session = card.session { Text(session).font(.subheadline).foregroundStyle(.secondary) }
+-                            }
+-                            Spacer(minLength: 0)
+-                        }
+-                    }
+-                    Text(card.line).font(.footnote).foregroundStyle(.secondary).lineLimit(1).pigFigures()
+-                        .frame(maxWidth: .infinity)
+-                }
+-                .contentShape(Rectangle())
+-            }
+-            .pigPressable()
+-            // #345: the card's hold menu, as every game card's.
+-            .contextMenu { if let game { SportCardMenu(flow: flow, game: game, team: card.team.isEmpty ? nil : card.team) } }
+-            .accessibilityLabel(card.accessibilityLabel)
+-            .accessibilityIdentifier(card.index >= 0 ? "\(identifier).follow.\(card.index)" : "\(identifier).card.\(card.id)")
+-            Spacer(minLength: 0)
+-            if let game { actions(game, team: card.team.isEmpty ? nil : card.team, now: now) }
+-        }
+-        .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.l)
+-        .frame(width: SportPhoneMetrics.cardWidth, alignment: .topLeading)
+-        .frame(minHeight: SportPhoneMetrics.cardMinHeight, maxHeight: .infinity, alignment: .topLeading)
+-        .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
+-        .accessibilityElement(children: .contain)
+-        .id(card.id)
+-    }
+-
+-    /// #254: the score's sizes, largest first; the hero takes the first that fits its column.
+-    private static let scoreSizes: [Font.TextStyle] = [.title, .title2, .title3, .headline, .subheadline, .footnote]
+-
+-    private func side(_ side: SportFixtureRowModel.Side, league: String) -> some View {
+-        VStack(spacing: PigSpacing.xs) {
+-            SportBadge(name: side.name, logo: side.logo, league: league, client: browse.client, size: SportPhoneMetrics.heroBadge, ground: .raised)
+-                // The followed side's star sits on its badge, so the name keeps the width.
+-                .overlay(alignment: .topTrailing) {
+-                    if side.followed {
+-                        Text("★").font(.subheadline.weight(.bold)).foregroundStyle(Color.pigAccentText)
+-                            .padding(PigSpacing.xxs).background(Color.pigRaised, in: Circle())
+-                            .offset(x: 6, y: -4).accessibilityHidden(true)
+-                    }
+-                }
+-            // #252: one size for both names and the rows below (each side shrank on its own to 80%): a long name takes
+-            // a second line instead.
+-            Text(side.name).font(.subheadline.weight(.bold)).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+-                .multilineTextAlignment(.center)
+-                .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.5 : 1)
+-                .fixedSize(horizontal: false, vertical: !typeSize.isAccessibilitySize)
+-        }
+-        .frame(maxWidth: .infinity)
+-    }
+-
+-    /// Watch (on now), the one rose primary, then Record (the record page, which offers every game of the card's team,
+-    /// #49): the same glass family, width and height (#225).
+-    @ViewBuilder
+-    private func actions(_ game: SportsGame, team: String?, now: Date) -> some View {
+-        if !game.terminal, let event = SportFrontText.event(game) {
+-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: PigSpacing.s))
+-                                                      : AnyLayout(HStackLayout(spacing: PigSpacing.s))
+-            layout {
+-                // #345: Remind me is in the card's hold menu only.
+-                if let watch = SportPhoneCardButtons.primary(SportFrontText.action(game, now: now)) {
+-                    Button { SportGamePress.watch(game, event: event, app: app, presenter: presenter) } label: {
+-                        Label(watch, systemImage: "play.fill").frame(maxWidth: .infinity)
+-                    }
+-                    .pigPrimaryButton()
+-                    .accessibilityIdentifier("\(identifier).card.watch")
+-                }
+-                // #49: the record page's rule is the card's own follow's team.
+-                Button { flow.record(event, game: game, team: team) } label: {
+-                    Label(SportPhoneCardButtons.record, systemImage: "record.circle").frame(maxWidth: .infinity)
+-                }
+-                .pigGlassButton()
+-                .tint(Color.pigText)
+-                .accessibilityIdentifier("\(identifier).card.record")
+-            }
+-            .controlSize(.large)
+-            .font(.subheadline.weight(.semibold))
+-        }
+-    }
+-}
+-
+-/// A card of fixture rows (#205): pressing a row does what pressing any game card does (`SportGamePress`); a long press
+-/// offers the card's hold menu (#345).
+-struct SportPhoneRowsCard: View {
+-    let app: AppModel
+-    let browse: BrowseModel
+-    let flow: SportRecordFlow
+-    let front: SportFront
+-    let rows: [SportFixtureRowModel]
+-    /// The rows' identifier prefix ("sport.front.game").
+-    let identifier: String
+-    @Environment(\.sportPresenter) private var presenter
+-
+-    var body: some View {
+-        VStack(spacing: 0) {
+-            ForEach(Array(rows.enumerated()), id: \.element.id) { offset, row in
+-                if offset > 0 { Divider().overlay(Color.pigBorder) }
+-                if let game = front.game(row.id) {
+-                    Button { SportGamePress.select(game, app: app, presenter: presenter) } label: {
+-                        SportFixtureRow(row: row, client: browse.client)
+-                    }
+-                    .pigPressable()
+-                    .contextMenu { SportCardMenu(flow: flow, game: game) }
+-                    .accessibilityIdentifier("\(identifier).\(game.id)")
+-                }
+-            }
+-        }
+-        .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-        .clipShape(RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-    }
+-}
+ 
+ /// The iPhone page's header: "‹ Sport" (back), the title and whether scores show.
+ struct SportPhonePageHeader: View {
+@@ -251,137 +41,6 @@ struct SportPhonePageHeader: View {
+     }
+ }
+ 
+-/// A sport's page on the iPhone (D-44).
+-struct SportPhonePage: View {
+-    let app: AppModel
+-    let browse: BrowseModel
+-    let sport: String
+-    @ObservedObject private var model: SportFrontModel
+-    /// The preferences every sport page shares: unknown counts as spoiler-free (#192).
+-    @ObservedObject private var f1: F1PageModel
+-    @StateObject private var flow = SportRecordFlow()
+-    @State private var chosen: String?
+-
+-    init(app: AppModel, browse: BrowseModel, sport: String) {
+-        self.app = app
+-        self.browse = browse
+-        self.sport = sport
+-        _model = ObservedObject(wrappedValue: browse.sportFront)
+-        _f1 = ObservedObject(wrappedValue: browse.f1Page)
+-    }
+-
+-    private var hidden: Bool { SportSpoilers.hidden(preference: f1.hidesSpoilers, answer: model.front?.spoilerFree, page: false) }
+-
+-    var body: some View {
+-        TimelineView(.periodic(from: .now, by: 30)) { context in
+-            content(now: context.date)
+-        }
+-        .pigPageBackdrop()
+-        .toolbar(.hidden, for: .navigationBar)
+-        .whileVisible { await model.keepFresh(preferences: f1) }
+-        .task { await model.loadLabels(enabled: browse.sportFollowsEnabled) }
+-        .sportRecordFlow(flow, app: app)
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("sport.page.\(sport)")
+-    }
+-
+-    @ViewBuilder
+-    private func content(now: Date) -> some View {
+-        ScrollView(.vertical) {
+-            VStack(alignment: .leading, spacing: PigSpacing.m) {
+-                SportPhonePageHeader(back: "Sport", title: model.front.map { SportFrontLayout.sportTitle(sport, in: $0, labels: model.labels) } ?? sport,
+-                                     hidden: hidden)
+-                // #280: the front page's answer, and so its states (PageState); before, a first load that failed spun
+-                // for ever.
+-                switch model.state {
+-                case .loading:
+-                    SportPhonePagePlaceholder()
+-                case .failed(let failure):
+-                    PigErrorState(failure: failure, retry: { await model.load() }, identifier: "sport.page.error", schedule: model.schedule)
+-                        .pigStateFillsPage()
+-                case .content, .stale, .empty, .emptyStale:
+-                    if let front = model.front {
+-                        if model.state.isStale {
+-                            PigStaleNotice(since: model.state.staleSince, retry: { await model.load() }, identifier: "sport.page.stale")
+-                                .padding(.horizontal, SportPhoneMetrics.edge)
+-                        }
+-                        if let league = SportPhonePageLayout.league(sport, chosen: chosen, in: front) {
+-                            chips(front, selected: league)
+-                            page(league, front: front, now: now)
+-                        } else {
+-                            SportFollowEmpty(app: app, settings: browse.sportFollowsEnabled, title: PageWords.nothingSoonTitle,
+-                                             identifier: "sport.page.empty")
+-                                .pigStateFillsPage()
+-                        }
+-                    }
+-                }
+-            }
+-            .padding(.bottom, PigSpacing.section)
+-        }
+-    }
+-
+-    @ViewBuilder
+-    private func chips(_ front: SportFront, selected: String) -> some View {
+-        let leagues = SportPhonePageLayout.chips(sport, in: front)
+-        if !leagues.isEmpty {
+-            ScrollView(.horizontal) {
+-                HStack(spacing: PigSpacing.s) {
+-                    ForEach(leagues, id: \.self) { league in
+-                        let on = league == selected
+-                        Button { chosen = league } label: {
+-                            // B2: the selected league tinted and bolder, the others quiet; no bar.
+-                            Text(SportLabels.label(league, in: model.labels))
+-                                .font(on ? SportB2Metrics.pillSelected : SportB2Metrics.pill)
+-                                .foregroundStyle(on ? Color.pigText : Color.secondary)
+-                                .padding(.horizontal, PigSpacing.l).frame(height: 34)
+-                                .background(on ? Color.pigSelection : Color.pigRaised, in: Capsule())
+-                        }
+-                        .pigPressable()
+-                        .accessibilityAddTraits(on ? .isSelected : [])
+-                        .accessibilityIdentifier("sport.page.chip.\(league)")
+-                    }
+-                }
+-                .padding(.horizontal, SportPhoneMetrics.edge)
+-            }
+-            .scrollIndicators(.hidden)
+-        }
+-    }
+-
+-    /// B2: no carousel. A league with a page of its own shows it inline (the round and its table, Formula 1's weekend, the
+-    /// scoreboard and tour, the leaderboard or fight card), one column; a league without one, its games as rows under
+-    /// Live, Later today, Coming up and Earlier; nothing at all, the off-season words.
+-    @ViewBuilder
+-    private func page(_ league: String, front: SportFront, now: Date) -> some View {
+-        let content = SportPageRules.content(league: league, sport: sport, f1: browse.sportPagesEnabled,
+-                                             nfl: browse.nflPageEnabled, cricket: browse.cricketPageEnabled,
+-                                             leagues: browse.leaguePageLeagues, events: browse.eventPagesEnabled)
+-        if SportPhonePageLayout.moreTitle(content, sport: sport) != nil {
+-            SportLeagueContent(app: app, browse: browse, sport: sport, league: league, front: front, labels: model.labels,
+-                               hidden: hidden, now: now, flow: flow)
+-                .environment(\.sportNarrow, true)
+-                .padding(.horizontal, SportPhoneMetrics.edge)
+-                .padding(.top, PigSpacing.m)
+-        } else {
+-            let groups = SportPhonePageLayout.groups(league: league, in: front, hidden: hidden, now: now)
+-            if groups.isEmpty {
+-                SportOffSeason(browse: browse, label: SportLabels.label(league, in: model.labels),
+-                               next: SportPageRules.nextStart(league, in: front), now: now, identifier: "sport.league.empty")
+-                    .padding(.horizontal, SportPhoneMetrics.edge)
+-            }
+-            ForEach(groups) { group in
+-                VStack(alignment: .leading, spacing: PigSpacing.s) {
+-                    Text(group.title).font(.title3.weight(.heavy)).padding(.horizontal, PigSpacing.xs).accessibilityAddTraits(.isHeader)
+-                    SportPhoneRowsCard(app: app, browse: browse, flow: flow, front: front, rows: group.rows,
+-                                       identifier: "sport.page.game")
+-                }
+-                .padding(.horizontal, SportPhoneMetrics.edge)
+-                .accessibilityElement(children: .contain)
+-                .accessibilityIdentifier("sport.page.group.\(group.title)")
+-            }
+-        }
+-    }
+-}
+-
+ /// A league's own page on the iPhone (#177): what the Apple TV shows under its pills, on a page of its own. B2 shows it
+ /// inline on the sport's page; this page stays for a pushed `SportRoute` with a league (the UI tests' PIGTV_UI_TEST_OPEN_LEAGUE).
+ struct SportPhoneLeaguePage: View {
+diff --git a/PigTV/SportPlaceholders.swift b/PigTV/SportPlaceholders.swift
+index 897d682..55cc7a0 100644
+--- a/PigTV/SportPlaceholders.swift
++++ b/PigTV/SportPlaceholders.swift
+@@ -5,35 +5,6 @@ import SwiftUI
+ // the session tiles, the scoreboard), so nothing jumps when the content arrives. Neutral shapes only: no words, scores,
+ // clocks or names. Each is wrapped in `PigLoadingPage` by its page.
+ 
+-/// The Sport banner's shape: the hero's words and buttons on the left, the list on the right.
+-struct SportBannerPlaceholder: View {
+-    var list = true
+-
+-    var body: some View {
+-        PigPlaceholderBlock(height: SportBannerMetrics.height, radius: SportBannerMetrics.radius) {
+-            HStack(alignment: .top, spacing: SportBannerMetrics.gap) {
+-                VStack(alignment: .leading, spacing: PigSpacing.s) {
+-                    PigPlaceholderBar(width: 420)
+-                    PigPlaceholderBar(width: 560, height: PigPlaceholderMetrics.title)
+-                    PigPlaceholderBar(width: 180)
+-                    HStack(spacing: PigSpacing.m) {
+-                        PigPlaceholderChip(width: 160)
+-                        PigPlaceholderChip(width: 300)
+-                    }
+-                    .padding(.top, PigSpacing.s)
+-                }
+-                if list {
+-                    VStack(alignment: .leading, spacing: PigSpacing.s) {
+-                        PigPlaceholderBar(width: 380)
+-                        PigPlaceholderRows(count: 3)
+-                    }
+-                    .frame(width: SportBannerMetrics.listWidth)
+-                }
+-            }
+-        }
+-    }
+-}
+-
+ /// A row that scrolls sideways in the real page (a rail, Formula 1's session tiles): fixed, so its shapes past the edge
+ /// are cut off and the row is only as wide as the page gives it.
+ struct PigPlaceholderRail<Content: View>: View {
+diff --git a/PigTV/SportSkeletonModels.swift b/PigTV/SportSkeletonModels.swift
+index 7fe7faf..8c036cc 100644
+--- a/PigTV/SportSkeletonModels.swift
++++ b/PigTV/SportSkeletonModels.swift
+@@ -194,7 +194,6 @@ nonisolated enum SportSkeletonMetrics {
+     static let listRow: CGFloat = 52
+     static let tableRow: CGFloat = 36
+     static let sideRow: CGFloat = 64
+-    static let eventRow: CGFloat = 84
+     static let chipHeight: CGFloat = 96
+     static let chipGap: CGFloat = 16
+     static let headingHeight: CGFloat = 36
+@@ -229,7 +228,6 @@ nonisolated enum SportSkeletonMetrics {
+     static let listRow: CGFloat = 44
+     static let tableRow: CGFloat = 28
+     static let sideRow: CGFloat = 44
+-    static let eventRow: CGFloat = 60
+     static let chipHeight: CGFloat = 60
+     static let chipGap: CGFloat = 10
+     static let headingHeight: CGFloat = 24
+@@ -485,8 +483,6 @@ nonisolated enum SportShape: Equatable, Sendable {
+     var rowsPerColumn: Int { self == .phone ? Int.max : SportSkeletonMetrics.rowsPerColumn }
+     /// Whether the page scrolls (the iPhone only; the TV and the iPad never do).
+     var scrolls: Bool { self == .phone }
+-    /// The side column sits below the main area.
+-    var sideBelow: Bool { self == .padPortrait || self == .phone }
+     /// The side's table in two columns side by side (the iPad in portrait).
+     var splitsSide: Bool { self == .padPortrait }
+     /// 1.8.0 C: an iPad's shape (the iPad page's layout applies only on an iPad, `PadIdiom.isPad`).
+diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
+index 9ca1d9b..eac31e3 100644
+--- a/PigTVTests/BrandRulesTests.swift
++++ b/PigTVTests/BrandRulesTests.swift
+@@ -220,7 +220,6 @@ final class BrandRulesTests: XCTestCase {
+         "PigFocusSurface", "PigSecondaryButtonStyle", "PigSurfaceButtonStyle", "PigMenuRowStyle", "PigPrimaryButtonStyle",
+         "GuideFilterStyle", "SettingsMenuRowStyle", "SignInTileStyle", "GuideGridProgrammeView", "GuideGridTileView",
+         "SportBannerCardStyle", "PigDisplayRowLook", "PigRootPillStyle", "GuideDayChipStyle", "SportGameTileStyle",
+-        "SportHomeHeadingStyle",
+         "SportHomeLaneButtonStyle", // 1.19.0 (#432 A2): the Sport home's full-width lane buttons
+         "PigChoiceHalfStyle", // 1.19.0 (#405): a half of the two-way choice (Upcoming's Following / All events)
+         "GuideCategoryButtonStyle", "GuideCategoryRowStyle",
+@@ -451,7 +450,7 @@ final class BrandRulesTests: XCTestCase {
+         let player = try XCTUnwrap(files.first { $0.file == "PlayerShared.swift" })
+         let tvPlayer = SourceFile(file: player.file, code: Self.tvOSCode(player.code))
+         let metrics = try XCTUnwrap(Self.block(after: #"enum\s+PlayerMetrics\b"#, in: tvPlayer.code), "PlayerMetrics was not found")
+-        let textNames: Set = ["tuningName", "tuningTitle", "tuningDetail", "tuningNext", "rowName", "rowNumber", "rowTitle"]
++        let textNames: Set = ["tuningNext", "rowName", "rowNumber", "rowTitle"]
+         let playerSizes = Self.sizeConstants(in: metrics.body).filter { textNames.contains($0.name) }
+         XCTAssertEqual(Set(playerSizes.map(\.name)), textNames, "the player's text sizes were not all read")
+         found += playerSizes.filter { $0.value < Self.tvMinimumText }.map { tvPlayer.line(metrics.offset + $0.offset) }
+@@ -723,7 +722,6 @@ final class BrandRulesTests: XCTestCase {
+         ("RecordingTouchChrome.swift", "Text(RecordingTimeline.clock(", 2),
+         ("RecordingTouchChrome.swift", "Text(\"−\" + RecordingTimeline.clock(", 2),
+         ("SportGameCard.swift", "Text(scores[index])", 1), ("SportGameCard.swift", "Text(SportFrontText.cardClock(", 1),
+-        ("SportFrontPhonePage.swift", "Text(score)", 1), ("SportPhonePage.swift", "Text(score)", 1),
+         ("CricketPageView.swift", "Text(score)", 1), ("SportPageParts.swift", "Text(score)", 1),
+         ("SportEventsViews.swift", "Text(games)", 1), ("SportEventsViews.swift", "Text(toPar)", 1),
+         ("SportMotorViews.swift", "Text(points)", 1), ("SportMotorViews.swift", "Text(String(row.pos))", 1),
+diff --git a/PigTVTests/GuideDayStripTests.swift b/PigTVTests/GuideDayStripTests.swift
+index 51f5063..8004c44 100644
+--- a/PigTVTests/GuideDayStripTests.swift
++++ b/PigTVTests/GuideDayStripTests.swift
+@@ -59,20 +59,6 @@ final class GuideDayStripTests: XCTestCase {
+         XCTAssertNotEqual(GuideDayStrip.slot(of: date(10, 18), calendar: calendar), GuideDayStrip.slot(of: date(9, 12, 30), calendar: calendar))
+     }
+ 
+-    /// Review of 480 (structural; no fixture delays the categories): a header pill keeps its view identity whether or not it
+-    /// is the last one, so the categories arriving while Favourites is focused do not replace its button. The modifier
+-    /// applies onMoveCommand unconditionally and checks `isLast` inside, with no branch on it.
+-    func testTheLastPillModifierKeepsThePillsIdentity() throws {
+-        let source = try SourceFiles.text("PigRootHeader.swift")
+-        let start = try XCTUnwrap(source.range(of: "private struct PigRootLastPill: ViewModifier {"))
+-        let end = try XCTUnwrap(source.range(of: "\n}\n", range: start.upperBound..<source.endIndex))
+-        let body = String(source[start.lowerBound..<end.upperBound])
+-        XCTAssertTrue(body.contains("content.onMoveCommand"), "the handler is on every pill")
+-        XCTAssertTrue(body.contains("if isLast, direction == .right"), "only the last pill sends Right to Search")
+-        XCTAssertFalse(body.contains("if isLast {"), "a branch on isLast replaces the pill when it flips")
+-        XCTAssertFalse(body.contains("@ViewBuilder"), "no conditional content")
+-    }
+-
+     func testAfterSixThereIsNoTonightChip() {
+         let chips = GuideDayStrip.chips(now: date(9, 20, 15), calendar: calendar)
+         XCTAssertEqual(chips.prefix(2).map(\.title), ["Now", "Tomorrow"])
+diff --git a/PigTVTests/PigPopUpStructureTests.swift b/PigTVTests/PigPopUpStructureTests.swift
+index 7641096..f6add99 100644
+--- a/PigTVTests/PigPopUpStructureTests.swift
++++ b/PigTVTests/PigPopUpStructureTests.swift
+@@ -44,7 +44,7 @@ final class PigPopUpStructureTests: XCTestCase {
+ 
+     /// The sites of the iPad's pop-ups: each presents through the host.
+     static let hostedSites = ["PigPopUp.swift", "AppPresenter.swift", "RecordingsView.swift", "GuideView.swift",
+-                              "SportPages.swift", "SportPadPageLayout.swift", "SportFrontPadPage.swift"]
++                              "SportPages.swift", "SportPadPageLayout.swift"]
+ 
+     /// The iOS code of `text`, without `//` comments.
+     static func code(_ text: String) -> [String] {
+diff --git a/PigTVTests/PigRootPillWidthTests.swift b/PigTVTests/PigRootPillWidthTests.swift
+index 1e0ef6b..31305c9 100644
+--- a/PigTVTests/PigRootPillWidthTests.swift
++++ b/PigTVTests/PigRootPillWidthTests.swift
+@@ -8,7 +8,7 @@ final class PigRootPillWidthTests: XCTestCase {
+     func testThePillReservesTheBoldWidth() throws {
+         let text = try SourceFiles.text("PigRootHeader.swift")
+         let start = try XCTUnwrap(text.range(of: "struct PigRootPillStyle"))
+-        let end = try XCTUnwrap(text.range(of: "struct PigRootSearchPill"))
++        let end = try XCTUnwrap(text.range(of: "\n}\n", range: start.upperBound..<text.endIndex))
+         let style = String(text[start.lowerBound..<end.lowerBound])
+         XCTAssertTrue(style.contains("ZStack"), "the pill must stack a hidden bold label under the real one")
+         XCTAssertTrue(style.contains("weight: .bold") && style.contains(".opacity(0)"),
+-- 
+2.43.0
+

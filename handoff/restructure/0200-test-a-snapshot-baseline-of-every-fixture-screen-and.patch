@@ -1,8 +1,8 @@
-From 7b5bcc770d405f34484a2d8aba3cfc2b9096f64a Mon Sep 17 00:00:00 2001
+From bff8139a83a20e7f7b51b3c9ee709a8cff59d844 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 11:27:55 +0000
-Subject: [PATCH 1/7] test: a snapshot baseline of every fixture screen and a
- tool that compares two captures (restructure phase 0)
+Subject: [PATCH 200/211] test: a snapshot baseline of every fixture screen and
+ a tool that compares two captures (restructure phase 0)
 
 Restructure phase 0 [R1-M1] (PigTV docs/specs/restructure-plan.md): the capture harness that later gates the move and
 each rebuilt area, run first on pinned 1.21.0 to make the baseline.
@@ -389,7 +389,7 @@ index 0000000..6b934d3
 +    *) echo "usage: sh Tools/snapshots.sh capture <label> | compare <base> <cand> [<base-2>]" >&2; exit 2 ;;
 +esac
 diff --git a/Tools/test-impact.py b/Tools/test-impact.py
-index 979de5f..79d16b3 100644
+index 285e2a0..924d4f0 100644
 --- a/Tools/test-impact.py
 +++ b/Tools/test-impact.py
 @@ -43,7 +43,7 @@ MAX_MAP_AGE = 60
@@ -402,7 +402,7 @@ index 979de5f..79d16b3 100644
  # Changed files that run every UI suite: what every UI test runs on, or the selection itself.
  FULL = [r"^PigTVUITests/(?!.*UITests\.swift$)", r"\.xctestplan$", r"^Tools/(test\.sh|mac-gate\.sh|test-impact\.py|"
 diff --git a/Tools/test.sh b/Tools/test.sh
-index c093735..edd5dbb 100755
+index f0e24a8..8c6e492 100755
 --- a/Tools/test.sh
 +++ b/Tools/test.sh
 @@ -42,7 +42,7 @@ DEST="${PIGTV_TEST_DESTINATION:-platform=tvOS Simulator,name=Apple TV 4K (3rd ge

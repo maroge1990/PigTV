@@ -1,0 +1,69 @@
+From 067056d51842f0a84a5edd744d684167b1416d40 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:57:43 +0000
+Subject: [PATCH 204/211] test: tab switching waits for the tab bar before the
+ next press; the iPad Guide's day check says what the grid was asked for
+
+TabSwitchUITests pressed Right 3 s after Menu wherever focus was, so on a busy Mac the press moved inside the Guide and
+the probe waited 45 s for a switch never made (twice on f0bc7f6). It now waits for the bar and says what has focus.
+IPadGuideUITests.testTheGuidePage failed once (8687124) with no cause in the log: it waits longer and reports the time
+the grid was asked for, which tells a lost tap from a move not reported.
+
+The other two on #444's list were faults since fixed, not random: the iPad Sport settings swipe (90bc343) and the Apple
+TV Sport settings scroll (ac655fa).
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ PigTVUITests/IPadGuideUITests.swift |  5 ++++-
+ PigTVUITests/TabSwitchUITests.swift | 15 +++++++++------
+ 2 files changed, 13 insertions(+), 7 deletions(-)
+
+diff --git a/PigTVUITests/IPadGuideUITests.swift b/PigTVUITests/IPadGuideUITests.swift
+index a4fb582..6ddcc4d 100644
+--- a/PigTVUITests/IPadGuideUITests.swift
++++ b/PigTVUITests/IPadGuideUITests.swift
+@@ -87,7 +87,10 @@ final class IPadGuideUITests: XCTestCase {
+                            accuracy: 1, "\(name): band and grid share one right edge")
+             // G4: Tomorrow moves the grid and lights its chip; Now returns to the present.
+             any["guide.day.Tomorrow"].tap()
+-            XCTAssertTrue(waitUntil { any["guide.day.Tomorrow"].isSelected }, "\(name): Tomorrow lit")
++            // #444: failed once with nothing to say why. The grid's value is the time it was asked for: still now, the tap
++            // never reached the chip; tomorrow 6 pm, the grid did not report the move.
++            XCTAssertTrue(waitUntil(15) { any["guide.day.Tomorrow"].isSelected },
++                          "\(name): Tomorrow lit (the grid was asked for \(grid.value ?? "nothing"), Now lit: \(any["guide.day.Now"].isSelected), at \(Date()))")
+             attach(app, "190-guide-tomorrow-\(device)-\(name)")
+             any["guide.day.Now"].tap()
+             XCTAssertTrue(waitUntil { any["guide.day.Now"].isSelected }, "\(name): back to Now")
+diff --git a/PigTVUITests/TabSwitchUITests.swift b/PigTVUITests/TabSwitchUITests.swift
+index a0272ae..25eebcd 100644
+--- a/PigTVUITests/TabSwitchUITests.swift
++++ b/PigTVUITests/TabSwitchUITests.swift
+@@ -77,13 +77,16 @@ final class TabSwitchUITests: XCTestCase {
+             // first row, does not pass Up on to the bar: #377).
+             if tab == "TV Guide" {
+                 XCUIRemote.shared.press(.menu)
+-                _ = waitUntil(3) { (focused()?.frame.maxY ?? .infinity) <= tabBar.frame.maxY + 1 }
+-                return
+-            }
+-            for _ in 0..<4 {
+-                XCUIRemote.shared.press(.up)
+-                if let element = focused(), element.frame.maxY <= tabBar.frame.maxY + 1 { break }
++            } else {
++                for _ in 0..<4 {
++                    XCUIRemote.shared.press(.up)
++                    if let element = focused(), element.frame.maxY <= tabBar.frame.maxY + 1 { break }
++                }
+             }
++            // #444: the next Left or Right is a tab switch only from the bar. This waited 3 s and went on whatever had
++            // focus, so on a busy Mac the press moved inside the Guide and the probe waited for a switch never made.
++            XCTAssertTrue(waitUntil(20) { (focused()?.frame.maxY ?? .infinity) <= tabBar.frame.maxY + 1 },
++                          "Focus did not return to the tab bar from \(tab) (focused: \(focused()?.debugDescription ?? "nothing")).")
+         }
+ 
+         func press(_ button: XCUIRemote.Button) {
+-- 
+2.43.0
+

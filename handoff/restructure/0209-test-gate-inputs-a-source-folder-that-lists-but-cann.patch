@@ -1,8 +1,8 @@
-From 129eecfcee121c9f859149fd168cf6f161bd6cdf Mon Sep 17 00:00:00 2001
+From 50dae3753f61466a6fdcf505cb69b0a9678b9195 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 13:07:11 +0000
-Subject: [PATCH] test: gate inputs, a source folder that lists but cannot be
- searched fails (restructure phase 2)
+Subject: [PATCH 209/211] test: gate inputs, a source folder that lists but
+ cannot be searched fails (restructure phase 2)
 
 Codex fix check 2 kept H2 open for a 0444 root; the independent Opus reviewer rated it low (needs a hand chmod) and gave
 this fix: roots(in:) also needs search permission, with a test holding a duplicate in a 0444 package folder.

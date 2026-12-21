@@ -1,0 +1,377 @@
+From 18e57a03022d8e0a171f6b667e9fd08af330fa0d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:56:02 +0000
+Subject: [PATCH 203/211] refactor: iPhone and iPad run from iOS 26.5, without
+ the iOS 17 fallbacks (restructure decision 5)
+
+The minimum is the same as the Apple TV's. On iOS 26.5 every removed branch was already the one not taken: the bordered
+buttons and materials in place of Liquid Glass (PigBackDeploy.swift goes), the Guide's strip without fades, the
+SwiftUI hold-then-drag on My sports and the pop-up host's check for iPadOS 18.
+
+Refs #444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ PigTV.xcodeproj/project.pbxproj   |  8 ++---
+ PigTV/ContentView.swift           |  4 +--
+ PigTV/GuideView.swift             | 19 ++++------
+ PigTV/PadPlayerViews.swift        | 14 +++-----
+ PigTV/PigBackDeploy.swift         | 37 -------------------
+ PigTV/PigPopUpHost.swift          |  5 ++-
+ PigTV/SettingsSportHomeView.swift | 60 ++++---------------------------
+ PigTV/TVActionStyle.swift         |  2 +-
+ README.md                         |  2 +-
+ docs/ARCHITECTURE.md              |  2 +-
+ 10 files changed, 30 insertions(+), 123 deletions(-)
+ delete mode 100644 PigTV/PigBackDeploy.swift
+
+diff --git a/PigTV.xcodeproj/project.pbxproj b/PigTV.xcodeproj/project.pbxproj
+index f3f684b..a139fae 100644
+--- a/PigTV.xcodeproj/project.pbxproj
++++ b/PigTV.xcodeproj/project.pbxproj
+@@ -481,7 +481,7 @@
+ 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+ 				GCC_WARN_UNUSED_FUNCTION = YES;
+ 				GCC_WARN_UNUSED_VARIABLE = YES;
+-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
++				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+ 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+ 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+ 				MTL_FAST_MATH = YES;
+@@ -542,7 +542,7 @@
+ 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+ 				GCC_WARN_UNUSED_FUNCTION = YES;
+ 				GCC_WARN_UNUSED_VARIABLE = YES;
+-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
++				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+ 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+ 				MTL_ENABLE_DEBUG_INFO = NO;
+ 				MTL_FAST_MATH = YES;
+@@ -649,7 +649,7 @@
+ 				CURRENT_PROJECT_VERSION = 1;
+ 				DEVELOPMENT_TEAM = 6CUZWP49QT;
+ 				GENERATE_INFOPLIST_FILE = YES;
+-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
++				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+ 				MARKETING_VERSION = 1.21.0;
+ 				PRODUCT_BUNDLE_IDENTIFIER = au.markrogers.PigTVTests;
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+@@ -673,7 +673,7 @@
+ 				CURRENT_PROJECT_VERSION = 1;
+ 				DEVELOPMENT_TEAM = 6CUZWP49QT;
+ 				GENERATE_INFOPLIST_FILE = YES;
+-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
++				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+ 				MARKETING_VERSION = 1.21.0;
+ 				PRODUCT_BUNDLE_IDENTIFIER = au.markrogers.PigTVTests;
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+diff --git a/PigTV/ContentView.swift b/PigTV/ContentView.swift
+index 2e10cd6..992eef8 100644
+--- a/PigTV/ContentView.swift
++++ b/PigTV/ContentView.swift
+@@ -180,7 +180,7 @@ struct ProviderReminderBanner: View {
+                     .fixedSize(horizontal: false, vertical: true)
+                 #if !os(tvOS)
+                 Button("OK") { reminders.dismiss() }
+-                    .pigGlassButton()
++                    .buttonStyle(.glass)
+                     .accessibilityIdentifier("providerReminder.dismiss")
+                 #endif
+             }
+@@ -215,7 +215,7 @@ private extension View {
+         #if os(tvOS)
+         background(.regularMaterial, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
+         #else
+-        pigGlassBackground(in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        glassEffect(in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
+         #endif
+     }
+ }
+diff --git a/PigTV/GuideView.swift b/PigTV/GuideView.swift
+index b14083b..7ab5d29 100644
+--- a/PigTV/GuideView.swift
++++ b/PigTV/GuideView.swift
+@@ -61,22 +61,17 @@ private struct FilterStripMetrics: Equatable {
+     var fadesTrailing: Bool { overflows && offset < maximumOffset - 1 }
+ }
+ 
+-/// The category strip's scroll position, for its edge fades. #262: iOS 17 has no scroll geometry, so there the strip
+-/// draws without fades (cosmetic only).
++/// The category strip's scroll position, for its edge fades.
+ private struct FilterStripTracking: ViewModifier {
+     @Binding var metrics: FilterStripMetrics
+ 
+     func body(content: Content) -> some View {
+-        if #available(iOS 18.0, *) {
+-            content.onScrollGeometryChange(for: FilterStripMetrics.self, of: { geometry in
+-                FilterStripMetrics(offset: max(0, geometry.contentOffset.x + geometry.contentInsets.leading),
+-                                   viewportWidth: geometry.containerSize.width,
+-                                   contentWidth: geometry.contentSize.width + geometry.contentInsets.leading + geometry.contentInsets.trailing)
+-            }) { _, metrics in
+-                self.metrics = metrics
+-            }
+-        } else {
+-            content
++        content.onScrollGeometryChange(for: FilterStripMetrics.self, of: { geometry in
++            FilterStripMetrics(offset: max(0, geometry.contentOffset.x + geometry.contentInsets.leading),
++                               viewportWidth: geometry.containerSize.width,
++                               contentWidth: geometry.contentSize.width + geometry.contentInsets.leading + geometry.contentInsets.trailing)
++        }) { _, metrics in
++            self.metrics = metrics
+         }
+     }
+ }
+diff --git a/PigTV/PadPlayerViews.swift b/PigTV/PadPlayerViews.swift
+index c0cfdae..0289e89 100644
+--- a/PigTV/PadPlayerViews.swift
++++ b/PigTV/PadPlayerViews.swift
+@@ -8,18 +8,14 @@ import SwiftUI
+ 
+ extension View {
+     /// The iPad player's glass in `shape`: regular (the card, the lists, Audio & subtitles) or clear (the pills, the
+-    /// transport). Before iOS 26 the nearest material.
++    /// transport).
+     @ViewBuilder
+     func padGlass(clear: Bool = false, interactive: Bool = false, in shape: some Shape) -> some View {
+-        if #available(iOS 26.0, *) {
+-            if clear {
+-                background(Color.pigMediaCanvas.opacity(0.2), in: shape) // brand: scrim (the local dimming under clear glass, P-D4)
+-                    .glassEffect(interactive ? .clear.interactive() : .clear, in: shape)
+-            } else {
+-                glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+-            }
++        if clear {
++            background(Color.pigMediaCanvas.opacity(0.2), in: shape) // brand: scrim (the local dimming under clear glass, P-D4)
++                .glassEffect(interactive ? .clear.interactive() : .clear, in: shape)
+         } else {
+-            background(clear ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.regularMaterial), in: shape)
++            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+         }
+     }
+ 
+diff --git a/PigTV/PigBackDeploy.swift b/PigTV/PigBackDeploy.swift
+deleted file mode 100644
+index 9ce0708..0000000
+--- a/PigTV/PigBackDeploy.swift
++++ /dev/null
+@@ -1,37 +0,0 @@
+-import SwiftUI
+-
+-// #262: iPhone and iPad run from iOS 17 (the Apple TV stays on tvOS 26.5). The few newer APIs the app draws with go
+-// through these modifiers, so a call site reads the same on every OS: on iOS 26 (and tvOS) each is exactly the API it
+-// replaces; on older iOS it falls back to the nearest older look or behaviour.
+-
+-extension View {
+-    /// A Liquid Glass button (`.glass`); before iOS 26 a bordered one. The caller's tint applies to both.
+-    @ViewBuilder
+-    func pigGlassButton() -> some View {
+-        if #available(iOS 26.0, *) {
+-            buttonStyle(.glass)
+-        } else {
+-            buttonStyle(.bordered)
+-        }
+-    }
+-
+-    /// The prominent Liquid Glass button (`.glassProminent`); before iOS 26 a bordered prominent one.
+-    @ViewBuilder
+-    func pigGlassProminentButton() -> some View {
+-        if #available(iOS 26.0, *) {
+-            buttonStyle(.glassProminent)
+-        } else {
+-            buttonStyle(.borderedProminent)
+-        }
+-    }
+-
+-    /// A Liquid Glass background in `shape`; before iOS 26 the regular material in the same shape.
+-    @ViewBuilder
+-    func pigGlassBackground(in shape: some Shape) -> some View {
+-        if #available(iOS 26.0, *) {
+-            glassEffect(in: shape)
+-        } else {
+-            background(.regularMaterial, in: shape)
+-        }
+-    }
+-}
+diff --git a/PigTV/PigPopUpHost.swift b/PigTV/PigPopUpHost.swift
+index 92c1aaf..aed14cb 100644
+--- a/PigTV/PigPopUpHost.swift
++++ b/PigTV/PigPopUpHost.swift
+@@ -711,7 +711,6 @@ final class PigPopUpTabBar {
+     }
+ 
+     private func apply(attempt: Int) {
+-        guard #available(iOS 18.0, *) else { return }
+         // The controller that hid the bar has gone (and its bar with it).
+         if hid && hidden == nil { hid = false }
+         let found = hidden ?? controller()
+@@ -741,9 +740,9 @@ final class PigPopUpTabBar {
+         }
+     }
+ 
+-    /// UI tests: the tab bar controller's own reading (nil: none found, or before iPadOS 18).
++    /// UI tests: the tab bar controller's own reading (nil: none found).
+     var hiddenNow: Bool? {
+-        guard #available(iOS 18.0, *), let tabs = hidden ?? controller() else { return nil }
++        guard let tabs = hidden ?? controller() else { return nil }
+         return tabs.isTabBarHidden
+     }
+ 
+diff --git a/PigTV/SettingsSportHomeView.swift b/PigTV/SettingsSportHomeView.swift
+index ddca9da..9e7a4fe 100644
+--- a/PigTV/SettingsSportHomeView.swift
++++ b/PigTV/SettingsSportHomeView.swift
+@@ -252,8 +252,6 @@ struct SettingsSportHomePage: View {
+     @State private var gridWidth: CGFloat = 0
+     /// #447 (1.20.1): My favourites' grid width (its columns: three, or four when wide enough).
+     @State private var favouritesWidth: CGFloat = 0
+-    /// #438: a lift's drag is under way (reset by SwiftUI on a cancel too, which puts the tile back).
+-    @GestureState private var dragging = false
+     #endif
+ 
+     init(app: AppModel, browse: BrowseModel, title: String, showsTitle: Bool, frontFollows: [SportFront.Follow],
+@@ -593,7 +591,6 @@ struct SettingsSportHomePage: View {
+                 if let lifted { floatingTile(lifted) }
+             }
+             .animation(reduceMotion ? nil : PigMotion.reorder, value: reorder?.order)
+-            .onChange(of: dragging) { _, now in if !now { dragLetGo() } }
+             #endif
+         }
+     }
+@@ -667,11 +664,11 @@ struct SettingsSportHomePage: View {
+             .opacity(lifted ? 0 : 1)
+             .onTapGesture { pressTile(tile.sport) }
+             // #447 (1.20.1): a swipe that starts on a tile scrolls the page. The hold-then-drag is the system's long press
+-            // (`SportTileHoldDrag`), which fails as soon as the finger moves before the hold, so the Form's pan takes the
++            // (`SportTileHold`), which fails as soon as the finger moves before the hold, so the Form's pan takes the
+             // swipe; after the hold it follows the finger. A SwiftUI drag in the sequence, even a simultaneous one, kept
+             // the page still (tf/758 gate, iPad 13 and 11). The page stops scrolling while a tile is lifted
+             // (`scrollDisabled`).
+-            .modifier(SportTileHoldDrag(fallback: liftDrag(tile.sport)) { state, point in held(tile.sport, state, at: point) })
++            .gesture(SportTileHold { state, point in held(tile.sport, state, at: point) })
+             .allowsHitTesting(model.canEdit)
+             .modifier(read.pressing { pressTile(tile.sport) })
+             .background { if lifted { SportTileWell() } }
+@@ -709,7 +706,7 @@ struct SettingsSportHomePage: View {
+ 
+     #if os(tvOS)
+     /// A hold on a tile: a followed tile lifts; nothing for one not followed, and its release is not a press. (The
+-    /// iPad's hold is the start of its drag, `liftDrag`.)
++    /// iPad's hold is the start of its drag, `held`.)
+     private func holdTile(_ sport: String) {
+         guard reorder == nil else { return }
+         guard case .lift(let sport) = holdGuard.hold(sport, follows: model.follows, now: Date()) else { return }
+@@ -814,27 +811,7 @@ struct SettingsSportHomePage: View {
+         reorder = current
+     }
+     #else
+-    /// The iPad's hold-then-drag on a tile: the hold lifts a followed tile, the drag moves it, lifting the finger drops it.
+-    /// #447 (1.20.1): the drag begins once the finger has moved (`touchDragStart`), never at zero distance; a hold let go
+-    /// without a move puts the tile back (`dragLetGo`).
+-    private func liftDrag(_ sport: String) -> some Gesture {
+-        LongPressGesture(minimumDuration: SportReorder.holdSeconds)
+-            .sequenced(before: DragGesture(minimumDistance: CGFloat(SettingsSportHome.touchDragStart),
+-                                           coordinateSpace: .named(M.tileSpace)))
+-            .updating($dragging) { value, state, _ in
+-                if case .second(true, _) = value { state = true }
+-            }
+-            .onChanged { value in
+-                guard case .second(true, let drag) = value else { return }
+-                dragged(sport, to: drag?.location, from: drag?.startLocation)
+-            }
+-            .onEnded { value in
+-                guard case .second(true, _) = value else { return }
+-                dropDragged()
+-            }
+-    }
+-
+-    /// #447 (1.20.1): the system long press on a tile (`SportTileHoldDrag`, iPadOS 18 and later), in the grid's space.
++    /// #447 (1.20.1): the system long press on a tile (`SportTileHold`), in the grid's space.
+     /// Its start lifts a followed tile; once the finger has moved `touchDragStart` the tile follows it; the release drops
+     /// it where it is, or puts it back when it never moved; a cancel puts it back.
+     private func held(_ sport: String, _ state: UIGestureRecognizer.State, at point: CGPoint) {
+@@ -888,14 +865,6 @@ struct SettingsSportHomePage: View {
+         commit(save)
+     }
+ 
+-    /// The drag's state reset. When the system cancelled it (no `onEnded`, which drops and clears the lift first) the
+-    /// tile goes back; checked on the next turn, once `onEnded` has had its say.
+-    private func dragLetGo() {
+-        Task { @MainActor in
+-            if reorder != nil { putBack() }
+-        }
+-    }
+-
+     /// The lifted tile drawn over the grid: under the finger, or at rest over its landing place.
+     private func floatingTile(_ tile: SettingsSportHome.SportTile) -> some View {
+         let width = Double(gridWidth), columns = SettingsSportHome.tileColumns
+@@ -1675,24 +1644,9 @@ private struct SportTileLiftLook: ViewModifier {
+ #endif
+ 
+ #if os(iOS)
+-/// #447 (1.20.1, tf/758): a sport tile's hold-then-drag as the system's long press (iPadOS 18 and later). It fails when the
+-/// finger moves before the hold, so a swipe that starts on a tile scrolls the page; once held it reports the finger
+-/// until the release, in the tile grid's space. It cancels the tile's tap, so the hold's release opens no pop-up.
+-/// iPadOS 17 keeps the SwiftUI sequence (`fallback`).
+-private struct SportTileHoldDrag<Fallback: Gesture>: ViewModifier {
+-    let fallback: Fallback
+-    let update: (UIGestureRecognizer.State, CGPoint) -> Void
+-
+-    func body(content: Content) -> some View {
+-        if #available(iOS 18.0, *) {
+-            content.gesture(SportTileHold(update: update))
+-        } else {
+-            content.simultaneousGesture(fallback)
+-        }
+-    }
+-}
+-
+-@available(iOS 18.0, *)
++/// #447 (1.20.1, tf/758): a sport tile's hold-then-drag as the system's long press. It fails when the finger moves
++/// before the hold, so a swipe that starts on a tile scrolls the page; once held it reports the finger until the
++/// release, in the tile grid's space. It cancels the tile's tap, so the hold's release opens no pop-up.
+ private struct SportTileHold: UIGestureRecognizerRepresentable {
+     let update: (UIGestureRecognizer.State, CGPoint) -> Void
+ 
+diff --git a/PigTV/TVActionStyle.swift b/PigTV/TVActionStyle.swift
+index d656b3a..caaa35a 100644
+--- a/PigTV/TVActionStyle.swift
++++ b/PigTV/TVActionStyle.swift
+@@ -247,7 +247,7 @@ extension View {
+         #if os(tvOS)
+         self.buttonStyle(PigPrimaryButtonStyle())
+         #else
+-        self.pigGlassProminentButton().tint(Color.pigAccent).foregroundStyle(Color.pigOnAccent)
++        self.buttonStyle(.glassProminent).tint(Color.pigAccent).foregroundStyle(Color.pigOnAccent)
+         #endif
+     }
+ }
+diff --git a/README.md b/README.md
+index 4de0ed5..3bb8d11 100644
+--- a/README.md
++++ b/README.md
+@@ -11,7 +11,7 @@ deep links. It needs a PigTV server on the local network or VPN.
+ 
+ ## Build and run
+ 
+-Requirements: Xcode 27 (deployment targets iOS/iPadOS 17.0, tvOS 26.5; tests run on the tvOS 27 simulator); physical devices need development signing, and the App Group
++Requirements: Xcode 27 (deployment targets iOS/iPadOS 26.5, tvOS 26.5; tests run on the tvOS 27 simulator); physical devices need development signing, and the App Group
+ `group.au.markrogers.PigTV` registered for both the `PigTV` and `PigTVTopShelf` targets (Signing & Capabilities).
+ 
+ Open `PigTV.xcodeproj`, choose the shared **PigTV** scheme and an Apple TV, iPad or iPhone destination, and run. From the command
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 0f16263..fbb9f8c 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -11,7 +11,7 @@ detail, oldest feature first within each area; a later build's paragraph overrid
+ 
+ | Item | Reference |
+ |---|---|
+-| Project | `PigTV.xcodeproj`, shared scheme `PigTV`; deployment targets iOS/iPadOS 17.0 and tvOS 26.5 (#262: any API newer than iOS 17 goes through a fallback modifier in `PigBackDeploy.swift`; Liquid Glass falls back to bordered buttons and material; tests run on the 27 simulators, iOS 17 is compile-checked only); Xcode 27. Targets: `PigTV` (app, **Swift 6 language mode**, default MainActor isolation), `PigTVTopShelf` (tvOS extension, Swift 6), `PigTVTests`, `PigTVUITests` (Swift 5). Synchronized folders: `PigTV/`, `Shared/` (app + extension), `PigTVTopShelf/`, tests. If Xcode is open while `project.pbxproj` is edited by hand, it may re-save the file: check `platformFilters = (tvos)` on the extension's dependency and embed entry survived (it dropped a singular `platformFilter = tvos` once). |
++| Project | `PigTV.xcodeproj`, shared scheme `PigTV`; deployment targets iOS/iPadOS 26.5 and tvOS 26.5 (raised from iOS 17 in the restructure; tests run on the 27 simulators); Xcode 27. Targets: `PigTV` (app, **Swift 6 language mode**, default MainActor isolation), `PigTVTopShelf` (tvOS extension, Swift 6), `PigTVTests`, `PigTVUITests` (Swift 5). Synchronized folders: `PigTV/`, `Shared/` (app + extension), `PigTVTopShelf/`, tests. If Xcode is open while `project.pbxproj` is edited by hand, it may re-save the file: check `platformFilters = (tvos)` on the extension's dependency and embed entry survived (it dropped a singular `platformFilter = tvos` once). |
+ | Contract runner | `sh Tools/test-contracts.sh` (synthetic API/model fixtures, no simulator, no server) |
+ | Server requests | Raised in the server repo, described by what the screen needs (`../PigTV/AGENTS.md`). The old request log is `docs/archive/SERVER-REQUESTS-2026-09-26.md` (SR-1, SR-2, both resolved). |
+ 
+-- 
+2.43.0
+

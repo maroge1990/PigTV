@@ -1,8 +1,8 @@
-From c9a59ff276c6f63f6be053005b3cb59ad2a167ed Mon Sep 17 00:00:00 2001
+From 3210d39a07115b48c9158abd6e0e7cf23b7480b8 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 11:33:28 +0000
-Subject: [PATCH 7/7] test: a build check that lists what the move changes in
- build settings and packaging (restructure phase 2)
+Subject: [PATCH 211/211] test: a build check that lists what the move changes
+ in build settings and packaging (restructure phase 2)
 
 Tools/build-check.sh <base> <head>: Release builds of both commits for the tvOS and iOS simulators; normalised effective
 build settings per target, the built app's file list, each bundle's Info.plist keys and entitlements; a diff per item

@@ -1,7 +1,7 @@
-From 8313fa166e4bbc37664999028adfa0212d7f538f Mon Sep 17 00:00:00 2001
+From 1a7a88cb3293009334a0bdbf2c14668d4ed2da21 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 11:24:01 +0000
-Subject: [PATCH 3/7] test: the gate and the source scans read the app's
+Subject: [PATCH 206/211] test: the gate and the source scans read the app's
  sources from either layout (restructure phase 2 gate inputs)
 
 The restructure's move (phase 2, PigTV docs/specs/restructure-plan.md [R2-H1][FC-1][OP-1][OP-2]) puts the app's code
@@ -34,7 +34,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  8 files changed, 182 insertions(+), 23 deletions(-)
 
 diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
-index 9ca1d9b..8f1201c 100644
+index eac31e3..25afe07 100644
 --- a/PigTVTests/BrandRulesTests.swift
 +++ b/PigTVTests/BrandRulesTests.swift
 @@ -88,7 +88,8 @@ final class BrandRulesTests: XCTestCase {
@@ -57,7 +57,7 @@ index 9ca1d9b..8f1201c 100644
          }
      }
  
-@@ -368,7 +370,8 @@ final class BrandRulesTests: XCTestCase {
+@@ -367,7 +369,8 @@ final class BrandRulesTests: XCTestCase {
              !Self.focusEffectAllowlist.contains($0.file) && matches(#"\.(focusEffectDisabled|hoverEffectDisabled)\("#, $0.text)
          }, "the system focus effect switched off outside the players")
          for name in Self.focusEffectAllowlist {
@@ -67,7 +67,7 @@ index 9ca1d9b..8f1201c 100644
          }
      }
  
-@@ -464,7 +467,8 @@ final class BrandRulesTests: XCTestCase {
+@@ -463,7 +466,8 @@ final class BrandRulesTests: XCTestCase {
          }
          report(found, "television text under \(Int(Self.tvMinimumText)) pt (use PigType's roles, and .pigMinimumScale(_:size:) for a scale factor)")
          for name in Self.scaleAllowlist.keys {
@@ -311,17 +311,20 @@ index 9b4a4fb..616e517 100644
    Tools/RunContractChecks.swift -o "$BUILD_DIR/contracts"
  "$BUILD_DIR/contracts"
 diff --git a/Tools/test-impact.py b/Tools/test-impact.py
-index 79d16b3..27bdc80 100644
+index 924d4f0..2470913 100644
 --- a/Tools/test-impact.py
 +++ b/Tools/test-impact.py
-@@ -48,11 +48,25 @@ IGNORED = [r"^docs/", r"\.md$", r"^PigTVTests/(?!Fixtures/)", r"^\.github/", r"^
+@@ -48,7 +48,7 @@ IGNORED = [r"^docs/", r"\.md$", r"^PigTVTests/(?!Fixtures/)", r"^\.github/", r"^
  # Changed files that run every UI suite: what every UI test runs on, or the selection itself.
  FULL = [r"^PigTVUITests/(?!.*UITests\.swift$)", r"\.xctestplan$", r"^Tools/(test\.sh|mac-gate\.sh|test-impact\.py|"
          r"test-contracts\.sh|RunContractChecks\.swift)$", r"^PigTV/Assets\.xcassets/", r"^PigTV\.xcodeproj/xcshareddata/",
 -        r"\.plist$", r"\.entitlements$", r"^Shared/", r"^PigTVTopShelf/"]
 +        r"\.plist$", r"\.entitlements$", r"^Shared/", r"^PigTVTopShelf/", r"^PigKit/(?!Sources/)"]
  # Speed suites: only the perf tier runs them (Tools/test.sh PERF).
- NEVER = {"GuidePerfUITests"}
+ PERF_SUITES = {"GuidePerfUITests"}
+ 
+@@ -83,6 +83,20 @@ VISUAL_SUITES = _test_sh_list("VISUAL")
+ NEVER = PERF_SUITES | VISUAL_SUITES
  
  
 +# Restructure (phase 2): the package layout's paths stand for the old layout's, so the map (recorded on either) keeps its
@@ -341,7 +344,7 @@ index 79d16b3..27bdc80 100644
  def git(*args):
      return subprocess.run(["git", "-C", ROOT, *args], capture_output=True, text=True, check=True).stdout
  
-@@ -175,6 +189,9 @@ def plan(changed, mapping, suites, project_ok=True, state=None, since_state=None
+@@ -206,6 +220,9 @@ def plan(changed, mapping, suites, project_ok=True, state=None, since_state=None
      state: {platform: {"passed": [...], "failed": [...]}} from the last run on an ancestor; since_state: the files
      changed since that run (None: unknown, nothing is reused).
      Returns {platform: {"mode": "full"|"selected"|"none", "reason": str, "run": [suites], "why": {suite: [files]}}}."""
@@ -350,8 +353,8 @@ index 79d16b3..27bdc80 100644
 +    since_state = None if since_state is None else sorted(set(canonical(f) for f in since_state))
      result = {}
      for p in PLATFORMS:
-         allp = platform_suites(p, suites, excluded)
-@@ -279,7 +296,7 @@ def changed_files(base, worktree, head="HEAD"):
+         allp = platform_suites(p, suites, excluded, never)
+@@ -310,7 +327,7 @@ def changed_files(base, worktree, head="HEAD"):
      if worktree:
          files.update(x for x in git("diff", "--name-only", "HEAD").splitlines() if x)
          files.update(x for x in git("ls-files", "--others", "--exclude-standard").splitlines() if x)
@@ -360,7 +363,7 @@ index 79d16b3..27bdc80 100644
  
  
  def project_ok(base, worktree, head="HEAD"):
-@@ -426,7 +443,7 @@ def _relative(path, root=ROOT):
+@@ -458,7 +475,7 @@ def _relative(path, root=ROOT):
      root = os.path.realpath(root).rstrip("/") + "/"
      for prefix in (root, os.path.abspath(root.rstrip("/")) + "/"):
          if path.startswith(prefix):
@@ -370,7 +373,7 @@ index 79d16b3..27bdc80 100644
      return None
  
 diff --git a/Tools/test.sh b/Tools/test.sh
-index 286fd48..bf03873 100755
+index 8c6e492..69bc175 100755
 --- a/Tools/test.sh
 +++ b/Tools/test.sh
 @@ -341,7 +341,7 @@ if [ "$TIER" = cloud ]; then
@@ -395,12 +398,12 @@ index 286fd48..bf03873 100755
          || ls "$CLOUD"/dd/Build/Products/*/PigTV.app/PlugIns/PigTVTests.xctest/golden/routes.json >/dev/null 2>&1 \
          || { echo "cloud: the test bundle has no golden answers" >&2; exit 1; }
 diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
-index d36b082..4a5bbe3 100644
+index d02440f..ce2383f 100644
 --- a/Tools/test_impact_test.py
 +++ b/Tools/test_impact_test.py
-@@ -176,6 +176,16 @@ class SelectTests(unittest.TestCase):
-         self.assertEqual(s["IPadSettingsSportPopUpsUITests"]["os"], {"tvOS", "iOS"})
-         self.assertEqual(s["SettingsSportPopUpsUITests"]["os"], {"tvOS"})
+@@ -222,6 +222,16 @@ class SelectTests(unittest.TestCase):
+         self.assertTrue({"GuideScreensUITests", "BrandSplashUITests", "PigTVUITestsLaunchTests"} <= visual, visual)
+         self.assertEqual(ti._test_sh_list("NO_SUCH_LIST"), set())
  
 +    def test_the_package_layout_reads_as_the_old_layout(self):
 +        # Restructure (phase 2): a moved file selects what its old path selected; the manifest runs everything.

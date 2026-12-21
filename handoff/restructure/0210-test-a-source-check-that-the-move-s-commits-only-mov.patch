@@ -1,8 +1,8 @@
-From f623a6e04d5b011ae3847e59936db80f7eafbb2c Mon Sep 17 00:00:00 2001
+From 661d2394610b27be207995d99073c5291681f858 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 11:32:58 +0000
-Subject: [PATCH 6/7] test: a source check that the move's commits only move
- files (restructure phase 2)
+Subject: [PATCH 210/211] test: a source check that the move's commits only
+ move files (restructure phase 2)
 
 Tools/move-check.py <base> [<head>]: every change must be a pure rename, a rename or edit whose changed lines are all
 import lines (import, @testable import, #if canImport), or a file in Tools/move-allowlist.txt (the entry declarations,

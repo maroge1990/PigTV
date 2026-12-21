@@ -1,8 +1,8 @@
-From ac27270f008066a1b9350919d2be49c85793ef76 Mon Sep 17 00:00:00 2001
+From a2001f2ff44cfca816b699f5e0ed4dcd4c876bfe Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 13:05:03 +0000
-Subject: [PATCH] test: gate inputs, Codex fix check fixes (restructure phase
- 2)
+Subject: [PATCH 208/211] test: gate inputs, Codex fix check fixes (restructure
+ phase 2)
 
 - H2 SourceFiles.roots(in:) throws unless a declared root is confirmed missing: an untraversable PigKit/Sources or a file
   where a folder should be fails instead of dropping the package's roots while PigTV/ still gives the scan files.
@@ -291,10 +291,10 @@ index db6e578..5c36fed 100644
  fi
  [ "$fail" = 0 ] && echo "test-contracts housekeeping: passed"
 diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
-index e8f6624..d0e3967 100644
+index c14bb13..86b40e3 100644
 --- a/Tools/test_impact_test.py
 +++ b/Tools/test_impact_test.py
-@@ -214,9 +214,15 @@ class StateTests(unittest.TestCase):
+@@ -260,9 +260,15 @@ class StateTests(unittest.TestCase):
  
  class MergeTests(unittest.TestCase):
      def test_a_report_without_usable_coverage_is_unknown_not_empty(self):

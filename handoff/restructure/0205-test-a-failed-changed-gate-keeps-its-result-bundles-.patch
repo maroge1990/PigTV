@@ -1,0 +1,65 @@
+From 8ed2fcca917dd0688bec47e82a624d5d0c7b2cc9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:58:54 +0000
+Subject: [PATCH 205/211] test: a failed changed gate keeps its result bundles
+ on the Mac, so a random failure can be explained
+
+The gate deleted every bundle at the end, so nothing said why IPadGuideUITests or TabSwitchUITests failed on 20-21 Dec.
+The failed platforms' bundles of the two newest failed runs now stay in ~/pigtv-build/failed-results/.
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ TESTING.md        |  2 +-
+ Tools/mac-gate.sh | 15 +++++++++++++++
+ 2 files changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/TESTING.md b/TESTING.md
+index 220719a..2b486ad 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -82,7 +82,7 @@ simulator, one at a time; in no other tier; `PIGTV_IPAD_SIM` / `PIGTV_IPHONE_SIM
+ gate since 19 Dec 2026: contracts, every unit test and the selector's own tests on the Apple TV, then the UI suites
+ `Tools/test-impact.py select` picked for the Apple TV, the iPhone under the XcodeCloud plan, and the iPad; each platform runs
+ even after another fails, and prints IMPACT-RESULT lines that `mac-gate.sh` keeps in `build/impact-state.json` so the next run
+-on a later commit resumes), `record` (the map: each UI suite alone with code coverage per platform; `xccov` says which app
++on a later commit resumes; a failed run's result bundles, the newest two runs', stay on the Mac in `~/pigtv-build/failed-results/`), `record` (the map: each UI suite alone with code coverage per platform; `xccov` says which app
+ files it ran; a suite that fails there has no entry and always runs; `mac-gate.sh record` writes `Tools/test-impact-map.json`).
+ A platform's whole set is every UI suite but the speed suites and the screenshot suites (`VISUAL`: only the visual pass
+ runs them, Mark 21 Dec); the unit tests run once, on the Apple TV (the cloud tier runs them on the iPhone before a tf
+diff --git a/Tools/mac-gate.sh b/Tools/mac-gate.sh
+index 4e273ba..f305b91 100644
+--- a/Tools/mac-gate.sh
++++ b/Tools/mac-gate.sh
+@@ -220,6 +220,20 @@ json.dump(state, open(out, "w"), indent=1)
+ PY
+ fi
+ 
++# #444: a failed changed run's result bundles (the timed steps, the screenshots at the failure) outlive the cleanup, on the
++# Mac: ~/pigtv-build/failed-results/<log's name>/. The two newest runs are kept. Before, a random failure left no evidence.
++FAILED_NOTE=""
++if [ "${TIER%%+*}" = changed ] && [ -z "$ONLY" ] && [ "$RC" != 0 ]; then
++    for P in tvos iphone ipad; do
++        grep -Eq "^IMPACT-RESULT $P (fail|unverified|unknown)" "$LOG" || continue
++        KEPT="$B/failed-results/$(basename "${LOG%.log}")"
++        mac "test -d $G/src/build/changed-$P.xcresult && mkdir -p $KEPT && mv $G/src/build/changed-$P.xcresult $KEPT/" 2>/dev/null \
++            && FAILED_NOTE="result bundles: $HOST:$(echo "$KEPT" | sed 's|^\$HOME|~|')"
++    done
++    mac "ls -dt $B/failed-results/*/ 2>/dev/null | tail -n +3 | while read -r D; do rm -rf \"\$D\"; done" >/dev/null 2>&1
++    [ -n "$FAILED_NOTE" ] && echo "$FAILED_NOTE" >> "$LOG"
++fi
++
+ # --shots: the screenshots come back (also after a failed run: they show what failed), before the cleanup.
+ SHOTS_NOTE=""
+ if [ -n "$SHOTS" ]; then
+@@ -250,4 +264,5 @@ echo "log: $LOG"
+ [ -n "$PERF_NOTE" ] && echo "$PERF_NOTE" >&2
+ [ -n "$SHOTS_NOTE" ] && echo "$SHOTS_NOTE"
+ [ -n "$MAP_NOTE" ] && echo "$MAP_NOTE"
++[ -n "$FAILED_NOTE" ] && echo "$FAILED_NOTE"
+ exit $RC
+-- 
+2.43.0
+

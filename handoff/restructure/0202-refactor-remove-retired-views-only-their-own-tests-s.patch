@@ -1,0 +1,2019 @@
+From 81ae62f1b77a1d4ac76ac2260bc9f571692df096 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:55:24 +0000
+Subject: [PATCH 202/211] refactor: remove retired views only their own tests
+ still used (restructure phase 0b, part 2)
+
+The pinned hero strip, the banner list's window and row, the iPhone sport page's rules, the wrapping filter pills, the
+old iPad Sport tile and list sizes, the player's old button row and the one-screen-high column: nothing in the app draws
+them. No screen changes. What stays of SportHeroStrip.swift is the pages' top fade, now SportPageTopMask.swift.
+
+Tests that covered only those views go with them: SportHeroStripTests (its top-fade test stays, as
+SportPageTopMaskTests), SportBannerTests (its circuit-map test stays, as F1CircuitInfoTests), SportPhonePageTests, the
+PigRootPillFlow cases in PigRootHeaderTests, OneScreenHighTests, and in SportPadHomeLayoutTests
+testATileFitsItsHugHeight and testAllGamesCardFitsABusyDayOnEverySize, SportFitTests
+testTheBannersButtonsStayOneLineInTheHerosWidth, PlayerButtonsTests testEveryRowButtonHasTheSameWidthAndShowsItsName,
+SportCardRulesTests testRemindMeIsNoLongerACardButton, SportOnAirTests
+testAFollowWhoseSessionIsOnAirReadsOnAirInTheBannersList, SportFrontLayoutTests testTheBannerListKeepsTheOrderSent
+(SportFrontTests still checks the order sent).
+
+Refs #444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ PigTV/PigBackDeploy.swift                |  13 --
+ PigTV/PigFocus.swift                     |   2 +-
+ PigTV/PigRootHeader.swift                |  80 +----------
+ PigTV/PlayerControls.swift               |  33 -----
+ PigTV/RecordingsView.swift               |  44 ------
+ PigTV/SportBanner.swift                  |  79 -----------
+ PigTV/SportBannerModels.swift            | 115 +---------------
+ PigTV/SportFrontModels.swift             |  39 ------
+ PigTV/SportFrontPadPage.swift            |  64 +--------
+ PigTV/SportGameCard.swift                |  49 -------
+ PigTV/SportHeroStrip.swift               | 129 ------------------
+ PigTV/SportPageTopMask.swift             |  26 ++++
+ PigTV/SportPhoneModels.swift             |  11 --
+ PigTV/SportPhonePage.swift               |   8 +-
+ PigTV/SportPhonePageModels.swift         | 102 --------------
+ PigTV/SportPlaceholders.swift            |  16 ---
+ PigTVTests/F1CircuitInfoTests.swift      |  10 ++
+ PigTVTests/PigRootHeaderTests.swift      |  82 +-----------
+ PigTVTests/PlaceholderWidthTests.swift   |   1 -
+ PigTVTests/PlayerButtonsTests.swift      |  41 ------
+ PigTVTests/RecordingsHomeTests.swift     |  47 -------
+ PigTVTests/SportBannerTests.swift        |  94 -------------
+ PigTVTests/SportCardRulesTests.swift     |   7 -
+ PigTVTests/SportFitTests.swift           |  40 ------
+ PigTVTests/SportFrontLayoutTests.swift   |  23 +---
+ PigTVTests/SportFrontTests.swift         |   5 +-
+ PigTVTests/SportHeroStripTests.swift     | 164 -----------------------
+ PigTVTests/SportOnAirTests.swift         |  19 +--
+ PigTVTests/SportPadHomeLayoutTests.swift |  40 ------
+ PigTVTests/SportPageTopMaskTests.swift   |  13 ++
+ PigTVTests/SportPhonePageTests.swift     |  86 ------------
+ PigTVUITests/PopUpSportFixture.swift     |   2 +-
+ TESTING.md                               |   3 +-
+ docs/ARCHITECTURE.md                     |  24 +---
+ 34 files changed, 69 insertions(+), 1442 deletions(-)
+ delete mode 100644 PigTV/SportBanner.swift
+ delete mode 100644 PigTV/SportHeroStrip.swift
+ create mode 100644 PigTV/SportPageTopMask.swift
+ delete mode 100644 PigTV/SportPhonePageModels.swift
+ create mode 100644 PigTVTests/F1CircuitInfoTests.swift
+ delete mode 100644 PigTVTests/SportBannerTests.swift
+ delete mode 100644 PigTVTests/SportHeroStripTests.swift
+ create mode 100644 PigTVTests/SportPageTopMaskTests.swift
+ delete mode 100644 PigTVTests/SportPhonePageTests.swift
+
+diff --git a/PigTV/PigBackDeploy.swift b/PigTV/PigBackDeploy.swift
+index 4e33a56..9ce0708 100644
+--- a/PigTV/PigBackDeploy.swift
++++ b/PigTV/PigBackDeploy.swift
+@@ -35,16 +35,3 @@ extension View {
+         }
+     }
+ }
+-
+-/// iOS 17's scroll offset: a probe at the content's top, measured in the ScrollView's own frame.
+-enum PigScrollProbe {
+-    static let space = "pigScrollProbe"
+-
+-    /// How far the content has scrolled up: the probe rests at the top of the scroll's frame (0) and moves up as it scrolls.
+-    nonisolated static func scrolled(probeTop: CGFloat) -> CGFloat { -probeTop }
+-
+-    struct Key: PreferenceKey {
+-        static let defaultValue: CGFloat? = nil
+-        static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = value ?? nextValue() }
+-    }
+-}
+diff --git a/PigTV/PigFocus.swift b/PigTV/PigFocus.swift
+index a73e16e..597d77f 100644
+--- a/PigTV/PigFocus.swift
++++ b/PigTV/PigFocus.swift
+@@ -56,7 +56,7 @@ nonisolated enum PigFocusLift {
+     /// The TV Guide's packed cells: no scale, the shadow only.
+     case cell
+     /// Rows of a short list that clips (the Sport banner's): a 1 pt lift and a tight shadow, so the ring (4 pt), lift and
+-    /// shadow stay inside the list's 6 pt of room on every side (SportBannerTests).
++    /// shadow stay inside the list's 6 pt of room on every side.
+     case listRow
+     /// #405: a half of the two-way choice (Upcoming: Following / All events): a 1.03 lift.
+     case choice
+diff --git a/PigTV/PigRootHeader.swift b/PigTV/PigRootHeader.swift
+index a559e45..02c39fd 100644
+--- a/PigTV/PigRootHeader.swift
++++ b/PigTV/PigRootHeader.swift
+@@ -21,8 +21,6 @@ nonisolated enum PigRootHeaderMetrics {
+     static let pillSize: CGFloat = PigType.cardTitle
+     static let gap: CGFloat = 24
+     static let pillSpacing: CGFloat = 12
+-    /// The Search pill's width (README departure 2: room for the magnifier and the word).
+-    static let searchWidth: CGFloat = 168
+ }
+ 
+ /// A header pill: a filter on a tab root. 26 pt; the chosen one on the rose selection tint with rose text; at rest the
+@@ -52,7 +50,7 @@ struct PigRootPillStyle: ButtonStyle {
+                 .font(.system(size: PigRootHeaderMetrics.pillSize, weight: selected ? .bold : .medium))
+                 .foregroundStyle(selected && !focused ? Color.pigAccentText : Color.pigText)
+         }
+-            // #377: one line, cut short with an ellipsis when the row caps a pill at its width (PigRootPillFlow); the
++            // #377: one line, cut short with an ellipsis when the row caps a pill at its width; the
+             // label is the whole name for VoiceOver.
+             .lineLimit(1).truncationMode(.tail)
+             .padding(.horizontal, PigRootHeaderMetrics.pillPadding)
+@@ -67,79 +65,3 @@ struct PigRootPillStyle: ButtonStyle {
+             .accessibilityAddTraits(selected ? .isSelected : [])
+     }
+ }
+-
+-/// #377: the header pills' flow: left to right, `spacing` apart, onto a further row (`spacing` below) when the next pill
+-/// does not fit the row's `width`. A pill wider than the row is capped at its width (its label ends in an ellipsis).
+-/// Nothing is clipped, slid or hidden: the tvOS focus engine would not move to or from a pill partly clipped or slid
+-/// under the row's edge (494's sliding row and three other single-row attempts), so the pills wrap instead.
+-nonisolated enum PigRootPillFlow {
+-    /// Each pill's frame in the row, from its ideal size. `width` nil or infinite: one row, nothing capped.
+-    static func frames(_ sizes: [CGSize], width: CGFloat?, spacing: CGFloat) -> [CGRect] {
+-        let limit = width.flatMap { $0.isFinite ? max(0, $0) : nil }
+-        var frames: [CGRect] = []
+-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
+-        for size in sizes {
+-            let w = limit.map { min(size.width, $0) } ?? size.width
+-            if let limit, x > 0, x + w > limit + 0.5 { // 0.5: rounding in the sizes never starts a new row
+-                y += rowHeight + spacing
+-                x = 0
+-                rowHeight = 0
+-            }
+-            frames.append(CGRect(x: x, y: y, width: w, height: size.height))
+-            x += w + spacing
+-            rowHeight = max(rowHeight, size.height)
+-        }
+-        return frames
+-    }
+-
+-    /// The space the frames take (zero for none).
+-    static func size(of frames: [CGRect]) -> CGSize {
+-        CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)
+-    }
+-
+-    /// How many rows the frames lie in.
+-    static func rowCount(_ frames: [CGRect]) -> Int { Set(frames.map(\.minY)).count }
+-
+-    /// The most rows of pills a header shows (Codex high on 499: unbounded rows pushed the day strip and grid off the
+-    /// screen; fifteen rows were about 1,158 of its 1,080 points).
+-    static let maxRows = 2
+-
+-    /// #377: which pills show when they do not all fit in `rows` rows of `width`: nil when they all fit (every pill
+-    /// shows, no More). Otherwise the indices of the first pills that fit in those rows with the More pill (`more`) after
+-    /// them; the selected pill, when that would hide it, takes the last of those places (and as many before it give way
+-    /// as its width needs). Each pill counts capped at `cap` (the page caps the pills to it when More shows).
+-    static func cut(_ sizes: [CGSize], selected: Int?, more: CGSize, width: CGFloat, spacing: CGFloat,
+-                    cap: CGFloat = .infinity, rows: Int = maxRows) -> [Int]? {
+-        func fits(_ indices: [Int], more withMore: Bool) -> Bool {
+-            // capped only with More: without it the page leaves the pills at the row's width
+-            var row = indices.map { CGSize(width: withMore ? min(sizes[$0].width, cap) : sizes[$0].width, height: sizes[$0].height) }
+-            if withMore { row.append(more) }
+-            return rowCount(frames(row, width: width, spacing: spacing)) <= rows
+-        }
+-        let all = Array(sizes.indices)
+-        if fits(all, more: false) { return nil }
+-        var shown = all
+-        while !shown.isEmpty && !fits(shown, more: true) { shown.removeLast() }
+-        if let selected, sizes.indices.contains(selected), !shown.contains(selected) {
+-            if !shown.isEmpty { shown.removeLast() }
+-            while !shown.isEmpty && !fits(shown + [selected], more: true) { shown.removeLast() }
+-            shown.append(selected)
+-        }
+-        return shown
+-    }
+-}
+-
+-#if os(tvOS)
+-
+-extension PigRootPillFlow {
+-    /// A header pill's size for `title` (26 pt, bold when chosen; the pill's padding each side), for the page's cut.
+-    /// Rounded up, and 2 points over, so the cut never counts a pill narrower than it draws.
+-    @MainActor
+-    static func pillSize(_ title: String, selected: Bool) -> CGSize {
+-        let font = UIFont.systemFont(ofSize: PigRootHeaderMetrics.pillSize, weight: selected ? .bold : .medium)
+-        let text = (title as NSString).size(withAttributes: [.font: font]).width
+-        return CGSize(width: ceil(text) + 2 * PigRootHeaderMetrics.pillPadding + 2, height: PigRootHeaderMetrics.pillHeight)
+-    }
+-}
+-
+-#endif
+diff --git a/PigTV/PlayerControls.swift b/PigTV/PlayerControls.swift
+index dcb8afd..a430eeb 100644
+--- a/PigTV/PlayerControls.swift
++++ b/PigTV/PlayerControls.swift
+@@ -5,39 +5,6 @@ import AVKit
+ 
+ // Pieces of the live player shared with other screens (split out of CustomPlayer.swift in build 39).
+ 
+-/// The row of round action buttons (#58 option B: Pause, Auto-skip breaks, Audio & subtitles, Favourite, Record, Last
+-/// channel; `PlayerButtons`); the selected one is white. #369: every button has the same width and always shows its
+-/// name (a name hidden with opacity used to keep its own width, so the gaps between the circles differed).
+-/// `selected`: nil while the remote is on the bar.
+-struct PlayerActionRow: View {
+-    static let itemWidth: CGFloat = 140
+-    let items: [(icon: String, label: String)]
+-    let selected: Int?
+-    var body: some View {
+-        HStack(alignment: .top, spacing: PigSpacing.s) {
+-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+-                let isSelected = index == selected
+-                VStack(spacing: PigSpacing.s) {
+-                    Image(systemName: item.icon)
+-                        .font(.system(size: PigType.sectionTitle, weight: .semibold))
+-                        .frame(width: 76, height: 76)
+-                        // Q2 B (D-85, S5 in the players): rose with the dark on-accent glyph while the remote is on it.
+-                        .background(PlayerBarPill.fill(selected: isSelected, destructive: false), in: Circle())
+-                        .foregroundStyle(PlayerBarPill.glyph(selected: isSelected, destructive: false))
+-                        .scaleEffect(isSelected ? 1.1 : 1)
+-                    // N10 (D-85; Codex review of 465, finding 12): the shared TV button type, 26 semibold.
+-                    Text(item.label).font(PigButtonType.tv)
+-                        .multilineTextAlignment(.center).lineLimit(2)
+-                        .fixedSize(horizontal: false, vertical: true)
+-                        .foregroundStyle(Color.pigMediaText)
+-                }
+-                .frame(width: Self.itemWidth, alignment: .top)
+-            }
+-        }
+-        .pigAnimation(value: selected, moves: true)
+-    }
+-}
+-
+ /// A button on the progress bar (#58 option B: Start over at its start, Skip break and Go to live at its end): a pill on
+ /// translucent white. Q2 B (D-85, S5 in the players): while the remote is on it, rose (`pigMediaAccent`) with the dark
+ /// on-accent label and the focus ring outside it. `destructive` (#335): the recording player's Go to live, red (D-67).
+diff --git a/PigTV/RecordingsView.swift b/PigTV/RecordingsView.swift
+index b715248..f856f7b 100644
+--- a/PigTV/RecordingsView.swift
++++ b/PigTV/RecordingsView.swift
+@@ -1242,47 +1242,3 @@ private struct RecordingStackCard: View {
+     }
+ }
+ #endif
+-
+-#if os(tvOS)
+-/// #311: while active, the column is at least as high as the scroll view shows (less the page's bottom padding), so a
+-/// flexible child fills what the others leave and nothing starts below the first screen. #313 item 6: at least, not
+-/// exactly: content taller than one screen (large text) keeps its height and scrolls, where a fixed height let it
+-/// overflow the column.
+-struct OneScreenHigh: ViewModifier {
+-    let active: Bool
+-    let trailing: CGFloat
+-    /// The scroll view's height, measured.
+-    @State private var screen: CGFloat = 0
+-
+-    func body(content: Content) -> some View {
+-        if active {
+-            AtLeastHigh(minimum: max(0, screen - trailing)) { content }
+-                .background(alignment: .top) {
+-                    Color.clear
+-                        .containerRelativeFrame(.vertical)
+-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { screen = $0 }
+-                }
+-        } else {
+-            content
+-        }
+-    }
+-}
+-
+-/// Its content at its own height, or `minimum` when that is more (the content is then offered `minimum`, so a flexible
+-/// child fills it).
+-struct AtLeastHigh: Layout {
+-    let minimum: CGFloat
+-
+-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+-        guard let child = subviews.first else { return .zero }
+-        let own = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+-        let height = max(own.height, minimum)
+-        return CGSize(width: proposal.width ?? own.width, height: height)
+-    }
+-
+-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+-        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+-                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+-    }
+-}
+-#endif
+diff --git a/PigTV/SportBanner.swift b/PigTV/SportBanner.swift
+deleted file mode 100644
+index c99d9ab..0000000
+--- a/PigTV/SportBanner.swift
++++ /dev/null
+@@ -1,79 +0,0 @@
+-import SwiftUI
+-import ImageIO
+-
+-// D-43 (1 Nov, DESIGN.md › Apple TV sport pages): the one banner on the Sport front page and on every sport page. 250 pt
+-// high under the app's tabs: the hero on the left (kicker, title, one line, Watch / Record or Remind me, over the faded
+-// badge or the F1 circuit map) and, split by a thin line, a list on the right inside the same banner: three items on the television (four on
+-// touch), then a "5 more · …" line; moving focus down scrolls the list inside the banner, which never grows. Selecting an item flips
+-// the hero (front page) or the league (sport page). With one item (one league) the banner runs full width, with no list
+-// and no line, and the badge or map moves to the right. The items are drawn in the order given (the server's: the
+-// account's order, anything playing now first, C-R since 0427); the banner never re-sorts them. What it draws of a game
+-// is the caller's: spoiler-free is applied before the hero's words reach it.
+-
+-enum SportBannerMetrics {
+-    #if os(tvOS)
+-    static let height: CGFloat = 250
+-    static let radius = PigRadius.hero
+-    static let padding = EdgeInsets(top: 20, leading: 32, bottom: 20, trailing: 22)
+-    static let listWidth: CGFloat = 540
+-    static let gap: CGFloat = 28
+-    static let listInset: CGFloat = 24
+-    /// Brand 1.8 §15 (#279): a list row is a 56 pt focus target with 23 pt text.
+-    static let row: CGFloat = 56
+-    static let rowGap: CGFloat = 8
+-    static let rowBadge: CGFloat = 32
+-    /// Room around the list's rows inside the list (which clips): a focused row's ring, lift and shadow
+-    /// (`PigFocusLift.listRow`) stay visible; less than `rowGap`, so a row outside the window never shows.
+-    static let focusRoom: CGFloat = 6
+-    static let back: CGFloat = 56
+-    static let kicker: Font = .system(size: PigType.kicker, weight: .bold)
+-    static let title: Font = .system(size: PigType.pageTitle, weight: .heavy)
+-    static let line: Font = .system(size: PigType.secondary)
+-    static let rowTitle: Font = .system(size: PigType.caption, weight: .bold)
+-    static let badgeSize: CGFloat = 300
+-    static let map = CGSize(width: 420, height: 220)
+-    #else
+-    static let height: CGFloat = 220
+-    static let radius = PigRadius.hero
+-    static let padding = EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 16)
+-    static let listWidth: CGFloat = 340
+-    static let gap: CGFloat = 18
+-    static let listInset: CGFloat = 16
+-    static let row: CGFloat = 32
+-    static let rowGap: CGFloat = 5
+-    static let rowBadge: CGFloat = 20
+-    static let focusRoom: CGFloat = 0
+-    static let back: CGFloat = 44
+-    static let kicker: Font = .caption.weight(.bold)
+-    static let title: Font = .title.weight(.heavy)
+-    static let line: Font = .subheadline
+-    static let rowTitle: Font = .subheadline.weight(.bold)
+-    static let badgeSize: CGFloat = 200
+-    static let map = CGSize(width: 280, height: 150)
+-    #endif
+-    /// The window's rows: the list's fixed height.
+-    static var listHeight: CGFloat { CGFloat(SportBannerWindow.visible) * row + CGFloat(SportBannerWindow.visible - 1) * rowGap }
+-}
+-
+-/// The hero's buttons in one row. #298: in an iPad's portrait banner the hero is about 300 pt wide, and the buttons
+-/// squeezed their words onto two lines, breaking inside them ("Watc/h", "Recor/d"). The row now takes the first that
+-/// fits: the buttons as drawn; without their symbols; then on one line, the words shrunk (to `minimumScale`) and, past
+-/// that, cut short. A word is never broken across lines. The Apple TV's hero has room for them as drawn, and its first
+-/// button is the page's default focus, so it draws the one row (no second copy of a focus binding).
+-struct SportBannerActions<Actions: View>: View {
+-    @ViewBuilder let actions: () -> Actions
+-    static var minimumScale: CGFloat { 0.7 }
+-
+-    var body: some View {
+-        #if os(tvOS)
+-        HStack(spacing: PigSpacing.s) { actions() }.lineLimit(1)
+-        #else
+-        ViewThatFits(in: .horizontal) {
+-            HStack(spacing: PigSpacing.s) { actions() }
+-            HStack(spacing: PigSpacing.s) { actions() }.labelStyle(.titleOnly)
+-            HStack(spacing: PigSpacing.s) { actions() }.labelStyle(.titleOnly)
+-                .lineLimit(1).minimumScaleFactor(Self.minimumScale)
+-        }
+-        #endif
+-    }
+-}
+diff --git a/PigTV/SportBannerModels.swift b/PigTV/SportBannerModels.swift
+index 83fe7f9..dd0a49c 100644
+--- a/PigTV/SportBannerModels.swift
++++ b/PigTV/SportBannerModels.swift
+@@ -1,77 +1,6 @@
+ import Foundation
+ 
+-// D-43 (1 Nov): the banner's pure parts (the list's window, the full-width rule, what a row and the hero say, the
+-// backdrop), Foundation only so the contract checks compile them with the C-R models. The view is SportBanner.swift.
+-
+-/// The list's window: which items show, and what the "N more" line says. Pure (tests `SportBannerTests`).
+-nonisolated struct SportBannerWindow: Equatable, Sendable {
+-    /// Rows on show. The television shows three 56 pt rows of 23 pt text in the 250 pt banner (brand 1.8 §15, #279,
+-    /// Apple 199; it showed four 36 pt rows); touch keeps four.
+-    #if os(tvOS)
+-    static let visible = 3
+-    #else
+-    static let visible = 4
+-    #endif
+-
+-    let count: Int
+-    let start: Int
+-    let visible: Int
+-
+-    init(count: Int, start: Int = 0, visible: Int = SportBannerWindow.visible) {
+-        self.visible = max(1, visible)
+-        self.count = max(0, count)
+-        self.start = min(max(0, start), max(0, self.count - self.visible))
+-    }
+-
+-    /// The items on show.
+-    var range: Range<Int> { start..<min(count, start + visible) }
+-    /// How many are below the window.
+-    var below: Int { max(0, count - start - visible) }
+-
+-    /// Focus moved to item `index`: the window moves the least that shows it (down one row at a time, up likewise).
+-    func focusing(_ index: Int) -> SportBannerWindow {
+-        guard count > 0 else { return self }
+-        let index = min(max(0, index), count - 1)
+-        if index < start { return SportBannerWindow(count: count, start: index, visible: visible) }
+-        if index >= start + visible { return SportBannerWindow(count: count, start: index - visible + 1, visible: visible) }
+-        return self
+-    }
+-
+-    /// "5 more · de Minaur, Min Woo Lee, Arsenal …": the items below the window, the first three named; nil with none.
+-    func moreLine(names: [String]) -> String? {
+-        guard below > 0 else { return nil }
+-        let rest = Array(names.dropFirst(start + visible))
+-        let named = rest.prefix(3).joined(separator: ", ")
+-        return "\(below) more" + (named.isEmpty ? "" : " · \(named)") + (rest.count > 3 ? " …" : "")
+-    }
+-}
+-
+-/// D-43 point 4: one item (a sport with one league, or only one picked; a front page with one follow) or none runs the
+-/// banner full width, with no list and no line.
+-nonisolated enum SportBannerLayout {
+-    static func fullWidth(itemCount: Int) -> Bool { itemCount <= 1 }
+-    /// The list's name without what follows its first " · " ("FOOTBALL · YOUR LEAGUES" -> "FOOTBALL"),
+-    /// for a header line that also holds the "N more" count (#279).
+-    static func shortTitle(_ title: String) -> String {
+-        title.components(separatedBy: " · ").first ?? title
+-    }
+-}
+-
+-/// One row of the banner's list.
+-nonisolated struct SportBannerItem: Identifiable, Equatable, Sendable {
+-    struct Badge: Equatable, Sendable {
+-        let name: String
+-        let logo: String?
+-        let league: String
+-    }
+-
+-    let id: String
+-    let title: String
+-    /// "LIVE · v Man City", "Mon 5:00 am", "2 live".
+-    let trailing: String
+-    let live: Bool
+-    var badge: Badge? = nil
+-}
++// D-43 (1 Nov): what the hero and a kicker say, Foundation only so the contract checks compile them with the C-R models.
+ 
+ /// The hero's words, spoiler-free already applied.
+ nonisolated struct SportBannerHero: Equatable, Sendable {
+@@ -86,19 +15,6 @@ nonisolated struct SportBannerHero: Equatable, Sendable {
+     var liveWord: String = "Live"
+ }
+ 
+-/// What fades behind the hero: the hero team's badge, or a race's circuit map (C-P `info.map`; `mapDark` in dark mode).
+-nonisolated enum SportBannerBackdrop: Equatable, Sendable {
+-    case badge(String)
+-    case map(light: String, dark: String?)
+-
+-    func path(dark: Bool) -> String {
+-        switch self {
+-        case .badge(let path): return path
+-        case .map(let light, let dark2): return dark ? (dark2 ?? light) : light
+-        }
+-    }
+-}
+-
+ /// D-43 (1 Nov): what a banner row and a kicker call a league and a followed name. Pure (tests `SportLabelsTests`).
+ nonisolated enum SportLabels {
+     /// The catalogue's labels by canonical league (C-U `GET sports/catalog`: "EPL" → "Premier League", "Cricket" →
+@@ -124,32 +40,3 @@ nonisolated enum SportLabels {
+         }
+     }
+ }
+-
+-/// #264 (Mark, 9 Nov 2026, option B): the slim strip the front page's banner becomes once the page scrolls past it,
+-/// pinned under the header while the rails scroll beneath: the hero's game (its kicker's live dot, title and line,
+-/// spoiler-free already applied) and the other follows' next games. Pure (tests `SportHeroStripTests`).
+-nonisolated struct SportHeroStrip: Equatable, Sendable {
+-    static let othersShown = 3
+-
+-    let live: Bool
+-    /// "Live", or "On air" for coverage on before play (#203).
+-    let liveWord: String
+-    let title: String
+-    let line: String
+-    /// "Oscar Piastri Race · Sat 2:27 pm  ·  Arsenal Sat 11:30 pm": up to three other follows; nil with none.
+-    let others: String?
+-
+-    init(hero: SportBannerHero, items: [SportBannerItem], selected: Int?) {
+-        live = hero.live
+-        liveWord = hero.liveWord
+-        title = hero.title
+-        line = hero.line
+-        let rest = items.indices.filter { $0 != selected }.prefix(Self.othersShown).map { "\(items[$0].title) \(items[$0].trailing)" }
+-        others = rest.isEmpty ? nil : rest.joined(separator: "  ·  ")
+-    }
+-
+-    /// The strip shows once the banner has scrolled under it: `scrolled` past the banner's height less the strip's.
+-    static func shows(scrolled: CGFloat, bannerHeight: CGFloat, stripHeight: CGFloat) -> Bool {
+-        bannerHeight > 0 && scrolled > bannerHeight - stripHeight
+-    }
+-}
+diff --git a/PigTV/SportFrontModels.swift b/PigTV/SportFrontModels.swift
+index 280dc64..3ba05d0 100644
+--- a/PigTV/SportFrontModels.swift
++++ b/PigTV/SportFrontModels.swift
+@@ -667,12 +667,6 @@ nonisolated enum SportFrontLayout {
+         return order.map { Section(sport: $0, rails: rails[$0] ?? []) }
+     }
+ 
+-    /// "Also in your sports": the followed sports with nothing in the next 72 hours (no rail), in the server's order.
+-    static func alsoInYourSports(_ front: SportFront) -> [String] {
+-        let shown = Set(sections(front).map(\.sport))
+-        return sports(front).filter { !shown.contains($0) }
+-    }
+-
+     /// Every followed sport once, in the order of `sports[]` (then any only a rail names).
+     static func sports(_ front: SportFront) -> [String] {
+         var seen = Set<String>()
+@@ -738,39 +732,6 @@ nonisolated enum SportFrontLayout {
+             .map { SportFrontText.when(SportFrontText.date($0), now: now, calendar: calendar) }
+     }
+ 
+-    /// The banner's list on the front page: the follows in the server's order.
+-    static func followItems(_ front: SportFront, now: Date, calendar: Calendar = .current) -> [SportBannerItem] {
+-        front.follows.map { follow in
+-            SportBannerItem(id: follow.key, title: follow.name,
+-                            trailing: followTrailing(follow, in: front, now: now, calendar: calendar),
+-                            live: follow.state == "live",
+-                            badge: .init(name: follow.name, logo: follow.cachedLogo, league: follow.league))
+-        }
+-    }
+-
+-    /// A follow row's right-hand words: "LIVE · v Man City", "Race · Mon 7:00 am", "Mon 5:00 am", "Nothing in 3 days".
+-    static func followTrailing(_ follow: SportFront.Follow, in front: SportFront, now: Date,
+-                               calendar: Calendar = .current) -> String {
+-        let game = front.game(follow.gameId)
+-        switch follow.state {
+-        case "live":
+-            // #203: a follow whose game is on air before play reads "live" (C-R): worded as on air, never as live.
+-            if let game, game.isOnAir {
+-                let words = SportFrontText.onAirLine(game, calendar: calendar)
+-                return game.session.map { "\($0) · \(words)" } ?? words
+-            }
+-            guard let game, let other = opponent(of: follow, in: game) else { return "Live" }
+-            return "Live · v \(other)"
+-        case "next":
+-            guard let start = follow.start ?? game?.start else { return "Next" }
+-            if let game, SportFrontText.isNextRound(game) { return SportFrontText.startLine(game, now: now, calendar: calendar) }
+-            let when = SportFrontText.when(SportFrontText.date(start), now: now, calendar: calendar)
+-            return game?.session.map { "\($0) · \(when)" } ?? when
+-        default:
+-            return "Nothing in 3 days"
+-        }
+-    }
+-
+     /// The other side of a two-sided game, when the follow is one of them.
+     static func opponent(of follow: SportFront.Follow, in game: SportsGame) -> String? {
+         guard game.competitors.count == 2, let mine = followedSide(game, names: [follow.name]) else { return nil }
+diff --git a/PigTV/SportFrontPadPage.swift b/PigTV/SportFrontPadPage.swift
+index 04fbd24..55f46ca 100644
+--- a/PigTV/SportFrontPadPage.swift
++++ b/PigTV/SportFrontPadPage.swift
+@@ -1,70 +1,10 @@
+ import SwiftUI
+ 
+-// 1.8.0 (iPad parity, SPEC-1.8.0 B; boards IP7 landscape, IP9 portrait, IP8 a quiet day): the iPad Sport home, one page in
+-// both orientations (before: landscape drew the Apple TV page and portrait the iPhone's widened). A3: no header row; the
+-// pig is on the tab line (`SportPadPig`, drawn by `SportFrontView`). One screen (A1): the banner at y 80 (264 high on the
+-// 13-inch, 240 on the 11-inch since 1.11.1 R2, never slimmer), the live count, a grid of always-open game tiles (B1) in the TV's order
+-// (B2), "All N games ›" when some do not fit (B4), the sport buttons at the foot (B6). `SportPadHomeLayout` is the maths.
++// 1.8.0 (iPad parity, SPEC-1.8.0 A3): the iPad's Sport tab has no header row; the pig is on the tab line (`SportPadPig`,
++// drawn by `SportFrontView`), centred on the tab bar the probe finds.
+ 
+ #if os(iOS)
+ 
+-/// B1's sizes, pure (A6: type at least 12 pt). The padding above and below is `SportPadHomeLayout.tilePadding`.
+-nonisolated enum SportPadTileMetrics {
+-    static let horizontal: CGFloat = 12
+-    static let disc: CGFloat = 16
+-    static let sideHeight: CGFloat = 18
+-    static let sidesGap: CGFloat = 1
+-    /// 1.11.1 (R2.7): at least this between the second team line and the time line (whose 12 pt words sit centred in its
+-    /// 22 pt height, so about 4 pt of clear space at the hug height).
+-    static let timeGap: CGFloat = 1
+-    static let name: Font = .system(size: PigPadType.label, weight: .semibold)
+-    static let score: Font = .system(size: PigPadType.label, weight: .heavy)
+-    static let record: Font = .system(size: PigPadType.small, weight: .semibold)
+-    static let small: Font = .system(size: PigPadType.small)
+-    static let status: Font = .system(size: PigPadType.small, weight: .bold)
+-}
+-
+-/// The Sport home's own sizes on iPad.
+-nonisolated enum SportPadHomeMetrics {
+-    static let label: Font = .system(size: PigPadType.label, weight: .bold)
+-    static let noteTitle: Font = .system(size: PigPadType.label, weight: .bold)
+-    static let small: Font = .system(size: PigPadType.small)
+-    static let liveDot: CGFloat = 8
+-    /// A failed refresh's slim notice above the banner.
+-    static let notice: Double = 44
+-
+-    /// B4's words.
+-    static func allGames(_ count: Int) -> String { "All \(count) games ›" }
+-
+-    /// B6: in portrait the sport button's second line drops "Next" so it fits one line ("Tue 10:33 am").
+-    static func chipLine(_ line: String?, portrait: Bool) -> String? {
+-        guard let line, portrait, line.hasPrefix("Next ") else { return line }
+-        return String(line.dropFirst("Next ".count))
+-    }
+-}
+-
+-nonisolated enum SportPadAllGamesMetrics {
+-    static let title: Double = 28
+-    static let row: Double = 90
+-    /// The shortest a tile gets before the card scrolls (C3's row height).
+-    static let compactRow: Double = 72
+-    /// The narrowest a column of tiles gets: a fourth column only when each stays this wide.
+-    static let minColumn: Double = 200
+-
+-    struct Fit: Equatable { let columns: Int; let rows: Int; let row: Double; let scrolls: Bool }
+-
+-    /// A2: the full list fits the card: up to three columns (four when each stays `minColumn` wide) at 90 pt, then the
+-    /// rows shrink to 72 pt, and only then does the grid scroll (Codex round 1: 24 games clipped on the 11-inch).
+-    static func layout(items: Int, width: Double, height: Double) -> Fit {
+-        let most = (width - 3 * PadMetrics.gap) / 4 >= minColumn ? 4 : 3
+-        let columns = PadCardWidth.columns(items: items, row: row, available: height, maxColumns: most)
+-        let rows = max(1, (max(1, items) + columns - 1) / columns)
+-        let fitted = (height - Double(rows - 1) * PadMetrics.gap) / Double(rows)
+-        if fitted >= compactRow { return Fit(columns: columns, rows: rows, row: min(row, fitted), scrolls: false) }
+-        return Fit(columns: columns, rows: rows, row: compactRow, scrolls: true)
+-    }
+-}
+-
+ /// 1.11.1 (R1): the tab bar's measured frame in window points, written by `PadTabBarProbe` (nil until found). The corner pig
+ /// centres on it (`PadMetrics.pigFrame(bar:)`); with none it sits where the bar is known to be (y 31-75).
+ @Observable @MainActor
+diff --git a/PigTV/SportGameCard.swift b/PigTV/SportGameCard.swift
+index 6a23c84..faed652 100644
+--- a/PigTV/SportGameCard.swift
++++ b/PigTV/SportGameCard.swift
+@@ -388,55 +388,6 @@ private struct SportListingMenu: View {
+     }
+ }
+ 
+-/// The hero's buttons: Watch (on now), Record, and a way to the hero's sport page (#345: Remind me is in the hold menu).
+-struct SportHeroButtons: View {
+-    let game: SportsGame?
+-    let now: Date
+-    let app: AppModel
+-    let flow: SportRecordFlow
+-    /// #49: the follow the hero shows (the front page's flipped follow), so Record's team rules are that team's.
+-    var team: String? = nil
+-    /// "Open Football" (the front page); nil on a sport page.
+-    var open: (label: String, action: () -> Void)? = nil
+-    /// The page's default focus: the first button (Watch, else Record, else the sport's page).
+-    var focus: FocusState<Bool>.Binding? = nil
+-    @Environment(\.sportPresenter) private var presenter
+-
+-    var body: some View {
+-        let event = game.flatMap { $0.terminal ? nil : SportFrontText.event($0) }
+-        let action = game.map { SportFrontText.action($0, now: now) } ?? .none
+-        let primary = event != nil && action == .watch
+-        if let game, let event {
+-            // #345: Remind me is in the cards' hold menu only.
+-            if action == .watch {
+-                Button("Watch", systemImage: "play.fill") {
+-                    SportGamePress.watch(game, event: event, app: app, presenter: presenter)
+-                }
+-                .pigPrimaryButton()
+-                .modifier(HeroFocus(focus: focus))
+-                .accessibilityIdentifier("sport.banner.hero.watch")
+-            }
+-            Button("Record", systemImage: "record.circle") { flow.record(event, game: game, team: team) }
+-                .pigSecondaryButton()
+-                .modifier(HeroFocus(focus: primary ? nil : focus))
+-                .accessibilityIdentifier("sport.banner.hero.record")
+-        }
+-        if let open {
+-            Button(open.label, systemImage: "chevron.right") { open.action() }
+-                .pigSecondaryButton()
+-                .modifier(HeroFocus(focus: event == nil ? focus : nil))
+-                .accessibilityIdentifier("sport.banner.hero.open")
+-        }
+-    }
+-}
+-
+-private struct HeroFocus: ViewModifier {
+-    let focus: FocusState<Bool>.Binding?
+-    func body(content: Content) -> some View {
+-        if let focus { content.focused(focus) } else { content }
+-    }
+-}
+-
+ /// maroge1990/PigTV#310 (owner, 14 Nov): a record mark is an icon in the card's top-trailing corner, never a row, so a card
+ /// with one is exactly as tall as one without. Round 50 (rules 14, 41: red means live only): a rose mark on a dark disc.
+ /// Recording: a filled dot; Set to record: a ring; #234 "Records when it's listed": a dashed ring; a clash turns the mark
+diff --git a/PigTV/SportHeroStrip.swift b/PigTV/SportHeroStrip.swift
+deleted file mode 100644
+index eebe9ca..0000000
+--- a/PigTV/SportHeroStrip.swift
++++ /dev/null
+@@ -1,129 +0,0 @@
+-import SwiftUI
+-
+-// #264 (Mark, 9 Nov 2026, option B of three side-by-side mock-ups: A the hero scrolls away, B it shrinks to a pinned
+-// strip, C the full hero stays pinned; C left the rails a third of a television screen): the strip the Sport front page's
+-// hero becomes once the page scrolls past it. It is drawn over the page's top (#312: on the Apple TV and the iPad the
+-// page keeps its room as a content margin; #352: the iPhone too, without the room), and the rails scroll
+-// beneath it as they do under the TV Guide's header. Apple TV: it is not focusable; up from the
+-// first rail scrolls back to the full hero, as before. iPad and iPhone: a tap scrolls back to the hero.
+-
+-enum SportHeroStripMetrics {
+-    #if os(tvOS)
+-    static let height: CGFloat = 72
+-    static var title: Font { .system(size: PigType.cardTitle, weight: .bold) }
+-    static var detail: Font { .system(size: PigType.body, weight: .semibold) }
+-    #else
+-    static let height: CGFloat = 44
+-    static var title: Font { .subheadline.weight(.bold) }
+-    static var detail: Font { .footnote }
+-    #endif
+-    /// The gap between the strip and the page beneath it.
+-    static let gap: CGFloat = PigSpacing.s
+-    /// #312: the room the Apple TV and iPad page keeps at its top for the strip, whether or not it shows.
+-    static var room: CGFloat { height + gap }
+-}
+-
+-struct SportHeroStripView: View {
+-    let strip: SportHeroStrip
+-    /// iPad and iPhone: back to the full hero.
+-    var onTap: (() -> Void)? = nil
+-    /// #352: the iPhone keeps the strip built while the hero shows; then it is out of VoiceOver's reach, and its
+-    /// identifier says so (UI tests see hidden elements: `sport.front.strip` is the strip on screen).
+-    var hidden = false
+-
+-    var body: some View {
+-        // #346: whatever it draws is laid out on whole pixels, and a width offered between two pixels (370.5 pt on a 3x
+-        // iPhone) was rounded up, so the strip took 370.67: it now takes the whole pixels that fit in the offer.
+-        StripWidth(scale: displayScale) { button }
+-    }
+-
+-    @Environment(\.displayScale) private var displayScale
+-
+-    @ViewBuilder private var button: some View {
+-        #if os(tvOS)
+-        content
+-        #else
+-        Button { onTap?() } label: { content }.buttonStyle(.plain)
+-        #endif
+-    }
+-
+-    private var content: some View {
+-        HStack(spacing: PigSpacing.m) {
+-            if strip.live {
+-                // #278: never squeezed out by a long title (the pill was a red bar with no word on the iPhone).
+-                Text(strip.liveWord).font(SportHeroStripMetrics.detail.weight(.heavy)).foregroundStyle(Color.pigOnAccent)
+-                    .lineLimit(1).fixedSize().layoutPriority(3)
+-                    .padding(.horizontal, PigSpacing.s).padding(.vertical, PigSpacing.xxs)
+-                    .background(Color.pigDanger, in: Capsule())
+-            }
+-            Text(strip.title).font(SportHeroStripMetrics.title).lineLimit(1).layoutPriority(2)
+-            if !strip.line.isEmpty {
+-                Text(strip.line).font(SportHeroStripMetrics.detail).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
+-            }
+-            Spacer(minLength: PigSpacing.m)
+-            if let others = strip.others {
+-                Text(others).font(SportHeroStripMetrics.detail).foregroundStyle(.secondary).lineLimit(1)
+-            }
+-        }
+-        .padding(.horizontal, PigSpacing.l)
+-        // #316: exactly the width it is given. Its row can need a fraction of a point more than that (fixed pill, rounded
+-        // text widths); the strip then claimed it, the page's column grew by a third of a point and, centred, moved the
+-        // header above it sideways as the strip appeared (iPhone 17).
+-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+-        .frame(height: SportHeroStripMetrics.height)
+-        .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-        .contentShape(Rectangle())
+-        .accessibilityElement(children: .combine)
+-        .accessibilityLabel([strip.live ? (strip.liveWord == "On air" ? "On air" : "Live") : nil, strip.title, strip.line, strip.others].compactMap { $0 }.joined(separator: ", "))
+-        .accessibilityHint(onTap == nil ? "" : "Back to the top")
+-        .accessibilityIdentifier(hidden ? "sport.front.strip.hidden" : "sport.front.strip")
+-        .accessibilityHidden(hidden)
+-    }
+-}
+-
+-/// #346: lays its one child out at the offered width rounded down to whole pixels (pure: `width(offered:scale:)`), so
+-/// the strip never claims more width than it is given.
+-struct StripWidth: Layout {
+-    let scale: CGFloat
+-
+-    nonisolated static func width(offered: CGFloat, scale: CGFloat) -> CGFloat {
+-        guard scale > 0, offered.isFinite else { return offered }
+-        return (offered * scale + 1e-6).rounded(.down) / scale
+-    }
+-
+-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+-        guard let child = subviews.first else { return .zero }
+-        let width = proposal.width.map { Self.width(offered: $0, scale: scale) }
+-        let size = child.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
+-        return CGSize(width: width ?? size.width, height: size.height)
+-    }
+-
+-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+-    }
+-}
+-
+-/// The page's top edge (#263): the scroll's content ends there, under the header (and the strip, #264), fading over its
+-/// first few points; sideways and below it may draw `overdraw` past its frame (a focused card grows).
+-struct SportPageTopMask: View {
+-    var overdraw: CGFloat = 0
+-    /// #312: how far down the page's top edge starts (the strip's room while it shows).
+-    var top: CGFloat = 0
+-    /// #352: false: no fade at the top (the iPhone page has none: it only hides the strip's room while the strip shows).
+-    var fade = true
+-    /// The fade over the page's first points.
+-    static let fade: CGFloat = PigSpacing.s
+-    /// #339: the room the content keeps below the fade, so the first row rests fully clear of it and a focused card
+-    /// (its lift, ring and shadow) never reaches into it: the fade, then a card's growth, the ring and the shadow's edge.
+-    static let clearance: CGFloat = fade + PigFocusLift.card.maxGrowth + PigFocus.ringWidth + PigSpacing.xs
+-    var body: some View {
+-        VStack(spacing: 0) {
+-            Color.clear.frame(height: top)
+-            if fade {
+-                LinearGradient(colors: [.clear, Color.pigAccent], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
+-            }
+-            Rectangle().fill(Color.pigAccent) // a mask reads only alpha: any opaque role
+-        }
+-        .padding(.horizontal, -overdraw).padding(.bottom, -overdraw)
+-    }
+-}
+diff --git a/PigTV/SportPageTopMask.swift b/PigTV/SportPageTopMask.swift
+new file mode 100644
+index 0000000..3cdbe29
+--- /dev/null
++++ b/PigTV/SportPageTopMask.swift
+@@ -0,0 +1,26 @@
++import SwiftUI
++
++/// The page's top edge (#263): the scroll's content ends there, under the header, fading over its
++/// first few points; sideways and below it may draw `overdraw` past its frame (a focused card grows).
++struct SportPageTopMask: View {
++    var overdraw: CGFloat = 0
++    /// #312: how far down the page's top edge starts (the strip's room while it shows).
++    var top: CGFloat = 0
++    /// #352: false: no fade at the top (the iPhone page has none: it only hides the strip's room while the strip shows).
++    var fade = true
++    /// The fade over the page's first points.
++    static let fade: CGFloat = PigSpacing.s
++    /// #339: the room the content keeps below the fade, so the first row rests fully clear of it and a focused card
++    /// (its lift, ring and shadow) never reaches into it: the fade, then a card's growth, the ring and the shadow's edge.
++    static let clearance: CGFloat = fade + PigFocusLift.card.maxGrowth + PigFocus.ringWidth + PigSpacing.xs
++    var body: some View {
++        VStack(spacing: 0) {
++            Color.clear.frame(height: top)
++            if fade {
++                LinearGradient(colors: [.clear, Color.pigAccent], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
++            }
++            Rectangle().fill(Color.pigAccent) // a mask reads only alpha: any opaque role
++        }
++        .padding(.horizontal, -overdraw).padding(.bottom, -overdraw)
++    }
++}
+diff --git a/PigTV/SportPhoneModels.swift b/PigTV/SportPhoneModels.swift
+index cc82935..a02f3b0 100644
+--- a/PigTV/SportPhoneModels.swift
++++ b/PigTV/SportPhoneModels.swift
+@@ -237,14 +237,3 @@ nonisolated enum SportPhoneLayout {
+         "\(min(index + 1, count)) of \(count) \(count == 1 ? "follow" : "follows")"
+     }
+ }
+-
+-/// #225 (Mark, 4 Nov 2026): a card's two buttons, "Watch" (on now) or "Remind me" (before), then "Record": one style
+-/// family, the same width and height. Record opens the record page (every channel, and every game of the card's team
+-/// when it has one), whose own wording stays longer. Pure (tests `SportPhonePageTests`).
+-nonisolated enum SportPhoneCardButtons {
+-    static let record = "Record"
+-    /// The rose primary before Record: "Watch"; none otherwise (#345: Remind me is in the hold menu only).
+-    static func primary(_ action: SportFrontText.Action) -> String? {
+-        action == .watch ? "Watch" : nil
+-    }
+-}
+diff --git a/PigTV/SportPhonePage.swift b/PigTV/SportPhonePage.swift
+index 5d32ee2..bf1d853 100644
+--- a/PigTV/SportPhonePage.swift
++++ b/PigTV/SportPhonePage.swift
+@@ -1,11 +1,7 @@
+ import SwiftUI
+ 
+-// D-44 (R5-League/Cricket/Motor/Golf/Tennis/UFC-iPhone, #177, #186) laid out as B2 (8 Dec 2026): a sport's page on the
+-// iPhone: "‹ Sport", the sport's title (large) and whether scores show; the sport's leagues as chips; then the selected
+-// league's own page inline (rounds and table, Formula 1's weekend, the cricket scoreboard, a leaderboard or fight card),
+-// or, for a league without one, its games as fixture rows (short status and competition) under Live, Later today, Coming
+-// up and Earlier. No carousel (B2 has no hero). Words: `SportPhonePageLayout` (pure). The Apple TV and the iPad draw
+-// `SportPageView`.
++// D-44 (#177, #186): a league's own page on the iPhone: "‹ Sport", the title and whether scores show, then the league's
++// content in one column. The Apple TV and the iPad draw `SportPageView`.
+ 
+ #if os(iOS)
+ 
+diff --git a/PigTV/SportPhonePageModels.swift b/PigTV/SportPhonePageModels.swift
+deleted file mode 100644
+index 0f53a7d..0000000
+--- a/PigTV/SportPhonePageModels.swift
++++ /dev/null
+@@ -1,102 +0,0 @@
+-import Foundation
+-
+-// D-44 (R5-League/Cricket/Motor/Golf/Tennis/UFC-iPhone, #177, #186): a sport's page on the iPhone follows the front
+-// page's pattern. Under the header ("‹ Sport", the sport, whether scores show) the sport's leagues as chips (when it has
+-// more than one), a 212 pt carousel of the selected league's games (yours, then live; with neither, the next to start),
+-// then its games as fixture rows in groups: Live, Later today, Coming up, Earlier. The extra content (a fixture league's
+-// rounds and standings, Formula 1's weekend, the cricket scoreboard and tour, a C-V league's leaderboard or card) is a
+-// page of its own behind a "Standings ›"-style header (#177: pages for the extra content, not one long scroll). Draws only
+-// what C-R sends; spoiler-free is applied by `SportPhoneLayout.row`/`card` (#192). Pure (tests `SportPhonePageTests`).
+-
+-/// A group of the page's fixture rows ("Live", "Later today").
+-nonisolated struct SportPhonePageGroup: Equatable, Identifiable, Sendable {
+-    let title: String
+-    let rows: [SportFixtureRowModel]
+-    var id: String { title }
+-}
+-
+-nonisolated enum SportPhonePageLayout {
+-    /// The carousel's limit (the dots stop at twelve).
+-    static let maxCards = 8
+-
+-    /// The chips: the sport's leagues in the order sent; none for a sport of one league.
+-    static func chips(_ sport: String, in front: SportFront) -> [String] {
+-        let leagues = SportPageRules.leagues(sport, in: front).map(\.league)
+-        return leagues.count > 1 ? leagues : []
+-    }
+-
+-    /// The league the page opens on: the chosen one while it is still the sport's, else the hero's (SportPageRules).
+-    static func league(_ sport: String, chosen: String?, in front: SportFront) -> String? {
+-        let leagues = SportPageRules.leagues(sport, in: front).map(\.league)
+-        if let chosen, leagues.contains(chosen) { return chosen }
+-        return SportPageRules.openingLeague(sport, in: front, hero: SportPageRules.hero(sport, in: front))
+-    }
+-
+-    /// The carousel: the league's followed games (the follows in the order sent, #215), then its other games on now,
+-    /// each once; with none of those, the next game to start. A follow's card records that follow's team (#49).
+-    static func cards(league: String, in front: SportFront, hidden: Bool, now: Date, labels: [String: String] = [:],
+-                      calendar: Calendar = .current) -> [SportPhoneCard] {
+-        let label = SportLabels.label(league, in: labels)
+-        let names = front.follows.map(\.name)
+-        var seen = Set<String>()
+-        var cards: [SportPhoneCard] = []
+-        for (index, follow) in front.follows.enumerated() where follow.league == league {
+-            guard let game = front.game(follow.gameId), !game.terminal, seen.insert(game.id).inserted else { continue }
+-            cards.append(SportPhoneLayout.card(game, in: front, hidden: hidden, now: now, index: index, id: follow.key,
+-                                               league: label, follow: (name: follow.name, logo: follow.cachedLogo),
+-                                               follows: [follow.name], calendar: calendar))
+-        }
+-        let games = SportPageRules.games(league: league, in: front)
+-        for game in games where SportFrontText.showsLive(game) && seen.insert(game.id).inserted {
+-            cards.append(SportPhoneLayout.card(game, in: front, hidden: hidden, now: now, index: -1, id: game.id,
+-                                               league: label, follow: nil, follows: names, calendar: calendar))
+-        }
+-        if cards.isEmpty, let next = games.filter({ $0.status == "scheduled" }).min(by: { $0.start < $1.start }) {
+-            cards.append(SportPhoneLayout.card(next, in: front, hidden: hidden, now: now, index: -1, id: next.id,
+-                                               league: label, follow: nil, follows: names, calendar: calendar))
+-        }
+-        return Array(cards.prefix(maxCards))
+-    }
+-
+-    /// "1 of 4" (Mark, 14 Nov 2026: no "· yours, then live").
+-    static func position(_ index: Int, of count: Int) -> String {
+-        "\(min(index + 1, count)) of \(count)"
+-    }
+-
+-    /// The league's games as fixture rows: Live, Later today, Coming up (later days, and the next round), Earlier
+-    /// (results, newest first); a group with none is left out.
+-    static func groups(league: String, in front: SportFront, hidden: Bool, now: Date,
+-                       calendar: Calendar = .current) -> [SportPhonePageGroup] {
+-        let names = front.follows.map(\.name)
+-        let games = SportPageRules.games(league: league, in: front)
+-        func rows(_ list: [SportsGame]) -> [SportFixtureRowModel] {
+-            list.map { SportPhoneLayout.row($0, in: front, hidden: hidden, now: now, follows: names, calendar: calendar) }
+-        }
+-        let live = games.filter { SportFrontText.showsLive($0) }
+-        let ended = games.filter { $0.terminal }.sorted { $0.start > $1.start }
+-        let upcoming = games.filter { !$0.terminal && !SportFrontText.showsLive($0) }.sorted { $0.start < $1.start }
+-        let today = upcoming.filter { !SportFrontText.isNextRound($0) && calendar.isDate(SportFrontText.date($0.start), inSameDayAs: now) }
+-        let later = upcoming.filter { game in !today.contains { $0.id == game.id } }
+-        return [("Live", live), ("Later today", today), ("Coming up", later), ("Earlier", ended)]
+-            .filter { !$0.1.isEmpty }
+-            .map { SportPhonePageGroup(title: $0.0, rows: rows($0.1)) }
+-    }
+-
+-    /// The header of the league's own page (#177), by what the league shows below the TV banner; nil: no page beyond
+-    /// its games (a league without a server page).
+-    static func moreTitle(_ content: SportPageRules.LeagueContent, sport: String) -> String? {
+-        switch content {
+-        case .nfl, .league: return "Rounds and standings"
+-        case .f1: return "Weekend and standings"
+-        case .cricket: return "Scoreboard and tour"
+-        case .events:
+-            switch sport {
+-            case "Golf": return "Leaderboard"
+-            case "Tennis": return "Order of play"
+-            case "Combat": return "Fight card"
+-            default: return "Events"
+-            }
+-        case .motorCards, .games: return nil
+-        }
+-    }
+-}
+diff --git a/PigTV/SportPlaceholders.swift b/PigTV/SportPlaceholders.swift
+index 55cc7a0..64d10f3 100644
+--- a/PigTV/SportPlaceholders.swift
++++ b/PigTV/SportPlaceholders.swift
+@@ -243,22 +243,6 @@ struct SportFrontPhonePlaceholder: View {
+     }
+ }
+ 
+-/// A sport's page on the iPhone (`SportPhonePage`): the league chips, the carousel's card, then a card of rows.
+-struct SportPhonePagePlaceholder: View {
+-    var body: some View {
+-        PigLoadingPage(identifier: "sport.page.loading") {
+-            VStack(alignment: .leading, spacing: PigSpacing.m) {
+-                HStack(spacing: PigSpacing.s) {
+-                    ForEach(0..<3, id: \.self) { _ in PigPlaceholderChip(width: 90) }
+-                }
+-                .padding(.horizontal, SportPhoneMetrics.edge)
+-                SportPhoneHeroPlaceholder()
+-                SportPhoneRowsPlaceholder()
+-            }
+-        }
+-    }
+-}
+-
+ /// The carousel's card: a kicker, two badges with names, a line and the two buttons.
+ struct SportPhoneHeroPlaceholder: View {
+     var body: some View {
+diff --git a/PigTVTests/F1CircuitInfoTests.swift b/PigTVTests/F1CircuitInfoTests.swift
+new file mode 100644
+index 0000000..da79410
+--- /dev/null
++++ b/PigTVTests/F1CircuitInfoTests.swift
+@@ -0,0 +1,10 @@
++import XCTest
++@testable import PigTV
++
++final class F1CircuitInfoTests: XCTestCase {
++    func testTheCircuitInfoDecodesTheDarkMap() throws {
++        let info = try JSONDecoder().decode(F1CircuitInfo.self, from: Data(#"{"map":"/api/logo/m?size=3840","mapDark":"/api/logo/md?size=3840"}"#.utf8))
++        XCTAssertEqual(info.mapDark, "/api/logo/md?size=3840")
++        XCTAssertNil(try JSONDecoder().decode(F1CircuitInfo.self, from: Data(#"{"map":"/api/logo/m","mapDark":""}"#.utf8)).mapDark)
++    }
++}
+diff --git a/PigTVTests/PigRootHeaderTests.swift b/PigTVTests/PigRootHeaderTests.swift
+index 7cfecc9..e6a1d3f 100644
+--- a/PigTVTests/PigRootHeaderTests.swift
++++ b/PigTVTests/PigRootHeaderTests.swift
+@@ -3,8 +3,8 @@ import XCTest
+ @testable import PigTV
+ 
+ /// Round 53, F1 B (TV-TABS-DECISIONS.md): every Apple TV tab root leads with the pig (66 high, was 48) and a 46 pt title
+-/// (was 32), filter pills beside it (the chosen one on the rose selection tint) and a Search pill (magnifier and word,
+-/// 168 wide) on the right; Settings has none. The splash lands on the pig (#342, unchanged: it reads the mark's frame).
++/// (was 32), filter pills beside it (the chosen one on the rose selection tint). The splash lands on the pig
++/// (#342, unchanged: it reads the mark's frame).
+ @MainActor
+ final class PigRootHeaderTests: XCTestCase {
+     func testTheRootHeaderSizes() {
+@@ -12,7 +12,6 @@ final class PigRootHeaderTests: XCTestCase {
+         XCTAssertEqual(PigRootHeaderMetrics.markHeight, 66)
+         XCTAssertEqual(PigRootHeaderMetrics.titleSize, 46)
+         XCTAssertEqual(PigRootHeaderMetrics.pillSize, 26)
+-        XCTAssertEqual(PigRootHeaderMetrics.searchWidth, 168)
+         XCTAssertEqual(PigPageHeaderMetrics.markHeight, 66, "the tab header is the root header on the TV")
+         #endif
+     }
+@@ -33,81 +32,4 @@ final class PigRootHeaderTests: XCTestCase {
+         let header = try SourceFiles.text("PigRootHeader.swift")
+         XCTAssertFalse(header.contains(".splashLandingSpot("))
+     }
+-
+-    /// #377: pills that fit lie in one row, `spacing` apart, untouched.
+-    func testPillsThatFitStayInOneRow() {
+-        let sizes = [CGSize(width: 100, height: 66), CGSize(width: 150, height: 66), CGSize(width: 80, height: 66)]
+-        let frames = PigRootPillFlow.frames(sizes, width: 600, spacing: 12)
+-        XCTAssertEqual(frames, [CGRect(x: 0, y: 0, width: 100, height: 66), CGRect(x: 112, y: 0, width: 150, height: 66),
+-                                CGRect(x: 274, y: 0, width: 80, height: 66)])
+-        XCTAssertEqual(PigRootPillFlow.size(of: frames), CGSize(width: 354, height: 66))
+-        XCTAssertEqual(PigRootPillFlow.frames(sizes, width: nil, spacing: 12), frames, "no width: one row")
+-        XCTAssertEqual(PigRootPillFlow.frames(sizes, width: .infinity, spacing: 12), frames, "infinite width: one row")
+-        XCTAssertEqual(PigRootPillFlow.size(of: PigRootPillFlow.frames([], width: 600, spacing: 12)), .zero, "no pills")
+-    }
+-
+-    /// #377: a pill that does not fit starts a further row at the left, `spacing` below; a pill that ends exactly at the
+-    /// row's edge stays on its row.
+-    func testPillsWrapLeftAlignedWithThePillSpacing() {
+-        let pill = CGSize(width: 100, height: 66)
+-        // 100 + 12 + 100 + 12 + 100 = 324: three fit a 324 row exactly, the fourth wraps
+-        let frames = PigRootPillFlow.frames(Array(repeating: pill, count: 7), width: 324, spacing: 12)
+-        XCTAssertEqual(frames.map(\.minX), [0, 112, 224, 0, 112, 224, 0])
+-        XCTAssertEqual(frames.map(\.minY), [0, 0, 0, 78, 78, 78, 156])
+-        XCTAssertEqual(PigRootPillFlow.size(of: frames), CGSize(width: 324, height: 222), "three rows: 3 × 66 + 2 × 12")
+-        XCTAssertEqual(PigRootPillFlow.frames([pill, pill], width: 323, spacing: 12).map(\.minY), [0, 0],
+-                       "212 fits 323")
+-        XCTAssertEqual(PigRootPillFlow.frames([pill, pill], width: 211, spacing: 12).map(\.minY), [0, 78],
+-                       "212 does not fit 211")
+-    }
+-
+-    /// #377 (Codex high on 499): at most two rows. Pills that fit in two show whole, with no More.
+-    func testTheCutLeavesPillsThatFitInTwoRows() {
+-        let pill = CGSize(width: 100, height: 66) // three to a 324 row
+-        let six = Array(repeating: pill, count: 6)
+-        XCTAssertNil(PigRootPillFlow.cut(six, selected: 5, more: pill, width: 324, spacing: 12), "two full rows: no More")
+-        XCTAssertEqual(PigRootPillFlow.maxRows, 2)
+-    }
+-
+-    /// #377: past two rows, the first pills that fit there with More after them.
+-    func testTheCutShowsTheFirstPillsAndMore() {
+-        let pill = CGSize(width: 100, height: 66)
+-        let seven = Array(repeating: pill, count: 7)
+-        XCTAssertEqual(PigRootPillFlow.cut(seven, selected: nil, more: pill, width: 324, spacing: 12), [0, 1, 2, 3, 4],
+-                       "five and More fill two rows")
+-        XCTAssertEqual(PigRootPillFlow.cut(seven, selected: 2, more: pill, width: 324, spacing: 12), [0, 1, 2, 3, 4],
+-                       "the chosen one shows already: no change")
+-        XCTAssertEqual(PigRootPillFlow.cut(Array(repeating: pill, count: 40), selected: nil, more: pill, width: 324,
+-                                           spacing: 12)?.count, 5, "however many there are, two rows")
+-    }
+-
+-    /// #377: a chosen pill that would be hidden takes the last place; a wider one pushes out as many as it needs.
+-    func testTheChosenPillTakesTheLastPlace() {
+-        let pill = CGSize(width: 100, height: 66)
+-        var sizes = Array(repeating: pill, count: 7)
+-        XCTAssertEqual(PigRootPillFlow.cut(sizes, selected: 6, more: pill, width: 324, spacing: 12), [0, 1, 2, 3, 6])
+-        sizes[6] = CGSize(width: 210, height: 66)
+-        XCTAssertEqual(PigRootPillFlow.cut(sizes, selected: 6, more: pill, width: 324, spacing: 12), [0, 1, 2, 6],
+-                       "210 + 12 + More 100 fills the second row alone")
+-    }
+-
+-    /// #377: with More, a long name counts at the cap (the page caps it there), so it shares its row with More.
+-    func testTheCutCountsALongNameAtTheCap() {
+-        let pill = CGSize(width: 100, height: 66)
+-        let sizes = [pill, CGSize(width: 1000, height: 66)] + Array(repeating: pill, count: 5)
+-        // 100 + 12 + 212 fills the first row; two and More the second
+-        XCTAssertEqual(PigRootPillFlow.cut(sizes, selected: 1, more: pill, width: 324, spacing: 12, cap: 212), [0, 1, 2, 3])
+-        XCTAssertEqual(PigRootPillFlow.cut(sizes, selected: 6, more: pill, width: 324, spacing: 12, cap: 212), [0, 1, 2, 6])
+-    }
+-
+-    /// #377 (Codex medium): a name wider than the row is capped at the row's width, on a row of its own.
+-    func testAPillWiderThanTheRowIsCappedAtIt() {
+-        let sizes = [CGSize(width: 100, height: 66), CGSize(width: 2000, height: 66), CGSize(width: 100, height: 66)]
+-        let frames = PigRootPillFlow.frames(sizes, width: 600, spacing: 12)
+-        XCTAssertEqual(frames, [CGRect(x: 0, y: 0, width: 100, height: 66), CGRect(x: 0, y: 78, width: 600, height: 66),
+-                                CGRect(x: 0, y: 156, width: 100, height: 66)])
+-        XCTAssertEqual(PigRootPillFlow.size(of: frames).width, 600, "nothing runs past the row")
+-        XCTAssertEqual(PigRootPillFlow.frames([CGSize(width: 2000, height: 66)], width: 600, spacing: 12),
+-                       [CGRect(x: 0, y: 0, width: 600, height: 66)], "first in its row: capped, no empty row before it")
+-    }
+ }
+diff --git a/PigTVTests/PlaceholderWidthTests.swift b/PigTVTests/PlaceholderWidthTests.swift
+index aadd3a8..9d59fad 100644
+--- a/PigTVTests/PlaceholderWidthTests.swift
++++ b/PigTVTests/PlaceholderWidthTests.swift
+@@ -49,7 +49,6 @@ final class PlaceholderWidthTests: XCTestCase {
+     private var phoneCases: [Case] {
+         var cases = [
+             Case(name: "phone sport front", view: AnyView(SportFrontPhonePlaceholder())),
+-            Case(name: "phone sport page", view: AnyView(SportPhonePagePlaceholder())),
+             Case(name: "on now", view: AnyView(OnNowPlaceholder())),
+             Case(name: "guide grid", view: AnyView(GuideGridPlaceholder())),
+             Case(name: "search", view: AnyView(SearchResultsPlaceholder())),
+diff --git a/PigTVTests/PlayerButtonsTests.swift b/PigTVTests/PlayerButtonsTests.swift
+index dc956b4..9ba8615 100644
+--- a/PigTVTests/PlayerButtonsTests.swift
++++ b/PigTVTests/PlayerButtonsTests.swift
+@@ -590,47 +590,6 @@ final class PlayerButtonsTests: XCTestCase {
+         browse.schedules = [try schedule(status: "scheduled", start: onNow.startTime)]
+         XCTAssertNil(browse.startOverRecording(channel: channel, at: now), "scheduled, not recording")
+     }
+-
+-    // MARK: The Apple TV's row (#369)
+-
+-    #if os(tvOS)
+-    /// Every button has the same width whatever its name, and every name is drawn (not only the selected one's).
+-    @MainActor
+-    func testEveryRowButtonHasTheSameWidthAndShowsItsName() throws {
+-        func image(_ labels: [String]) throws -> CGImage {
+-            let renderer = ImageRenderer(content: PlayerActionRow(items: labels.map { ("circle", $0) }, selected: 0)
+-                .environment(\.colorScheme, .dark))
+-            renderer.scale = 1
+-            return try XCTUnwrap(renderer.cgImage)
+-        }
+-        let long = try image(["Pause", "Auto-skip breaks: Off"])
+-        let short = try image(["A", "B"])
+-        XCTAssertEqual(long.width, short.width, "a long name used to widen its button")
+-        // The second (unselected) button's name: something drawn under its circle.
+-        let drawn = try opaquePixels(long, in: CGRect(x: long.width / 2, y: Int(Double(long.height) * 0.7),
+-                                                      width: long.width / 2, height: long.height - Int(Double(long.height) * 0.7)))
+-        XCTAssertGreaterThan(drawn, 20, "the unselected button's name is not drawn")
+-    }
+-
+-    private func opaquePixels(_ image: CGImage, in rect: CGRect) throws -> Int {
+-        let width = image.width, height = image.height
+-        var data = [UInt8](repeating: 0, count: width * height * 4)
+-        let drew = data.withUnsafeMutableBytes { bytes -> Bool in
+-            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+-                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+-            return true
+-        }
+-        XCTAssertTrue(drew)
+-        var count = 0
+-        // Rows in `data` run top to bottom (the context draws the image upright).
+-        for y in Int(rect.minY)..<min(height, Int(rect.maxY)) {
+-            for x in Int(rect.minX)..<min(width, Int(rect.maxX)) where data[(y * width + x) * 4 + 3] > 128 { count += 1 }
+-        }
+-        return count
+-    }
+-    #endif
+ }
+ 
+ /// Codex review of 406 (high): Start over's hand-off. Before, it joined the cancellable hand-off only after the live play's
+diff --git a/PigTVTests/RecordingsHomeTests.swift b/PigTVTests/RecordingsHomeTests.swift
+index 532df8e..dbc6e3b 100644
+--- a/PigTVTests/RecordingsHomeTests.swift
++++ b/PigTVTests/RecordingsHomeTests.swift
+@@ -287,50 +287,3 @@ final class RecordingsHomeTests: XCTestCase {
+         XCTAssertEqual(RecordingFacts.facts(live).map(\.0), ["Channel"])
+     }
+ }
+-
+-#if os(tvOS)
+-import SwiftUI
+-
+-/// #313 item 6: the empty Recordings page's column is one screen high at least (#311), but content taller than that
+-/// (large text) keeps its height. Before, the height was fixed at one screen and taller content overflowed it.
+-private final class HeightBox { var height: CGFloat = 0 }
+-
+-@MainActor
+-final class OneScreenHighTests: XCTestCase {
+-    private func height<V: View>(of content: V, screen: CGFloat, trailing: CGFloat) async throws -> CGFloat {
+-        let box = HeightBox()
+-        let view = ScrollView {
+-            content
+-                .modifier(OneScreenHigh(active: true, trailing: trailing))
+-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { box.height = $0 }
+-        }
+-        .frame(width: 600, height: screen)
+-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+-        let window = UIWindow(windowScene: scene)
+-        window.frame = CGRect(x: 0, y: 0, width: 600, height: screen)
+-        window.rootViewController = UIHostingController(rootView: view)
+-        window.makeKeyAndVisible()
+-        defer { window.rootViewController = nil; window.isHidden = true }
+-        var last: CGFloat = -1
+-        // Settled: the same height twice in a row (the screen is measured after the first layout).
+-        for _ in 0..<100 {
+-            try await Task.sleep(for: .milliseconds(30))
+-            if box.height > 0, box.height == last { break }
+-            last = box.height
+-        }
+-        return box.height
+-    }
+-
+-    func testAShortColumnFillsOneScreen() async throws {
+-        let short = VStack(spacing: 0) { Color.red.frame(height: 100); Color.blue.frame(maxHeight: .infinity) }
+-        let height = try await height(of: short, screen: 400, trailing: 20)
+-        XCTAssertEqual(height, 380, accuracy: 0.5, "the screen less the bottom padding")
+-    }
+-
+-    func testATallerColumnKeepsItsHeight() async throws {
+-        let tall = VStack(spacing: 0) { Color.red.frame(height: 900); Color.blue.frame(maxHeight: .infinity) }
+-        let height = try await height(of: tall, screen: 400, trailing: 20)
+-        XCTAssertGreaterThanOrEqual(height, 900, "never cut to one screen")
+-    }
+-}
+-#endif
+diff --git a/PigTVTests/SportBannerTests.swift b/PigTVTests/SportBannerTests.swift
+deleted file mode 100644
+index 69a4508..0000000
+--- a/PigTVTests/SportBannerTests.swift
++++ /dev/null
+@@ -1,94 +0,0 @@
+-import XCTest
+-@testable import PigTV
+-
+-// D-43 (1 Nov): the banner's list shows four items (three on the television since Apple 199, #279) and scrolls in place, with a "5 more · …" line; one item runs the
+-// banner full width. Before Apple 97 there is no banner: none of these types exist.
+-final class SportBannerTests: XCTestCase {
+-    private let names = ["Liverpool", "Oscar Piastri", "Green Bay Packers", "Australia", "Alex de Minaur",
+-                         "Min Woo Lee", "Arsenal", "Tom Nolan", "Collingwood", "Chelsea"]
+-
+-    func testFourItemsShowThenTheMoreLine() {
+-        let window = SportBannerWindow(count: names.count, visible: 4)
+-        XCTAssertEqual(window.range, 0..<4)
+-        XCTAssertEqual(window.below, 6)
+-        XCTAssertEqual(window.moreLine(names: names), "6 more · Alex de Minaur, Min Woo Lee, Arsenal …")
+-    }
+-
+-    func testMovingDownScrollsTheWindowOneRowAtATime() {
+-        var window = SportBannerWindow(count: names.count, visible: 4)
+-        for index in 0..<4 { window = window.focusing(index) }
+-        XCTAssertEqual(window.start, 0, "within the window nothing moves")
+-        window = window.focusing(4)
+-        XCTAssertEqual(window.range, 1..<5, "the fifth row scrolls in, the first out")
+-        XCTAssertEqual(window.moreLine(names: names), "5 more · Min Woo Lee, Arsenal, Tom Nolan …")
+-        window = window.focusing(9)
+-        XCTAssertEqual(window.range, 6..<10)
+-        XCTAssertNil(window.moreLine(names: names), "nothing below")
+-        window = window.focusing(8)
+-        XCTAssertEqual(window.start, 6, "moving up inside the window keeps it")
+-        window = window.focusing(2)
+-        XCTAssertEqual(window.range, 2..<6, "above the window: it scrolls up to show it at the top")
+-        XCTAssertEqual(window.moreLine(names: names), "4 more · Arsenal, Tom Nolan, Collingwood …")
+-    }
+-
+-    func testAShortListHasNoMoreLineAndNeverScrolls() {
+-        let window = SportBannerWindow(count: 3, visible: 4).focusing(2)
+-        XCTAssertEqual(window.range, 0..<3)
+-        XCTAssertNil(window.moreLine(names: Array(names.prefix(3))))
+-        XCTAssertEqual(SportBannerWindow(count: 6, visible: 4).focusing(5).moreLine(names: Array(names.prefix(6))), nil)
+-        XCTAssertEqual(SportBannerWindow(count: 6, visible: 4).moreLine(names: Array(names.prefix(6))), "2 more · Alex de Minaur, Min Woo Lee",
+-                       "three or fewer named without the ellipsis")
+-        XCTAssertEqual(SportBannerWindow(count: 6, start: 9, visible: 4).start, 2, "a start past the end is clamped")
+-    }
+-
+-    /// #279 (Apple 199): the television shows three 56 pt rows of 23 pt text in the 250 pt banner, the rest behind the
+-    /// "more" line; touch keeps four.
+-    func testTheTelevisionShowsThreeRows() {
+-        #if os(tvOS)
+-        XCTAssertEqual(SportBannerWindow.visible, 3)
+-        #else
+-        XCTAssertEqual(SportBannerWindow.visible, 4)
+-        #endif
+-        var window = SportBannerWindow(count: names.count, visible: 3)
+-        XCTAssertEqual(window.range, 0..<3)
+-        XCTAssertEqual(window.moreLine(names: names), "7 more · Australia, Alex de Minaur, Min Woo Lee …")
+-        window = window.focusing(3)
+-        XCTAssertEqual(window.range, 1..<4, "the fourth row scrolls in, the first out")
+-        XCTAssertEqual(SportBannerWindow(count: 4, visible: 3).moreLine(names: Array(names.prefix(4))), "1 more · Australia")
+-    }
+-
+-    func testOneItemRunsTheBannerFullWidth() {
+-        XCTAssertTrue(SportBannerLayout.fullWidth(itemCount: 0), "no follows: no list")
+-        XCTAssertTrue(SportBannerLayout.fullWidth(itemCount: 1), "one league: no list and no line")
+-        XCTAssertFalse(SportBannerLayout.fullWidth(itemCount: 2))
+-    }
+-
+-    func testTheBackdropIsTheDarkMapInDarkMode() {
+-        XCTAssertEqual(SportBannerBackdrop.map(light: "/api/logo/m?size=3840", dark: "/api/logo/md?size=3840").path(dark: true),
+-                       "/api/logo/md?size=3840")
+-        XCTAssertEqual(SportBannerBackdrop.map(light: "/api/logo/m?size=3840", dark: nil).path(dark: true),
+-                       "/api/logo/m?size=3840", "no dark map: the light one")
+-        XCTAssertEqual(SportBannerBackdrop.badge("/api/logo/espn-gb").path(dark: true), "/api/logo/espn-gb")
+-    }
+-
+-    func testTheCircuitInfoDecodesTheDarkMap() throws {
+-        let info = try JSONDecoder().decode(F1CircuitInfo.self, from: Data(#"{"map":"/api/logo/m?size=3840","mapDark":"/api/logo/md?size=3840"}"#.utf8))
+-        XCTAssertEqual(info.mapDark, "/api/logo/md?size=3840")
+-        XCTAssertNil(try JSONDecoder().decode(F1CircuitInfo.self, from: Data(#"{"map":"/api/logo/m","mapDark":""}"#.utf8)).mapDark)
+-    }
+-
+-    #if os(tvOS)
+-    /// Review of 198-200 (M2): a focused Following row grew 4 pt each side, and with its 4 pt ring needed 8 pt, but the
+-    /// list leaves 6: the ring was cut left and right. Lift plus ring must fit the room on every side.
+-    @MainActor
+-    func testAFocusedListRowsRingFitsInsideTheList() {
+-        let width = SportBannerMetrics.listWidth - SportBannerMetrics.listInset - 2 * SportBannerMetrics.focusRoom
+-        let scale = PigFocusLift.listRow.scale(forWidth: width)
+-        let sideways = (scale - 1) * width / 2 + PigFocus.ringOutset
+-        let upDown = (scale - 1) * SportBannerMetrics.row / 2 + PigFocus.ringOutset
+-        XCTAssertLessThanOrEqual(sideways, SportBannerMetrics.focusRoom, "left and right")
+-        XCTAssertLessThanOrEqual(upDown, SportBannerMetrics.focusRoom, "top and bottom")
+-        XCTAssertLessThan(SportBannerMetrics.focusRoom, SportBannerMetrics.rowGap, "a row outside the window never shows")
+-    }
+-    #endif
+-}
+diff --git a/PigTVTests/SportCardRulesTests.swift b/PigTVTests/SportCardRulesTests.swift
+index 761c9e1..a2ce40c 100644
+--- a/PigTVTests/SportCardRulesTests.swift
++++ b/PigTVTests/SportCardRulesTests.swift
+@@ -222,12 +222,6 @@ final class SportCardRulesTests: XCTestCase {
+         XCTAssertEqual(SportCardRules.hold(game: finished, event: fixtureEvent, now: now), .init())
+     }
+ 
+-    /// The hero and the iPhone carousel card keep Watch and Record; Remind me is only in the hold menu.
+-    func testRemindMeIsNoLongerACardButton() {
+-        XCTAssertEqual(SportPhoneCardButtons.primary(.watch), "Watch")
+-        XCTAssertNil(SportPhoneCardButtons.primary(.remind))
+-    }
+-
+     /// The record page for a game with no listing: "This game" is its `game` rule (with the padding chosen), or Don't
+     /// record it once set; the team and league rules as for any game.
+     func testTheRecordPageOffersRecordWhenListed() throws {
+@@ -470,4 +464,3 @@ final class SportCardRulesTests: XCTestCase {
+         XCTAssertEqual(app.presenter.presented?.id, "play:7", "unchanged, it opens")
+     }
+ }
+-
+diff --git a/PigTVTests/SportFitTests.swift b/PigTVTests/SportFitTests.swift
+index 6dab36b..d639f8b 100644
+--- a/PigTVTests/SportFitTests.swift
++++ b/PigTVTests/SportFitTests.swift
+@@ -53,46 +53,6 @@ final class SportFitTests: XCTestCase {
+         }
+     }
+ 
+-    /// The hero's buttons as the front page draws them (Remind me or Watch, Record, Open <sport>) at the hero's width: on
+-    /// an iPad mini in portrait about 300 pt, on an 11-inch iPad 390 (the banner less its list, 340, and padding). They
+-    /// stay one line and inside the width.
+-    func testTheBannersButtonsStayOneLineInTheHerosWidth() throws {
+-        let front = try JSONDecoder().decode(SportFront.self, from: SportFrontLayoutTests.fixture())
+-        let app = AppModel()
+-        let flow = SportRecordFlow()
+-        var games: [(SportsGame, Date)] = []
+-        for game in front.games {
+-            guard let event = SportFrontText.event(game), let best = event.best else { continue }
+-            let start = event.start(on: best)
+-            let before = start.addingTimeInterval(-3_600), during = start.addingTimeInterval(600)
+-            if games.allSatisfy({ SportFrontText.action($0.0, now: $0.1) != .remind }), SportFrontText.action(game, now: before) == .remind {
+-                games.append((game, before))
+-            }
+-            if games.allSatisfy({ SportFrontText.action($0.0, now: $0.1) != .watch }), SportFrontText.action(game, now: during) == .watch {
+-                games.append((game, during))
+-            }
+-        }
+-        XCTAssertEqual(Set(games.map { SportFrontText.action($0.0, now: $0.1) }), [.remind, .watch], "a game to remind and one to watch")
+-        #if os(tvOS)
+-        let widths: [CGFloat] = [1_100, 800]
+-        #else
+-        let widths: [CGFloat] = [480, 392, 302]
+-        #endif
+-        for (game, now) in games {
+-            let buttons = SportBannerActions {
+-                SportHeroButtons(game: game, now: now, app: app, flow: flow, team: nil,
+-                                 open: (label: "Open Australian football", action: {}))
+-            }
+-            let line = size(buttons, width: 5_000).height
+-            for width in widths {
+-                let fitted = size(buttons, width: width)
+-                let label = "\(SportFrontText.actionLabel(game, now: now)) at \(Int(width)) pt"
+-                XCTAssertLessThanOrEqual(fitted.width, width + 0.5, "\(label): the buttons take \(Int(fitted.width.rounded())) pt")
+-                XCTAssertLessThanOrEqual(fitted.height, line + 0.5, "\(label): the buttons are \(Int(fitted.height)) pt tall, one line is \(Int(line)): a word wrapped")
+-            }
+-        }
+-    }
+-
+     #if os(iOS)
+     /// M8: the iPhone's golf leaderboard is position, player and one score column, so a narrow iPhone (320 pt) holds
+     /// the name and the score (before, five score columns took about 409 pt before any name).
+diff --git a/PigTVTests/SportFrontLayoutTests.swift b/PigTVTests/SportFrontLayoutTests.swift
+index a5e03a5..ff7c6d6 100644
+--- a/PigTVTests/SportFrontLayoutTests.swift
++++ b/PigTVTests/SportFrontLayoutTests.swift
+@@ -52,34 +52,14 @@ final class SportFrontLayoutTests: XCTestCase {
+             json["rails"] = rails
+         }
+         XCTAssertEqual(SportFrontLayout.sections(moved).map(\.sport), ["Basketball", "Football", "Motorsport"])
+-        XCTAssertEqual(SportFrontLayout.alsoInYourSports(moved), ["Tennis"])
+     }
+ 
+-    func testSportsWithNoRailAreAlsoInYourSports() throws {
++    func testASportWithNoRailIsStillAmongTheSports() throws {
+         let f = try Self.front()
+-        XCTAssertEqual(SportFrontLayout.alsoInYourSports(f), ["Tennis"])
+         XCTAssertNil(SportFrontLayout.alsoLine("Tennis", in: f, now: Date(timeIntervalSince1970: f.now / 1000)), "nothing next")
+         XCTAssertEqual(SportFrontLayout.sports(f), ["Football", "Motorsport", "Basketball", "Tennis"])
+     }
+ 
+-    func testTheBannerListKeepsTheOrderSent() throws {
+-        // The server's order (playing now first, then the account's) is drawn as sent, never re-sorted (C-R since 0427).
+-        let f = try Self.front { json in
+-            var follows = json["follows"] as? [[String: Any]] ?? []
+-            follows.swapAt(0, 6)
+-            json["follows"] = follows
+-        }
+-        let now = Date(timeIntervalSince1970: f.now / 1000)
+-        let items = SportFrontLayout.followItems(f, now: now, calendar: calendar)
+-        XCTAssertEqual(items.map(\.title), ["Alex de Minaur", "Chelsea", "Oscar Piastri", "Arsenal", "Chicago Bulls",
+-                                            "Sydney Kings", "Liverpool"])
+-        XCTAssertEqual(items[6].trailing, "Live · v Man City")
+-        XCTAssertTrue(items[6].live)
+-        XCTAssertEqual(items[2].trailing, "Race · " + when(f, "espn:racing/f1:1"))
+-        XCTAssertEqual(items[0].trailing, "Nothing in 3 days")
+-        XCTAssertEqual(items[6].badge?.logo, "/api/logo/espn-liv")
+-    }
+-
+     func testTheHeaderLineAndTheHeroWords() throws {
+         let f = try Self.front()
+         let now = Date(timeIntervalSince1970: f.now / 1000)
+@@ -194,7 +174,6 @@ extension SportFrontLayoutTests {
+         let hero = SportFrontLayout.hero(game, in: f, hidden: false, now: now, calendar: calendar)
+         XCTAssertFalse(hero.line.contains("No TV listing found"), hero.line)
+         XCTAssertTrue(hero.line.hasSuffix("Next round · \(date)"), hero.line)
+-        XCTAssertEqual(SportFrontLayout.followTrailing(f.follows[3], in: f, now: now, calendar: calendar), "Next round · \(date)")
+         // An ordinary channel-less game to come keeps its words.
+         let nbl = try XCTUnwrap(f.game("espn:basketball/nbl:1"))
+         XCTAssertEqual(SportFrontText.channelLine(nbl), "No TV listing found")
+diff --git a/PigTVTests/SportFrontTests.swift b/PigTVTests/SportFrontTests.swift
+index 616642a..49017b3 100644
+--- a/PigTVTests/SportFrontTests.swift
++++ b/PigTVTests/SportFrontTests.swift
+@@ -196,8 +196,7 @@ final class SportFrontTests: XCTestCase {
+     /// client no longer re-sorts them (before Apple 97: live first, then the soonest start).
+     func testFollowsKeepTheOrderSent() throws {
+         let f = try front()
+-        XCTAssertEqual(SportFrontLayout.followItems(f, now: Date(timeIntervalSince1970: f.now / 1000)).map(\.title),
+-                       ["Oscar Piastri", "Green Bay Packers"], "the live Packers stay second, as sent")
++        XCTAssertEqual(f.follows.map(\.name), ["Oscar Piastri", "Green Bay Packers"], "the live Packers stay second, as sent")
+         let more = try front { json in
+             var follows = json["follows"] as? [[String: Any]] ?? []
+             follows.append(["league": "NBA", "name": "Lakers", "logo": NSNull(), "state": "next", "gameId": NSNull(), "start": NSNull()])
+@@ -207,8 +206,6 @@ final class SportFrontTests: XCTestCase {
+             json["follows"] = follows
+         }
+         XCTAssertEqual(more.follows.map(\.name), ["Celtics", "Oscar Piastri", "Green Bay Packers", "Lakers", "Collingwood", "Chicago Bears"])
+-        XCTAssertEqual(SportFrontLayout.followItems(more, now: Date(timeIntervalSince1970: f.now / 1000)).map(\.title),
+-                       ["Celtics", "Oscar Piastri", "Green Bay Packers", "Lakers", "Collingwood", "Chicago Bears"])
+     }
+ 
+     func testANewlyLiveFollowClearsAFlip() throws {
+diff --git a/PigTVTests/SportHeroStripTests.swift b/PigTVTests/SportHeroStripTests.swift
+deleted file mode 100644
+index 41e5cde..0000000
+--- a/PigTVTests/SportHeroStripTests.swift
++++ /dev/null
+@@ -1,164 +0,0 @@
+-import XCTest
+-import SwiftUI
+-@testable import PigTV
+-
+-// #264 (Mark, 9 Nov 2026, option B): the Sport front page's banner shrinks to a strip pinned under the header once the
+-// page scrolls past it. The strip says the hero's game and up to three other follows, the hero's own follow left out;
+-// it shows only once the banner has scrolled under it. Before Apple 190 there was no strip (the banner scrolled away).
+-final class SportHeroStripTests: XCTestCase {
+-    private let hero = SportBannerHero(kicker: "Live · NFL · Your team", live: true, title: "Packers v Bears", line: "7–3 · Quarter 2 · 5:00")
+-    private func item(_ title: String, _ trailing: String) -> SportBannerItem {
+-        SportBannerItem(id: title, title: title, trailing: trailing, live: false)
+-    }
+-
+-    func testTheStripSaysTheHeroAndTheOtherFollows() {
+-        let items = [item("Oscar Piastri", "Race · Sat 2:27 pm"), item("Green Bay Packers", "Live · v Bears"),
+-                     item("Arsenal", "Sat 11:30 pm"), item("Sixers", "Tue 7:15 pm"), item("Ferrari", "Sun 3:00 am")]
+-        let strip = SportHeroStrip(hero: hero, items: items, selected: 1)
+-        XCTAssertTrue(strip.live)
+-        XCTAssertEqual(strip.title, "Packers v Bears")
+-        XCTAssertEqual(strip.line, "7–3 · Quarter 2 · 5:00")
+-        XCTAssertEqual(strip.others, "Oscar Piastri Race · Sat 2:27 pm  ·  Arsenal Sat 11:30 pm  ·  Sixers Tue 7:15 pm",
+-                       "three others, the hero's own follow left out")
+-    }
+-
+-    func testOneFollowLeavesNoOthers() {
+-        XCTAssertNil(SportHeroStrip(hero: hero, items: [item("Green Bay Packers", "Live")], selected: 0).others)
+-        XCTAssertNil(SportHeroStrip(hero: hero, items: [], selected: nil).others)
+-    }
+-
+-    func testItShowsOnlyOnceTheBannerHasScrolledUnderIt() {
+-        XCTAssertFalse(SportHeroStrip.shows(scrolled: 0, bannerHeight: 320, stripHeight: 72))
+-        XCTAssertFalse(SportHeroStrip.shows(scrolled: 248, bannerHeight: 320, stripHeight: 72))
+-        XCTAssertTrue(SportHeroStrip.shows(scrolled: 249, bannerHeight: 320, stripHeight: 72))
+-        XCTAssertFalse(SportHeroStrip.shows(scrolled: 500, bannerHeight: 0, stripHeight: 72), "no banner, no strip")
+-    }
+-
+-    // #262: on iOS 17 (no scroll geometry) the scrolled distance comes from a probe at the content's top, measured in the
+-    // ScrollView's frame: at rest it is at 0, scrolled up it goes negative, pulled down (the bounce) positive.
+-    func testOnIOS17TheProbeAtTheContentsTopGivesTheScrolledDistance() {
+-        XCTAssertEqual(PigScrollProbe.scrolled(probeTop: 0), 0, "at rest")
+-        XCTAssertEqual(PigScrollProbe.scrolled(probeTop: -249), 249, "scrolled up 249 pt")
+-        XCTAssertLessThan(PigScrollProbe.scrolled(probeTop: 40), 0, "the top bounce is not a scroll")
+-        XCTAssertTrue(SportHeroStrip.shows(scrolled: PigScrollProbe.scrolled(probeTop: -249), bannerHeight: 320, stripHeight: 72))
+-        XCTAssertFalse(SportHeroStrip.shows(scrolled: PigScrollProbe.scrolled(probeTop: -248), bannerHeight: 320, stripHeight: 72))
+-    }
+-
+-    // #316: the strip takes the width it is given and never more, however long its words. Before, its row's minimum
+-    // width (the fixed LIVE pill, padding, truncated words) could exceed the offer, and the strip claimed it: on the
+-    // iPhone the page's column grew by a third of a point and the header above it moved sideways as the strip appeared.
+-    @MainActor
+-    func testTheStripNeverClaimsMoreWidthThanItIsGiven() {
+-        let hero = SportBannerHero(kicker: "Live · Premier League", live: true, title: "Manchester United v Tottenham Hotspur",
+-                                   line: "2–1 · Second half · 67 minutes")
+-        let strip = SportHeroStrip(hero: hero, items: [item("Arsenal", "Sat 11:30 pm"), item("Sixers", "Tue 7:15 pm")], selected: nil)
+-        let host = UIHostingController(rootView: SportHeroStripView(strip: strip))
+-        for width in [120.0, 370.0, 370.5] {
+-            let size = host.sizeThatFits(in: CGSize(width: width, height: 400))
+-            XCTAssertLessThanOrEqual(size.width, width + 0.001, "offered \(width) pt, it took \(size.width)")
+-        }
+-    }
+-
+-    // #346: the width offered is rounded down to whole pixels (on the iPhone the strip took 370.67 pt of 370.5).
+-    func testTheStripsWidthIsTheWholePixelsThatFitTheOffer() {
+-        XCTAssertEqual(StripWidth.width(offered: 370.5, scale: 3), 370 + 1.0 / 3, accuracy: 1e-9)
+-        XCTAssertEqual(StripWidth.width(offered: 370.5, scale: 2), 370.5, accuracy: 1e-9)
+-        XCTAssertEqual(StripWidth.width(offered: 390, scale: 3), 390, accuracy: 1e-9, "a whole-pixel offer is kept")
+-        XCTAssertEqual(StripWidth.width(offered: 120, scale: 1), 120)
+-    }
+-
+-    // #278 ("seen on the way"): on the iPhone the strip's LIVE pill was a red bar with no word in it, because a long title
+-    // and line took the room and left the pill's text none. The pill must keep its word at a narrow width.
+-    @MainActor
+-    func testTheLivePillKeepsItsWordWhenTheTitleIsLong() throws {
+-        let hero = SportBannerHero(kicker: "Live · Premier League", live: true, title: "Manchester United v Tottenham Hotspur",
+-                                   line: "2–1 · Second half · 67 minutes")
+-        let strip = SportHeroStrip(hero: hero, items: [item("Arsenal", "Sat 11:30 pm"), item("Sixers", "Tue 7:15 pm")], selected: nil)
+-        let view = SportHeroStripView(strip: strip).frame(width: 390).environment(\.colorScheme, .dark)
+-        let pill = try Self.pixels(view, attach: self)
+-        let box = try XCTUnwrap(pill.dangerBox(), "the pill is drawn")
+-        // The pill's middle: its word's strokes are not pill-coloured; a bar with no word is all pill-coloured.
+-        let x0 = box.minX + (box.maxX - box.minX) / 4, x1 = box.maxX - (box.maxX - box.minX) / 4
+-        let y0 = box.minY + (box.maxY - box.minY) / 4, y1 = box.maxY - (box.maxY - box.minY) / 4
+-        var strokes = 0
+-        for y in y0...y1 { for x in x0...x1 where !pill.isDanger(x, y) { strokes += 1 } }
+-        XCTAssertGreaterThan(strokes, 20, "the pill says LIVE (pill \(box.maxX - box.minX + 1) px wide)")
+-        // #313 item 5: the strokes above would also pass for an ellipsis ("L…" or "…"). The word's ink is as wide as the
+-        // whole word drawn alone, in the same font, on the same red.
+-        let word = Text(strip.liveWord).font(SportHeroStripMetrics.detail.weight(.heavy)).foregroundStyle(Color.pigOnAccent)
+-            .lineLimit(1).fixedSize().padding(8).background(Color.pigDanger).environment(\.colorScheme, .dark)
+-        let reference = try Self.pixels(word, attach: nil)
+-        let whole = try XCTUnwrap(reference.ink(in: try XCTUnwrap(reference.dangerBox())), "the word alone has ink")
+-        let drawn = try XCTUnwrap(pill.ink(in: box), "the pill has ink")
+-        XCTAssertGreaterThanOrEqual(Double(drawn.width), Double(whole.width) * 0.9,
+-                                    "the pill's word is the whole word (\(drawn.width) px of ink, the word alone \(whole.width) px)")
+-        XCTAssertGreaterThanOrEqual(Double(drawn.count), Double(whole.count) * 0.8,
+-                                    "as much ink as the whole word (\(drawn.count) px, the word alone \(whole.count) px)")
+-    }
+-
+-    /// A render's pixels, for finding the brand red (`pigDanger`, dark) and the ink on it.
+-    private struct Pixels {
+-        let data: [UInt8]
+-        let width: Int
+-        let height: Int
+-        let red: [CGFloat]
+-
+-        func isDanger(_ x: Int, _ y: Int) -> Bool {
+-            let o = (y * width + x) * 4
+-            let d = abs(Int(data[o]) - Int(red[0] * 255)) + abs(Int(data[o + 1]) - Int(red[1] * 255)) + abs(Int(data[o + 2]) - Int(red[2] * 255))
+-            return d < 30
+-        }
+-
+-        /// The bounding box of the red pixels.
+-        func dangerBox() -> (minX: Int, maxX: Int, minY: Int, maxY: Int)? {
+-            var minX = width, maxX = -1, minY = height, maxY = -1
+-            for y in 0..<height { for x in 0..<width where isDanger(x, y) {
+-                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+-            } }
+-            return maxX > minX ? (minX, maxX, minY, maxY) : nil
+-        }
+-
+-        /// The ink inside the red: per row, the pixels between that row's first and last red pixel that are not red (so a
+-        /// capsule's rounded ends never count). Nil when there is none.
+-        func ink(in box: (minX: Int, maxX: Int, minY: Int, maxY: Int)) -> (width: Int, count: Int)? {
+-            var minX = Int.max, maxX = -1, count = 0
+-            for y in box.minY...box.maxY {
+-                guard let first = (box.minX...box.maxX).first(where: { isDanger($0, y) }),
+-                      let last = (box.minX...box.maxX).last(where: { isDanger($0, y) }), last > first else { continue }
+-                for x in first...last where !isDanger(x, y) {
+-                    count += 1; minX = min(minX, x); maxX = max(maxX, x)
+-                }
+-            }
+-            return maxX >= minX ? (maxX - minX + 1, count) : nil
+-        }
+-    }
+-
+-    @MainActor
+-    private static func pixels<V: View>(_ view: V, attach test: XCTestCase?) throws -> Pixels {
+-        let renderer = ImageRenderer(content: view)
+-        renderer.scale = 2
+-        let rendered = try XCTUnwrap(renderer.uiImage)
+-        if let test {
+-            let shot = XCTAttachment(image: rendered); shot.lifetime = .keepAlways; shot.name = "strip"; test.add(shot)
+-        }
+-        let image = try XCTUnwrap(rendered.cgImage)
+-        let width = image.width, height = image.height
+-        var data = [UInt8](repeating: 0, count: width * height * 4)
+-        let space = CGColorSpaceCreateDeviceRGB()
+-        let context = try XCTUnwrap(CGContext(data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+-                                              space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+-        UIColor(Color.pigDanger).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).getRed(&r, green: &g, blue: &b, alpha: &a)
+-        return Pixels(data: data, width: width, height: height, red: [r, g, b])
+-    }
+-
+-    /// #339: the page's content rests below the header's fade, with room for a focused card's lift and ring, so the first
+-    /// row is neither blurred by the fade at rest nor clipped by it when focused.
+-    func testTheFirstRowRestsClearOfTheTopFadeAndFitsItsFocusLift() {
+-        let reach = PigFocusLift.card.maxGrowth + PigFocus.ringWidth
+-        XCTAssertGreaterThanOrEqual(SportPageTopMask.clearance, SportPageTopMask.fade + reach,
+-                                    "a focused first-row card would reach into the fade")
+-        XCTAssertGreaterThan(SportPageTopMask.clearance, SportPageTopMask.fade, "the content rests inside the fade")
+-    }
+-}
+diff --git a/PigTVTests/SportOnAirTests.swift b/PigTVTests/SportOnAirTests.swift
+index ca41351..73bf227 100644
+--- a/PigTVTests/SportOnAirTests.swift
++++ b/PigTVTests/SportOnAirTests.swift
+@@ -69,7 +69,7 @@ final class SportOnAirTests: XCTestCase {
+         XCTAssertEqual(SportFrontText.drawn(plain, in: f, hidden: false).kicker, "Next")
+     }
+ 
+-    func testTheHeroBannerAndStripSayOnAir() throws {
++    func testTheHeroSaysOnAir() throws {
+         let f = try front()
+         let game = try XCTUnwrap(f.game(Self.chiefs))
+         let now = Date(timeIntervalSince1970: (game.start - 20 * 60_000) / 1000)
+@@ -78,28 +78,11 @@ final class SportOnAirTests: XCTestCase {
+         XCTAssertTrue(hero.kicker.hasPrefix("On air · "), hero.kicker)
+         XCTAssertEqual(hero.liveWord, "On air")
+         XCTAssertTrue(hero.line.contains("On air · starts \(time(game.start))"), hero.line)
+-        let strip = SportHeroStrip(hero: hero, items: [], selected: nil)
+-        XCTAssertTrue(strip.live)
+-        XCTAssertEqual(strip.liveWord, "On air")
+         // A live game keeps "Live".
+         let live = try XCTUnwrap(f.game(SportFrontTests.packers))
+         XCTAssertEqual(SportFrontLayout.hero(live, in: f, hidden: false, now: now).liveWord, "Live")
+     }
+ 
+-    func testAFollowWhoseSessionIsOnAirReadsOnAirInTheBannersList() throws {
+-        // The server marks the follow live (C-R since 0423); the row words it as on air, with the session.
+-        let f = try front { json in
+-            var follows = json["follows"] as? [[String: Any]] ?? []
+-            follows[0]["state"] = "live"
+-            json["follows"] = follows
+-        }
+-        let game = try XCTUnwrap(f.game(Self.race))
+-        let now = Date(timeIntervalSince1970: (game.start - 20 * 60_000) / 1000)
+-        let item = try XCTUnwrap(SportFrontLayout.followItems(f, now: now, calendar: Self.utc).first)
+-        XCTAssertEqual(item.trailing, "Race · On air · starts \(time(game.start))")
+-        XCTAssertTrue(item.live)
+-    }
+-
+     func testThePhoneCardAndRowSayOnAir() throws {
+         let f = try front()
+         let game = try XCTUnwrap(f.game(Self.chiefs))
+diff --git a/PigTVTests/SportPadHomeLayoutTests.swift b/PigTVTests/SportPadHomeLayoutTests.swift
+index 9605235..dc2fa6d 100644
+--- a/PigTVTests/SportPadHomeLayoutTests.swift
++++ b/PigTVTests/SportPadHomeLayoutTests.swift
+@@ -89,26 +89,6 @@ final class SportPadHomeLayoutTests: XCTestCase {
+         XCTAssertGreaterThan(layout(smallPortrait, games: 24).tileHeight, 76, "11-inch portrait: the rows grow into the spare height")
+     }
+ 
+-    // 1.11.1 (R2.7): a tile's content fits its hug height: 6 pt above and below at 72, 8 at 76, around two team lines,
+-    // the 1 pt gap and the 22 pt time line (the venue and channel line has gone). Before, the tile drew that line and its
+-    // padding was 8 at every height (95 pt of content: 72 pt rows clipped it).
+-    @MainActor
+-    func testATileFitsItsHugHeight() {
+-        typealias T = SportPadTileMetrics
+-        let content = 2 * T.sideHeight + T.sidesGap + T.timeGap + SportRowTile.badgeHeight
+-        XCTAssertEqual(SportPadHomeLayout.tilePadding(72), 6)
+-        XCTAssertEqual(SportPadHomeLayout.tilePadding(76), 8)
+-        XCTAssertEqual(SportPadHomeLayout.tilePadding(108), 8)
+-        for size in [PadMetrics.Size.large, .small] {
+-            let hug = SportPadHomeLayout.hug(size)
+-            XCTAssertEqual(Double(content) + 2 * SportPadHomeLayout.tilePadding(hug), hug, "\(size)")
+-        }
+-        XCTAssertEqual(SportPadAllGamesMetrics.compactRow, SportPadHomeLayout.hug(.large), "the full list's compact row fits")
+-        if let source = SourceFiles.textIfAvailable("SportFrontPadPage.swift") {
+-            XCTAssertFalse(source.contains("game.venueName"), "the grid tile has no venue line")
+-        }
+-    }
+-
+     // IP8: a quiet day's tiles grow to their cap and the rest stays empty; no link.
+     func testAQuietDay() {
+         for size in [large, small, largePortrait, smallPortrait] {
+@@ -141,8 +121,6 @@ final class SportPadHomeLayoutTests: XCTestCase {
+             let row = 6 * layout.buttonWidth + 5 * PadMetrics.gap
+             XCTAssertEqual(row, size.width - 2 * layout.metrics.margin, accuracy: 0.01, size.name)
+         }
+-        XCTAssertEqual(SportPadHomeMetrics.chipLine("Next Tue 10:33 am", portrait: true), "Tue 10:33 am")
+-        XCTAssertEqual(SportPadHomeMetrics.chipLine("Next Tue 10:33 am", portrait: false), "Next Tue 10:33 am")
+     }
+ 
+     // B5: the banner's title and last-result strip.
+@@ -283,23 +261,5 @@ final class SportPadHomeLayoutTests: XCTestCase {
+         XCTAssertEqual(PadCardWidth.wide.fitted(screen: 820), 780, "never wider than the screen less its margins")
+         XCTAssertEqual(PadCardWidth.wide.fitted(screen: 1376), 960)
+     }
+-
+-    // Codex round 1 (high): a busy day's 24 games in the wide card fit on every size without scrolling or clipping. The
+-    // room is the card's inner size: width 960 (780 on the 11-inch upright) less 48, height (screen − 200) less 48 and the
+-    // title line (36).
+-    func testAllGamesCardFitsABusyDayOnEverySize() {
+-        typealias M = SportPadAllGamesMetrics
+-        let l11 = M.layout(items: 24, width: 912, height: 536)
+-        XCTAssertEqual(l11.columns, 4, "11-inch landscape: a fourth column, each 222 wide")
+-        XCTAssertEqual(l11.rows, 6)
+-        XCTAssertFalse(l11.scrolls)
+-        XCTAssertLessThanOrEqual(Double(l11.rows) * l11.row + Double(l11.rows - 1) * PadMetrics.gap, 536 + 0.001, "every row fits")
+-        XCTAssertGreaterThanOrEqual(l11.row, M.compactRow)
+-        let l13 = M.layout(items: 24, width: 912, height: 748)
+-        XCTAssertEqual(l13, M.Fit(columns: 4, rows: 6, row: 90, scrolls: false), "13-inch landscape: four columns at 90")
+-        let p11 = M.layout(items: 24, width: 732, height: 896)
+-        XCTAssertEqual(p11, M.Fit(columns: 3, rows: 8, row: 90, scrolls: false), "11-inch upright: too narrow for a fourth")
+-        XCTAssertTrue(M.layout(items: 60, width: 912, height: 536).scrolls, "only past four columns of 72 pt rows")
+-    }
+ }
+ #endif
+diff --git a/PigTVTests/SportPageTopMaskTests.swift b/PigTVTests/SportPageTopMaskTests.swift
+new file mode 100644
+index 0000000..28d79b7
+--- /dev/null
++++ b/PigTVTests/SportPageTopMaskTests.swift
+@@ -0,0 +1,13 @@
++import XCTest
++@testable import PigTV
++
++final class SportPageTopMaskTests: XCTestCase {
++    /// #339: the page's content rests below the header's fade, with room for a focused card's lift and ring, so the first
++    /// row is neither blurred by the fade at rest nor clipped by it when focused.
++    func testTheFirstRowRestsClearOfTheTopFadeAndFitsItsFocusLift() {
++        let reach = PigFocusLift.card.maxGrowth + PigFocus.ringWidth
++        XCTAssertGreaterThanOrEqual(SportPageTopMask.clearance, SportPageTopMask.fade + reach,
++                                    "a focused first-row card would reach into the fade")
++        XCTAssertGreaterThan(SportPageTopMask.clearance, SportPageTopMask.fade, "the content rests inside the fade")
++    }
++}
+diff --git a/PigTVTests/SportPhonePageTests.swift b/PigTVTests/SportPhonePageTests.swift
+deleted file mode 100644
+index bb0f32c..0000000
+--- a/PigTVTests/SportPhonePageTests.swift
++++ /dev/null
+@@ -1,86 +0,0 @@
+-import XCTest
+-@testable import PigTV
+-
+-// D-44 (R5-*-iPhone, #177, #186): a sport's page on the iPhone, from C-R (`sport-front-0427.json`: Liverpool and Chelsea
+-// live in the EPL, Arsenal v Tottenham finished, Man United v Aston Villa later today; Arsenal's Champions League game in
+-// two days; Basketball with nobody followed). Before Apple 142 the iPhone drew the Apple TV page squeezed to its width.
+-final class SportPhonePageTests: XCTestCase {
+-    private var calendar: Calendar {
+-        var calendar = Calendar(identifier: .gregorian)
+-        calendar.timeZone = TimeZone(identifier: "Australia/Melbourne")!
+-        return calendar
+-    }
+-
+-    private func now(_ f: SportFront) -> Date { Date(timeIntervalSince1970: f.now / 1000) }
+-
+-    // #225 (Mark, 4 Nov 2026): a card's buttons are "Watch" and "Record", the same size; before Apple 144 the second read
+-    // "Record every Arsenal game" in another style, shrunk to fit. #345 (18 Nov): Remind me is in the hold menu only.
+-    func testACardsButtonsAreWatchThenRecord() {
+-        XCTAssertNil(SportPhoneCardButtons.primary(.remind))
+-        XCTAssertEqual(SportPhoneCardButtons.primary(.watch), "Watch")
+-        XCTAssertNil(SportPhoneCardButtons.primary(.details))
+-        XCTAssertNil(SportPhoneCardButtons.primary(.none))
+-        XCTAssertEqual(SportPhoneCardButtons.record, "Record")
+-    }
+-
+-    func testChipsAreTheSportsLeaguesOnlyWhenItHasSeveral() throws {
+-        let f = try SportFrontLayoutTests.front()
+-        XCTAssertEqual(SportPhonePageLayout.chips("Football", in: f), ["EPL", "Champions League"])
+-        XCTAssertEqual(SportPhonePageLayout.chips("Motorsport", in: f), [], "one league: no chips")
+-        XCTAssertEqual(SportPhonePageLayout.league("Football", chosen: nil, in: f), "EPL", "the hero's league first")
+-        XCTAssertEqual(SportPhonePageLayout.league("Football", chosen: "Champions League", in: f), "Champions League")
+-        XCTAssertEqual(SportPhonePageLayout.league("Football", chosen: "NBA", in: f), "EPL", "another sport's league is not kept")
+-    }
+-
+-    /// The carousel: yours (each follow's card records its own team, #49), then the rest live; with neither, the next.
+-    func testTheCarouselIsYoursThenLiveElseTheNext() throws {
+-        let f = try SportFrontLayoutTests.front()
+-        let epl = SportPhonePageLayout.cards(league: "EPL", in: f, hidden: false, now: now(f), calendar: calendar)
+-        XCTAssertEqual(epl.map(\.gameId), ["espn:soccer/eng.1:1", "espn:soccer/eng.1:2"])
+-        XCTAssertEqual(epl.map(\.team), ["Liverpool", "Chelsea"])
+-        XCTAssertEqual(epl[0].kicker, "Live · EPL")
+-        XCTAssertEqual(epl[0].score, "1–1")
+-        let cl = SportPhonePageLayout.cards(league: "Champions League", in: f, hidden: false, now: now(f), calendar: calendar)
+-        XCTAssertEqual(cl.map(\.gameId), ["espn:soccer/uefa.champions:1"], "Arsenal's next game")
+-        let nba = SportPhonePageLayout.cards(league: "NBA", in: f, hidden: false, now: now(f), calendar: calendar)
+-        XCTAssertEqual(nba.map(\.gameId), ["espn:basketball/nba:2"], "nobody followed, nothing live: the next to start")
+-        XCTAssertEqual(nba[0].team, "", "no follow, so no team named")
+-        XCTAssertEqual(SportPhonePageLayout.position(0, of: 4), "1 of 4", "no 'yours, then live' (Mark, 14 Nov 2026)")
+-    }
+-
+-    func testGamesAreGroupedLiveLaterTodayComingUpEarlier() throws {
+-        let f = try SportFrontLayoutTests.front()
+-        let epl = SportPhonePageLayout.groups(league: "EPL", in: f, hidden: false, now: now(f), calendar: calendar)
+-        XCTAssertEqual(epl.map(\.title), ["Live", "Later today", "Earlier"])
+-        XCTAssertEqual(epl[0].rows.map(\.id), ["espn:soccer/eng.1:1", "espn:soccer/eng.1:2"])
+-        XCTAssertEqual(epl[1].rows.map(\.id), ["espn:soccer/eng.1:4"])
+-        XCTAssertEqual(epl[2].rows.map(\.id), ["espn:soccer/eng.1:3"])
+-        XCTAssertEqual(epl[0].rows[0].sides.map(\.followed), [true, false])
+-        let cl = SportPhonePageLayout.groups(league: "Champions League", in: f, hidden: false, now: now(f), calendar: calendar)
+-        XCTAssertEqual(cl.map(\.title), ["Coming up"])
+-        XCTAssertEqual(cl[0].rows.count, 2)
+-    }
+-
+-    /// #192: spoiler-free hides every score on the page, in the carousel and the rows, and in what VoiceOver reads.
+-    func testSpoilerFreeHidesEveryScore() throws {
+-        let f = try SportFrontLayoutTests.front()
+-        let cards = SportPhonePageLayout.cards(league: "EPL", in: f, hidden: true, now: now(f), calendar: calendar)
+-        let rows = SportPhonePageLayout.groups(league: "EPL", in: f, hidden: true, now: now(f), calendar: calendar).flatMap(\.rows)
+-        XCTAssertTrue(cards.allSatisfy { $0.score == nil })
+-        XCTAssertTrue(rows.allSatisfy { $0.score == nil })
+-        let spoken = cards.map(\.accessibilityLabel) + rows.map(\.accessibilityLabel)
+-        XCTAssertFalse(spoken.contains { $0.range(of: #"\d+–\d+"#, options: .regularExpression) != nil }, spoken.joined(separator: " | "))
+-    }
+-
+-    /// #177: each league's extra content is a page of its own behind a header named for it.
+-    func testTheExtraContentIsAPageOfItsOwn() {
+-        XCTAssertEqual(SportPhonePageLayout.moreTitle(.league, sport: "Australian football"), "Rounds and standings")
+-        XCTAssertEqual(SportPhonePageLayout.moreTitle(.nfl, sport: "American football"), "Rounds and standings")
+-        XCTAssertEqual(SportPhonePageLayout.moreTitle(.f1, sport: "Motorsport"), "Weekend and standings")
+-        XCTAssertEqual(SportPhonePageLayout.moreTitle(.cricket("WBBL"), sport: "Cricket"), "Scoreboard and tour")
+-        XCTAssertEqual(SportPhonePageLayout.moreTitle(.events, sport: "Golf"), "Leaderboard")
+-        XCTAssertEqual(SportPhonePageLayout.moreTitle(.events, sport: "Tennis"), "Order of play")
+-        XCTAssertEqual(SportPhonePageLayout.moreTitle(.events, sport: "Combat"), "Fight card")
+-        XCTAssertNil(SportPhonePageLayout.moreTitle(.games, sport: "Basketball"), "no page beyond its games")
+-    }
+-}
+diff --git a/PigTVUITests/PopUpSportFixture.swift b/PigTVUITests/PopUpSportFixture.swift
+index 9c136d6..731ca4d 100644
+--- a/PigTVUITests/PopUpSportFixture.swift
++++ b/PigTVUITests/PopUpSportFixture.swift
+@@ -15,7 +15,7 @@ enum PopUpSportFixture {
+     static let copies = 26
+ 
+     /// Codex fix check 1: the parity tests' copies, in landscape, so the home grid overflows and the All games card
+-    /// still fits without scrolling (`SportPadHomeLayout`, `SportPadAllGamesMetrics`). The fixture's row has 9 games.
++    /// still fits without scrolling (`SportPadHomeLayout`). The fixture's row has 9 games.
+     /// 11-inch (1180 x 820): the home grid holds 16 (4 rows of 76 in 368 pt); the card's grid (536 pt under its title,
+     /// 4 columns of 222) holds 24 (6 rows of 82; 7 would be under 72): 11 copies, 20 games. 13-inch (1376 x 1032): the
+     /// home grid holds 28 (7 rows of 72 in 556 pt); the card's grid (748 pt) holds 36 (9 rows of 76): 23 copies, 32
+diff --git a/TESTING.md b/TESTING.md
+index 14a4381..220719a 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -241,8 +241,7 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
+   the same size). Run it on the iPhone 17 simulator (`-only-testing:PigTVUITests/SportPhoneFrontUITests`). Unit:
+   `SportFrontPhoneTests` (the page's layout by size, the card's progress words and boxes, the sports and More sports).
+   It also opens a sport's page (B2: the league's round and table inline, no carousel) and, on the iPad Pro 13-inch simulator, checks that portrait stacks the AFL standings inside the page
+-  (`testAnIPadInPortraitStacksTheStandingsInsideThePage`). `SportPhonePageTests` (unit): the iPhone sport page's chips,
+-  carousel, groups, spoiler-free and league-page headers.
++  (`testAnIPadInPortraitStacksTheStandingsInsideThePage`).
+ - `SportBannerUITests` (D-43, build 97; B2 8 Dec 2026; `front` on `sport-front-0427.json`, times moved to the clock): a
+   sport chip opens a sport page with its title and league pills (no banner), a pill flips the content, Menu restores
+   focus, a one-league sport has no pills, a quiet sport shows its games and a sport with nothing on the off-season
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 32bb951..0f16263 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -368,8 +368,7 @@ controls are not used for live play.
+   `loadRecordingsIfStale`): when the info or the touch controls open and at a programme boundary, at most once a minute;
+   a boundary inside that minute is kept until a recordings load that began after it is known
+   (`BrowseModel.loadRecordings(beganSince:)`), never settled by the cache's age (Apple 408-409).
+-  Apple TV: every row button is 140 pt wide and always shows its name (`PlayerActionRow`; #369's uneven gap was hidden
+-  names keeping their width); the bar's buttons are pills (`PlayerBarPill`). The remote (`PlayerCursor`, pure, shared
++  Apple TV: the bar's buttons are pills (`PlayerBarPill`). The remote (`PlayerCursor`, pure, shared
+   by `CustomPlayerView` and `RecordingPlayerView`; a recording's has the bar itself between the two lines, 1.4.1 above):
+   the live info opens on the row's first button; Left/Right move in a line;
+   Down goes to the bar's right end (Skip break before Go to live, else Start over) when the bar has a button; Up returns
+@@ -545,12 +544,6 @@ controls are not used for live play.
+ 
+ ### Sport front page and sport pages (C-R, C-Z; D-43, D-84)
+ 
+-- **One banner** (`SportBanner.swift`; pure parts `SportBannerModels.swift`): 250 pt under the tabs, the hero on the left
+-  (kicker, title, one line, `SportHeroButtons`: Watch, Record, and on the front page "Open <sport>") over the
+-  faded badge or the circuit map (C-P `info.map`, `mapDark` in dark mode), and a list on the right behind a thin line:
+-  four rows in a fixed-height scroll view, then "N more · …" (`SportBannerWindow`: focus moving past the window scrolls
+-  it one row, the banner never grows). One item or none: full width, no list (`SportBannerLayout.fullWidth`). Rows are
+-  drawn in the order sent (C-R since 0427: playing now first); the client never re-sorts.
+ - **Sport home (1.14.0, SPEC-sport-home)**: on Apple TV and iPad `SportFrontView` draws `SportHomePage`: three columns
+   (Catch up, Live now, Coming up; stacked on an iPad in portrait), three cards each (four on a 13-inch iPad in
+   landscape, decided from the room: `SportHomeRules.rows`; with nothing to catch up on, Live now or Coming up takes
+@@ -592,14 +585,9 @@ controls are not used for live play.
+   chips). Sizes: `SportFrontMetrics`.
+ - **iPhone front page (`SportFrontPhonePage`, D-84)**: the follow cards stacked and swiped (`SportFrontPhoneCards`:
+   featured game, five equal boxes to pick from), then one section per sport (three games each) and More sports.
+-- **iPhone sport pages (`SportPhonePage`, D-44, B2 8 Dec 2026)**: "‹ Sport", the sport's title (large) and the scores
+-  chip; the sport's leagues as chips (only with more than one; the selected one tinted and bolder); then the selected
+-  league's own content inline, one column (`SportLeagueContent` with `sportNarrow`: the round's games as rows and the
+-  table under them, Formula 1's weekend, the cricket scoreboard and tour, a leaderboard, order of play or fight card).
+-  A league with no server page lists its games as `SportFixtureRow`s under Live, Later today, Coming up and Earlier
+-  (`SportPhonePageLayout.groups`). No carousel (B2 has no hero). `SportPhoneLeaguePage` stays for a pushed
+-  `SportRoute(sport:league:)` (the UI tests' `PIGTV_UI_TEST_OPEN_LEAGUE`). Words: `SportPhonePageLayout` (pure, tests
+-  `SportPhonePageTests`).
++- **iPhone league page (`SportPhoneLeaguePage`, D-44)**: "‹ Sport", the title and the scores chip, then the league's own
++  content in one column (`SportLeagueContent` with `sportNarrow`). It opens for a `SportRoute(sport:league:)` (the UI
++  tests' `PIGTV_UI_TEST_OPEN_LEAGUE`); a sport's own page is `SportPageView` on every device.
+ - **Narrow sport pages (Apple 142)**: below 1100 pt (an iPad in portrait; the iPhone's league page) the environment's
+   `sportNarrow` (set from the Sport tab's width, never the content's) stacks a league's panels (`SportColumns`): the
+   standings under the round, F1's lists one under another and its session tiles scrolling sideways, golf's side column
+@@ -638,7 +626,7 @@ controls are not used for live play.
+   cards across); tennis, golf and UFC as before. A followed team's row: a light tint and a small star. No rose primary on
+   these pages (Mark, 8 Dec). A league with nothing in the answer (off-season, a fixture league with no rounds) shows
+   `SportOffSeason` ("No AFL games on right now", the next start when known, See all sports back to the front page).
+-  `SportBanner` is no longer drawn on the sport pages. Apple TV since 1.12.0: an "All N" slot (kept as a full-size
++  Apple TV since 1.12.0: an "All N" slot (kept as a full-size
+   slot) opens the full list as a centred card in columns (item 9, T8; `SportTVListCard`, pure `SportListCardRules`:
+   one or two columns at 1120, three at 1680, the 116 pt game rows filled across with the live games first, scrolling
+   inside only past 3 × 5, focus on the first live game, else the next to start, the rose kicker over "All 15 games · 4
+@@ -888,7 +876,7 @@ with `PigTV/BrandLayout.swift`). `AppIcon.icon/icon.json` is hand-maintained in
+   23 on tvOS (touch unchanged) and keep their rank by weight, colour and case; the player's tuning card and channel rows,
+   the guide's time line and time header are 23 too. A scale factor goes through `pigMinimumScale(_:size:)`, which never
+   shrinks television text under `PigType.minimum`. Guide cells: the time line above one title line cut with an ellipsis
+-  (row pitch 80). The Sport banner lists three 56 pt rows on the television (`SportBannerWindow.visible`), four on touch.
++  (row pitch 80).
+   `BrandRulesTests` reads the tvOS values from the source and fails on any under 23.
+ - **Television focus targets are 56 x 56 pt or more (brand 1.8 §15, #279, Apple 200):** every focus style applies
+   `pigTarget()` (`PigFocus.minTarget`) before drawing its surface, so chips, secondary and primary buttons, menu rows and
+-- 
+2.43.0
+
