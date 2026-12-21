@@ -1,8 +1,9 @@
 # PigTV platform restructure: plan (draft for review, 21 Dec 2026)
 
 Status: revision 3 after Codex rounds 1 and 2 (handoff/restructure-plan-codex-r1.md, -r2.md). Round 1 fixes are tagged
-[R1-Hn]/[R1-Mn], round 2 fixes [R2-Hn]/[R2-Mn] (R2-H1..H5, R2-M1..M4 in the order of round 2's new findings). Next:
-Codex fix check only (no further full round). Owner decisions are marked DECIDED; open ones are marked OPEN.
+[R1-Hn]/[R1-Mn], round 2 fixes [R2-Hn]/[R2-Mn] (R2-H1..H5, R2-M1..M4 in the order of round 2's new findings). Revision 4
+answers the fix check (handoff/restructure-plan-codex-fixcheck.md), tagged [FC-1]..[FC-3]; per Mark's rule a new
+high in a fix check goes to an independent Opus reviewer. Owner decisions are marked DECIDED; open ones are marked OPEN.
 Scope: both repos (`maroge1990/PigTV` server + web, `maroge1990/PigTV-Swift` Apple app).
 
 ## 1. Goal and ground rules
@@ -166,10 +167,14 @@ Each phase has entry and exit criteria. Each app build ends in a checkpoint Test
 - The cut proven by the spike: `PigKit` + `PigShared` + thin app targets. Files move with `git mv`; source edits limited
   to imports and the narrow `public` entry surface.
 - Tests move with their code; no test changes an assertion.
-- **[R2-H1] Gate-inputs commit, separate and reviewed:** the paths the gate and tests read change in their own commit
-  before the source move: `Tools/test-contracts.sh` compiler inputs (today explicit `PigTV/*.swift` and
+- **[R2-H1][FC-1] Gate-inputs commit, separate and reviewed, layout-neutral:** the paths the gate and tests read change
+  in their own commit before the source move, resolving each input from **both** layouts (old `PigTV/` and
+  `PigTVTests/`, and the new package folders) so the commit passes the full Mac gate on the old layout by itself and
+  needs no further edit when the files move. Inputs: `Tools/test-contracts.sh` compiler inputs (today explicit `PigTV/*.swift` and
   `PigTVTests/*.swift` lists), `PigTVTests/Support/SourceFiles.swift` scan roots, test plans, fixture entry points.
-  It is a verification-surface change, so it gets a Codex review (section 8). **Named-check comparison:** the list of
+  It is a verification-surface change, so it gets a Codex review (section 8). Its own gate run on the old layout must
+  give the same named-check list as the commit before it. The old-layout paths are removed only in phase 6.
+  **Named-check comparison:** the list of
   every test and contract check with its outcome (pass/skip/fail) per tier and platform before the move must equal
   the list after it.
 - **Source check:** a script fails the move commits on anything but renames, `import` lines and the listed entry
@@ -198,7 +203,8 @@ Each phase has entry and exit criteria. Each app build ends in a checkpoint Test
   `PigTVTopShelf/` paths and drops package sources. It learns the package paths and a full per-platform map is
   re-recorded after the move, before any shadowing; until then unknown paths keep the full gate.
 - **Shadow selection:** the package-graph selector runs beside the re-recorded coverage-map selector for at least 10
-  pushes that touch app sources. It replaces it only if, for every one, it selects every suite the map selects. A
+  pushes that touch app sources. [FC-2] Eligible pushes are counted as they happen (logged per push); nothing assumes
+  phase 4 supplies ten. Until the cutover is accepted, the coverage-map selector stays the gate. It replaces it only if, for every one, it selects every suite the map selects. A
   suite the new selector would drop is allowed only when its assertions are in the retained-assertion map and a seeded
   regression in that suite's area is caught by what the new selector runs. No "explained" differences otherwise.
 
@@ -218,23 +224,29 @@ into its end-state target is its own commit with the source and build checks.
   once on the candidate. Compared: status codes, headers, bodies, database rows after each step, files written, ffmpeg
   arguments, lease and recording lifecycle (start, stop times, expiry, teardown). Normalisation is per field from an
   allowlist; nothing is ignored wholesale.
-- **[R1-H5][R2-H3] Rollback rehearsal on exact images:** production follows the mutable `:latest` tag (D-58), so each
-  release records the **running production digest** (read-only check) and the **exact candidate digest** CI built.
-  Both are rehearsed on an isolated copy of production-shaped persistent state: candidate starts and passes the
-  workflow suite, then the previous digest starts on the candidate-written state and passes too. Deploy: by immutable
-  SHA tag (OPEN decision 9, recommended), or Force Update followed by a check that the running digest equals the
-  rehearsed one (if not, roll back to the retained previous digest and stop). The previous digest is kept for rollback
-  until the next release is accepted.
+- **[R1-H5][R2-H3][FC-3] Rollback rehearsal on exact images, deploy by digest:** production follows the mutable
+  `:latest` tag today (D-58), which can move to an unrehearsed image. During the restructure each release records the
+  **running production digest** (read-only check) and the **exact candidate digest** CI built; both are rehearsed on an
+  isolated copy of production-shaped persistent state (candidate passes the workflow suite, then the previous digest
+  starts on the candidate-written state and passes too). **Production then starts the candidate only by that
+  digest** (`ghcr.io/maroge1990/pigtv@sha256:...`, or an immutable SHA tag verified to resolve to it), set in the
+  Unraid template instead of `:latest`; the running digest is checked before the release is accepted. No `:latest`
+  deploys during the restructure (a new decision superseding D-58 for its duration, OPEN decision 9 is only about the
+  mechanics). The previous digest is kept for rollback until the next release is accepted.
 - **[R1-M6] Web equivalence:** baseline (reference) vs candidate browser journeys on the fake-provider rig (launch,
   sign-in, Guide, playback, recording actions) comparing screenshots and console errors, plus a reload with the
   previous release's assets already cached. Then `checkJs` on, components per page, generated types.
 
 ### Phase 6: close (1 day)
 **Freeze exit checklist [R2-M4]:** every phase 4 area accepted; every phase 5 server release accepted on its
-rehearsed digest; web equivalence passed; selector cutover accepted (or the coverage-map gate kept); generated-client
+rehearsed digest; web equivalence passed; selector cutover accepted, or the coverage-map gate kept in service with its tools (never removed without an
+accepted cutover); generated-client
 adoption complete or explicitly left on the old transport; docs and decisions recorded. The freeze lifts only when all
 are ticked.
-- Remove the old target, `#if os` leftovers, the coverage-map tools; update `AGENTS.md`, `ARCHITECTURE.md`,
+- Remove the old target, `#if os` leftovers and the old-layout gate paths. [FC-2] **Only if the selector cutover was
+  accepted:** activate the package-graph selector and remove the coverage-map tools. Otherwise keep the coverage-map
+  gate and its tools in service (map re-recorded for the package paths), and shadowing continues after the freeze
+  until the criteria pass. Update `AGENTS.md`, `ARCHITECTURE.md`,
   `TESTING.md`, `CLIENT-CONTRACT.md`, `DECISIONS.md` (new D-numbers for each decision here), `ROADMAP.md`.
 - App version: 2.0.0 for the first TestFlight after the move (OPEN: or keep minor bumps; wire format unchanged).
 - Feature freeze lifts; parked findings and iPhone parity resume on the new structure.
@@ -255,8 +267,8 @@ are ticked.
 replay and rehearsal tooling 3-4 days, then ~8 server releases (roots, shared types, ingest, channels, playback,
 recording, sport, auth/admin) at ~1 day each including the server Mac gate (~4 min a run, small next to app slots),
 rehearsal and Mark's Force Update, plus 2-3 days for the web. Phase 4 (~6 app checkpoints, each ~1-2 h of Mac time
-plus Mark's device turnaround) runs in parallel. The selector cutover needs >=10 eligible app pushes, which phase 4
-supplies. Re-estimated at the end of phase 0 from one measured Apple checkpoint **and** the measured roots/pilot server
+plus Mark's device turnaround) runs in parallel. The selector cutover needs >=10 eligible app pushes, counted as they
+happen; if fewer have happened by phase 6, the coverage-map gate simply stays (it does not delay the freeze exit). Re-estimated at the end of phase 0 from one measured Apple checkpoint **and** the measured roots/pilot server
 release. The Mac lane is shared by both
 repos: every app checkpoint (changed gate, `cloud` tier, upload route) and every server release (server gate) queue on
 it, so phase 5 is not free. The phase 0 measurement replaces this estimate. Toolchain recorded separately: deployment
@@ -355,5 +367,5 @@ batch. The brief names which applies; the coordinator tells Mark before a review
 7. Live smoke: recordings and page loads only (recommended), or add the server smoke admission mode later for a live
    play.
 8. App version for the post-move build (2.0.0 recommended).
-9. Server releases during the restructure: deploy by immutable SHA tag (recommended) or keep `:latest` with a
-   running-digest check after each Force Update.
+9. How Mark switches the Unraid template to each rehearsed digest (Claude gives the exact string per release; he
+   pastes it and applies), and whether to return to `:latest` after the restructure.
