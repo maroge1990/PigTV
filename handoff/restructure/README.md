@@ -17,7 +17,7 @@ Apply 0200 to 0215 in order with `git am -3` on PigTV-Swift main 8687124.
 - 0214 and 0215: the snapshot comparison no longer passes a screen its noise mask hides, and an iPad landscape set. The
   1.21.0 landscape baseline is still to be taken: 5d1489e with this SnapshotBaselineUITests.swift and snapshots.sh,
   `PIGTV_SNAPSHOT_DEVICES="ipad13 ipad11" PIGTV_SNAPSHOT_ONLY=SnapshotBaselineUITests/testEveryFixtureScreenInLandscapeOnIPad`,
-  twice. Look at one picture first: upright and whole.
+  twice. The pictures lie on their side but are whole (probed 21 Dec; `app.screenshot()` cuts them off).
 
 Nothing from 0200 on has been compiled with Xcode or run on a simulator yet, only parsed off the Mac.
 

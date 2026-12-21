@@ -1,7 +1,7 @@
-From 966fe99196b3a823f6a3e7eb67280713537ba29e Mon Sep 17 00:00:00 2001
+From 6e2b3971927d0ab27a2678e8e29f60a3fc27aca2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 22:16:27 +0000
-Subject: [PATCH 215/215] test: the snapshot baseline has the iPad in landscape
+Subject: [PATCH] test: the snapshot baseline has the iPad in landscape
  (restructure phase 0)
 
 The screenshot suites' landscape iPad pictures came out turned and cut off, so nothing compared that orientation.
@@ -11,12 +11,12 @@ Refs maroge1990/PigTV#444
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
 ---
- PigTVUITests/SnapshotBaselineUITests.swift | 30 +++++++++++++++++-----
+ PigTVUITests/SnapshotBaselineUITests.swift | 22 +++++++++++++++++++---
  Tools/snapshots.sh                         |  3 ++-
- 2 files changed, 25 insertions(+), 8 deletions(-)
+ 2 files changed, 21 insertions(+), 4 deletions(-)
 
 diff --git a/PigTVUITests/SnapshotBaselineUITests.swift b/PigTVUITests/SnapshotBaselineUITests.swift
-index f06b48b..49d211e 100644
+index f06b48b..00a109b 100644
 --- a/PigTVUITests/SnapshotBaselineUITests.swift
 +++ b/PigTVUITests/SnapshotBaselineUITests.swift
 @@ -4,7 +4,7 @@ import XCTest
@@ -28,27 +28,12 @@ index f06b48b..49d211e 100644
  final class SnapshotBaselineUITests: XCTestCase {
      /// Every fixture screen PigTVApp.root opens (keep in step with it and DesignTestScreen.screens).
      static let screens = [
-@@ -29,27 +29,29 @@ final class SnapshotBaselineUITests: XCTestCase {
-     }
- 
-     /// A shot once two in a row are the same (up to `timeout`); `settled` false when the screen kept changing.
--    private func settledShot(timeout: TimeInterval = 12) -> (XCUIScreenshot, Bool) {
--        var last = XCUIScreen.main.screenshot()
-+    private func settledShot(timeout: TimeInterval = 12, _ take: () -> XCUIScreenshot) -> (XCUIScreenshot, Bool) {
-+        var last = take()
-         let deadline = Date().addingTimeInterval(timeout)
-         while Date() < deadline {
-             Thread.sleep(forTimeInterval: 0.8)
--            let next = XCUIScreen.main.screenshot()
-+            let next = take()
-             if next.pngRepresentation == last.pngRepresentation { return (next, true) }
-             last = next
-         }
+@@ -41,15 +41,17 @@ final class SnapshotBaselineUITests: XCTestCase {
          return (last, false)
      }
  
 -    private func shoot(_ screen: String, appearance: String, device: String) {
-+    /// `landscape` (iPad): the app's own picture, because the screen's comes out turned and cut off there.
++    /// `landscape` (iPad): the screen's picture lies on its side but is whole; `app.screenshot()` cuts off a fifth of it there.
 +    private func shoot(_ screen: String, appearance: String, device: String, landscape: Bool = false) {
          let app = XCUIApplication()
          app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = screen
@@ -56,10 +41,9 @@ index f06b48b..49d211e 100644
          app.launch()
          XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "\(screen) did not launch")
          Thread.sleep(forTimeInterval: 1.5)
--        let (shot, settled) = settledShot()
++        if landscape { XCTAssertGreaterThan(app.frame.width, app.frame.height, "\(screen) is not in landscape") }
+         let (shot, settled) = settledShot()
 -        let name = "\(device)-\(screen)-\(appearance)" + (settled ? "" : "-unsettled")
-+        let (shot, settled) = settledShot { landscape ? app.screenshot() : XCUIScreen.main.screenshot() }
-+        if landscape { XCTAssertGreaterThan(shot.image.size.width, shot.image.size.height, "\(screen): not a landscape shot") }
 +        let name = "\(device)-\(screen)-\(landscape ? "landscape-" : "")\(appearance)" + (settled ? "" : "-unsettled")
          let attachment = XCTAttachment(screenshot: shot)
          attachment.name = name
