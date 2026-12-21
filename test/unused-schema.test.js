@@ -134,3 +134,22 @@ test('all or nothing: a column that cannot go leaves the others, nothing is thro
     assert.equal(copies().length, before.length + 1);
     assert.deepEqual(columns('playlist_items').filter(c => ['rating', 'year'].includes(c)), [], 'a later update does it');
 });
+
+test('Codex fix check: a first start that was cut short, then one whose copy fails, still opens once it holds an account', () => {
+    sqlite.getDb().close();
+    const file = path.join(sandbox, 'data', 'content.db');
+    for (const f of ['', '-wal', '-shm']) fs.rmSync(file + f, { force: true });
+    fs.rmSync(backups, { recursive: true, force: true });
+    new Database(file).exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)').close(); // no build in it yet
+    fs.writeFileSync(backups, 'in the way');
+    const open = () => {
+        for (const id of Object.keys(require.cache)) if (id.startsWith(fs.realpathSync(sandbox))) delete require.cache[id];
+        sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+        return sqlite.getDb();
+    };
+    open().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name) VALUES ('1:1', 1, '1', 'live', 'One')`).run();
+    assert.equal(recorded(), build);
+    sqlite.getDb().close();
+    fs.rmSync(backups);
+    assert.equal(open().prepare('SELECT name FROM playlist_items').get().name, 'One');
+});

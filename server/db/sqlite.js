@@ -55,8 +55,10 @@ function getDb() {
         db.pragma('journal_mode = WAL');
         db.pragma('synchronous = NORMAL');
         initSchema();
-        // 1137: not after a copy that failed: the next start then still sees a build change, and tries that copy again.
-        if (dbBackup && build && !failed) { try { dbBackup.recordBuild(db, build); } catch (err) { console.warn('[Backup] Could not record the build:', err.message); } }
+        // 1137: not after a copy that failed: the next start then still sees a build change, and tries that copy again. A
+        // database no build ever marked (a first start cut short) is always marked: dbMinimum refuses one with data in it.
+        const marked = !!db.prepare(`SELECT 1 FROM meta WHERE key = 'schema_build'`).get();
+        if (dbBackup && build && !(failed && marked)) { try { dbBackup.recordBuild(db, build); } catch (err) { console.warn('[Backup] Could not record the build:', err.message); } }
     }
     return db;
 }
