@@ -1089,8 +1089,9 @@ class EpgGuide {
     bookedHere(row, channelId, title) {
         const listings = (this.byIdentity && this.byIdentity.get(`${row.source_id}:${row.channel_stable_id}`)) || [];
         const mine = listings.find((l) => String(l.id) === String(channelId));
+        const at = Number(row.program_start);
         const others = listings.filter((l) => l !== mine && (!mine || (l.tvgId || null) !== (mine.tvgId || null)))
-            .map((l) => (l.programmes || []).find((p) => Math.abs(p.startMs - Number(row.program_start)) < 60000)).filter(Boolean);
+            .map((l) => (l.programmes || []).find((p) => Math.abs(p.startMs - at) < 60000)).filter(Boolean);
         if (!others.length) return true;
         const names = (t) => String(t || '') === String(row.title || '');
         const here = names(title), elsewhere = others.some((p) => names(p.title));
