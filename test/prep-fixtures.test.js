@@ -75,7 +75,7 @@ test('team-keyed maps are remapped and per-user rec markers are nulled', () => {
 test('recordings are isolated from each other', () => {
     const c5 = path.join(tmp, 'cap5'), o5 = path.join(tmp, 'out-iso');
     fs.mkdirSync(c5);
-    const team = { name: 'Collingwood', logo: '/api/logo/0123456789abcdef0123456789abcdef' };
+    const team = { name: 'Collingwood Magpies FC', logo: '/api/logo/0123456789abcdef0123456789abcdef' };
     fs.writeFileSync(path.join(c5, 'recordings.json'), JSON.stringify([
         { id: 1, started_at: 1793487300000, teams: [team] }, { id: 2, started_at: 1793487300000 + 3600000, teams: [team] }]));
     fs.writeFileSync(path.join(c5, 'recordings.meta.json'), JSON.stringify({ method: 'GET', path: '/api/recordings', status: 200, capturedAt: '2026-12-21T07:00:00Z' }));
@@ -84,6 +84,7 @@ test('recordings are isolated from each other', () => {
     assert.notEqual(j[0].id, j[1].id);
     assert.notEqual(j[0].teams[0].logo, j[1].teams[0].logo, 'one real team, two unrelated logos');
     assert.notEqual(j[0].teams[0].name, j[1].teams[0].name);
+    assert.match(j[0].teams[0].name, /^name \d+$/, "no padding to the real name's length");
     assert.notEqual(j[1].started_at - j[0].started_at, 3600000, 'the real gap is gone');
 });
 

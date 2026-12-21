@@ -38,7 +38,7 @@ class Sanitizer {
     constructor({ allowed, capturedAt, maxArray = 40, strict = false, extraShiftMs = randomShiftMs() }) {
         this.allowed = allowed; this.strict = strict; this.maxArray = maxArray;
         this.delta = BASE_TIME - capturedAt - extraShiftMs;
-        this.ids = new Map(); this.words = new Map(); this.dropped = new Set(); this.nWord = 0; this.prefix = '';
+        this.ids = new Map(); this.words = new Map(); this.dropped = new Set(); this.nWord = 0; this.prefix = ''; this.pad = true;
         this.base = BASE_TIME - capturedAt;
     }
     id(v) { const k = this.prefix + String(v); if (!this.ids.has(k)) this.ids.set(k, this.ids.size + 1); return this.ids.get(k); }
@@ -48,7 +48,8 @@ class Sanitizer {
         const n = ++this.nWord;
         let t = `${key.replace(/[^A-Za-z0-9]+/g, ' ').trim() || 'Text'} ${n}`;
         // same shape as the real value: length bucket, a trailing space, one accented letter, one emoji (all synthetic)
-        while (t.length < Math.min(s.length, 120) - 1) t += ' x';
+        // not for the user's own activity (walkIsolated): there a length narrows down a followed team
+        while (this.pad && t.length < Math.min(s.length, 120) - 1) t += ' x';
         if (/[^\x00-\x7f]/.test(s)) t = t.slice(0, -1) + 'é';
         if (/\s$/.test(s)) t += ' ';
         if (/\p{Extended_Pictographic}/u.test(s)) t += '🐷';
@@ -77,6 +78,7 @@ class Sanitizer {
     // The user's own activity (a list of recordings or rules): each element gets its own id and word namespace and its
     // own random time shift, so the gaps between recordings, and a team or channel recurring across them, are gone.
     walkIsolated(list) {
+        this.pad = false;
         return list.map((el, i) => { this.prefix = `${i}:`; this.delta = this.base - randomShiftMs(); return this.walk(el); });
     }
     walk(v, key = '', direct = true) { // direct: v is the value of key itself, not an element of an array under it
