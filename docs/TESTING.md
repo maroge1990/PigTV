@@ -171,7 +171,7 @@ provider connections: Mark's yes.
 
 What the Apple client relies on, and how a change to it is tested, is in
 [`CLIENT-CONTRACT.md`](CLIENT-CONTRACT.md) › 4. Testing client-visible changes. A new endpoint the client calls goes into
-`APPLE_CLIENT_ROUTES` in `test/api-404.test.js`.
+`test/helpers/apple-client-routes.js` and `api/openapi.yaml` (`test/openapi-contract.test.js`, [`api/README.md`](../api/README.md)).
 
 ## CI and the media toolchain
 

@@ -74,7 +74,6 @@ get /api/library/favourites
 get /api/library/guide
 get /api/library/guide/version
 get '/api/library/search?q=news'
-get /api/library/recent
 get /api/recordings
 get /api/recordings/active
 get /api/recordings/scheduled

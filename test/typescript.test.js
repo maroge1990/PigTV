@@ -26,6 +26,8 @@ test('this Node strips types, at the version package.json pins', () => {
 
 test('TypeScript and the Node types are pinned exactly', () => {
     for (const name of ['typescript', '@types/node']) assert.match(pkg.devDependencies[name] || '', /^\d+\.\d+\.\d+$/, name);
+    // The checker is TypeScript 7 under an alias: openapi-typescript needs the 5.x compiler API under "typescript".
+    assert.match(pkg.devDependencies['typescript-7'] || '', /^npm:typescript@7\.\d+\.\d+$/, 'typescript-7');
 });
 
 test('server TypeScript is .mts only: one module format, never left to detection', () => {
@@ -83,7 +85,7 @@ test('the publish workflow runs the type check before it builds the image (the i
 test('tsc --noEmit passes', (t) => {
     let tsc;
     try {
-        const manifest = require.resolve('typescript/package.json', { paths: [ROOT] }); // the package exports no bin path
+        const manifest = require.resolve('typescript-7/package.json', { paths: [ROOT] }); // the package exports no bin path
         tsc = path.join(path.dirname(manifest), require(manifest).bin.tsc);
     } catch {
         // The image installs no dev dependencies (npm ci --omit=dev) and runs this file too; test.yml and the Mac gate check.

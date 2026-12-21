@@ -266,8 +266,8 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
 - Limits: JSON body 2 MB; failed logins 10 per 15 min per (socket, username); pairing 60 starts / 1 500 polls per 10 min.
 - HLS file names are allow-listed (`seg\d{4,}.(ts|m4s)`, `init.mp4`). fMP4 segments are served as `video/MP2T` on purpose
   (revisit with a device).
-- Unknown `/api/*` → `404 {"error":"No such API endpoint"}`. **A new Apple-client endpoint goes into `APPLE_CLIENT_ROUTES` in
-  `test/api-404.test.js`.**
+- Unknown `/api/*` → `404 {"error":"No such API endpoint"}`. **A new endpoint goes into `api/openapi.yaml`; an Apple-client one also
+  into `test/helpers/apple-client-routes.js`.**
 - Sources, settings and users live in SQLite since 0135 (`app_sources`, `app_users`, `app_settings`, `meta.next_id`; objects
   kept as JSON). A `db.json` is no longer imported: beside a database it was moved into it is ignored and logged, else
   the start is refused. **Oldest database (D-57):** `services/dbMinimum.js` reads meta `schema_build` (written at every open

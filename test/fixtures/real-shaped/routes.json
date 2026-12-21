@@ -34,11 +34,6 @@
     "route": "/api/library/guide/version",
     "status": 200
   },
-  "library_recent": {
-    "method": "GET",
-    "route": "/api/library/recent",
-    "status": 200
-  },
   "library_search_q_news": {
     "method": "GET",
     "route": "/api/library/search?q=x",
