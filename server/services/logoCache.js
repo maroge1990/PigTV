@@ -52,6 +52,18 @@ function registerLogo(url) {
     return `/api/logo/${key}`;
 }
 
+/**
+ * 1138: a logo as a client sends it back (a schedule's `channelLogo`): the path of one this server has listed, however it
+ * was named (its path, this server's address in front of it, or the original address), else null. Never registers.
+ */
+function listedLogo(url) {
+    if (!url || typeof url !== 'string') return null;
+    if (!isCacheable(url)) return url;
+    let key = keyForUrl(url);
+    try { key = /^\/api\/logo\/([0-9a-f]{32})$/.exec(new URL(url).pathname)?.[1] || key; } catch { return null; }
+    return storedStatement().get(key) ? `/api/logo/${key}` : null;
+}
+
 function isCacheable(url) {
     return !!url && typeof url === 'string' && /^https?:\/\//i.test(url);
 }
@@ -158,4 +170,4 @@ function applyLogoCache(items) {
     for (const [url, key] of fresh) remember(url, key); // committed
 }
 
-module.exports = { LOGO_CACHE_VERSION, MEMORY_LIMIT, keyForUrl, registerLogo, applyLogoCache, _resetMemory, _memorySize };
+module.exports = { LOGO_CACHE_VERSION, MEMORY_LIMIT, keyForUrl, registerLogo, listedLogo, applyLogoCache, _resetMemory, _memorySize };

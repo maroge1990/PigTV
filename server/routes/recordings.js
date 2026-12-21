@@ -11,6 +11,7 @@ const { recordings: recordingsDb } = require('../db/recordingsDb');
 const segments = require('../services/recordingSegments');
 const shareFs = require('../services/shareFs');
 const recordingReader = require('../services/recordingReader');
+const { listedLogo } = require('../services/logoCache');
 const { buildMasterPlaylist } = require('../services/transcodeSession');
 const { withStreamToken } = require('./transcode');
 const { sameVersion } = require('../services/shareFsWorker');
@@ -477,7 +478,7 @@ router.post('/schedule', async (req, res) => {
             sourceId: parseInt(sourceId),
             channelItemId,
             channelName,
-            channelLogo,
+            channelLogo: listedLogo(channelLogo),
             title,
             description,
             programStart: Number(programStart),
@@ -588,7 +589,8 @@ router.put('/scheduled/:id', async (req, res) => {
 router.post('/scheduled/:id/move', async (req, res) => {
     try {
         const settings = await require('../db').settings.get();
-        const result = recordingEngine.moveScheduled(parseInt(req.params.id), req.body && typeof req.body === 'object' ? req.body : {}, { settings });
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const result = recordingEngine.moveScheduled(parseInt(req.params.id), { ...body, channelLogo: listedLogo(body.channelLogo) }, { settings });
         if (result.error) return res.status(result.status).json({ error: result.error });
         res.json(result.row);
     } catch (err) {

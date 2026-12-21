@@ -558,7 +558,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   <channel_name>". **Web, and the Apple client from 1.6.2** (#329, "Record on B instead": in the Record pop-up a
   different channel or quality for a game already scheduled moves the schedule): `POST
   /api/recordings/scheduled/:id/move` `{sourceId, channelItemId, stableId?, channelName?, channelLogo?, programStart, programEnd}`
-  (as the schedule route takes them; any signed-in user, as cancelling) moves a schedule that has not started to
+  (as the schedule route takes them; since 1138 `channelLogo`, there and here, is kept only when it is a logo this server
+  has listed, else `channel_logo` is null; any signed-in user, as cancelling) moves a schedule that has not started to
   another channel or airing in one step, keeping its id, game and padding; it becomes a one-off (`rule_id` null) →
   200 the row as `GET /recordings/scheduled` lists it; 400 a bad target; 404 unknown; 409 with `{error}` when it is
   recording ("It is already recording on <channel>; stop it first to record on another channel."), finished, or
