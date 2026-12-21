@@ -136,7 +136,7 @@ test('a fixture with no front-page card plays and records on its own channels, w
     assert.equal(game.title, 'Fremantle v Brisbane Lions');
     assert.equal(b.V.action(game, p.now()), 'remind');
     await p.record(id);
-    eq(sent, [{ sourceId: 2, channelItemId: '77', channelName: 'Fox Footy', title: 'Fremantle v Brisbane Lions', programStart: NOW + 7000000, programEnd: NOW + 18000000,
+    eq(sent, [{ sourceId: 2, channelItemId: '77', stableId: 'k', channelName: 'Fox Footy', title: 'Fremantle v Brisbane Lions', programStart: NOW + 7000000, programEnd: NOW + 18000000,
         gameId: g.card }]);
     assert.match(g.card, /^espn:australian-football\/afl:\d+$/);
 });

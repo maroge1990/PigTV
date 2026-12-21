@@ -411,7 +411,7 @@ class EpgGuide {
         return {
             title: prog.title || '', description: prog.description || '', start: prog.start, stop: prog.stop,
             recordable: String(canRecord && prog.stopMs > Date.now()),
-            ...(canRecord ? { sourceId: String(channel.sourceId), channelId: String(channel.id), channelName: channel.name || '', channelLogo: channel.tvgLogo || '' } : {})
+            ...(canRecord ? { sourceId: String(channel.sourceId), channelId: String(channel.id), stableId: channel.stableId || '', channelName: channel.name || '', channelLogo: channel.tvgLogo || '' } : {})
         };
     }
 
@@ -911,7 +911,7 @@ class EpgGuide {
         // Recordable channels must actually map to a playable stream (source + bare id)
         const canRecord = !!(channel && channel.sourceId && channel.id);
         const channelAttrs = canRecord
-            ? `data-source-id="${UI.escape(channel.sourceId)}" data-channel-id="${UI.escape(channel.id)}" data-channel-name="${UI.escape(channel.name || '')}" data-channel-logo="${UI.escape(channel.tvgLogo || '')}"`
+            ? `data-source-id="${UI.escape(channel.sourceId)}" data-channel-id="${UI.escape(channel.id)}" data-stable-id="${UI.escape(channel.stableId || '')}" data-channel-name="${UI.escape(channel.name || '')}" data-channel-logo="${UI.escape(channel.tvgLogo || '')}"`
             : '';
 
         if (programmes.length === 0) {
@@ -938,7 +938,7 @@ class EpgGuide {
             // D-85 (Q5 C): the part of the programme on now that has gone is shaded darker, up to now within this cell
             const elapsed = isCurrent ? EpgGuide.elapsedPercent(now, progStart, progEnd) : null;
             const isRecordable = canRecord && prog.stopMs > now; // can't record something already over
-            const schedule = canRecord ? this.scheduleFor(channel.sourceId, channel.id, prog.startMs) : null;
+            const schedule = canRecord ? this.scheduleFor(channel.sourceId, channel.id, prog.startMs, channel.stableId) : null;
 
             html += `
         <div class="epg-program ${isCurrent ? 'current' : ''}"
@@ -1058,7 +1058,7 @@ class EpgGuide {
         if (!this.container) return;
         for (const cell of this.container.querySelectorAll('.epg-program[data-start]')) {
             const row = cell.dataset.sourceId && cell.dataset.channelId
-                ? this.scheduleFor(cell.dataset.sourceId, cell.dataset.channelId, Date.parse(cell.dataset.start)) : null;
+                ? this.scheduleFor(cell.dataset.sourceId, cell.dataset.channelId, Date.parse(cell.dataset.start), cell.dataset.stableId) : null;
             const title = cell.querySelector('.epg-program-title');
             if (title) title.innerHTML = EpgGuide.recordingMarkHtml(row) + UI.escape(cell.dataset.title || 'Unknown');
             const base = `${cell.dataset.title || 'Unknown'}, ${UI.time(Date.parse(cell.dataset.start))}`;
@@ -1066,10 +1066,14 @@ class EpgGuide {
         }
     }
 
-    /** The active schedule for this airing (same channel, same start), or null. `startMs` in ms. */
-    scheduleFor(sourceId, channelId, startMs) {
+    /**
+     * The active schedule for this airing (same channel, same start), or null. `startMs` in ms. A row with a stable id is
+     * matched by that alone (as SportsPage.rowOnChannel): its list position may be another channel's since a reorder.
+     */
+    scheduleFor(sourceId, channelId, startMs, stableId = null) {
         for (const row of this.schedules || []) {
-            if (String(row.source_id) !== String(sourceId) || String(row.channel_item_id) !== String(channelId)) continue;
+            if (String(row.source_id) !== String(sourceId)) continue;
+            if (row.channel_stable_id ? String(row.channel_stable_id) !== String(stableId || '') : String(row.channel_item_id) !== String(channelId)) continue;
             if (Math.abs(Number(row.program_start) - Number(startMs)) < 60000) return row;
         }
         return null;
@@ -1103,7 +1107,7 @@ class EpgGuide {
         const hasChannel = !!(data.sourceId && data.channelId);
         const onAir = hasChannel && start.getTime() <= now && stop.getTime() > now;
         const canRecord = data.recordable === 'true' && hasChannel;
-        const scheduled = hasChannel ? this.scheduleFor(data.sourceId, data.channelId, start.getTime()) : null;
+        const scheduled = hasChannel ? this.scheduleFor(data.sourceId, data.channelId, start.getTime(), data.stableId) : null;
 
         // #276 (C2): the dialog opens at once with the usual buffers; the saved defaults replace them when they arrive
         // (unless they have been typed over by then).
@@ -1212,7 +1216,7 @@ class EpgGuide {
                 const { preBufferMin, postBufferMin } = chosen;
                 try {
                     const rule = await API.recordings.addRule({ kind: 'series', match: data.title, sourceId: parseInt(data.sourceId, 10),
-                        channelId: data.channelId, channelName: data.channelName, preBufferMin, postBufferMin, newOnly });
+                        channelId: data.channelId, ...(data.stableId ? { stableId: data.stableId } : {}), channelName: data.channelName, preBufferMin, postBufferMin, newOnly });
                     UI.toast(`Series rule added: ${data.title}${newOnly ? ' (new episodes only)' : ''} (${rule.scheduled || 0} scheduled)`);
                 } catch (err) {
                     UI.toast(UI.errorText(err, 'Could not add the series rule.'), { kind: 'error' });
@@ -1234,6 +1238,7 @@ class EpgGuide {
             const made = await API.recordings.schedule({
                 sourceId: parseInt(data.sourceId),
                 channelItemId: data.channelId,
+                ...(data.stableId ? { stableId: data.stableId } : {}),
                 channelName: data.channelName,
                 channelLogo: data.channelLogo,
                 title: data.title,

@@ -426,12 +426,13 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - `GET /api/recordings/rules` → `[ {id, kind: "sport"|"series", match, sourceId, channelId, stableId, channelName,
   preBufferMin, postBufferMin, newOnly, enabled, createdAt, upcoming} ]` (`upcoming`: its schedules not yet finished;
   null buffers = the server's defaults).
-- `POST /api/recordings/rules` `{kind, match, sourceId?, channelId?, channelName?, preBufferMin?, postBufferMin?, newOnly?}`
+- `POST /api/recordings/rules` `{kind, match, sourceId?, channelId?, stableId?, channelName?, preBufferMin?, postBufferMin?, newOnly?}`
   → 201 the rule plus `scheduled` (how many it scheduled at once); 200 with the existing rule when the same one exists;
   400 `{error}` when invalid.
   - `sport`: `match` is a follow keyword (a team, `"NFL: Kansas City Chiefs"`; a league, `"AFL"`; any word). Every Sport
     event (C-I) it follows in the next 72 h, never a replay, on the event's best channel.
-  - `series`: `match` is the programme title, on the channel `sourceId` + `channelId` (bare or composite id). Every airing
+  - `series`: `match` is the programme title, on the channel `sourceId` + `channelId` (bare or composite id; since 1154
+    an optional `stableId`, the channel as the client listed it, decides instead of `channelId`; 400 when it is gone). Every airing
     in the guide (7 days); `newOnly` skips airings the guide flags as previously shown. Episodes are told apart by the
     guide's episode number or subtitle.
   - `team` (0414, #198, D-41 point 11, "Record every game"): `match` a followed team's name and `sport` its catalogue
@@ -570,6 +571,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   move records that channel wherever a lineup sync has listed it since (its current position replaces `channelItemId`),
   and answers 409 with `{error}`, nothing changed, when it is no longer in the lineup; absent, `channelItemId` as before.
   A `stableId` that is not a non-empty string is a 400. The web sends it when the channel has one; Apple 1.6.2 sends stableId.
+  Since 1154 (additive) `POST /recordings/schedule` takes the same optional `stableId`, with the same 400; a channel no longer in
+  the lineup is a 409 `{error, code: "channel_gone"}` and nothing is made. Before, it was ignored and `channelItemId` decided.
   Since 1080 a target airing whose `programEnd` is already past is a 409 ("That airing has already ended. It still records
   on <channel>."), nothing changed.
 - C-M since 0439 (#207): a keyword `sport` rule records the best channel whose own airing (C-I channel `start`/`end`)

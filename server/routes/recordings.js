@@ -465,7 +465,7 @@ router.use(requireAuth);
 router.post('/schedule', async (req, res) => {
     try {
         const {
-            sourceId, channelItemId, channelName, channelLogo,
+            sourceId, channelItemId, stableId, channelName, channelLogo,
             title, description, programStart, programEnd,
             preBufferMin, postBufferMin, gameId
         } = req.body;
@@ -473,10 +473,15 @@ router.post('/schedule', async (req, res) => {
         if (!sourceId || !channelItemId || !programStart || !programEnd) {
             return res.status(400).json({ error: 'sourceId, channelItemId, programStart and programEnd are required' });
         }
+        // Optional, as POST /scheduled/:id/move takes it: the channel's identity, wherever a sync has listed it since
+        if (stableId !== undefined && stableId !== null && !(typeof stableId === 'string' && stableId.trim())) {
+            return res.status(400).json({ error: 'stableId must be a channel id' });
+        }
 
         const schedule = await recordingEngine.scheduleFromProgram({
             sourceId: parseInt(sourceId),
             channelItemId,
+            listedAs: stableId ? stableId.trim() : null,
             channelName,
             channelLogo: listedLogo(channelLogo),
             title,
@@ -497,7 +502,7 @@ router.post('/schedule', async (req, res) => {
         // #329: a game already set to record answers 200 with that schedule and `alreadyScheduled: true` (nothing made).
         res.status(schedule.alreadyScheduled ? 200 : 201).json(listed && listed.conflictsWith ? { ...answer, conflictsWith: listed.conflictsWith } : answer);
     } catch (err) {
-        // #347 (C-M): refused, nothing made: `cancelling` (this airing's recording is still stopping)
+        // #347 (C-M): refused, nothing made: `cancelling` (this airing's recording is still stopping) or `channel_gone`
         if (err.status === 409 && err.code) return res.status(409).json({ error: err.message, code: err.code, scheduleId: err.scheduleId });
         console.error('[Recordings] Schedule error:', err);
         res.status(500).json({ error: err.message });
