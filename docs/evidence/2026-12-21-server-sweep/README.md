@@ -28,5 +28,14 @@ Bookkeeping columns written and never read (`updated_at`, `created_at`, `saved_a
 - **Score delay was lost with `PIGTV_SPORTS_DASHBOARD=1` and fixtures off**, where name searches still apply it. The
   preferences routes keep that condition (`sports-dashboard-api.test.js`).
 
+**Fix checks:** Codex's four narrow checks each found a medium in the handling of a *failed* backup (retries pushing the
+pre-update copy out; a rollback pruning the extra copy; an interrupted first install left unmarked; the same with an empty
+mark). The extra copy went: only the ordinary pre-migration copy counts, and it is retried until it succeeds. None could
+reach a database a released build has marked. Left as it is: with that setting pair the Apple app hides Score delay.
+
+## Workflow replay (`scripts/workflow-replay.js`, 22 Dec)
+
+Main (1135) against this branch, 104 steps: no difference beyond the dropped columns and tables.
+
 A rollback is safe but does not bring the old watch history back: only the copy taken before 1137 dropped it has it.
 Only the newest three such copies are kept, so copy that file elsewhere before switching builds back and forth. **Still to do before release:** the same on the Unraid rehearsal container, by digest.

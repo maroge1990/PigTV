@@ -135,12 +135,12 @@ test('all or nothing: a column that cannot go leaves the others, nothing is thro
     assert.deepEqual(columns('playlist_items').filter(c => ['rating', 'year'].includes(c)), [], 'a later update does it');
 });
 
-test('Codex fix check: a first start that was cut short, then one whose copy fails, still opens once it holds an account', () => {
+for (const stamp of ['', `; INSERT INTO meta VALUES ('schema_build', NULL)`]) test(`Codex fix check: a first start that was cut short${stamp && ' (an empty mark)'}, then one whose copy fails, still opens once it holds an account`, () => {
     sqlite.getDb().close();
     const file = path.join(sandbox, 'data', 'content.db');
     for (const f of ['', '-wal', '-shm']) fs.rmSync(file + f, { force: true });
     fs.rmSync(backups, { recursive: true, force: true });
-    new Database(file).exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)').close(); // no build in it yet
+    new Database(file).exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)${stamp}`).close(); // no build in it yet
     fs.writeFileSync(backups, 'in the way');
     const open = () => {
         for (const id of Object.keys(require.cache)) if (id.startsWith(fs.realpathSync(sandbox))) delete require.cache[id];

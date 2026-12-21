@@ -57,7 +57,7 @@ function getDb() {
         initSchema();
         // 1137: not after a copy that failed: the next start then still sees a build change, and tries that copy again. A
         // database no build ever marked (a first start cut short) is always marked: dbMinimum refuses one with data in it.
-        const marked = !!db.prepare(`SELECT 1 FROM meta WHERE key = 'schema_build'`).get();
+        const marked = !!db.prepare(`SELECT 1 FROM meta WHERE key = 'schema_build' AND value IS NOT NULL`).get();
         if (dbBackup && build && !(failed && marked)) { try { dbBackup.recordBuild(db, build); } catch (err) { console.warn('[Backup] Could not record the build:', err.message); } }
     }
     return db;
