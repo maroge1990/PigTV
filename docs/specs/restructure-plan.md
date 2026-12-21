@@ -161,6 +161,26 @@ Each phase has entry and exit criteria. Each app build ends in a checkpoint Test
 - **GitHub Actions macOS trial** (OPEN decision 3): a workflow on PigTV-Swift that builds and runs unit tests and one
   UI suite per simulator. Measures time and checks the runner has the tvOS 26.5 SDK.
 
+### Phase 0b: dead-weight sweep, before the move (2-3 days, mostly parallel; Mark asked 21 Dec 08:01Z)
+Nothing dead is carried into the new structure. Each kind is its own commit, each keeps the gate green, and the
+named-check list may only lose tests that covered the removed code (listed in the commit).
+1. **Apple:** unused declarations found by Periphery (or similar) on both platforms' schemes, confirmed by hand
+   (SwiftUI previews, `@objc`, Top Shelf, UI-test hooks and launch arguments are false positives); `#if` branches for
+   OS versions below the deployment targets; settings keys and feature flags nothing reads (`Labs.swift` and others).
+   Needs one Mac gate slot.
+2. **Server routes:** the route table compared with the request inventories (PR #467: 117 web + 70 Apple requests).
+   A route no client calls is removed only if no TestFlight build still installed or supported calls it (routes kept
+   for older builds in `APPLE_CLIENT_ROUTES` stay until that build is retired). Removing a route changes the wire
+   format, so that commit is a review trigger (section 8).
+3. **Server code:** unused files and exports (knip or similar), dead branches already tracked (#291), `retiredSettings`
+   entries past their window. Mac-free (GitHub CI + the 4-min server gate).
+4. **Database:** unused tables, columns and old migrations, and stale rows in production (read-only count), are
+   **listed for Mark's decision, never dropped silently**; any drop is a schema change (review trigger, rollback
+   rehearsal) and waits for phase 5.
+5. **Tests** that only covered removed code go with it, named in the commit.
+Timeline: +2-3 days, mostly overlapping phase 0's pilots and phase 1; net about +1-2 days on the critical path (one
+extra Mac slot for the Apple sweep). It also makes the move smaller.
+
 ### Phase 1: contract (2-3 days, server release, no TestFlight)
 - Write `api/openapi.yaml`; server test validates goldens and recorded real responses against it.
 - Generate `PigAPI` and the web `.d.ts`. No behaviour change. Exit: server CI green, spec covers every route in
@@ -278,6 +298,7 @@ private. A late, separate step with its own checklist:
 | Phase | Days | TestFlights |
 |---|---|---|
 | 0 ready + pilots | 4-6 | 1.21.0 (+1 Cloud pilot run) |
+| 0b dead-weight sweep | 2-3 (mostly parallel, +1-2 net) | - |
 | 1 contract | 2-3 | - (server release) |
 | 2 move | 1-2 | checkpoint 1 |
 | 3 test pyramid | 2-3 | - |
