@@ -76,47 +76,36 @@ const OFF = ['cancelled', 'postponed'];
 const gameStateOf = (gameId) => { try { return require('./sportsDashboard').store().latest(gameId)?.data?.state ?? null; } catch (e) { return null; } };
 
 /** Codex round 2 on 1.4.3 (medium): a postponed or cancelled game's pending schedules made by its rule are cancelled. */
-async function cancelOffGame(rule) {
+function cancelOffGame(rule) {
     const pending = db().prepare(`SELECT id FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting')
         AND COALESCE(cancelling, 0) = 0`).all(rule.id);
-    if (!pending.length) return;
-    const engine = require('./recordingEngine');
-    for (const s of pending) {
-        try { await engine.cancelScheduled(s.id); } catch (err) { console.warn(`[Rules] Rule #${rule.id}: schedule #${s.id} not cancelled: ${err.message}`); continue; }
-        db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ? AND status = 'cancelled'`).run(s.id);
-        db().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ? AND NOT EXISTS (SELECT 1 FROM scheduled_recordings WHERE id = ? AND rule_id IS NOT NULL)').run(s.id, s.id);
-    }
-    db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(rule.id);
-    console.log(`[Rules] Rule #${rule.id} ("${rule.match}"): its game is off; ${pending.length} upcoming schedule(s) cancelled`);
+    for (const s of pending) require('./recordingEngine').cancelOffBooking(s.id, rule.id);
 }
 
 /**
- * #377: every booking a rule made (a one-game or a team rule) and that has not started, whose game the collector says is
- * postponed or cancelled, is cancelled: asked by the recorder's tick before it starts what is due, since evaluate()
- * runs only every 15 minutes and looks at one-game rules alone. Left no longer the rule's, every rule's hit on it
- * cleared (no viewer cancelled it), so the new date is booked afresh. Never a viewer's own booking, one a rule only
- * found, or a recording under way. -> how many
+ * #377: what the collector last said of the rules' games, acted on by the recorder's tick before it starts what is due
+ * (evaluate() runs only every 15 minutes, and a game can be postponed and given its new date in between):
+ *   - a one-game rule notes its game's postponement (notePostponed), and a rule lets go of a recording that had begun
+ *     when its game was postponed (releasePostponed);
+ *   - every booking a rule made (a one-game or a team rule) that has not started and whose game is postponed or
+ *     cancelled is cancelled. Never a viewer's own booking, one a rule only found, or a recording under way.
+ * -> how many it cancelled
  */
-async function cancelOffBookings() {
+function checkOffGames(now = Date.now()) {
+    for (const rule of db().prepare("SELECT * FROM recording_rules WHERE enabled = 1 AND kind IN ('game', 'team')").all()) {
+        if (rule.kind === 'game') notePostponed(rule, now);
+        releasePostponed(rule, now);
+    }
     const pending = db().prepare(`SELECT s.id, s.rule_id, s.sport_game_id FROM scheduled_recordings s
         JOIN schedule_rule_made m ON m.schedule_id = s.id AND m.rule_id = s.rule_id
         WHERE s.status IN ('scheduled', 'waiting') AND COALESCE(s.cancelling, 0) = 0 AND s.sport_game_id IS NOT NULL`).all();
-    let cancelled = 0;
-    for (const s of pending) {
-        if (!OFF.includes(gameStateOf(s.sport_game_id))) continue;
-        // read again (an earlier cancel awaited); from here to cancelScheduled's own mark nothing awaits
-        const live = scheduledDb.getById(s.id);
-        if (!live || !['scheduled', 'waiting'].includes(live.status) || live.cancelling || live.rule_id !== s.rule_id) continue;
-        try { await require('./recordingEngine').cancelScheduled(s.id, { cancelOnly: true }); } catch (err) {
-            console.warn(`[Rules] Rule #${s.rule_id}: schedule #${s.id} not cancelled: ${err.message}`);
-            continue;
-        }
-        if (!db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ? AND status = 'cancelled'`).run(s.id).changes) continue;
-        db().prepare('DELETE FROM recording_rule_hits WHERE schedule_id = ?').run(s.id);
-        console.log(`[Rules] Rule #${s.rule_id}: schedule #${s.id} "${live.title}" cancelled: its game is off`);
-        cancelled++;
-    }
-    return cancelled;
+    return pending.filter(s => OFF.includes(gameStateOf(s.sport_game_id)) && require('./recordingEngine').cancelOffBooking(s.id, s.rule_id)).length;
+}
+
+/** #377: a schedule a rule made, whose game is off now: never started (recordingEngine.startStillWanted). */
+function offBooking(s) {
+    return Boolean(s.rule_id && s.sport_game_id && OFF.includes(gameStateOf(s.sport_game_id))
+        && db().prepare('SELECT 1 FROM schedule_rule_made WHERE schedule_id = ? AND rule_id = ?').get(s.id, s.rule_id));
 }
 
 /**
@@ -137,9 +126,11 @@ function notePostponed(rule, now) {
  * the rules' hits on it go, and the new date is booked afresh. A cancelled schedule's hit stays (a viewer said no to the
  * game), a pending one's too (cancelOffGame's).
  */
-function releasePostponed(rule) {
+const RELEASE_BACK_MS = 14 * 24 * 3600 * 1000; // past the collector's own keeping of an old date
+function releasePostponed(rule, now) {
     const hits = db().prepare(`SELECT h.identity, h.schedule_id FROM recording_rule_hits h JOIN scheduled_recordings s ON s.id = h.schedule_id
-        WHERE h.rule_id = ? AND h.identity LIKE 'game:%' AND s.status NOT IN ('scheduled', 'waiting', 'cancelled')`).all(rule.id);
+        WHERE h.rule_id = ? AND h.identity LIKE 'game:%' AND s.status NOT IN ('scheduled', 'waiting', 'cancelled')
+        AND s.program_end > ?`).all(rule.id, now - RELEASE_BACK_MS);
     for (const h of hits) {
         if (gameStateOf(h.identity.slice(5)) !== 'postponed') continue;
         db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND identity = ? AND schedule_id = ?').run(rule.id, h.identity, h.schedule_id);
@@ -907,12 +898,12 @@ function evaluate({ now, fresh = false } = {}) {
         const hit = (ruleId, identity, scheduleId) => hitStmt.run(ruleId, identity, scheduleId, Date.now());
         const priorHit = db().prepare('SELECT schedule_id FROM recording_rule_hits WHERE rule_id = ? AND identity = ?');
         for (const rule of rules) {
-            if (rule.kind === 'game' || rule.kind === 'team') releasePostponed(rule);
+            if (rule.kind === 'game' || rule.kind === 'team') releasePostponed(rule, now);
             // Codex round 2 on 1.4.3 (medium): the collector says the game is postponed or cancelled: what this rule
             // scheduled and has not started is cancelled (never a viewer's, never a recording under way), and left no
             // longer the rule's with its hits cleared, so a confirmed new slot is scheduled afresh once the game is on again
             if (rule.kind === 'game' && OFF.includes(gameStateOf(rule.game_id))) {
-                await cancelOffGame(rule);
+                cancelOffGame(rule);
                 continue;
             }
             let candidates = [];
@@ -1043,4 +1034,4 @@ function evaluateIfDue(now = Date.now()) {
 // #409: an account that stops following a sport or competition has its team rules' pending bookings there cancelled
 try { require('./sportPagePrefs').onStopped(followsStopped); } catch (e) { /* no follows here (a worker, a sandbox) */ }
 
-module.exports = { followsStopped, cancelOffBookings, teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+module.exports = { followsStopped, checkOffGames, offBooking, teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };

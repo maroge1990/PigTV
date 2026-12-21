@@ -75,14 +75,14 @@ function rosterId(league, name) {
  * 1 (medium): the team is looked up in each of `leagues`' stored rosters in turn (the follow's own league first), the
  * schedule read in the first that holds it, so a follow is not lost when the first league's roster lacks the team.
  */
-async function teamSchedule(leagues, name, now, { cachedOnly = false, waitMs } = {}) {
+async function teamSchedule(leagues, name, now, { cachedOnly = false, waitMs, markStale } = {}) {
     let league = null, teamId = null;
     for (const l of [...new Set(leagues)].filter(teamLeague)) {
         teamId = rosterId(l, name);
         if (teamId) { league = l; break; }
     }
     if (!teamId) return undefined;
-    return scheduleOf(league, teamId, now, { cachedOnly, waitMs });
+    return scheduleOf(league, teamId, now, { cachedOnly, waitMs, markStale });
 }
 
 /**
@@ -90,7 +90,7 @@ async function teamSchedule(leagues, name, now, { cachedOnly = false, waitMs } =
  * `cache` (the banners' hour-long one unless given: Upcoming keeps its own, a day long); null when unread. Football: every
  * competition PigTV knows, results and games ahead (footballSchedule).
  */
-async function scheduleOf(league, teamId, now, { cachedOnly = false, waitMs, cache = schedules } = {}) {
+async function scheduleOf(league, teamId, now, { cachedOnly = false, waitMs, cache = schedules, markStale = false } = {}) {
     if (!teamLeague(league) || !/^\d{1,12}$/.test(String(teamId ?? ''))) return null;
     teamId = String(teamId);
     const path = pathsOf(league)[0];
@@ -98,6 +98,8 @@ async function scheduleOf(league, teamId, now, { cachedOnly = false, waitMs, cac
     // Codex round 2 on 1.4.3: `cachedOnly` answers from the cache alone (any age, never a read); `waitMs` bounds a cold wait
     const read = async (key, build) => {
         const entry = cachedOnly ? cache.peek(key) : await cache.get(key, now, build, Number.isFinite(waitMs) ? { waitMs } : {});
+        // #377 (Codex round 1): `markStale` says an answer is past its time (its refresh failed, or is under way)
+        if (entry && markStale && now - entry.at >= entry.ttl) return { ...entry.value, stale: true };
         return entry ? entry.value : null;
     };
     if (path.startsWith('soccer/')) return read(`soccer/all|${teamId}`, () => footballSchedule(base, path, teamId, league));
@@ -884,7 +886,8 @@ const SCHEDULE_CLOCK_SLACK_MS = 20; // a read's timer against the wall clock: an
  * rest at most SCHEDULE_READS at once, all within one deadline for the request. A read the deadline cut short leaves the
  * game unknown: an error with code SCHEDULE_PENDING (retryable: the reads carry on and fill the cache), never a null that
  * would refuse the rule.
- * #377: so does a read that failed (ESPN answered an error at once) or came without the team's games ahead: only when
+ * #377: so does a read that failed (ESPN answered an error at once, a cached answer past its time standing in for it or
+ * not) or came without the team's games ahead: only when
  * every schedule was read in full is a game no schedule lists "not listed" (null). A team no roster holds
  * (`undefined`) has no schedule to wait for.
  */
@@ -921,7 +924,7 @@ async function scheduleGame({ userId, gameId, now = Date.now(), sources = null, 
         while (!answer && running < reads && next < cold.length) {
             const team = cold[next++];
             running++;
-            ask(team, { waitMs: Math.max(0, until - Date.now()) }).then((value) => {
+            ask(team, { waitMs: Math.max(0, until - Date.now()), markStale: true }).then((value) => {
                 running--;
                 if (answer) return;
                 const hit = found(value);
@@ -929,7 +932,7 @@ async function scheduleGame({ userId, gameId, now = Date.now(), sources = null, 
                 // the wait ran out with the read still under way (its timer may fire a little before the wall clock
                 // reaches the deadline: 1.6.1, a CI flake that answered "not listed")
                 if (!value && Date.now() >= until - SCHEDULE_CLOCK_SLACK_MS) cut = true;
-                if (value === null || value?.aheadKnown === false) unread = true;
+                if (value === null || value?.aheadKnown === false || value?.stale) unread = true;
                 if (next < cold.length && Date.now() < until) launch();
                 else if (!running) settle();
             });
