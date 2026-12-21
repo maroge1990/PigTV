@@ -146,13 +146,15 @@ async function scheduleFromProgram({
 
         // One schedule per programme - unless the caller says that one is not this programme's
         // (`exclude`: recordingRules, another episode's schedule in the same slot; 0269).
-        const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart);
+        // By the channel's identity: its list position may hold another channel's booking since a reorder (#377).
+        const stableId = channelIdentity(sourceId, channelItemId);
+        const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart, stableId);
         // Codex on 1113 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
         if (existing && !(exclude && exclude.has(existing.id))) return reused(linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it
         // has stopped (a replacement made now would race the stop)
         const going = scheduledDb.findCancellingFor({ gameId: validGameId(gameId) ? gameId : null, start: programStart, end: programEnd,
-            sourceId, channelItemId: String(channelItemId), stableId: channelIdentity(sourceId, channelItemId) });
+            sourceId, channelItemId: String(channelItemId), stableId });
         if (going) throw refusal('cancelling', going, 'That recording is still being cancelled. Try again in a moment.');
 
         const created = scheduledDb.create({
@@ -162,7 +164,7 @@ async function scheduleFromProgram({
             channel_item_id: String(channelItemId),
             // What the schedule is FOR. Resolved now, while the playlist still says
             // where this channel is; by the time it records, the position may not.
-            channel_stable_id: channelIdentity(sourceId, channelItemId),
+            channel_stable_id: stableId,
             channel_name: channelName || null,
             channel_logo: channelLogo(channelLogoUrl),
             program_start: programStart,
@@ -360,7 +362,7 @@ function moveScheduled(id, target = {}, { settings = null } = {}) {
         const sameFeed = Number(row.source_id) === sourceId
             && (row.channel_stable_id ? row.channel_stable_id === identity : String(row.channel_item_id) === channelItemId);
         if (sameFeed && Number(row.program_start) === programStart) return { same: row };
-        const there = scheduledDb.findByProgram(sourceId, channelItemId, programStart);
+        const there = scheduledDb.findByProgram(sourceId, channelItemId, programStart, identity);
         if (there && there.id !== id) return { status: 409, error: `Something else is already set to record on ${there.channel_name || 'that channel'} at that time.` };
         // #347 (Codex sign-off): one game, one active schedule per airing, as POST /recordings/schedule: never moved onto an
         // airing another active schedule of the same game overlaps
