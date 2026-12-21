@@ -1,0 +1,1632 @@
+[
+  {
+    "method": "POST",
+    "path": "/api/auth/login",
+    "query": [],
+    "requestBody": "LoginBody {username, password}",
+    "responseType": "LoginResponse {token, user: User}",
+    "decoder": "default",
+    "auth": "none",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "429 → authRetry lockout until Retry-After (allowAuthAttempt)",
+      "any failure → SignInFailure on the form"
+    ],
+    "callSites": [
+      "PigTV/AppModel.swift:249 login"
+    ],
+    "feature": "Auth",
+    "legacy": false,
+    "notes": "Preceded by GET info on the same tokenless client. Token saved to Keychain per server address."
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/me",
+    "query": [],
+    "requestBody": null,
+    "responseType": "User {id, username, role}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "restore: runs concurrently with GET info",
+      "sessionRefused: confirming client (no handler); a 2nd 401 → endRefusedSession (sign out)"
+    ],
+    "callSites": [
+      "PigTV/AppModel.swift:159 restore",
+      "PigTV/AppModel.swift:274 accept",
+      "PigTV/AppModel.swift:428 sessionRefused"
+    ],
+    "feature": "Auth",
+    "legacy": false,
+    "notes": "accept() only calls it after pairing (login returns the user). sessionRefused is the #54 confirmation after any 401, rate-limited by refusalCheckInterval."
+  },
+  {
+    "method": "GET",
+    "path": "/api/devices/pair/poll",
+    "query": [
+      {
+        "name": "code",
+        "notes": "PairStart.code"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "PairPoll {status, token?}",
+    "decoder": "default",
+    "auth": "none",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "status pending → poll again in 2 s until PairStart.expiry",
+      "approved + token → accept(token) (then GET auth/me)",
+      "expired|claimed → error, request another code"
+    ],
+    "callSites": [
+      "PigTV/AppModel.swift:322 startPairing"
+    ],
+    "feature": "Auth",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "POST",
+    "path": "/api/devices/pair/start",
+    "query": [],
+    "requestBody": "PairBody {name: \"PigTV tvOS|iOS\", platform: \"tvOS\"|\"iOS\"}",
+    "responseType": "PairStart {code, expiresAt, expiresInSec}",
+    "decoder": "default",
+    "auth": "none",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic"
+    ],
+    "callSites": [
+      "PigTV/AppModel.swift:315 startPairing"
+    ],
+    "feature": "Auth",
+    "legacy": false,
+    "notes": "Device pairing (code shown on screen, approved on the web)."
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/favorites",
+    "query": [],
+    "requestBody": "FavouriteBody {sourceId, itemId}",
+    "responseType": "ActionResult {success}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "success false or any error → false"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:1014 setFavourite"
+    ],
+    "feature": "Guide",
+    "legacy": false,
+    "notes": "DELETE with a JSON body (same call as POST, method chosen by value)."
+  },
+  {
+    "method": "POST",
+    "path": "/api/favorites",
+    "query": [],
+    "requestBody": "FavouriteBody {sourceId, itemId}",
+    "responseType": "ActionResult {success}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "success false or any error → false (no message)"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:1014 setFavourite"
+    ],
+    "feature": "Guide",
+    "legacy": false,
+    "notes": "US spelling (the list read is library/favourites). Reloads GET library/favourites after."
+  },
+  {
+    "method": "GET",
+    "path": "/api/info",
+    "query": [],
+    "requestBody": null,
+    "responseType": "ServerInfo {name, version?, build?, display?, apiVersion, features{...}, warmingEnabled?, ...}",
+    "decoder": "default",
+    "auth": "none (checkServer/login/startPairing); bearer header (restore)",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "info.validate() rejects too-old / non-PigTV servers"
+    ],
+    "callSites": [
+      "PigTV/AppModel.swift:161 restore",
+      "PigTV/AppModel.swift:247 login",
+      "PigTV/AppModel.swift:308 startPairing",
+      "PigTV/AppModel.swift:365 checkServer"
+    ],
+    "feature": "Auth",
+    "legacy": false,
+    "notes": "features flags gate many routes: guideCategories, recordingThumbnails, recordingWatchedFlag, sportUpcoming, sportFront, sportsDashboard, sportTeamIds, sportPage*."
+  },
+  {
+    "method": "GET",
+    "path": "/api/library/categories",
+    "query": [
+      {
+        "name": "all",
+        "values": [
+          "1"
+        ],
+        "notes": "AppModel: only when honoursHiddenCategories && features.guideCategories; GuideCategories (Settings): always"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "[Category] {id, sourceId, name, channelCount, sport, hidden}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic"
+    ],
+    "callSites": [
+      "PigTV/AppModel.swift:535 loadCategories",
+      "PigTV/GuideCategories.swift:119 load"
+    ],
+    "feature": "Guide",
+    "legacy": false,
+    "notes": "Settings › TV Guide › Categories reads with all=1; the launch read omits it on iPhone / older servers."
+  },
+  {
+    "method": "GET",
+    "path": "/api/library/favourites",
+    "query": [],
+    "requestBody": null,
+    "responseType": "[Channel]",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "failure kept in favouritesError until a request succeeds"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:893 loadFavourites"
+    ],
+    "feature": "Guide",
+    "legacy": false,
+    "notes": "Success also triggers the Top Shelf export."
+  },
+  {
+    "method": "GET",
+    "path": "/api/library/guide",
+    "query": [
+      {
+        "name": "start",
+        "notes": "epoch ms"
+      },
+      {
+        "name": "end",
+        "notes": "epoch ms; start+24h (full/extend) or start+6h (preview)"
+      },
+      {
+        "name": "limit",
+        "values": [
+          "500",
+          "50"
+        ],
+        "notes": "50 = preview first page (GuideNavigation.previewChannels)"
+      },
+      {
+        "name": "cursor",
+        "notes": "nextCursor of the previous page"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "GuidePage {total, channels:[GuideChannel], nextCursor?}",
+    "decoder": "default, decoded off main (Task.detached); body byte count recorded for GuidePerf",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "requestGuidePage retries after 8 s then 12 s, then throws",
+      "preview: one try, failure ignored"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:241 fetchGuidePreview",
+      "PigTV/BrowseModel.swift:355 requestGuidePage (from :261 fetchGuidePage, :433 extendGuideForward)"
+    ],
+    "feature": "Guide",
+    "legacy": false,
+    "notes": "Via APIClient.sizedGuidePage/guidePage (send)."
+  },
+  {
+    "method": "GET",
+    "path": "/api/library/guide/version",
+    "query": [],
+    "requestBody": null,
+    "responseType": "{version: String} (private GuideVersionResponse)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "failure ignored (try?): falls back to a full reload"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:195 loadGuide",
+      "PigTV/BrowseModel.swift:558 tryMarkFreshByVersion"
+    ],
+    "feature": "Guide",
+    "legacy": false,
+    "notes": "Via APIClient.guideVersion(). Version changes with channel data/visibility/order/logos/EPG."
+  },
+  {
+    "method": "GET",
+    "path": "/api/library/search",
+    "query": [
+      {
+        "name": "q",
+        "notes": "≥2 characters"
+      },
+      {
+        "name": "limit",
+        "values": [
+          "20"
+        ]
+      }
+    ],
+    "requestBody": null,
+    "responseType": "LibrarySearchResponse {q, channels, programmes, events, teams, recordings}",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "404 → older server: local guide search for the rest of the page's life",
+      "other failure → local guide results, marked",
+      "400 for <2 letters"
+    ],
+    "callSites": [
+      "PigTV/LibrarySearch.swift:234 librarySearch (called from PigTV/GuideSheets.swift:187 runner)"
+    ],
+    "feature": "Search",
+    "legacy": false,
+    "notes": "300 ms debounce, one request at a time (LibrarySearchRunner)."
+  },
+  {
+    "method": "GET",
+    "path": "/api/logo/{key}",
+    "query": [
+      {
+        "name": "size",
+        "values": [
+          "full"
+        ],
+        "notes": "TopShelfCards.fullSizeLogo, tried first for the Top Shelf card"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "Data (image/*, ≤4 MiB, streamed)",
+    "decoder": "none (CGImageSource)",
+    "auth": "bearer header only when the URL is on the signed-in server (artworkRequest); none for other hosts; none for the Top Shelf extension (logo route is unauthenticated)",
+    "timeoutSec": 10,
+    "statusHandling": [
+      "non-200 → nil (no image)",
+      "Content-Length or body > artworkMaxBytes (4 MiB) → nil",
+      "redirects followed; Authorization re-evaluated per hop (ArtworkRedirects)"
+    ],
+    "callSites": [
+      "PigTV/ChannelArtwork.swift:174 decodedLogo",
+      "PigTV/TopShelfCards.swift:519 topShelfLogoImage",
+      "PigTV/SportBanner.swift:304 row (body .task)",
+      "PigTV/SportMotorViews.swift:441 pill (F1 circuit map)",
+      "PigTV/TopShelfExport.swift:172 absoluteLogo (URL only, written to TopShelfSnapshot)",
+      "PigTVTopShelf/ContentProvider.swift:97 content(for:now:) (TVTopShelfItem.setImageURL fallback, fetched by tvOS)"
+    ],
+    "feature": "Artwork",
+    "legacy": false,
+    "notes": "APIClient.artworkData/artworkRequest on a separate ephemeral artworkSession (10 s request / 15 s resource, 4 conns/host). Logo strings come from API payloads: usually relative /api/logo/<key>, but may be any absolute http(s) URL (provider logos). Disk + memory cached by canonical key; one shared fetch per key (SharedFetches)."
+  },
+  {
+    "method": "PUT",
+    "path": "/api/me/guide-categories",
+    "query": [],
+    "requestBody": "GuideCategoriesBody {order:[{sourceId, id}], hidden:[{sourceId, id}]}",
+    "responseType": "[Category]",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "failure → revert to last confirmed list, then re-read library/categories?all=1"
+    ],
+    "callSites": [
+      "PigTV/GuideCategories.swift:183 apply"
+    ],
+    "feature": "Settings",
+    "legacy": false,
+    "notes": "C-AB: whole list, last write wins; saves are serialised."
+  },
+  {
+    "method": "POST",
+    "path": "/api/playback/client-event",
+    "query": [],
+    "requestBody": "PlaybackEvent {event, strategy?, container?, videoMode?, codeName?, code?, message?, path?, currentTime?, bufferedEnd?, resolveMs?, totalMs?, watchedSec?, stalls?, droppedFrames?, observedBitrate?, warm?, waitedSec?, origin?, phases?, zapMs?, rate?, behindLive?, catchingUp?}",
+    "responseType": "HTTPURLResponse only (ignored)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": 3,
+    "statusHandling": [
+      "all errors ignored (try?)"
+    ],
+    "callSites": [
+      "PigTV/PlaybackModel.swift:1222 report"
+    ],
+    "feature": "Players",
+    "legacy": false,
+    "notes": "Via APIClient.reportPlaybackEvent; `path` is re-validated through playbackURL and sent as path only (token stripped)."
+  },
+  {
+    "method": "GET",
+    "path": "/api/playback/conflict",
+    "query": [],
+    "requestBody": null,
+    "responseType": "RecordingPrompt? {scheduleId, title, channelName, startsAt, programEnd} (null → none)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "404 → older server: polling stops",
+      "other failure → coordinationWarning, keep polling"
+    ],
+    "callSites": [
+      "PigTV/PlaybackModel.swift:1323 startConflictPolling"
+    ],
+    "feature": "Players",
+    "legacy": false,
+    "notes": "Polled every 5 s (conflictInterval) while a live play is active and the scene is active."
+  },
+  {
+    "method": "POST",
+    "path": "/api/playback/conflict/decline",
+    "query": [],
+    "requestBody": "DeclineBody {scheduleId}",
+    "responseType": "ActionResult {success}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "failure → kept pending, retried on next poll"
+    ],
+    "callSites": [
+      "PigTV/PlaybackModel.swift:1301 sendPendingDeclines"
+    ],
+    "feature": "Players",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "POST",
+    "path": "/api/playback/resolve",
+    "query": [],
+    "requestBody": "ResolveBody {sourceId, channelId, capabilities:{String:Bool}, force, audioEncode?, eventId?}",
+    "responseType": "PlaybackDecision {strategy, url, container?, sessionId?, videoMode?, info?, provider?, warm?, fallback?}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "409 conflict.type viewer-in-progress → viewerConflict prompt; 'Watch here' resends with force=true",
+      "409 conflict.recording → recordingConflict sheet",
+      "error text with an allow-listed prefix (displayableResolveError) → shown verbatim with status",
+      "'Transcode failed to produce a playlist in time' → fixed startup-deadline message"
+    ],
+    "callSites": [
+      "PigTV/PlaybackModel.swift:538 start"
+    ],
+    "feature": "Players",
+    "legacy": false,
+    "notes": "decision.url goes through playbackURL (token query added) to AVPlayer. Any previous sessionId is released first."
+  },
+  {
+    "method": "POST",
+    "path": "/api/playback/warm",
+    "query": [],
+    "requestBody": "ResolveBody {sourceId, channelId, capabilities, force:false, audioEncode?, eventId?}",
+    "responseType": "WarmResult {warm, refreshed?} on 200; nil on 204",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": 25,
+    "statusHandling": [
+      "generic",
+      "204 / non-200 2xx → nil (nothing warmed)",
+      "errors swallowed (try?)"
+    ],
+    "callSites": [
+      "PigTV/AppModel.swift:986 sendWarm"
+    ],
+    "feature": "Players",
+    "legacy": false,
+    "notes": "R11 predictive warming (ChannelWarmer); only when server warmingEnabled."
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/playback/{sessionId}",
+    "query": [],
+    "requestBody": null,
+    "responseType": "Data (ignored)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "404 → already expired, treated as released",
+      "other failure → coordinationWarning / stop() message; sessionId kept for retry"
+    ],
+    "callSites": [
+      "PigTV/PlaybackModel.swift:512 start (release previous)",
+      "PigTV/PlaybackModel.swift:607 start (cleanup after failure)",
+      "PigTV/PlaybackModel.swift:1372 stop"
+    ],
+    "feature": "Players",
+    "legacy": false,
+    "notes": "APIClient.release; sessionId must match [A-Za-z0-9_-]+."
+  },
+  {
+    "method": "POST",
+    "path": "/api/playback/{sessionId}/pause",
+    "query": [],
+    "requestBody": "{paused: Bool} (local Body)",
+    "responseType": "{pausedUntil?: Double} (local Answer)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "404 → true (stream gone, nothing to tell)",
+      "other failure → false; retried with 1, 2, 4… s backoff"
+    ],
+    "callSites": [
+      "PigTV/PlaybackModel.swift:921 wantPause"
+    ],
+    "feature": "Players",
+    "legacy": false,
+    "notes": "C-W live pause, via APIClient.setLivePause."
+  },
+  {
+    "method": "GET",
+    "path": "/api/playback/{sessionId}/terminal-status",
+    "query": [],
+    "requestBody": null,
+    "responseType": "PlaybackTerminalStatus {status}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": 3,
+    "statusHandling": [
+      "any error → false (best effort)",
+      "status 'taken-over' → displaced by another device, no recovery"
+    ],
+    "callSites": [
+      "PigTV/PlaybackModel.swift:1132 recoverAfterFailure"
+    ],
+    "feature": "Players",
+    "legacy": false,
+    "notes": "APIClient.sessionWasTakenOver."
+  },
+  {
+    "method": "GET",
+    "path": "/api/providers/reminders",
+    "query": [],
+    "requestBody": null,
+    "responseType": "[ProviderReminder] {id?, name, expiresAt, daysLeft?} (lossy array decode)",
+    "decoder": "default (ProviderReminder.list: per-item try?)",
+    "auth": "bearer header",
+    "timeoutSec": 10,
+    "statusHandling": [
+      "any failure silent (try?)"
+    ],
+    "callSites": [
+      "PigTV/ProviderReminderModel.swift:36 check"
+    ],
+    "feature": "Shared",
+    "legacy": false,
+    "notes": "Provider subscription expiry banner, at most once a day; on launch/sign-in, foreground and playback end."
+  },
+  {
+    "method": "GET",
+    "path": "/api/proxy/stream",
+    "query": [
+      {
+        "name": "token",
+        "notes": "added/replaced by APIClient.playbackURL"
+      },
+      {
+        "name": "(server-chosen)",
+        "notes": "whatever the resolve url carries"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "media (AVPlayer)",
+    "decoder": "n/a",
+    "auth": "token query",
+    "timeoutSec": null,
+    "statusHandling": [
+      "AVPlayer failure → recovery (terminal-status check, re-resolve)"
+    ],
+    "callSites": [
+      "PigTV/PlaybackModel.swift:553 start (playbackURL)",
+      "PigTV/PlaybackModel.swift:685 installItem (AVPlayerItem)"
+    ],
+    "feature": "Players",
+    "legacy": false,
+    "notes": "Only when PlaybackDecision.url points here (direct strategy). playbackURL accepts only same-origin /api/proxy/stream, /api/transcode/*, /api/recordings/*."
+  },
+  {
+    "method": "GET",
+    "path": "/api/recordings",
+    "query": [],
+    "requestBody": null,
+    "responseType": "[Recording]",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "answers older than a newer refresh are dropped (tickets)"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:807 fetchRecordingFiles"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/recordings/rules",
+    "query": [],
+    "requestBody": null,
+    "responseType": "[RecordingRule]",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "Sport settings: failure → change blocked (unreadable)"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:2177 loadRules (from reloadRules)",
+      "PigTV/SportFollowSettingsModel.swift:815 setCompetition",
+      "PigTV/SportFollowSettingsModel.swift:909 stopFollowingNow"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "POST",
+    "path": "/api/recordings/rules",
+    "query": [],
+    "requestBody": "RuleBody {kind, match, sourceId?, channelId?, channelName?, preBufferMin?, postBufferMin?, newOnly?, sport?, gameId?, espnId?, league?}",
+    "responseType": "RecordingRule (or RuleAnswered.Rule {id?, enabled?, dormant?, espnId?})",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "2xx → recordingsChangedHandler (Sport front reloads; APIClient.changesRecordings)",
+      "answered enabled:false (older server, taken-over rule) → PUT rules/{id} {enabled:true} in the same change"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:2217 addRule",
+      "PigTV/BrowseModel.swift:2275 changeRuleAnswering",
+      "PigTV/BrowseModel.swift:2302 addGameRule"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/recordings/rules/{id}",
+    "query": [],
+    "requestBody": null,
+    "responseType": "{cancelled?: Int} (local Deleted) / RuleAnswered.Rule",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "2xx → recordingsChangedHandler (Sport front reloads; APIClient.changesRecordings)",
+      "500 'Rule not found' → mapped to 404 → removal done"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:1869 performRemoval",
+      "PigTV/BrowseModel.swift:2285 changeRuleAnswering",
+      "PigTV/BrowseModel.swift:2323 deleteRule(id:)",
+      "PigTV/BrowseModel.swift:2342 deleteRule(_:)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "PUT",
+    "path": "/api/recordings/rules/{id}",
+    "query": [],
+    "requestBody": "RuleEnabledBody {enabled}",
+    "responseType": "RecordingRule / RuleAnswered.Rule",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "2xx → recordingsChangedHandler (Sport front reloads; APIClient.changesRecordings)"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:2239 setRule",
+      "PigTV/BrowseModel.swift:2272 changeRuleAnswering",
+      "PigTV/BrowseModel.swift:2281 changeRuleAnswering"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "POST",
+    "path": "/api/recordings/schedule",
+    "query": [],
+    "requestBody": "ScheduleBody {sourceId, channelItemId, channelName, channelLogo?, title, description?, programStart, programEnd, preBufferMin?, postBufferMin?, gameId?}",
+    "responseType": "ScheduledRecording",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "2xx → recordingsChangedHandler (Sport front reloads; APIClient.changesRecordings)",
+      "409 code cancelling|slotTaken → scheduleRefused(code, scheduleId) (Cancelling… / slot taken)",
+      "409 conflict.recording → recordingConflict",
+      "200 naming another game (older server) → treated as slot taken"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:1057 schedule"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/recordings/scheduled",
+    "query": [
+      {
+        "name": "include",
+        "values": [
+          "recent"
+        ]
+      }
+    ],
+    "requestBody": null,
+    "responseType": "[ScheduledRecording]",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:1733 readSchedules"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/recordings/scheduled/{id}",
+    "query": [],
+    "requestBody": null,
+    "responseType": "HTTPURLResponse only (any 2xx)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "2xx → recordingsChangedHandler (Sport front reloads; APIClient.changesRecordings)",
+      "500 'Scheduled recording not found' → 404 → done"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:1866 performRemoval",
+      "PigTV/BrowseModel.swift:2067 deleteSchedule"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "Deletes a failed/missed schedule (and its partial files)."
+  },
+  {
+    "method": "PUT",
+    "path": "/api/recordings/scheduled/{id}",
+    "query": [],
+    "requestBody": "ScheduleChangeBody {preBufferMin?, postBufferMin?}",
+    "responseType": "ScheduledRecording",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "2xx → recordingsChangedHandler (Sport front reloads; APIClient.changesRecordings)",
+      "400/409 with error → serverMessage (server's words, ≤300 chars)",
+      "404 → finished/gone (or cannot change)",
+      "405 → older server, 'cannot change'"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:1355 changeSchedule"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "POST",
+    "path": "/api/recordings/scheduled/{id}/cancel",
+    "query": [],
+    "requestBody": null,
+    "responseType": "ScheduledRecording",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "2xx → recordingsChangedHandler (Sport front reloads; APIClient.changesRecordings)",
+      "404 → older server: 'Update PigTV on the server'",
+      "410 → gone, treated as done (404)",
+      "409 code ended → serverMessage",
+      "answer still canCancel → error"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:1315 sendCancel (from cancel, performRemoval)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "POST",
+    "path": "/api/recordings/scheduled/{id}/choose/checked",
+    "query": [],
+    "requestBody": "{beatenBy: [Int]} (local Asked)",
+    "responseType": "HTTPURLResponse only (ignored)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "2xx → recordingsChangedHandler (Sport front reloads; APIClient.changesRecordings)",
+      "409 code clashChanged → serverMessage",
+      "404 → older server ('Update PigTV on the server')",
+      "410 → already started or gone"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:2046 choose"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "The unchecked legacy POST recordings/scheduled/{id}/choose is deliberately never sent (RecordingChooseTests asserts it)."
+  },
+  {
+    "method": "POST",
+    "path": "/api/recordings/scheduled/{id}/move",
+    "query": [],
+    "requestBody": "ScheduleMoveBody {sourceId, channelItemId, stableId?, channelName, channelLogo?, programStart, programEnd}",
+    "responseType": "ScheduledRecording",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "2xx → recordingsChangedHandler (Sport front reloads; APIClient.changesRecordings)",
+      "400/409 with error → serverMessage"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:1389 moveSchedule (APIClient.moveSchedule)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "#329 'Record on B instead'."
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/recordings/{id}",
+    "query": [],
+    "requestBody": null,
+    "responseType": "ActionResult {success}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "500 'Recording not found' → 404 → done",
+      "success false → error"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:1853 performRemoval",
+      "PigTV/BrowseModel.swift:2171 delete (via mutate PigTV/BrowseModel.swift:2365; no caller found)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "POST",
+    "path": "/api/recordings/{id}/detect-ads",
+    "query": [],
+    "requestBody": null,
+    "responseType": "ActionResult {success}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:2355 detectAds (via mutate PigTV/BrowseModel.swift:2365)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "No caller found in non-test sources (RecordingView.swift:432 says Find breaks was removed in 1.5.0); effectively dead."
+  },
+  {
+    "method": "GET",
+    "path": "/api/recordings/{id}/live/master.m3u8",
+    "query": [
+      {
+        "name": "token",
+        "notes": "added by playbackURL"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "media (AVPlayer, HLS)",
+    "decoder": "n/a",
+    "auth": "token query",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic"
+    ],
+    "callSites": [
+      "PigTV/RecordingPlayback.swift:306 installLive (playbackURL)",
+      "PigTV/RecordingPlayback.swift:313 installLive (AVPlayerItem)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "URL comes from RecordingWatch.url (C-L in-progress recording); path is server-chosen, any /api/recordings/* is accepted."
+  },
+  {
+    "method": "GET",
+    "path": "/api/recordings/{id}/markers",
+    "query": [],
+    "requestBody": null,
+    "responseType": "RecordingMarkers {status?, markers:[CommercialBreak]}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "all errors ignored (try?)",
+      "player: raced against markersBudget"
+    ],
+    "callSites": [
+      "PigTV/RecordingPlayback.swift:442 loadMarkers",
+      "PigTV/RecordingDownloads.swift:757 download"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/recordings/{id}/media.mp4",
+    "query": [
+      {
+        "name": "token",
+        "notes": "AVPlayer only (playbackURL); never on downloads"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "media (AVPlayer) / file (background download)",
+    "decoder": "n/a",
+    "auth": "token query (AVPlayer); bearer header (iOS background download)",
+    "timeoutSec": null,
+    "statusHandling": [
+      "download: redirects refused (RecordingDownloadDelegate)",
+      "download: Wi-Fi only, resumable with resume data"
+    ],
+    "callSites": [
+      "PigTV/RecordingPlayback.swift:226 start (playbackURL)",
+      "PigTV/RecordingPlayback.swift:234 start (AVPlayerItem)",
+      "PigTV/RecordingDownloads.swift:759 download (recordingDownloadRequest)",
+      "PigTV/RecordingDownloads.swift:786 download (downloadTask)",
+      "PigTV/RecordingDownloads.swift:734 resume (downloadTask withResumeData)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "Path is RecordingPlayback.url from GET recordings/{id}/playback (server-chosen; media.mp4 today). Downloads are iOS/iPadOS only, background URLSession."
+  },
+  {
+    "method": "HEAD",
+    "path": "/api/recordings/{id}/media.mp4",
+    "query": [],
+    "requestBody": null,
+    "responseType": "HTTPURLResponse only (Content-Length)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": 15,
+    "statusHandling": [
+      "200 from the same URL (no redirect) → size from Content-Length (0 if absent)",
+      "anything else → nil → 'server sent this download somewhere else'"
+    ],
+    "callSites": [
+      "PigTV/RecordingDownloads.swift:762 download (APIClient.answersDirectly)"
+    ],
+    "feature": "Downloads",
+    "legacy": false,
+    "notes": "Probe before a background download; uses the no-redirect API session."
+  },
+  {
+    "method": "GET",
+    "path": "/api/recordings/{id}/playback",
+    "query": [
+      {
+        "name": "async",
+        "values": [
+          "1"
+        ]
+      }
+    ],
+    "requestBody": null,
+    "responseType": "RecordingPlayback {url, container?, durationSec?} (200); RecordingPreparing {status:'preparing', retryAfterSec?} (202)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": 35,
+    "statusHandling": [
+      "generic",
+      "202 → poll after retryAfterSec | Retry-After | 3 s (min 1 s) until a 600 s deadline",
+      "500 → recordingPreparationFailed(reason)",
+      "other 2xx or bad body → decoding error"
+    ],
+    "callSites": [
+      "PigTV/RecordingPlayback.swift:223 start",
+      "PigTV/RecordingDownloads.swift:756 download"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "APIClient.recordingPlayback; per-request timeout min(35, remaining)."
+  },
+  {
+    "method": "GET",
+    "path": "/api/recordings/{id}/position",
+    "query": [],
+    "requestBody": null,
+    "responseType": "RecordingPosition {position_sec?, watched?}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": 5,
+    "statusHandling": [
+      "any failure → nil"
+    ],
+    "callSites": [
+      "PigTV/RecordingResume.swift:133 recordingPosition (from PigTV/RecordingPlayback.swift:197 start, PigTV/BrowseModel.swift:2120 toggleWatched, PigTV/BrowseModel.swift:2154 watchStart)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "toggleWatched reads it only on servers without features.recordingWatchedFlag (or after a 400), to send the position back with the flag."
+  },
+  {
+    "method": "PUT",
+    "path": "/api/recordings/{id}/position",
+    "query": [],
+    "requestBody": "PositionBody {position_sec} | RecordingWatchedBody {position_sec, watched} | RecordingWatchedFlagBody {watched}",
+    "responseType": "HTTPURLResponse only (status checked)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": 8,
+    "statusHandling": [
+      "generic",
+      "non-2xx → not saved (kept locally, replayed later)",
+      "flag-only body answered 400 → older server: read position then PUT {position_sec, watched}"
+    ],
+    "callSites": [
+      "PigTV/RecordingResume.swift:140 sendRecordingPosition (from PigTV/RecordingPlayback.swift:132 sendPosition, PigTV/RecordingPlayback.swift:282 start replay)",
+      "PigTV/RecordingResume.swift:148 saveRecordingPosition (no caller found)",
+      "PigTV/BrowseModel.swift:2099 toggleWatched",
+      "PigTV/BrowseModel.swift:2110 toggleWatched",
+      "PigTV/BrowseModel.swift:2124 toggleWatched"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "Sends are serialised per recording (PositionSends)."
+  },
+  {
+    "method": "GET",
+    "path": "/api/recordings/{id}/thumbnails",
+    "query": [],
+    "requestBody": null,
+    "responseType": "RecordingThumbnails manifest {status, intervalSec, width, height, columns, rows, count, sheets[]}",
+    "decoder": "default, off main (RecordingThumbnails.answer); body ≤256 KiB streamed",
+    "auth": "bearer header",
+    "timeoutSec": 15,
+    "statusHandling": [
+      "only when info.features.recordingThumbnails",
+      "200 → ready",
+      "202/503 → preparing, retry after retryAfterSec | Retry-After",
+      "404/409/500/other → unavailable",
+      "401 → unauthorisedHandler + throw",
+      "403 → forbidden",
+      "429 → rateLimited"
+    ],
+    "callSites": [
+      "PigTV/PlayerThumbnailStore.swift:81 fetchManifest (APIClient.recordingThumbnails)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "Own URLRequest (not response()), same no-redirect session, Bearer header."
+  },
+  {
+    "method": "GET",
+    "path": "/api/recordings/{id}/thumbnails/{generation}/{n}.jpg",
+    "query": [],
+    "requestBody": null,
+    "responseType": "Data (image/jpeg, ≤8 MiB)",
+    "decoder": "none (JPEG)",
+    "auth": "bearer header",
+    "timeoutSec": 20,
+    "statusHandling": [
+      "non-200 → http(status); 404 = superseded generation (manifest refetched)",
+      "not image/jpeg or too large → decoding error"
+    ],
+    "callSites": [
+      "PigTV/PlayerThumbnailStore.swift:143 pump (APIClient.recordingThumbnailSheet)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "Path from the manifest's sheets; must be same-origin, under /api/recordings/, end .jpg, no query. Accept: image/jpeg."
+  },
+  {
+    "method": "GET",
+    "path": "/api/recordings/{id}/watch",
+    "query": [],
+    "requestBody": null,
+    "responseType": "RecordingWatch {url, container?, recording?, videoRange?, fps?, durationSec?} (200)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": 35,
+    "statusHandling": [
+      "generic",
+      "202 → poll after retryAfterSec | Retry-After | 2 s until a 60 s deadline",
+      "409 {finished:true} → .finished (play the file via /playback)",
+      "other 409 → 'only once finished' message"
+    ],
+    "callSites": [
+      "PigTV/RecordingPlayback.swift:210 start (APIClient.recordingWatch)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "C-L watch an in-progress recording from its start / live. 409 here bypasses the generic error mapping."
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings",
+    "query": [],
+    "requestBody": null,
+    "responseType": "HTTPURLResponse + Data; RecordPlan.PadDefaults.decode reads {defaultPreBufferMin, defaultPostBufferMin} (lenient numbers)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "any failure → nil (record page steppers disabled)"
+    ],
+    "callSites": [
+      "PigTV/BrowseModel.swift:122 loadRecordDefaults (from PigTV/RecordPage.swift:769)"
+    ],
+    "feature": "Recordings",
+    "legacy": false,
+    "notes": "Read every time a record page opens; never cached."
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/catalog",
+    "query": [],
+    "requestBody": null,
+    "responseType": "SportCatalog",
+    "decoder": "default (decodedOffMain in SportFrontModel)",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "failure → retried on next page appearance / ignored"
+    ],
+    "callSites": [
+      "PigTV/SportFrontModel.swift:298 loadLabels",
+      "PigTV/SportFollowSettingsModel.swift:199 readFollows"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/events",
+    "query": [
+      {
+        "name": "hours",
+        "values": [
+          "72"
+        ]
+      }
+    ],
+    "requestBody": null,
+    "responseType": "SportEventsResponse {now?, events:[SportEvent]}",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "404 → older server: no events"
+    ],
+    "callSites": [
+      "PigTV/SportModel.swift:49 load"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": "C-I; feeds the Guide's 'Watch on…'."
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/follows",
+    "query": [],
+    "requestBody": null,
+    "responseType": "SportFollows",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "save: read failure → 'Not saved', nothing sent"
+    ],
+    "callSites": [
+      "PigTV/SportFollowSettingsModel.swift:201 readFollows",
+      "PigTV/SportFollowSettingsModel.swift:300 save (read before change)",
+      "PigTV/SportFollowSettingsModel.swift:345 save (re-read after failure)"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "PUT",
+    "path": "/api/sports/follows",
+    "query": [],
+    "requestBody": "SportOrderPatch {order:[String]} | SportFollowsPatch {spoilerFree?, sports?:[SportFollows.Entry (teamIds only with features.sportTeamIds)]}",
+    "responseType": "SportFollows",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "400 from an older server (unknown `order`) → 'Not saved'",
+      "any failure → re-read GET sports/follows"
+    ],
+    "callSites": [
+      "PigTV/SportFollowSettingsModel.swift:325 save (reorder)",
+      "PigTV/SportFollowSettingsModel.swift:327 save (patch)"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/front",
+    "query": [],
+    "requestBody": null,
+    "responseType": "SportFront",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "failure keeps the previous answer on screen"
+    ],
+    "callSites": [
+      "PigTV/SportFrontModel.swift:195 load"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/front/banners",
+    "query": [],
+    "requestBody": null,
+    "responseType": "SportBanners {now, spoilerFree, scores, banners}",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "failure → banners without results/scores"
+    ],
+    "callSites": [
+      "PigTV/SportFrontModel.swift:201 load"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": "C-Z; only when bannersWanted && bannersEnabled; asked in parallel with sports/front."
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/names",
+    "query": [
+      {
+        "name": "league",
+        "notes": "one request per followed league not yet known"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "SportNames {league, kind, names}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "failure → stays unknown (try?)"
+    ],
+    "callSites": [
+      "PigTV/SportFollowSettingsModel.swift:261 loadNames"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/names/search",
+    "query": [
+      {
+        "name": "q",
+        "notes": "2–60 characters"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "SportNameSearch {query, results:[{name, espnId, league, sport, logo, kind}]}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic"
+    ],
+    "callSites": [
+      "PigTV/SportFollowSettingsModel.swift:1104 searchNames"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/pages/cricket",
+    "query": [],
+    "requestBody": null,
+    "responseType": "CricketPage",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic"
+    ],
+    "callSites": [
+      "PigTV/CricketPageModel.swift:58 fetch"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": "C-S, flag sportPageCricket."
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/pages/events",
+    "query": [
+      {
+        "name": "league",
+        "notes": "one of SportEventLeagues.all"
+      },
+      {
+        "name": "period",
+        "notes": "optional strip period key"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "SportEventsPage",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic"
+    ],
+    "callSites": [
+      "PigTV/SportEventsPageModel.swift:41 fetch"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/pages/f1",
+    "query": [],
+    "requestBody": null,
+    "responseType": "F1Page",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "available:false keeps the page on screen (stale)"
+    ],
+    "callSites": [
+      "PigTV/F1PageModel.swift:66 load"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": "C-P, flag sportPages."
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/pages/league/{league}",
+    "query": [
+      {
+        "name": "period",
+        "notes": "optional strip period key"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "LeaguePage",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic"
+    ],
+    "callSites": [
+      "PigTV/LeaguePageModel.swift:74 fetch"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": "league is one percent-encoded path component (e.g. Super%20Rugby); a name containing '/' is never asked."
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/pages/nfl",
+    "query": [
+      {
+        "name": "period",
+        "notes": "optional strip period key"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "NFLPage",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic"
+    ],
+    "callSites": [
+      "PigTV/NFLPageModel.swift:67 fetch"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": "C-Q, flag sportPageNfl."
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/pages/preferences",
+    "query": [],
+    "requestBody": null,
+    "responseType": "SportPagePreferences {spoilerFree, following, sports, teams}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "failure → spoiler choice unknown (scores hidden)"
+    ],
+    "callSites": [
+      "PigTV/F1PageModel.swift:149 readPreferences"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/preferences",
+    "query": [],
+    "requestBody": null,
+    "responseType": "SportsPreferences {avoidSpoilers, scoreDelaySeconds, revision}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "404 → section hidden",
+      "skipped when features.sportFront and sportsDashboard are both false"
+    ],
+    "callSites": [
+      "PigTV/SettingsSport.swift:60 load",
+      "PigTV/SettingsSport.swift:85 step (re-read after failed save)"
+    ],
+    "feature": "Settings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "PUT",
+    "path": "/api/sports/preferences",
+    "query": [],
+    "requestBody": "{revision, scoreDelaySeconds} (private Change)",
+    "responseType": "SportsPreferences",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "409 → 'Changed on another device', re-read",
+      "other failure → 'Not saved', re-read"
+    ],
+    "callSites": [
+      "PigTV/SettingsSport.swift:79 step"
+    ],
+    "feature": "Settings",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/suggestions",
+    "query": [],
+    "requestBody": null,
+    "responseType": "SportSuggestions {suggestions:[Suggestion]}",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "failure → no suggestions"
+    ],
+    "callSites": [
+      "PigTV/SportFollowSettingsModel.swift:249 loadSuggestions"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "POST",
+    "path": "/api/sports/suggestions/decline",
+    "query": [],
+    "requestBody": "{team, league} (local Body)",
+    "responseType": "{success?: Bool} (local Done)",
+    "decoder": "default",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "failure → 'Not saved' message"
+    ],
+    "callSites": [
+      "PigTV/SportFollowSettingsModel.swift:582 decline"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": ""
+  },
+  {
+    "method": "GET",
+    "path": "/api/sports/upcoming",
+    "query": [
+      {
+        "name": "scope",
+        "values": [
+          "following",
+          "all"
+        ]
+      },
+      {
+        "name": "league",
+        "notes": "optional"
+      },
+      {
+        "name": "team",
+        "notes": "optional"
+      },
+      {
+        "name": "limit",
+        "notes": "optional; 1 for the Sport home probe"
+      },
+      {
+        "name": "cursor",
+        "notes": "pages after the first"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "SportUpcomingPage {now?, timezone?, horizon?, complete, items, nextCursor?}",
+    "decoder": "default, decodedOffMain",
+    "auth": "bearer header",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic",
+      "404 → route missing (older server)",
+      "only when info.features.sportUpcoming"
+    ],
+    "callSites": [
+      "PigTV/SportUpcomingPaging.swift:356 fetch"
+    ],
+    "feature": "Sport",
+    "legacy": false,
+    "notes": "C-AC; path from SportUpcomingPaging.path."
+  },
+  {
+    "method": "GET",
+    "path": "/api/transcode/{sessionId}/master.m3u8",
+    "query": [
+      {
+        "name": "token",
+        "notes": "added by APIClient.playbackURL"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "media (AVPlayer, HLS)",
+    "decoder": "n/a",
+    "auth": "token query",
+    "timeoutSec": null,
+    "statusHandling": [
+      "AVPlayer failure → recovery; -11868 → switch to stream.m3u8 once"
+    ],
+    "callSites": [
+      "PigTV/PlaybackModel.swift:553 start (playbackURL)",
+      "PigTV/PlaybackModel.swift:685 installItem (AVPlayerItem)"
+    ],
+    "feature": "Players",
+    "legacy": false,
+    "notes": "Transcode strategy. Child playlists/segments (e.g. fixture-seg0.m4s) are fetched by AVPlayer; the token must be carried by the server's playlist URIs."
+  },
+  {
+    "method": "GET",
+    "path": "/api/transcode/{sessionId}/stream.m3u8",
+    "query": [
+      {
+        "name": "token",
+        "notes": "kept from the master URL"
+      }
+    ],
+    "requestBody": null,
+    "responseType": "media (AVPlayer, HLS)",
+    "decoder": "n/a",
+    "auth": "token query",
+    "timeoutSec": null,
+    "statusHandling": [
+      "generic"
+    ],
+    "callSites": [
+      "PigTV/PlaybackModel.swift:1060 (failure handler, streamPlaylistURL :1155)"
+    ],
+    "feature": "Players",
+    "legacy": false,
+    "notes": "Build 27 fallback: the same session's media playlist when the TV cannot show the master's (HDR) variant (error -11868)."
+  }
+]
