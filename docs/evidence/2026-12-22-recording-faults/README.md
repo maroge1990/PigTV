@@ -1,4 +1,4 @@
-# Recordings that could be lost: builds 1145–1149 (server 3.16.2, #377)
+# Recordings that could be lost: builds 1145–1150 (server 3.16.2, #377)
 
 Each fix has a test that fails on the build before it (`test/recording-stable-channel`, `recording-rules-team`,
 `sport-front-banners`).
@@ -8,8 +8,18 @@ Each fix has a test that fails on the build before it (`test/recording-stable-ch
 | Finding | Outcome |
 |---|---|
 | High: a postponement heard while a due recording got ready still let it start | Fixed in 1149: asked again at the start's last guard |
-| High: rolling back below 3.16.2 drops a postponed game's rule | Accepted: the older build does what it always did, for as long as it runs. `docs/OPERATIONS.md` lists the query to run first, as for 3.8.0 |
+| High: rolling back below 3.16.2 drops a postponed game's rule | Accepted at first; Codex disagreed in round 2, see below |
 | Medium: a restart between a cancel and its clean-up left what reads as a viewer's no | Fixed in 1149: one transaction |
 | Medium: postponed and given a new date between two rule passes, the old recording held the new date back | Fixed in 1149: the recorder's tick (15 s) notes it, not only the 15-minute pass |
 | Medium: a cached schedule past its time stood in for a failed read, so the game was refused | Fixed in 1149: it can find a game, never refuse one |
 | Medium: a team rule's booking made before build 1121 (no made-by entry) is not cancelled | Accepted: a rule books at most 72 h ahead, so none is left three days after 1121 is installed; which of those are a viewer's cannot be told |
+
+## Codex round 2 (on 1145–1149): 3 high
+
+| Finding | Outcome |
+|---|---|
+| High: a rule made from the catalogue names no league, so a league nobody follows was not read for the new date | Fixed in 1150: the league is kept with the postponement |
+| High: a postponement replaced by the new date before the recorder or the rules looked was never acted on | Fixed in 1150: acted on as the collector stores it; the start's last guard cancels at once |
+| High: the rollback note's "Record again" is refused while the game is postponed | Fixed in 1150: a copy of the rule is kept and put back when 3.16.2 or later runs again |
+
+Codex agreed to leave the bookings from before 1121 alone.

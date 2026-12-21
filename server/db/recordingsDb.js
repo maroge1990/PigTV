@@ -258,6 +258,9 @@ function initSchema() {
     try {
         db.exec('ALTER TABLE recording_rules ADD COLUMN postponed_at INTEGER');
     } catch (e) { /* already present */ }
+    // #377 (Codex round 2): a copy of each postponed game's rule, which a build before 1147 deletes 36 h after the old
+    // date: put back once this build runs again (recordingRules.restorePostponed). Older builds ignore the table.
+    db.exec('CREATE TABLE IF NOT EXISTS postponed_rules (game_id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     // #12 (D-42): when someone chose this schedule over the ones it clashes with (null: never chosen).
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN chosen_at INTEGER');

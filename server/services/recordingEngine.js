@@ -748,8 +748,9 @@ function startStillWanted(schedule, owner) {
         console.log(`[Recordings] Schedule #${schedule.id}: moved while it got ready; started again from the new channel`);
         return false;
     }
-    // #377 (Codex round 1, high): its game was postponed while it got ready: the next tick cancels it (checkOffGames)
+    // #377 (Codex round 1, high): its game was postponed while it got ready: cancelled here and now (round 2, high)
     if (require('./recordingRules').offBooking(now)) {
+        try { cancelOffBooking(now.id, now.rule_id); } catch (err) { console.warn(`[Recordings] Schedule #${now.id} not cancelled:`, err.message); }
         console.log(`[Recordings] Schedule #${schedule.id}: its game was called off while it got ready; not started`);
         return false;
     }

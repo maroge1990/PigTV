@@ -1056,13 +1056,17 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
 }
 let runtime=null;
 const stores=new WeakMap();
+// #377 (Codex round 2): called when the collector says a game is postponed or cancelled. recordingRules asks for it: by the
+// recorder's own next look the new date may have replaced the postponement.
+let offListener=null;
+function onOff(listener) {offListener=listener;}
 function store() {
     const db=require('../db/sqlite').getDb();
-    if(!stores.has(db)) stores.set(db,createStore(db));
+    if(!stores.has(db)) stores.set(db,createStore(db,{onOff:()=>offListener?.()}));
     return stores.get(db);
 }
 // #272 (D-1): a league's first whole window after start runs the 30-minute pass soon, for a roster only its scoreboards
 // give (cricket; sportsFixtures.refreshRoster), rather than up to 30 minutes later.
 function start(options = {}) { if(collectorEnabled() && !runtime) {runtime=createCollector({store:store(),onCoverage:()=>fixtures.scheduleRefresh(),...options});runtime.start();} } // options: tests only
 function stop() {runtime?.stop();runtime=null;require('./sportsDashboardResponse').close();}
-module.exports={teamKey,progressFor,playersFor,followMatchesFor,BREAK_POLL,enabled,collectorEnabled,dashboardEnabled,localDay,timezone,matchBroadcasts,placeJoinTitles,buildDashboard,createCollector,store,start,stop,noteLook,cadence,response: options => require('./sportsDashboardResponse').response(options)};
+module.exports={teamKey,progressFor,playersFor,followMatchesFor,BREAK_POLL,enabled,collectorEnabled,dashboardEnabled,localDay,timezone,matchBroadcasts,placeJoinTitles,buildDashboard,createCollector,store,onOff,start,stop,noteLook,cadence,response: options => require('./sportsDashboardResponse').response(options)};
