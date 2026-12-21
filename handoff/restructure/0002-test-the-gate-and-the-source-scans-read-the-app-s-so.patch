@@ -1,0 +1,420 @@
+From 00c71250a68171b686eccf5710500d28d066f433 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 11:24:01 +0000
+Subject: [PATCH 2/4] test: the gate and the source scans read the app's
+ sources from either layout (restructure phase 2 gate inputs)
+
+The restructure's move (phase 2, PigTV docs/specs/restructure-plan.md [R2-H1][FC-1][OP-1][OP-2]) puts the app's code
+in a package (PigKit/Sources/PigKit, PigKit/Sources/PigShared). This commit, before any file moves, makes every input
+the gate and the tests read resolve from both layouts, so it passes on the old layout by itself and needs no edit when
+the files move:
+- PigTVTests/Support/SourceFiles.swift: names resolve across PigTV/ and each PigKit/Sources/<target>/; exactly one
+  match (a name in both layouts, or in neither, fails: Ambiguous/Missing); swiftFiles() merges the folders. New tests
+  testANameInBothLayoutsFails and testANameInOneLayoutResolvesAndNeitherFails (fail before: no roots/Ambiguous).
+- BrandRulesTests: the four allowlist presence checks go through SourceFiles.exists (were PigTV/ paths).
+- Tools/test-contracts.sh: each source name resolves from exactly one folder.
+- Tools/test-impact.py: package paths read as the old layout's (the map's keys); PigKit/ outside Sources runs every
+  suite. New test test_the_package_layout_reads_as_the_old_layout.
+- Tools/test.sh cloud tier: the copy's PigKit/ goes with its PigTV/.
+- Tools/sync-brand.sh, Tools/lineart/gen.py: BrandLayout.swift / SportLineArtData.swift from exactly one folder.
+Found by searching tests and tools for SourceFiles.folder, #filePath and literal PigTV/ paths; everything else in the
+tests already goes through SourceFiles. Old-layout paths are removed in phase 6.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ PigTVTests/BrandRulesTests.swift     |  12 ++-
+ PigTVTests/Support/SourceFiles.swift | 113 +++++++++++++++++++++++++--
+ Tools/lineart/gen.py                 |   8 +-
+ Tools/sync-brand.sh                  |   5 +-
+ Tools/test-contracts.sh              |  28 ++++++-
+ Tools/test-impact.py                 |  23 +++++-
+ Tools/test.sh                        |   6 +-
+ Tools/test_impact_test.py            |  10 +++
+ 8 files changed, 182 insertions(+), 23 deletions(-)
+
+diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
+index 9ca1d9b..8f1201c 100644
+--- a/PigTVTests/BrandRulesTests.swift
++++ b/PigTVTests/BrandRulesTests.swift
+@@ -88,7 +88,8 @@ final class BrandRulesTests: XCTestCase {
+             matches(#"\b(Color|UIColor)\.(black|white)\b"#, $0.text) || matches(#"[(:?,]\s*\.(black|white)\b"#, $0.text)
+         }, "a literal black or white (use a Pig colour role)")
+         for name in Self.blackWhiteAllowlist.keys {
+-            XCTAssertTrue(FileManager.default.fileExists(atPath: SourceFiles.folder.appendingPathComponent(name).path), "\(name) is allowlisted but gone")
++            let present = try SourceFiles.exists(name)
++            XCTAssertTrue(present, "\(name) is allowlisted but gone")
+         }
+     }
+ 
+@@ -134,7 +135,8 @@ final class BrandRulesTests: XCTestCase {
+         report(literal, "a literal corner radius (use PigRadius.compact/card/hero/inner)")
+         // The allowlist names only files that exist and still need it.
+         for name in Self.radiusAllowlist.keys {
+-            XCTAssertTrue(FileManager.default.fileExists(atPath: SourceFiles.folder.appendingPathComponent(name).path), "\(name) is allowlisted but gone")
++            let present = try SourceFiles.exists(name)
++            XCTAssertTrue(present, "\(name) is allowlisted but gone")
+         }
+     }
+ 
+@@ -368,7 +370,8 @@ final class BrandRulesTests: XCTestCase {
+             !Self.focusEffectAllowlist.contains($0.file) && matches(#"\.(focusEffectDisabled|hoverEffectDisabled)\("#, $0.text)
+         }, "the system focus effect switched off outside the players")
+         for name in Self.focusEffectAllowlist {
+-            XCTAssertTrue(FileManager.default.fileExists(atPath: SourceFiles.folder.appendingPathComponent(name).path), "\(name) is allowlisted but gone")
++            let present = try SourceFiles.exists(name)
++            XCTAssertTrue(present, "\(name) is allowlisted but gone")
+         }
+     }
+ 
+@@ -464,7 +467,8 @@ final class BrandRulesTests: XCTestCase {
+         }
+         report(found, "television text under \(Int(Self.tvMinimumText)) pt (use PigType's roles, and .pigMinimumScale(_:size:) for a scale factor)")
+         for name in Self.scaleAllowlist.keys {
+-            XCTAssertTrue(FileManager.default.fileExists(atPath: SourceFiles.folder.appendingPathComponent(name).path), "\(name) is allowlisted but gone")
++            let present = try SourceFiles.exists(name)
++            XCTAssertTrue(present, "\(name) is allowlisted but gone")
+         }
+     }
+ 
+diff --git a/PigTVTests/Support/SourceFiles.swift b/PigTVTests/Support/SourceFiles.swift
+index 2ffcc87..0537caf 100644
+--- a/PigTVTests/Support/SourceFiles.swift
++++ b/PigTVTests/Support/SourceFiles.swift
+@@ -9,8 +9,26 @@ enum SourceFiles {
+     /// The repository root: this file is `PigTVTests/Support/SourceFiles.swift`.
+     static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+         .deletingLastPathComponent()
+-    /// The app's sources, `PigTV/`.
++    /// The app's sources, `PigTV/`. After the restructure's move (phase 2) this is the thin app (entry point, assets) and the
++    /// code lives in the package's source folders; both layouts resolve until phase 6 removes the old one.
+     static let folder = repository.appendingPathComponent("PigTV")
++    /// The package's source folders (`PigKit/Sources/<target>`), absent in the old layout.
++    static let packageSources = repository.appendingPathComponent("PigKit/Sources")
++
++    /// Every folder a source name may live in: `PigTV/`, then each target folder under `PigKit/Sources`, sorted.
++    static func roots(in repository: URL, fileManager: FileManager = .default) -> [URL] {
++        var roots = [repository.appendingPathComponent("PigTV")]
++        let package = repository.appendingPathComponent("PigKit/Sources")
++        let names = (try? fileManager.contentsOfDirectory(atPath: package.path)) ?? []
++        for name in names.sorted() {
++            var isFolder: ObjCBool = false
++            let url = package.appendingPathComponent(name)
++            if fileManager.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue { roots.append(url) }
++        }
++        return roots
++    }
++
++    static var roots: [URL] { roots(in: repository) }
+ 
+     static let skipReason = "sources not available where these tests run (Xcode Cloud)"
+ 
+@@ -32,6 +50,14 @@ enum SourceFiles {
+         var description: String { "\(path) is missing from the checkout (renamed or deleted?): the scan that reads it cannot run" }
+     }
+ 
++    /// Restructure (phase 2): a name found in more than one source folder (old and new layout both, or two targets) is a
++    /// failure, never a pick: a scan must read exactly the file the app builds.
++    struct Ambiguous: Error, CustomStringConvertible {
++        let path: String
++        let matches: [String]
++        var description: String { "\(path) is in more than one source folder (\(matches.joined(separator: ", "))): exactly one may hold it" }
++    }
++
+     /// The decision, apart from the real checkout so it can be tested: no `sources` folder skips under the cloud plan
+     /// (`mayBeAbsent`) and fails anywhere else; a missing file fails.
+     static func resolve(_ path: String, from base: URL, sources: URL, mayBeAbsent: Bool = SourceFiles.mayBeAbsent,
+@@ -46,13 +72,47 @@ enum SourceFiles {
+         return url
+     }
+ 
+-    /// A file or folder under `PigTV/`, e.g. "GuideView.swift" or "Assets.xcassets/LaunchBrand.imageset".
+-    static func url(_ path: String) throws -> URL { try resolve(path, from: folder, sources: folder) }
++    /// The same decision over several source folders (the old and the new layout): exactly one folder must hold `path`.
++    static func resolve(_ path: String, in roots: [URL], sources: URL, mayBeAbsent: Bool = SourceFiles.mayBeAbsent,
++                        fileManager: FileManager = .default) throws -> URL {
++        var isFolder: ObjCBool = false
++        guard fileManager.fileExists(atPath: sources.path, isDirectory: &isFolder), isFolder.boolValue else {
++            if mayBeAbsent { throw XCTSkip(skipReason) }
++            throw NoCheckout(path: sources.path)
++        }
++        let matches = roots.map { $0.appendingPathComponent(path) }.filter { fileManager.fileExists(atPath: $0.path) }
++        guard let url = matches.first else { throw Missing(path: path) }
++        guard matches.count == 1 else { throw Ambiguous(path: path, matches: matches.map(\.path)) }
++        return url
++    }
++
++    /// The `.swift` names of every source folder, merged and sorted; a name in two folders fails (`Ambiguous`).
++    static func swiftFiles(in roots: [URL], sources: URL, mayBeAbsent: Bool = SourceFiles.mayBeAbsent,
++                           fileManager: FileManager = .default) throws -> [String] {
++        _ = try resolve("", from: sources, sources: sources, mayBeAbsent: mayBeAbsent, fileManager: fileManager)
++        var seen: [String: String] = [:]
++        for root in roots {
++            let names = (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? []
++            for name in names where name.hasSuffix(".swift") {
++                if let other = seen[name] { throw Ambiguous(path: name, matches: [other, root.appendingPathComponent(name).path]) }
++                seen[name] = root.appendingPathComponent(name).path
++            }
++        }
++        return seen.keys.sorted()
++    }
++
++    /// A file or folder in the app's sources (either layout), e.g. "GuideView.swift" or "Assets.xcassets/LaunchBrand.imageset".
++    static func url(_ path: String) throws -> URL { try resolve(path, in: roots, sources: folder) }
++
++    /// Whether a source name exists (for allowlists): a skip or a missing checkout still throws; two copies fail.
++    static func exists(_ path: String) throws -> Bool {
++        do { _ = try url(path); return true } catch is Missing { return false }
++    }
+ 
+     /// A file at the repository root, e.g. "XcodeCloud.xctestplan" (skips with the sources: it is the same checkout).
+     static func repositoryURL(_ path: String) throws -> URL { try resolve(path, from: repository, sources: folder) }
+ 
+-    /// The text of a file under `PigTV/`.
++    /// The text of a file in the app's sources.
+     static func text(_ path: String) throws -> String { try String(contentsOf: url(path), encoding: .utf8) }
+ 
+     /// For a scan at the end of a test that also checks behaviour: the text, or nil where the sources are not there
+@@ -65,10 +125,8 @@ enum SourceFiles {
+         }
+     }
+ 
+-    /// The names of the `.swift` files in `PigTV/`, sorted.
+-    static func swiftFiles() throws -> [String] {
+-        try FileManager.default.contentsOfDirectory(atPath: url("").path).filter { $0.hasSuffix(".swift") }.sorted()
+-    }
++    /// The names of the `.swift` files in the app's sources (either layout, merged), sorted.
++    static func swiftFiles() throws -> [String] { try swiftFiles(in: roots, sources: folder) }
+ }
+ 
+ /// The helper's decision on a made-up checkout: no sources folder skips; a sources folder without the file fails.
+@@ -165,6 +223,45 @@ final class SourceFilesTests: XCTestCase {
+         XCTAssertEqual(found, [], "source reads inside an assertion fail on Xcode Cloud instead of skipping")
+     }
+ 
++    /// Restructure (phase 2, OP-2): a name in both the old and the new layout fails, never picks one. Fails before the
++    /// dual-layout resolver, which read only `PigTV/`.
++    func testANameInBothLayoutsFails() throws {
++        let old = root.appendingPathComponent("PigTV")
++        let new = root.appendingPathComponent("PigKit/Sources/PigKit")
++        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
++        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
++        try Data("x".utf8).write(to: old.appendingPathComponent("GuideView.swift"))
++        try Data("x".utf8).write(to: new.appendingPathComponent("GuideView.swift"))
++        let roots = SourceFiles.roots(in: root)
++        XCTAssertEqual(roots.map(\.lastPathComponent), ["PigTV", "PigKit"])
++        XCTAssertThrowsError(try SourceFiles.resolve("GuideView.swift", in: roots, sources: old, mayBeAbsent: false)) { error in
++            XCTAssertTrue(error is SourceFiles.Ambiguous, "\(error)")
++        }
++        XCTAssertThrowsError(try SourceFiles.swiftFiles(in: roots, sources: old, mayBeAbsent: false)) { error in
++            XCTAssertTrue(error is SourceFiles.Ambiguous, "\(error)")
++        }
++    }
++
++    /// A name in neither layout fails (`Missing`); a name in exactly one resolves there, from either layout, and the file
++    /// list merges both.
++    func testANameInOneLayoutResolvesAndNeitherFails() throws {
++        let old = root.appendingPathComponent("PigTV")
++        let kit = root.appendingPathComponent("PigKit/Sources/PigKit")
++        let shared = root.appendingPathComponent("PigKit/Sources/PigShared")
++        for folder in [old, kit, shared] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
++        try Data("x".utf8).write(to: old.appendingPathComponent("PigTVMain.swift"))
++        try Data("x".utf8).write(to: kit.appendingPathComponent("GuideView.swift"))
++        try Data("x".utf8).write(to: shared.appendingPathComponent("TopShelfSnapshot.swift"))
++        let roots = SourceFiles.roots(in: root)
++        XCTAssertEqual(try SourceFiles.resolve("GuideView.swift", in: roots, sources: old, mayBeAbsent: false), kit.appendingPathComponent("GuideView.swift"))
++        XCTAssertEqual(try SourceFiles.resolve("PigTVMain.swift", in: roots, sources: old, mayBeAbsent: false), old.appendingPathComponent("PigTVMain.swift"))
++        XCTAssertThrowsError(try SourceFiles.resolve("Gone.swift", in: roots, sources: old, mayBeAbsent: false)) { error in
++            XCTAssertTrue(error is SourceFiles.Missing, "\(error)")
++        }
++        XCTAssertEqual(try SourceFiles.swiftFiles(in: roots, sources: old, mayBeAbsent: false),
++                       ["GuideView.swift", "PigTVMain.swift", "TopShelfSnapshot.swift"])
++    }
++
+     /// Here (the Mac, GitHub CI) the real checkout is found, so no scan skips for want of it; and nothing but the cloud
+     /// plan allows the sources to be absent.
+     func testTheRealCheckoutIsFoundWhereItExists() throws {
+diff --git a/Tools/lineart/gen.py b/Tools/lineart/gen.py
+index 22538c3..c1daba0 100644
+--- a/Tools/lineart/gen.py
++++ b/Tools/lineart/gen.py
+@@ -54,7 +54,13 @@ def main():
+             lines.append("            \"" + " ".join(f"{x} {y}" for x, y in st) + "\",")
+         lines.append("        ],")
+     lines += ["    ]", "}", ""]
+-    with open(os.path.join(ROOT, "PigTV", "SportLineArtData.swift"), "w") as out:
++    # Restructure (phase 2): the file is in PigTV/ or the package (PigKit/Sources/<target>/), exactly one of them.
++    import glob
++    found = [p for p in [os.path.join(ROOT, "PigTV", "SportLineArtData.swift")]
++             + glob.glob(os.path.join(ROOT, "PigKit", "Sources", "*", "SportLineArtData.swift")) if os.path.exists(p)]
++    if len(found) != 1:
++        sys.exit("SportLineArtData.swift must be in exactly one source folder: %s" % found)
++    with open(found[0], "w") as out:
+         out.write("\n".join(lines))
+ 
+ 
+diff --git a/Tools/sync-brand.sh b/Tools/sync-brand.sh
+index c970468..e89ecce 100644
+--- a/Tools/sync-brand.sh
++++ b/Tools/sync-brand.sh
+@@ -71,7 +71,10 @@ cp "$src/Apple/IconComposer/mono/layer-2-face.svg" "$icon/face-mono.svg"
+ tmp=$(mktemp -d)
+ trap 'rm -rf "$tmp"' EXIT
+ cp Tools/render-launch.swift "$tmp/main.swift"
+-swiftc -O PigTV/BrandLayout.swift "$tmp/main.swift" -o "$tmp/render-launch"
++# Restructure (phase 2): BrandLayout.swift is in PigTV/ or the package (PigKit/Sources/<target>/), exactly one of them.
++layout=$(ls PigTV/BrandLayout.swift PigKit/Sources/*/BrandLayout.swift 2>/dev/null || true)
++[ "$(printf '%s\n' "$layout" | grep -c .)" = 1 ] || { echo "sync-brand: BrandLayout.swift must be in exactly one source folder: $layout" >&2; exit 1; }
++swiftc -O "$layout" "$tmp/main.swift" -o "$tmp/render-launch"
+ mkdir -p "$assets/LaunchBrand.imageset"
+ rm -f "$assets/LaunchBrand.imageset"/*.png
+ "$tmp/render-launch" "$src/mark.svg" "$assets/LaunchBrand.imageset"
+diff --git a/Tools/test-contracts.sh b/Tools/test-contracts.sh
+index 9b4a4fb..616e517 100644
+--- a/Tools/test-contracts.sh
++++ b/Tools/test-contracts.sh
+@@ -12,12 +12,32 @@ else
+     trap 'exit 143' TERM
+ fi
+ mkdir -p "$BUILD_DIR"
++# Restructure (phase 2): each app source resolves from the old layout (PigTV/) or the package (PigKit/Sources/<target>/),
++# from exactly one of them: a name in both, or in neither, stops the checks. Both layouts resolve until phase 6.
++src() {
++    found=""
++    for f in "PigTV/$1" PigKit/Sources/*/"$1"; do
++        [ -f "$f" ] || continue
++        [ -z "$found" ] || { echo "test-contracts: $1 is in more than one source folder ($found, $f)" >&2; return 1; }
++        found="$f"
++    done
++    [ -n "$found" ] || { echo "test-contracts: $1 is in no source folder" >&2; return 1; }
++    printf '%s\n' "$found"
++}
++SOURCES=""
++for name in Models.swift ChannelQuality.swift DVRModels.swift RecordingThumbnails.swift APIClient.swift PrivateCaches.swift \
++    PlaybackCapabilities.swift Labs.swift ProviderReminders.swift PageState.swift \
++    SportModels.swift FeedQualityLabel.swift SportsGameModels.swift F1PageModels.swift SportBannerModels.swift \
++    SportFrontBannerModels.swift SportFrontModels.swift CricketPageModels.swift CricketNations.swift \
++    SportFollowModels.swift NFLPageModels.swift LeaguePageModels.swift SportEventsModels.swift \
++    SportFixtureModels.swift SportMotorModels.swift SportSkeletonModels.swift LibrarySearchModels.swift; do
++    path="$(src "$name")"
++    SOURCES="$SOURCES $path"
++done
++# shellcheck disable=SC2086 # the paths hold no spaces (Swift file names)
+ xcrun swiftc -parse-as-library -module-name PigTVContractTests \
+   -module-cache-path "$BUILD_DIR/module-cache" \
+-  PigTV/Models.swift PigTV/ChannelQuality.swift PigTV/DVRModels.swift PigTV/RecordingThumbnails.swift PigTV/APIClient.swift PigTV/PrivateCaches.swift PigTV/PlaybackCapabilities.swift PigTV/Labs.swift PigTV/ProviderReminders.swift PigTV/PageState.swift \
+-  PigTV/SportModels.swift PigTV/FeedQualityLabel.swift PigTV/SportsGameModels.swift PigTV/F1PageModels.swift PigTV/SportBannerModels.swift PigTV/SportFrontBannerModels.swift PigTV/SportFrontModels.swift PigTV/CricketPageModels.swift PigTV/CricketNations.swift \
+-  PigTV/SportFollowModels.swift PigTV/NFLPageModels.swift PigTV/LeaguePageModels.swift PigTV/SportEventsModels.swift \
+-  PigTV/SportFixtureModels.swift PigTV/SportMotorModels.swift PigTV/SportSkeletonModels.swift PigTV/LibrarySearchModels.swift \
++  $SOURCES \
+   PigTVTests/ContractChecks.swift PigTVTests/GoldenChecks.swift \
+   Tools/RunContractChecks.swift -o "$BUILD_DIR/contracts"
+ "$BUILD_DIR/contracts"
+diff --git a/Tools/test-impact.py b/Tools/test-impact.py
+index 979de5f..994e6fc 100644
+--- a/Tools/test-impact.py
++++ b/Tools/test-impact.py
+@@ -48,11 +48,25 @@ IGNORED = [r"^docs/", r"\.md$", r"^PigTVTests/(?!Fixtures/)", r"^\.github/", r"^
+ # Changed files that run every UI suite: what every UI test runs on, or the selection itself.
+ FULL = [r"^PigTVUITests/(?!.*UITests\.swift$)", r"\.xctestplan$", r"^Tools/(test\.sh|mac-gate\.sh|test-impact\.py|"
+         r"test-contracts\.sh|RunContractChecks\.swift)$", r"^PigTV/Assets\.xcassets/", r"^PigTV\.xcodeproj/xcshareddata/",
+-        r"\.plist$", r"\.entitlements$", r"^Shared/", r"^PigTVTopShelf/"]
++        r"\.plist$", r"\.entitlements$", r"^Shared/", r"^PigTVTopShelf/", r"^PigKit/(?!Sources/)"]
+ # Speed suites: only the perf tier runs them (Tools/test.sh PERF).
+ NEVER = {"GuidePerfUITests"}
+ 
+ 
++# Restructure (phase 2): the package layout's paths stand for the old layout's, so the map (recorded on either) keeps its
++# keys: PigKit/Sources/PigKit/X.swift is PigTV/X.swift and PigKit/Sources/PigShared/X.swift is Shared/X.swift. Both
++# layouts resolve until phase 6 removes the old one. Anything else under PigKit/ (the manifest) runs every suite.
++LAYOUT = [(r"^PigKit/Sources/PigKit/", "PigTV/"), (r"^PigKit/Sources/PigShared/", "Shared/")]
++
++
++def canonical(path):
++    """A repository path in the old layout's terms (the map's keys)."""
++    for pattern, old in LAYOUT:
++        if re.match(pattern, path):
++            return re.sub(pattern, old, path)
++    return path
++
++
+ def git(*args):
+     return subprocess.run(["git", "-C", ROOT, *args], capture_output=True, text=True, check=True).stdout
+ 
+@@ -175,6 +189,9 @@ def plan(changed, mapping, suites, project_ok=True, state=None, since_state=None
+     state: {platform: {"passed": [...], "failed": [...]}} from the last run on an ancestor; since_state: the files
+     changed since that run (None: unknown, nothing is reused).
+     Returns {platform: {"mode": "full"|"selected"|"none", "reason": str, "run": [suites], "why": {suite: [files]}}}."""
++    # Restructure (phase 2): either layout's paths, in the map's terms.
++    changed = None if changed is None else sorted(set(canonical(f) for f in changed))
++    since_state = None if since_state is None else sorted(set(canonical(f) for f in since_state))
+     result = {}
+     for p in PLATFORMS:
+         allp = platform_suites(p, suites, excluded)
+@@ -279,7 +296,7 @@ def changed_files(base, worktree, head="HEAD"):
+     if worktree:
+         files.update(x for x in git("diff", "--name-only", "HEAD").splitlines() if x)
+         files.update(x for x in git("ls-files", "--others", "--exclude-standard").splitlines() if x)
+-    return sorted(files)
++    return sorted(set(canonical(x) for x in files))
+ 
+ 
+ def project_ok(base, worktree, head="HEAD"):
+@@ -426,7 +443,7 @@ def _relative(path, root=ROOT):
+     root = os.path.realpath(root).rstrip("/") + "/"
+     for prefix in (root, os.path.abspath(root.rstrip("/")) + "/"):
+         if path.startswith(prefix):
+-            rel = path[len(prefix):]
++            rel = canonical(path[len(prefix):])
+             return rel if re.match(r"^(PigTV|Shared|PigTVTopShelf)/", rel) else None
+     return None
+ 
+diff --git a/Tools/test.sh b/Tools/test.sh
+index 61d9051..7ffbed1 100755
+--- a/Tools/test.sh
++++ b/Tools/test.sh
+@@ -341,7 +341,7 @@ if [ "$TIER" = cloud ]; then
+     rm -rf build/cloud.xcresult
+     # tf/757 (run 431): Xcode Cloud builds on one machine and tests on another with no source tree, so a source scan
+     # skips there; here it read the checkout and passed. As the cloud does: build a copy of the checkout, delete the
+-    # copy's PigTV/ (where the scans look, by #filePath), then test without building. The checkout itself is never moved.
++    # copy's PigTV/ and PigKit/ (where the scans look, by #filePath), then test without building. The checkout itself is never moved.
+     CLOUD="$(mktemp -d "${TMPDIR:-/tmp}/pigtv-cloud.XXXXXX")" || exit 1
+     trap 'xcrun simctl shutdown all >/dev/null 2>&1 || true; rm -rf "$CLOUD"' EXIT
+     trap 'exit 130' INT
+@@ -357,8 +357,10 @@ if [ "$TIER" = cloud ]; then
+     [ -f "$GOLDEN/routes.json" ] || { echo "cloud: no golden answers at $GOLDEN (set PIGTV_GOLDEN_DIR)" >&2; exit 1; }
+     (cd "$CLOUD/src" && PIGTV_GOLDEN_DIR="$GOLDEN" xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan XcodeCloud \
+         -destination "platform=iOS Simulator,name=$IPHONE" -derivedDataPath "$CLOUD/dd" build-for-testing) || exit $?
+-    rm -rf "$CLOUD/src/PigTV"
++    # Restructure (phase 2): the package's sources (PigKit/) go too, as Cloud's test machine has neither layout.
++    rm -rf "$CLOUD/src/PigTV" "$CLOUD/src/PigKit"
+     [ ! -e "$CLOUD/src/PigTV" ] || { echo "cloud: the copy's PigTV/ is still there" >&2; exit 1; }
++    [ ! -e "$CLOUD/src/PigKit" ] || { echo "cloud: the copy's PigKit/ is still there" >&2; exit 1; }
+     ls "$CLOUD"/dd/Build/Products/*/PigTVTests.xctest/golden/routes.json >/dev/null 2>&1 \
+         || ls "$CLOUD"/dd/Build/Products/*/PigTV.app/PlugIns/PigTVTests.xctest/golden/routes.json >/dev/null 2>&1 \
+         || { echo "cloud: the test bundle has no golden answers" >&2; exit 1; }
+diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
+index d36b082..4a5bbe3 100644
+--- a/Tools/test_impact_test.py
++++ b/Tools/test_impact_test.py
+@@ -176,6 +176,16 @@ class SelectTests(unittest.TestCase):
+         self.assertEqual(s["IPadSettingsSportPopUpsUITests"]["os"], {"tvOS", "iOS"})
+         self.assertEqual(s["SettingsSportPopUpsUITests"]["os"], {"tvOS"})
+ 
++    def test_the_package_layout_reads_as_the_old_layout(self):
++        # Restructure (phase 2): a moved file selects what its old path selected; the manifest runs everything.
++        self.assertEqual(ti.canonical("PigKit/Sources/PigKit/Sport.swift"), "PigTV/Sport.swift")
++        self.assertEqual(ti.canonical("PigKit/Sources/PigShared/TopShelfSnapshot.swift"), "Shared/TopShelfSnapshot.swift")
++        self.assertEqual(ti.canonical("PigTV/Sport.swift"), "PigTV/Sport.swift")
++        self.assertEqual(run(["PigKit/Sources/PigKit/Sport.swift"]), run(["PigTV/Sport.swift"]))
++        self.assertEqual(run(["PigKit/Package.swift"])["tvos"]["mode"], "full")
++        self.assertEqual(run(["PigKit/Sources/PigShared/TopShelfSnapshot.swift"])["tvos"]["mode"], "full")
++        self.assertEqual(ti._relative("/r/src/PigKit/Sources/PigKit/Guide.swift", "/r/src"), "PigTV/Guide.swift")
++
+     def test_relative_paths_come_only_from_the_run_root(self):
+         self.assertEqual(ti._relative("/r/src/PigTV/Guide.swift", "/r/src"), "PigTV/Guide.swift")
+         self.assertIsNone(ti._relative("/elsewhere/PigTV/Guide.swift", "/r/src"))
+-- 
+2.43.0
+

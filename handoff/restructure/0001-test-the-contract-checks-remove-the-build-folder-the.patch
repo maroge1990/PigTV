@@ -1,0 +1,101 @@
+From 155594607d30b61e258b172bbf1b47859ef71720 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 11:23:50 +0000
+Subject: [PATCH 1/4] test: the contract checks remove the build folder they
+ make (#466)
+
+Tools/test-contracts.sh made its build folder with mktemp -d and never removed it, so every gate run (fast, push,
+changed, cloud) leaked one; 56 of them (3.9 GB) filled the MacBook on 21 Dec. A folder the script makes is now removed
+on exit; a caller's PIGTV_TEST_BUILD_DIR is kept. Tools/test_contracts_test.sh runs it twice with a stand-in compiler
+and checks TMPDIR stays empty (fails on the old script: two tmp.* folders left); the fast and changed tiers run it.
+
+Refs #466
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ Tools/test-contracts.sh      | 11 ++++++++++-
+ Tools/test.sh                |  2 ++
+ Tools/test_contracts_test.sh | 28 ++++++++++++++++++++++++++++
+ 3 files changed, 40 insertions(+), 1 deletion(-)
+ create mode 100644 Tools/test_contracts_test.sh
+
+diff --git a/Tools/test-contracts.sh b/Tools/test-contracts.sh
+index 3860aed..9b4a4fb 100644
+--- a/Tools/test-contracts.sh
++++ b/Tools/test-contracts.sh
+@@ -1,7 +1,16 @@
+ #!/bin/sh
+ set -eu
+ cd "$(dirname "$0")/.."
+-BUILD_DIR="${PIGTV_TEST_BUILD_DIR:-$(mktemp -d)}"
++# #466: a folder this script makes is removed on exit (56 leaked folders, 3.9 GB, filled the Mac on 21 Dec); a caller's
++# PIGTV_TEST_BUILD_DIR is the caller's to keep.
++if [ -n "${PIGTV_TEST_BUILD_DIR:-}" ]; then
++    BUILD_DIR="$PIGTV_TEST_BUILD_DIR"
++else
++    BUILD_DIR="$(mktemp -d)"
++    trap 'rm -rf "$BUILD_DIR"' EXIT
++    trap 'exit 130' INT
++    trap 'exit 143' TERM
++fi
+ mkdir -p "$BUILD_DIR"
+ xcrun swiftc -parse-as-library -module-name PigTVContractTests \
+   -module-cache-path "$BUILD_DIR/module-cache" \
+diff --git a/Tools/test.sh b/Tools/test.sh
+index c093735..61d9051 100755
+--- a/Tools/test.sh
++++ b/Tools/test.sh
+@@ -83,6 +83,7 @@ trap 'xcrun simctl shutdown all >/dev/null 2>&1 || true' EXIT
+ fast() {
+     echo "== contract checks"
+     sh Tools/test-contracts.sh
++    sh Tools/test_contracts_test.sh
+     echo "== unit tests"
+     # shellcheck disable=SC2086
+     xc test-without-building $UNIT
+@@ -273,6 +274,7 @@ changed_tier() {
+     xc build-for-testing
+     echo "== contract checks"
+     sh Tools/test-contracts.sh || FAILED=1
++    sh Tools/test_contracts_test.sh || FAILED=1
+     echo "== unit tests"
+     # shellcheck disable=SC2086
+     xc test-without-building $UNIT || FAILED=1
+diff --git a/Tools/test_contracts_test.sh b/Tools/test_contracts_test.sh
+new file mode 100644
+index 0000000..21df97d
+--- /dev/null
++++ b/Tools/test_contracts_test.sh
+@@ -0,0 +1,28 @@
++#!/bin/sh
++# Tests for Tools/test-contracts.sh's own housekeeping (#466), with a stand-in compiler: sh Tools/test_contracts_test.sh.
++# The changed and fast tiers run it. The checks themselves run for real in every tier.
++set -eu
++cd "$(dirname "$0")/.."
++work="$(mktemp -d)"
++trap 'rm -rf "$work"' EXIT
++mkdir -p "$work/bin" "$work/tmp" "$work/kept"
++# The stand-in `xcrun swiftc ... -o <out>` writes an <out> that exits 0.
++cat > "$work/bin/xcrun" <<'STUB'
++#!/bin/sh
++out=""
++while [ $# -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; shift; done
++printf '#!/bin/sh\nexit 0\n' > "$out" && chmod +x "$out"
++STUB
++chmod +x "$work/bin/xcrun"
++fail=0
++# 1. Run twice with no PIGTV_TEST_BUILD_DIR: nothing is left in TMPDIR.
++for _ in 1 2; do
++    env -u PIGTV_TEST_BUILD_DIR PATH="$work/bin:$PATH" TMPDIR="$work/tmp" sh Tools/test-contracts.sh >/dev/null
++done
++left="$(ls -A "$work/tmp")"
++[ -z "$left" ] || { echo "FAIL: test-contracts.sh left in TMPDIR: $left" >&2; fail=1; }
++# 2. A caller's PIGTV_TEST_BUILD_DIR is kept, with the build in it.
++PATH="$work/bin:$PATH" TMPDIR="$work/tmp" PIGTV_TEST_BUILD_DIR="$work/kept" sh Tools/test-contracts.sh >/dev/null
++[ -x "$work/kept/contracts" ] || { echo "FAIL: the caller's PIGTV_TEST_BUILD_DIR was not kept" >&2; fail=1; }
++[ "$fail" = 0 ] && echo "test-contracts housekeeping: passed"
++exit "$fail"
+-- 
+2.43.0
+
