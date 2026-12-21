@@ -7,7 +7,7 @@ Builds 1136 and 1137, server 4.0.0 (major: four routes are gone). Refs #291, #46
 | Files | knip 6, with and without tests as entries: every `server/` file is reached | nothing to remove |
 | Exports | 1 function only a test called (`compositeChannelId`); 118 exports used only inside their own file | the function is gone; the export lists shrink as each module converts to TypeScript |
 | Routes | 148 operations against the PR 467/470 inventories: four called only by Apple builds before 1.18.0 | 1136 removes them (Mark: "Retire them now"). `live/stream.m3u8`, the live epoch files and the transcode segments look unused but are named in playlists: kept |
-| Columns | `playlist_items` parent_id, container_extension, rating, year, added_at (and is_favorite on older databases); `categories.parent_id`: never read, and only null was ever stored | 1137 drops them (Mark: "We can drop anything that's not used") |
+| Columns | `playlist_items` parent_id, container_extension, rating, year, added_at (and is_favorite on older databases); `categories.parent_id`: no code reads them, and no sync in the previous release writes them | 1137 drops them (Mark: "We can drop anything that's not used") |
 | Tables | `sports_follow` (D-57); `channel_history`, which only the retired `/library/recent` read | 1137 drops both, and the code that noted each play (Mark: "Drop it", asked separately: it is household data) |
 
 **Kept:** `retiredSettings` (it still filters what an older client sends), the start-up backfills (#291 item 4: they complete
