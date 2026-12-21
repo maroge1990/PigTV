@@ -1,0 +1,709 @@
+{
+  "available": true,
+  "updatedAt": 1762988784754,
+  "league": "AFL",
+  "sport": "australian-football",
+  "season": {
+    "year": 2027,
+    "type": "regular",
+    "label": "label 1"
+  },
+  "rounds": [
+    {
+      "key": "key 2",
+      "label": "label 3",
+      "current": true,
+      "games": [
+        {
+          "id": "1",
+          "start": 1770423127000,
+          "status": "scheduled",
+          "detail": null,
+          "home": {
+            "id": "2",
+            "abbr": "abbr 4",
+            "score": null
+          },
+          "away": {
+            "id": "3",
+            "abbr": "abbr 5",
+            "score": null
+          },
+          "venue": "venue 6",
+          "competition": null,
+          "channels": [],
+          "card": "card 7 x x x x x x x x x x x x x x x",
+          "rec": null
+        },
+        {
+          "id": "4",
+          "start": 1770511927000,
+          "status": "scheduled",
+          "detail": null,
+          "home": {
+            "id": "5",
+            "abbr": "abbr 8",
+            "score": null
+          },
+          "away": {
+            "id": "6",
+            "abbr": "abbr 9",
+            "score": null
+          },
+          "venue": "venue 10 x x",
+          "competition": null,
+          "channels": [],
+          "card": "card 11 x x x x x x x x x x x x x x",
+          "rec": null
+        },
+        {
+          "id": "7",
+          "start": 1770597127000,
+          "status": "scheduled",
+          "detail": null,
+          "home": {
+            "id": "8",
+            "abbr": "abbr 12",
+            "score": null
+          },
+          "away": {
+            "id": "9",
+            "abbr": "abbr 13",
+            "score": null
+          },
+          "venue": "venue 14",
+          "competition": null,
+          "channels": [],
+          "card": "card 15 x x x x x x x x x x x x x x",
+          "rec": null
+        },
+        {
+          "id": "10",
+          "start": 1770657427000,
+          "status": "scheduled",
+          "detail": null,
+          "home": {
+            "id": "11",
+            "abbr": "abbr 16",
+            "score": null
+          },
+          "away": {
+            "id": "12",
+            "abbr": "abbr 17",
+            "score": null
+          },
+          "venue": "venue 14",
+          "competition": null,
+          "channels": [],
+          "card": "card 18 x x x x x x x x x x x x x x",
+          "rec": null
+        },
+        {
+          "id": "13",
+          "start": 1770670627000,
+          "status": "scheduled",
+          "detail": null,
+          "home": {
+            "id": "14",
+            "abbr": "abbr 19",
+            "score": null
+          },
+          "away": {
+            "id": "15",
+            "abbr": "abbr 20",
+            "score": null
+          },
+          "venue": "venue 21 x x",
+          "competition": null,
+          "channels": [],
+          "card": "card 22 x x x x x x x x x x x x x x",
+          "rec": null
+        },
+        {
+          "id": "16",
+          "start": 1770682927000,
+          "status": "scheduled",
+          "detail": null,
+          "home": {
+            "id": "17",
+            "abbr": "abbr 23",
+            "score": null
+          },
+          "away": {
+            "id": "18",
+            "abbr": "abbr 24",
+            "score": null
+          },
+          "venue": "venue 14",
+          "competition": null,
+          "channels": [],
+          "card": "card 25 x x x x x x x x x x x x x x",
+          "rec": null
+        },
+        {
+          "id": "19",
+          "start": 1770745927000,
+          "status": "scheduled",
+          "detail": null,
+          "home": {
+            "id": "20",
+            "abbr": "abbr 26",
+            "score": null
+          },
+          "away": {
+            "id": "21",
+            "abbr": "abbr 27",
+            "score": null
+          },
+          "venue": "venue 28 x x x",
+          "competition": null,
+          "channels": [],
+          "card": "card 29 x x x x x x x x x x x x x x",
+          "rec": null
+        },
+        {
+          "id": "22",
+          "start": 1770753427000,
+          "status": "scheduled",
+          "detail": null,
+          "home": {
+            "id": "23",
+            "abbr": "abbr 30",
+            "score": null
+          },
+          "away": {
+            "id": "24",
+            "abbr": "abbr 31",
+            "score": null
+          },
+          "venue": "venue 14",
+          "competition": null,
+          "channels": [],
+          "card": "card 32 x x x x x x x x x x x x x x",
+          "rec": null
+        },
+        {
+          "id": "25",
+          "start": 1770763927000,
+          "status": "scheduled",
+          "detail": null,
+          "home": {
+            "id": "26",
+            "abbr": "abbr 33",
+            "score": null
+          },
+          "away": {
+            "id": "27",
+            "abbr": "abbr 34",
+            "score": null
+          },
+          "venue": "venue 10 x x",
+          "competition": null,
+          "channels": [],
+          "card": "card 35 x x x x x x x x x x x x x x",
+          "rec": null
+        }
+      ]
+    }
+  ],
+  "teams": {
+    "2": {
+      "id": "2",
+      "abbr": "abbr 4",
+      "name": "name 45 x x",
+      "full": "full 46 x x",
+      "location": null,
+      "color": "color 47",
+      "logo": "/api/logo/0000000000000000000000000000001f"
+    },
+    "3": {
+      "id": "3",
+      "abbr": "abbr 5",
+      "name": "name 75 x x",
+      "full": "full 76 x x",
+      "location": null,
+      "color": "color 77",
+      "logo": "/api/logo/00000000000000000000000000000029"
+    },
+    "5": {
+      "id": "5",
+      "abbr": "abbr 8",
+      "name": "name 36 x",
+      "full": "full 37 x",
+      "location": null,
+      "color": "color 38",
+      "logo": "/api/logo/0000000000000000000000000000001c"
+    },
+    "6": {
+      "id": "6",
+      "abbr": "abbr 9",
+      "name": "name 51 x x x x",
+      "full": "full 52 x x x x",
+      "location": null,
+      "color": "color 53",
+      "logo": "/api/logo/00000000000000000000000000000021"
+    },
+    "8": {
+      "id": "8",
+      "abbr": "abbr 12",
+      "name": "name 72",
+      "full": "full 73",
+      "location": null,
+      "color": "color 74",
+      "logo": "/api/logo/00000000000000000000000000000028"
+    },
+    "9": {
+      "id": "9",
+      "abbr": "abbr 13",
+      "name": "name 66 x x x",
+      "full": "full 67 x x x",
+      "location": null,
+      "color": "color 68",
+      "logo": "/api/logo/00000000000000000000000000000026"
+    },
+    "11": {
+      "id": "11",
+      "abbr": "abbr 16",
+      "name": "name 69",
+      "full": "full 70",
+      "location": null,
+      "color": "color 71",
+      "logo": "/api/logo/00000000000000000000000000000027"
+    },
+    "12": {
+      "id": "12",
+      "abbr": "abbr 17",
+      "name": "name 60",
+      "full": "full 61",
+      "location": null,
+      "color": "color 62",
+      "logo": "/api/logo/00000000000000000000000000000024"
+    },
+    "14": {
+      "id": "14",
+      "abbr": "abbr 19",
+      "name": "name 78 x x x",
+      "full": "full 79 x x x",
+      "location": null,
+      "color": "color 80",
+      "logo": "/api/logo/0000000000000000000000000000002a"
+    },
+    "15": {
+      "id": "15",
+      "abbr": "abbr 20",
+      "name": "name 57 x",
+      "full": "full 58 x",
+      "location": null,
+      "color": "color 59",
+      "logo": "/api/logo/00000000000000000000000000000023"
+    },
+    "17": {
+      "id": "17",
+      "abbr": "abbr 23",
+      "name": "name 87",
+      "full": "full 88",
+      "location": null,
+      "color": "color 89",
+      "logo": "/api/logo/0000000000000000000000000000002d"
+    },
+    "18": {
+      "id": "18",
+      "abbr": "abbr 24",
+      "name": "name 84 x x",
+      "full": "full 85 x x",
+      "location": null,
+      "color": "color 86",
+      "logo": "/api/logo/0000000000000000000000000000002c"
+    },
+    "20": {
+      "id": "20",
+      "abbr": "abbr 26",
+      "name": "name 48 x x x x",
+      "full": "full 49 x x x x",
+      "location": null,
+      "color": "color 50",
+      "logo": "/api/logo/00000000000000000000000000000020"
+    },
+    "21": {
+      "id": "21",
+      "abbr": "abbr 27",
+      "name": "name 54 x x x",
+      "full": "full 55 x x x",
+      "location": null,
+      "color": "color 56",
+      "logo": "/api/logo/00000000000000000000000000000022"
+    },
+    "23": {
+      "id": "23",
+      "abbr": "abbr 30",
+      "name": "name 39 x",
+      "full": "full 40 x",
+      "location": null,
+      "color": "color 41",
+      "logo": "/api/logo/0000000000000000000000000000001d"
+    },
+    "24": {
+      "id": "24",
+      "abbr": "abbr 31",
+      "name": "name 81",
+      "full": "full 82",
+      "location": null,
+      "color": "color 83",
+      "logo": "/api/logo/0000000000000000000000000000002b"
+    },
+    "26": {
+      "id": "26",
+      "abbr": "abbr 33",
+      "name": "name 42 x x x x x",
+      "full": "full 43 x x x x x",
+      "location": null,
+      "color": "color 44",
+      "logo": "/api/logo/0000000000000000000000000000001e"
+    },
+    "27": {
+      "id": "27",
+      "abbr": "abbr 34",
+      "name": "name 63 x x x x",
+      "full": "full 64 x x x x",
+      "location": null,
+      "color": "color 65",
+      "logo": "/api/logo/00000000000000000000000000000025"
+    }
+  },
+  "following": null,
+  "standings": {
+    "groups": [
+      {
+        "name": null,
+        "columns": [
+          {
+            "key": "key 90",
+            "label": "label 91"
+          },
+          {
+            "key": "key 92",
+            "label": "label 93"
+          },
+          {
+            "key": "key 94",
+            "label": "label 95"
+          },
+          {
+            "key": "key 96",
+            "label": "label 97"
+          },
+          {
+            "key": "key 98",
+            "label": "label 99"
+          },
+          {
+            "key": "key 100 x",
+            "label": "label 101"
+          }
+        ],
+        "rows": [
+          {
+            "id": "5",
+            "abbr": "abbr 8",
+            "rank": 1,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 103",
+              "losses": "losses 104",
+              "draws": "draws 105",
+              "points": "points 106",
+              "percentage": "percentage 107"
+            }
+          },
+          {
+            "id": "2",
+            "abbr": "abbr 4",
+            "rank": 2,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 108",
+              "losses": "losses 109",
+              "draws": "draws 105",
+              "points": "points 110",
+              "percentage": "percentage 111"
+            }
+          },
+          {
+            "id": "9",
+            "abbr": "abbr 13",
+            "rank": 3,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 112",
+              "losses": "losses 113",
+              "draws": "draws 105",
+              "points": "points 114",
+              "percentage": "percentage 115"
+            }
+          },
+          {
+            "id": "8",
+            "abbr": "abbr 12",
+            "rank": 4,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 116",
+              "losses": "losses 117",
+              "draws": "draws 118",
+              "points": "points 114",
+              "percentage": "percentage 119"
+            }
+          },
+          {
+            "id": "3",
+            "abbr": "abbr 5",
+            "rank": 5,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 116",
+              "losses": "losses 120",
+              "draws": "draws 105",
+              "points": "points 121",
+              "percentage": "percentage 122"
+            }
+          },
+          {
+            "id": "14",
+            "abbr": "abbr 19",
+            "rank": 6,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 116",
+              "losses": "losses 120",
+              "draws": "draws 105",
+              "points": "points 121",
+              "percentage": "percentage 123"
+            }
+          },
+          {
+            "id": "23",
+            "abbr": "abbr 30",
+            "rank": 7,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 116",
+              "losses": "losses 120",
+              "draws": "draws 105",
+              "points": "points 121",
+              "percentage": "percentage 124"
+            }
+          },
+          {
+            "id": "6",
+            "abbr": "abbr 9",
+            "rank": 8,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 125",
+              "losses": "losses 126",
+              "draws": "draws 127",
+              "points": "points 128",
+              "percentage": "percentage 129"
+            }
+          },
+          {
+            "id": "18",
+            "abbr": "abbr 24",
+            "rank": 9,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 130",
+              "losses": "losses 126",
+              "draws": "draws 118",
+              "points": "points 131",
+              "percentage": "percentage 132"
+            }
+          },
+          {
+            "id": "12",
+            "abbr": "abbr 17",
+            "rank": 10,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 130",
+              "losses": "losses 133",
+              "draws": "draws 127",
+              "points": "points 134",
+              "percentage": "percentage 135"
+            }
+          },
+          {
+            "id": "17",
+            "abbr": "abbr 23",
+            "rank": 11,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 136",
+              "losses": "losses 137",
+              "draws": "draws 105",
+              "points": "points 138",
+              "percentage": "percentage 139"
+            }
+          },
+          {
+            "id": "15",
+            "abbr": "abbr 20",
+            "rank": 12,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 136",
+              "losses": "losses 137",
+              "draws": "draws 105",
+              "points": "points 138",
+              "percentage": "percentage 140"
+            }
+          },
+          {
+            "id": "27",
+            "abbr": "abbr 34",
+            "rank": 13,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 141",
+              "losses": "losses 142",
+              "draws": "draws 105",
+              "points": "points 143",
+              "percentage": "percentage 144"
+            }
+          },
+          {
+            "id": "20",
+            "abbr": "abbr 26",
+            "rank": 14,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 141",
+              "losses": "losses 142",
+              "draws": "draws 105",
+              "points": "points 143",
+              "percentage": "percentage 145"
+            }
+          },
+          {
+            "id": "21",
+            "abbr": "abbr 27",
+            "rank": 15,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 146",
+              "losses": "losses 147",
+              "draws": "draws 105",
+              "points": "points 148",
+              "percentage": "percentage 149"
+            }
+          },
+          {
+            "id": "26",
+            "abbr": "abbr 33",
+            "rank": 16,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 150",
+              "losses": "losses 151",
+              "draws": "draws 105",
+              "points": "points 152",
+              "percentage": "percentage 153"
+            }
+          },
+          {
+            "id": "11",
+            "abbr": "abbr 16",
+            "rank": 17,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 154",
+              "losses": "losses 155",
+              "draws": "draws 105",
+              "points": "points 156",
+              "percentage": "percentage 157"
+            }
+          },
+          {
+            "id": "24",
+            "abbr": "abbr 31",
+            "rank": 18,
+            "values": {
+              "played": "played 102",
+              "wins": "wins 158",
+              "losses": "losses 159",
+              "draws": "draws 105",
+              "points": "points 160",
+              "percentage": "percentage 161"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "periods": [
+    {
+      "key": "key 2",
+      "label": "label 3",
+      "sub": null,
+      "state": "upcoming",
+      "live": 0,
+      "start": 1770417727000,
+      "end": 1771022467000,
+      "selected": true,
+      "rec": null
+    },
+    {
+      "key": "key 162",
+      "label": "label 163",
+      "sub": null,
+      "state": "upcoming",
+      "live": 0,
+      "start": 1771022527000,
+      "end": 1771627267000,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 164",
+      "label": "label 165",
+      "sub": null,
+      "state": "upcoming",
+      "live": 0,
+      "start": 1771627327000,
+      "end": 1772232067000,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 166",
+      "label": "label 167",
+      "sub": null,
+      "state": "upcoming",
+      "live": 0,
+      "start": 1772232127000,
+      "end": 1772836867000,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 168",
+      "label": "label 169",
+      "sub": null,
+      "state": "upcoming",
+      "live": 0,
+      "start": 1772836927000,
+      "end": 1773441667000,
+      "selected": false,
+      "rec": null
+    }
+  ],
+  "counts": {
+    "live": 0,
+    "finished": 0,
+    "toCome": 9
+  },
+  "offSeason": {
+    "startsAt": 1770417727000,
+    "label": "label 3"
+  }
+}

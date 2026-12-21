@@ -1,0 +1,762 @@
+{
+  "q": "q 1",
+  "channels": [
+    {
+      "id": "id-1",
+      "sourceId": 2,
+      "name": "name 2 x",
+      "logo": "/api/logo/00000000000000000000000000000003",
+      "category": "category 3 x x x é",
+      "tvgId": "tvgId 4 x x",
+      "stableId": "id-4",
+      "number": 4160,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 5",
+      "measured": {
+        "label": "label 6",
+        "fps": 60
+      }
+    },
+    {
+      "id": "id-5",
+      "sourceId": 2,
+      "name": "name 7 x",
+      "logo": "/api/logo/00000000000000000000000000000006",
+      "category": "category 3 x x x é",
+      "tvgId": "tvgId 8 x",
+      "stableId": "id-7",
+      "number": 4249,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 9",
+      "measured": {
+        "label": "label 6",
+        "fps": 60
+      }
+    },
+    {
+      "id": "id-8",
+      "sourceId": 2,
+      "name": "name 10",
+      "logo": "/api/logo/00000000000000000000000000000009",
+      "category": "category 3 x x x é",
+      "tvgId": "tvgId 11 x x x x",
+      "stableId": "id-10",
+      "number": 4253,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 12",
+      "measured": {
+        "label": "label 13",
+        "fps": 30
+      }
+    },
+    {
+      "id": "id-11",
+      "sourceId": 2,
+      "name": "name 14",
+      "logo": "/api/logo/0000000000000000000000000000000c",
+      "category": "category 3 x x x é",
+      "tvgId": "tvgId 15 x x",
+      "stableId": "id-13",
+      "number": 4256,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 16",
+      "measured": {
+        "label": "label 6",
+        "fps": 30
+      }
+    },
+    {
+      "id": "id-14",
+      "sourceId": 2,
+      "name": "name 17 x x",
+      "logo": "/api/logo/0000000000000000000000000000000f",
+      "category": "category 3 x x x é",
+      "tvgId": "tvgId 18 x x",
+      "stableId": "id-16",
+      "number": 4257,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 19",
+      "measured": {
+        "label": "label 6",
+        "fps": 30
+      }
+    },
+    {
+      "id": "id-17",
+      "sourceId": 2,
+      "name": "name 20 x x x x x x x x x",
+      "logo": "/api/logo/00000000000000000000000000000012",
+      "category": "category 3 x x x é",
+      "tvgId": "tvgId 21 x x x x",
+      "stableId": "id-19",
+      "number": 4258,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 22 x x x x x x x",
+      "measured": {
+        "label": "label 13",
+        "fps": 30
+      }
+    },
+    {
+      "id": "id-20",
+      "sourceId": 2,
+      "name": "name 23 x x",
+      "logo": "/api/logo/00000000000000000000000000000015",
+      "category": "category 3 x x x é",
+      "tvgId": "tvgId 24 x x",
+      "stableId": "id-22",
+      "number": 4261,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 25 x",
+      "measured": {
+        "label": "label 13",
+        "fps": 60
+      }
+    },
+    {
+      "id": "id-23",
+      "sourceId": 2,
+      "name": "name 26 x x x",
+      "logo": "/api/logo/00000000000000000000000000000018",
+      "category": "category 3 x x x é",
+      "tvgId": "tvgId 27 x x x",
+      "stableId": "id-25",
+      "number": 4262,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 28 x",
+      "measured": {
+        "label": "label 6",
+        "fps": 30
+      }
+    },
+    {
+      "id": "id-26",
+      "sourceId": 2,
+      "name": "name 29 x x x",
+      "logo": "/api/logo/0000000000000000000000000000001b",
+      "category": "category 3 x x x é",
+      "tvgId": "id-28",
+      "stableId": "id-29",
+      "number": 4263,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 30 x",
+      "measured": {
+        "label": "label 13",
+        "fps": 30
+      }
+    },
+    {
+      "id": "id-30",
+      "sourceId": 2,
+      "name": "name 31 x x x x x",
+      "logo": "/api/logo/0000000000000000000000000000001f",
+      "category": "category 3 x x x é",
+      "tvgId": "tvgId 32 x x x x x",
+      "stableId": "id-32",
+      "number": 4265,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 33 x x x",
+      "measured": {
+        "label": "label 6",
+        "fps": 60
+      }
+    },
+    {
+      "id": "id-33",
+      "sourceId": 2,
+      "name": "name 34 x x x x",
+      "logo": "/api/logo/00000000000000000000000000000022",
+      "category": "category 35 x x é",
+      "tvgId": "tvgId 36 x x x x",
+      "stableId": "id-35",
+      "number": 4461,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 37 x x",
+      "measured": {
+        "label": "label 13",
+        "fps": 50
+      }
+    },
+    {
+      "id": "id-36",
+      "sourceId": 2,
+      "name": "name 10",
+      "logo": "/api/logo/00000000000000000000000000000009",
+      "category": "category 35 x x é",
+      "tvgId": "tvgId 38 x",
+      "stableId": "id-37",
+      "number": 4478,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 12",
+      "measured": {
+        "label": "label 6",
+        "fps": 50
+      }
+    },
+    {
+      "id": "id-38",
+      "sourceId": 2,
+      "name": "name 39",
+      "logo": "/api/logo/00000000000000000000000000000027",
+      "category": "category 35 x x é",
+      "tvgId": "tvgId 40 x x x x x x x x x x x",
+      "stableId": "id-40",
+      "number": 4481,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 41",
+      "measured": {
+        "label": "label 13",
+        "fps": 25
+      }
+    },
+    {
+      "id": "id-41",
+      "sourceId": 2,
+      "name": "name 42",
+      "logo": "/api/logo/0000000000000000000000000000002a",
+      "category": "category 35 x x é",
+      "tvgId": "tvgId 43 x",
+      "stableId": "id-43",
+      "number": 4482,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 44",
+      "measured": {
+        "label": "label 13",
+        "fps": 25
+      }
+    },
+    {
+      "id": "id-44",
+      "sourceId": 2,
+      "name": "name 45",
+      "logo": "/api/logo/0000000000000000000000000000002d",
+      "category": "category 35 x x é",
+      "tvgId": "tvgId 46",
+      "stableId": "id-46",
+      "number": 4486,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 47",
+      "measured": {
+        "label": "label 13",
+        "fps": 50
+      }
+    },
+    {
+      "id": "id-47",
+      "sourceId": 2,
+      "name": "name 48 x x x x x x",
+      "logo": "/api/logo/00000000000000000000000000000030",
+      "category": "category 49 x x x x é",
+      "tvgId": "tvgId 50 x x x x",
+      "stableId": "id-49",
+      "number": 4544,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 51 x x x x"
+    },
+    {
+      "id": "id-50",
+      "sourceId": 2,
+      "name": "name 52 x x x x",
+      "logo": "/api/logo/00000000000000000000000000000033",
+      "category": "category 49 x x x x é",
+      "tvgId": "tvgId 53 x x x x x x",
+      "stableId": "id-52",
+      "number": 4545,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 54 x x x",
+      "measured": {
+        "label": "label 6",
+        "fps": 60
+      }
+    },
+    {
+      "id": "id-53",
+      "sourceId": 2,
+      "name": "name 55 x x x x",
+      "logo": "/api/logo/00000000000000000000000000000036",
+      "category": "category 49 x x x x é",
+      "tvgId": "tvgId 56 x x x x",
+      "stableId": "id-55",
+      "number": 4565,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 57 x x x",
+      "measured": {
+        "label": "label 6",
+        "fps": 30
+      }
+    },
+    {
+      "id": "id-56",
+      "sourceId": 2,
+      "name": "name 58",
+      "logo": "/api/logo/00000000000000000000000000000039",
+      "category": "category 49 x x x x é",
+      "tvgId": "tvgId 59 x",
+      "stableId": "id-58",
+      "number": 4568,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 60",
+      "measured": {
+        "label": "label 6",
+        "fps": 30
+      }
+    },
+    {
+      "id": "id-59",
+      "sourceId": 2,
+      "name": "name 61 x x x x",
+      "logo": "/api/logo/0000000000000000000000000000003c",
+      "category": "category 49 x x x x é",
+      "tvgId": "tvgId 62 x x x x",
+      "stableId": "id-61",
+      "number": 4569,
+      "quality": null,
+      "health": null,
+      "nameKey": "nameKey 63 x x x"
+    }
+  ],
+  "programmes": [
+    {
+      "channel": {
+        "id": "id-62",
+        "sourceId": 2,
+        "name": "name 64 x x x x x",
+        "logo": "/api/logo/0000000000000000000000000000003f",
+        "category": "category 65 x x é🐷",
+        "tvgId": "tvgId 66 x x x x",
+        "stableId": "id-64",
+        "number": 13513,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 67 x x x"
+      },
+      "title": "title 68 x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x",
+      "start": 1761917269000,
+      "end": 1761931669000
+    },
+    {
+      "channel": {
+        "id": "id-65",
+        "sourceId": 2,
+        "name": "name 69 x x",
+        "logo": "/api/logo/00000000000000000000000000000042",
+        "category": "category 70 x x x x x x é",
+        "tvgId": "tvgId 71 x x",
+        "stableId": "id-67",
+        "number": 4729,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 72 x",
+        "measured": {
+          "label": "label 13",
+          "fps": 25
+        }
+      },
+      "title": "title 73 x x x",
+      "start": 1761924469000,
+      "end": 1761931669000
+    },
+    {
+      "channel": {
+        "id": "id-26",
+        "sourceId": 2,
+        "name": "name 29 x x x",
+        "logo": "/api/logo/0000000000000000000000000000001b",
+        "category": "category 3 x x x é",
+        "tvgId": "id-28",
+        "stableId": "id-29",
+        "number": 4263,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 30 x",
+        "measured": {
+          "label": "label 13",
+          "fps": 30
+        }
+      },
+      "title": "title 74 x x",
+      "start": 1761924469000,
+      "end": 1761931669000
+    },
+    {
+      "channel": {
+        "id": "id-68",
+        "sourceId": 2,
+        "name": "name 75 x x x x x x x x x x x",
+        "logo": "/api/logo/00000000000000000000000000000045",
+        "category": "category 7é🐷",
+        "tvgId": "id-70",
+        "stableId": "id-71",
+        "number": 23292,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 77 x x x x x x x x x"
+      },
+      "title": "title 78 x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x",
+      "start": 1761924469000,
+      "end": 1761931669000
+    },
+    {
+      "channel": {
+        "id": "id-72",
+        "sourceId": 2,
+        "name": "name 79 x x x x x",
+        "logo": "/api/logo/00000000000000000000000000000049",
+        "category": "category 80 x x x é",
+        "tvgId": "id-74",
+        "stableId": "id-75",
+        "number": 26711,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 81 x x x"
+      },
+      "title": "title 82 x x x x",
+      "start": 1761924469000,
+      "end": 1761931669000
+    },
+    {
+      "channel": {
+        "id": "id-76",
+        "sourceId": 2,
+        "name": "name 83",
+        "logo": "/api/logo/0000000000000000000000000000004d",
+        "category": "category 49 x x x x é",
+        "tvgId": "tvgId 84 x x x x x x",
+        "stableId": "id-78",
+        "number": 4633,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 85"
+      },
+      "title": "title 86 x x x x x x x x x x x x",
+      "start": 1761926269000,
+      "end": 1761929869000
+    },
+    {
+      "channel": {
+        "id": "id-79",
+        "sourceId": 2,
+        "name": "name 87 x x x",
+        "logo": "/api/logo/00000000000000000000000000000050",
+        "category": "category 88 x x x é🐷",
+        "tvgId": "tvgId 89",
+        "stableId": "id-81",
+        "number": 4760,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 90 x",
+        "measured": {
+          "label": "label 6",
+          "fps": 30
+        }
+      },
+      "title": "title 91 x x x x x",
+      "start": 1761926269000,
+      "end": 1761929869000
+    },
+    {
+      "channel": {
+        "id": "id-82",
+        "sourceId": 2,
+        "name": "name 92 x x x x x x",
+        "logo": "/api/logo/00000000000000000000000000000053",
+        "category": "category 70 x x x x x x é",
+        "tvgId": "tvgId 93 x x x x x x x x x",
+        "stableId": "id-84",
+        "number": 4700,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 94 x x x x",
+        "measured": {
+          "label": "label 13",
+          "fps": 25
+        }
+      },
+      "title": "title 95 x x x",
+      "start": 1761928069000,
+      "end": 1761929869000
+    },
+    {
+      "channel": {
+        "id": "id-23",
+        "sourceId": 2,
+        "name": "name 26 x x x",
+        "logo": "/api/logo/00000000000000000000000000000018",
+        "category": "category 3 x x x é",
+        "tvgId": "tvgId 27 x x x",
+        "stableId": "id-25",
+        "number": 4262,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 28 x",
+        "measured": {
+          "label": "label 6",
+          "fps": 30
+        }
+      },
+      "title": "title 96 x x x x x",
+      "start": 1761928069000,
+      "end": 1761929869000
+    },
+    {
+      "channel": {
+        "id": "id-85",
+        "sourceId": 2,
+        "name": "name 97 x",
+        "logo": "/api/logo/00000000000000000000000000000056",
+        "category": "category 35 x x é",
+        "tvgId": "tvgId 98 x x",
+        "stableId": "id-87",
+        "number": 4485,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 99",
+        "measured": {
+          "label": "label 13",
+          "fps": 30
+        }
+      },
+      "title": "title 100",
+      "start": 1761928069000,
+      "end": 1761931669000
+    },
+    {
+      "channel": {
+        "id": "id-88",
+        "sourceId": 2,
+        "name": "name 101",
+        "logo": "/api/logo/00000000000000000000000000000059",
+        "category": "category 49 x x x x é",
+        "tvgId": "tvgId 102",
+        "stableId": "id-90",
+        "number": 4572,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 103"
+      },
+      "title": "title 104",
+      "start": 1761928069000,
+      "end": 1761929869000
+    },
+    {
+      "channel": {
+        "id": "id-36",
+        "sourceId": 2,
+        "name": "name 10",
+        "logo": "/api/logo/00000000000000000000000000000009",
+        "category": "category 35 x x é",
+        "tvgId": "tvgId 38 x",
+        "stableId": "id-37",
+        "number": 4478,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 12",
+        "measured": {
+          "label": "label 6",
+          "fps": 50
+        }
+      },
+      "title": "title 104",
+      "start": 1761928069000,
+      "end": 1761929869000
+    },
+    {
+      "channel": {
+        "id": "id-8",
+        "sourceId": 2,
+        "name": "name 10",
+        "logo": "/api/logo/00000000000000000000000000000009",
+        "category": "category 3 x x x é",
+        "tvgId": "tvgId 11 x x x x",
+        "stableId": "id-10",
+        "number": 4253,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 12",
+        "measured": {
+          "label": "label 13",
+          "fps": 30
+        }
+      },
+      "title": "title 104",
+      "start": 1761928069000,
+      "end": 1761929869000
+    },
+    {
+      "channel": {
+        "id": "id-91",
+        "sourceId": 2,
+        "name": "name 105 x x x",
+        "logo": "/api/logo/0000000000000000000000000000005c",
+        "category": "category 49 x x x x é",
+        "tvgId": "tvgId 106 x x x",
+        "stableId": "id-93",
+        "number": 4573,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 107 x",
+        "measured": {
+          "label": "label 6",
+          "fps": 25
+        }
+      },
+      "title": "title 104",
+      "start": 1761928069000,
+      "end": 1761929869000
+    },
+    {
+      "channel": {
+        "id": "id-94",
+        "sourceId": 2,
+        "name": "name 108",
+        "logo": "/api/logo/0000000000000000000000000000005f",
+        "category": "category 49 x x x x é",
+        "tvgId": "tvgId 109",
+        "stableId": "id-96",
+        "number": 4575,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 110",
+        "measured": {
+          "label": "label 6",
+          "fps": 30
+        }
+      },
+      "title": "title 111 x x x x",
+      "start": 1761928069000,
+      "end": 1761931669000
+    },
+    {
+      "channel": {
+        "id": "id-97",
+        "sourceId": 2,
+        "name": "name 108",
+        "logo": "/api/logo/00000000000000000000000000000062",
+        "category": "category 35 x x é",
+        "tvgId": "tvgId 112",
+        "stableId": "id-99",
+        "number": 4484,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 110",
+        "measured": {
+          "label": "label 13",
+          "fps": 25
+        }
+      },
+      "title": "title 113 x",
+      "start": 1761928069000,
+      "end": 1761931669000
+    },
+    {
+      "channel": {
+        "id": "id-100",
+        "sourceId": 2,
+        "name": "name 108",
+        "logo": "/api/logo/00000000000000000000000000000065",
+        "category": "category 3 x x x é",
+        "tvgId": "tvgId 114",
+        "stableId": "id-102",
+        "number": 4250,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 110",
+        "measured": {
+          "label": "label 13",
+          "fps": 30
+        }
+      },
+      "title": "title 111 x x x x",
+      "start": 1761928069000,
+      "end": 1761931669000
+    },
+    {
+      "channel": {
+        "id": "id-53",
+        "sourceId": 2,
+        "name": "name 55 x x x x",
+        "logo": "/api/logo/00000000000000000000000000000036",
+        "category": "category 49 x x x x é",
+        "tvgId": "tvgId 56 x x x x",
+        "stableId": "id-55",
+        "number": 4565,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 57 x x x",
+        "measured": {
+          "label": "label 6",
+          "fps": 30
+        }
+      },
+      "title": "title 115 x x x x x x x x x x x x x",
+      "start": 1761928069000,
+      "end": 1761929869000
+    },
+    {
+      "channel": {
+        "id": "id-103",
+        "sourceId": 2,
+        "name": "name 7 x",
+        "logo": "/api/logo/00000000000000000000000000000006",
+        "category": "category 49 x x x x é",
+        "tvgId": "tvgId 116",
+        "stableId": "id-104",
+        "number": 4576,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 9",
+        "measured": {
+          "label": "label 6",
+          "fps": 30
+        }
+      },
+      "title": "title 117 x x x",
+      "start": 1761928069000,
+      "end": 1761931669000
+    },
+    {
+      "channel": {
+        "id": "id-5",
+        "sourceId": 2,
+        "name": "name 7 x",
+        "logo": "/api/logo/00000000000000000000000000000006",
+        "category": "category 3 x x x é",
+        "tvgId": "tvgId 8 x",
+        "stableId": "id-7",
+        "number": 4249,
+        "quality": null,
+        "health": null,
+        "nameKey": "nameKey 9",
+        "measured": {
+          "label": "label 6",
+          "fps": 60
+        }
+      },
+      "title": "title 117 x x x",
+      "start": 1761928069000,
+      "end": 1761931669000
+    }
+  ],
+  "events": [],
+  "teams": [],
+  "recordings": []
+}
