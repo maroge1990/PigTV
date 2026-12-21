@@ -1,0 +1,113 @@
+From c9a59ff276c6f63f6be053005b3cb59ad2a167ed Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 11:33:28 +0000
+Subject: [PATCH 7/7] test: a build check that lists what the move changes in
+ build settings and packaging (restructure phase 2)
+
+Tools/build-check.sh <base> <head>: Release builds of both commits for the tvOS and iOS simulators; normalised effective
+build settings per target, the built app's file list, each bundle's Info.plist keys and entitlements; a diff per item
+for the move's review and evidence [R1-H2]. Review output, not a gate.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ Tools/build-check.sh     | 77 ++++++++++++++++++++++++++++++++++++++++
+ Tools/move-allowlist.txt |  1 +
+ 2 files changed, 78 insertions(+)
+ create mode 100644 Tools/build-check.sh
+
+diff --git a/Tools/build-check.sh b/Tools/build-check.sh
+new file mode 100644
+index 0000000..b80ccf5
+--- /dev/null
++++ b/Tools/build-check.sh
+@@ -0,0 +1,77 @@
++#!/bin/sh
++# Restructure phase 2 build check [R1-H2] (PigTV docs/specs/restructure-plan.md): what the move changes in how the app is
++# built and packaged, listed for review. Not a gate by itself: its output goes to the move's evidence.
++#
++#   sh Tools/build-check.sh <base> <head> [<out>]      (default out: build/build-check)
++#
++# For each commit (a clean worktree under <out>), for tvOS and iOS simulators, Release:
++#   - every target's effective build settings (xcodebuild -showBuildSettings), with paths, dates and build-product
++#     folders normalised;
++#   - the built PigTV.app (and PigTVTopShelf.appex): its file list (resources, frameworks, plug-ins), Info.plist keys,
++#     bundle IDs, entitlements (codesign -d --entitlements), deployment targets.
++# Then a unified diff of each (base vs head) into <out>/diff-*.txt and a summary line per file. Exit 0 always (review).
++set -eu
++cd "$(dirname "$0")/.."
++export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
++BASE="${1:?usage: build-check.sh <base> <head> [<out>]}"
++HEAD_REV="${2:?usage: build-check.sh <base> <head> [<out>]}"
++OUT="${3:-build/build-check}"
++rm -rf "$OUT"; mkdir -p "$OUT"
++OUT="$(cd "$OUT" && pwd)"
++
++capture() {
++    rev="$1"; label="$2"
++    tree="$OUT/$label/src"
++    mkdir -p "$OUT/$label"
++    git worktree add --detach "$tree" "$rev" >/dev/null 2>&1
++    for sdk in appletvsimulator iphonesimulator; do
++        case "$sdk" in appletvsimulator) dest="generic/platform=tvOS Simulator" ;; *) dest="generic/platform=iOS Simulator" ;; esac
++        dd="$OUT/$label/dd-$sdk"
++        (cd "$tree" && xcodebuild -project PigTV.xcodeproj -scheme PigTV -configuration Release -destination "$dest" \
++            -showBuildSettings -json 2>/dev/null) > "$OUT/$label/settings-$sdk.json" || true
++        /usr/bin/python3 - "$OUT/$label/settings-$sdk.json" "$tree" > "$OUT/$label/settings-$sdk.txt" <<'PY'
++import json, re, sys
++path, tree = sys.argv[1], sys.argv[2]
++try:
++    data = json.load(open(path))
++except Exception as e:
++    print("unreadable: %s" % e); sys.exit(0)
++skip = re.compile(r"(_DIR|_PATH|_ROOT|ROOT|TEMP|DERIVED|BUILD_DIR|OBJROOT|SYMROOT|DSTROOT|SRCROOT|PROJECT_FILE_PATH|LOCROOT|"
++                  r"_TIMESTAMP|UID|USER|HOME|SCRIPT_|DEVELOPMENT_LANGUAGE)$")
++for target in sorted(data, key=lambda t: t.get("target", "")):
++    name = target.get("target", "?")
++    for k, v in sorted(target.get("buildSettings", {}).items()):
++        if skip.search(k):
++            continue
++        v = v.replace(tree, "<src>")
++        v = re.sub(r"/Users/[^/ ]+", "<home>", v)
++        print("%s  %s = %s" % (name, k, v))
++PY
++        rm -f "$OUT/$label/settings-$sdk.json"
++        (cd "$tree" && xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -configuration Release -destination "$dest" \
++            -derivedDataPath "$dd" CODE_SIGNING_ALLOWED=YES build >/dev/null 2>&1) || echo "build failed: $label $sdk" >> "$OUT/$label/notes.txt"
++        app="$(ls -d "$dd"/Build/Products/Release-*/PigTV.app 2>/dev/null | head -1)"
++        if [ -n "$app" ]; then
++            (cd "$app" && find . -type f | sed 's|^\./||' | grep -v '_CodeSignature/\|\.car$' | sort) > "$OUT/$label/files-$sdk.txt"
++            { for b in "$app" "$app"/PlugIns/*.appex "$app"/Frameworks/*.framework; do
++                  [ -e "$b" ] || continue
++                  echo "== $(basename "$b")"
++                  plutil -convert json -o - "$b/Info.plist" 2>/dev/null | /usr/bin/python3 -c 'import json,sys; d=json.load(sys.stdin); [print("  %s = %s" % (k, json.dumps(d[k], sort_keys=True))) for k in sorted(d) if k not in ("DTPlatformBuild","DTSDKBuild","DTXcodeBuild","BuildMachineOSBuild")]'
++                  echo "  entitlements:"; codesign -d --entitlements - --xml "$b" 2>/dev/null | plutil -convert json -o - - 2>/dev/null | sed 's/^/    /'; echo
++              done; } > "$OUT/$label/bundles-$sdk.txt"
++        fi
++        rm -rf "$dd"
++    done
++    git worktree remove --force "$tree"
++}
++
++capture "$BASE" base
++capture "$HEAD_REV" head
++for f in "$OUT"/base/*.txt; do
++    name="$(basename "$f")"
++    if diff -u "$f" "$OUT/head/$name" > "$OUT/diff-$name"; then
++        echo "same      $name"; rm -f "$OUT/diff-$name"
++    else
++        echo "DIFFERS   $name ($(grep -c '^[-+][^-+]' "$OUT/diff-$name") lines): $OUT/diff-$name"
++    fi
++done
+diff --git a/Tools/move-allowlist.txt b/Tools/move-allowlist.txt
+index d9d16cd..938e95b 100644
+--- a/Tools/move-allowlist.txt
++++ b/Tools/move-allowlist.txt
+@@ -10,3 +10,4 @@ PigTVTests/SportCardTintTests.swift  Bundle(for: AppModel.self) -> Bundle.main (
+ Tools/move-check.py  this check
+ Tools/move-allowlist.txt  this list
+ Tools/move_check_test.py  this check's tests
++Tools/build-check.sh  the move's build check (review output, not a gate)
+-- 
+2.43.0
+

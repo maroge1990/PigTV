@@ -1,7 +1,7 @@
 From 6cf9bce27d013ffe7b9a01c6ddbbb28442187b32 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 11:25:32 +0000
-Subject: [PATCH 5/5] SPIKE: canImport(PigKit) in the checks the contract
+Subject: [PATCH 5/7] SPIKE: canImport(PigKit) in the checks the contract
  script also compiles
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

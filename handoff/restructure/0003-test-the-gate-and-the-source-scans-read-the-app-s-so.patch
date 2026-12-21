@@ -1,7 +1,7 @@
 From 8313fa166e4bbc37664999028adfa0212d7f538f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 11:24:01 +0000
-Subject: [PATCH 3/5] test: the gate and the source scans read the app's
+Subject: [PATCH 3/7] test: the gate and the source scans read the app's
  sources from either layout (restructure phase 2 gate inputs)
 
 The restructure's move (phase 2, PigTV docs/specs/restructure-plan.md [R2-H1][FC-1][OP-1][OP-2]) puts the app's code

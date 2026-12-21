@@ -1,7 +1,7 @@
 From e74d1db523be8cab20f9d0bbee6f91528caea8d2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 11:23:50 +0000
-Subject: [PATCH 2/5] test: the contract checks remove the build folder they
+Subject: [PATCH 2/7] test: the contract checks remove the build folder they
  make (#466)
 
 Tools/test-contracts.sh made its build folder with mktemp -d and never removed it, so every gate run (fast, push,
