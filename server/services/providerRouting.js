@@ -387,6 +387,10 @@ async function streamUrlFor({ sourceId, channelId, stableId = null, buildUnliste
             throw unresolved(UNRESOLVED.channel, FAILURE_TEXT.notInPlaylist(), 404, `Channel ${channelId} not found`);
         }
         const streamId = item ? item.item_id : bareChannelId(channelId);
+        // 1141: an id the list doesn't have goes into the address only when it is an id (one path segment)
+        if (!item && !/^[\w-]+$/.test(String(streamId))) {
+            throw unresolved(UNRESOLVED.channel, FAILURE_TEXT.notInPlaylist(), 404, 'Not a channel id');
+        }
         return xtreamApi.createFromSource(source).buildStreamUrl(streamId, 'live', 'ts');
     }
 
