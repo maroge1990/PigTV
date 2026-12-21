@@ -171,7 +171,7 @@ Each phase has entry and exit criteria. Each app build ends in a checkpoint Test
   in their own commit before the source move, resolving each input from **both** layouts (old `PigTV/` and
   `PigTVTests/`, and the new package folders) so the commit passes the full Mac gate on the old layout by itself and
   needs no further edit when the files move. [OP-1] Inputs are found by a search, not a fixed list: every use of
-  `SourceFiles.folder`, `#filePath` and literal `PigTV/` / `PigTVTests/` paths in tests and tools (about 40 today, e.g.
+  `SourceFiles.folder`, `#filePath` and literal `PigTV/` / `PigTVTests/` paths in tests and tools (about 85 files today, e.g.
   `BrandRulesTests` allowlist and file-count checks, `SportSpoilersTests`) is routed through one dual-layout resolver
   in this commit. [OP-2] The resolver requires exactly one match per file: a name found in both layouts, or in
   neither, fails, and `swiftFiles()` merges both roots; failing-before tests cover both cases. Inputs include: `Tools/test-contracts.sh` compiler inputs (today explicit `PigTV/*.swift` and
@@ -236,7 +236,9 @@ into its end-state target is its own commit with the source and build checks.
   digest** (`ghcr.io/maroge1990/pigtv@sha256:...`, or an immutable SHA tag verified to resolve to it), set in the
   Unraid template instead of `:latest`; the running digest is checked before the release is accepted. No `:latest`
   deploys during the restructure: [OP-3] this overrides Mark's D-58 choice, so it is OPEN decision 9 for him (the
-  plan's recommendation); if he keeps `:latest`, phase 5 releases are not considered rehearsed. [OP-4] Phase 0 rehearses
+  plan's recommendation); decided before phase 5 starts. If he keeps `:latest`, a
+  release is accepted only once the running digest after his Force Update is verified equal to the rehearsed candidate
+  digest (residual risk: a newer image could start first; then roll back to the retained digest). [OP-4] Phase 0 rehearses
   on the Unraid rig: pasting a digest into the template, starting it, and rolling back to the previous digest. The previous digest is kept for rollback until the next release is accepted.
 - **[R1-M6] Web equivalence:** baseline (reference) vs candidate browser journeys on the fake-provider rig (launch,
   sign-in, Guide, playback, recording actions) comparing screenshots and console errors, plus a reload with the
@@ -244,7 +246,7 @@ into its end-state target is its own commit with the source and build checks.
 
 ### Phase 6: close (1 day)
 **Freeze exit checklist [R2-M4]:** every phase 4 area accepted; every phase 5 server release accepted on its
-rehearsed digest; web equivalence passed; selector cutover accepted, or the coverage-map gate kept in service with its tools (never removed without an
+rehearsed digest (deployed by digest, or under `:latest` verified equal after the update, per decision 9); web equivalence passed; selector cutover accepted, or the coverage-map gate kept in service with its tools (never removed without an
 accepted cutover); generated-client
 adoption complete or explicitly left on the old transport; docs and decisions recorded. The freeze lifts only when all
 are ticked.
