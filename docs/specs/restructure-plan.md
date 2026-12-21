@@ -408,8 +408,8 @@ batch. The brief names which applies; the coordinator tells Mark before a review
    host, Linux where Foundation-only); it is promoted to blocking only after 20 consecutive runs with no failure the
    Mac didn't also see. Phase 0's Actions trial is dropped; the timeline assumes one lane.
 4. DECIDED 21 Dec 08:03Z (Mark): full TypeScript, by domain, via Node type stripping (pilot first).
-5. Minimum OS: keep iOS 17 / tvOS 26.5, or raise iOS to 18 (simpler Observation and navigation; depends on his
-   devices). Recommended: raise only if every household iPhone/iPad runs 18+.
+5. DECIDED 21 Dec 08:06Z (Mark): minimum iOS/iPadOS raised to 26.5, same as tvOS. Applied at the move (phase 2);
+   `#available`/`#if` branches for older iOS go in the phase 0b sweep or with the move's build-settings check.
 6. TestFlight route during the restructure (Mac first, Cloud fallback; offered).
 7. Live smoke: recordings and page loads only (recommended), or add the server smoke admission mode later for a live
    play.
