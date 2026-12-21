@@ -1452,6 +1452,11 @@ test('#377: a schedule ESPN fails to answer, or answers without the games ahead,
         await ask(farId, soon).catch(() => null);
         await new Promise(r => setTimeout(r, 20));
         assert.equal((await ask(farId, soon))?.id, farId);
+        // Codex round 1: an hour on, ESPN fails again: the old answer still finds what it lists, and refuses nothing
+        mod.fetcher.get = async () => ({ ok: false, error: 'HTTP 503' });
+        const late = soon + 2 * 3600000;
+        assert.equal((await ask(farId, late))?.id, farId);
+        await assert.rejects(ask('espn:soccer/eng.1:7499', late), pending, 'a stale answer is no "not listed"');
         // everything read in full: not listed is not listed, also beside a follow no roster holds
         assert.equal(await ask('espn:soccer/eng.1:7499', soon, ['Arsenal', 'Nobody Rovers']), null);
     } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }

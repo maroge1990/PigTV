@@ -36,6 +36,8 @@ brings them back.
 Rolling back below server 3.8.0 drops game rules made from a team schedule for games not yet in the catalogue (Record on a
 banner game weeks ahead), and the older server refuses to make them again. Before rolling back, list them:
 `docker exec PigTV node -e "const d=new (require('better-sqlite3'))('/app/data/content.db',{readonly:true});console.table(d.prepare(\"SELECT id,game_id,match,datetime(game_start/1000,'unixepoch') AS start FROM recording_rules WHERE kind='game' AND game_start IS NOT NULL\").all())"`.
+Rolling back below server 3.16.2 drops the rule of a postponed game (36 h after its old date, as before 3.16.2), and going forward again does
+not bring it back: list them first with the same command, `game_start IS NOT NULL` replaced by `postponed_at IS NOT NULL`, and Record those games again afterwards.
 Back on 3.8.0 or later, press Record on each again. On the older server, Record on each only once its game is on the Sport page
 (the catalogue holds it, a week or so ahead).
 

@@ -511,6 +511,27 @@ async function cancelScheduled(id, { cancelOnly = false } = {}) {
         if (marked) scheduledDb.setCancelling(id, false);
     }
 }
+
+/**
+ * #377: a rule's booking, not started, whose game is off (recordingRules): cancelled, no longer the rule's, and every rule's
+ * hit on it cleared (no viewer cancelled it), so the new date is booked afresh. One transaction (Codex round 1): a
+ * restart between a cancel and its clean-up would leave it looking like a viewer's no to the game. -> whether it was
+ */
+function cancelOffBooking(id, ruleId) {
+    const row = getDb().transaction(() => {
+        const live = stillPending(id);
+        if (!live || live.rule_id !== ruleId) return null;
+        getDb().prepare("UPDATE scheduled_recordings SET status = 'cancelled', rule_id = NULL WHERE id = ?").run(id);
+        getDb().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(id);
+        getDb().prepare('DELETE FROM recording_rule_hits WHERE schedule_id = ?').run(id);
+        return live;
+    })();
+    if (!row) return false;
+    coordinator.clearPrompt(id);
+    console.log(`[Recordings] Schedule #${id} "${row.title}" (${row.channel_name || '?'}): ${row.status} -> cancelled: rule #${ruleId}'s game is off`);
+    return true;
+}
+
 async function cancelMarked(id, schedule) {
 
     if (schedule.status === 'recording' && active.has(id)) {
@@ -725,6 +746,11 @@ function startStillWanted(schedule, owner) {
     // The stable identity too (Codex sign-off, high): a sync can hand A's pos_N to B, so a move to B can keep the item.
     if (movedFrom(now, schedule)) {
         console.log(`[Recordings] Schedule #${schedule.id}: moved while it got ready; started again from the new channel`);
+        return false;
+    }
+    // #377 (Codex round 1, high): its game was postponed while it got ready: the next tick cancels it (checkOffGames)
+    if (require('./recordingRules').offBooking(now)) {
+        console.log(`[Recordings] Schedule #${schedule.id}: its game was called off while it got ready; not started`);
         return false;
     }
     // 0445 (Codex 0444 round 1, high): its start-early was cut while it got ready (editScheduled), so it is not due yet.
@@ -1440,7 +1466,7 @@ async function tick() {
 
         // #377: a rule's booking of a game now postponed or cancelled goes first: never started at the old time, nor
         // holding back a recording it clashes with
-        try { await require('./recordingRules').cancelOffBookings(); } catch (err) { console.warn('[Recordings] Called-off games not checked:', err.message); }
+        try { require('./recordingRules').checkOffGames(); } catch (err) { console.warn('[Recordings] Called-off games not checked:', err.message); }
 
         const due = scheduledDb.findDueToStart(now);
         // #12 (D-42): who wins each clash, once per tick (only when something is due).
@@ -1672,6 +1698,7 @@ module.exports = {
     chooseScheduled,
     editScheduled,
     moveScheduled,
+    cancelOffBooking,
     listActive,
     withChannelLogo,
     withImage,
