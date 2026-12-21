@@ -33,22 +33,28 @@ test('server TypeScript is .mts only: one module format, never left to detection
     assert.deepEqual(tsModules.filter((f) => !f.endsWith('.mts')).map((f) => path.relative(ROOT, f)), []);
 });
 
-// A worker or child entry point (a file some server module require.resolve()s or import.meta.resolve()s) may need its
-// launch context (workerData, an IPC channel) at load, so it is only parsed with --check here; its own tests launch it.
-// The literal first argument, whatever follows it (options, a trailing comma) and with comments before it.
-const RESOLVE = /(?:require|import\.meta)\.resolve\(\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)\s*)*['"`](\.[^'"`]+)['"`]/g;
-const resolvedFrom = (file, text) => [...text.matchAll(RESOLVE)].map((m) => path.join(path.dirname(file), m[1]));
-const entryPoints = new Set(walk(SERVER).filter((f) => /\.(js|mts)$/.test(f))
-    .flatMap((f) => resolvedFrom(f, fs.readFileSync(f, 'utf8'))));
+// A worker or child entry point may need its launch context (workerData, an IPC channel) at load, so it is only parsed
+// with --check here; its own tests launch it. Entry points are known by name, not by parsing their callers: every one
+// is called <name>Worker or <name>Child (all of today's are), and only those skip the load check. A worker named
+// otherwise fails the load check loudly (rename it); a library cannot be downgraded to a syntax check by accident.
+const ENTRY = /(Worker|Child)\.mts$/;
+const isEntry = (f) => ENTRY.test(f);
 
-test('a worker entry is recognised however its resolve() call is written', () => {
-    const forms = ["require.resolve('./w.mts')", 'require.resolve(\n    "./w.mts",\n)', "require.resolve('./w.mts', { paths: [x] })",
-        "import.meta.resolve(/* the worker */ './w.mts')", 'require.resolve(// the worker\n`./w.mts`)'];
-    for (const form of forms) assert.deepEqual(resolvedFrom(path.join(SERVER, 'services/a.js'), form), [path.join(SERVER, 'services/w.mts')], form);
+test('every worker and child entry point the server starts is named <name>Worker or <name>Child', () => {
+    // What a module hands to new Worker()/fork()/spawn(), it require.resolve()s (test/app-root.test.js): a check on the
+    // callers as they are written today, so the naming rule holds for every entry point there is.
+    for (const f of walk(SERVER).filter((x) => /\.(js|mts)$/.test(x))) {
+        const text = fs.readFileSync(f, 'utf8');
+        for (const m of text.matchAll(/(?:require|import\.meta)\.resolve\(\s*['"](\.\/[\w.-]+)['"]/g)) {
+            const target = path.join(path.dirname(f), m[1]);
+            if (!target.startsWith(SERVER)) continue;
+            assert.match(path.basename(target), /(Worker|Child)\.(js|mts)$/, `${path.relative(ROOT, f)} starts ${m[1]}`);
+        }
+    }
 });
 
 test('every server TypeScript library module loads from CommonJS with no warning', () => {
-    const libraries = tsModules.filter((f) => !entryPoints.has(f));
+    const libraries = tsModules.filter((f) => !isEntry(f));
     const script = `for (const f of JSON.parse(process.argv[1])) require(f);`;
     const run = spawnSync(process.execPath, ['-e', script, JSON.stringify(libraries)], { cwd: ROOT, encoding: 'utf8' });
     assert.equal(run.status, 0, run.stderr);
@@ -56,7 +62,7 @@ test('every server TypeScript library module loads from CommonJS with no warning
 });
 
 test('every server TypeScript worker or child entry point parses with no warning', () => {
-    for (const f of tsModules.filter((x) => entryPoints.has(x))) {
+    for (const f of tsModules.filter(isEntry)) {
         const run = spawnSync(process.execPath, ['--check', f], { cwd: ROOT, encoding: 'utf8' });
         assert.equal(run.status, 0, `${path.relative(ROOT, f)}: ${run.stderr}`);
         assert.equal(run.stderr, '', path.relative(ROOT, f));

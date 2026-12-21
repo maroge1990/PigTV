@@ -26,8 +26,9 @@ pilot module is `server/services/textFold.mts` (pure, ten requirers, loaded in t
 - **Strict type check, no emit:** `npm run typecheck` (`tsc -p tsconfig.json`): `strict`, `noUncheckedIndexedAccess`,
   `exactOptionalPropertyTypes`, `module: nodenext`. TypeScript and `@types/node` are pinned exactly (dev dependencies;
   the image installs none). `test/typescript.test.js` runs it, checks every server TypeScript module is `.mts`, that each
-  library module loads from CommonJS with nothing on stderr (a worker or child entry point, one some module
-  `require.resolve()`s, is only parsed with `node --check`: it may need `workerData` at load), and the pins. The image's
+  library module loads from CommonJS with nothing on stderr, and the pins. **A worker or child entry point is named
+  `<name>Worker` or `<name>Child`** (every one today is; the test checks each `require.resolve`d target): it may need
+  `workerData` at load, so it is only parsed with `node --check`. The image's
   test run skips `tsc` (`--omit=dev`), so `docker-publish.yml` runs `npm run typecheck` before it builds the image.
 - **Tooling that walks `server/`** counts `.mts` (`module-boundaries`, `ci-test-plan`, `guide-index`, `verify-build.sh`'s
   must-not-return greps) and follows `import … from` as well as `require`. `module-boundaries` names modules by id
