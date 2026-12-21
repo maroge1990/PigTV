@@ -30,9 +30,8 @@ earlier build inserts into positionally, so a rollback from those builds loses t
 Rolling back below server 3.16.1 within 24 h of a password change: the older build knows only browser sign-ins' own 24 h
 expiry, not the change (paired devices stay revoked). Roll back once 24 h have passed since the change; if it can't wait,
 stop the container and move `data/auth-secret` aside first (or set a new `JWT_SECRET`): everyone signs in and pairs again.
-Older builds also can't give a logo waiting to be listed its address back (its larger sizes stay missing). Just before the
-rollback, drop those rows, and the older build lists them afresh:
-`docker exec PigTV node -e "const d=new (require('better-sqlite3'))('/app/data/content.db');console.log(d.prepare(\"DELETE FROM logo_cache WHERE url=''\").run().changes)"`
+Larger sizes of a few older logos can stay missing on the older build; the usual size still works, and 3.16.1 or later
+brings them back.
 
 Rolling back below server 3.8.0 drops game rules made from a team schedule for games not yet in the catalogue (Record on a
 banner game weeks ahead), and the older server refuses to make them again. Before rolling back, list them:
