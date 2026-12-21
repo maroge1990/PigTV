@@ -101,7 +101,7 @@ test('Record on the second channel opens the record page on it and records it th
     await h.settle();
     const sent = h.calls.find(c => c[0] === 'schedule')[1];
     const g = h.f.games.find(x => x.id === 'nxt');
-    assert.deepEqual(plain(sent), { sourceId: 2, channelItemId: '505', channelName: 'Kayo 5', title: 'Newcastle v Tottenham',
+    assert.deepEqual(plain(sent), { sourceId: 2, channelItemId: '505', stableId: 'k5', channelName: 'Kayo 5', title: 'Newcastle v Tottenham',
         programStart: g.start + H, programEnd: g.start + 3 * H, gameId: 'nxt' }, 'that channel, on its own airing, linked to the game (ESPN\'s end)');
     assert.equal(h.dialog(), null);
     assert.match(h.b.context.toasts.at(-1)[0], /^Set to record on Kayo 5: Newcastle v Tottenham\.$/);

@@ -51,6 +51,31 @@ test('a recording in progress says Recording now', async () => {
     assert.match(html, /epg-rec-mark recording-now"[^>]*aria-label="Recording now"/);
 });
 
+test('after a reorder the mark follows the channel, not the list position', () => {
+    const { guide, document } = browser([]);
+    const news = { ...channel, stableId: 's1' }, moved = { id: 'pos_9', sourceId: 1, name: 'Seven', stableId: 's7' };
+    guide.schedules = [row({ channel_stable_id: 's7' })]; // booked on Seven while it was at pos_4, where ABC is now
+    const draw = (c) => guide.renderProgrammes([prog('Derby', at)], new Date(at - HOUR), new Date(at + HOUR), c);
+    assert.doesNotMatch(draw(news), /epg-rec-mark/, 'the channel now at that position is not being recorded');
+    assert.match(draw(moved), /epg-rec-mark/);
+    assert.match(draw(moved), /data-stable-id="s7"/);
+    // The marks put right in place, and the menu's Cancel, go by the same rule.
+    guide.container = document.createElement('div');
+    for (const c of [news, moved]) {
+        const cell = document.createElement('div'), title = document.createElement('div');
+        cell.className = 'epg-program'; title.className = 'epg-program-title'; cell.setAttribute('data-start', new Date(at).toISOString());
+        cell.dataset = { sourceId: '1', channelId: c.id, stableId: c.stableId, title: 'Derby', start: new Date(at).toISOString() };
+        cell.appendChild(title); guide.container.appendChild(cell);
+    }
+    guide.syncRecordingMarks();
+    assert.deepEqual([...guide.container.querySelectorAll('.epg-program-title')].map(t => /epg-rec-mark/.test(t.innerHTML)), [false, true]);
+    // A row from before channels had an identity, and a channel without one: by position, as before.
+    guide.schedules = [row()];
+    assert.match(draw(news), /epg-rec-mark/);
+    guide.schedules = [row({ channel_stable_id: 's7' })];
+    assert.doesNotMatch(draw(channel), /epg-rec-mark/);
+});
+
 test('a programme is told apart by channel and start, not by title', () => {
     const { guide } = browser([]);
     guide.schedules = [row({ source_id: 2 }), row({ id: 12, channel_item_id: 'pos_9' })];

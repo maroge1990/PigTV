@@ -11,7 +11,7 @@ const { FakeEvent } = require('./helpers/fakeDom');
 // only), and an Audio button appears only when the stream has more than one audio track.
 // The real VideoPlayer script, built by its constructor over the fake DOM (helpers/livePlayer).
 
-const SEVEN = { id: '7', sourceId: 1, name: 'Seven News', tvgLogo: 'https://logos.example/7.png' };
+const SEVEN = { id: '7', sourceId: 1, stableId: 's7', name: 'Seven News', tvgLogo: 'https://logos.example/7.png' };
 const NINE = { id: '9', sourceId: 1, name: 'Nine' };
 
 function actionsDom(document, { container, controls, el }) {
@@ -105,7 +105,7 @@ test('Record schedules the programme on air now with the Guide\'s call (default 
     await h.clock.flush();
     assert.equal(h.scheduled.length, 1);
     assert.deepEqual({ ...h.scheduled[0] }, {
-        sourceId: 1, channelItemId: '7', channelName: 'Seven News', channelLogo: 'https://logos.example/7.png',
+        sourceId: 1, channelItemId: '7', stableId: 's7', channelName: 'Seven News', channelLogo: 'https://logos.example/7.png',
         title: 'Footy', description: 'Round 1', programStart: footy.startMs, programEnd: footy.stopMs
     });
     assert.equal(h.notice().textContent, 'Recording scheduled: Footy');

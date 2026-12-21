@@ -767,7 +767,7 @@ class SportsPage {
         if (this.cancellingRow(g, { c: ev.channel, start: ev.start, end: ev.end }, Array.isArray(listed) ? listed : [])) { UI.toast(SportsPage.CANCELLING); return; }
         try {
             const c = ev.channel;
-            const made = await API.recordings.schedule({ sourceId: Number(c.sourceId), channelItemId: c.id, channelName: c.name,
+            const made = await API.recordings.schedule({ sourceId: Number(c.sourceId), channelItemId: c.id, ...(c.stableId ? { stableId: c.stableId } : {}), channelName: c.name,
                 title: g.title, programStart: ev.start, programEnd: ev.end, ...(SportsPage.gameIdOf(g) ? { gameId: SportsPage.gameIdOf(g) } : {}) });
             const clash = Array.isArray(made?.conflictsWith) && made.conflictsWith.length;
             UI.toast(SportsPage.already(made) || (clash ? `Set to record. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : `Set to record: ${g.title}.`));
@@ -1741,7 +1741,7 @@ class SportsPage {
             return body ? 'This game was already set to record, so your changes went to that recording.' : 'This game is already set to record.';
         }
         const c = a.c, sent = SportsPage.airingId(st, st.airings.indexOf(a));
-        const made = await failing('The recording could not be scheduled.', () => API.recordings.schedule({ sourceId: Number(c.sourceId), channelItemId: c.id,
+        const made = await failing('The recording could not be scheduled.', () => API.recordings.schedule({ sourceId: Number(c.sourceId), channelItemId: c.id, ...(c.stableId ? { stableId: c.stableId } : {}),
             channelName: c.name, title: g.title, programStart: a.start, programEnd: a.end, ...pad, ...(SportsPage.gameIdOf(g) ? { gameId: SportsPage.gameIdOf(g) } : {}) })
             .catch((err) => { if (err && typeof err === 'object') err.airing = sent; throw err; }));
         const already = SportsPage.already(made);

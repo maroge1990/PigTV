@@ -61,7 +61,7 @@ test('Formula 1\'s session plays, waits and records as a game on its channel\'s 
     const race = p.game('f1s:race');
     assert.equal(race.title, 'Mexico City GP · Race');
     await p.record('f1s:race');
-    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ sourceId: 1, channelItemId: '506', channelName: 'Fox Sports 506', title: 'Mexico City GP · Race',
+    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ sourceId: 1, channelItemId: '506', stableId: 'f', channelName: 'Fox Sports 506', title: 'Mexico City GP · Race',
         programStart: NOW + 6 * D - 600000, programEnd: NOW + 6 * D + 2 * H }]);
     assert.equal(p.game('f1s:practice 1').status, 'finished');
 });

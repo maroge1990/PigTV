@@ -118,7 +118,7 @@ function hasFreeSpace(dir, minGB, factor = 1) {
 async function scheduleFromProgram({
     sourceId, channelItemId, channelName, channelLogo: channelLogoUrl,
     title, description, programStart, programEnd,
-    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null
+    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null
 }) {
     if (!sourceId || !channelItemId) throw new Error('sourceId and channelItemId are required');
     // Store the bare item_id, not the client's composite m3u_<source>_<item>
@@ -143,6 +143,14 @@ async function scheduleFromProgram({
         // airing: an active schedule of the game whose airing overlaps this one (a Test's next day is its own).
         const sameGame = validGameId(gameId) ? scheduledDb.findActiveByGame(gameId, programStart, programEnd) : null;
         if (sameGame) return { ...sameGame, alreadyScheduled: true };
+
+        // `listedAs`: the channel's stable id as the client listed it: a sync since may have put it at another position
+        // and another channel at its old one, so the identity decides (as moveScheduled); gone, nothing is made.
+        if (listedAs) {
+            const listed = require('./providerRouting').channelRow(sourceId, null, listedAs);
+            if (!listed) throw Object.assign(new Error(`${channelName || 'That channel'} is no longer in the channel list, so it can't be recorded.`), { status: 409, code: 'channel_gone' });
+            channelItemId = String(listed.item_id);
+        }
 
         // One schedule per programme - unless the caller says that one is not this programme's
         // (`exclude`: recordingRules, another episode's schedule in the same slot; 0269).
