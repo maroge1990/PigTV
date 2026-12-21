@@ -1083,18 +1083,18 @@ class EpgGuide {
 
     /**
      * One stream can be listed twice under different guide ids, so its two rows show different programmes at one time: whether
-     * `row`, a booking on that stream, is for the programme `title` of the listing `channelId`. The programme it names
-     * decides, then the listing it was made on; when neither says, it is not (no mark, so no Cancel on a guess).
+     * `row`, a booking on that stream, is for the programme `title` of the listing `channelId`. The programme it names decides
+     * when only one listing has it, else the listing it was made on; when neither says, it is not (no Cancel on a guess).
      */
     bookedHere(row, channelId, title) {
-        if (String(row.title || '') === String(title || '')) return true;
-        const start = Number(row.program_start);
-        const rivals = ((this.byIdentity && this.byIdentity.get(`${row.source_id}:${row.channel_stable_id}`)) || [])
-            .filter((l) => String(l.id) !== String(channelId))
-            .map((l) => (l.programmes || []).find((p) => Math.abs(p.startMs - start) < 60000))
-            .filter((p) => p && String(p.title || '') !== String(title || ''));
-        if (!rivals.length) return true;
-        return String(row.channel_item_id) === String(channelId) && !rivals.some((p) => String(p.title || '') === String(row.title || ''));
+        const listings = (this.byIdentity && this.byIdentity.get(`${row.source_id}:${row.channel_stable_id}`)) || [];
+        const mine = listings.find((l) => String(l.id) === String(channelId));
+        const others = listings.filter((l) => l !== mine && (!mine || (l.tvgId || null) !== (mine.tvgId || null)))
+            .map((l) => (l.programmes || []).find((p) => Math.abs(p.startMs - Number(row.program_start)) < 60000)).filter(Boolean);
+        if (!others.length) return true;
+        const names = (t) => String(t || '') === String(row.title || '');
+        const here = names(title), elsewhere = others.some((p) => names(p.title));
+        return here !== elsewhere ? here : String(row.channel_item_id) === String(channelId);
     }
 
     /** Read the recordings that are scheduled or running (a failure keeps what was known). */
@@ -1190,14 +1190,14 @@ class EpgGuide {
                     return;
                 }
                 // Moved to another channel or airing since this menu opened (it keeps its id): not this programme's to cancel.
-                if (await this.loadSchedules()) {
-                    const row = this.schedules.find((r) => r.id === scheduled.id);
-                    if (row && !this.isBooking(row, data.sourceId, data.channelId, start.getTime(), data.stableId, data.title)) {
-                        this.syncRecordingMarks?.();
-                        close();
-                        UI.toast(`${data.title} is no longer set to record here, so nothing was cancelled.`);
-                        return;
-                    }
+                // Not known (the read failed): nothing is sent, and the menu stays to try again. Gone from the list: the server says it ended.
+                if (!await this.loadSchedules()) { UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
+                const row = this.schedules.find((r) => r.id === scheduled.id);
+                if (row && !this.isBooking(row, data.sourceId, data.channelId, start.getTime(), data.stableId, data.title)) {
+                    this.syncRecordingMarks?.();
+                    close();
+                    UI.toast(`${data.title} is no longer set to record here, so nothing was cancelled.`);
+                    return;
                 }
                 try {
                     await API.recordings.cancelScheduled(scheduled.id);
