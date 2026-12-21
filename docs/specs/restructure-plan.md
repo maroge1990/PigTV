@@ -1,9 +1,9 @@
 # PigTV platform restructure: plan (draft for review, 21 Dec 2026)
 
-Status: revision 3 after Codex rounds 1 and 2 (handoff/restructure-plan-codex-r1.md, -r2.md). Round 1 fixes are tagged
+Status: revision 3 after Codex rounds 1 and 2 (docs/evidence/2026-12-21-restructure-plan/codex-r1.md, -r2.md). Round 1 fixes are tagged
 [R1-Hn]/[R1-Mn], round 2 fixes [R2-Hn]/[R2-Mn] (R2-H1..H5, R2-M1..M4 in the order of round 2's new findings). Revision 4
-answers the fix check (handoff/restructure-plan-codex-fixcheck.md), tagged [FC-1]..[FC-3]; an independent Opus reviewer
-checked it (no high left) and its mediums are fixed in revision 5, tagged [OP-1]..[OP-5]. Owner decisions are marked DECIDED; open ones are marked OPEN.
+answers the fix check (docs/evidence/2026-12-21-restructure-plan/codex-fixcheck.md), tagged [FC-1]..[FC-3]; an independent Opus reviewer
+checked it (no high left) and its mediums are fixed in revision 5, tagged [OP-1]..[OP-5]. Owner decisions are marked DECIDED; all nine were decided on 21 Dec.
 Scope: both repos (`maroge1990/PigTV` server + web, `maroge1990/PigTV-Swift` Apple app).
 
 ## 1. Goal and ground rules
@@ -158,8 +158,6 @@ Each phase has entry and exit criteria. Each app build ends in a checkpoint Test
 - **[R1-M4] Measure one full checkpoint** on the Mac lane: clean full runs, archive, upload, processing, device check;
   re-estimate section 5 from it.
 - Private captures and synthetic fixtures (section 6.1).
-- **GitHub Actions macOS trial** (OPEN decision 3): a workflow on PigTV-Swift that builds and runs unit tests and one
-  UI suite per simulator. Measures time and checks the runner has the tvOS 26.5 SDK.
 
 ### Phase 0b: dead-weight sweep, before the move (2-3 days, mostly parallel; Mark asked 21 Dec 08:01Z)
 Nothing dead is carried into the new structure. Each kind is its own commit, each keeps the gate green, and the
@@ -277,7 +275,7 @@ decision 9; D-58 applies again), with the running image checked. The freeze lift
   gate and its tools in service (map re-recorded for the package paths), and shadowing continues after the freeze
   until the criteria pass. Update `AGENTS.md`, `ARCHITECTURE.md`,
   `TESTING.md`, `CLIENT-CONTRACT.md`, `DECISIONS.md` (new D-numbers for each decision here), `ROADMAP.md`.
-- App version: 2.0.0 for the first TestFlight after the move (OPEN: or keep minor bumps; wire format unchanged).
+- App version: the closing build is 2.0.0 (decision 8); checkpoints before it are 1.22.0 onwards.
 - Feature freeze lifts; parked findings and iPhone parity resume on the new structure.
 
 ### Phase 7: switch the repos to private (after the heavy testing; Mark, 21 Dec 07:57Z)
@@ -352,15 +350,12 @@ Control drop-outs.
 
 ## 7. CI, gates and releases
 - **App gate:** Mac `changed` gate (coverage map) until the selector cutover is accepted (phase 3/6), then
-  package-graph selection. If the Actions trial passes (OPEN
-  decision 3), PR-style checks move to GitHub's free macOS runners (public repo) running the three simulators in
-  parallel, and the MacBook keeps the push gate, the live smoke and uploads. A Mac mini (16-24 GB) only if the trial
-  fails.
+  package-graph selection. The MacBook is the only app gate (decision 3); an optional non-blocking GitHub lane for
+  simulator-free package tests may follow phase 3. No Mac mini now.
 - **Server gate:** unchanged (MacBook gate + GitHub CI), plus `tsc --noEmit` and the spec validation.
-- **TestFlight route:** OPEN (offered to Mark): Mac upload (`pigtv-testflight`) by default, Xcode Cloud as fallback,
-  to save the monthly quota. [R1-M4] Today's policy is Cloud first, and a Mac upload needs the ~45-min `all` tier on
-  the exact commit; whichever route is chosen is validated in the phase 0 checkpoint measurement and written into
-  PigTV-Swift `AGENTS.md`.
+- **TestFlight route (decision 6):** Mac upload (`pigtv-testflight`) first, Xcode Cloud as backup. [R1-M4] A Mac
+  upload needs the ~45-min `all` tier on the exact commit; the route is validated in the phase 0 checkpoint
+  measurement and written into PigTV-Swift `AGENTS.md` (replacing today's Cloud-first policy for the restructure).
 - Push hook and `.gate-log` rules stay as they are.
 
 ## 8. Reviews during the restructure (DECIDED, Mark 21 Dec)
@@ -417,7 +412,8 @@ batch. The brief names which applies; the coordinator tells Mark before a review
    (section 6.2) is built, Codex-reviewed (playback/admission trigger) and released by digest. Built in the server lane
    as its own release (target: before phase 4's first checkpoint). Until it lands the smoke is recordings + page loads.
    Mark's standing OK for one live play per candidate is confirmed in one line when the mode ships.
-8. App version for the post-move build (2.0.0 recommended).
+8. DECIDED 21 Dec 08:09Z (Mark): checkpoint builds keep normal minor bumps (1.22.0, 1.23.0, ...); **2.0.0 is the
+   final build that completes the restructure**.
 9. DECIDED 21 Dec 08:05Z (Mark): server deploys during the restructure by the exact rehearsed image ID (digest) only,
    no `:latest` (overrides D-58 for the restructure; Claude gives the exact string per release, Mark pastes it in the
    Unraid template). Mark's condition (08:05Z): Unraid goes back to `:latest` when the restructure is complete (phase 6 exit item).
