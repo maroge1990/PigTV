@@ -410,7 +410,9 @@ batch. The brief names which applies; the coordinator tells Mark before a review
 4. DECIDED 21 Dec 08:03Z (Mark): full TypeScript, by domain, via Node type stripping (pilot first).
 5. DECIDED 21 Dec 08:06Z (Mark): minimum iOS/iPadOS raised to 26.5, same as tvOS. Applied at the move (phase 2);
    `#available`/`#if` branches for older iOS go in the phase 0b sweep or with the move's build-settings check.
-6. TestFlight route during the restructure (Mac first, Cloud fallback; offered).
+6. DECIDED 21 Dec 08:07Z (Mark): TestFlight uploads from the Mac first (gate-checked `pigtv-testflight`, needs the
+   `all` tier on the exact commit, ~65 min of Mac lane per upload), Xcode Cloud as the backup. Section 5 counts ~8
+   uploads against the Mac lane.
 7. Live smoke: recordings and page loads only (recommended), or add the server smoke admission mode later for a live
    play.
 8. App version for the post-move build (2.0.0 recommended).
