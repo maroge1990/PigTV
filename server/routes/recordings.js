@@ -462,6 +462,9 @@ router.use(requireAuth);
 // --- Scheduling -------------------------------------------------------
 
 // Schedule a recording from an EPG program
+const SYNCING = 'The channel list is being updated. Try again in a moment.';
+const syncing = (body) => require('../services/syncService').isSyncing(body && body.sourceId);
+
 router.post('/schedule', async (req, res) => {
     try {
         const {
@@ -502,6 +505,8 @@ router.post('/schedule', async (req, res) => {
         // #329: a game already set to record answers 200 with that schedule and `alreadyScheduled: true` (nothing made).
         res.status(schedule.alreadyScheduled ? 200 : 201).json(listed && listed.conflictsWith ? { ...answer, conflictsWith: listed.conflictsWith } : answer);
     } catch (err) {
+        // A sync writes its list in batches, so a channel can be missing for a moment: that is "try again", not "gone"
+        if (err.code === 'channel_gone' && syncing(req.body)) return res.status(503).set('Retry-After', '10').json({ error: SYNCING });
         // #347 (C-M): refused, nothing made: `cancelling` (this airing's recording is still stopping) or `channel_gone`
         if (err.status === 409 && err.code) return res.status(409).json({ error: err.message, code: err.code, scheduleId: err.scheduleId });
         console.error('[Recordings] Schedule error:', err);
@@ -947,6 +952,7 @@ router.post('/rules', async (req, res) => {
             }
         }
         const result = rules.create(body, req.user?.id ?? null, { scheduled });
+        if (result.error && body.stableId && syncing(body)) return res.status(503).set('Retry-After', '10').json({ error: SYNCING });
         if (result.error) return res.status(400).json({ error: result.error });
         // Acted on at once, so the answer can say what it scheduled.
         const made = await rules.evaluate({ fresh: true }); // 1.6.1 A7: one that reads this rule

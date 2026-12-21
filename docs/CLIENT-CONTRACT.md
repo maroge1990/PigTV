@@ -572,7 +572,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   and answers 409 with `{error}`, nothing changed, when it is no longer in the lineup; absent, `channelItemId` as before.
   A `stableId` that is not a non-empty string is a 400. The web sends it when the channel has one; Apple 1.6.2 sends stableId.
   Since 1154 (additive) `POST /recordings/schedule` takes the same optional `stableId`, with the same 400; a channel no longer in
-  the lineup is a 409 `{error, code: "channel_gone"}` and nothing is made. Before, it was ignored and `channelItemId` decided.
+  the lineup is a 409 `{error, code: "channel_gone"}` and nothing is made (503 with `Retry-After` while that playlist is
+  syncing, for a series rule too: try again). Before, it was ignored and `channelItemId` decided.
   Since 1080 a target airing whose `programEnd` is already past is a 409 ("That airing has already ended. It still records
   on <channel>."), nothing changed.
 - C-M since 0439 (#207): a keyword `sport` rule records the best channel whose own airing (C-I channel `start`/`end`)
