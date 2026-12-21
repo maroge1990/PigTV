@@ -1,0 +1,43 @@
+From 129eecfcee121c9f859149fd168cf6f161bd6cdf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 13:07:11 +0000
+Subject: [PATCH] test: gate inputs, a source folder that lists but cannot be
+ searched fails (restructure phase 2)
+
+Codex fix check 2 kept H2 open for a 0444 root; the independent Opus reviewer rated it low (needs a hand chmod) and gave
+this fix: roots(in:) also needs search permission, with a test holding a duplicate in a 0444 package folder.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ PigTVTests/Support/SourceFiles.swift | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/PigTVTests/Support/SourceFiles.swift b/PigTVTests/Support/SourceFiles.swift
+index d9cf53a..6076708 100644
+--- a/PigTVTests/Support/SourceFiles.swift
++++ b/PigTVTests/Support/SourceFiles.swift
+@@ -32,6 +32,8 @@ enum SourceFiles {
+             }
+             guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw Unreadable(path: url.path) }
+             _ = try fileManager.contentsOfDirectory(atPath: url.path)
++            // A folder that lists but cannot be searched (no x bit) would make every named lookup in it read as absent.
++            guard fileManager.isExecutableFile(atPath: url.path) else { throw Unreadable(path: url.path) }
+             return true
+         }
+     }
+@@ -343,6 +345,11 @@ final class SourceFilesTests: XCTestCase {
+         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sources.path) }
+         XCTAssertThrowsError(try SourceFiles.roots(in: root), "an untraversable PigKit/Sources must not drop the package's roots")
+         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sources.path)
++        // A package folder that can be listed but not searched (0444) holding a duplicate: not a quiet absence either.
++        try Data("x".utf8).write(to: sources.appendingPathComponent("PigKit/PigTVMain.swift"))
++        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: sources.appendingPathComponent("PigKit").path)
++        XCTAssertThrowsError(try SourceFiles.roots(in: root), "a listable but unsearchable package folder must fail")
++        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sources.appendingPathComponent("PigKit").path)
+         try FileManager.default.removeItem(at: sources.appendingPathComponent("PigKit"))
+         try Data("x".utf8).write(to: sources.appendingPathComponent("PigKit"))
+         XCTAssertThrowsError(try SourceFiles.roots(in: root)) { error in
+-- 
+2.43.0
+
