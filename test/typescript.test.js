@@ -33,11 +33,33 @@ test('server TypeScript is .mts only: one module format, never left to detection
     assert.deepEqual(tsModules.filter((f) => !f.endsWith('.mts')).map((f) => path.relative(ROOT, f)), []);
 });
 
-test('every server TypeScript module loads from CommonJS with no warning', () => {
+// A worker or child entry point (a file some server module require.resolve()s or import.meta.resolve()s) may need its
+// launch context (workerData, an IPC channel) at load, so it is only parsed with --check here; its own tests launch it.
+const entryPoints = new Set(walk(SERVER).filter((f) => /\.(js|mts)$/.test(f)).flatMap((f) =>
+    [...fs.readFileSync(f, 'utf8').matchAll(/(?:require|import\.meta)\.resolve\(\s*['"](\.[^'"]+)['"]\s*\)/g)]
+        .map((m) => path.join(path.dirname(f), m[1]))));
+
+test('every server TypeScript library module loads from CommonJS with no warning', () => {
+    const libraries = tsModules.filter((f) => !entryPoints.has(f));
     const script = `for (const f of JSON.parse(process.argv[1])) require(f);`;
-    const run = spawnSync(process.execPath, ['-e', script, JSON.stringify(tsModules)], { cwd: ROOT, encoding: 'utf8' });
+    const run = spawnSync(process.execPath, ['-e', script, JSON.stringify(libraries)], { cwd: ROOT, encoding: 'utf8' });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stderr, '', 'no ExperimentalWarning or module-type warning');
+});
+
+test('every server TypeScript worker or child entry point parses with no warning', () => {
+    for (const f of tsModules.filter((x) => entryPoints.has(x))) {
+        const run = spawnSync(process.execPath, ['--check', f], { cwd: ROOT, encoding: 'utf8' });
+        assert.equal(run.status, 0, `${path.relative(ROOT, f)}: ${run.stderr}`);
+        assert.equal(run.stderr, '', path.relative(ROOT, f));
+    }
+});
+
+test('the publish workflow runs the type check before it builds the image (the image has no typescript)', () => {
+    const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/docker-publish.yml'), 'utf8');
+    const check = wf.indexOf('run: npm run typecheck');
+    assert.ok(check > 0, 'docker-publish.yml runs npm run typecheck');
+    assert.ok(check < wf.indexOf('docker/build-push-action'), 'before the image is built');
 });
 
 test('tsc --noEmit passes', (t) => {

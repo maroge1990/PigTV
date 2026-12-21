@@ -25,10 +25,13 @@ pilot module is `server/services/textFold.mts` (pure, ten requirers, loaded in t
   `.mts` entry as they are.
 - **Strict type check, no emit:** `npm run typecheck` (`tsc -p tsconfig.json`): `strict`, `noUncheckedIndexedAccess`,
   `exactOptionalPropertyTypes`, `module: nodenext`. TypeScript and `@types/node` are pinned exactly (dev dependencies;
-  the image installs none). `test/typescript.test.js` runs it, checks every server TypeScript module is `.mts` and loads
-  from CommonJS with nothing on stderr, and checks the pins; in the image (`--omit=dev`) the `tsc` step skips.
+  the image installs none). `test/typescript.test.js` runs it, checks every server TypeScript module is `.mts`, that each
+  library module loads from CommonJS with nothing on stderr (a worker or child entry point, one some module
+  `require.resolve()`s, is only parsed with `node --check`: it may need `workerData` at load), and the pins. The image's
+  test run skips `tsc` (`--omit=dev`), so `docker-publish.yml` runs `npm run typecheck` before it builds the image.
 - **Tooling that walks `server/`** counts `.mts` (`module-boundaries`, `ci-test-plan`, `guide-index`, `verify-build.sh`'s
-  must-not-return greps) and follows `import … from` as well as `require`.
+  must-not-return greps) and follows `import … from` as well as `require`. `module-boundaries` names modules by id
+  (path without extension) and fails if a module a rule names is missing, so a rule keeps guarding a converted module.
 
 ## What breaks when a module converts (check each one)
 

@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 // Audit of 4 Dec 2026: a 31-module require cycle tied Sport to the playback core (streamCoordinator ->
@@ -10,27 +11,33 @@ const path = require('node:path');
 const SERVER = path.join(__dirname, '../server');
 const SOURCE = /\.(js|mts|ts|cts)$/; // a server module, JavaScript or TypeScript
 
-function graph() {
+/**
+ * The require/import graph, keyed by module id: the path under server/ without its extension, so a module keeps its
+ * id (and every rule below keeps guarding it) when it becomes TypeScript (docs/architecture/typescript.md).
+ */
+function graph(root = SERVER) {
     const files = [];
     (function walk(dir) {
         for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
             const p = path.join(dir, e.name);
             if (e.isDirectory()) walk(p); else if (SOURCE.test(p)) files.push(p);
         }
-    })(SERVER);
+    })(root);
+    const id = f => path.relative(root, f).split(path.sep).join('/').replace(SOURCE, '');
     const g = new Map();
     for (const f of files) {
+        assert.ok(!g.has(id(f)), `${id(f)} exists twice (.js and TypeScript)`);
         const out = [];
-        // CommonJS requires and, in TypeScript modules (docs/architecture/typescript.md), imports and re-exports.
+        // CommonJS requires and, in TypeScript modules, imports and re-exports.
         const text = fs.readFileSync(f, 'utf8');
         const specs = [...text.matchAll(/require\(\s*['"](\.[^'"]+)['"]\s*\)/g),
             ...(f.endsWith('.js') ? [] : text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g))];
         for (const m of specs) {
             let t = path.join(path.dirname(f), m[1]);
             if (!SOURCE.test(t)) t = fs.existsSync(`${t}.js`) ? `${t}.js` : path.join(t, 'index.js');
-            if (fs.existsSync(t)) out.push(t);
+            if (fs.existsSync(t)) out.push(id(t));
         }
-        g.set(f, out);
+        g.set(id(f), out);
     }
     return g;
 }
@@ -42,42 +49,66 @@ function reach(g, from) {
     return seen;
 }
 
-const rel = f => path.relative(SERVER, f).split(path.sep).join('/');
+/** A module a rule names must exist: a missing one would make the rule guard nothing. */
+function node(g, id) {
+    assert.ok(g.has(id), `${id}: no such module`);
+    return id;
+}
 // The playback core: the modules a live play goes through.
-const CORE = ['streamCoordinator', 'ingest', 'providerRouting', 'transcodeSession', 'channelWarming', 'playbackStrategy', 'feedLag']
-    .map(n => path.join(SERVER, 'services', `${n}.js`));
+const CORE_IDS = ['streamCoordinator', 'ingest', 'providerRouting', 'transcodeSession', 'channelWarming', 'playbackStrategy', 'feedLag']
+    .map(n => `services/${n}`);
 // Sport's pure helpers the recording window reads (the overrun cap), which load nothing else.
-const SPORT_LEAVES = new Set(['services/sportOverrun.js', 'services/sportOnAir.js']);
+const SPORT_LEAVES = new Set(['services/sportOverrun', 'services/sportOnAir']);
+
+/** What the playback core reaches that it must not: a Sport module, a recording rule or the engine, a router. */
+function coreViolations(g) {
+    const bad = [];
+    for (const c of CORE_IDS.map(id => node(g, id))) {
+        for (const f of reach(g, c)) {
+            if (f.startsWith('routes/') || (/^services\/sport/.test(f) && !SPORT_LEAVES.has(f))
+                || ['services/recordingGuideEnd', 'services/recordingEngine', 'services/recordingRules'].includes(f)) bad.push(`${c} reaches ${f}`);
+        }
+    }
+    return bad;
+}
 
 test('the playback core loads no Sport module, recording rule or router', () => {
-    const g = graph();
-    for (const core of CORE) {
-        const bad = [...reach(g, core)].map(rel).filter(f => f.startsWith('routes/')
-            || (/^services\/sport/.test(f) && !SPORT_LEAVES.has(f))
-            || ['services/recordingGuideEnd.js', 'services/recordingEngine.js', 'services/recordingRules.js'].includes(f));
-        assert.deepEqual(bad, [], `${rel(core)} reaches ${bad.join(', ')}`);
-    }
+    assert.deepEqual(coreViolations(graph()), []);
+});
+
+test('the rules still hold when a core module becomes TypeScript (a renamed root guards as before)', () => {
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-boundaries-'));
+    try {
+        fs.cpSync(SERVER, copy, { recursive: true });
+        const js = path.join(copy, 'services/streamCoordinator.js');
+        fs.renameSync(js, js.replace(/\.js$/, '.mts'));
+        fs.appendFileSync(js.replace(/\.js$/, '.mts'), "\nimport sportsDashboard from './sportsDashboard.js';\n");
+        assert.ok(coreViolations(graph(copy)).includes('services/streamCoordinator reaches services/sportsDashboard'));
+        fs.rmSync(path.join(copy, 'services/feedLag.js'));
+        assert.throws(() => coreViolations(graph(copy)), /services\/feedLag: no such module/);
+    } finally { fs.rmSync(copy, { recursive: true, force: true }); }
 });
 
 test('no Sport module reaches the playback core', () => {
     const g = graph();
+    const CORE = CORE_IDS.map(id => node(g, id));
     const core = new Set(CORE);
     for (const f of g.keys()) {
-        if (!/^services\/sport/.test(rel(f))) continue;
-        const hit = [...reach(g, f)].filter(n => core.has(n)).map(rel);
+        if (!/^services\/sport/.test(f)) continue;
+        const hit = [...reach(g, f)].filter(n => core.has(n));
         // Through the recording engine is the one allowed route (Sport schedules recordings); it must not be a cycle.
         if (!hit.length) continue;
         const back = CORE.some(c => reach(g, c).has(f));
-        assert.equal(back, false, `${rel(f)} and the playback core (${hit.join(', ')}) are in one require cycle`);
+        assert.equal(back, false, `${f} and the playback core (${hit.join(', ')}) are in one require cycle`);
     }
 });
 
 test('services never require a router', () => {
     const g = graph();
     for (const [f, deps] of g) {
-        if (!rel(f).startsWith('services/')) continue;
-        const routers = deps.map(rel).filter(d => d.startsWith('routes/'));
-        assert.deepEqual(routers, [], `${rel(f)} requires ${routers.join(', ')}`);
+        if (!f.startsWith('services/')) continue;
+        const routers = deps.filter(d => d.startsWith('routes/'));
+        assert.deepEqual(routers, [], `${f} requires ${routers.join(', ')}`);
     }
 });
 
@@ -85,12 +116,11 @@ test('services never require a router', () => {
 // engine's scheduling is not a change to how a capture is watched, which provider it uses, or what a restart does.
 test('the recording engine\'s parts never load the engine', () => {
     const g = graph();
-    const engine = path.join(SERVER, 'services', 'recordingEngine.js');
+    const engine = node(g, 'services/recordingEngine');
     for (const part of ['recordingRoute', 'recordingCapture', 'recordingStartup', 'recordingClash', 'recordingRows', 'recordingFolderHealth']) {
-        const f = path.join(SERVER, 'services', `${part}.js`);
-        assert.ok(g.has(f), `${part}.js exists`);
-        assert.equal(reach(g, f).has(engine), false, `${part}.js reaches recordingEngine.js`);
+        assert.equal(reach(g, node(g, `services/${part}`)).has(engine), false, `${part} reaches recordingEngine`);
     }
-    const lines = fs.readFileSync(engine, 'utf8').split('\n').length;
-    assert.ok(lines < 1800, `recordingEngine.js is ${lines} lines: split it rather than grow it back`);
+    const file = ['.js', '.mts'].map(x => path.join(SERVER, `${engine}${x}`)).find(f => fs.existsSync(f));
+    const lines = fs.readFileSync(file, 'utf8').split('\n').length;
+    assert.ok(lines < 1800, `recordingEngine is ${lines} lines: split it rather than grow it back`);
 });
