@@ -183,7 +183,7 @@ test('#401: the linker makes no sibling of another feed, and leaves such a backu
     const main = f('Chicago Sports Network', 'US: CSN CHICAGO HD');
     const statusOf = (rawName) => links.candidatesFor(main, [{ streamId: '9', f: f('Chicago Sports Network', rawName) }]).map(c => c.status);
     assert.deepEqual(statusOf('US: CSN CHICAGO FHD'), ['auto']);
-    for (const prefix of ['US: ', 'US : ', 'US | ']) assert.deepEqual(statusOf(`${prefix}CSN CHICAGO PLUS HD`), ['pending'], prefix);
+    for (const prefix of ['US: ', 'US : ', 'US | ', 'US: ESPN2+ : ']) assert.deepEqual(statusOf(`${prefix}CSN CHICAGO PLUS HD`), ['pending'], prefix);
     for (const slot of ['US : NBA 04 : Bulls v Heat Plus', 'US: ESPN+ | Chicago Baseball West', 'ESPN+ : Chicago Baseball West']) assert.deepEqual(statusOf(slot), ['auto'], `${slot}: an event slot says nothing`);
     const sib = (rawName) => links.siblingCandidatesFor({ ...main, key: 's1' }, [{ key: 's9', f: f('Chicago Sports Network (Backup)', rawName) }]).length;
     assert.equal(sib('US: CSN CHICAGO (BACKUP)'), 1);

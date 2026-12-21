@@ -19,3 +19,4 @@ Counted read-only on production's names: 16 of 3,970 copy pairs and 13 of 1,395 
 | 1 | Medium: an M3U primary with no backup provider never fetches raw names | Accepted: as before; it would add a provider request |
 | 2 | High: "US : …" (a spaced prefix) read as an event slot, so its feed was unknown | Fixed: asked without the prefix |
 | Fix check | Medium: "ESPN+ \| …" lost its event marker with the label | Fixed: that label stays |
+| Fix check 2 | Medium: that exception also kept other labels starting with ESPN ("ESPN2+ : …") | Fixed: ESPN+ exactly |

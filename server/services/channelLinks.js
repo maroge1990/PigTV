@@ -191,7 +191,7 @@ function channelPart(name) {
         if (!m || !country(m[1])) break;
         s = s.slice(m[0].length);
     }
-    return s.replace(/^\s*(?!espn)[a-z0-9]{1,5}\+\s*[:|]/, ' ');
+    return s.replace(/^\s*(?!espn\+)[a-z0-9]{1,5}\+\s*[:|]/, ' ');
 }
 
 /**
