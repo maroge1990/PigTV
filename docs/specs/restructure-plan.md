@@ -2,8 +2,8 @@
 
 Status: revision 3 after Codex rounds 1 and 2 (handoff/restructure-plan-codex-r1.md, -r2.md). Round 1 fixes are tagged
 [R1-Hn]/[R1-Mn], round 2 fixes [R2-Hn]/[R2-Mn] (R2-H1..H5, R2-M1..M4 in the order of round 2's new findings). Revision 4
-answers the fix check (handoff/restructure-plan-codex-fixcheck.md), tagged [FC-1]..[FC-3]; per Mark's rule a new
-high in a fix check goes to an independent Opus reviewer. Owner decisions are marked DECIDED; open ones are marked OPEN.
+answers the fix check (handoff/restructure-plan-codex-fixcheck.md), tagged [FC-1]..[FC-3]; an independent Opus reviewer
+checked it (no high left) and its mediums are fixed in revision 5, tagged [OP-1]..[OP-5]. Owner decisions are marked DECIDED; open ones are marked OPEN.
 Scope: both repos (`maroge1990/PigTV` server + web, `maroge1990/PigTV-Swift` Apple app).
 
 ## 1. Goal and ground rules
@@ -170,10 +170,14 @@ Each phase has entry and exit criteria. Each app build ends in a checkpoint Test
 - **[R2-H1][FC-1] Gate-inputs commit, separate and reviewed, layout-neutral:** the paths the gate and tests read change
   in their own commit before the source move, resolving each input from **both** layouts (old `PigTV/` and
   `PigTVTests/`, and the new package folders) so the commit passes the full Mac gate on the old layout by itself and
-  needs no further edit when the files move. Inputs: `Tools/test-contracts.sh` compiler inputs (today explicit `PigTV/*.swift` and
+  needs no further edit when the files move. [OP-1] Inputs are found by a search, not a fixed list: every use of
+  `SourceFiles.folder`, `#filePath` and literal `PigTV/` / `PigTVTests/` paths in tests and tools (about 40 today, e.g.
+  `BrandRulesTests` allowlist and file-count checks, `SportSpoilersTests`) is routed through one dual-layout resolver
+  in this commit. [OP-2] The resolver requires exactly one match per file: a name found in both layouts, or in
+  neither, fails, and `swiftFiles()` merges both roots; failing-before tests cover both cases. Inputs include: `Tools/test-contracts.sh` compiler inputs (today explicit `PigTV/*.swift` and
   `PigTVTests/*.swift` lists), `PigTVTests/Support/SourceFiles.swift` scan roots, test plans, fixture entry points.
   It is a verification-surface change, so it gets a Codex review (section 8). Its own gate run on the old layout must
-  give the same named-check list as the commit before it. The old-layout paths are removed only in phase 6.
+  give the same named-check list as the commit before it, plus only the resolver's own new tests [OP-5]. The old-layout paths are removed only in phase 6.
   **Named-check comparison:** the list of
   every test and contract check with its outcome (pass/skip/fail) per tier and platform before the move must equal
   the list after it.
@@ -231,8 +235,9 @@ into its end-state target is its own commit with the source and build checks.
   starts on the candidate-written state and passes too). **Production then starts the candidate only by that
   digest** (`ghcr.io/maroge1990/pigtv@sha256:...`, or an immutable SHA tag verified to resolve to it), set in the
   Unraid template instead of `:latest`; the running digest is checked before the release is accepted. No `:latest`
-  deploys during the restructure (a new decision superseding D-58 for its duration, OPEN decision 9 is only about the
-  mechanics). The previous digest is kept for rollback until the next release is accepted.
+  deploys during the restructure: [OP-3] this overrides Mark's D-58 choice, so it is OPEN decision 9 for him (the
+  plan's recommendation); if he keeps `:latest`, phase 5 releases are not considered rehearsed. [OP-4] Phase 0 rehearses
+  on the Unraid rig: pasting a digest into the template, starting it, and rolling back to the previous digest. The previous digest is kept for rollback until the next release is accepted.
 - **[R1-M6] Web equivalence:** baseline (reference) vs candidate browser journeys on the fake-provider rig (launch,
   sign-in, Guide, playback, recording actions) comparing screenshots and console errors, plus a reload with the
   previous release's assets already cached. Then `checkJs` on, components per page, generated types.
@@ -309,7 +314,8 @@ Control drop-outs.
 - The Mac reaches the server on the LAN; GitHub runners cannot, so the smoke stays on the Mac.
 
 ## 7. CI, gates and releases
-- **App gate:** Mac `changed` gate until phase 3, then package-graph selection. If the Actions trial passes (OPEN
+- **App gate:** Mac `changed` gate (coverage map) until the selector cutover is accepted (phase 3/6), then
+  package-graph selection. If the Actions trial passes (OPEN
   decision 3), PR-style checks move to GitHub's free macOS runners (public repo) running the three simulators in
   parallel, and the MacBook keeps the push gate, the live smoke and uploads. A Mac mini (16-24 GB) only if the trial
   fails.
@@ -367,5 +373,6 @@ batch. The brief names which applies; the coordinator tells Mark before a review
 7. Live smoke: recordings and page loads only (recommended), or add the server smoke admission mode later for a live
    play.
 8. App version for the post-move build (2.0.0 recommended).
-9. How Mark switches the Unraid template to each rehearsed digest (Claude gives the exact string per release; he
-   pastes it and applies), and whether to return to `:latest` after the restructure.
+9. Server deploys during the restructure: by rehearsed digest only, no `:latest` (recommended; overrides D-58 for
+   the restructure; Claude gives the exact string per release, Mark pastes it in the Unraid template), or keep
+   `:latest` and accept unrehearsed releases. Also whether to return to `:latest` afterwards.
