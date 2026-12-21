@@ -87,6 +87,11 @@ test('one stream listed twice under two guide ids: the booking marks the program
     assert.deepEqual(marked({ title: 'Football', channel_item_id: 'pos_8' }), [true, false], 'its old position is the other listing\'s now');
     assert.deepEqual(marked({ title: 'Reds v Blues' }), [true, false], 'a name of its own (a sport rule): the listing it was made on');
     assert.deepEqual(marked({ title: 'Reds v Blues', channel_item_id: 'pos_99' }), [false, false], 'nothing says which: no mark, no Cancel');
+    news.programmes = [prog('Football', at)]; // another episode under the same name
+    assert.deepEqual(marked({ title: 'Football' }), [true, false], 'the same name on both: the listing it was made on, one Cancel only');
+    assert.deepEqual(marked({ title: 'Football', channel_item_id: 'pos_99' }), [false, false]);
+    news.tvgId = 'one.sport';
+    assert.deepEqual(marked({ title: 'Football' }), [true, true], 'one guide id: it is the same airing');
     guide.byIdentity.set('1:s1', [sport]);
     assert.equal(marked({ title: 'Reds v Blues', channel_item_id: 'pos_99' })[0], true, 'listed once: it can only be this one');
 });
