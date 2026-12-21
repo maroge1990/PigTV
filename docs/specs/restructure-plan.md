@@ -402,9 +402,12 @@ batch. The brief names which applies; the coordinator tells Mark before a review
 
 ## 10. Open decisions for Mark (one at a time)
 2. DECIDED 21 Dec: OpenAPI spec as the contract source, generated Swift client and web types.
-3. DECIDED 21 Dec 08:04Z (Mark): MacBook only for app tests; no GitHub Actions macOS trial, no Mac mini. Phase 0's
-   Actions trial is dropped; all app gates, journeys and snapshots run on the MacBook, so the phase 0 measurement and
-   the timeline assume one lane.
+3. DECIDED 21 Dec 08:04Z (Mark): the MacBook stays the only app gate; no Mac mini now (maybe later). GitHub's runners
+   were tried before and their slowness failed many builds, so: no UI tests and no snapshot tests on GitHub
+   (snapshots depend on the exact simulator runtime, pinned on the Mac). After phase 3, an optional **non-blocking**
+   GitHub lane runs only the package tests that need no simulator (`swift test` for PigAPI/PigCore on the macOS
+   host, Linux where Foundation-only); it is promoted to blocking only after 20 consecutive runs with no failure the
+   Mac didn't also see. Phase 0's Actions trial is dropped; the timeline assumes one lane.
 4. DECIDED 21 Dec 08:03Z (Mark): full TypeScript, by domain, via Node type stripping (pilot first).
 5. Minimum OS: keep iOS 17 / tvOS 26.5, or raise iOS to 18 (simpler Observation and navigation; depends on his
    devices). Recommended: raise only if every household iPhone/iPad runs 18+.
