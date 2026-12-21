@@ -39,3 +39,6 @@ A new high in a fix check goes to an independent Opus reviewer from here.
 - Medium, fixed in 1145: the hit on a booking the viewer had moved to another channel held the new date back.
 - Low, fixed in 1145: a hit left on a booking cancelled to change channel, and on a deleted schedule.
 - Low, accepted: a rule put back after a rollback whose game was played meanwhile stays, booking nothing, until its 90 days are up.
+
+A second narrow check, of 1145: both mediums settled, nothing medium or worse. Two lows accepted (a postponement reversed to the old
+time can book a game again that the viewer had moved elsewhere or cancelled meanwhile: one recording too many).
