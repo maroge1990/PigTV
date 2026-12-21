@@ -1,7 +1,8 @@
 # PigTV platform restructure: plan (draft for review, 21 Dec 2026)
 
-Status: revision 2 after Codex round 1 (6 high, 6 medium; handoff/restructure-plan-codex-r1.md). Each fix is tagged
-[R1-Hn]/[R1-Mn]. Draft for Codex round 2. Owner decisions are marked DECIDED; open ones are marked OPEN.
+Status: revision 3 after Codex rounds 1 and 2 (handoff/restructure-plan-codex-r1.md, -r2.md). Round 1 fixes are tagged
+[R1-Hn]/[R1-Mn], round 2 fixes [R2-Hn]/[R2-Mn] (R2-H1..H5, R2-M1..M4 in the order of round 2's new findings). Next:
+Codex fix check only (no further full round). Owner decisions are marked DECIDED; open ones are marked OPEN.
 Scope: both repos (`maroge1990/PigTV` server + web, `maroge1990/PigTV-Swift` Apple app).
 
 ## 1. Goal and ground rules
@@ -44,10 +45,20 @@ The reasons are change cost, test time and drift between server, app and web.
 - Server: a test validates every route's responses (golden fixtures and the synthetic real-shaped fixtures of 6.1)
   against the spec. **[R1-M2] Coverage is not circular:** an independent inventory (`api/client-inventory.json`) lists
   every request a shipped client makes: extracted from the Apple sources of the oldest supported TestFlight build to
-  today, the web's `api.js`, and `APPLE_CLIENT_ROUTES` (kept, not derived), including legacy routes and media/non-JSON
-  responses (HLS playlists, segments, logos, thumbnails). A test compares inventory and spec in both directions.
+  today, **every call site under `public/`** [R2-M1] (`api.js`, direct `fetch` and `API.authFetch` calls such as
+  `/api/version` in `app.js` and playback resolve/transcode calls in `VideoPlayer.js`, media URLs set on elements),
+  and `APPLE_CLIENT_ROUTES` (kept, not derived), including legacy routes, methods, status branches and media/non-JSON
+  responses (HLS playlists, segments, logos, thumbnails). It is cross-checked by a request trace of the web on the
+  fake-provider rig and of the app's UI journeys. A test compares inventory and spec in both directions; any unmatched
+  method + path pair fails phase 1.
 - App: `PigAPI` is generated from the spec (swift-openapi-generator, committed output so Xcode Cloud needs no plugin
   run), wrapped by today's `APIClient` surface so callers move over one call at a time.
+- **[R2-H5] Transport equivalence before adoption:** phase 1 only generates `PigAPI`. Callers adopt it later, op by
+  op, and only after a pilot routes generated operations through today's transport policy (one `URLSession` setup:
+  no redirects on API requests, device identity headers, 401 recovery, recording 202/409/`Retry-After` handling) and a
+  fake-server comparison shows old and generated paths send the same requests and produce the same results for
+  redirects, 401 recovery, device headers, recording polling and conflicts. Media (playlists, segments, images) stays
+  on its existing transport. Adoption is a review trigger (section 8).
 - **[R1-M2] Pinned revision:** the app repo records the server commit its spec and goldens come from
   (`Tools/server-contract.rev`); generation, local tests and `ci_scripts/ci_post_clone.sh` (today it clones the server's
   default branch) all fetch that commit, so rebuilding one app commit always tests against the same contract.
@@ -98,6 +109,15 @@ Rules for the end state (reached in phase 4, not in the move):
   `import type`, `erasableSyntaxOnly`), pins Node and TypeScript versions, and updates in the same commit every
   hard-coded `.js` path: `verify-build.sh`, require-cache test doubles, worker entry points (`sportsEvents.js` and
   others). Proof: direct `node server/index.js`, the Docker image built by CI starting, and the affected tests.
+- **[R2-H2] Stable data roots before any file moves:** some modules derive data paths from their own location
+  (`recordingSegments.js` computes the recordings work root from `__dirname` and parent steps, and the engine stores
+  that path in the database; `__dirname` is also used in `db.js`, `db/sqlite.js`, `authSecret.js`, `crashLog.js`,
+  `shareFs.js`, `recordingReader.js`, `recordingThumbs.js`, `sportsEvents.js`, `sportsDashboardResponse.js`,
+  `routes/logo.js`, `index.js`). The first server commit of phase 5 anchors every data, work, cache and secret root to
+  one application-root constant independent of module depth, with a test per root, and it is reviewed. No server file
+  moves folder before it lands. Each domain move is then proven on the packaged image with production-shaped mounts:
+  old-to-candidate and candidate-to-old container replacement **during an active segmented recording**, checking the
+  work files stay on the mounted volume and the recording completes.
 - Domains as folders with an `index.ts` interface: `ingest` (sources, M3U, EPG, sync), `channels`, `playback`
   (stream coordinator, relay, transcode, probes), `recording` (engine, capture, rules, media), `sport`, `auth` (accounts,
   devices, sessions, redaction), `admin`. Routes stay thin. `test/module-boundaries.test.js` enforces the domain edges.
@@ -122,9 +142,11 @@ Each phase has entry and exit criteria. Each app build ends in a checkpoint Test
 - **[R1-M1] Snapshot harness first, on the old app:** the same capture harness that later gates the rebuild runs
   against pinned 1.21.0 for every screen and state (Apple TV, iPad 13, iPad 11, iPhone; light and dark where
   supported), and must catch a deliberately seeded visual change. Its output is the baseline.
-- **[R1-H1] Dependency spike (exit gate):** a throwaway branch that builds the phase 2 cut (PigKit + PigShared + thin
-  tvOS/iOS app targets + Top Shelf) for both platforms and archives both, listing every edge that forced code to stay
-  together.
+- **[R1-H1][R2-H1] Dependency spike (exit gate):** a throwaway branch that builds the phase 2 cut (PigKit + PigShared +
+  thin tvOS/iOS app targets + Top Shelf) for both platforms, archives both, launches through the thin entry point with
+  the existing launch fixtures (offline fixtures, UI-test launch arguments, deep links), and **passes the complete Mac
+  `changed` gate** (contract checks, every unit test, the UI suites) with the gate inputs updated as in phase 2. It
+  lists every edge that forced code to stay together.
 - **[R1-M5] Xcode Cloud packaging pilot (exit gate):** one package test target with bundled fixtures (goldens) runs via
   `test-without-building` from built products alone (Mac `cloud` tier, then one real Cloud run), with discovered test
   counts and expected skips checked against `XcodeCloud.xctestplan`.
@@ -144,6 +166,12 @@ Each phase has entry and exit criteria. Each app build ends in a checkpoint Test
 - The cut proven by the spike: `PigKit` + `PigShared` + thin app targets. Files move with `git mv`; source edits limited
   to imports and the narrow `public` entry surface.
 - Tests move with their code; no test changes an assertion.
+- **[R2-H1] Gate-inputs commit, separate and reviewed:** the paths the gate and tests read change in their own commit
+  before the source move: `Tools/test-contracts.sh` compiler inputs (today explicit `PigTV/*.swift` and
+  `PigTVTests/*.swift` lists), `PigTVTests/Support/SourceFiles.swift` scan roots, test plans, fixture entry points.
+  It is a verification-surface change, so it gets a Codex review (section 8). **Named-check comparison:** the list of
+  every test and contract check with its outcome (pass/skip/fail) per tier and platform before the move must equal
+  the list after it.
 - **Source check:** a script fails the move commits on anything but renames, `import` lines and the listed entry
   declarations.
 - **[R1-H2] Build check, separate allowlist:** project, manifest, Info.plist, entitlement and resource edits are listed
@@ -151,8 +179,11 @@ Each phase has entry and exit criteria. Each app build ends in a checkpoint Test
   (`xcodebuild -showBuildSettings`, normalised), bundle IDs, entitlements, app group and Keychain access groups,
   deployment targets, and the file list of each built `.app`/`.appex` (resources, goldens excluded from the app).
 - **[R1-H2] Upgrade test:** install pinned 1.21.0 on each simulator, sign in to the fake-provider server, set
-  preferences, a resume position, follows and Top Shelf data; install the candidate over it; check every item survived
-  (no sign-in prompt, same settings, same resume, Top Shelf shows the same snapshot).
+  preferences, follows and Top Shelf data; install the candidate over it; check every item survived (no sign-in
+  prompt, same settings, Top Shelf shows the same snapshot). **[R2-M2] Resume is checked in two separate cases:** a
+  local-only position (the fake server's position endpoint made unavailable, so the candidate must read the installed
+  account-scoped local key from `RecordingResume`) and a server-backed position with a different value; each must
+  come back exactly.
 - Exit: every unit and UI test passes as before; snapshots match the 1.21.0 baselines; Cloud plan passes with the
   same test counts; upgrade test passes; TestFlight 1 behaves exactly like 1.21.0 on Mark's devices.
 
@@ -163,8 +194,13 @@ Each phase has entry and exit criteria. Each app build ends in a checkpoint Test
   e.g. `SportReorderShotsUITests`) stays in UI journeys, never a snapshot. Expect ~30-40 journeys, not a fixed number.
 - Journeys declare the features they cross (a list in the test plan), so selection can map a journey to every package
   it traverses.
-- **Shadow selection:** the package-graph selector runs beside today's coverage-map selector for at least 10 pushes;
-  it replaces it only if it never selects less than the map for the same diff, or every difference is explained.
+- **[R2-H4] Coverage map first:** today's collector (`Tools/test-impact.py`) only knows `PigTV/`, `Shared/` and
+  `PigTVTopShelf/` paths and drops package sources. It learns the package paths and a full per-platform map is
+  re-recorded after the move, before any shadowing; until then unknown paths keep the full gate.
+- **Shadow selection:** the package-graph selector runs beside the re-recorded coverage-map selector for at least 10
+  pushes that touch app sources. It replaces it only if, for every one, it selects every suite the map selects. A
+  suite the new selector would drop is allowed only when its assertions are in the retained-assertion map and a seeded
+  regression in that suite's area is caught by what the new selector runs. No "explained" differences otherwise.
 
 ### Phase 4: rebuild per area (10-13 days, one checkpoint TestFlight per area)
 Order: PigUI (pop-up host, buttons, cards, focus) -> Sport -> Guide -> Recordings -> Players -> Settings + Search.
@@ -182,13 +218,22 @@ into its end-state target is its own commit with the source and build checks.
   once on the candidate. Compared: status codes, headers, bodies, database rows after each step, files written, ffmpeg
   arguments, lease and recording lifecycle (start, stop times, expiry, teardown). Normalisation is per field from an
   allowlist; nothing is ignored wholesale.
-- **[R1-H5] Rollback rehearsal:** before each Force Update, the previous image starts against the database and files
-  the candidate wrote, and the workflow suite passes on it.
+- **[R1-H5][R2-H3] Rollback rehearsal on exact images:** production follows the mutable `:latest` tag (D-58), so each
+  release records the **running production digest** (read-only check) and the **exact candidate digest** CI built.
+  Both are rehearsed on an isolated copy of production-shaped persistent state: candidate starts and passes the
+  workflow suite, then the previous digest starts on the candidate-written state and passes too. Deploy: by immutable
+  SHA tag (OPEN decision 9, recommended), or Force Update followed by a check that the running digest equals the
+  rehearsed one (if not, roll back to the retained previous digest and stop). The previous digest is kept for rollback
+  until the next release is accepted.
 - **[R1-M6] Web equivalence:** baseline (reference) vs candidate browser journeys on the fake-provider rig (launch,
   sign-in, Guide, playback, recording actions) comparing screenshots and console errors, plus a reload with the
   previous release's assets already cached. Then `checkJs` on, components per page, generated types.
 
 ### Phase 6: close (1 day)
+**Freeze exit checklist [R2-M4]:** every phase 4 area accepted; every phase 5 server release accepted on its
+rehearsed digest; web equivalence passed; selector cutover accepted (or the coverage-map gate kept); generated-client
+adoption complete or explicitly left on the old transport; docs and decisions recorded. The freeze lifts only when all
+are ticked.
 - Remove the old target, `#if os` leftovers, the coverage-map tools; update `AGENTS.md`, `ARCHITECTURE.md`,
   `TESTING.md`, `CLIENT-CONTRACT.md`, `DECISIONS.md` (new D-numbers for each decision here), `ROADMAP.md`.
 - App version: 2.0.0 for the first TestFlight after the move (OPEN: or keep minor bumps; wire format unchanged).
@@ -206,7 +251,13 @@ into its end-state target is its own commit with the source and build checks.
 | 5 server/web | parallel | server releases |
 | 6 close | 1 | - |
 
-**[R1-M4] Revised: about 5-7 weeks** (late January with the holidays), ~25-30 builds. The Mac lane is shared by both
+**[R1-M4][R2-M4] Revised: about 6-8 weeks** (early February with the holidays), ~30-35 builds. Phase 5 estimate:
+replay and rehearsal tooling 3-4 days, then ~8 server releases (roots, shared types, ingest, channels, playback,
+recording, sport, auth/admin) at ~1 day each including the server Mac gate (~4 min a run, small next to app slots),
+rehearsal and Mark's Force Update, plus 2-3 days for the web. Phase 4 (~6 app checkpoints, each ~1-2 h of Mac time
+plus Mark's device turnaround) runs in parallel. The selector cutover needs >=10 eligible app pushes, which phase 4
+supplies. Re-estimated at the end of phase 0 from one measured Apple checkpoint **and** the measured roots/pilot server
+release. The Mac lane is shared by both
 repos: every app checkpoint (changed gate, `cloud` tier, upload route) and every server release (server gate) queue on
 it, so phase 5 is not free. The phase 0 measurement replaces this estimate. Toolchain recorded separately: deployment
 targets iOS 17.0 / tvOS 26.5, SDK from Xcode 27, simulator runtimes tvOS 27 / iOS 27 (the existing GitHub workflow
@@ -268,8 +319,13 @@ Mark's rule: no Codex review per build unless Claude says one is needed. **[R1-H
    selection, the equivalence tooling (move/build checks, snapshot harness, workflow replay, upgrade test), test plans;
 4. converts a server domain to TypeScript in playback, recording or auth (even with identical tests);
 5. cannot show the equivalence proof (tests changed with code, snapshots re-baselined, replay diffs).
+Also a trigger: adopting generated API operations (transport, section 3.1) and the data-root anchoring commit.
 **Exempt only:** a relocation the source and build checks prove mechanical, with an unchanged verification surface.
-The brief names which applies; the coordinator tells Mark before a review runs.
+**[R2-M3] Precedence:** triggers 1-5 always win over the exemption. Mark's decision replaces only D-17's size rule
+(~150 changed non-test lines) and only for exempt relocations; every other D-17 trigger stays. D-51 stays in full:
+every fix made for a finding goes back to Codex for a narrow sign-off, and a relocation proposed as a finding fix is
+not exempt. Recorded as a new decision in `docs/DECISIONS.md` and in both repos' `AGENTS.md` before the first exempt
+batch. The brief names which applies; the coordinator tells Mark before a review runs.
 
 ## 9. Risks and mitigations
 | Risk | Mitigation |
@@ -299,3 +355,5 @@ The brief names which applies; the coordinator tells Mark before a review runs.
 7. Live smoke: recordings and page loads only (recommended), or add the server smoke admission mode later for a live
    play.
 8. App version for the post-move build (2.0.0 recommended).
+9. Server releases during the restructure: deploy by immutable SHA tag (recommended) or keep `:latest` with a
+   running-digest check after each Force Update.
