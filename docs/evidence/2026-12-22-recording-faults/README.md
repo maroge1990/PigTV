@@ -1,4 +1,4 @@
-# Recordings that could be lost: builds 1145–1150 (server 3.16.2, #377)
+# Recordings that could be lost: builds 1145–1151 (server 3.16.2, #377)
 
 Each fix has a test that fails on the build before it (`test/recording-stable-channel`, `recording-rules-team`,
 `sport-front-banners`).
@@ -23,3 +23,11 @@ Each fix has a test that fails on the build before it (`test/recording-stable-ch
 | High: the rollback note's "Record again" is refused while the game is postponed | Fixed in 1150: a copy of the rule is kept and put back when 3.16.2 or later runs again |
 
 Codex agreed to leave the bookings from before 1121 alone.
+
+## Codex fix check (on 1150): 2 high, 1 medium, fixed in 1151
+
+- High: a rule 1149 had already marked postponed got neither its league nor its copy: added whenever missing.
+- High: a postponement heard between a rule's booking and the pass going on had its cleared hit written back: the booking is read again first.
+- Medium: a rule and its copy were deleted in two steps: one transaction.
+
+A new high in a fix check goes to an independent Opus reviewer from here.
