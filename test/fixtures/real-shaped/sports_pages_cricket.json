@@ -1,0 +1,548 @@
+{
+  "available": true,
+  "updatedAt": 1771768692702,
+  "lead": {
+    "id": "1",
+    "seriesId": "2",
+    "competition": "competition 1 x x x x x",
+    "league": "Cricket",
+    "label": "label 2",
+    "format": "test",
+    "venue": "venue 3 x x x",
+    "city": "city 4 x",
+    "start": 1771398236000,
+    "end": 1771767236000,
+    "status": "live",
+    "breakLabel": null,
+    "day": "day 5",
+    "session": 3,
+    "teams": [
+      {
+        "abbr": "abbr 6",
+        "name": "name 7 x x",
+        "logo": "/api/logo/00000000000000000000000000000003"
+      },
+      {
+        "abbr": "abbr 8",
+        "name": "name 9 x",
+        "logo": "/api/logo/00000000000000000000000000000004"
+      }
+    ],
+    "innings": [
+      [
+        {
+          "runs": 384,
+          "wickets": 10,
+          "overs": "overs 10",
+          "declared": false,
+          "current": false
+        },
+        {
+          "runs": 329,
+          "wickets": 8,
+          "overs": "overs 11",
+          "declared": true,
+          "current": false
+        }
+      ],
+      [
+        {
+          "runs": 363,
+          "wickets": 10,
+          "overs": "overs 12",
+          "declared": false,
+          "current": false
+        },
+        {
+          "runs": 262,
+          "wickets": 8,
+          "overs": "overs 13",
+          "declared": false,
+          "current": true
+        }
+      ]
+    ],
+    "summary": "summary 14 x x x x x x x",
+    "crease": [
+      {
+        "name": "name 15",
+        "runs": 2
+      }
+    ],
+    "seriesLine": "seriesLine 16 x x x x x x x x x x x x é",
+    "days": [
+      {
+        "number": 1,
+        "date": 1771356836000,
+        "state": "done"
+      },
+      {
+        "number": 2,
+        "date": 1771443236000,
+        "state": "done"
+      },
+      {
+        "number": 3,
+        "date": 1771529636000,
+        "state": "done"
+      },
+      {
+        "number": 4,
+        "date": 1771616036000,
+        "state": "done"
+      },
+      {
+        "number": 5,
+        "date": 1771702436000,
+        "state": "live"
+      }
+    ],
+    "nextStart": null,
+    "card": "card 17 x x x x x x x x x",
+    "channels": [
+      {
+        "sourceId": 5,
+        "id": "id-6",
+        "stableId": "id-7",
+        "name": "name 18 x x x",
+        "number": 4562,
+        "logo": "/api/logo/00000000000000000000000000000008",
+        "quality": null,
+        "nameKey": "nameKey 19 x x",
+        "measured": {
+          "label": "label 20",
+          "fps": 30
+        },
+        "start": 1771753436000,
+        "end": 1771769292702
+      },
+      {
+        "sourceId": 5,
+        "id": "id-9",
+        "stableId": "id-10",
+        "name": "name 18 x x x",
+        "number": 13565,
+        "logo": "/api/logo/0000000000000000000000000000000b",
+        "quality": null,
+        "nameKey": "nameKey 19 x x",
+        "measured": {
+          "label": "label 20",
+          "fps": 25
+        },
+        "start": 1771753436000,
+        "end": 1771769292702
+      },
+      {
+        "sourceId": 5,
+        "id": "id-12",
+        "stableId": "id-13",
+        "name": "name 21 x x x x x x",
+        "number": 13566,
+        "logo": "/api/logo/0000000000000000000000000000000e",
+        "quality": null,
+        "nameKey": "nameKey 22 x x x x x",
+        "measured": {
+          "label": "label 20",
+          "fps": 25
+        },
+        "start": 1771753436000,
+        "end": 1771769292702
+      },
+      {
+        "sourceId": 5,
+        "id": "id-15",
+        "stableId": "id-16",
+        "name": "name 23 x x x x",
+        "number": 4701,
+        "logo": "/api/logo/00000000000000000000000000000011",
+        "quality": null,
+        "nameKey": "nameKey 24 x x",
+        "measured": {
+          "label": "label 20",
+          "fps": 50
+        },
+        "start": 1771753436000,
+        "end": 1771769292702
+      },
+      {
+        "sourceId": 5,
+        "id": "id-18",
+        "stableId": "id-19",
+        "name": "name 25 x x",
+        "number": 26944,
+        "logo": "/api/logo/00000000000000000000000000000014",
+        "quality": null,
+        "nameKey": "nameKey 26",
+        "start": 1771753436000,
+        "end": 1771769292702
+      },
+      {
+        "sourceId": 5,
+        "id": "id-21",
+        "stableId": "id-22",
+        "name": "name 18 x x x",
+        "number": 26973,
+        "logo": "/api/logo/00000000000000000000000000000017",
+        "quality": null,
+        "nameKey": "nameKey 19 x x",
+        "start": 1771753436000,
+        "end": 1771769292702
+      },
+      {
+        "sourceId": 5,
+        "id": "id-24",
+        "stableId": "id-25",
+        "name": "name 27 x x x x",
+        "number": 4684,
+        "logo": "/api/logo/0000000000000000000000000000001a",
+        "quality": null,
+        "nameKey": "nameKey 28 x x x",
+        "measured": {
+          "label": "label 29",
+          "fps": 25
+        },
+        "start": 1771767236000,
+        "end": 1771770836000
+      }
+    ],
+    "rec": null
+  },
+  "series": {
+    "id": "2",
+    "name": "name 30 x x x x x x x x",
+    "season": "season 31",
+    "matches": [
+      {
+        "id": "27",
+        "label": "label 32",
+        "start": 1770713636000,
+        "end": 1771082636000,
+        "status": "done",
+        "result": "Match drawn",
+        "current": false,
+        "card": "card 33 x x x x x x x x x",
+        "rec": null
+      },
+      {
+        "id": "1",
+        "label": "label 2",
+        "start": 1771398236000,
+        "end": 1771767236000,
+        "status": "live",
+        "result": null,
+        "current": true,
+        "card": "card 17 x x x x x x x x x",
+        "rec": null
+      },
+      {
+        "id": "28",
+        "label": "label 34",
+        "start": 1772172236000,
+        "end": 1772541236000,
+        "status": "scheduled",
+        "result": null,
+        "current": false,
+        "card": "card 35 x x x x x x x x x",
+        "rec": null
+      },
+      {
+        "id": "29",
+        "label": "label 36",
+        "start": 1772949836000,
+        "end": 1773318836000,
+        "status": "scheduled",
+        "result": null,
+        "current": false,
+        "card": "card 37 x x x x x x x x x",
+        "rec": null
+      }
+    ]
+  },
+  "others": [
+    {
+      "id": "30",
+      "seriesId": "31",
+      "competition": "competition 38 x x x x",
+      "league": "Cricket",
+      "teams": [
+        {
+          "abbr": "abbr 39",
+          "name": "name 40",
+          "logo": "/api/logo/00000000000000000000000000000020"
+        },
+        {
+          "abbr": "abbr 41",
+          "name": "name 42",
+          "logo": "/api/logo/00000000000000000000000000000021"
+        }
+      ],
+      "scores": [
+        "scores 43",
+        "scores 44 x x"
+      ],
+      "line": null,
+      "status": "live",
+      "start": 1771753736000,
+      "nextStart": null,
+      "card": "card 45 x x x x x x x x x",
+      "channels": [],
+      "rec": null
+    },
+    {
+      "id": "34",
+      "seriesId": "31",
+      "competition": "competition 38 x x x x",
+      "league": "Cricket",
+      "teams": [
+        {
+          "abbr": "abbr 46",
+          "name": "name 47",
+          "logo": "/api/logo/00000000000000000000000000000023"
+        },
+        {
+          "abbr": "abbr 48",
+          "name": "name 49",
+          "logo": "/api/logo/00000000000000000000000000000024"
+        }
+      ],
+      "scores": [
+        "scores 50",
+        "scores 51 x x"
+      ],
+      "line": null,
+      "status": "live",
+      "start": 1771753736000,
+      "nextStart": null,
+      "card": "card 52 x x x x x x x x x",
+      "channels": [],
+      "rec": null
+    },
+    {
+      "id": "37",
+      "seriesId": "38",
+      "competition": "competition 53 x x x x x",
+      "league": "Cricket",
+      "teams": [
+        {
+          "abbr": "abbr 54",
+          "name": "name 55",
+          "logo": "/api/logo/00000000000000000000000000000027"
+        },
+        {
+          "abbr": "abbr 56",
+          "name": "name 57 x x",
+          "logo": "/api/logo/00000000000000000000000000000028"
+        }
+      ],
+      "scores": [
+        null,
+        null
+      ],
+      "line": "line 58 x x x x x x x x x",
+      "status": "scheduled",
+      "start": 1771751036000,
+      "nextStart": 1771751036000,
+      "card": "card 59 x x x x x x x x x x",
+      "channels": [],
+      "rec": null
+    },
+    {
+      "id": "41",
+      "seriesId": "42",
+      "competition": "competition 60 x x x x x x x x x x",
+      "league": "Cricket",
+      "teams": [
+        {
+          "abbr": "abbr 54",
+          "name": "name 55",
+          "logo": "/api/logo/00000000000000000000000000000027"
+        },
+        {
+          "abbr": "abbr 56",
+          "name": "name 57 x x",
+          "logo": "/api/logo/00000000000000000000000000000028"
+        }
+      ],
+      "scores": [
+        null,
+        null
+      ],
+      "line": "line 58 x x x x x x x x x",
+      "status": "scheduled",
+      "start": 1771837436000,
+      "nextStart": 1771837436000,
+      "card": "card 61 x x x x x x x x x",
+      "channels": [],
+      "rec": null
+    },
+    {
+      "id": "43",
+      "seriesId": "44",
+      "competition": "competition 62 x x",
+      "league": "Cricket",
+      "teams": [
+        {
+          "abbr": "abbr 63",
+          "name": "name 64",
+          "logo": "/api/logo/0000000000000000000000000000002d"
+        },
+        {
+          "abbr": "abbr 65",
+          "name": "name 66 x",
+          "logo": "/api/logo/0000000000000000000000000000002e"
+        }
+      ],
+      "scores": [
+        null,
+        null
+      ],
+      "line": "line 67 x x x x x x x x x",
+      "status": "scheduled",
+      "start": 1771877036000,
+      "nextStart": 1771877036000,
+      "card": "card 68 x x x x x x x x x",
+      "channels": [
+        {
+          "sourceId": 5,
+          "id": "id-6",
+          "stableId": "id-7",
+          "name": "name 18 x x x",
+          "number": 4562,
+          "logo": "/api/logo/00000000000000000000000000000008",
+          "quality": null,
+          "nameKey": "nameKey 19 x x",
+          "measured": {
+            "label": "label 20",
+            "fps": 30
+          },
+          "start": 1771877036000,
+          "end": 1771888436000
+        },
+        {
+          "sourceId": 5,
+          "id": "id-9",
+          "stableId": "id-10",
+          "name": "name 18 x x x",
+          "number": 13565,
+          "logo": "/api/logo/0000000000000000000000000000000b",
+          "quality": null,
+          "nameKey": "nameKey 19 x x",
+          "measured": {
+            "label": "label 20",
+            "fps": 25
+          },
+          "start": 1771877036000,
+          "end": 1771888436000
+        },
+        {
+          "sourceId": 5,
+          "id": "id-12",
+          "stableId": "id-13",
+          "name": "name 21 x x x x x x",
+          "number": 13566,
+          "logo": "/api/logo/0000000000000000000000000000000e",
+          "quality": null,
+          "nameKey": "nameKey 22 x x x x x",
+          "measured": {
+            "label": "label 20",
+            "fps": 25
+          },
+          "start": 1771877036000,
+          "end": 1771888436000
+        },
+        {
+          "sourceId": 5,
+          "id": "id-15",
+          "stableId": "id-16",
+          "name": "name 23 x x x x",
+          "number": 4701,
+          "logo": "/api/logo/00000000000000000000000000000011",
+          "quality": null,
+          "nameKey": "nameKey 24 x x",
+          "measured": {
+            "label": "label 20",
+            "fps": 50
+          },
+          "start": 1771876436000,
+          "end": 1771891436000
+        },
+        {
+          "sourceId": 5,
+          "id": "id-21",
+          "stableId": "id-22",
+          "name": "name 18 x x x",
+          "number": 26973,
+          "logo": "/api/logo/00000000000000000000000000000017",
+          "quality": null,
+          "nameKey": "nameKey 19 x x",
+          "start": 1771877036000,
+          "end": 1771888436000
+        }
+      ],
+      "rec": null
+    }
+  ],
+  "periods": [
+    {
+      "key": "key 69",
+      "label": "label 70",
+      "sub": null,
+      "state": "finished",
+      "live": 0,
+      "start": 1771356836000,
+      "end": null,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 71",
+      "label": "label 72",
+      "sub": null,
+      "state": "finished",
+      "live": 0,
+      "start": 1771443236000,
+      "end": null,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 73",
+      "label": "label 74",
+      "sub": null,
+      "state": "finished",
+      "live": 0,
+      "start": 1771529636000,
+      "end": null,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 75",
+      "label": "label 76",
+      "sub": null,
+      "state": "finished",
+      "live": 0,
+      "start": 1771616036000,
+      "end": null,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 77",
+      "label": "label 78",
+      "sub": null,
+      "state": "live",
+      "live": 1,
+      "start": 1771702436000,
+      "end": null,
+      "selected": true,
+      "rec": null
+    }
+  ],
+  "counts": {
+    "live": 1,
+    "finished": 0,
+    "toCome": 0
+  },
+  "offSeason": null
+}

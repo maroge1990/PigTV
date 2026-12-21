@@ -1,0 +1,493 @@
+{
+  "available": true,
+  "updatedAt": 1767066419777,
+  "weekend": {
+    "round": 25,
+    "rounds": 25,
+    "name": "name 1 x x x x x x x",
+    "circuit": "circuit 2 x x x x",
+    "city": "city 3 x",
+    "country": "country 4 x x x x x",
+    "phase": "after",
+    "info": {
+      "length": "length 5",
+      "laps": 55,
+      "turns": 21,
+      "lapRecord": "lapRecord 6",
+      "lapRecordYear": 2024,
+      "map": "/api/logo/00000000000000000000000000000001",
+      "mapDark": "/api/logo/00000000000000000000000000000002"
+    },
+    "sessions": [
+      {
+        "id": "id 7 x x x",
+        "name": "name 8 x x",
+        "start": 1765646301000,
+        "end": 1765649901000,
+        "status": "done",
+        "top": {
+          "kind": "fastest",
+          "driver": "driver 9 x x x"
+        },
+        "card": "card 10 x x x x x x x x",
+        "channels": [],
+        "rec": null
+      },
+      {
+        "id": "id 11 x x",
+        "name": "name 12 x",
+        "start": 1765658901000,
+        "end": 1765662501000,
+        "status": "done",
+        "top": {
+          "kind": "fastest",
+          "driver": "driver 13 x"
+        },
+        "card": "card 14 x x x x x x x x",
+        "channels": [],
+        "rec": null
+      },
+      {
+        "id": "id 15 x x",
+        "name": "name 16 x",
+        "start": 1765736301000,
+        "end": 1765739901000,
+        "status": "done",
+        "top": {
+          "kind": "fastest",
+          "driver": "driver 13 x"
+        },
+        "card": "card 17 x x x x x x x x",
+        "channels": [],
+        "rec": null
+      },
+      {
+        "id": "id-3",
+        "name": "name 18 x",
+        "start": 1765748901000,
+        "end": 1765752501000,
+        "status": "done",
+        "top": {
+          "kind": "pole",
+          "driver": "driver 19 x"
+        },
+        "card": "card 20 x x x x x x x x",
+        "channels": [],
+        "rec": null
+      },
+      {
+        "id": "id-4",
+        "name": "name 21",
+        "start": 1765831701000,
+        "end": 1765838901000,
+        "status": "done",
+        "top": {
+          "kind": "winner",
+          "driver": "driver 9 x x x"
+        },
+        "card": "card 22 x x x x x x x x",
+        "channels": [],
+        "rec": null
+      }
+    ]
+  },
+  "results": {
+    "kind": "race",
+    "title": "title 23 x x x x x x x é",
+    "date": 1765831701000,
+    "rows": [
+      {
+        "pos": 1,
+        "driver": "driver 9 x x x",
+        "team": "team 24",
+        "teamColor": "teamColor 25",
+        "points": null
+      },
+      {
+        "pos": 2,
+        "driver": "driver 26 x x",
+        "team": "team 27",
+        "teamColor": "teamColor 28",
+        "points": null
+      },
+      {
+        "pos": 3,
+        "driver": "driver 29 x x",
+        "team": "team 30",
+        "teamColor": "teamColor 31",
+        "points": null
+      },
+      {
+        "pos": 4,
+        "driver": "driver 32 x x",
+        "team": "team 30",
+        "teamColor": "teamColor 31",
+        "points": null
+      },
+      {
+        "pos": 5,
+        "driver": "driver 13 x",
+        "team": "team 27",
+        "teamColor": "teamColor 28",
+        "points": null
+      },
+      {
+        "pos": 6,
+        "driver": "driver 33 x x",
+        "team": "team 34",
+        "teamColor": "teamColor 35",
+        "points": null
+      },
+      {
+        "pos": 7,
+        "driver": "driver 36 x x x",
+        "team": "team 34",
+        "teamColor": "teamColor 35",
+        "points": null
+      },
+      {
+        "pos": 8,
+        "driver": "driver 19 x",
+        "team": "team 24",
+        "teamColor": "teamColor 25",
+        "points": null
+      },
+      {
+        "pos": 9,
+        "driver": "driver 37 x",
+        "team": "team 38",
+        "teamColor": "teamColor 39",
+        "points": null
+      },
+      {
+        "pos": 10,
+        "driver": "driver 40 x x",
+        "team": "team 41",
+        "teamColor": "teamColor 42",
+        "points": null
+      }
+    ]
+  },
+  "standings": {
+    "drivers": [
+      {
+        "pos": 1,
+        "name": "name 43 x x x",
+        "team": "team 30",
+        "teamColor": "teamColor 31",
+        "points": 442
+      },
+      {
+        "pos": 2,
+        "name": "name 44 x x x",
+        "team": "team 24",
+        "teamColor": "teamColor 25",
+        "points": 341
+      },
+      {
+        "pos": 3,
+        "name": "name 45 x x x",
+        "team": "team 30",
+        "teamColor": "teamColor 31",
+        "points": 294
+      },
+      {
+        "pos": 4,
+        "name": "name 46 x x",
+        "team": "team 27",
+        "teamColor": "teamColor 28",
+        "points": 284
+      },
+      {
+        "pos": 5,
+        "name": "name 47 x x x",
+        "team": "team 34",
+        "teamColor": "teamColor 35",
+        "points": 283
+      },
+      {
+        "pos": 6,
+        "name": "name 48 x x x x",
+        "team": "team 34",
+        "teamColor": "teamColor 35",
+        "points": 262
+      },
+      {
+        "pos": 7,
+        "name": "name 49 x x x",
+        "team": "team 27",
+        "teamColor": "teamColor 28",
+        "points": 200
+      },
+      {
+        "pos": 8,
+        "name": "name 50 x x",
+        "team": "team 24",
+        "teamColor": "teamColor 25",
+        "points": 130
+      },
+      {
+        "pos": 9,
+        "name": "name 51 x x",
+        "team": "team 52 x x",
+        "teamColor": "teamColor 53",
+        "points": 91
+      },
+      {
+        "pos": 10,
+        "name": "name 54 x x",
+        "team": "team 38",
+        "teamColor": "teamColor 39",
+        "points": 54
+      }
+    ],
+    "constructors": [
+      {
+        "pos": 1,
+        "name": "name 55",
+        "team": null,
+        "teamColor": "teamColor 31",
+        "points": 736
+      },
+      {
+        "pos": 2,
+        "name": "name 56",
+        "team": null,
+        "teamColor": "teamColor 35",
+        "points": 545
+      },
+      {
+        "pos": 3,
+        "name": "name 57",
+        "team": null,
+        "teamColor": "teamColor 25",
+        "points": 485
+      },
+      {
+        "pos": 4,
+        "name": "name 58",
+        "team": null,
+        "teamColor": "teamColor 28",
+        "points": 484
+      },
+      {
+        "pos": 5,
+        "name": "name 59 x x",
+        "team": null,
+        "teamColor": "teamColor 53",
+        "points": 116
+      },
+      {
+        "pos": 6,
+        "name": "name 60",
+        "team": null,
+        "teamColor": "teamColor 39",
+        "points": 89
+      },
+      {
+        "pos": 7,
+        "name": "name 61",
+        "team": null,
+        "teamColor": "teamColor 42",
+        "points": 32
+      },
+      {
+        "pos": 8,
+        "name": "name 62",
+        "team": null,
+        "teamColor": "teamColor 63",
+        "points": 29
+      },
+      {
+        "pos": 9,
+        "name": "name 64",
+        "team": null,
+        "teamColor": "teamColor 65",
+        "points": 16
+      },
+      {
+        "pos": 10,
+        "name": "name 66 x x",
+        "team": null,
+        "teamColor": "teamColor 67",
+        "points": 7
+      }
+    ],
+    "afterRound": 25
+  },
+  "drivers": [
+    {
+      "name": "name 68 x x x x",
+      "team": "team 38",
+      "teamColor": "teamColor 39"
+    },
+    {
+      "name": "name 54 x x",
+      "team": "team 38",
+      "teamColor": "teamColor 39"
+    },
+    {
+      "name": "name 69 x x x x",
+      "team": "team 70 x x",
+      "teamColor": "teamColor 67"
+    },
+    {
+      "name": "name 71 x x",
+      "team": "team 70 x x",
+      "teamColor": "teamColor 67"
+    },
+    {
+      "name": "name 72 x x x x x",
+      "team": "team 73",
+      "teamColor": "teamColor 63"
+    },
+    {
+      "name": "name 74 x x x é",
+      "team": "team 73",
+      "teamColor": "teamColor 63"
+    },
+    {
+      "name": "name 75 x é",
+      "team": "team 76",
+      "teamColor": "teamColor 77"
+    },
+    {
+      "name": "name 78 x x x x",
+      "team": "team 76",
+      "teamColor": "teamColor 77"
+    },
+    {
+      "name": "name 48 x x x x",
+      "team": "team 34",
+      "teamColor": "teamColor 35"
+    },
+    {
+      "name": "name 47 x x x",
+      "team": "team 34",
+      "teamColor": "teamColor 35"
+    },
+    {
+      "name": "name 79 x x x",
+      "team": "team 41",
+      "teamColor": "teamColor 42"
+    },
+    {
+      "name": "name 80 x x é",
+      "team": "team 41",
+      "teamColor": "teamColor 42"
+    },
+    {
+      "name": "name 46 x x",
+      "team": "team 27",
+      "teamColor": "teamColor 28"
+    },
+    {
+      "name": "name 49 x x x",
+      "team": "team 27",
+      "teamColor": "teamColor 28"
+    },
+    {
+      "name": "name 45 x x x",
+      "team": "team 30",
+      "teamColor": "teamColor 31"
+    },
+    {
+      "name": "name 43 x x x",
+      "team": "team 30",
+      "teamColor": "teamColor 31"
+    },
+    {
+      "name": "name 81 x x x",
+      "team": "team 52 x x",
+      "teamColor": "teamColor 53"
+    },
+    {
+      "name": "name 51 x x",
+      "team": "team 52 x x",
+      "teamColor": "teamColor 53"
+    },
+    {
+      "name": "name 50 x x",
+      "team": "team 24",
+      "teamColor": "teamColor 25"
+    },
+    {
+      "name": "name 44 x x x",
+      "team": "team 24",
+      "teamColor": "teamColor 25"
+    },
+    {
+      "name": "name 82 x x x x",
+      "team": "team 83",
+      "teamColor": "teamColor 65"
+    },
+    {
+      "name": "name 84 x x",
+      "team": "team 83",
+      "teamColor": "teamColor 65"
+    }
+  ],
+  "periods": [
+    {
+      "key": "key 85 x x",
+      "label": "label 86",
+      "sub": null,
+      "state": "finished",
+      "live": 0,
+      "start": 1765646301000,
+      "end": 1765649901000,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 87 x x",
+      "label": "label 88",
+      "sub": null,
+      "state": "finished",
+      "live": 0,
+      "start": 1765658901000,
+      "end": 1765662501000,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 89 x x",
+      "label": "label 90",
+      "sub": null,
+      "state": "finished",
+      "live": 0,
+      "start": 1765736301000,
+      "end": 1765739901000,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 91 x x",
+      "label": "label 92 x",
+      "sub": null,
+      "state": "finished",
+      "live": 0,
+      "start": 1765748901000,
+      "end": 1765752501000,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 93",
+      "label": "label 94",
+      "sub": null,
+      "state": "finished",
+      "live": 0,
+      "start": 1765831701000,
+      "end": 1765838901000,
+      "selected": true,
+      "rec": null
+    }
+  ],
+  "counts": {
+    "live": 0,
+    "finished": 1,
+    "toCome": 0
+  },
+  "offSeason": null
+}

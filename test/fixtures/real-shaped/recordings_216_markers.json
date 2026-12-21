@@ -1,0 +1,30 @@
+{
+  "status": "done",
+  "error": null,
+  "markers": [
+    {
+      "id": 1,
+      "startMs": 0,
+      "endMs": 97530,
+      "type": "ad"
+    },
+    {
+      "id": 2,
+      "startMs": 3085650,
+      "endMs": 3281750,
+      "type": "ad"
+    },
+    {
+      "id": 3,
+      "startMs": 3489390,
+      "endMs": 3953800,
+      "type": "ad"
+    },
+    {
+      "id": 4,
+      "startMs": 7061040,
+      "endMs": 7297790,
+      "type": "ad"
+    }
+  ]
+}

@@ -1,0 +1,1512 @@
+{
+  "available": true,
+  "updatedAt": 1774124811240,
+  "season": {
+    "year": 2026,
+    "type": "regular"
+  },
+  "weeks": [
+    {
+      "key": "key 1",
+      "number": 14,
+      "label": "label 2",
+      "current": false,
+      "byes": [
+        "byes 3",
+        "byes 4"
+      ],
+      "games": [
+        {
+          "id": "1",
+          "card": "card 5 x x x x x x x x x x",
+          "start": 1773238655000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 7",
+            "score": 9,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 8",
+            "score": 10,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 9"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "2",
+          "card": "card 10 x x x x x x x x x x",
+          "start": 1773471755000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 11",
+            "score": 30,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 12",
+            "score": 20,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "3",
+          "card": "card 14 x x x x x x x x x x",
+          "start": 1773471755000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 15",
+            "score": 27,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 16",
+            "score": 13,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "4",
+          "card": "card 18 x x x x x x x x x x",
+          "start": 1773471755000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 19",
+            "score": 31,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 20",
+            "score": 24,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "5",
+          "card": "card 21 x x x x x x x x x x",
+          "start": 1773471755000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 22",
+            "score": 23,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 23",
+            "score": 29,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "6",
+          "card": "card 24 x x x x x x x x x x",
+          "start": 1773471755000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 25",
+            "score": 22,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 26",
+            "score": 24,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "7",
+          "card": "card 27 x x x x x x x x x x",
+          "start": 1773471755000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 28",
+            "score": 0,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 29",
+            "score": 27,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "8",
+          "card": "card 30 x x x x x x x x x x",
+          "start": 1773471755000,
+          "status": "done",
+          "detail": "detail 3é",
+          "home": {
+            "abbr": "abbr 32",
+            "score": 22,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 33",
+            "score": 19,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "9",
+          "card": "card 34 x x x x x x x x x x",
+          "start": 1773471755000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 35",
+            "score": 52,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 36",
+            "score": 35,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "10",
+          "card": "card 37 x x x x x x x x x x",
+          "start": 1773471755000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 38",
+            "score": 32,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 39",
+            "score": 33,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "11",
+          "card": "card 40 x x x x x x x x x x",
+          "start": 1773482855000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 41",
+            "score": 18,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 42",
+            "score": 41,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "12",
+          "card": "card 43 x x x x x x x x x x",
+          "start": 1773484055000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 44",
+            "score": 27,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 45",
+            "score": 12,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "13",
+          "card": "card 46 x x x x x x x x x x",
+          "start": 1773484055000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 47",
+            "score": 38,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 48",
+            "score": 10,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "14",
+          "card": "card 49 x x x x x x x x x x",
+          "start": 1773498155000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 50",
+            "score": 37,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 51",
+            "score": 40,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 52"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "15",
+          "card": "card 53 x x x x x x x x x x",
+          "start": 1773584255000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 54",
+            "score": 27,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 55",
+            "score": 9,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 56"
+          ],
+          "channels": [],
+          "rec": null
+        }
+      ]
+    },
+    {
+      "key": "key 57",
+      "number": 15,
+      "label": "label 58",
+      "current": true,
+      "byes": [],
+      "games": [
+        {
+          "id": "16",
+          "card": "card 59 x x x x x x x x x x",
+          "start": 1773843455000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 42",
+            "score": 21,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 44",
+            "score": 31,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 9"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "17",
+          "card": "card 60 x x x x x x x x x x",
+          "start": 1774004555000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 28",
+            "score": 17,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 47",
+            "score": 25,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "18",
+          "card": "card 61 x x x x x x x x x x",
+          "start": 1774016555000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 51",
+            "score": 34,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 23",
+            "score": 28,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "19",
+          "card": "card 62 x x x x x x x x x x",
+          "start": 1774076555000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 50",
+            "score": 28,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 22",
+            "score": 7,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "20",
+          "card": "card 63 x x x x x x x x x x",
+          "start": 1774076555000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 20",
+            "score": 20,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 29",
+            "score": 14,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "21",
+          "card": "card 64 x x x x x x x x x x",
+          "start": 1774076555000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 48",
+            "score": 21,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 15",
+            "score": 13,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "22",
+          "card": "card 65 x x x x x x x x x x",
+          "start": 1774076555000,
+          "status": "done",
+          "detail": "detail 3é",
+          "home": {
+            "abbr": "abbr 55",
+            "score": 13,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 38",
+            "score": 13,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "23",
+          "card": "card 66 x x x x x x x x x x",
+          "start": 1774076555000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 39",
+            "score": 20,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 36",
+            "score": 32,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "24",
+          "card": "card 67 x x x x x x x x x x",
+          "start": 1774076555000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 32",
+            "score": 21,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 16",
+            "score": 22,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "25",
+          "card": "card 68 x x x x x x x x x x",
+          "start": 1774076555000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 35",
+            "score": 45,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 11",
+            "score": 20,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "26",
+          "card": "card 69 x x x x x x x x x x",
+          "start": 1774076555000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 33",
+            "score": 10,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 54",
+            "score": 16,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "27",
+          "card": "card 70 x x x x x x x x x x",
+          "start": 1774087655000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 71",
+            "score": null,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 25",
+            "score": null,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 13"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "28",
+          "card": "card 72 x x x x x x x x x x",
+          "start": 1774088855000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 41",
+            "score": 30,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 26",
+            "score": 31,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "29",
+          "card": "card 73 x x x x x x x x x x",
+          "start": 1774088855000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 45",
+            "score": 30,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 74",
+            "score": 23,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 17"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "30",
+          "card": "card 75 x x x x x x x x x x",
+          "start": 1774102955000,
+          "status": "done",
+          "detail": "detail 6",
+          "home": {
+            "abbr": "abbr 8",
+            "score": 24,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 19",
+            "score": 27,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 52"
+          ],
+          "channels": [],
+          "rec": null
+        },
+        {
+          "id": "31",
+          "card": "card 76 x x x x x x x x x x",
+          "start": 1774189055000,
+          "status": "scheduled",
+          "detail": null,
+          "home": {
+            "abbr": "abbr 12",
+            "score": 0,
+            "record": null
+          },
+          "away": {
+            "abbr": "abbr 7",
+            "score": 0,
+            "record": null
+          },
+          "situation": null,
+          "broadcasts": [
+            "broadcasts 56",
+            "broadcasts 77"
+          ],
+          "channels": [
+            {
+              "sourceId": 32,
+              "id": "id-33",
+              "stableId": "id-34",
+              "name": "name 78 x x x x x x x",
+              "number": 4168,
+              "logo": "/api/logo/00000000000000000000000000000023",
+              "quality": null,
+              "nameKey": "nameKey 79 x x x x x",
+              "measured": {
+                "label": "label 80",
+                "fps": 50
+              },
+              "start": 1774188155000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-36",
+              "stableId": "id-37",
+              "name": "name 81 x x x x x x x",
+              "number": 4151,
+              "logo": "/api/logo/00000000000000000000000000000026",
+              "quality": "FHD",
+              "nameKey": "nameKey 82 x x",
+              "measured": {
+                "label": "label 83",
+                "fps": 60
+              },
+              "start": 1774189055000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-39",
+              "stableId": "id-40",
+              "name": "name 84",
+              "number": 4163,
+              "logo": "/api/logo/00000000000000000000000000000029",
+              "quality": null,
+              "nameKey": "nameKey 85",
+              "measured": {
+                "label": "label 83",
+                "fps": 60
+              },
+              "start": 1774189055000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-42",
+              "stableId": "id-43",
+              "name": "name 86",
+              "number": 4166,
+              "logo": "/api/logo/0000000000000000000000000000002c",
+              "quality": null,
+              "nameKey": "nameKey 87",
+              "measured": {
+                "label": "label 83",
+                "fps": 60
+              },
+              "start": 1774189055000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-45",
+              "stableId": "id-46",
+              "name": "name 88",
+              "number": 4167,
+              "logo": "/api/logo/0000000000000000000000000000002f",
+              "quality": null,
+              "nameKey": "nameKey 89",
+              "measured": {
+                "label": "label 83",
+                "fps": 60
+              },
+              "start": 1774189055000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-48",
+              "stableId": "id-49",
+              "name": "name 90 x x x",
+              "number": 4171,
+              "logo": "/api/logo/00000000000000000000000000000032",
+              "quality": null,
+              "nameKey": "nameKey 91 x x",
+              "measured": {
+                "label": "label 83",
+                "fps": 50
+              },
+              "start": 1774188155000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-51",
+              "stableId": "id-52",
+              "name": "name 92 x x",
+              "number": 4181,
+              "logo": "/api/logo/00000000000000000000000000000035",
+              "quality": null,
+              "nameKey": "nameKey 93",
+              "measured": {
+                "label": "label 83",
+                "fps": 60
+              },
+              "start": 1774189055000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-54",
+              "stableId": "id-55",
+              "name": "name 78 x x x x x x x",
+              "number": 4456,
+              "logo": "/api/logo/00000000000000000000000000000038",
+              "quality": null,
+              "nameKey": "nameKey 79 x x x x x",
+              "measured": {
+                "label": "label 83",
+                "fps": 50
+              },
+              "start": 1774188155000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-57",
+              "stableId": "id-58",
+              "name": "name 94",
+              "number": 4708,
+              "logo": "/api/logo/0000000000000000000000000000003b",
+              "quality": null,
+              "nameKey": "nameKey 95",
+              "measured": {
+                "label": "label 83",
+                "fps": 25
+              },
+              "start": 1774189355000,
+              "end": 1774199555000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-60",
+              "stableId": "id-61",
+              "name": "name 90 x x x",
+              "number": 13507,
+              "logo": "/api/logo/0000000000000000000000000000003e",
+              "quality": null,
+              "nameKey": "nameKey 91 x x",
+              "measured": {
+                "label": "label 83",
+                "fps": 50
+              },
+              "start": 1774188155000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-63",
+              "stableId": "id-64",
+              "name": "name 96",
+              "number": 13548,
+              "logo": "/api/logo/00000000000000000000000000000041",
+              "quality": null,
+              "nameKey": "nameKey 97",
+              "measured": {
+                "label": "label 83",
+                "fps": 60
+              },
+              "start": 1774189055000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-66",
+              "stableId": "id-67",
+              "name": "name 86",
+              "number": 13549,
+              "logo": "/api/logo/00000000000000000000000000000044",
+              "quality": null,
+              "nameKey": "nameKey 87",
+              "measured": {
+                "label": "label 83",
+                "fps": 60
+              },
+              "start": 1774189055000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-69",
+              "stableId": "id-70",
+              "name": "name 78 x x x x x x x",
+              "number": 13502,
+              "logo": "/api/logo/00000000000000000000000000000047",
+              "quality": null,
+              "nameKey": "nameKey 79 x x x x x",
+              "measured": {
+                "label": "label 83",
+                "fps": 50
+              },
+              "start": 1774188155000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-72",
+              "stableId": "id-73",
+              "name": "name 98 x x x x x x",
+              "number": 4150,
+              "logo": "/api/logo/0000000000000000000000000000004a",
+              "quality": "FHD",
+              "nameKey": "nameKey 99 x x",
+              "measured": {
+                "label": "label 100",
+                "fps": 60
+              },
+              "start": 1774189055000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-75",
+              "stableId": "id-76",
+              "name": "name 101 x x x x x",
+              "number": 4152,
+              "logo": "/api/logo/0000000000000000000000000000004d",
+              "quality": "FHD",
+              "nameKey": "nameKey 102",
+              "measured": {
+                "label": "label 100",
+                "fps": 30
+              },
+              "start": 1774189055000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-78",
+              "stableId": "id-79",
+              "name": "name 94",
+              "number": 4156,
+              "logo": "/api/logo/00000000000000000000000000000050",
+              "quality": null,
+              "nameKey": "nameKey 95",
+              "measured": {
+                "label": "label 100",
+                "fps": 60
+              },
+              "start": 1774189055000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-81",
+              "stableId": "id-82",
+              "name": "name 103",
+              "number": 4158,
+              "logo": "/api/logo/00000000000000000000000000000053",
+              "quality": null,
+              "nameKey": "nameKey 104",
+              "measured": {
+                "label": "label 100",
+                "fps": 30
+              },
+              "start": 1774189055000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-84",
+              "stableId": "id-85",
+              "name": "name 105 x",
+              "number": 14162,
+              "logo": "/api/logo/00000000000000000000000000000056",
+              "quality": null,
+              "nameKey": "nameKey 106",
+              "measured": {
+                "label": "label 100",
+                "fps": 30
+              },
+              "start": 1774189055000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-87",
+              "stableId": "id-88",
+              "name": "name 107 x x",
+              "number": 14163,
+              "logo": "/api/logo/00000000000000000000000000000056",
+              "quality": null,
+              "nameKey": "nameKey 108",
+              "measured": {
+                "label": "label 100",
+                "fps": 30
+              },
+              "start": 1774189055000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-89",
+              "stableId": "id-90",
+              "name": "name 109",
+              "number": 4556,
+              "logo": "/api/logo/0000000000000000000000000000005b",
+              "quality": null,
+              "nameKey": "nameKey 110",
+              "measured": {
+                "label": "label 100",
+                "fps": 30
+              },
+              "start": 1774189055000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-92",
+              "stableId": "id-93",
+              "name": "name 111 x x x x x x",
+              "number": 4738,
+              "logo": "/api/logo/0000000000000000000000000000005e",
+              "quality": null,
+              "nameKey": "nameKey 112 x x x x",
+              "measured": {
+                "label": "label 100",
+                "fps": 60
+              },
+              "start": 1774189055000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-95",
+              "stableId": "id-96",
+              "name": "name 113 x x x x x",
+              "number": 13480,
+              "logo": "/api/logo/0000000000000000000000000000005e",
+              "quality": "HD",
+              "nameKey": "nameKey 93",
+              "measured": {
+                "label": "label 100",
+                "fps": 30
+              },
+              "start": 1774189055000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-97",
+              "stableId": "id-98",
+              "name": "name 114 x x",
+              "number": 26988,
+              "logo": "/api/logo/00000000000000000000000000000063",
+              "quality": null,
+              "nameKey": "nameKey 115 x",
+              "start": 1774188155000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-100",
+              "stableId": "id-101",
+              "name": "name 116",
+              "number": 22534,
+              "logo": "/api/logo/00000000000000000000000000000066",
+              "quality": null,
+              "nameKey": "nameKey 117",
+              "start": 1774189055000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-103",
+              "stableId": "id-104",
+              "name": "name 96",
+              "number": 22536,
+              "logo": "/api/logo/00000000000000000000000000000041",
+              "quality": null,
+              "nameKey": "nameKey 97",
+              "start": 1774189055000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-105",
+              "stableId": "id-106",
+              "name": "name 86",
+              "number": 22537,
+              "logo": "/api/logo/00000000000000000000000000000044",
+              "quality": null,
+              "nameKey": "nameKey 87",
+              "start": 1774189055000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-107",
+              "stableId": "id-108",
+              "name": "name 88",
+              "number": 13550,
+              "logo": "/api/logo/0000000000000000000000000000006d",
+              "quality": null,
+              "nameKey": "nameKey 89",
+              "measured": {
+                "label": "label 118",
+                "fps": 30
+              },
+              "start": 1774189055000,
+              "end": 1774200755000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-110",
+              "stableId": "id-111",
+              "name": "name 92 x x",
+              "number": 4737,
+              "logo": "/api/logo/0000000000000000000000000000005e",
+              "quality": null,
+              "nameKey": "nameKey 93",
+              "start": 1774189055000,
+              "end": 1774199855000
+            },
+            {
+              "sourceId": 32,
+              "id": "id-112",
+              "stableId": "id-113",
+              "name": "name 88",
+              "number": 22538,
+              "logo": "/api/logo/0000000000000000000000000000006d",
+              "quality": null,
+              "nameKey": "nameKey 89",
+              "start": 1774189055000,
+              "end": 1774200755000
+            }
+          ],
+          "rec": null
+        }
+      ]
+    }
+  ],
+  "teams": {
+    "K114": {
+      "abbr": "abbr 71",
+      "name": "name 119",
+      "full": "full 120 x x x x",
+      "location": "location 121",
+      "color": "color 122",
+      "logo": "/api/logo/00000000000000000000000000000073"
+    },
+    "K116": {
+      "abbr": "abbr 16",
+      "name": "name 123",
+      "full": "full 124 x x x",
+      "location": "location 125",
+      "color": "color 126",
+      "logo": "/api/logo/00000000000000000000000000000075"
+    },
+    "K118": {
+      "abbr": "abbr 38",
+      "name": "name 127",
+      "full": "full 128 x x x x",
+      "location": "location 129",
+      "color": "color 130",
+      "logo": "/api/logo/00000000000000000000000000000077"
+    },
+    "K120": {
+      "abbr": "abbr 51",
+      "name": "name 131",
+      "full": "full 132 x x",
+      "location": "location 133",
+      "color": "color 134",
+      "logo": "/api/logo/00000000000000000000000000000079"
+    },
+    "K122": {
+      "abbr": "abbr 35",
+      "name": "name 135",
+      "full": "full 136 x x x x",
+      "location": "location 137",
+      "color": "color 138",
+      "logo": "/api/logo/0000000000000000000000000000007b"
+    },
+    "K124": {
+      "abbr": "abbr 23",
+      "name": "name 139",
+      "full": "full 140 x x",
+      "location": "location 141",
+      "color": "color 142",
+      "logo": "/api/logo/0000000000000000000000000000007d"
+    },
+    "K126": {
+      "abbr": "abbr 11",
+      "name": "name 143",
+      "full": "full 144 x x x x x",
+      "location": "location 145",
+      "color": "color 146",
+      "logo": "/api/logo/0000000000000000000000000000007f"
+    },
+    "K128": {
+      "abbr": "abbr 15",
+      "name": "name 147",
+      "full": "full 148 x x x x",
+      "location": "location 149",
+      "color": "color 150",
+      "logo": "/api/logo/00000000000000000000000000000081"
+    },
+    "K130": {
+      "abbr": "abbr 74",
+      "name": "name 151",
+      "full": "full 152 x x x",
+      "location": "location 153",
+      "color": "color 154",
+      "logo": "/api/logo/00000000000000000000000000000083"
+    },
+    "K132": {
+      "abbr": "abbr 26",
+      "name": "name 155",
+      "full": "full 156 x x x",
+      "location": "location 157",
+      "color": "color 158",
+      "logo": "/api/logo/00000000000000000000000000000085"
+    },
+    "K134": {
+      "abbr": "abbr 19",
+      "name": "name 159",
+      "full": "full 160 x x",
+      "location": "location 161",
+      "color": "color 162",
+      "logo": "/api/logo/00000000000000000000000000000087"
+    },
+    "K136": {
+      "abbr": "abbr 50",
+      "name": "name 163",
+      "full": "full 164 x x x x",
+      "location": "location 165",
+      "color": "color 166",
+      "logo": "/api/logo/00000000000000000000000000000089"
+    },
+    "K138": {
+      "abbr": "abbr 33",
+      "name": "name 167",
+      "full": "full 168 x x x",
+      "location": "location 169",
+      "color": "color 170",
+      "logo": "/api/logo/0000000000000000000000000000008b"
+    },
+    "K140": {
+      "abbr": "abbr 29",
+      "name": "name 171",
+      "full": "full 172 x x x x x",
+      "location": "location 173",
+      "color": "color 174",
+      "logo": "/api/logo/0000000000000000000000000000008d"
+    },
+    "K142": {
+      "abbr": "abbr 54",
+      "name": "name 175",
+      "full": "full 176 x x x x x x",
+      "location": "location 177",
+      "color": "color 178",
+      "logo": "/api/logo/0000000000000000000000000000008f"
+    },
+    "K144": {
+      "abbr": "abbr 12",
+      "name": "name 179",
+      "full": "full 180 x x x x x",
+      "location": "location 181",
+      "color": "color 182",
+      "logo": "/api/logo/00000000000000000000000000000091"
+    },
+    "K146": {
+      "abbr": "abbr 42",
+      "name": "name 183",
+      "full": "full 184 x x x x x x",
+      "location": "location 185",
+      "color": "color 186",
+      "logo": "/api/logo/00000000000000000000000000000093"
+    },
+    "K148": {
+      "abbr": "abbr 45",
+      "name": "name 187",
+      "full": "full 188 x x x x",
+      "location": "location 185",
+      "color": "color 189",
+      "logo": "/api/logo/00000000000000000000000000000095"
+    },
+    "K150": {
+      "abbr": "abbr 41",
+      "name": "name 190",
+      "full": "full 191 x x x x",
+      "location": "location 192",
+      "color": "color 193",
+      "logo": "/api/logo/00000000000000000000000000000097"
+    },
+    "K152": {
+      "abbr": "abbr 22",
+      "name": "name 194",
+      "full": "full 195 x x x",
+      "location": "location 196",
+      "color": "color 197",
+      "logo": "/api/logo/00000000000000000000000000000099"
+    },
+    "K154": {
+      "abbr": "abbr 8",
+      "name": "name 198",
+      "full": "full 199 x x x x",
+      "location": "location 200",
+      "color": "color 201",
+      "logo": "/api/logo/0000000000000000000000000000009b"
+    },
+    "K156": {
+      "abbr": "abbr 7",
+      "name": "name 202",
+      "full": "full 203 x x x x x x",
+      "location": "location 204",
+      "color": "color 154",
+      "logo": "/api/logo/0000000000000000000000000000009d"
+    },
+    "K158": {
+      "abbr": "abbr 36",
+      "name": "name 205",
+      "full": "full 206 x x x x x",
+      "location": "location 207",
+      "color": "color 208",
+      "logo": "/api/logo/0000000000000000000000000000009f"
+    },
+    "K160": {
+      "abbr": "abbr 48",
+      "name": "name 209",
+      "full": "full 210 x x x",
+      "location": "location 211",
+      "color": "color 212",
+      "logo": "/api/logo/000000000000000000000000000000a1"
+    },
+    "K162": {
+      "abbr": "abbr 25",
+      "name": "name 213",
+      "full": "full 214 x x",
+      "location": "location 211",
+      "color": "color 215",
+      "logo": "/api/logo/000000000000000000000000000000a3"
+    },
+    "K164": {
+      "abbr": "abbr 28",
+      "name": "name 216",
+      "full": "full 217 x x x x x",
+      "location": "location 218",
+      "color": "color 219",
+      "logo": "/api/logo/000000000000000000000000000000a5"
+    },
+    "K166": {
+      "abbr": "abbr 55",
+      "name": "name 220",
+      "full": "full 221 x x x x x",
+      "location": "location 222",
+      "color": "color 193",
+      "logo": "/api/logo/000000000000000000000000000000a7"
+    },
+    "K168": {
+      "abbr": "abbr 47",
+      "name": "name 223",
+      "full": "full 224 x x x x",
+      "location": "location 225",
+      "color": "color 154",
+      "logo": "/api/logo/000000000000000000000000000000a9"
+    },
+    "K170": {
+      "abbr": "abbr 44",
+      "name": "name 226",
+      "full": "full 227 x x x x x",
+      "location": "location 228",
+      "color": "color 229",
+      "logo": "/api/logo/000000000000000000000000000000ab"
+    },
+    "K172": {
+      "abbr": "abbr 39",
+      "name": "name 230 x",
+      "full": "full 231 x x x x x x",
+      "location": "location 232",
+      "color": "color 233",
+      "logo": "/api/logo/000000000000000000000000000000ad"
+    },
+    "K174": {
+      "abbr": "abbr 20",
+      "name": "name 234",
+      "full": "full 235 x x x x",
+      "location": "location 236",
+      "color": "color 237",
+      "logo": "/api/logo/000000000000000000000000000000af"
+    },
+    "K176": {
+      "abbr": "abbr 32",
+      "name": "name 238 x",
+      "full": "full 239 x x x x x x",
+      "location": "location 240",
+      "color": "color 241",
+      "logo": "/api/logo/000000000000000000000000000000b1"
+    }
+  },
+  "standings": {
+    "divisions": [],
+    "conferences": [],
+    "focus": "focus 242"
+  },
+  "periods": [
+    {
+      "key": "key 243",
+      "label": "label 244",
+      "sub": null,
+      "state": "finished",
+      "live": 0,
+      "start": 1772485355000,
+      "end": 1773090095000,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 1",
+      "label": "label 2",
+      "sub": null,
+      "state": "finished",
+      "live": 0,
+      "start": 1773090155000,
+      "end": 1773694895000,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 57",
+      "label": "label 58",
+      "sub": null,
+      "state": "upcoming",
+      "live": 0,
+      "start": 1773694955000,
+      "end": 1774299695000,
+      "selected": true,
+      "rec": null
+    },
+    {
+      "key": "key 245",
+      "label": "label 246",
+      "sub": null,
+      "state": "upcoming",
+      "live": 0,
+      "start": 1774299755000,
+      "end": 1774904495000,
+      "selected": false,
+      "rec": null
+    },
+    {
+      "key": "key 247",
+      "label": "label 248",
+      "sub": null,
+      "state": "upcoming",
+      "live": 0,
+      "start": 1774904555000,
+      "end": 1775509295000,
+      "selected": false,
+      "rec": null
+    }
+  ],
+  "counts": {
+    "live": 0,
+    "finished": 15,
+    "toCome": 1
+  },
+  "offSeason": null
+}
