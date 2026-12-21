@@ -16,7 +16,16 @@ const path = require('path');
 const APP_ROOT = path.join(__dirname, '..');
 const DATA_DIR = path.join(APP_ROOT, 'data');
 
+/**
+ * The live HLS cache: transcode-cache/ under the WORKING directory, as it always was (the image's 2 GB tmpfs is
+ * /app/transcode-cache and WORKDIR is /app, which is also APP_ROOT). Kept on the working directory on purpose: tests
+ * chdir into a scratch folder so their sessions' segments and orphan sweeps stay out of the checkout. Read when
+ * transcodeSession loads, as before.
+ */
+const transcodeCacheDir = () => path.join(process.cwd(), 'transcode-cache');
+
 module.exports = Object.freeze({
+    transcodeCacheDir,
     APP_ROOT,
     DATA_DIR,
     PUBLIC_DIR: path.join(APP_ROOT, 'public'),

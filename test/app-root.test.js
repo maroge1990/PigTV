@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
+const vm = require('node:vm');
 
 // Restructure plan 3.3 (R2-H2): every data, work, cache and secret root comes from server/appRoot.js, never from a
 // module counting its own folder's steps up from __dirname. Before this, moving a module to another depth would have
@@ -14,7 +15,8 @@ const Module = require('node:module');
 // resolved from where it really is (what a folder move does to __dirname, and nothing else). Its root must not move.
 
 const REPO = path.join(__dirname, '..');
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-app-root-'));
+// Real path: a module's __dirname is one (macOS's /var is /private/var).
+const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-app-root-')));
 fs.cpSync(path.join(REPO, 'server'), path.join(sandbox, 'server'), { recursive: true });
 fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(sandbox, 'node_modules'),
     process.platform === 'win32' ? 'junction' : 'dir');
@@ -35,12 +37,11 @@ function loadMoved(rel) {
         source = fs.readFileSync(real, 'utf8');
         fs.writeFileSync(moved, source);
     } finally { preparing = false; }
-    const m = new Module(moved, module);
-    m.filename = moved;
-    m.paths = Module._nodeModulePaths(path.dirname(real));
-    const requireReal = Module.createRequire(real);
-    m.require = (id) => requireReal(id);
-    m._compile(source, moved);
+    // The module's own wrapper, with __filename/__dirname at the new place and require (and require.resolve) at the
+    // real one: a move whose relative requires were updated.
+    const run = vm.compileFunction(source, ['exports', 'require', 'module', '__filename', '__dirname'], { filename: moved });
+    const m = { exports: {}, filename: moved };
+    run.call(m.exports, m.exports, Module.createRequire(real), m, moved, path.dirname(moved));
     return m.exports;
 }
 
@@ -139,23 +140,34 @@ test('recording thumbnails stay data/recording-thumbs when recordingThumbs.js mo
     assert.equal(thumbs.root(), path.join(DATA, 'recording-thumbs'));
 });
 
-test('no server module derives a path from __dirname except appRoot.js and same-folder entry points that exist', () => {
+test('the transcode cache stays transcode-cache/ under the working directory, wherever transcodeSession.js is', () => {
+    const cwd = process.cwd();
+    const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-app-root-cwd-')));
+    process.chdir(scratch);
+    try {
+        assert.equal(loadMoved('services/transcodeSession.js').CACHE_DIR, path.join(scratch, 'transcode-cache'));
+        assert.equal(require('../server/appRoot').transcodeCacheDir(), path.join(scratch, 'transcode-cache'));
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(scratch, { recursive: true, force: true });
+    }
+});
+
+test('no server module uses __dirname or process.cwd() but appRoot.js; workers and children are require.resolve()d', () => {
     const offenders = [];
     const walk = (dir) => {
         for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
             const full = path.join(dir, e.name);
             if (e.isDirectory()) { walk(full); continue; }
             if (!/\.[cm]?[jt]s$/.test(e.name) || full === path.join(REPO, 'server', 'appRoot.js')) continue;
-            const lines = fs.readFileSync(full, 'utf8').split('\n');
-            lines.forEach((line, i) => {
-                if (!line.includes('__dirname') || /^\s*(\/\/|\*)/.test(line)) return;
-                const sibling = /path\.join\(__dirname, '([\w.-]+\.[cm]?[jt]s)'\)/.exec(line);
-                const ok = sibling && !line.replace(sibling[0], '').includes('__dirname')
-                    && fs.existsSync(path.join(dir, sibling[1]));
-                if (!ok) offenders.push(`${path.relative(REPO, full)}:${i + 1}: ${line.trim()}`);
+            fs.readFileSync(full, 'utf8').split('\n').forEach((line, i) => {
+                if (/^\s*(\/\/|\*)/.test(line)) return;
+                if (/__dirname|__filename|import\.meta\.(dirname|filename|url)|process\.cwd\(/.test(line)) {
+                    offenders.push(`${path.relative(REPO, full)}:${i + 1}: ${line.trim()}`);
+                }
             });
         }
     };
     walk(path.join(REPO, 'server'));
-    assert.deepEqual(offenders, [], 'use server/appRoot.js for anything outside the module\'s own folder');
+    assert.deepEqual(offenders, [], 'take roots from server/appRoot.js, and a worker or child file from require.resolve(\'./file.js\')');
 });

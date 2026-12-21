@@ -22,6 +22,7 @@
  */
 const { fork } = require('child_process');
 const path = require('path');
+const WORKER = require.resolve('./shareFsWorker.js'); // the share's helper process (resolved like a require: a move that separates them fails at load)
 
 // How long a call may take before the share counts as unresponsive (a test may shorten it).
 // copyStallMs (#289): how long a long call may go without progress.
@@ -43,7 +44,7 @@ const pending = new Map(); // id -> { resolve, reject, timer }
 let unresponsiveSince = null;
 
 function start() {
-    child = spawner.fork(path.join(__dirname, 'shareFsWorker.js'));
+    child = spawner.fork(WORKER);
     const mine = child;
     child.on('message', (msg) => {
         const call = pending.get(msg && msg.id);
@@ -153,7 +154,7 @@ function long(op, file, extra, { signal = null, stallMs = tuning.copyStallMs } =
     }
     return new Promise((resolve, reject) => {
         let helper;
-        try { helper = spawner.fork(path.join(__dirname, 'shareFsWorker.js')); } catch (e) {
+        try { helper = spawner.fork(WORKER); } catch (e) {
             return reject(unanswered('The recordings share helper could not be started', null));
         }
         const id = nextId++;
@@ -287,7 +288,7 @@ async function withOwnHelper(work, { timeoutMs = tuning.timeoutMs, path: typed =
         if (inProcess) return runHere(op, file, {});
         if (lost) return Promise.reject(unanswered(lost, null));
         if (!helper) {
-            helper = spawner.fork(path.join(__dirname, 'shareFsWorker.js'));
+            helper = spawner.fork(WORKER);
             const mine = helper;
             entry = { path: resolved, helper: mine, killed: false };
             ownHelpers.add(entry);

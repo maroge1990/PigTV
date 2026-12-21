@@ -1,6 +1,5 @@
 /** Dashboard projection never falls back onto the serving/HLS loop. One read-only worker, bounded queue. */
 const { Worker } = require('node:worker_threads');
-const path = require('node:path');
 let worker = null, active = null, sequence = 0;
 const queued = [];
 const JOB_TIMEOUT_MS = 10000;
@@ -12,7 +11,7 @@ function failAll() {
 function dispatch() {
     if (active || !queued.length) return;
     if (!worker) {
-        const w = new Worker(path.join(__dirname, 'sportsDashboardWorker.js'), {
+        const w = new Worker(require.resolve('./sportsDashboardWorker.js'), {
             workerData: { databasePath: require('../db/sqlite').databasePath(), pigtvReadOnlyDb: true }
         });
         worker = w;

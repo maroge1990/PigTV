@@ -84,7 +84,7 @@ const DEFAULT_DEPS = {
 };
 const deps = { ...DEFAULT_DEPS };
 const fsp = fs.promises;
-const WORKER = path.join(__dirname, 'shareFsWorker.js');
+const WORKER = require.resolve('./shareFsWorker.js');
 // The worker's own calls, in a child of this run's: `protect` first when asked (a finished recording made read-only, as
 // the first byte-range request does, so that request does not change the change time afterwards), then the version as
 // JSON on stdout; an error's code on stderr.

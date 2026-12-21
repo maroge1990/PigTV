@@ -7,9 +7,8 @@
  * not a stalled share); the response is then destroyed, or answered 503 when nothing of it was sent yet.
  */
 const { spawn } = require('child_process');
-const path = require('path');
 
-const CHILD = path.join(__dirname, 'recordingReaderChild.js');
+const CHILD = require.resolve('./recordingReaderChild.js');
 const tuning = { stallMs: 20000 }; // a test may shorten it
 // At most this many readers at once, running or killed but not yet exited (a child held in the kernel by a hung
 // mount does not die until it answers): beyond it a request is a 503 at once, not one more process into the mount.
