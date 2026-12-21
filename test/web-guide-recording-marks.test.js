@@ -76,6 +76,21 @@ test('after a reorder the mark follows the channel, not the list position', () =
     assert.doesNotMatch(draw(channel), /epg-rec-mark/);
 });
 
+test('one stream listed twice under two guide ids: the booking marks the programme it is for, never the other listing\'s', () => {
+    const { guide } = browser([]);
+    const listing = (id, tvgId, title) => ({ id, sourceId: 1, stableId: 's1', name: 'One', tvgId, programmes: [prog(title, at)] });
+    const sport = listing('pos_4', 'one.sport', 'Football'), news = listing('pos_8', 'one.news', 'News');
+    guide.byIdentity = new Map([['1:s1', [sport, news]]]);
+    const marked = (over) => { guide.schedules = [row({ channel_stable_id: 's1', ...over })];
+        return [sport, news].map(c => /epg-rec-mark/.test(guide.renderProgrammes(c.programmes, new Date(at - HOUR), new Date(at + HOUR), c))); };
+    assert.deepEqual(marked({ title: 'Football' }), [true, false]);
+    assert.deepEqual(marked({ title: 'Football', channel_item_id: 'pos_8' }), [true, false], 'its old position is the other listing\'s now');
+    assert.deepEqual(marked({ title: 'Reds v Blues' }), [true, false], 'a name of its own (a sport rule): the listing it was made on');
+    assert.deepEqual(marked({ title: 'Reds v Blues', channel_item_id: 'pos_99' }), [false, false], 'nothing says which: no mark, no Cancel');
+    guide.byIdentity.set('1:s1', [sport]);
+    assert.equal(marked({ title: 'Reds v Blues', channel_item_id: 'pos_99' })[0], true, 'listed once: it can only be this one');
+});
+
 test('a programme is told apart by channel and start, not by title', () => {
     const { guide } = browser([]);
     guide.schedules = [row({ source_id: 2 }), row({ id: 12, channel_item_id: 'pos_9' })];

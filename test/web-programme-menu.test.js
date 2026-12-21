@@ -199,3 +199,20 @@ test('after a reorder the menu never cancels another channel\'s recording, and R
     const row = guide.programmeData({ id: 'pos_4', sourceId: 1, stableId: 's1', name: 'ABC' }, { title: 'x', start: p.start, stop: p.stop, stopMs: Date.parse(p.stop) });
     assert.equal(row.stableId, 's1', 'from the guide search too');
 });
+
+test('Cancel in an open menu leaves a recording alone that was moved to another channel since', async () => {
+    const { document, guide, calls, context } = browser();
+    const p = programme({ stableId: 's1' });
+    const booked = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start) };
+    guide.schedules = [booked];
+    await guide.showProgramDetails(p);
+    context.API.recordings.getScheduledWithRecent = async () => [{ ...booked, channel_item_id: 'pos_7', channel_stable_id: 's7' }];
+    await button(document, 'modal-cancel-recording').onclick({});
+    assert.equal(calls.filter(c => c[0] === 'cancel').length, 0);
+    assert.equal(dialogEl(document), undefined, 'the menu closes');
+    context.API.recordings.getScheduledWithRecent = async () => [booked];
+    guide.schedules = [booked];
+    await guide.showProgramDetails(p);
+    await button(document, 'modal-cancel-recording').onclick({});
+    assert.deepEqual(calls.filter(c => c[0] === 'cancel').map(c => c[1]), [41], 'not moved: cancelled');
+});
