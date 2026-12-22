@@ -16,11 +16,11 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
-const guideEnd = load('services/recordingGuideEnd');
-const segments = load('services/recordingSegments');
-const { scheduled, recordings } = load('db/recordingsDb');
+const guideEnd = load('services/recordingGuideEnd.mts');
+const segments = load('services/recordingSegments.mts');
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue } = require('./helpers/fakeSegmentFfmpeg');
 
 // The fake ffmpeg writes segments and ends the playlist on "q", as a segmented capture needs; the remux is stood in for.

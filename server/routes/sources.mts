@@ -3,7 +3,7 @@ const router = express.Router();
 import * as dbApi from '../db.mts';
 import type { Source } from '../services/providerFields.mts';
 import * as sqlite from '../db/sqlite.mts';
-import recordingsDb from '../db/recordingsDb.js';
+import * as recordingsDb from '../db/recordingsDb.mts';
 import syncService from '../services/syncService.mts';
 import * as m3uParser from '../services/m3uParser.mts';
 import * as auth from '../auth.mts';

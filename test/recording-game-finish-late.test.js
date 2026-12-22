@@ -12,8 +12,8 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const engine = load('services/recordingEngine');
-const { initSchema } = load('db/recordingsDb');
+const engine = load('services/recordingEngine.mts');
+const { initSchema } = load('db/recordingsDb.mts');
 initSchema();
 
 after(() => {

@@ -36,7 +36,7 @@ before(async () => {
     backup = await db.sources.create({ type: 'm3u', name: 'Dream 4K', url: 'http://b.invalid/get.php', role: 'backup', priority: 1 });
     other = await db.sources.create({ type: 'm3u', name: 'Trex', url: 'http://t.invalid/get.php', role: 'backup', priority: 2 });
     const d = sqlite.getDb();
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     d.prepare(`INSERT INTO categories (id, source_id, category_id, type, name, is_hidden) VALUES (?, ?, ?, 'live', ?, ?)`).run(`${primary.id}:Sport`, primary.id, 'Sport', 'Sport', 0);
     d.prepare(`INSERT INTO categories (id, source_id, category_id, type, name, is_hidden) VALUES (?, ?, ?, 'live', ?, ?)`).run(`${primary.id}:Hidden`, primary.id, 'Hidden', 'Hidden', 1);
     const item = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)

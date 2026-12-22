@@ -20,12 +20,12 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const ingest = load('services/ingest');
 const routing = load('services/providerRouting');
-const segments = load('services/recordingSegments');
-const { scheduled, recordings } = load('db/recordingsDb');
+const segments = load('services/recordingSegments.mts');
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 const { stubNativeTools, drainSegmentQueue } = require('./helpers/fakeSegmentFfmpeg');
 const realPlan = routing.plan;
 

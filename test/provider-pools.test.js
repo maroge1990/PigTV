@@ -20,14 +20,15 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox); // transcode-cache lands in the sandbox
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession');
 const coordinator = load('services/streamCoordinator');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const playbackStrategy = load('services/playbackStrategy');
-const { scheduled } = load('db/recordingsDb');
+const { scheduled } = load('db/recordingsDb.mts');
 
 const S = { maxProviderStreams: 1, viewerIdleTimeoutSec: 60 };
 let A, B, C; // primary, backup 1, backup 2
@@ -73,7 +74,7 @@ before(async () => {
 
     realListActive = recordingEngine.listActive; // the real one, for the listActive test below
     coordinator.setRecordingsSource(() => running); // C-2: what the coordinator counts as recording
-    recordingEngine.stopForViewer = async () => {};
+    replaceExport(recordingEngine, 'stopForViewer', async () => {});
     playbackStrategy.resolve = async (opts) => {
         resolveCalls.push(opts);
         const s = await transcodeSession.createSession(opts.url, { owner: opts.owner, live: opts.live, providerId: opts.providerId });

@@ -117,7 +117,7 @@ test('#296: no join for one team, a third team, a replay, another week, or a nic
 });
 
 test('#296: a "Record every game" rule finds a channel for its team\'s game listed only in French', async () => {
-    const rules = require('../server/services/recordingRules');
+    const rules = require('../server/services/recordingRules.mts');
     const { page: g, game } = pairs.find(p => p.page.home.abbr === 'GB' || p.page.away.abbr === 'GB');
     const now = game.start - 6 * 3600e3;
     const rule = { sport: 'American football', match: 'Green Bay Packers', created_by: null };
@@ -185,7 +185,7 @@ const aflGames = (secondAt) => [
 ];
 
 test('#296 review: a team rule does not schedule a listing that also names another game, nor one by a shared nickname', async () => {
-    const rules = require('../server/services/recordingRules');
+    const rules = require('../server/services/recordingRules.mts');
     const { page: g, game } = byAbbr('GB', 'DET'), { page: other } = byAbbr('LAR', 'LV');
     assert.equal(other.start, g.start, 'the two games kick off together');
     const now = game.start - 6 * 3600e3;
@@ -203,7 +203,7 @@ test('#296 review: a team rule does not schedule a listing that also names anoth
 });
 
 test('#296 review: a recording\'s game link does not take a title that also names a later game, nor a shared nickname', () => {
-    const guideEnd = require('../server/services/recordingGuideEnd');
+    const guideEnd = require('../server/services/recordingGuideEnd.mts');
     const { page: g, game } = byAbbr('GB', 'DET'), { page: later } = byAbbr('KC', 'SEA');
     assert.ok(later.start - g.start > 3 * 3600e3, 'the other game is not near the recording');
     const schedule = (title, start) => ({ id: 7, title, program_start: start, program_end: start + 3 * 3600e3, status: 'scheduled' });

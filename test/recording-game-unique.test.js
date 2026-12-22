@@ -25,7 +25,7 @@ const sqlite = load('db/sqlite');
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const prefs = load('services/sportPagePrefs.mts');
-const { scheduled, initSchema } = load('db/recordingsDb');
+const { scheduled, initSchema } = load('db/recordingsDb.mts');
 
 const H = 60 * 60 * 1000;
 const NOW = Date.now();
@@ -54,7 +54,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -105,7 +105,7 @@ test('#329: two schedules of one game sent back to back, neither awaited: one ro
     assert.equal(a.body.id, b.body.id);
     assert.equal(ofGame('g:race').length, 1);
     // the engine itself, as rules call it: both started in one tick
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const [x, y] = await Promise.all([
         engine.scheduleFromProgram({ ...on('pos_1', 'Fox Footy', NOW + 14 * H), gameId: 'g:engine' }),
         engine.scheduleFromProgram({ ...on('pos_2', 'Fox Footy 2', NOW + 14 * H), gameId: 'g:engine' })]);
@@ -145,7 +145,7 @@ test('#329: a "Record every game" rule finds the game set to record on another c
     assert.deepEqual(ofGame(gameId).map(r => [r.id, r.channel_name, r.status]), [[mine.body.id, 'Fox Footy 2', 'scheduled']]);
     assert.equal(scheduled.getById(mine.body.id).rule_id, null, 'the viewer\'s schedule is not taken over by the rule');
     // a later evaluation keeps it so
-    await load('services/recordingRules').evaluate();
+    await load('services/recordingRules.mts').evaluate();
     assert.deepEqual(ofGame(gameId).map(r => [r.id, r.status]), [[mine.body.id, 'scheduled']]);
 });
 
@@ -217,7 +217,7 @@ test('#329 rules: a rule never changes another rule\'s (or a viewer\'s) schedule
     const team = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Collingwood', sport: 'australian football' });
     assert.ok([200, 201].includes(team.status));
     for (let i = 0; i < 3; i++) {
-        await load('services/recordingRules').evaluate();
+        await load('services/recordingRules.mts').evaluate();
         assert.deepEqual(row(s.body.id), before, `evaluation ${i + 1}: left as it was`);
     }
     assert.equal(ofGame(gameId).length, 1, 'and no second schedule of the game');

@@ -126,7 +126,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   (304) first, and serve a `Range` under `If-Range` only for that very ETag (a date or another tag gets the whole file,
   200). A file replaced, rewritten or moved between the look and the read is a 503 with nothing sent (ask again). The iPad's offline
   downloads fetch `media.mp4` in a background URLSession with the Bearer header and resume with these; the server answers `media.mp4` itself and never redirects it (a background transfer follows a redirect without asking the app, so a proxy in front must not redirect it either; the app checks with a one-byte request that refuses redirects before it starts). `media.mp4`,
-  `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have.
+  `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have; both answer 409 for a segmented recording whose MP4 is not made yet.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
   Since #377 (Codex r7) the body may also carry the channel's `stableId` (optional, additive). With it the server writes
   the channel that has that identity **now** (a reorder recycles bare M3U position ids, so the bare id a client holds may
@@ -485,7 +485,9 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   up to ten other schedules it clashes with (more connections at once than the recording limit or its provider allows;
   with shared ingest on, schedules of one channel share a connection and never clash). Absent when there is none. `POST
   /recordings/schedule` answers with the same field. A `waiting` row's `error` says why it waits (a viewer, or "Another
-  recording is using the recording slot.").
+  recording is using the recording slot."; since 4.2.0 also "Appdata has less than N GB free." or "Appdata cannot be
+  written to.": it starts once that is put right, else it is `failed` with "Not recorded. " before that; it used to be
+  `failed` at once).
 - **Who wins a clash (0410, additive; #12, D-42).** The recording scheduled first wins and keeps the connection: a
   recording already running first (a choice never stops one), then a schedule someone chose, then the earliest made.
   A row that loses carries `beatenBy: [id]` (those that win, at most ten; only for the recording limit, never a
@@ -623,7 +625,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   These are heuristics over the guide, not provider identity. A client must not promise more than this.
 - Deleting a recording (`DELETE /api/recordings/:id`) while its start is moving to a backup provider (the seconds after
   the first provider refused it) ends that schedule as `cancelled` (0252); nothing is recorded for it afterwards. A
-  recording deleted while it is being finished (0257), prepared or remuxed for native playback, or compressed (0261)
+  recording deleted while it is being finished (0257), or prepared or remuxed for native playback (0261)
   leaves nothing of it on the share once the deletion has completed: the deletion stops what is writing for it and waits
   for it before it answers (0264), so it can take a few seconds longer - at most 30 s: a writer stuck on a share that
   stopped answering is left, and what it made is removed when it ends or at the next start (0270). A native-playback request waiting for it then

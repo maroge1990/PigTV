@@ -5,17 +5,17 @@ const os = require('node:os');
 const path = require('node:path');
 
 // 0192 (audit R06/R08): recordings are prepared for the Apple client when they
-// finish, the MP4 replaces the .mkv once checked, and compression only ever
-// publishes - or deletes an original for - a result it could actually verify.
+// finish, and the MP4 replaces the .mkv once checked.
 // Same sandbox and ffmpeg/ffprobe stand-ins as native-playback.test.js.
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-prepare-'));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
-const engine = load('services/recordingEngine');
-const { recordings } = load('db/recordingsDb');
+const engine = load('services/recordingEngine.mts');
+const { recordings } = load('db/recordingsDb.mts');
 const { getDb } = load('db/sqlite');
 
 const dir = path.join(sandbox, 'recordings');
@@ -63,44 +63,36 @@ const row = id => recordings.getById(id);
 /** 0273: a file's temporary name of its own, "<file>.<pid>-<random>.partial". */
 const partialOf = (file) => new RegExp(`^${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.\\d+-[0-9a-f]{8}\\.partial$`);
 
-// ---- compression (R08) ------------------------------------------------------
+// ---- recordings compressed before compression was removed (R08) --------------
 
-test('compression never deletes the original when the original\'s length cannot be read', async () => {
-    const r = makeRecording();
-    behaviour.durations[r.file] = null;
-    await engine._compressRecording(row(r.id), { postRecordKeepOriginal: false });
-    assert.ok(fs.existsSync(r.file), 'original kept');
-    assert.deepEqual(fs.readdirSync(dir).filter(f => f.startsWith(path.basename(r.compressed))), [], 'no result left behind');
-    assert.equal(row(r.id).compress_status, 'failed');
-    assert.match(row(r.id).compress_error, /could not be verified/);
-    assert.equal(row(r.id).file_path, r.file);
+test('a recording compressed before compression was removed still plays, whichever file its row names, and is deleted whole', async () => {
+    const kept = makeRecording(); // the original kept beside it
+    fs.writeFileSync(kept.compressed, 'compressed');
+    getDb().prepare("UPDATE recordings SET compress_status = 'done' WHERE id = ?").run(kept.id);
+    assert.equal(await engine.ensureNativePlayback(row(kept.id)), kept.compressed);
+    const replaced = makeRecording(); // the original replaced
+    fs.renameSync(replaced.file, replaced.compressed);
+    getDb().prepare("UPDATE recordings SET compress_status = 'done', file_path = ? WHERE id = ?").run(replaced.compressed, replaced.id);
+    assert.equal(await engine.ensureNativePlayback(row(replaced.id)), replaced.compressed);
+    assert.equal(calls.ffmpeg.length, 0, 'nothing is made again');
+    for (const r of [kept, replaced]) {
+        await engine.deleteRecording(r.id);
+        assert.equal(row(r.id), null);
+        assert.ok(!fs.existsSync(r.file) && !fs.existsSync(r.compressed), 'its files went with it');
+    }
 });
 
-test('compression never deletes the original when the result\'s length cannot be read', async () => {
-    const r = makeRecording();
-    engine._nativeTools.duration = async (file) => (partialOf(r.compressed).test(file) ? null : 60);
-    await engine._compressRecording(row(r.id), { postRecordKeepOriginal: false });
-    assert.ok(fs.existsSync(r.file));
-    assert.ok(!fs.existsSync(r.compressed));
-    assert.equal(row(r.id).compress_status, 'failed');
-});
-
-test('compression encodes under a temporary name and publishes only a verified result', async () => {
-    const r = makeRecording();
-    let seenFinalDuringEncode = null;
-    engine._nativeTools.ffmpeg = async (args) => {
-        const out = args[args.length - 1];
-        assert.match(out, partialOf(r.compressed));
-        assert.deepEqual(args.slice(-3, -1), ['-f', 'mp4'], 'format is explicit for the temporary name');
-        fs.writeFileSync(out, 'y'.repeat(2048)); // over the 1 KB floor, under the original
-        seenFinalDuringEncode = fs.existsSync(r.compressed);
-        return { code: 0, tail: [] };
-    };
-    await engine._compressRecording(row(r.id), { postRecordKeepOriginal: false });
-    assert.equal(seenFinalDuringEncode, false, 'the final name never holds a file mid-encode');
-    assert.equal(row(r.id).compress_status, 'done');
-    assert.equal(row(r.id).file_path, r.compressed, 'the row moved to the result');
-    assert.ok(fs.existsSync(r.compressed) && !fs.existsSync(r.file), 'original removed after the row moved');
+test('compression is gone: no route, no settings, and a row an older version left waiting is cleared at start-up', async () => {
+    const waiting = makeRecording();
+    getDb().prepare("UPDATE recordings SET compress_status = 'pending' WHERE id = ?").run(waiting.id);
+    recordings.requeueInterrupted(); // start-up
+    assert.equal(row(waiting.id).compress_status, null);
+    assert.ok(fs.existsSync(waiting.file), 'the recording is untouched');
+    const router = load('routes/recordings.mts').default;
+    assert.equal(router.stack.some(l => l.route && /compress/.test(l.route.path)), false);
+    const { settings } = load('db.mts');
+    await settings.update({ postRecordCodec: 'hevc', postRecordBitrateKbps: 5000, postRecordKeepOriginal: true }); // an older web page's save
+    assert.deepEqual(Object.keys(await settings.get()).filter(k => k.startsWith('postRecord')), []);
 });
 
 test('a compressed file that compression has not finished is never served for playback', async () => {
@@ -190,6 +182,23 @@ test('deleting a prepared recording removes the MP4 and any original that was ke
 
 // ---- restart ------------------------------------------------------------------
 
+// Codex round 1 on the Recording conversion (medium): the mark went before the file, so a share that was down at the first
+// start kept the leftover for good.
+test('a cut-short encode the share would not remove at one start is removed at the next', async () => {
+    const shareFs = load('services/shareFs.mts');
+    const r = makeRecording();
+    getDb().prepare("UPDATE recordings SET compress_status = 'running' WHERE id = ?").run(r.id);
+    for (const f of [r.compressed, `${r.compressed}.partial`]) fs.writeFileSync(f, 'cut short');
+    const real = shareFs.unlink;
+    replaceExport(shareFs, 'unlink', async () => { throw Object.assign(new Error('not responding'), { code: 'SHARE_UNRESPONSIVE' }); });
+    try { await engine._reconcileJobsOnStartup(); } finally { replaceExport(shareFs, 'unlink', real); }
+    assert.ok(fs.existsSync(r.compressed));
+    await engine._reconcileJobsOnStartup(); // the next start, the share back
+    for (const f of [r.compressed, `${r.compressed}.partial`]) assert.ok(!fs.existsSync(f), 'removed');
+    assert.equal(row(r.id).compress_status, null);
+    assert.ok(fs.existsSync(r.file), 'the recording itself stays');
+});
+
 test('on startup, interrupted jobs are requeued, a cut-short encode is cleared, and the library is queued', async () => {
     const compressing = makeRecording();
     const preparing = makeRecording();
@@ -201,7 +210,7 @@ test('on startup, interrupted jobs are requeued, a cut-short encode is cleared, 
 
     await engine._reconcileJobsOnStartup(); // #141 (0330): its removals go through shareFs, in the helper process
 
-    assert.equal(row(compressing.id).compress_status, 'pending');
+    assert.equal(row(compressing.id).compress_status, null, 'waiting for nothing: compression was removed');
     assert.ok(!fs.existsSync(compressing.compressed), 'truncated encode removed');
     assert.equal(row(preparing.id).native_status, 'pending');
     assert.equal(row(never.id).native_status, 'pending', 'earlier recordings are queued');
@@ -352,17 +361,6 @@ test('R5-D1: a recording deleted while its prepared MP4 is being checked is not 
     assert.deepEqual(leftovers(r), []);
 });
 
-test('R5-D1: compression of a recording deleted before ffmpeg opens its output publishes nothing', async () => {
-    const r = makeRecording();
-    const { arrived, release } = heldFfmpeg();
-    const job = engine._compressRecording(row(r.id), { postRecordKeepOriginal: true });
-    await arrived;
-    try { await engine.deleteRecording(r.id); } finally { release(); }
-    await job;
-    assert.equal(row(r.id), null);
-    assert.deepEqual(leftovers(r), [], 'no late .compressed.mp4 or .partial');
-});
-
 // ---- Codex adversarial review of 0261 (25 Oct): the deletion stops its writers and waits for them, so
 // nothing is still being written - or left - once it has returned (a restart then cannot strand a file).
 
@@ -391,7 +389,7 @@ function dyingFfmpeg() {
 
 for (const [label, start] of [
     ['native preparation of a fallback .ts', (r) => engine._prepareRecording(row(r.id))],
-    ['compression', (r) => engine._compressRecording(row(r.id), { postRecordKeepOriginal: true })]
+    ['a remux for playback', (r) => engine.ensureNativePlayback(row(r.id)).catch(() => {})]
 ]) {
     test(`C2: a deletion during ${label} stops ffmpeg and returns only once its partial is gone`, async () => {
         const r = label.startsWith('native') ? fallbackTs() : makeRecording();
@@ -428,15 +426,15 @@ function stuckFfmpeg() {
     return { arrived, unstick: () => unstick(), outs };
 }
 
-test('I2: an abandoned compression ending later never removes the file of a new recording of the same name', async () => {
+test('I2: an abandoned remux ending later never removes the file of a new recording of the same name', async () => {
     const r1 = makeRecording();
     const one = stuckFfmpeg();
     engine._owners._setStopWaitMs(100);
     try {
-        const job1 = engine._compressRecording(row(r1.id), { postRecordKeepOriginal: true });
+        const job1 = engine.ensureNativePlayback(row(r1.id)).catch(() => {});
         await one.arrived;
         await engine.deleteRecording(r1.id); // gives up on the stuck writer after its wait
-        // A new recording of the same name compresses while the old writer is still stuck.
+        // A new recording of the same name is remuxed while the old writer is still stuck.
         fs.writeFileSync(r1.file, 'x'.repeat(4096));
         const r2 = recordings.create({ scheduled_id: 9000, title: 'Prep again', channel_name: 'ABC', channel_logo: null,
             source_id: 1, channel_item_id: 'pos_1', file_path: r1.file, started_at: Date.now() - 3600e3 });
@@ -445,7 +443,7 @@ test('I2: an abandoned compression ending later never removes the file of a new 
         const arrived2 = new Promise(x => { reached2 = x; });
         const gate2 = new Promise(x => { release2 = x; });
         engine._nativeTools.ffmpeg = async (args) => { fs.writeFileSync(args.at(-1), 'second recording'); reached2(args.at(-1)); await gate2; return { code: 1, tail: ['stop'] }; };
-        const job2 = engine._compressRecording(row(r2.id), { postRecordKeepOriginal: true });
+        const job2 = engine.ensureNativePlayback(row(r2.id)).catch(() => {});
         const out2 = await arrived2;
         one.unstick(); // the old writer ends and removes what it made
         await job1;
@@ -471,7 +469,7 @@ test('I1: a removal that fails keeps its record, and the next start removes the 
     engine._owners._setStopWaitMs(100);
     const listed = () => getDb().prepare('SELECT path FROM recording_cleanup WHERE recording_id = ?').all(rec.id).map(x => x.path);
     try {
-        const job = engine._compressRecording(row(rec.id), { postRecordKeepOriginal: true });
+        const job = engine.ensureNativePlayback(row(rec.id)).catch(() => {});
         await one.arrived;
         await engine.deleteRecording(rec.id);
         const left = one.outs[0];
@@ -495,14 +493,14 @@ test('J1: a file whose existence cannot be checked (I/O error) stays listed for 
     const p = `${r.file}.j1.partial`;
     const listed = () => getDb().prepare('SELECT path FROM recording_cleanup WHERE path = ?').all(p).length;
     // #289: the writer's end-of-job check goes through shareFs (shareFs.local in appdata), not fs.promises.
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     const real = [shareFs, shareFs.local].map((io) => [io, io.identity]);
-    for (const [io, identity] of real) io.identity = async (f, ...a) => { if (f === p) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return identity(f, ...a); };
+    for (const [io, identity] of real) replaceExport(io, 'identity', async (f, ...a) => { if (f === p) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return identity(f, ...a); });
     try {
         await engine._owners.write(r.id, async (signal, made) => { made(p); fs.writeFileSync(p, 'x'); });
         await new Promise(res => setTimeout(res, 50)); // its rows are checked just after it ends
         assert.equal(listed(), 1, 'still listed: whether it is gone could not be told');
-    } finally { for (const [io, identity] of real) io.identity = identity; }
+    } finally { for (const [io, identity] of real) replaceExport(io, 'identity', identity); }
     await engine._owners.sweepCleanup();
     assert.equal(fs.existsSync(p), false, 'removed at the next start');
     assert.equal(listed(), 0);
@@ -514,9 +512,9 @@ test('J2: a writer whose file cannot be journalled does not create it', async ()
     let started = 0;
     engine._nativeTools.ffmpeg = async (args) => { started++; fs.writeFileSync(args.at(-1), 'y'.repeat(2048)); return { code: 0, tail: [] }; };
     try {
-        await engine._compressRecording(row(r.id), { postRecordKeepOriginal: true }).catch(() => {});
+        await engine.ensureNativePlayback(row(r.id)).catch(() => {});
         assert.equal(started, 0, 'ffmpeg never started');
-        assert.deepEqual(fs.readdirSync(dir).filter(f => f.startsWith(path.basename(r.compressed))), [], 'no file it could not track');
+        assert.deepEqual(fs.readdirSync(dir).filter(f => f.startsWith(path.basename(r.native))), [], 'no file it could not track');
     } finally { getDb().exec('DROP TRIGGER IF EXISTS j2_full'); }
 });
 

@@ -28,17 +28,25 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
+let copies = 0;
+/** A module with fresh state, as at the server's start: a loaded .mts can't be forgotten, so its file is copied beside it. */
+function secondCopy(rel) {
+    const copy = rel.replace(/\.mts$/, `-${++copies}.mts`);
+    fs.copyFileSync(path.join(sandbox, 'server', rel), path.join(sandbox, 'server', copy));
+    return load(copy);
+}
 const db = load('db');
 const sqlite = load('db/sqlite');
 const auth = load('auth');
 const transcodeSession = load('services/transcodeSession');
 const coordinator = load('services/streamCoordinator');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const routing = load('services/providerRouting');
-const segments = load('services/recordingSegments');
-const recordingsDbModule = load('db/recordingsDb');
+const segments = load('services/recordingSegments.mts');
+const recordingsDbModule = load('db/recordingsDb.mts');
 const { scheduled, recordings } = recordingsDbModule;
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -78,7 +86,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     app.use('/api/info', load('routes/info'));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -109,7 +117,7 @@ after(() => {
     server?.close();
     for (const [, f] of segments._followers) { try { f.proc?.kill?.('SIGKILL'); } catch { /* gone */ } }
     // The share helper's last call can hold the process for its whole deadline after the tests (~9 s a part): ended here.
-    try { load('services/shareFs').reset(); } catch { /* none started */ }
+    try { load('services/shareFs.mts').reset(); } catch { /* none started */ }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
     process.chdir(os.tmpdir());
     try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
@@ -337,11 +345,11 @@ function copyHere(to, sources) {
  * helper is stuck in the kernel). `once`: only the next such copy. Returns the restore.
  */
 function standInCopy(pattern, run, { exited = () => Promise.resolve(), once = false } = {}) {
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     const real = shareFs.copyInto;
-    shareFs.copyInto = (to, sources, opts = {}) => {
+    replaceExport(shareFs, 'copyInto', (to, sources, opts = {}) => {
         if (!pattern.test(String(to))) return real(to, sources, opts);
-        if (once) shareFs.copyInto = real;
+        if (once) replaceExport(shareFs, 'copyInto', real);
         const { signal } = opts;
         if (signal && signal.aborted) return Promise.reject(abortError());
         return new Promise((resolve, reject) => {
@@ -350,8 +358,8 @@ function standInCopy(pattern, run, { exited = () => Promise.resolve(), once = fa
             Promise.resolve().then(() => run(String(to), sources.map(String))).then(resolve, reject)
                 .finally(() => { if (signal) signal.removeEventListener('abort', onAbort); });
         });
-    };
-    return () => { shareFs.copyInto = real; };
+    });
+    return () => { replaceExport(shareFs, 'copyInto', real); };
 }
 
 /** F1: the share's .ts writes fail to open (a share gone read-only), until `restore()` is called. */
@@ -438,14 +446,14 @@ test('F1: a file appearing at the original\'s name while it is copied is not rep
     await withTools({ duration: async (f) => (f.endsWith('recording.m3u8') ? null : 120) }, async () => {
         const { rec, mp4 } = finishingRow();
         // #287: the link goes through shareFs (off the event loop); the file arrives just before it.
-        const shareFs = load('services/shareFs');
+        const shareFs = load('services/shareFs.mts');
         const real = shareFs.link;
         let raced = false;
-        shareFs.link = (from, to, ...rest) => {
+        replaceExport(shareFs, 'link', (from, to, ...rest) => {
             if (!raced && String(to).endsWith('.ts')) { raced = true; fs.writeFileSync(to, 'arrived meanwhile'); }
             return real(from, to, ...rest);
-        };
-        try { await segments.finishOne(rec); } finally { shareFs.link = real; }
+        });
+        try { await segments.finishOne(rec); } finally { replaceExport(shareFs, 'link', real); }
         assert.ok(raced);
         assert.equal(fs.readFileSync(segments.keptOriginalPath(mp4), 'utf8'), 'arrived meanwhile');
         assert.deepEqual(fs.readFileSync(recordings.getById(rec.id).segment_original), joined);
@@ -588,8 +596,8 @@ function holdRemoveWork() {
     let entered, release;
     const inside = new Promise(r => { entered = r; });
     const gate = new Promise(r => { release = r; });
-    segments.removeWork = async (r) => { entered(); await gate; return real(r); };
-    return { inside, release: () => release(), restore: () => { segments.removeWork = real; release(); } };
+    replaceExport(segments, 'removeWork', async (r) => { entered(); await gate; return real(r); });
+    return { inside, release: () => release(), restore: () => { replaceExport(segments, 'removeWork', real); release(); } };
 }
 
 /** Everything of recording `name` left in `folder` (MP4, .ts, partials). */
@@ -656,7 +664,7 @@ test('R4-D2: an MP4 moved to the share while the deletion is still running is re
         await copying;
         const deleting = engine.deleteRecording(rec.id); // it waits for the copy (0264)
         // #141/#149: retired once the share has answered its check, before anything else of the deletion.
-        const owners = load('services/recordingOwners');
+        const owners = load('services/recordingOwners.mts');
         for (let i = 0; i < 100 && owners.owned(rec.id); i++) await new Promise(r => setTimeout(r, 10));
         assert.equal(owners.owned(rec.id), false, 'retired before the copy ends');
         release();
@@ -961,7 +969,7 @@ test('#274: a single-provider capture that goes silent is noticed, ended, and co
     tuning.stallCheckMs = 250; // sampled well inside the limit (0576 review L6)
     setBehaviour(url.A, 'stall');
     const s = due({ windowMs: 60000 });
-    // Looked at as soon as the engine has the part (spawnPart starts its watchdog with it), not once the fake ffmpeg
+    // Looked at as soon as the engine has the part (spawnEpoch starts its watchdog with it), not once the fake ffmpeg
     // has started and written its first segment, which a loaded machine can take most of stallMs to do.
     await until(() => engine.listActive().some(r => r.id === s.id), 'started');
     assert.equal(engine._stallWatchCount(), 1, 'its part is watched');
@@ -1021,10 +1029,10 @@ test('#304: single-provider stalls on two channels leave the provider up and sen
     tuning.endGraceMs = 0;
     tuning.stallMs = 400;
     tuning.stallCheckMs = 100;
-    const notify = load('services/notify');
+    const notify = load('services/notify.mts');
     const realDown = notify.providerDown;
     const notices = [];
-    notify.providerDown = (...a) => { notices.push(a); };
+    replaceExport(notify, 'providerDown', (...a) => { notices.push(a); });
     const url2 = 'http://strong.invalid/live/u/p/102.ts';
     const d = sqlite.getDb();
     d.prepare(`INSERT OR IGNORE INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
@@ -1052,7 +1060,7 @@ test('#304: single-provider stalls on two channels leave the provider up and sen
         await engine.cancelScheduled(one.id);
         await engine.cancelScheduled(two.id);
     } finally {
-        notify.providerDown = realDown;
+        replaceExport(notify, 'providerDown', realDown);
         d.prepare("DELETE FROM playlist_items WHERE source_id = ? AND item_id = 'pos_2'").run(A.id);
     }
 });
@@ -1258,6 +1266,311 @@ test('server restart mid-recording: the same recording continues in a new epoch,
     await engine.cancelScheduled(s.id);
     await until(() => recordings.getById(rec.id).status === 'completed', 'finished', 10000);
     assert.equal(scheduled.getById(s.id).status, 'cancelled');
+});
+
+// 2-RECORDING F4: the recording was marked as ended and its schedule in a write of its own, so a kill between the two
+// left the schedule 'recording' for a recording that was fine, and the next start reported a failure.
+for (const [label, segments_, ends] of [['with segments', true, 'finishing'], ['with nothing recorded', false, 'failed']]) {
+    test(`a recording and its schedule end in one write (${label})`, async () => {
+        tuning.endGraceMs = 0;
+        const { s, rec, workDir } = leftByACrash({ windowMs: -500 });
+        if (!segments_) fs.rmSync(path.join(workDir, 'e1'), { recursive: true });
+        const d = sqlite.getDb();
+        d.exec(`CREATE TRIGGER killed_between BEFORE UPDATE OF status ON scheduled_recordings WHEN OLD.id = ${s.id}
+                BEGIN SELECT RAISE(ABORT, 'killed here'); END`);
+        try {
+            try { await engine._reconcileOnStartup(); } catch (err) { assert.match(err.message, /killed here/); }
+            assert.equal(recordings.getById(rec.id).segment_state, 'capturing', 'the recording is not ended without its schedule');
+        } finally { d.exec('DROP TRIGGER killed_between'); }
+        engine._reconcileOnStartup(); // the next start ends both
+        assert.equal(recordings.getById(rec.id).segment_state, ends);
+        assert.equal(scheduled.getById(s.id).status, segments_ ? 'completed' : 'failed');
+    });
+}
+
+// Codex round 1 on the Recording conversion (high): the schedule was marked recording before its epoch folder was made (and
+// a resume left the queue before it), so a folder that could not be made left a recording nobody ran, holding a provider.
+async function whileNoEpochFolder(run) {
+    const real = fs.mkdirSync;
+    let refused = 0;
+    fs.mkdirSync = (p, ...a) => { if (/[\\/]rec-\d+[\\/]e\d+$/.test(p)) { refused++; throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); } return real(p, ...a); };
+    try { await run(); } finally { fs.mkdirSync = real; }
+    assert.ok(refused > 0, 'a folder was refused');
+}
+
+test('a recording whose folder cannot be made when it starts holds no provider, and records once it can', async () => {
+    tuning.endGraceMs = 0;
+    const s = due({ windowMs: 20000 });
+    await whileNoEpochFolder(async () => {
+        await engine.tick();
+        assert.equal(captures().length, 0);
+        assert.deepEqual(engine.listActive().map(r => r.id), [], 'no provider connection is counted for it');
+        await engine.tick();
+        assert.equal(rowsOf(s.id).length, 1, 'one row, however many tries');
+    });
+    await until(() => captures().length === 1, 'recording once the folder can be made');
+    assert.equal(rowsOf(s.id).length, 1);
+    assert.ok(engine._activeEntry(s.id));
+    await engine.cancelScheduled(s.id);
+});
+
+test('a recording that never gets its folder fails at its stop time, and can be cancelled before', async () => {
+    tuning.endGraceMs = 0;
+    const s = due({ windowMs: 1500 }), c = due({ windowMs: 20000 });
+    await whileNoEpochFolder(async () => {
+        await engine.tick();
+        await engine.cancelScheduled(c.id);
+        assert.equal(scheduled.getById(c.id).status, 'cancelled');
+        await until(() => scheduled.getById(s.id).status === 'failed', 'failed at its stop time', 6000);
+    });
+    for (const id of [s.id, c.id]) assert.equal(rowsOf(id)[0].status, 'failed');
+});
+
+test('a recording that goes on after an outage stays queued when its next folder cannot be made', async () => {
+    tuning.endGraceMs = 0;
+    const { s, rec } = leftByACrash({ windowMs: 20000 });
+    engine._reconcileOnStartup();
+    await whileNoEpochFolder(async () => {
+        await engine.tick();
+        assert.ok(engine._continuations.has(s.id), 'still queued');
+        assert.deepEqual(engine.listActive().map(r => r.id), []);
+        assert.equal(recordings.getById(rec.id).error, null, 'no gap is noted for a try that did not start');
+    });
+    await until(() => captures().length === 1, 'continued');
+    assert.match(recordings.getById(rec.id).error, /^Gaps: 1, /);
+    await engine.cancelScheduled(s.id);
+});
+
+// Codex round 2 (high): the stop time was read after ffmpeg ran, so a failed read left the capture running and queued at once.
+test('a stop time that cannot be read when a part starts: it is never both running and queued', async () => {
+    tuning.endGraceMs = 0;
+    const { s } = leftByACrash({ windowMs: 20000 });
+    engine._reconcileOnStartup();
+    const real = scheduled.getById;
+    let failed = false;
+    scheduled.getById = function (...a) {
+        if (!failed && /spawnEpoch/.test(new Error().stack)) { failed = true; throw new Error('database is locked'); }
+        return real.apply(this, a);
+    };
+    try { await engine.tick(); } finally { scheduled.getById = real; }
+    assert.ok(failed, 'the read failed');
+    assert.ok(!(engine._activeEntry(s.id) && engine._continuations.has(s.id)), 'not both');
+    await until(() => captures().length === 1 && engine._activeEntry(s.id), 'it goes on');
+    assert.ok(engine._activeEntry(s.id).hardStopTimer, 'with its stop armed');
+    assert.ok(!engine._continuations.has(s.id));
+    await engine.cancelScheduled(s.id);
+});
+
+// Failure tests, d3_full_mid (high): on a full appdata ffmpeg leaves an empty list beside whole pieces, and the recording
+// was called empty and deleted.
+const pieceNames = (workDir) => fs.existsSync(path.join(workDir, 'e1')) ? fs.readdirSync(path.join(workDir, 'e1')).filter(f => /^a\d+\.ts$/.test(f)).sort() : [];
+function withLostList({ list = '', windowMs = 20000 } = {}) {
+    const left = leftByACrash({ windowMs });
+    for (const i of [1, 2]) fs.writeFileSync(path.join(left.workDir, 'e1', `a00000${i}.ts`), Buffer.alloc(3000));
+    fs.writeFileSync(path.join(left.workDir, 'e1', 'archive.m3u8'), list);
+    return left;
+}
+const CUT_LIST = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.000000,\na000000.ts\n#EXTINF:4.0';
+
+for (const [label, list] of [['empty', ''], ['only its first line', '#EXTM3U\n'], ['cut off', CUT_LIST]]) {
+    test(`a recording that ends with pieces on disk and a list that is ${label} is finished with every piece`, async () => {
+        const { s, rec, workDir } = withLostList({ list });
+        scheduled.setStatus(s.id, 'cancelled', { recording_id: rec.id });
+        engine._reconcileOnStartup();
+        const listed = segments.epochs(workDir).map(e => segments.epochSegmentCount(e.dir));
+        await until(() => recordings.getById(rec.id).status !== 'recording', 'finished', 10000);
+        assert.deepEqual(listed, [3], 'all three are listed');
+        assert.equal(recordings.getById(rec.id).status, 'completed');
+        assert.equal(recordings.getById(rec.id).duration_sec, 12);
+    });
+}
+
+test('pieces whose list cannot be made again (appdata still full) are kept, and finished once it can', async () => {
+    const { s, rec, workDir } = withLostList();
+    scheduled.setStatus(s.id, 'cancelled', { recording_id: rec.id });
+    const real = fs.writeFileSync;
+    fs.writeFileSync = (p, ...a) => { if (/archive\.m3u8\.tmp$/.test(p)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return real(p, ...a); };
+    try {
+        engine._reconcileOnStartup();
+        for (let i = 0; i < 5; i++) { await segments.processQueue(); await sleep(20); }
+        assert.equal(pieceNames(workDir).length, 3, 'nothing is deleted');
+        assert.equal(recordings.getById(rec.id).segment_state, 'finishing', 'it waits');
+    } finally { fs.writeFileSync = real; }
+    await until(() => recordings.getById(rec.id).status === 'completed', 'finished once there is room', 10000);
+    assert.equal(recordings.getById(rec.id).duration_sec, 12);
+});
+
+test('a work folder that cannot be read is not taken for an empty one', async () => {
+    const { s, rec, workDir } = withLostList();
+    scheduled.setStatus(s.id, 'cancelled', { recording_id: rec.id });
+    const real = fs.readdirSync;
+    fs.readdirSync = (p, ...a) => { if (String(p).startsWith(workDir)) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }); return real(p, ...a); };
+    try { engine._reconcileOnStartup(); await segments.processQueue(); await sleep(50); } finally { fs.readdirSync = real; }
+    assert.equal(pieceNames(workDir).length, 3, 'nothing is deleted');
+    await until(() => recordings.getById(rec.id).status === 'completed', 'finished once it can be read', 10000);
+});
+
+test('a recording that goes on after its list was lost starts where its pieces end', async () => {
+    tuning.endGraceMs = 0;
+    const { s, workDir } = withLostList();
+    engine._reconcileOnStartup();
+    await until(() => captures().length === 1, 'resumed');
+    const args = captures()[0];
+    assert.equal(args[args.indexOf('-output_ts_offset') + 1], '12.000');
+    assert.equal(segments.epochSegmentCount(path.join(workDir, 'e1')), 3);
+    await engine.cancelScheduled(s.id);
+});
+
+test('pieces taken out on purpose (the placeholder) are not listed again, and nothing is taken out by a list made again', () => {
+    const { rec, workDir } = withLostList();
+    const e1 = path.join(workDir, 'e1');
+    segments.sealEpoch(e1);
+    assert.equal(segments.epochSegmentCount(e1), 3);
+    assert.equal(segments.trimEpoch(e1, 1), false, 'its lengths are estimates');
+    assert.equal(segments.discardEpoch(rec.id, e1), false);
+    assert.equal(pieceNames(workDir).length, 3);
+    const text = fs.readFileSync(path.join(e1, 'archive.m3u8'), 'utf8');
+    for (const [take, left] of [[() => segments.trimEpoch(e1, 1), 2], [() => segments.discardEpoch(rec.id, e1), 0]]) {
+        fs.writeFileSync(path.join(e1, 'archive.m3u8'), text.replace('#PIGTV-RELISTED\n', ''));
+        const unlink = fs.unlinkSync;
+        fs.unlinkSync = () => { throw new Error('EBUSY'); };
+        try { assert.equal(take(), true); } finally { fs.unlinkSync = unlink; }
+        segments.sealEpoch(e1);
+        assert.equal(segments.epochSegmentCount(e1), left);
+    }
+    recordings.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed' });
+});
+
+// Failure tests, d6_share_fills_while_finishing: a share with room above the minimum but not for the file used up the three
+// tries in 40 s, and the recording was failed for good, its pieces left in appdata.
+const shareHasRoom = (freeBytes) => {
+    const shareFs = load('services/shareFs.mts'), real = shareFs.statfs;
+    replaceExport(shareFs, 'statfs', async () => ({ freeBytes: freeBytes(), totalBytes: 1e12 }));
+    return () => replaceExport(shareFs, 'statfs', real);
+};
+
+test('a share without room for the finished file: it waits, others are finished meanwhile, and it goes there once there is room', async () => {
+    let free = 4999; // the pieces are 5000 bytes
+    const restore = shareHasRoom(() => free);
+    let remuxes = 0;
+    await engine._owners.whenSwept(); // the queue's own first run, begun at init, is over
+    await sleep(100);
+    try {
+        await withTools({ ffmpeg: async (args) => { remuxes++; fs.writeFileSync(args[args.length - 1], Buffer.alloc(5000)); return { code: 0, tail: [] }; } }, async () => {
+            const { rec, workDir, mp4 } = finishingRow();
+            for (let i = 0; i < 6; i++) await segments.processQueue();
+            let row = recordings.getById(rec.id);
+            assert.equal(row.segment_state, 'finishing', row.error);
+            assert.equal(remuxes, 0, 'no remux is begun for nothing');
+            assert.equal(row.segment_attempts || 0, 0, 'and none is counted');
+            assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000001.ts')));
+            const small = finishingRow();
+            fs.writeFileSync(path.join(small.workDir, 'e1', 'a000000.ts'), Buffer.alloc(100, 1));
+            await segments.processQueue();
+            assert.equal(recordings.getById(small.rec.id).status, 'completed', 'a smaller one behind it is finished');
+            free = 1e9;
+            await segments.processQueue();
+            row = recordings.getById(rec.id);
+            assert.equal(row.status, 'completed');
+            assert.equal(row.file_path, mp4);
+        });
+    } finally { restore(); }
+});
+
+test('a share that fills up during the remux, or during the last-resort copy, does not use up the tries', async () => {
+    const full = { code: 1, tail: ['av_interleaved_write_frame(): No space left on device', 'Conversion failed!', 'x', 'y', 'z'] };
+    const { rec, workDir, mp4 } = finishingRow();
+    await withTools({ ffmpeg: async () => full }, async () => {
+        for (let i = 0; i < 5; i++) await segments.finishOne(recordings.getById(rec.id));
+    });
+    assert.equal(recordings.getById(rec.id).segment_state, 'finishing');
+    assert.equal(recordings.getById(rec.id).segment_attempts, 0);
+    recordings.setSegmentFields(rec.id, { segment_attempts: 3 }); // its MP4 could not be made: the .ts is next
+    const shareFs = load('services/shareFs.mts'), real = shareFs.copyInto;
+    replaceExport(shareFs, 'copyInto', async () => { throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); });
+    try { for (let i = 0; i < 2; i++) await segments.finishOne(recordings.getById(rec.id)); } finally { replaceExport(shareFs, 'copyInto', real); }
+    assert.equal(recordings.getById(rec.id).segment_state, 'finishing', recordings.getById(rec.id).error);
+    assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000001.ts')));
+    await segments.finishOne(recordings.getById(rec.id));
+    assert.equal(recordings.getById(rec.id).status, 'completed');
+    assert.equal(recordings.getById(rec.id).file_path, mp4.replace(/mp4$/, 'ts'));
+});
+
+// Codex round 2 (high): an end that could not be saved was kept in memory only, so a restart lost it.
+for (const status of ['cancelled', 'completed', 'failed', null]) {
+    test(`a recording still capturing at start-up whose schedule is ${status || 'gone'} is finished with what it has`, async () => {
+        const { s, rec } = leftByACrash({ windowMs: 20000 });
+        if (status) scheduled.setStatus(s.id, status, { recording_id: rec.id });
+        else sqlite.getDb().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(s.id);
+        engine._reconcileOnStartup();
+        assert.ok(!engine._continuations.has(s.id), 'not resumed');
+        await until(() => recordings.getById(rec.id).status === 'completed', 'its MP4 is made', 10000);
+        assert.equal(scheduled.getById(s.id)?.status, status || undefined, 'its schedule keeps its status');
+    });
+}
+
+// Codex round 1 (medium): one failed write at the end of a live capture left it unfinished until a restart.
+function refuseWrites(table, column) {
+    const d = sqlite.getDb();
+    d.exec(`CREATE TRIGGER refused BEFORE UPDATE OF ${column} ON ${table} WHEN NEW.${column} IN ('completed', 'finishing', 'failed')
+            BEGIN SELECT RAISE(ABORT, 'refused here'); END`);
+    return () => d.exec('DROP TRIGGER refused');
+}
+
+for (const [table, column] of [['scheduled_recordings', 'status'], ['recordings', 'segment_state']]) {
+    test(`a capture whose end the database refuses (${table}) is finished once it accepts it, without a restart`, async () => {
+        const s = due({ windowMs: 1500 });
+        await until(() => captures().length === 1 && rowsOf(s.id).length === 1, 'recording');
+        const accept = refuseWrites(table, column);
+        try {
+            await settle(() => !engine._activeEntry(s.id), 'its capture is over');
+            await engine.tick();
+            assert.equal(rowsOf(s.id)[0].segment_state, 'capturing');
+            assert.deepEqual(engine.listActive().map(r => r.id), [], 'no provider connection is counted for it');
+        } finally { accept(); }
+        await until(() => rowsOf(s.id)[0].status === 'completed', 'finished', 10000);
+        assert.equal(scheduled.getById(s.id).status, 'completed');
+    });
+}
+
+test('a recording cancelled while its end could not be written stays cancelled, and what it recorded is kept', async () => {
+    const s = due({ windowMs: 20000 });
+    await until(() => captures().length === 1 && rowsOf(s.id).length === 1, 'recording');
+    await sleep(300);
+    const accept = refuseWrites('recordings', 'segment_state');
+    try {
+        assert.equal((await engine.cancelScheduled(s.id)).status, 'cancelled');
+        assert.equal(rowsOf(s.id)[0].segment_state, 'capturing');
+    } finally { accept(); }
+    await until(() => rowsOf(s.id)[0].status === 'completed', 'its MP4 is made', 10000);
+    assert.equal(scheduled.getById(s.id).status, 'cancelled');
+});
+
+test('a capture whose exit cannot be judged (a database read fails) goes on in the same recording', async () => {
+    tuning.endGraceMs = 0;
+    const s = due({ windowMs: 20000 });
+    await until(() => captures().length === 1 && engine._activeEntry(s.id), 'recording');
+    await sleep(200);
+    const entry = engine._activeEntry(s.id), real = scheduled.getById;
+    let failed = false;
+    scheduled.getById = function (...a) {
+        if (!failed && /onCaptureExit/.test(new Error().stack)) { failed = true; throw new Error('database is locked'); }
+        return real.apply(this, a);
+    };
+    try { entry.proc.kill('SIGKILL'); await settle(() => failed, 'its exit failed'); } finally { scheduled.getById = real; }
+    await until(() => captures().length === 2, 'it goes on');
+    assert.equal(rowsOf(s.id).length, 1);
+    await engine.cancelScheduled(s.id);
+});
+
+// 2-RECORDING F3: the answer was the work folder's playlist, saved under the recording's name.
+test('a recording that is not finished cannot be downloaded: 409, as /stream answers', async () => {
+    const { rec } = leftByACrash({ windowMs: 20000 });
+    for (const state of ['capturing', 'finishing']) {
+        recordings.setSegmentFields(rec.id, { segment_state: state });
+        const answer = await get(`/api/recordings/${rec.id}/download?token=${token}`, { auth: null });
+        assert.equal(answer.status, 409, state);
+    }
 });
 
 // #302 (Opus L2): a restart during an outage took the gap from the newest epoch's playlist, which a try refused during
@@ -1870,17 +2183,17 @@ test('#287: a move whose copy fails leaves neither its partial nor its journal r
     fs.renameSync(mount, away);
     try { await segments.finishOne(rec); } finally { fs.renameSync(away, mount); }
     assert.equal(recordings.getById(rec.id).segment_state, 'moving');
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     const realStat = shareFs.stat;
     const realUnlink = shareFs.unlink;
     // The copy comes out the wrong size; the share is slow to answer the removal of its partial (well past the writer's end).
-    shareFs.stat = async (f, ...r) => (String(f).endsWith('.partial') ? { size: 1, mtimeMs: 0 } : realStat(f, ...r));
-    shareFs.unlink = async (f, ...r) => { if (String(f).endsWith('.partial')) await sleep(1000); return realUnlink(f, ...r); };
+    replaceExport(shareFs, 'stat', async (f, ...r) => (String(f).endsWith('.partial') ? { size: 1, mtimeMs: 0 } : realStat(f, ...r)));
+    replaceExport(shareFs, 'unlink', async (f, ...r) => { if (String(f).endsWith('.partial')) await sleep(1000); return realUnlink(f, ...r); });
     try {
         await segments.moveOne(recordings.getById(rec.id));
     } finally {
-        shareFs.stat = realStat;
-        shareFs.unlink = realUnlink;
+        replaceExport(shareFs, 'stat', realStat);
+        replaceExport(shareFs, 'unlink', realUnlink);
     }
     const folder = path.dirname(mp4);
     assert.deepEqual(fs.readdirSync(folder).filter(n => n.startsWith(path.basename(mp4))), [], 'its partial is gone');
@@ -1892,15 +2205,15 @@ test('#287: a move whose copy fails leaves neither its partial nor its journal r
 
 test('#287: a deletion while a failed MP4\'s partial is being removed returns only once it is gone, and leaves no journal row', async () => {
     const { rec, mp4 } = finishingRow();
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     const realUnlink = shareFs.unlink;
     let unlinking;
     const atUnlink = new Promise(r => { unlinking = r; });
     // The share is slow to answer the removal of the partial (1 s).
-    shareFs.unlink = async (f, ...r) => {
+    replaceExport(shareFs, 'unlink', async (f, ...r) => {
         if (/\.mp4\.\d+-[0-9a-f]+\.partial$/.test(String(f))) { unlinking(); await sleep(1000); }
         return realUnlink(f, ...r);
-    };
+    });
     let left = null;
     try {
         await withTools({ ffmpeg: async (args) => { fs.writeFileSync(args[args.length - 1], Buffer.alloc(5000)); return { code: 1, tail: ['broken output'] }; } }, async () => {
@@ -1911,7 +2224,7 @@ test('#287: a deletion while a failed MP4\'s partial is being removed returns on
             await finishing;
         });
     } finally {
-        shareFs.unlink = realUnlink;
+        replaceExport(shareFs, 'unlink', realUnlink);
     }
     assert.deepEqual(left, [], 'the deletion returned only once the partial was gone');
     await sleep(100);
@@ -1972,11 +2285,11 @@ test('P3: a finished recording\'s MP4 is never removed by the sweep, and leaves 
  * #289: the sweep makes its file calls through shareFs (shareFs.local in appdata), not fs.promises. A test that wants one held or
  * failed replaces that call on both; the result restores them.
  */
-const shareFsModule = load('services/shareFs');
+const shareFsModule = load('services/shareFs.mts');
 function patchIo(name, wrap) {
     const saved = [shareFsModule, shareFsModule.local].map((io) => [io, io[name]]);
-    for (const [io, real] of saved) io[name] = wrap(real);
-    return () => { for (const [io, real] of saved) io[name] = real; };
+    for (const [io, real] of saved) replaceExport(io, name, wrap(real));
+    return () => { for (const [io, real] of saved) replaceExport(io, name, real); };
 }
 const eio = () => Object.assign(new Error('EIO'), { code: 'EIO' });
 
@@ -2013,7 +2326,7 @@ test('Q2: a final name the sweep cannot remove keeps its partial listed, and the
         fs.linkSync(partial, mp4); // stopped right after the link
     });
     // #289: the sweep's calls run in the share helper's worker; made in this process here so the failure can be injected.
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     shareFs._inProcess(true);
     const realUnlink = fs.unlinkSync;
     fs.unlinkSync = (p, ...a) => { if (p === mp4) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return realUnlink(p, ...a); };
@@ -2039,7 +2352,7 @@ test('Q3: a second name the sweep cannot even inspect keeps the partial listed, 
         fs.linkSync(partial, mp4); // stopped right after the link
     });
     // #289: the sweep's calls run in the share helper's worker; made in this process here so the failure can be injected.
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     shareFs._inProcess(true);
     const realStat = fs.statSync;
     fs.statSync = (p, ...a) => { if (p === mp4) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return realStat(p, ...a); };
@@ -2066,7 +2379,7 @@ test('R1: recovery never adopts a kept original the start-up sweep is about to r
         const ts = segments.keptOriginalPath(mp4);
         fs.mkdirSync(path.dirname(ts), { recursive: true });
         fs.writeFileSync(ts, joined);
-        engine._owners.published(ts, rec.id, load('services/shareFsWorker').identityOfStat(fs.statSync(ts, { bigint: true }))); // #287: with its identity
+        engine._owners.published(ts, rec.id, load('services/shareFsWorker.mts').identityOfStat(fs.statSync(ts, { bigint: true }))); // #287: with its identity
         // The sweep is held while it inspects that file (a slow share at start-up).
         let reached, release;
         const inspecting = new Promise(r => { reached = r; });
@@ -2121,23 +2434,19 @@ test('#287: two queue runs at once (one held by the legacy check on a slow share
     sqlite.getDb().prepare(`UPDATE recordings SET status = 'completed', file_path = ?, segment_state = 'done', segment_keep = 'x', segment_original = NULL WHERE id = ?`)
         .run(path.join(share, 'Fox Sports 505', 'legacy.mp4'), legacy.id);
     const { rec } = finishingRow();
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     const realExists = shareFs.exists;
     const realStat = shareFs.stat;
     // A fresh queue (its legacy check not yet run), as at start.
-    const modPath = require.resolve(path.join(sandbox, 'server', 'services/recordingSegments'));
-    const cached = require.cache[modPath];
-    delete require.cache[modPath];
-    const queue = require(modPath);
-    require.cache[modPath] = cached;
+    const queue = secondCopy('services/recordingSegments.mts');
     queue.configure({ recordingsRoot: async () => share, minFreeGB: async () => 0 });
     let running = 0;
     let most = 0;
     let remuxes = 0;
     const settled = [];
     try {
-        shareFs.exists = async (f, ...r) => { if (String(f).includes('legacy')) await sleep(500); return realExists(f, ...r); };
-        shareFs.stat = async (f, ...r) => { if (String(f).endsWith('.mp4')) await sleep(500); return realStat(f, ...r); };
+        replaceExport(shareFs, 'exists', async (f, ...r) => { if (String(f).includes('legacy')) await sleep(500); return realExists(f, ...r); });
+        replaceExport(shareFs, 'stat', async (f, ...r) => { if (String(f).endsWith('.mp4')) await sleep(500); return realStat(f, ...r); });
         await withTools({ ffmpeg: async (args) => {
             remuxes++;
             running++;
@@ -2148,8 +2457,8 @@ test('#287: two queue runs at once (one held by the legacy check on a slow share
             return { code: 0, tail: [] };
         } }, () => Promise.all([queue.processQueue().then(() => settled.push('first')), queue.processQueue().then(() => settled.push('second'))]));
     } finally {
-        shareFs.exists = realExists;
-        shareFs.stat = realStat;
+        replaceExport(shareFs, 'exists', realExists);
+        replaceExport(shareFs, 'stat', realStat);
     }
     assert.equal(most, 1, 'never two finishes of one recording at once');
     assert.deepEqual(settled, ['second', 'first'], 'the second run returned at once: the first had the queue');
@@ -2182,9 +2491,9 @@ test('#287: finishOne called twice at once for one recording runs once', async (
 // 'failed' with the segments kept - never a remux every tick.
 for (const [code, kept] of [['EOPNOTSUPP', false], ['EIO', true]]) {
     test(`#287: a share whose link always answers ${code} uses up the attempts and ends failed, its segments kept`, async () => {
-        const shareFs = load('services/shareFs');
+        const shareFs = load('services/shareFs.mts');
         const realLink = shareFs.link;
-        shareFs.link = async () => { throw Object.assign(new Error(code), { code }); };
+        replaceExport(shareFs, 'link', async () => { throw Object.assign(new Error(code), { code }); });
         const { rec, workDir, mp4 } = finishingRow();
         let remuxes = 0;
         const journal = () => sqlite.getDb().prepare('SELECT path FROM recording_cleanup WHERE recording_id = ? AND kind = \'published\'').all(rec.id).map(r => r.path);
@@ -2196,7 +2505,7 @@ for (const [code, kept] of [['EOPNOTSUPP', false], ['EIO', true]]) {
                 assert.deepEqual(journal(), kept ? [mp4] : [], kept ? 'the name it may have made stays journalled' : 'no link was made: not journalled');
                 for (let i = 0; i < 5; i++) await segments.finishOne(recordings.getById(rec.id)).catch(() => {});
             });
-        } finally { shareFs.link = realLink; }
+        } finally { replaceExport(shareFs, 'link', realLink); }
         const row = recordings.getById(rec.id);
         assert.equal(remuxes, 3, 'three remuxes, no more');
         assert.equal(row.segment_state, 'failed');
@@ -2212,7 +2521,7 @@ test('#287: a sweep still removing an old name never removes the recording publi
     const { rec, mp4 } = finishingRow();
     fs.mkdirSync(path.dirname(mp4), { recursive: true });
     fs.writeFileSync(mp4, 'an earlier attempt, never recorded');
-    engine._owners.published(mp4, rec.id, load('services/shareFsWorker').identityOfStat(fs.statSync(mp4, { bigint: true })));
+    engine._owners.published(mp4, rec.id, load('services/shareFsWorker.mts').identityOfStat(fs.statSync(mp4, { bigint: true })));
     let reached, resume;
     const atUnlink = new Promise(r => { reached = r; });
     const gate = new Promise(r => { resume = r; });
@@ -2271,7 +2580,7 @@ test('S2: a sweep stuck on the share holds the queues for a bounded time only, a
         const ts = segments.keptOriginalPath(mp4);
         fs.mkdirSync(path.dirname(ts), { recursive: true });
         fs.writeFileSync(ts, joined); // published by a run that stopped before recording it
-        const journalled = load('services/shareFsWorker').identityOfStat(fs.statSync(ts, { bigint: true }));
+        const journalled = load('services/shareFsWorker.mts').identityOfStat(fs.statSync(ts, { bigint: true }));
         engine._owners.published(ts, rec.id, journalled); // #287: with its identity
         let unstick;
         const stuck = new Promise(r => { unstick = r; });
@@ -2288,7 +2597,7 @@ test('S2: a sweep stuck on the share holds the queues for a bounded time only, a
             const done = recordings.getById(rec.id);
             // #287: the move takes that file back first (it is still the journalled one), so the name may be reused by a
             // copy of its own: the file at it is not the journalled one.
-            const at = load('services/shareFsWorker').identityOfStat(fs.statSync(done.segment_original, { bigint: true }));
+            const at = load('services/shareFsWorker.mts').identityOfStat(fs.statSync(done.segment_original, { bigint: true }));
             assert.notEqual(at, journalled, 'the file the sweep may still remove is not adopted');
             assert.ok(done.segment_original && fs.existsSync(done.segment_original));
         } finally { unstick(); restore(); engine._owners._setSweepWaitMs?.(); }

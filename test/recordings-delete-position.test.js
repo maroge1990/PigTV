@@ -18,7 +18,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
 const auth = load('auth');
-const { scheduled, recordings } = load('db/recordingsDb');
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 
 let server, base, tokenA, tokenB, deviceToken, dir;
 
@@ -49,7 +49,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -87,6 +87,16 @@ test('a failed recording whose file is already gone deletes cleanly', async () =
     const res = await request('DELETE', `/api/recordings/${r.id}`, tokenA);
     assert.equal(res.status, 200);
     assert.equal(recordings.getById(r.id), null);
+});
+
+// 2-RECORDING F8
+test('a deleted recording leaves no ad breaks behind', async () => {
+    const gone = makeRecording(), kept = makeRecording();
+    for (const r of [gone, kept]) recordings.replaceMarkers(r.id, [{ startMs: 1000, endMs: 2000 }]);
+    assert.equal((await request('DELETE', `/api/recordings/${gone.id}`, tokenA)).status, 200);
+    const left = (id) => sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM recording_markers WHERE recording_id = ?').get(id).n;
+    assert.equal(left(gone.id), 0);
+    assert.equal(left(kept.id), 1);
 });
 
 test('deleting a failed schedule removes its failed recordings and their files, and keeps a completed part', async () => {

@@ -12,8 +12,8 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const engine = load('services/recordingEngine');
-const { scheduled, initSchema } = load('db/recordingsDb');
+const engine = load('services/recordingEngine.mts');
+const { scheduled, initSchema } = load('db/recordingsDb.mts');
 initSchema(); // the engine does this in init(), which a test has no reason to run
 const coordinator = load('services/streamCoordinator');
 
@@ -23,7 +23,7 @@ after(() => {
     try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
 });
 
-const { recordings, __resetInitForTests } = load('db/recordingsDb');
+const { recordings, __resetInitForTests } = load('db/recordingsDb.mts');
 
 const inOneHour = Date.now() + 3600 * 1000;
 let n = 0;

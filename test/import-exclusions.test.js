@@ -170,7 +170,7 @@ test('S2: a schedule made while the sync is running protects its group at the pu
     sync._parsePlaylist = async function* (file) {
         for await (const batch of real.call(sync, file)) yield batch;
         // The guide records "Adult 1" while the sync is still working.
-        const { scheduled, initSchema } = load('db/recordingsDb');
+        const { scheduled, initSchema } = load('db/recordingsDb.mts');
         initSchema();
         scheduled.create({ title: 'Late Show', description: null, source_id: source.id, channel_item_id: adult.item_id, channel_stable_id: null,
             channel_name: 'Adult 1', channel_logo: null, program_start: Date.now() + 3600e3, program_end: Date.now() + 7200e3,

@@ -43,7 +43,7 @@ test('an older build\'s logos: the ones on disk stay, the rest wait to be listed
     seed('1135');
     assert.deepEqual(open(`return ${urls};`), ['stored']);
     const again = open(`
-        const { withImage } = load('services/recordingRows');
+        const { withImage } = load('services/recordingRows.mts');
         const rows = ['other', 'stored'].map(n => withImage({ channel_logo: 'http://logos.invalid/' + n + '.png' }).channel_logo);
         return { rows, key: cache.keyForUrl('http://logos.invalid/stored.png'), left: ${urls},
             listed: cache.registerLogo('http://logos.invalid/listed.png') === '/api/logo/' + cache.keyForUrl('http://logos.invalid/listed.png') };`);

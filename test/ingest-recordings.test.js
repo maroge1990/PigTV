@@ -20,15 +20,16 @@ fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.j
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const ingest = load('services/ingest');
 const coordinator = load('services/streamCoordinator');
-const segments = load('services/recordingSegments');
-const { scheduled, recordings } = load('db/recordingsDb');
+const segments = load('services/recordingSegments.mts');
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 const { stubNativeTools, drainSegmentQueue } = require('./helpers/fakeSegmentFfmpeg');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -173,8 +174,8 @@ const sizeOf = (file) => { try { return fs.statSync(file).size; } catch { return
 /** The MP4 is made right after a capture ends (and the work folder removed): held while a test reads the segments. */
 async function holdingTheMp4(work) {
     const realQueue = segments.processQueue;
-    segments.processQueue = async () => {};
-    try { return await work(); } finally { segments.processQueue = realQueue; }
+    replaceExport(segments, 'processQueue', async () => {});
+    try { return await work(); } finally { replaceExport(segments, 'processQueue', realQueue); }
 }
 
 test('switch on: the capture reads pipe:0 with the segmented output arguments, exactly these, and the segment is the provider\'s own bytes', async () => {

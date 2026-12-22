@@ -223,7 +223,7 @@ test('#62: the menu offers Find breaks (or Retry / again) unless a search is run
 test('#62: choosing Find breaks posts detect-ads, says so, and refreshes so the card shows it running', async () => {
     const t = make((url, method) => json(method === 'POST' ? { success: true, queued: true } : []));
     t.page.refresh = async () => { t.refreshed = true; };
-    t.page.startCompressionWatch = () => { t.watching = true; };
+    t.page.startBreaksWatch = () => { t.watching = true; };
     t.page.data.recordings = [{ id: 3, title: 'News', status: 'completed' }];
     t.page.menuItems(3).find(i => i.label === 'Find breaks').run();
     await settle();

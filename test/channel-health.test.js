@@ -18,14 +18,15 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const { loadUi } = require('./helpers/webUi');
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
 const strategy = load('services/playbackStrategy');
-const recordingEngine = load('services/recordingEngine');
-recordingEngine.listActive = () => [];
+const recordingEngine = load('services/recordingEngine.mts');
+replaceExport(recordingEngine, 'listActive', () => []);
 load('services/streamCoordinator').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -69,7 +70,7 @@ before(async () => {
     channels.forEach(([item, name, stable], i) =>
         insert.run(`${source.id}:${item}`, source.id, item, name, i + 1, stable, `http://provider.invalid/live/u/p/${1001 + i}.ts`));
     health = load('services/channelHealth');
-    load('db/recordingsDb').initSchema(); // the status route reads the recording tables
+    load('db/recordingsDb.mts').initSchema(); // the status route reads the recording tables
 
     const app = express();
     app.use(express.json());

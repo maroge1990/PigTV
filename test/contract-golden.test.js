@@ -64,9 +64,9 @@ const sync = load('services/syncService.mts').default;
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const transcodeSession = load('services/transcodeSession');
-const engine = load('services/recordingEngine');
-const segments = load('services/recordingSegments');
-const { recordings: recordingsDb } = load('db/recordingsDb');
+const engine = load('services/recordingEngine.mts');
+const segments = load('services/recordingSegments.mts');
+const { recordings: recordingsDb } = load('db/recordingsDb.mts');
 sportsEvents._buildInline(true);
 const { createFakeProvider } = require('../scripts/fake-provider');
 
@@ -95,7 +95,7 @@ before(async () => {
     };
     tokenA = device('golden-apple-tv');
     tokenB = device('golden-ipad');
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 1 });
     segments._setWorkRoot(path.join(sandbox, 'work'));
 
@@ -110,7 +110,7 @@ before(async () => {
     app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
     app.use('/api/info', load('routes/info'));
-    app.use('/api/recordings', streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', streamAuth, load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -327,7 +327,7 @@ test('recordings: a finished and a recording-in-progress row; the schedule list 
     assert.match(fresh.body.image, /^\/api\/logo\//);
     assert.equal('image_url' in fresh.body, false);
     const older = programme(cricket, T0 + 20 * H);
-    const earlier = load('db/recordingsDb').scheduled.create({ title: older.title, description: null, source_id: source.id, channel_item_id: cricket.item_id,
+    const earlier = load('db/recordingsDb.mts').scheduled.create({ title: older.title, description: null, source_id: source.id, channel_item_id: cricket.item_id,
         channel_name: cricket.name, channel_logo: null, program_start: older.start_time, program_end: older.end_time, pre_buffer_min: 0, post_buffer_min: 0,
         created_by: owner, created_at: Date.now() });
     sqlite.getDb().prepare('UPDATE scheduled_recordings SET image_url = ? WHERE id = ?').run(JSON.parse(older.data).img, earlier.id);

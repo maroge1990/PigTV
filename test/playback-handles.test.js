@@ -20,11 +20,12 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const strategy = load('services/playbackStrategy');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const db = load('db');
-recordingEngine.listActive = () => [];
+replaceExport(recordingEngine, 'listActive', () => []);
 load('services/streamCoordinator').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
 
 const STREAM = 'http://provider.invalid/live/user/pass/441367.m3u8';

@@ -23,7 +23,7 @@ before(async () => {
     const auth = load('auth'), db = load('db');
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     const app = express(); app.use(express.json());
     app.use('/api/info', load('routes/info'));
     app.use('/api/sports', load('routes/sports.mts').default);

@@ -40,7 +40,7 @@ for (const [name, mod] of [['ffmpeg', 'ffmpeg-static'], ['ffprobe', '@ffprobe-in
 process.env.PATH = binDir + path.delimiter + process.env.PATH;
 const skipReason = toolsOk ? false : 'ffmpeg/ffprobe are not available';
 
-const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
+const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
 
 const dir = path.join(sandbox, 'fixtures');
 fs.mkdirSync(dir);
@@ -142,7 +142,7 @@ function changingAudioTs() {
 
 test('audio that changes mid-programme survives a TS capture and the real preparation (0203)', { skip: skipReason }, async () => {
     const provider = changingAudioTs();
-    // The capture, as spawnPart records it now: MPEG-TS, stream copy.
+    // The capture, as spawnEpoch records it now: MPEG-TS, stream copy.
     const capture = path.join(dir, 'capture.ts');
     ff(['-i', provider, '-map', '0:v?', '-map', '0:a?', '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-f', 'mpegts', capture]);
     assert.equal(audioDecodeErrors(capture), 0, 'the TS capture keeps each frame\'s own audio header');

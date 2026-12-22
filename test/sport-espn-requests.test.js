@@ -40,7 +40,7 @@ const EPL_GAME = scriptedGame({ at: DAY + 19 * 3600000, guideMin: 10, finalMin: 
 
 function reset() {
     const db = sqlite.getDb();
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     dashboard.store();
     for (const t of ['sport_fixtures', 'sport_fixture_teams', 'sport_fixture_status', 'sports_dashboard_catalog', 'sports_score_history',
         'recording_rules', 'scheduled_recordings']) db.prepare(`DELETE FROM ${t}`).run();

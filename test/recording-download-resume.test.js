@@ -17,6 +17,7 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
@@ -27,9 +28,9 @@ let server, base, token;
 before(async () => {
     const admin = await db.users.create({ username: 'owner', role: 'admin' });
     token = auth.generateToken(admin);
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     const app = express();
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -45,7 +46,7 @@ after(async () => {
 });
 
 function completedMp4(name, content) {
-    const { recordings } = load('db/recordingsDb');
+    const { recordings } = load('db/recordingsDb.mts');
     const file = path.join(sandbox, name);
     fs.writeFileSync(file, content);
     const rec = recordings.create({ scheduled_id: 1, title: 'Game', channel_name: 'ABC', channel_logo: null,
@@ -144,7 +145,7 @@ test('the other conditions come first: a stale If-Match is 412 and a matching If
 });
 
 test('HTTP-dates: a two-digit year within 50 years ahead is this century, a wrong weekday is no date', () => {
-    const { httpDate, entityTags } = load('routes/recordings')._test;
+    const { httpDate, entityTags } = load('routes/recordings.mts')._test;
     const now = Date.UTC(2026, 11, 8);
     assert.equal(httpDate('Wednesday, 01-Jan-76 00:00:00 GMT', now), Date.UTC(2076, 0, 1));
     assert.equal(httpDate('Saturday, 01-Jan-77 00:00:00 GMT', now), Date.UTC(1977, 0, 1), 'more than 50 years ahead: the century before');
@@ -163,8 +164,8 @@ test('HTTP-dates: a two-digit year within 50 years ahead is this century, a wron
 });
 
 test('a file replaced between the look that made the ETag and the read sends nothing of it: 503, ask again', async () => {
-    const shareFs = load('services/shareFs');
-    const segments = load('services/recordingSegments');
+    const shareFs = load('services/shareFs.mts');
+    const segments = load('services/recordingSegments.mts');
     // On the share (read by the reader child) and in appdata (read in this process).
     fs.mkdirSync(segments.workRoot(), { recursive: true });
     const places = [
@@ -177,7 +178,7 @@ test('a file replaced between the look that made the ETag and the read sends not
         const stale = await real(file);
         fs.writeFileSync(`${file}.new`, Buffer.alloc(1000, 9));
         fs.renameSync(`${file}.new`, file);
-        io.version = async () => stale; // the look saw the old file; the read opens the new one
+        replaceExport(io, 'version', async () => stale); // the look saw the old file; the read opens the new one
         try {
             for (const range of [null, 'bytes=0-9']) {
                 const r = await get(id, range ? { Range: range } : {});
@@ -185,7 +186,7 @@ test('a file replaced between the look that made the ETag and the read sends not
                 assert.doesNotMatch(r.headers.get('etag') || '', /^"/, `${file} ${range}: not the file's ETag`);
                 assert.ok(!r.body.includes(9), `${file} ${range}`);
             }
-        } finally { io.version = real; }
+        } finally { replaceExport(io, 'version', real); }
         assert.equal((await get(id)).status, 200, 'asked again: the new file');
     }
 });
@@ -194,9 +195,9 @@ test('the share reader refuses a file that is no longer the one named (exit 3, n
     const { execFileSync, spawnSync } = require('node:child_process');
     const file = path.join(sandbox, 'child.bin');
     fs.writeFileSync(file, content);
-    const { versionOfStat: identityOfStat } = load('services/shareFsWorker');
+    const { versionOfStat: identityOfStat } = load('services/shareFsWorker.mts');
     const identity = identityOfStat(fs.statSync(file, { bigint: true }));
-    const child = path.join(sandbox, 'server/services/recordingReaderChild.js');
+    const child = path.join(sandbox, 'server/services/recordingReaderChild.mts');
     assert.deepEqual(execFileSync(process.execPath, [child, file, '0', '9', identity]), content.subarray(0, 10));
     const wrong = spawnSync(process.execPath, [child, file, '0', '9', identity.replace(/^\d+/, '1')]);
     assert.equal(wrong.status, 3);
@@ -211,12 +212,12 @@ const WHOLE_SECOND = 1_700_000_000;
 // The share reader child over a 32 MiB file, paused part-way while `change` is made to the file.
 const runChildReader = async (change) => {
     const { spawn } = require('node:child_process');
-    const { versionOfStat } = load('services/shareFsWorker');
+    const { versionOfStat } = load('services/shareFsWorker.mts');
     const file = path.join(sandbox, `child-big-${Math.random()}.bin`);
     fs.writeFileSync(file, Buffer.alloc(BIG, 1));
     fs.utimesSync(file, WHOLE_SECOND, WHOLE_SECOND); // a time a rewrite can put back exactly (a Date loses the ns)
     const identity = versionOfStat(fs.statSync(file, { bigint: true }));
-    const child = spawn(process.execPath, [path.join(sandbox, 'server/services/recordingReaderChild.js'), file, '0', String(BIG - 1), identity],
+    const child = spawn(process.execPath, [path.join(sandbox, 'server/services/recordingReaderChild.mts'), file, '0', String(BIG - 1), identity],
         { stdio: ['ignore', 'pipe', 'ignore'] });
     let got = (await new Promise((resolve) => child.stdout.once('data', resolve))).length;
     child.stdout.pause(); // the child blocks on a full pipe, part-way through the file
@@ -240,7 +241,7 @@ test('the share reader stops short of a file moved away meanwhile, or shrunk (ex
 
 // Codex round 12 of #374: the rewrite-then-move case on its own, so it shows the old comparator let it through.
 test('the share reader stops short of a file rewritten through an open handle, its time put back, then moved (exit 3)', async () => {
-    const { identityOfStat: sameFile } = load('services/shareFsWorker');
+    const { identityOfStat: sameFile } = load('services/shareFsWorker.mts');
     let identities = null;
     const rewrittenThenMoved = await runChildReader((file) => {
         const before = fs.statSync(file, { bigint: true });
@@ -260,7 +261,7 @@ test('the share reader stops short of a file rewritten through an open handle, i
 });
 
 test('a local read of a file moved away meanwhile is cut short (a move is a change: ask again)', async () => {
-    const segments = load('services/recordingSegments');
+    const segments = load('services/recordingSegments.mts');
     fs.mkdirSync(segments.workRoot(), { recursive: true });
     const { id, file } = completedMp4(path.relative(sandbox, path.join(segments.workRoot(), 'local-big.mp4')), Buffer.alloc(BIG, 1));
     const r = await fetch(`${base}/api/recordings/${id}/media.mp4`, { headers: { Authorization: `Bearer ${token}`, Range: 'bytes=0-' } });
@@ -276,8 +277,8 @@ test('a local read of a file moved away meanwhile is cut short (a move is a chan
 });
 
 test('a recording moved to the share is another file: an old If-Range gets the whole file, never a range of it', async () => {
-    const segments = load('services/recordingSegments');
-    const { recordings } = load('db/recordingsDb');
+    const segments = load('services/recordingSegments.mts');
+    const { recordings } = load('db/recordingsDb.mts');
     fs.mkdirSync(segments.workRoot(), { recursive: true });
     const { id, file: source } = completedMp4(path.relative(sandbox, path.join(segments.workRoot(), 'moving.mp4')), content);
     const etag = (await get(id)).headers.get('etag');
@@ -294,7 +295,7 @@ test('a recording moved to the share is another file: an old If-Range gets the w
 test('a range of one chunk whose file changed before the end check gets a 503 to ask again, not a cut connection', async () => {
     const http = require('node:http');
     const { Readable } = require('node:stream');
-    const { sendChecked } = load('routes/recordings')._test;
+    const { sendChecked } = load('routes/recordings.mts')._test;
     const local = http.createServer(async (req, res) => {
         res.setHeader('Content-Type', 'video/mp4');
         res.setHeader('Content-Length', '10');
@@ -332,7 +333,7 @@ test('a finished recording is served read-only with a strong ETag; one still bei
     assert.equal(fs.statSync(file).mode & 0o222, 0, 'no write bits once served');
     assert.equal((await get(id, { Range: 'bytes=10-19', 'If-Range': first.headers.get('etag') }, 'stream')).status, 206);
 
-    const { recordings } = load('db/recordingsDb');
+    const { recordings } = load('db/recordingsDb.mts');
     const growing = path.join(sandbox, 'growing.ts');
     fs.writeFileSync(growing, content);
     fs.chmodSync(growing, 0o644);
@@ -352,7 +353,7 @@ test('a finished recording is served read-only with a strong ETag; one still bei
 test('a response the client closed before the first write ends the read at once (the file is closed, nothing waits)', async () => {
     const http = require('node:http');
     const { Readable } = require('node:stream');
-    const { sendChecked } = load('routes/recordings')._test;
+    const { sendChecked } = load('routes/recordings.mts')._test;
     let finished;
     const local = http.createServer((req, res) => {
         res.setHeader('Content-Length', String(BIG));
@@ -376,7 +377,7 @@ test('a response the client closed before the first write ends the read at once 
 
 test('the share reader starts nothing for a client that went while the server was still looking (no slot kept)', async () => {
     const http = require('node:http');
-    const reader = load('services/recordingReader');
+    const reader = load('services/recordingReader.mts');
     const realSpawn = reader._spawner.spawn;
     let spawned = 0;
     reader._spawner.spawn = (...args) => { spawned++; return realSpawn(...args); };
@@ -410,8 +411,8 @@ test('the share reader starts nothing for a client that went while the server wa
 });
 
 test('a local file moved away between the look and the open is a 503 without its ETag (ask again), not a 500', async () => {
-    const shareFs = load('services/shareFs');
-    const segments = load('services/recordingSegments');
+    const shareFs = load('services/shareFs.mts');
+    const segments = load('services/recordingSegments.mts');
     fs.mkdirSync(segments.workRoot(), { recursive: true });
     const { id, file } = completedMp4(path.relative(sandbox, path.join(segments.workRoot(), 'moved-before-open.mp4')), content);
     const real = shareFs.local.version;
@@ -433,9 +434,9 @@ test('a local file moved away between the look and the open is a 503 without its
 // old file is gone) or a 500; the recording is still there, so it is a 503 the client asks again, and then gets the new file.
 for (const what of ['media.mp4', 'stream']) {
     test(`a recording moved between reading its row and looking at its file is a 503 to ask again (${what}), then the new file`, async () => {
-        const shareFs = load('services/shareFs');
-        const segments = load('services/recordingSegments');
-        const { recordings } = load('db/recordingsDb');
+        const shareFs = load('services/shareFs.mts');
+        const segments = load('services/recordingSegments.mts');
+        const { recordings } = load('db/recordingsDb.mts');
         fs.mkdirSync(segments.workRoot(), { recursive: true });
         const { id, file } = completedMp4(path.relative(sandbox, path.join(segments.workRoot(), `moving-row-${what}.mp4`)), content);
         const target = path.join(sandbox, `moved-row-${what}.mp4`);
@@ -469,9 +470,9 @@ test('the share reader treats a named file gone before its open as changed (exit
     const { spawnSync } = require('node:child_process');
     const file = path.join(sandbox, 'child-gone.bin');
     fs.writeFileSync(file, content);
-    const identity = load('services/shareFsWorker').versionOfStat(fs.statSync(file, { bigint: true }));
+    const identity = load('services/shareFsWorker.mts').versionOfStat(fs.statSync(file, { bigint: true }));
     fs.unlinkSync(file);
-    const child = path.join(sandbox, 'server/services/recordingReaderChild.js');
+    const child = path.join(sandbox, 'server/services/recordingReaderChild.mts');
     const r = spawnSync(process.execPath, [child, file, '0', '9', identity]);
     assert.equal(r.status, 3);
     assert.equal(r.stdout.length, 0);
@@ -482,8 +483,8 @@ test('the share reader treats a named file gone before its open as changed (exit
 // put back (same size, device, inode, times), kept the ETag, so a resume joined the old bytes to the new (AAAAbbbb). Its
 // change time is now in the ETag (a resume gets the whole new file), and a read of the very file checks it too.
 test('a same-size rewrite through an open handle with its time put back is another version: no joined resume, no read of it', async () => {
-    const shareFs = load('services/shareFs');
-    const segments = load('services/recordingSegments');
+    const shareFs = load('services/shareFs.mts');
+    const segments = load('services/recordingSegments.mts');
     fs.mkdirSync(segments.workRoot(), { recursive: true });
     const places = [
         completedMp4('rewrite-share.mp4', Buffer.alloc(1000, 65)),
@@ -514,7 +515,7 @@ test('a same-size rewrite through an open handle with its time put back is anoth
         const real = io.version;
         const stale = await real(file);
         rewrite(file);
-        io.version = async () => stale;
-        try { assert.equal((await get(id, { Range: 'bytes=0-9' })).status, 503, file); } finally { io.version = real; }
+        replaceExport(io, 'version', async () => stale);
+        try { assert.equal((await get(id, { Range: 'bytes=0-9' })).status, 503, file); } finally { replaceExport(io, 'version', real); }
     }
 });

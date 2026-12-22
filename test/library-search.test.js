@@ -87,7 +87,7 @@ before(async () => {
     ]), NOW);
     load('services/sportPagePrefs.mts').setFollows(owner.id, { sports: [{ sport: 'Basketball', leagues: ['NBA'], teams: ['Boston Celtics'] }] });
 
-    const recDb = load('db/recordingsDb');
+    const recDb = load('db/recordingsDb.mts');
     recDb.initSchema();
     const rec = d.prepare(`INSERT INTO recordings (title, channel_name, source_id, channel_item_id, file_path, started_at, status) VALUES (?, 'Entertainment One', ?, '1', ?, ?, ?)`);
     rec.run('Doctor Who', source.id, '/rec/a.ts', NOW - 30 * H, 'completed');

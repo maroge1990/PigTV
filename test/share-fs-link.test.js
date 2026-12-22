@@ -10,7 +10,7 @@ const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-share-f
 const hung = path.join(dir, 'hung');
 fs.mkdirSync(hung);
 process.env.PIGTV_TEST_SHARE_HANG = hung; // read by each helper when it starts
-const shareFs = require('../server/services/shareFs');
+const shareFs = require('../server/services/shareFs.mts');
 
 after(() => {
     shareFs.reset();
