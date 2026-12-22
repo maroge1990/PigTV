@@ -197,10 +197,10 @@ test('a competition with fixtures is read for its rule though nobody follows it,
     assert.equal(needed().has('NRL'), true);
 });
 
-test('a word the fixtures know a team by: no listing without a competition, but one of a competition that is not read', async () => {
+test('a word the fixtures know a team by: no listing without a competition, nor one of a competition not read yet; one of a competition that has no fixtures', async () => {
     fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
     assert.deepEqual(await booking('Collingwood', [listing('Collingwood: The Classic Matches', NOW + 10 * H, { league: 'Sport' }),
-        listing('Super Netball: Collingwood v Giants', NOW + 20 * H, { league: 'Super Netball' })]), ['Super Netball: Collingwood v Giants']);
+        listing('Super Netball: Collingwood v Giants', NOW + 20 * H, { league: 'Super Netball' }), listing('G League: Collingwood v Giants', NOW + 24 * H, { league: 'NBA G League' })]), ['G League: Collingwood v Giants']);
 });
 
 // ---- 4.4.0, the first review: a real game is not lost because the guide words it differently ----
@@ -299,18 +299,18 @@ test('sides no team is known by, with several games on: recorded by the listing,
     assert.deepEqual(booked(r.id).map(s => [s.title, s.sport_game_id]), [['Premier League: Spurs v Gunners', null]]);
 });
 
-test('a word rule takes a listing with no competition when it names two sides, once for the game it is', async () => {
+test('a word rule takes a listing with no competition only for the game it is, once', async () => {
     real(1, 'EPL', T, 'Arsenal', 'Everton');
     assert.deepEqual(await booking('Arsenal', [listing('Football: Arsenal v Everton', T, { league: 'Football' }), listing('Premier League: Arsenal v Everton', T, { league: 'EPL', channel: 'two' }),
-        listing('Soccer: Arsenal v PSG', T + 30 * H, { league: 'Soccer' }), listing('Arsenal: Classic Matches', T + 10 * H, { league: 'Sport' })]), ['Premier League: Arsenal v Everton', 'Soccer: Arsenal v PSG']);
+        listing('Soccer: Arsenal v PSG', T + 30 * H, { league: 'Soccer' }), listing('Arsenal: Classic Matches', T + 10 * H, { league: 'Sport' })]), ['Premier League: Arsenal v Everton']);
 });
 
-test('a competition whose fixtures were never read goes by the guide until they are', async () => {
+test('a competition whose fixtures were never read records nothing by the guide; its games once they are', async () => {
     sqlite.getDb().prepare("DELETE FROM sports_dashboard_coverage WHERE league = 'NRL'").run();
     const list = [listing('NRL: Broncos v Storm', T, { league: 'NRL' })];
+    assert.deepEqual(await booking('NRL', list), []);
+    fixture('espn:rugby-league/3:1', T, 'Broncos', 'Storm', { league: 'NRL' });
     assert.deepEqual(await booking('NRL', list), ['NRL: Broncos v Storm']);
-    read('NRL');
-    assert.deepEqual(await booking('NRL', [listing('NRL: Eels v Knights', T, { league: 'NRL' })]), ['NRL: Broncos v Storm'], 'nothing new, and what is booked stays');
 });
 
 test('a booked game whose listing shifts stays one booking: fixtures switched off, its competition no longer read', async () => {
@@ -670,17 +670,21 @@ test('a listing five days out is booked at once, once, and stays the same bookin
     assert.deepEqual(booked(r.id).map(s => s.program_start), [start + H], 'moved with the game, never doubled');
 });
 
-// Codex on 4.4.0, round 1 (high)
-test('fixtures read for some days decide only for those: past them the guide does, whatever the stored season has', async () => {
-    const at = (d) => NOW + d * 24 * H, d = sqlite.getDb(), league = (name, cover) => { d.prepare('DELETE FROM sports_dashboard_coverage WHERE league = ?').run(name); if (cover) dashboard.store().putCoverage(name, { from: NOW - 36 * H, to: cover, at: NOW - 1000, listed: [], teams: [] }); };
-    const titles = (id) => booked(id).map(s => s.title), forget = () => { for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sport_season_reads', 'sport_games']) d.prepare(`DELETE FROM ${t}`).run(); };
-    const run = async () => { const r = every(); await rules.evaluate({ now: NOW, fresh: true }); return titles(r.id); };
-    events = [listing('AFL: Sydney v Richmond', at(1)), listing('AFL: Sydney v Essendon', at(2.5))];
-    league('AFL', at(2));
-    assert.deepEqual(await run(), ['AFL: Sydney v Essendon'], 'past the window: the guide');
-    // the stored season never says there is no other game (an answer may leave one out)
-    forget(); league('AFL', null); seasonGame(5, at(1) + 5 * H, 'Geelong', 'Essendon');
-    assert.equal((await run()).length, 2);
+// Mark, 23 Dec 2026: "We should never match from guide without espn fixture ... we should then just use the record we still had"
+test('an outage of any length: the games last stored are recorded, a listing with no fixture never is', async () => {
+    const at = (d) => NOW + d * 24 * H;
+    for (const days of [1, 2.5, 4, 10]) {
+        clean();
+        seasonGame(5, at(days) + 5 * H, 'Geelong', 'Essendon');
+        const r = every();
+        events = [listing('AFL: Sydney v Richmond', at(days) + 4 * H), listing('AFL: Geelong v Essendon', at(days) + 5 * H, { channel: 'two' }), listing('AFL: Sydney v Essendon', at(days) + 30 * H)];
+        for (const cover of [at(2), null]) { // what was read before it, or nothing at all
+            sqlite.getDb().prepare("DELETE FROM sports_dashboard_coverage WHERE league = 'AFL'").run();
+            if (cover) dashboard.store().putCoverage('AFL', { from: NOW - 36 * H, to: cover, at: NOW - 1000, listed: [], teams: [] });
+            await rules.evaluate({ now: at(days), fresh: true });
+            assert.deepEqual(dayBookings(r), [[at(days) + 5 * H, id(5)]], `day ${days}`);
+        }
+    }
 });
 
 test('a one-game rule whose game only the stored season knows to have moved waits for the new date, and its league stays read', async () => {

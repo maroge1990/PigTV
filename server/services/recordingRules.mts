@@ -700,7 +700,10 @@ const gamesAhead = (now: number): officialGames.OfficialGame[] => officialGames.
  *   - a match between two sides played in a day: as a team rule's game (gameAirings), one recording for the game;
  *   - anything longer or with sessions (a Test, a tour event, a race weekend): each of its listings, by the guide's
  *     event, as before, until the fixture says it is over.
- * A sport no fixtures are read for (darts; every sport with PIGTV_SPORT_FIXTURES=0) has only the guide, and goes by its listings.
+ * A competition with official fixtures never goes by the guide alone (Mark, 23 Dec 2026: "We should never match from guide
+ * without espn fixture ... just use the record we still had"): while they cannot be read, its games are those last stored,
+ * however old, and fixtureWatch tells him. One that has none (darts; every sport with PIGTV_SPORT_FIXTURES=0) has only
+ * the guide, and goes by its listings.
  */
 async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<AiringCandidate[]> {
     const follow = sportsEvents.compileFollow([rule.match]) as eventList.Follow;
@@ -732,10 +735,10 @@ async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<Air
         if (oneMatch(g) || gameClosed(g.id)) continue;
         joined.get(g.id)!.forEach(ev => byListing(ev, g));
     }
-    const read = sportsFixtures.covered(), taken = new Set([...joined.values()].flat().concat([...loose]).map(ev => ev.id));
+    const taken = new Set([...joined.values()].flat().concat([...loose]).map(ev => ev.id));
     const left = events.filter(ev => isGame(ev) && !taken.has(ev.id) && followsListing(ev));
     const its = left.length ? fixtureLeagues(follow) : [];
-    const guide = (ev: SportEvent): boolean => !read(ev.league, ev.start) && (!its.some(l => read(l, ev.start)) || Boolean(sportsClassify.canonicalLeague(ev.league) || sportsClassify.parseMatchup(ev.title)));
+    const guide = (ev: SportEvent): boolean => !sportsFixtures.hasFixtures(ev.league) && (!its.length || Boolean(sportsClassify.canonicalLeague(ev.league)));
     left.filter(guide).forEach(ev => byListing(ev));
     sayLeftOut(rule, left.filter(ev => !guide(ev) && ev.start > now));
     return out;
@@ -775,9 +778,8 @@ function sayLeftOut(rule: Rule, events: SportEvent[]): void {
 
 /**
  * The leagues whose official fixtures have what a keyword rule follows: its league or its team's, or those a word names a
- * team or a game of. While one of them has been read for the time of a listing (sportsFixtures.covered), a listing that
- * names no competition ("Arsenal: Classic Matches") is no game of it; only one that names two sides, or is of another
- * competition PigTV knows and does not read, is still taken from the guide.
+ * team or a game of. A listing such a rule follows that names no competition ("Arsenal: Classic Matches", "Soccer: Arsenal v
+ * PSG") is no game of theirs unless it was joined to one; only one of a competition with no fixtures is taken from the guide.
  */
 function fixtureLeagues(follow: eventList.Follow): string[] {
     const named = follow.list.map(k => k.league || k.team?.league).filter(Boolean) as string[];

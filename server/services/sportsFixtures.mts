@@ -192,6 +192,9 @@ function ruleLeagues(db: Db, now = Date.now()) {
     return out;
 }
 
+/** Whether a league has official fixtures to read at all: ESPN's, its own feed's, or a tour's events. */
+const hasFixtures = (l: string | null | undefined): boolean => Boolean(l) && Boolean(ESPN_LEAGUE_PATHS[l!] || CRICKET_GROUPS.includes(l!) || sportFeeds.has(l!) || sportIndividual.has(l!));
+
 /**
  * The leagues to actually fetch: named by the follow list, a sport category or (`rules`, the default) a team-schedule
  * game rule, and ESPN-covered. The C-O dashboard's shelves pass `rules: false`: a rule's league is read, not followed.
@@ -199,7 +202,7 @@ function ruleLeagues(db: Db, now = Date.now()) {
 function neededLeagues(db: Db = getDb(), { rules = true, now = Date.now() }: { rules?: boolean; now?: number } = {}) {
     const wanted = new Set([...followedLeagues(db), ...categoryLeagues(db), ...(rules ? ruleLeagues(db, now) : [])]);
     const out = new Set<string>();
-    for (const l of wanted) if (ESPN_LEAGUE_PATHS[l] || CRICKET_GROUPS.includes(l) || sportFeeds.has(l) || sportIndividual.has(l)) out.add(l);
+    for (const l of wanted) if (hasFixtures(l)) out.add(l);
     return out;
 }
 
@@ -207,7 +210,8 @@ function neededLeagues(db: Db = getDb(), { rules = true, now = Date.now() }: { r
  * #458: has the server been told which games of a league there are at a time? By the collector's window as last
  * answered, or for a competition without one (sportFeeds, sportIndividual, other cricket) its last answer: the window it
  * reaches, and for a feed up to its last game. By the time asked about, never by the league alone. The stored season says
- * which games there are, never that there is no other: an answer may leave one out. Then the guide is all there is.
+ * which games there are, never that there is no other: an answer may leave one out. For Search; a recording rule never goes
+ * by the guide alone for a league with fixtures (hasFixtures), read or not.
  */
 type Covers = (league: string | null | undefined, at: number) => boolean;
 const REACH_MS = 72 * HOUR_MS;
@@ -759,7 +763,7 @@ const teamsOfExport = (...args: Parameters<typeof teamsOf>) => stubs.teamsOf(...
 const rosterForExport = (...args: Parameters<typeof rosterFor>) => stubs.rosterFor(...args);
 export {
     cricketNicknames,
-    enabledExport as enabled, neededLeagues, covered, categoryLeagues, refreshAll, scheduleRefresh,
+    enabledExport as enabled, neededLeagues, hasFixtures, covered, categoryLeagues, refreshAll, scheduleRefresh,
     refreshPass, startBackgroundRefresh, stopBackgroundRefresh, snapshot, statusSummary, reset, ESPN_LEAGUE_PATHS,
     INTERNATIONAL_PATHS, teamsOfExport as teamsOf, soundTeams, misnamed, rosterForExport as rosterFor, recordFeed, refreshRoster, scheduleGames, seenOver,
     toFixture, cardFixture, teamAliasSides, f1Session

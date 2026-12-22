@@ -308,14 +308,14 @@ recorder's start, Search, the Guide's live marks and which listing is a replay (
   or fewer (AFL's unscheduled rounds, which ESPN does not flag; only a season's answer shows it), or a new date over 72 hours
   ahead that only the collector gave (the season's next answer settles it).
 - A game an answer or a team's schedule leaves out stays as it was: rows go by age. So the table says which games there are,
-  never that there is no other: whether a listing without a game may be dropped is asked per listing of the collector's
-  window alone (`sportsFixtures.covered`).
+  never that there is no other: whether a listing without a game may be dropped from Search is asked per listing of the collector's
+  window alone (`sportsFixtures.covered`). A recording rule never books one, whatever has been read.
 - `take()` is where a change is seen: one in the next 8 days is told to the recording rules once written and gives the event
   list another key (`revision`).
 - An upgrade fills it from the catalogue, as the oldest word. A catalogue row this build did not write (`sport_cards`: an
   older one ran since a rollback) counts as the newest, though never of whether a start is settled.
 
-`fixtureWatch.mts` sends a notice when a league a recording rule needs has not been read for two days, and one when it is.
+`fixtureWatch.mts` sends a notice when a league a recording rule needs has not been read for 12 hours, a critical one at 72 hours, and one when it is.
 
 ## Live now dashboard (C-O)
 

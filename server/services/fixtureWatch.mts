@@ -1,7 +1,8 @@
 /**
  * #458 (Mark, 22 Dec 2026): the official fixtures say which games are real, so while they cannot be read a recording
- * rule books from the season as last stored (seasonStore.mts): a game moved or added since is missed. One notice per
- * outage says so after two days, and one says when they are read again (notify.mts: the Settings webhook, at most hourly each).
+ * rule books from the season as last stored (seasonStore.mts), never from the guide alone: a game moved or added since is
+ * missed. An outage is told after half a day, once more as critical after three days (Mark, 23 Dec 2026: "a critical
+ * issue that requires a server change"), and when it is over (notify.mts: the Settings webhook, at most hourly each).
  *
  * The score collector reports each pass: the leagues it wants and when it last had an answer about the days ahead.
  * Only leagues an enabled recording rule records from are worth a message.
@@ -12,7 +13,8 @@ import * as sqlite from '../db/sqlite.mts';
 const lazyRequire = createRequire(import.meta.url);
 
 const HOUR = 3600e3;
-export const WARN_AFTER_MS = 48 * HOUR;
+/** Shorter spells mend themselves and cost nothing: most games are stored days ahead. */
+export const WARN_AFTER_MS = 12 * HOUR, CRITICAL_AFTER_MS = 72 * HOUR;
 /** Leagues of one outage fail minutes apart: those nearly due join the first message. */
 const JOIN_MS = HOUR;
 /** A server that was off for days has an old last read: it must have tried for this long itself. */
@@ -61,17 +63,22 @@ async function check(now: number, send: Send = lazyRequire('./notify.mts').send)
         // no address any more: nobody to tell. Anything else that was not sent is tried again.
         if (res.sent || res.skipped === 'no webhook') for (const league of back) mark.run(null, league);
     }
-    const unread = all.filter(r => r.warned_at === null && now - (triedSince.get(r.league) ?? now) >= TRIED_MS);
-    if (!unread.some(r => now - r.read_at >= WARN_AFTER_MS)) return;
+    // not told yet of an outage this long
+    const untold = (after: number): Row[] => all.filter(r => now - (triedSince.get(r.league) ?? now) >= TRIED_MS && now - r.read_at >= after - JOIN_MS
+        && (r.warned_at === null || r.warned_at - r.read_at < after - JOIN_MS));
+    const due = (list: Row[], after: number): boolean => list.some(r => now - r.read_at >= after);
+    if (!due(untold(WARN_AFTER_MS), WARN_AFTER_MS) && !due(untold(CRITICAL_AFTER_MS), CRITICAL_AFTER_MS)) return;
     const recorded: Set<string> = lazyRequire('./recordingRules.mts').recordingLeagues();
-    const late = unread.filter(r => recorded.has(r.league) && now - r.read_at >= WARN_AFTER_MS - JOIN_MS);
-    if (!late.some(r => now - r.read_at >= WARN_AFTER_MS)) return;
+    const of = (after: number): Row[] => untold(after).filter(r => recorded.has(r.league));
+    const critical = due(of(CRITICAL_AFTER_MS), CRITICAL_AFTER_MS), late = of(critical ? CRITICAL_AFTER_MS : WARN_AFTER_MS);
+    if (!critical && !due(late, WARN_AFTER_MS)) return;
     const hours = Math.round((now - Math.min(...late.map(r => r.read_at))) / HOUR);
     const leagues = late.map(r => r.league);
-    const res = await send('fixtures-stale', { key: 'fixtures-stale', now, title: "PigTV: sport fixtures can't be read",
-        message: `PigTV has not been able to read the official fixtures for ${names(leagues)} for ${hours} hours. `
-            + (late.every(r => !r.answered) ? 'They have never been read, so recording rules go by the TV guide until they are.'
-                : 'Recording rules go by the season as last read, and by the TV guide for a listing it has no game for: a game moved since then may be missed, and a repeat may be recorded.') });
+    const res = await send('fixtures-stale', { key: critical ? 'fixtures-critical' : 'fixtures-stale', now, title: `${critical ? 'CRITICAL: ' : ''}PigTV: sport fixtures can't be read`,
+        message: `${critical ? 'Critical: ' : ''}PigTV has not been able to read the official fixtures for ${names(leagues)} for ${hours} hours. `
+            + (late.every(r => !r.answered) ? 'They have never been read, so recording rules record none of their games until they are.'
+                : 'Recording rules go by the fixtures as last stored: a game moved or added since then will be missed.')
+            + (critical ? ' An outage this long probably needs a change to the server.' : '') });
     // The outage may be this server's own connection: a notice that did not get out is tried again (at most hourly).
     if (res.sent) for (const league of leagues) mark.run(now, league);
 }
