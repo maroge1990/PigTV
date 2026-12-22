@@ -110,3 +110,18 @@ test('two requests for one provider overlap: only the newest draws, and an older
     await settings.saveImportExclusions();
     assert.deepEqual(saved, [['1', ['11']]]);
 });
+
+test('the panel opened twice at once, and the second list of providers fails: nothing is saved from the error', async () => {
+    const lists = [];
+    const { settings, saved } = panel({
+        groups: async () => ({ groups: [group('10')] }),
+        providers: () => new Promise((resolve, reject) => { lists.push({ resolve, reject }); })
+    });
+    const first = settings.loadImportExclusions(), second = settings.loadImportExclusions();
+    lists[0].resolve([{ id: 1, name: 'Main' }]);
+    await first;
+    lists[1].reject(new Error('no answer'));
+    await second;
+    await settings.saveImportExclusions();
+    assert.deepEqual(saved, []);
+});

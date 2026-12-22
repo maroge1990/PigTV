@@ -28,6 +28,8 @@ class ImportExclusionSettings {
             if (select.value) await this.renderImportExclusions(select.value);
         } catch (err) {
             console.error('Failed to load import exclusions:', err);
+            this._listed = null; // an earlier opening may have listed its groups meanwhile: this error replaces them
+            this._asked = null;
             UI.setState(document.getElementById('import-exclusions-list'), 'error', 'The providers could not be loaded.', { run: () => this.loadImportExclusions() });
         }
     }
