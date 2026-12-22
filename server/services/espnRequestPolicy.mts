@@ -7,6 +7,8 @@
  * - The first host failing in any other way (a refusal, no connection, a page that is not JSON) is only passed over while
  *   the second answers, for the same growing time, then tried first again. When neither answers nothing is marked: the
  *   fault may be this server's own connection.
+ * - The second failing in such a way while the first rests is left alone as long: a caller waits and keeps what it holds, as
+ *   with one address, instead of asking for everything where nothing answers.
  *
  * `observe` and `blocked` without a host speak of ESPN as a whole: what a caller with a fetch of its own (a test) can say.
  */
@@ -15,7 +17,7 @@ const ALL = 'espn', MAX_MS = 15 * 60000;
 
 interface Rest { until: number; failures: number }
 const rests = new Map<string, Rest>();
-let passed: Rest = { until: 0, failures: 0 }; // the first host, passed over for the second
+let passed: Rest & { trying?: boolean } = { until: 0, failures: 0 }; // the first host, passed over for the second; `trying`: one request asks it again
 
 const waitFor = (failures: number): number => Math.min(MAX_MS, 60000 * 2 ** (failures - 1));
 const until = (key: string): number => rests.get(key)?.until ?? 0;
@@ -40,13 +42,23 @@ function observe(status: number | undefined, retryAfter?: string | null, now = D
     }
 }
 
-/** The hosts to ask for a URL of `host`, in order. Only the first has another address. */
-function hostsFor(host: string, now = Date.now()): string[] {
-    return host !== FIRST ? [host] : now < passed.until ? [SECOND, FIRST] : [FIRST, SECOND];
+/**
+ * The hosts to ask for a URL of `host`, in order. Only the first has another address. When it is due again after being
+ * passed over, this one request tries it (for `timeoutMs`) and those meanwhile still go to the second.
+ */
+function hostsFor(host: string, now = Date.now(), timeoutMs = 0): string[] {
+    if (host !== FIRST) return [host];
+    if (now < passed.until) return [SECOND, FIRST];
+    if (passed.failures) passed = { ...passed, until: now + timeoutMs, trying: true };
+    return [FIRST, SECOND];
+}
+/** The second host failed: while the first rests, there is nowhere to ask until that ends. */
+function secondFailed(now = Date.now()): void {
+    if (now < until(FIRST)) rests.set(SECOND, { until: Math.max(until(SECOND), until(FIRST)), failures: rests.get(SECOND)?.failures ?? 0 });
 }
 /** The second host answered what the first did not. -> true when that is news (for one line in the log). */
 function passOver(now = Date.now()): boolean {
-    if (now < passed.until) return false;
+    if (now < passed.until && !passed.trying) return false;
     const failures = Math.min(passed.failures + 1, 5);
     passed = { until: now + waitFor(failures), failures };
     return failures === 1;
@@ -60,5 +72,5 @@ function firstAnswered(): boolean {
 
 function reset() { rests.clear(); firstAnswered(); }
 export {
-    blocked, observe, retryAt, hostsFor, passOver, firstAnswered, reset
+    blocked, observe, retryAt, hostsFor, passOver, firstAnswered, secondFailed, reset
 };

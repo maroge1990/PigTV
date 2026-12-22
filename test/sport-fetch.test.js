@@ -8,6 +8,7 @@ const fs = require('node:fs'), path = require('node:path');
 // list with no cooldown at all. No request here leaves the machine: global.fetch is a stub throughout.
 delete process.env.PIGTV_SPORT_FIXTURES; // the collector is on, so the shared cooldown applies
 const policy = require('../server/services/espnRequestPolicy.mts');
+const sportFetch = require('../server/services/sportFetch.mts');
 const fixturesEspn = require('../server/services/sportsFixturesEspn.mts');
 const scores = require('../server/services/sportsScoresEspn.mts');
 const feeds = require('../server/services/sportFeeds.mts');
@@ -280,4 +281,68 @@ test("the F1 lookups' host failing never stops the scoreboards", async () => {
     hosts({ [CORE]: 503 });
     assert.equal((await CALLERS['F1 page']()).ok, false);
     assert.equal((await CALLERS['NFL page']()).ok, true);
+});
+
+// The independent review of #531 (two mediums, two lows).
+test('the second address cannot be reached while the first rests: nobody asks it until that rest ends', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-23T00:00:00Z') });
+    const ask = CALLERS['NFL page'];
+    for (const second of [new Error('getaddrinfo ENOTFOUND'), 403, '<html>blocked</html>']) {
+        policy.reset();
+        const seen = hosts({ [FIRST]: 503, [SECOND]: second });
+        await ask();
+        assert.equal(policy.blocked(), true, 'both rest, so the collector waits');
+        for (let i = 0; i < 5; i++) await ask();
+        assert.deepEqual(seen, [FIRST, SECOND]);
+        t.mock.timers.tick(61000);
+        assert.equal(policy.blocked(), false);
+        await ask();
+        assert.deepEqual(seen.slice(2), [FIRST, SECOND]);
+        t.mock.timers.tick(20 * 60000);
+    }
+});
+
+test('asked before the first, the second address\'s 404 or 400 is only believed when the first has nothing better', async () => {
+    const ask = CALLERS['League page'];
+    for (const status of [404, 400]) for (const [first, ok, asked] of [['{"events":[1]}', true, [SECOND, FIRST]], [404, false, [SECOND, FIRST]], [403, false, [SECOND, FIRST]]]) {
+        policy.reset();
+        hosts({ [FIRST]: 403 }); await ask(); // passed over now
+        const seen = hosts({ [FIRST]: first, [SECOND]: status }), r = await ask();
+        assert.deepEqual([r.ok, seen], [ok, asked], `${status}, ${first}`);
+        if (!ok) assert.equal(r.status, first === 404 ? 404 : status, 'the failure of the first is not told in its place');
+    }
+});
+
+test('due again, the first address is tried by one request; the others stay with the second', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-23T00:00:00Z') });
+    const ask = CALLERS['NFL page'];
+    hosts({ [FIRST]: 403 }); await ask();
+    t.mock.timers.tick(61000);
+    const seen = hosts({ [FIRST]: 403 });
+    await Promise.all(Array.from({ length: 10 }, ask));
+    assert.equal(seen.filter(h => h === FIRST).length, 1);
+    seen.length = 0; t.mock.timers.tick(90000); await ask();
+    assert.deepEqual(seen, [SECOND], 'and its wait has grown to two minutes');
+});
+
+test('two addresses that both hang take half as long again as one, and an abort stops the second try too', async () => {
+    const hang = () => { const seen = []; global.fetch = (url, { signal }) => new Promise((_, no) => { seen.push(new URL(String(url)).host); signal.addEventListener('abort', () => no(Object.assign(new Error('aborted'), { name: 'AbortError' }))); }); return seen; };
+    let seen = hang(), at = performance.now();
+    const url = `${SITE}/football/nfl/scoreboard`, r = await sportFetch.fetchFeed(url, { timeoutMs: 1000 });
+    assert.deepEqual([r.error, seen], ['timed out', [FIRST, SECOND]]);
+    const took = performance.now() - at;
+    assert.ok(took > 1400 && took < 1950, `${took} ms`);
+    seen = hang();
+    const stop = new AbortController(); setTimeout(() => stop.abort(), 350);
+    assert.equal((await sportFetch.fetchFeed(url, { timeoutMs: 300, signal: stop.signal })).error, 'aborted');
+    assert.deepEqual(seen, [FIRST, SECOND]);
+});
+
+test('a 429 from the second address rests both; with the collector off the second is still turned to', async () => {
+    const ask = CALLERS['NFL page'];
+    const seen = hosts({ [FIRST]: 403, [SECOND]: 429 });
+    await ask(); await ask();
+    assert.deepEqual([seen, policy.blocked()], [[FIRST, SECOND], true]);
+    policy.reset(); process.env.PIGTV_SPORT_FIXTURES = '0';
+    try { hosts({ [FIRST]: 503 }); assert.equal((await ask()).ok, true); } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
 });

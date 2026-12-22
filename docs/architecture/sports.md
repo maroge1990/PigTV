@@ -171,7 +171,8 @@ a cap (6 MB unless the caller says: the collector 2 MB, the feeds 5 MB), a timeo
 (`espnRequestPolicy`) while the collector is on. **ESPN's second address (#531):** `site.web.api.espn.com` serves the same paths
 and ids. A request the first host refuses (401, 403...), fails (5xx, no connection, a timeout, a redirect) or answers with
 something that is not JSON is asked once more there, and while that works the first is passed over for 1 minute, doubling to 15,
-then tried again. A 404 or an answer too large is an answer. A 429 rests all of ESPN, a 5xx only its host, so `blocked()` is
+then tried again by one request. A 404 or an answer too large is an answer (a 404 or 400 from the second, asked first, is checked with
+the first). A call that timed out at one gives the other half as long. The second failing while the first rests is left alone as long. A 429 rests all of ESPN, a 5xx only its host, so `blocked()` is
 true only when neither may be asked, and the fixtures alert (`fixtureWatch`) counts ESPN as down only when both fail.
 `sports.core.api.espn.com` (F1 lookups) has no second address. `sportsFixturesEspn.getJson`, `sportsScoresEspn.fetchJson` (the collector's
 throw shape) and `sportFeeds.getUrl` are one-line adapters over it.

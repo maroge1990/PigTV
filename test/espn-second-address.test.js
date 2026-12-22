@@ -59,3 +59,24 @@ test('both addresses failing is an outage, whatever each says', async () => {
         assert.equal(official.game(id(2)).start, NOW + 33 * H, 'what was stored stays');
     }
 });
+
+// Independent review of #531 (medium): the second address blocked on this network, a short 503 from the first lost every held answer.
+test('one 503 with the second address out of reach: the pass waits, and what each league holds stays', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW + 40 * H });
+    let first = 200, asked = 0, reads;
+    global.fetch = async (url) => {
+        asked++;
+        if (new URL(String(url)).host === SECOND) throw new TypeError('fetch failed');
+        return new Response(first === 200 ? JSON.stringify({ events: [] }) : '{}', { status: first });
+    };
+    const c = dashboard.createCollector({ store: dashboard.store(), clock: () => Date.now(), enabled: () => true, leagues: () => new Set(['AFL', 'NFL']), followed: () => new Map(),
+        windowDemand: () => false, busy: () => false, onReads: r => { reads = r; } });
+    await c.refresh(); await c.refresh();
+    const held = new Map(reads);
+    assert.ok([...held.values()].every(Number.isFinite), JSON.stringify([...held]));
+    first = 503; asked = 0; t.mock.timers.tick(31 * 60e3); // (every held answer is due)
+    for (let i = 0; i < 4; i++, t.mock.timers.tick(30e3)) await c.refresh();
+    c.stop();
+    assert.ok(asked <= 8, `${asked} requests`);
+    for (const [league, at] of reads) assert.ok(at >= held.get(league), `${league}: ${at}`);
+});

@@ -126,30 +126,36 @@ async function ask(u: URL, shared: boolean, { as = 'json', timeoutMs = TIMEOUT_M
 }
 
 /**
- * Ask a sport feed. Options: `as` ('json' | 'text'), `timeoutMs` (each host's own), `maxBytes`, `signal` (the caller's own
- * abort), `headers`, `onParsed(bytes, ms)` (the JSON parse's cost, sportCollectorCost).
+ * Ask a sport feed. Options: `as` ('json' | 'text'), `timeoutMs` (one address's; a call that waited that long for one of
+ * two gives the other half as long), `maxBytes`, `signal` (the caller's own abort), `headers`, `onParsed(bytes, ms)` (the JSON parse's cost, sportCollectorCost).
  */
 async function fetchFeed(url: unknown, options: FetchOptions = {}): Promise<FetchResult> {
+    const { timeoutMs = TIMEOUT_MS } = options;
     let u: URL;
     try { u = new URL(String(url)); } catch { return { ok: false, error: 'bad URL' }; }
     if (!allowed(u)) return { ok: false, error: 'host not allowed' };
     if (options.signal?.aborted) return { ok: false, error: 'aborted' };
     const espn = ESPN_HOSTS.has(u.host), shared = espn && sharedCooldown();
-    const hosts = espn ? requestPolicy.hostsFor(u.host) : [u.host];
+    const hosts = espn ? requestPolicy.hostsFor(u.host, Date.now(), timeoutMs) : [u.host];
+    const started = performance.now();
     let last: Asked = { ok: false, error: COOLING };
+    let missing: FetchResult | null = null; // the second address's word that there is no such thing
     for (const host of hosts) {
         if (shared && requestPolicy.blocked(Date.now(), host)) continue; // it rests
         const at = new URL(u);
         at.host = host;
-        const { failed, ...result } = await ask(at, shared, options);
+        const { failed, ...result } = await ask(at, shared, { ...options, timeoutMs: Math.min(timeoutMs, Math.max(1, timeoutMs * 1.5 - (performance.now() - started))) });
+        // asked before the first, which may have it: not every path was compared (independent review)
+        if (host === requestPolicy.SECOND && hosts[0] === host && (result.status === 404 || result.status === 400)) { missing = result; continue; }
         if (!failed) {
             if (host === requestPolicy.FIRST && result.ok && requestPolicy.firstAnswered()) console.log("[Sports] ESPN's first address answers again.");
             if (host === requestPolicy.SECOND && result.ok && last.failed && requestPolicy.passOver()) console.warn(`[Sports] ESPN's first address failed (${last.error}); using its second address.`);
             return result;
         }
-        if (!last.failed) last = // the failure to tell of when neither answers
-            { ...result, failed };
+        if (shared && host === requestPolicy.SECOND) requestPolicy.secondFailed();
+        if (!last.failed) last = { ...result, failed }; // the failure to tell of when neither answers
     }
+    if (missing) return missing;
     const { failed: _, ...result } = last;
     return result;
 }
