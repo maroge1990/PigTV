@@ -26,7 +26,8 @@ now go through `SportView.`; 28 helpers that were private to `SportView` are now
 | A channel and a recording played, both ways round | 18 + 18 | 0 |
 
 Two of the 520 differed once: the focus on Sport in Manage content (went either way between runs) and a setting read before it
-arrived. Neither file was split; both places run again gave 0 (17 and 25 steps). 34 steps found nothing to press on either side.
+arrived (#488). Neither file was split; both places run again gave 0 (17 and 25 steps). 34 steps found nothing to press on either
+side: see the second run in `../2026-12-22-web-tidy/`.
 Playing and the cached reload needed steadying first: a version against itself showed the same differences.
 
 Planted faults, each caught: a part not linked and two sheets swapped (38 of 48 steps), a changed file whose `?v=` stayed (every page).
