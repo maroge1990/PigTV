@@ -19,6 +19,8 @@ import * as importFilters from './importFilters.mts';
 import * as rawChannels from './rawChannels.mts';
 import * as programmeSearch from './programmeSearch.mts';
 import * as providerPromotion from './providerPromotion.mts';
+import * as epgMapping from './epgMapping.mts';
+import * as providerRemoval from './providerRemoval.mts';
 import { createRequire } from 'node:module';
 
 const { getDb } = sqlite;
@@ -40,6 +42,7 @@ const UNCHANGED = Object.freeze({ unchanged: true });
 
 // Sync tracking
 const activeSyncs = new Set(); // sourceId
+const syncEnds = new Map<number, Promise<void>>(); // sourceId -> its running sync, ended or not
 
 // I-7 (#273): mixed into the result fingerprints (a backup's rows, an Xtream primary's answers). Bump it when the way
 // channel rows are derived from a provider's answer changes (names, stream ids, guide ids...), so the next scheduled
@@ -321,6 +324,7 @@ class SyncService {
     async syncWithRetry(sourceId: number, attempt = 0, options: SyncOptions = {}): Promise<void> {
         const pending = this._retries.get(sourceId);
         if (pending) { clearTimeout(pending.timer); this._retries.delete(sourceId); }
+        if (!await sources.getById(sourceId)) return; // deleted while it waited to be tried again
         await this.syncSource(sourceId, options);
         const failed = this.failedFeeds(sourceId);
         if (!failed.length || attempt >= SCHEDULE.retriesMs.length) return;
@@ -363,6 +367,9 @@ class SyncService {
     startGuideWatch() {
         if (this._guideTimer) return;
         this.checkGuide().catch(() => {});
+        // A provider being deleted may have waited for a recording, or for this start.
+        this.finishRemovals();
+        setInterval(() => this.finishRemovals(), 60 * 1000).unref();
         this._guideTimer = setInterval(() => this.checkGuide().catch(() => {}), SCHEDULE.guideCheckMs);
         if (this._guideTimer.unref) this._guideTimer.unref();
     }
@@ -541,6 +548,23 @@ class SyncService {
             console.log(`[Sync] Source ${sourceId} is already syncing`);
             return;
         }
+        const run = this._syncSource(sourceId, options);
+        syncEnds.set(sourceId, run);
+        try { await run; } finally { if (syncEnds.get(sourceId) === run) syncEnds.delete(sourceId); }
+    }
+
+    /** Sync a provider whose role has just changed: after a sync already running, which read the role before, and again later if it fails. */
+    async syncSwitched(sourceId: number) {
+        while (activeSyncs.has(sourceId)) await syncEnds.get(sourceId);
+        await this.syncWithRetry(sourceId);
+    }
+
+    /** Delete the providers whose lineup has moved (providerRemoval.mts). */
+    finishRemovals() {
+        try { providerRemoval.finish(id => activeSyncs.has(id)); } catch (e) { console.warn('[Sync] A provider could not be deleted yet:', stripUrls((e as Error).message)); }
+    }
+
+    async _syncSource(sourceId: number, options: SyncOptions) {
 
         activeSyncs.add(sourceId);
         const relinkRunsBefore = this._relinkRuns;
@@ -617,13 +641,16 @@ class SyncService {
         } catch (err) {
             // #315: a fetch error can quote the provider's address: the log and the stored status carry none of it.
             console.error(`[Sync] Failed sync for source ${sourceId}: ${stripUrls(err && ((err as Error).stack || (err as Error).message), known)}`);
-            this.updateSyncStatus(sourceId, 'all', 'error', stripUrls(err && (err as Error).message, known));
+            if (await sources.getById(sourceId)) this.updateSyncStatus(sourceId, 'all', 'error', stripUrls(err && (err as Error).message, known));
         } finally {
             // I-7: a relink owed from an earlier sync runs now if this one relinked nothing (held, failed or unchanged).
             if (ran) {
                 try { await this.settleRelinkDebt(relinkRunsBefore); } catch (e) { console.warn('[Sync] Owed relink failed:', stripUrls(e && (e as Error).message)); }
             }
             activeSyncs.delete(sourceId);
+            // Deleted while it synced: what it wrote since goes too.
+            if (ran && !await sources.getById(sourceId)) { providerRemoval.dropRows(getDb(), sourceId); bumpLibraryRev(); }
+            this.finishRemovals();
         }
     }
 
@@ -760,6 +787,7 @@ class SyncService {
         if (!had) return;
         const removed = await this.purgeEpgRows(sourceId, '<>', -1);
         db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId);
+        epgMapping.reset();
         console.log(`[Sync] Removed ${removed} guide programmes of source ${sourceId}`);
         try { lazyRequire('./sportsEvents').scheduleRebuild(); } catch (e) { /* best-effort */ }
     }
@@ -1303,6 +1331,7 @@ class SyncService {
                 ON CONFLICT(source_id) DO UPDATE SET active_gen = excluded.active_gen
             `).run(sourceId, newGen);
 
+            epgMapping.reset(); // which guide ids have programmes, before anything below reads the new guide
             // 0159: the Sport tab's event list is keyed on the guide version (among
             // other things), which just moved - rebuild it now in the background
             // rather than leaving the first request after this sync to pay for a
@@ -1313,7 +1342,7 @@ class SyncService {
             // R4: a recording's end follows the guide that just landed.
             try { lazyRequire('./recordingEngine').followGuide(); } catch (e) { /* best-effort */ }
             // R5: recording rules act on the guide that just landed.
-            try { lazyRequire('./recordingRules').evaluate().catch(() => {}); } catch (e) { /* best-effort */ }
+            try { lazyRequire('./recordingRules').evaluate({ fresh: true }).catch(() => {}); } catch (e) { /* best-effort */ }
             // 0161: an EPG sync landing is also one of the three fixture-refresh triggers
             // (services/sportsFixtures.js) - a newly-synced guide may sport-recognise a league
             // for the first time, and its fixtures should not wait up to 30 minutes for it.
@@ -1394,7 +1423,12 @@ class SyncService {
             // #15 (0374): a backup just made the primary takes over the old primary's lineup through its links.
             try {
                 const carried = providerPromotion.applyIfPlanned(db, source.id);
-                if (carried) console.log(`[Sync] ${source.name} is the primary now: ${carried.shown} channels shown (${carried.visibility === 'own' ? 'its own earlier choice' : 'as on the old primary'}; ${carried.hidden} hidden), ${carried.numbers} numbers, ${carried.favourites} favourites, ${carried.guideMatches} guide matches, ${carried.seriesRules} series rules and ${carried.schedules} recordings carried over`);
+                if (carried && 'unmatched' in carried) console.warn(`[Sync] ${source.name} is the primary now, but none of the ${carried.unmatched} channels matched for it is in its list: nothing is hidden or carried over yet, and the next sync tries again`);
+                else if (carried) {
+                    console.log(`[Sync] ${source.name} is the primary now: ${carried.shown} channels shown (${carried.visibility === 'own' ? 'its own choice' : 'as on the old primary'}; ${carried.hidden} hidden), ${carried.numbers} numbers, ${carried.favourites} favourites${carried.favouritesLeft ? ` (${carried.favouritesLeft} tried again at the next sync: another favourite holds the place)` : ''}, ${carried.seriesRules} series rules and ${carried.schedules} recordings carried over`);
+                    // A pass that began before the move read the rules on their old channels: an airing about to start needs one after it.
+                    try { lazyRequire('./recordingRules').evaluate({ fresh: true }).catch(() => {}); } catch (e) { /* best-effort */ }
+                }
             } catch (e) {
                 console.error(`[Sync] Carrying the lineup over to ${source.name} failed (kept for the next sync): ${(e as Error).message}`);
             }

@@ -42,22 +42,35 @@ interface EpgChannel extends Prepared { tvgId: string; name: string }
 export interface TvgRow { tvg_id?: string | null; data?: string | null; stable_id?: string | null; item_id: string }
 interface PlanEntry { sourceId: number; id: string; name: string; tvgId: string; epgName: string; score: number }
 
-let cache: Map<string, string> | null = null; // Map "sourceId:channelKey" -> tvgId
+/** Maps "sourceId:channelKey" -> tvgId (inherited: the latest first), and until when each guide id asked about has programmes (0: none). Kept until `reset`. */
+interface Cache { own: Map<string, string>; inherited: Map<string, string[]>; guideEnds: Map<string, number> }
+let cache: Cache | null = null;
 
-function overrides() {
+function overrides(): Cache {
     if (cache) return cache;
-    const map = new Map();
-    for (const r of getDb().prepare<unknown[], { source_id: number; channel_key: string; tvg_id: string }>('SELECT source_id, channel_key, tvg_id FROM epg_mappings').all()) {
-        map.set(`${r.source_id}:${r.channel_key}`, r.tvg_id);
+    const own = new Map(getDb().prepare<[], { source_id: number; channel_key: string; tvg_id: string }>('SELECT source_id, channel_key, tvg_id FROM epg_mappings').all()
+        .map(r => [`${r.source_id}:${r.channel_key}`, r.tvg_id]));
+    const inherited = new Map<string, string[]>();
+    for (const r of getDb().prepare<[], { source_id: number; channel_key: string; tvg_id: string }>('SELECT source_id, channel_key, tvg_id FROM epg_inherited ORDER BY place').all()) {
+        const k = `${r.source_id}:${r.channel_key}`;
+        inherited.set(k, [...(inherited.get(k) || []), r.tvg_id]);
     }
-    cache = map;
-    return map;
+    cache = { own, inherited, guideEnds: new Map() };
+    return cache;
+}
+
+/** Whether the guide on screen has a programme on now or to come for this guide id. */
+function inGuide(tvgId: string): boolean {
+    const known = overrides().guideEnds;
+    let end = known.get(tvgId);
+    if (end === undefined) known.set(tvgId, end = getDb().prepare<[string], { end: number | null }>('SELECT MAX(end_time) AS end FROM epg_live WHERE channel_id = ?').get(tvgId)?.end || 0);
+    return end > Date.now();
 }
 
 /** The mapped tvg-id for a channel identity, or null. */
 function overrideFor(sourceId: number | string, stableId: string | null | undefined, itemId: string) {
     try {
-        const map = overrides();
+        const map = overrides().own;
         if (!map.size) return null;
         return map.get(`${sourceId}:${stableId || itemId}`) || null;
     } catch (e) {
@@ -65,9 +78,21 @@ function overrideFor(sourceId: number | string, stableId: string | null | undefi
     }
 }
 
-/** The tvg-id the library should use for a channel: the admin's mapping, else the playlist's. */
+/**
+ * The tvg-id the library should use for a channel: the admin's mapping, else the playlist's. A match taken over from an
+ * earlier primary, the latest first, stands in only while that one has no programmes and the inherited one has. Decided at each guide, not
+ * once: the new primary's guide arrives after its channels, perhaps from another source, or empty at first.
+ */
 function effectiveTvgId(sourceId: number | string, stableId: string | null | undefined, itemId: string, playlistTvgId: string | null | undefined) {
-    return overrideFor(sourceId, stableId, itemId) || playlistTvgId || null;
+    const own = overrideFor(sourceId, stableId, itemId) || playlistTvgId || null;
+    try {
+        const { inherited } = overrides();
+        const kept = inherited.size ? inherited.get(`${sourceId}:${stableId || itemId}`) : undefined;
+        if (!kept || (own && inGuide(own))) return own;
+        return kept.find(inGuide) || own || kept[0]!;
+    } catch (e) {
+        return own;
+    }
 }
 
 /**
@@ -259,7 +284,7 @@ function unmatched({ now = Date.now(), limit = 500, search = '' } = {}) {
         if (seen.has(k)) continue;
         seen.add(k);
         const mapped = overrideFor(r.source_id, r.stable_id, r.item_id);
-        const tvgId = mapped || r.tvg_id || null;
+        const tvgId = effectiveTvgId(r.source_id, r.stable_id, r.item_id, r.tvg_id);
         if (tvgId && live.has(tvgId)) continue;
         if (q && !String(r.name || '').toLowerCase().includes(q)) continue;
         total++;
@@ -296,7 +321,7 @@ function searchEpgChannels(query: unknown, { now = Date.now(), limit = 20 } = {}
         .slice(0, limit);
 }
 
-/** Every mapping, with the channel's current name. */
+/** Every mapping, and every inherited one with none over it, with the channel's current name. */
 function listMappings() {
     return getDb().prepare(`
         SELECT m.source_id, m.channel_key, m.tvg_id, m.updated_at,
@@ -304,7 +329,11 @@ function listMappings() {
                   AND COALESCE(p.stable_id, p.item_id) = m.channel_key ORDER BY p.sort_order LIMIT 1) AS name,
                (SELECT p.item_id FROM playlist_items p WHERE p.source_id = m.source_id AND p.type = 'live'
                   AND COALESCE(p.stable_id, p.item_id) = m.channel_key ORDER BY p.sort_order LIMIT 1) AS item_id
-        FROM epg_mappings m ORDER BY name
+        FROM (SELECT source_id, channel_key, tvg_id, updated_at FROM epg_mappings
+              UNION ALL SELECT source_id, channel_key, tvg_id, updated_at FROM epg_inherited i
+                WHERE i.place = (SELECT MIN(f.place) FROM epg_inherited f WHERE f.source_id = i.source_id AND f.channel_key = i.channel_key)
+                AND NOT EXISTS (SELECT 1 FROM epg_mappings e WHERE e.source_id = i.source_id AND e.channel_key = i.channel_key)) m
+        ORDER BY name
     `).all().map((r: any) => ({
         sourceId: r.source_id, id: r.item_id || null, name: r.name || null, tvgId: r.tvg_id, updatedAt: r.updated_at
     }));
@@ -322,6 +351,8 @@ function setMapping(sourceId: number, channelId: string, tvgId: string | null | 
         WHERE source_id = ? AND type = 'live' AND item_id = ? LIMIT 1
     `).get(sourceId, stripped);
     if (!row) return null;
+    // The admin has decided about this channel: what it inherited no longer counts.
+    db.prepare('DELETE FROM epg_inherited WHERE source_id = ? AND channel_key = ?').run(sourceId, row.channel_key);
     const value = tvgId === null || tvgId === undefined ? '' : String(tvgId).trim();
     if (value) {
         db.prepare(`
@@ -376,7 +407,8 @@ function autoMapApply({ threshold = AUTO_THRESHOLD, now = Date.now() } = {}) {
 
 /** Undo a batch: its mappings that still say what the batch set (one changed since is the admin's). */
 function autoMapUndo(batch: unknown) {
-    const removed = getDb().prepare('DELETE FROM epg_mappings WHERE batch = ?').run(String(batch)).changes;
+    const removed = getDb().prepare('DELETE FROM epg_mappings WHERE batch = ?').run(String(batch)).changes
+        + getDb().prepare('DELETE FROM epg_inherited WHERE batch = ?').run(String(batch)).changes;
     cache = null;
     if (removed) bumpLibraryRev();
     return { removed };
@@ -388,6 +420,7 @@ function autoMapBatches() {
         WHERE batch IS NOT NULL GROUP BY batch ORDER BY at DESC`).all();
 }
 
+/** Read again: the mappings changed elsewhere, or the guide on screen did. */
 function reset() { cache = null; }
 
 export {

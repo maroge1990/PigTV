@@ -64,6 +64,8 @@ export interface Source {
   id: number; type: string; name: string; url: string; username?: string | null; password?: string | null; enabled: boolean;
   role?: string; priority?: number | null; epgUrl?: string | null; idOverlayUrl?: string | null;
   created_at?: string; updated_at?: string;
+  /** Being deleted once its lineup has moved (services/providerRemoval.mts): the `updated_at` it was marked at. Any other edit of the row voids it. */
+  removing?: string;
 }
 
 /** A signed-in account's row. */
@@ -287,21 +289,38 @@ export const sources = {
     });
   },
 
-  async delete(id: Id): Promise<void> {
-    writeSources((db) => { db.prepare('DELETE FROM app_sources WHERE id = ?').run(parseInt(id as string)); });
+  /** `before` runs first, in the same transaction. Synchronous, as setOrder. */
+  delete(id: Id, { before }: { before?: (db: Db) => void } = {}): void {
+    writeSources((db) => {
+      before?.(db);
+      db.prepare('DELETE FROM app_sources WHERE id = ?').run(parseInt(id as string));
+    });
   },
 
-  /** 0182: the role and failover place of every provider, saved together: [{ id, role, priority }]. */
-  async setOrder(places: Pick<Source, 'id' | 'role' | 'priority'>[]): Promise<void> {
+  /**
+   * 0182: the role and failover place of every provider, saved together: [{ id, role, priority }]. `removing`: a provider
+   * now being deleted; one marked before stays so, unless it is the primary again. `before` runs first, in the same
+   * transaction. Synchronous, so it can be part of a larger one.
+   */
+  setOrder(places: Pick<Source, 'id' | 'role' | 'priority'>[], { removing, before }: { removing?: number; before?: (db: Db) => void } = {}): void {
     writeSources((db) => {
+      before?.(db);
       const read = db.prepare<[number], DataRow>('SELECT data FROM app_sources WHERE id = ?');
       const save = db.prepare('UPDATE app_sources SET data = ? WHERE id = ?');
       for (const p of places) {
         const current = parseRow<Source>(read.get(p.id));
         if (!current) continue;
-        save.run(JSON.stringify({ ...current, role: p.role, priority: p.priority, updated_at: new Date().toISOString() }), p.id);
+        const now = new Date().toISOString();
+        const { removing: mark, ...rest } = current;
+        const going = p.role === 'backup' && (p.id === removing || (!!mark && mark === current.updated_at));
+        save.run(JSON.stringify({ ...rest, role: p.role, priority: p.priority, updated_at: now, ...(going ? { removing: now } : {}) }), p.id);
       }
     });
+  },
+
+  /** Not deleted after all: take the `removing` mark off. Synchronous, as setOrder. */
+  keep(id: Id): void {
+    writeSources((db) => { db.prepare(`UPDATE app_sources SET data = json_remove(data, '$.removing') WHERE id = ?`).run(parseInt(id as string)); });
   },
 
   async toggleEnabled(id: Id): Promise<Source | undefined> {

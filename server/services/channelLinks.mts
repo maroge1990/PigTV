@@ -876,9 +876,9 @@ function copyIndex(sourceId: number): CopyIndex {
     try { mapped = !!dbh.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'epg_mappings'`).get(); } catch { mapped = false; }
     const rows = dbh.prepare<[number], { item_id: string; stable_id: string | null; identity: string; name: string; tvg: string | null }>(`
         SELECT p.item_id, p.stable_id, COALESCE(p.stable_id, p.item_id) AS identity, p.name,
-               ${mapped ? `COALESCE(NULLIF(m.tvg_id, ''), NULLIF(p.tvg_id, ''))` : `NULLIF(p.tvg_id, '')`} AS tvg
+               ${mapped ? `COALESCE(NULLIF(m.tvg_id, ''), NULLIF(p.tvg_id, ''), i.tvg_id)` : `NULLIF(p.tvg_id, '')`} AS tvg
         FROM playlist_items p
-        ${mapped ? 'LEFT JOIN epg_mappings m ON m.source_id = p.source_id AND m.channel_key = COALESCE(p.stable_id, p.item_id)' : ''}
+        ${mapped ? 'LEFT JOIN epg_mappings m ON m.source_id = p.source_id AND m.channel_key = COALESCE(p.stable_id, p.item_id) LEFT JOIN epg_inherited i ON i.source_id = p.source_id AND i.channel_key = COALESCE(p.stable_id, p.item_id) AND i.place = 0' : ''}
         WHERE p.source_id = ? AND p.type = 'live'
         ORDER BY CASE WHEN p.sort_order IS NULL THEN 1 ELSE 0 END, p.sort_order, p.item_id
     `).all(sourceId);

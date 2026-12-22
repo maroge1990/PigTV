@@ -3199,6 +3199,11 @@ paths:
           required: true
           schema:
             type: string
+        - name: now
+          in: query
+          description: '`1` deletes it at once. Without it, the primary (or one whose lineup is still moving) is answered `removing: true`, becomes a backup and is deleted once its lineup has moved.'
+          schema:
+            type: string
       responses:
         "200":
           description: OK
@@ -3610,8 +3615,6 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Error"
-        "409":
           $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"

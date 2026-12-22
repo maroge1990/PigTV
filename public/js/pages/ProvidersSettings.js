@@ -344,6 +344,7 @@ class ProvidersSettings {
                     <span class="provider-badge ${isBackup ? 'backup' : 'primary'}">${e(F.roleLabel(p, index))}</span>
                     <span class="provider-badge">${e(F.typeLabel(p.type))}</span>
                     ${p.enabled ? '' : '<span class="provider-badge off">Disabled</span>'}
+                    ${p.removing ? '<span class="provider-badge off">Being deleted</span>' : ''}
                 </div>
                 <div class="provider-actions">
                     <button type="button" class="btn btn-sm btn-secondary" data-provider-action="up" data-id="${p.id}" title="Move up" aria-label="Move ${e(p.name)} up"${index === 0 ? ' disabled' : ''}>&uarr;</button>
@@ -351,9 +352,11 @@ class ProvidersSettings {
                     <button type="button" class="btn btn-sm btn-secondary" data-provider-action="check" data-id="${p.id}">Check account</button>
                     <button type="button" class="btn btn-sm btn-secondary" data-provider-action="sync" data-id="${p.id}">Sync now</button>
                     <button type="button" class="btn btn-sm btn-secondary" data-provider-action="edit" data-id="${p.id}"${editing ? ' disabled' : ''}>Edit</button>
+                    ${p.removing ? `<button type="button" class="btn btn-sm btn-danger" data-provider-action="delete" data-id="${p.id}">Delete now</button>` : ''}
                 </div>
             </div>
             ${this.sharedAccountHtml(p)}
+            ${p.removing ? `<p class="setting-hint">${e(ProvidersSettings.removingText(p.removing, ProviderFormat.order(this.providers)[0].name))}</p>` : ''}
             <div class="provider-body">
                 <div class="provider-info" id="provider-info-${p.id}">${this.infoHtml(p)}</div>
                 ${editing ? this.formHtml(p.id, this.open.get(p.id)) : `<span class="lineup-status" id="provider-status-${p.id}"></span>`}
@@ -649,16 +652,21 @@ class ProvidersSettings {
     }
 
     async remove(p, button) {
-        const ordered = ProviderFormat.order(this.providers);
-        const next = ordered[0].id === p.id ? ordered[1] : null;
-        if (!confirm(`Delete ${p.name}? Its channels, guide and backup links are removed, with the favourites, channel numbers and scheduled recordings on its channels.`
-            + (next ? `\n\n${next.name} becomes the primary provider, but nothing moves to it. To keep what has a match on ${next.name}, cancel, `
-                + `move ${next.name} to the top, and delete ${p.name} once ${next.name} has synced.` : ''))) return;
+        const others = ProviderFormat.order(this.providers).filter(x => x.id !== p.id);
+        const staying = others.filter(x => !x.removing);
+        const next = p.role === 'backup' ? null : staying.find(x => x.enabled !== false) || staying[0] || others[0];
+        // What of the lineup moves to the next provider (the server's dry run), before anything is deleted.
+        let report = null;
+        if (next) try { report = await API.sources.promotionPreview(next.id); } catch (e) { /* the general wording */ }
+        if (!confirm(p.removing ? ProvidersSettings.deleteNowText(p.name, p.removing)
+            : ProvidersSettings.deleteText(p.name, next?.name, report, next?.enabled === false))) return;
         button.disabled = true;
         try {
-            await API.sources.delete(p.id);
+            const result = await API.sources.delete(p.id, !!p.removing);
             this.open.delete(p.id);
             await this.load();
+            if (result?.removing) this.setStatus(`${p.name} is deleted once everything has moved.`);
+            if (next) this.pollSync(next.id);
             this.refreshChannels();
         } catch (err) {
             button.disabled = false;
@@ -705,13 +713,18 @@ class ProvidersSettings {
                 const rows = await API.sources.getStatus();
                 this.setSyncRows(rows);
                 const mine = this.syncRows.get(id) || {};
-                const [p, detail, list] = [this.providers.find(x => x.id === id), await API.sources.account(id).catch(() => null),
-                    await API.sources.providers().catch(() => null)];
+                const [detail, list] = [await API.sources.account(id).catch(() => null), await API.sources.providers().catch(() => null)];
                 if (detail) this.accounts.set(id, detail);
+                // One that was being deleted has gone, or waits for something else now.
+                const going = (rows) => (rows || []).filter(x => x.removing).map(x => `${x.id}:${x.removing}`).join();
+                if (list && going(list) !== going(this.providers) && !this.open.size) await this.load();
+                const p = this.providers.find(x => x.id === id);
                 if (list) { const fresh = list.find(x => x.id === id); if (fresh && p) p.backupChannels = fresh.backupChannels; }
                 const info = document.getElementById(`provider-info-${id}`);
                 if (info && p) info.innerHTML = this.infoHtml(p);
-                if (!ProviderFormat.keepPolling(mine, n)) {
+                // The delete comes a moment after the sync it waited for.
+                const leaving = n < 60 && (list || []).some(x => x.removing && !x.removing.includes('recording'));
+                if (!ProviderFormat.keepPolling(mine, n) && !leaving) {
                     this.polls.delete(id);
                     if (mine.all) { this.cardStatus(id, ''); this.refreshChannels(); } // the new channels reach Live TV
                     return;
@@ -745,6 +758,8 @@ ProvidersSettings.promotionText = (next, first, r) => {
     const lines = [head, ''];
     if (r.visibility === 'own') {
         lines.push(`${next} shows the channels you chose when it was the primary before.`);
+    } else if (!r.shown.carried) {
+        lines.push(`No channel on ${next} is matched yet, so all of its channels are shown and none of ${first}'s choices move to it.`);
     } else {
         lines.push(`Of ${first}'s ${n(r.shown.total)} shown channels, ${n(r.shown.carried)} have a match on ${next} and stay shown; `
             + `every other ${next} channel starts hidden.`);
@@ -753,12 +768,47 @@ ProvidersSettings.promotionText = (next, first, r) => {
         lines.push(`${n(r.missing.count)} have no usable match${r.missing.withPendingMatch ? ` (${n(r.missing.withPendingMatch)} have one waiting for approval under Backup links)` : ''}`
             + `${r.missing.names && r.missing.names.length ? `, for example: ${r.missing.names.slice(0, 8).join(', ')}` : ''}.`);
     }
-    const part = (label, x) => (x && x.total ? `${n(x.carried)} of ${n(x.total)} ${label}` : null);
-    const carried = [part('channel numbers', r.numbers), part('favourites', r.favourites), part('guide matches', r.guideMatches),
-        part('series rules', r.seriesRules), part('scheduled recordings', r.schedules)].filter(Boolean);
-    if (carried.length) lines.push(`Carried over: ${carried.join(', ')}.`);
+    const carried = ProvidersSettings.carriedText(r);
+    if (carried) lines.push(carried);
+    if (r.kept?.length) lines.push(ProvidersSettings.keptText(r, next));
     if (r.listingUnknown) lines.push(`${next} has not synced since this update, so a few of these may turn out not to be in its channel list.`);
     return lines.join('\n');
 };
+
+/** The report's "Carried over: 6 of 7 favourites, ..." line, or '' when there is nothing to carry. */
+ProvidersSettings.carriedText = (r) => {
+    const n = (v) => Number(v || 0).toLocaleString();
+    const part = (label, x) => (x && x.total ? `${n(x.carried)} of ${n(x.total)} ${label}` : null);
+    const carried = [part('channel numbers', r.numbers), part('favourites', r.favourites), part('guide matches', r.guideMatches),
+        part('series rules', r.seriesRules), part('scheduled recordings', r.schedules)].filter(Boolean);
+    if (!carried.length) return '';
+    return `Carried over: ${carried.join(', ')}.${r.guideMatches?.total ? ' A guide match counts only where the new guide has its programmes.' : ''}`;
+};
+
+/** A provider being deleted that stays after all: what is on it does not go to `next`. */
+ProvidersSettings.keptText = (r, next) => (r?.kept?.length ? `${r.kept.join(' and ')} is no longer deleted, but stays as a backup: `
+    + `favourites and recordings on it have not moved and do not go to ${next}. Move it to the top to use them again.` : '');
+
+/** The question before a provider is deleted. `next`: the backup that becomes the primary, when the primary goes. */
+ProvidersSettings.deleteText = (name, next, r, nextOff = false) => {
+    if (!next) return `Delete ${name}? Its channels, guide and backup links are removed, with the favourites, channel numbers and scheduled recordings on its channels.`;
+    const head = `Delete ${name}? ${next} becomes the primary provider.`;
+    const when = nextOff ? `${next} is disabled: no channels show, nothing moves and ${name} is not deleted until you enable ${next}.`
+        : `${name} stays as a backup until ${next} has synced and everything with a match has moved, then it is deleted. Move ${name} back to the top to keep it.`;
+    if (!r || !r.shown) return `${head}\n\nFavourites, channel numbers and scheduled recordings move to ${next} only where its channels are matched. ${when}`;
+    if (!r.shown.carried) {
+        return `${head}\n\nNo channel on ${next} is matched yet, so the favourites, channel numbers, series rules and scheduled recordings do not move to it. `
+            + `If you have just added ${next}, wait until it has synced and its matches are listed under Backup links.`
+            + (r.kept?.length ? `\n\n${ProvidersSettings.keptText(r, next)}` : '');
+    }
+    return [head, '', ProvidersSettings.carriedText(r), `Anything without a match on ${next} is not kept.`, when, ProvidersSettings.keptText(r, next)].filter((l, i) => i === 1 || l).join('\n');
+};
+
+/** What a provider being deleted still waits for (GET /api/sources/providers `removing`). */
+ProvidersSettings.removingText = (waits, next) => waits.includes('lineup') ? `Deleted once every favourite and recording on it that has a match has moved to ${next}. Move it to the top to keep it.`
+    : waits.includes('recording') ? 'Deleted once its recording has finished.' : 'Deleted in a moment.';
+ProvidersSettings.deleteNowText = (name, waits) => `Delete ${name} now?\n\n${waits.includes('lineup')
+    ? 'Not everything on it has moved yet. A favourite, channel number, series rule or scheduled recording that is still on it can be lost.'
+    : 'Everything with a match has moved. A recording that is running on it can stop early.'}`;
 
 window.ProvidersSettings = ProvidersSettings;

@@ -6,6 +6,7 @@
  */
 import { sources as sourcesDb, getUserAgent } from '../db.mts';
 import streamCoordinator from './streamCoordinator.js';
+import { followMove } from './providerPromotion.mts';
 import routing from './providerRouting.js';
 import sharedIngest from './ingest.js';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
@@ -115,7 +116,8 @@ function currentItemId(source: { type?: string } | null | undefined, schedule: S
  * { candidates: [{ providerId, providerName, role, via, url, channelKey }], primaryKey, multi }.
  * Throws what resolveStreamUrl throws (the schedule then fails, as before).
  */
-async function routeFor(schedule: ScheduledRow): Promise<Route> {
+async function routeFor(row: ScheduledRow): Promise<Route> {
+    const schedule = followMove(row); // under way when its channel moved to another provider: it goes on there
     const primaryUrl = await resolveStreamUrl(schedule.source_id, schedule.channel_item_id, schedule.channel_stable_id || null);
     const single: Route = {
         candidates: [{ providerId: schedule.source_id, providerName: null, role: 'primary', via: 'primary', url: primaryUrl, channelKey: null }],

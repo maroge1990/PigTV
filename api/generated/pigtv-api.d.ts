@@ -6369,7 +6369,10 @@ export interface operations {
     };
     deleteSources: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `1` deletes it at once. Without it, the primary (or one whose lineup is still moving) is answered `removing: true`, becomes a backup and is deleted once its lineup has moved. */
+                now?: string;
+            };
             header?: never;
             path: {
                 id: string;
@@ -6757,7 +6760,6 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Error"];
-            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };

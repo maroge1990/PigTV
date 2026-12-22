@@ -17,9 +17,8 @@ import * as sourceTest from '../services/sourceTest.mts';
 import * as backupChannels from '../services/backupChannels.mts';
 import * as importFilters from '../services/importFilters.mts';
 import * as providerPromotion from '../services/providerPromotion.mts';
-import * as libraryRev from '../services/libraryRev.mts';
+import * as providerRemoval from '../services/providerRemoval.mts';
 import * as rawChannels from '../services/rawChannels.mts';
-import * as channelLinks from '../services/channelLinks.mts';
 import { createRequire } from 'node:module';
 
 const { sources } = dbApi;
@@ -87,6 +86,7 @@ router.get('/providers', requireAdmin, async (req, res) => {
         const hasLogin = (s: Source) => { try { return Boolean(providerAccounts.deriveLogin(s)); } catch { return false; } };
         res.json(all.map(s => ({
             ...adminSummary(s), ...(s.role === 'backup' ? { backupChannels: backupChannels.count(s.id) } : {}),
+            ...(providerRemoval.isRemoving(s) ? { removing: providerRemoval.waitsFor(s.id) } : {}),
             hasLogin: hasLogin(s), sharesAccountWith: sharing(s) })));
     } catch (err) {
         console.error('Error getting providers:', err);
@@ -242,25 +242,22 @@ router.post('/', async (req, res) => {
     }
 });
 
-/**
- * Save the providers in this order (first = primary, then backups 1..n) and sync the ones
- * whose role changed, in the background. Returns whether any role changed.
- */
-async function applyOrder(providers: Source[], ids: number[]) {
+/** Save the providers in this order (first = primary, then backups 1..n; `write` runs in the same transaction) and sync those whose role changed. */
+function applyOrder(providers: Source[], ids: number[], write: { removing?: number; before?: () => void; after?: () => void } = {}): boolean {
     const before = new Map(providers.map(s => [s.id, s]));
-    const places = ids.map((id: number, i: number) => ({ id, role: i === 0 ? 'primary' : 'backup', priority: i === 0 ? null : i }));
-    if (!places.some(p => before.get(p.id)!.role !== p.role || (before.get(p.id)!.priority ?? null) !== p.priority)) return false;
-    await sources.setOrder(places);
+    const places = providerRemoval.placesOf(ids);
+    if (write.removing === undefined && !places.some(p => before.get(p.id)!.role !== p.role || (before.get(p.id)!.priority ?? null) !== p.priority)) return false;
+    getDb().transaction(() => {
+        sources.setOrder(places, write);
+        write.after?.();
+    })();
     const changed = places.filter(p => before.get(p.id)!.role !== p.role);
     // The demoted provider first, so its channels are out of the library before the new primary's arrive.
-    changed.sort((a: { role: string }, b: { role: string }) => (a.role === 'backup' ? 0 : 1) - (b.role === 'backup' ? 0 : 1));
-    (async () => { for (const p of changed) await syncService.syncSource(p.id); })().catch(console.error);
+    changed.sort((a, b) => (a.role === 'backup' ? 0 : 1) - (b.role === 'backup' ? 0 : 1));
+    const kept = new Set(sources.listParsed().map(s => s.id)); // `after` may have deleted one
+    (async () => { for (const p of changed) if (kept.has(p.id)) await syncService.syncSwitched(p.id); })().catch(console.error);
     return changed.length > 0;
 }
-
-/** Primary first, then the backups by priority (empty last), then id. */
-const inOrder = (providers: Source[]) => [...providers].sort((a, b) =>
-    (a.role === 'backup' ? 1 : 0) - (b.role === 'backup' ? 1 : 0) || (a.priority ?? 999) - (b.priority ?? 999) || a.id - b.id);
 
 /**
  * GET /api/sources/:id/promotion-preview   (admin; #15, 0373)
@@ -274,10 +271,9 @@ router.get('/:id/promotion-preview', requireAdmin, async (req, res) => {
         const target = await sources.getById(req.params.id as string);
         if (!target || target.type === 'epg') return res.status(404).json({ error: 'Provider not found' });
         if (target.role !== 'backup') return res.status(400).json({ error: 'This provider is already the primary' });
-        const promotion = providerPromotion;
-        const fromId = promotion.currentPrimary();
-        if (fromId == null) return res.status(400).json({ error: 'There is no primary provider' });
-        res.json(promotion.plan(fromId, target.id).report);
+        const report = providerPromotion.preview(target.id);
+        if (!report) return res.status(400).json({ error: providerPromotion.pending() ? 'Everything is still on this provider: nothing has to move' : 'There is no primary provider' });
+        res.json(report);
     } catch (err) {
         console.error('Error previewing a promotion:', (err as Error).message);
         res.status(500).json({ error: 'Could not preview the change' });
@@ -318,26 +314,9 @@ router.put('/order', async (req, res) => {
             return res.status(400).json({ error: 'ids must list every provider exactly once' });
         }
         // #15 (0374): a backup made the primary takes the lineup over (providerPromotion.mts).
-        // #180: until the new primary's first complete sync has used the plan, the lineup is still the old primary's:
-        // an order that keeps the new one first keeps the plan, the old one back first drops it, and any other
-        // primary would be built from a list not written yet, so it waits.
-        const promotion = providerPromotion;
-        const waiting = promotion.pending();
-        let carried = null;
-        if (waiting) {
-            if (ids[0] === waiting.fromId) promotion.clear();
-            else if (ids[0] !== waiting.toId) {
-                const name = (id: number | undefined) => providers.find(s => s.id === id)?.name || 'The new primary';
-                return res.status(409).json({ error: `${name(waiting.toId)} is still becoming the primary (its channels are being synced). `
-                    + `Try again once that has finished, or move ${name(waiting.fromId)} back to the top first.` });
-            }
-        } else {
-            const fromId = promotion.currentPrimary();
-            if (fromId != null && ids[0] !== fromId && providers.find(s => s.id === ids[0])?.role === 'backup') {
-                carried = promotion.store(fromId, ids[0]);
-            }
-        }
-        res.json({ success: true, primaryChanged: await applyOrder(providers, ids), ...(carried ? { promotion: carried } : {}) });
+        let promotion: ReturnType<typeof providerPromotion.switchTo> = null;
+        const primaryChanged = applyOrder(providers, ids, { before: () => { promotion = providerPromotion.switchTo(ids[0]); } });
+        res.json({ success: true, primaryChanged, ...(promotion ? { promotion } : {}) });
     } catch (err) {
         console.error('Error saving the provider order:', err);
         res.status(500).json({ error: 'Failed to save the provider order' });
@@ -378,7 +357,12 @@ router.put('/:id', async (req, res) => {
     }
 });
 
-// Delete source
+/**
+ * DELETE /api/sources/:id[?now=1]   { success, removing? }
+ *
+ * The primary is not deleted at once: the first backup that is on takes its place, and it goes once its lineup has moved
+ * there (`removing: true`; providerRemoval.mts). `now=1` goes ahead without what has not moved.
+ */
 router.delete('/:id', async (req, res) => {
     try {
         const sourceId = parseInt(req.params.id);
@@ -386,47 +370,29 @@ router.delete('/:id', async (req, res) => {
         if (!existing) {
             return res.status(404).json({ error: 'Source not found' });
         }
-
-        // Cascade delete: Clean up SQLite data for this source
-        const db = getDb();
-        const deleteCategories = db.prepare('DELETE FROM categories WHERE source_id = ?');
-        const deleteItems = db.prepare('DELETE FROM playlist_items WHERE source_id = ?');
-        const deleteEpg = db.prepare('DELETE FROM epg_programs WHERE source_id = ?');
-        const deleteEpgState = db.prepare('DELETE FROM epg_state WHERE source_id = ?');
-        const deleteSyncStatus = db.prepare('DELETE FROM sync_status WHERE source_id = ?');
-        // 0117: a deleted source's channels will not come back; free their numbers.
-        const deleteNumbers = db.prepare('DELETE FROM channel_numbers WHERE source_id = ?');
-
-        const catResult = deleteCategories.run(sourceId);
-        const itemResult = deleteItems.run(sourceId);
-        const epgResult = deleteEpg.run(sourceId);
-        deleteEpgState.run(sourceId);
-        deleteSyncStatus.run(sourceId);
-        deleteNumbers.run(sourceId);
-        libraryRev.bumpLineupRev(); // 0894: gone from the guide before the awaits below
-        providerAccounts.remove(sourceId); // 0168
-        backupChannels.removeFor(sourceId); // 0170
-        rawChannels.removeFor(sourceId); // 0178
-        channelLinks.removeFor(sourceId); // 0171
-        // #180: a plan from or to a deleted provider has nothing left to carry, or nowhere to go.
-        { const promotion = providerPromotion; const waiting = promotion.pending();
-            if (waiting && (waiting.fromId === sourceId || waiting.toId === sourceId)) promotion.clear(); }
-
-        console.log(`[Source] Cascade delete for source ${sourceId}: ${catResult.changes} categories, ${itemResult.changes} items, ${epgResult.changes} EPG programs`);
-
-        // Delete source config and related hidden items (favorites handled by db.js)
-        await sources.delete(sourceId);
-
-        // 0182: the cards close up. With the primary gone, the first backup takes its place.
-        if (existing.type !== 'epg') {
-            const left = inOrder((await sources.getAll()).filter(s => s.type !== 'epg'));
-            if (left.length) await applyOrder(left, left.map(s => s.id));
+        const now = req.query.now === '1';
+        const all = providerRemoval.inOrder((await sources.getAll()).filter(s => s.type !== 'epg'));
+        const others = all.filter(s => s.id !== sourceId);
+        const staying = others.filter(s => !providerRemoval.isRemoving(s));
+        const heir = providerPromotion.currentPrimary() === sourceId ? staying.find(s => s.enabled) || staying[0] || others[0] : undefined;
+        let removing = false;
+        if (heir) {
+            const settle = () => {
+                removing = !now && providerRemoval.waitsFor(sourceId).length > 0;
+                if (!removing) providerRemoval.remove(sourceId);
+            };
+            applyOrder(all, [heir.id, sourceId, ...others.filter(s => s !== heir).map(s => s.id)],
+                { removing: sourceId, before: () => { providerPromotion.switchTo(heir.id); }, after: settle });
+        } else if (!now && providerRemoval.isRemoving(existing)) {
+            removing = true;
+        } else if (!now && providerRemoval.waitsFor(sourceId).includes('lineup')) { // made a backup a moment ago
+            applyOrder(all, all.map(s => s.id), { removing: sourceId });
+            removing = true;
+        } else {
+            providerRemoval.remove(sourceId);
         }
-
-        // Its channels are gone from the guide too, and nothing else here
-        // triggers a sync (which would otherwise bump this on its own).
-        bumpLibraryRev();
-        res.json({ success: true });
+        console.log(`[Source] ${existing.name} ${removing ? 'is a backup now, and is deleted once its lineup has moved' : 'is deleted'}`);
+        res.json({ success: true, ...(removing ? { removing } : {}) });
     } catch (err) {
         console.error('Error deleting source:', err);
         res.status(500).json({ error: 'Failed to delete source' });
