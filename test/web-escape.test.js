@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
-const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { SETTINGS_FILES, settingsSource, newSettingsPage } = require('./helpers/settingsPage');
 const { webSource } = require('./helpers/webSource');
 
 // Names that come from the server (paired device names, usernames and emails,
@@ -76,7 +76,7 @@ function settingsPage(elements, routes) {
     const ctx = context(elements, routes);
     loadUi(ctx);
     vm.runInContext(settingsSource(), ctx);
-    return Object.create(ctx.SettingsPage.prototype);
+    return newSettingsPage(ctx);
 }
 
 test('paired device names and platforms are escaped in the Devices list', async () => {
@@ -84,7 +84,7 @@ test('paired device names and platforms are escaped in the Devices list', async 
     const page = settingsPage({ 'devices-list': list }, {
         'GET /api/devices': [{ id: 'dev-1"x', name: `Lounge ${MARKUP}`, platform: '<b>tvOS</b>', created_at: 1, last_seen_at: null, revoked_at: null }]
     });
-    await page.loadDevices();
+    await page.devices.loadDevices();
     assert.ok(!list.innerHTML.includes(MARKUP), list.innerHTML);
     assert.ok(!list.innerHTML.includes('<b>'), list.innerHTML);
     assert.ok(list.innerHTML.includes('Lounge &lt;img src=x&gt;'));
@@ -102,9 +102,9 @@ test('usernames and emails are escaped in the users table, and its buttons are w
         ]
     });
     const calls = [];
-    page.deleteUser = (id, name) => calls.push(['delete', id, name]);
-    page.openEditUserModal = (id) => calls.push(['edit', id]);
-    await page.loadUsers();
+    page.users.deleteUser = (id, name) => calls.push(['delete', id, name]);
+    page.users.openEditUserModal = (id) => calls.push(['edit', id]);
+    await page.users.loadUsers();
     const html = list.innerHTML;
     assert.ok(!/\bon[a-z]+=/i.test(html), `no inline handlers: ${html}`);
     assert.ok(!html.includes('<b>') && !html.includes(MARKUP), html);
@@ -129,7 +129,7 @@ test('detected hardware names are escaped in the Transcoding panel', async () =>
             vaapi: { available: true, device: '<u>/dev/dri</u>' }, qsv: { available: false }, recommended: '<s>nvenc</s>'
         }
     });
-    await page.loadHardwareInfo();
+    await page.hardware.loadHardwareInfo();
     for (const raw of [MARKUP, '<i>', '<u>', '<s>']) assert.ok(!box.innerHTML.includes(raw), `${raw} in ${box.innerHTML}`);
     assert.ok(box.innerHTML.includes('GPU &lt;img src=x&gt;'));
 });

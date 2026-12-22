@@ -1,8 +1,12 @@
 /**
  * Settings › Channels › EPG matching (0134) and auto-map (R10).
- * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
+ * A panel of its own, made by SettingsPage (pages/Settings.js) as `epgMatching`; `page` is that page (#64).
  */
-Object.assign(SettingsPage.prototype, {
+class EpgMatchingSettings {
+    constructor(page) {
+        this.page = page;
+    }
+
     // ---- EPG matching tab (0134) ----------------------------------------
     //
     // GET /api/epg/unmatched lists the visible channels with no programmes in the
@@ -40,18 +44,18 @@ Object.assign(SettingsPage.prototype, {
             else if (epgAction === 'search') this.selectEpgRow(key);
             else if (epgAction === 'unmap') this.mapEpgChannel(key, null);
         });
-    },
+    }
 
     epgKey(row) {
         return `${row.sourceId}:${row.id}`;
-    },
+    }
 
     setEpgStatus(text, isError = false) {
         const status = document.getElementById('epg-match-status');
         if (!status) return;
         status.textContent = text;
         status.classList.toggle('error', isError);
-    },
+    }
 
     // ---- R10: auto-map --------------------------------------------------
 
@@ -75,7 +79,7 @@ Object.assign(SettingsPage.prototype, {
             console.error('Auto-map preview failed:', err);
             UI.setState(list, 'error', 'The auto-map preview could not be loaded.', { run: () => this.previewAutoMap() });
         }
-    },
+    }
 
     renderAutoMapBatches(batches) {
         const el = document.getElementById('epg-automap-batches');
@@ -83,7 +87,7 @@ Object.assign(SettingsPage.prototype, {
         el.innerHTML = batches.length ? `<h4>Automatic mappings in force</h4>${batches.map(b =>
             `<p><span class="pig-amount">${UI.escape(UI.dateTime(b.at))}</span>: <span class="pig-amount">${b.count}</span> channel${b.count === 1 ? '' : 's'}
              <button type="button" class="btn btn-sm btn-secondary" data-batch="${UI.escape(b.batch)}">Undo</button></p>`).join('')}` : '';
-    },
+    }
 
     async applyAutoMap() {
         try {
@@ -94,7 +98,7 @@ Object.assign(SettingsPage.prototype, {
         } catch (err) {
             this.setEpgStatus(UI.errorText(err, 'The channels could not be mapped.'), true);
         }
-    },
+    }
 
     async undoAutoMap(batch) {
         // #276 (C12): this is itself an undo, so it needs no question: it happens at once, and Auto-map ("Map these") puts
@@ -107,7 +111,7 @@ Object.assign(SettingsPage.prototype, {
         } catch (err) {
             this.setEpgStatus(UI.errorText(err, 'The automatic mappings could not be undone.'), true);
         }
-    },
+    }
 
     async loadEpgMatching() {
         const list = document.getElementById('epg-match-list');
@@ -122,20 +126,20 @@ Object.assign(SettingsPage.prototype, {
             console.error('Guide matching failed to load:', err);
             UI.setState(list, 'error', 'The guide matching list could not be loaded.', { run: () => this.loadEpgMatching() }, { colspan: 3 });
         }
-    },
+    }
 
     filteredEpgUnmatched() {
         const q = String(this.epgFilter || '').trim().toLowerCase();
         if (!q) return this.epgUnmatched;
         return this.epgUnmatched.filter(r => String(r.name || '').toLowerCase().includes(q));
-    },
+    }
 
     epgCandidateButton(key, c) {
         const e = (v) => UI.escape(v);
         const score = typeof c.score === 'number' ? `<span class="epg-score">${Math.round(c.score * 100)}%</span>` : '';
         return `<button type="button" class="btn btn-secondary epg-candidate" data-epg-action="map" data-key="${e(key)}"
                     data-tvg="${e(c.tvgId)}" title="${e(c.tvgId)}">${e(c.name)}${score}</button>`;
-    },
+    }
 
     renderEpgMatching() {
         const e = (v) => UI.escape(v);
@@ -184,7 +188,7 @@ Object.assign(SettingsPage.prototype, {
                     : '<span class="setting-hint">Type a name or EPG id</span>')
                 : '';
         }
-    },
+    }
 
     selectEpgRow(key) {
         this.epgSelected = this.epgSelected === key ? null : key;
@@ -194,7 +198,7 @@ Object.assign(SettingsPage.prototype, {
         if (search) search.value = row ? row.name : '';
         this.renderEpgMatching();
         if (row) this.searchEpgChannels(row.name);
-    },
+    }
 
     async searchEpgChannels(query) {
         if (!this.epgSelected) return;
@@ -207,7 +211,7 @@ Object.assign(SettingsPage.prototype, {
             this.setEpgStatus(UI.errorText(err, 'The search could not be finished.'), true);
         }
         this.renderEpgMatching();
-    },
+    }
 
     /** Map the channel `key` (sourceId:id) to `tvgId`; null removes its mapping. */
     async mapEpgChannel(key, tvgId) {
@@ -228,5 +232,5 @@ Object.assign(SettingsPage.prototype, {
         } catch (err) {
             this.setEpgStatus(UI.errorText(err, 'The mapping was not saved.'), true);
         }
-    },
-});
+    }
+}

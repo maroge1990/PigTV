@@ -1,8 +1,12 @@
 /**
  * Settings › System › Appearance: the theme, kept per device.
- * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
+ * A panel of its own, made by SettingsPage (pages/Settings.js) as `appearance`; `page` is that page (#64).
  */
-Object.assign(SettingsPage.prototype, {
+class AppearanceSettings {
+    constructor(page) {
+        this.page = page;
+    }
+
     // ---- UI tab --------------------------------------------------------
 
     initUiSettings() {
@@ -13,10 +17,10 @@ Object.assign(SettingsPage.prototype, {
         if (themeSelect) {
             themeSelect.addEventListener('change', () => window.Theme?.set(themeSelect.value));
         }
-    },
+    }
 
     loadUiSettings() {
         const themeSelect = document.getElementById('setting-theme');
         if (themeSelect && window.Theme) themeSelect.value = window.Theme.choice;
-    },
-});
+    }
+}

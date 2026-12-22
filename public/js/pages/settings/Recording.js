@@ -1,8 +1,12 @@
 /**
  * Settings › Recording: storage, scheduling, commercial breaks and the notification webhook.
- * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
+ * A panel of its own, made by SettingsPage (pages/Settings.js) as `recording`; `page` is that page (#64).
  */
-Object.assign(SettingsPage.prototype, {
+class RecordingSettings {
+    constructor(page) {
+        this.page = page;
+    }
+
     // ---- Recording tab -------------------------------------------------
 
     initRecordingSettings() {
@@ -10,7 +14,7 @@ Object.assign(SettingsPage.prototype, {
         if (saveBtn) saveBtn.addEventListener('click', () => this.saveRecordingSettings());
         document.getElementById('notify-save')?.addEventListener('click', () => this.saveNotifySettings());
         document.getElementById('notify-test')?.addEventListener('click', () => this.testNotify());
-    },
+    }
 
     /** R11: the notification webhook (admins only see and save it). */
     async saveNotifySettings() {
@@ -24,7 +28,7 @@ Object.assign(SettingsPage.prototype, {
         } catch (err) {
             if (status) status.textContent = UI.errorText(err, 'The notification settings were not saved.');
         }
-    },
+    }
 
     async testNotify() {
         const status = document.getElementById('notify-status');
@@ -37,7 +41,7 @@ Object.assign(SettingsPage.prototype, {
         } catch (err) {
             if (status) status.textContent = UI.errorText(err, 'The test could not be sent.');
         }
-    },
+    }
 
     async loadRecordingSettings() {
         const path = document.getElementById('dvr-setting-path');
@@ -67,7 +71,7 @@ Object.assign(SettingsPage.prototype, {
             SettingsPage.lockPanel(panel, 'failed');
             UI.setState(state, 'error', 'The recording settings could not be loaded.', { run: () => this.loadRecordingSettings() });
         }
-    },
+    }
 
     async saveRecordingSettings() {
         const status = document.getElementById('dvr-settings-status');
@@ -95,5 +99,5 @@ Object.assign(SettingsPage.prototype, {
         } catch (err) {
             if (status) status.textContent = UI.errorText(err, 'The recording settings were not saved.');
         }
-    },
-});
+    }
+}

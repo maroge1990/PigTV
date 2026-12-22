@@ -28,5 +28,5 @@ test('deleting a provider says it removes favourites, numbers and scheduled reco
 test('a renewal switch that cannot run is unticked and saved off, as the standby is', () => {
     const js = settingsSource();
     assert.match(js, /if \(renewal\.disabled && renewal\.checked\) \{\s*renewal\.checked = false;\s*await saveOff\('ingestReconnectRenewal'\)/);
-    assert.match(js, /const saveOff = \(key\) => this\.saveOnChange\(\{ key, value: false, saved: true, save: \(v\) => API\.settings\.update\(\{ \[key\]: v \}\)/);
+    assert.match(js, /const saveOff = \(key\) => this\.page\.saveOnChange\(\{ key, value: false, saved: true, save: \(v\) => API\.settings\.update\(\{ \[key\]: v \}\)/);
 });

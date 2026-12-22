@@ -22,7 +22,7 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const { loadUi } = require('./helpers/webUi');
-const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { SETTINGS_FILES, settingsSource, newSettingsPage } = require('./helpers/settingsPage');
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
@@ -238,22 +238,22 @@ test('the web Settings panel lists unmatched channels with candidate buttons and
     vm.runInContext(js('api.js'), context);
     loadUi(context);
     vm.runInContext(settingsSource(), context);
-    const settings = Object.create(context.SettingsPage.prototype);
+    const settings = newSettingsPage(context);
     Object.assign(settings, { epgUnmatched: [], epgMappings: [], epgFilter: '', epgSelected: null, epgSearchResults: [] });
 
-    assert.equal(typeof settings.loadEpgMatching, 'function', 'the panel exists');
-    await settings.loadEpgMatching();
+    assert.equal(typeof settings.epgMatching.loadEpgMatching, 'function', 'the panel exists');
+    await settings.epgMatching.loadEpgMatching();
     const html = elements['epg-match-list'].innerHTML;
     assert.ok(html.includes('AU: &lt;Seven&gt; HD'), 'escaped');
     assert.match(html, /data-epg-action="map" data-key="1:pos_1"\s+data-tvg="seven.au"/);
     assert.ok(html.includes('100%'));
     assert.match(elements['epg-match-status'].textContent, /^1 channel without/);
 
-    settings.selectEpgRow('1:pos_1');
+    settings.epgMatching.selectEpgRow('1:pos_1');
     await new Promise(r => setImmediate(r));
     assert.equal(elements['epg-match-search'].value, 'AU: <Seven> HD');
 
-    await settings.mapEpgChannel('1:pos_1', 'seven.au');
+    await settings.epgMatching.mapEpgChannel('1:pos_1', 'seven.au');
     const put = requests.find(r => r.key === 'PUT /api/epg/mapping');
     assert.deepEqual(JSON.parse(JSON.stringify(put.body)), { sourceId: 1, channelId: 'pos_1', tvgId: 'seven.au' });
     assert.equal(elements['epg-match-status'].textContent, 'Mapped to seven.au');

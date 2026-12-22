@@ -1,8 +1,12 @@
 /**
  * Settings › System › Devices: pairing a TV app by its code, and the signed-in devices.
- * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
+ * A panel of its own, made by SettingsPage (pages/Settings.js) as `devices`; `page` is that page (#64).
  */
-Object.assign(SettingsPage.prototype, {
+class DeviceSettings {
+    constructor(page) {
+        this.page = page;
+    }
+
     // ---- Devices tab ---------------------------------------------------
 
     initDevices() {
@@ -16,7 +20,7 @@ Object.assign(SettingsPage.prototype, {
         });
         // #19 (0365): once a whole code is typed, say which device is asking before it is approved.
         input?.addEventListener('input', () => this.lookUpPairing());
-    },
+    }
 
     async lookUpPairing() {
         const input = document.getElementById('pair-code');
@@ -28,11 +32,11 @@ Object.assign(SettingsPage.prototype, {
             const p = await API.devices.pending(code);
             if (((input?.value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')) !== code) return; // typed on since
             const mins = Math.max(0, Math.round((Date.now() - p.askedAt) / 60000));
-            status.textContent = `Asking: ${p.name} · ${SettingsPage.deviceLine(p.app, p.platform)} · ${mins < 1 ? 'just now' : `${mins} min ago`}`;
+            status.textContent = `Asking: ${p.name} · ${DeviceSettings.deviceLine(p.app, p.platform)} · ${mins < 1 ? 'just now' : `${mins} min ago`}`;
         } catch (err) {
             status.textContent = UI.errorText(err, 'That code was not found.');
         }
-    },
+    }
 
     async approveDevice() {
         const input = document.getElementById('pair-code');
@@ -49,7 +53,7 @@ Object.assign(SettingsPage.prototype, {
         } catch (err) {
             if (status) status.textContent = UI.errorText(err, 'That code was not accepted.');
         }
-    },
+    }
 
     async loadDevices() {
         const list = document.getElementById('devices-list');
@@ -68,7 +72,7 @@ Object.assign(SettingsPage.prototype, {
                 <div class="setting-item">
                     <div class="setting-info">
                         <span class="setting-label">${e(d.name || 'Unnamed device')}</span>
-                        <span class="setting-hint">${e(SettingsPage.deviceLine(d.app, d.platform))} · last seen <span class="pig-amount">${e(seen)}</span></span>
+                        <span class="setting-hint">${e(DeviceSettings.deviceLine(d.app, d.platform))} · last seen <span class="pig-amount">${e(seen)}</span></span>
                     </div>
                     <button class="btn btn-sm btn-danger" data-revoke="${e(d.id)}">Remove</button>
                 </div>`;
@@ -91,14 +95,14 @@ Object.assign(SettingsPage.prototype, {
             console.error('Devices failed to load:', err);
             UI.setState(list, 'error', 'The signed-in devices could not be loaded.', { run: () => this.loadDevices() });
         }
-    },
-});
+    }
+}
 
 /**
  * #19 (0363): what a device is and runs, from the app's own X-PigTV-Client (GET /api/devices `app`):
  * "Apple TV · tvOS 26.1 · PigTV 84", or the platform alone before the app has said.
  */
-SettingsPage.deviceLine = (app, platform) => {
+DeviceSettings.deviceLine = (app, platform) => {
     if (!app) return `${platform || 'unknown'} · app version not reported yet`;
     if (!app.build) return app.text;
     return [app.kind || app.model, app.os, `PigTV ${app.build}`].filter(Boolean).join(' · ');

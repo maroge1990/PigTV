@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
-const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { SETTINGS_FILES, settingsSource, newSettingsPage } = require('./helpers/settingsPage');
 const { webSource } = require('./helpers/webSource');
 
 // #276 (findings B4-B6, C2, C9, C12-C14 of the 10 Nov audit): the words, the figures, Undo in place of questions, where am
@@ -136,10 +136,10 @@ test('the Settings confirm that sat on an Undo is gone: undoing automatic mappin
     const c = sandbox({ document: { getElementById: () => null, addEventListener() {}, querySelectorAll: () => [] },
         confirm: () => { throw new Error('asked'); }, API: { epg: { autoMapUndo: async (b) => { c.undone = b; return { removed: 3 }; } } } });
     vm.runInContext(settingsSource(), c);
-    const page = Object.create(c.window.SettingsPage.prototype);
+    const page = newSettingsPage(c.window);
     const statuses = [];
-    Object.assign(page, { loadEpgMatching: async () => {}, previewAutoMap: async () => {}, setEpgStatus: (t) => statuses.push(t) });
-    await page.undoAutoMap('b1');
+    Object.assign(page.epgMatching, { loadEpgMatching: async () => {}, previewAutoMap: async () => {}, setEpgStatus: (t) => statuses.push(t) });
+    await page.epgMatching.undoAutoMap('b1');
     assert.equal(c.undone, 'b1');
     assert.match(statuses[0], /^3 automatic mappings undone\./);
     assert.doesNotMatch(settingsSource(), /confirm\('Undo these automatic mappings/);
@@ -175,7 +175,7 @@ function appWithSettings() {
     vm.runInContext(read('public/js/app.js'), c);
     vm.runInContext(settingsSource(), c);
     const app = vm.runInContext('Object.create(App.prototype)', c);
-    const settings = Object.create(c.window.SettingsPage.prototype);
+    const settings = newSettingsPage(c.window);
     const panels = [];
     const active = [];
     const el = (extra) => ({ classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, ...extra });
@@ -324,7 +324,7 @@ test('Recording settings: a bad number is refused with a message beside it and n
         querySelector: () => null };
     const c = sandbox({ document: doc, API: { settings: { update: async (b) => { saved.push(b); } } } });
     vm.runInContext(settingsSource(), c);
-    const page = Object.create(c.window.SettingsPage.prototype);
+    const page = newSettingsPage(c.window);
     const set = (id, value, min, max) => Object.assign(doc.getElementById(id), { value, min: String(min), max: String(max) });
     const fill = (over = {}) => {
         const v = { 'dvr-setting-pre': ['1', 0, 60], 'dvr-setting-post': ['5', 0, 120], 'dvr-setting-max': ['1', 1, 10], 'dvr-setting-prompt-timeout': ['3', 1, 60],
@@ -334,13 +334,13 @@ test('Recording settings: a bad number is refused with a message beside it and n
     };
     const status = doc.getElementById('dvr-settings-status');
     fill({ 'dvr-setting-pre': ['abc', 0, 60], 'dvr-setting-max': ['11', 1, 10] });
-    await page.saveRecordingSettings();
+    await page.recording.saveRecordingSettings();
     assert.deepEqual(saved, [], 'nothing was sent');
     assert.equal(doc.getElementById('dvr-setting-pre').after.textContent, 'Enter a whole number from 0 to 60.');
     assert.equal(doc.getElementById('dvr-setting-max').after.textContent, 'Enter a whole number from 1 to 10.');
     assert.match(status.textContent, /Nothing was saved/);
     fill({ 'dvr-setting-pre': ['0', 0, 60] });
-    await page.saveRecordingSettings();
+    await page.recording.saveRecordingSettings();
     assert.equal(saved.length, 1);
     assert.equal(saved[0].defaultPreBufferMin, 0, 'a typed 0 is 0');
     assert.ok(!Object.keys(saved[0]).some(k => k.startsWith('postRecord')), 'compression\'s settings are gone');
@@ -351,25 +351,25 @@ test('Channel numbers: a duplicate is flagged as it is typed, and Save stays off
     const c = sandbox({ document: { ...fakeDocument(), getElementById: (id) => (id === 'lineup-save' ? save : id === 'lineup-status' ? status : null) } });
     const save = { disabled: true }, status = { textContent: '', classList: { toggle() {} } };
     vm.runInContext(settingsSource(), c);
-    const page = Object.create(c.window.SettingsPage.prototype);
-    Object.assign(page, { lineup: [{ sourceId: 1, id: 'a', name: 'BBC One', number: 1 }, { sourceId: 1, id: 'b', name: 'Sky News', number: 2 }, { sourceId: 1, id: 'c', name: 'Fox', number: 505 }],
+    const page = newSettingsPage(c.window);
+    Object.assign(page.lineup, { lineup: [{ sourceId: 1, id: 'a', name: 'BBC One', number: 1 }, { sourceId: 1, id: 'b', name: 'Sky News', number: 2 }, { sourceId: 1, id: 'c', name: 'Fox', number: 505 }],
         lineupEdits: new Map(), lineupQuery: '' });
-    page.editLineupNumber('1:c', '2');
-    assert.deepEqual(plain([...page.lineupDuplicates()]), [['1:b', 'Fox'], ['1:c', 'Sky News']], 'both sides name the other');
-    page.updateLineupSaveState();
+    page.lineup.editLineupNumber('1:c', '2');
+    assert.deepEqual(plain([...page.lineup.lineupDuplicates()]), [['1:b', 'Fox'], ['1:c', 'Sky News']], 'both sides name the other');
+    page.lineup.updateLineupSaveState();
     assert.equal(save.disabled, true, 'Save stays off');
-    page.editLineupNumber('1:c', ' 02 ');
-    assert.equal(page.lineupDuplicates().size, 2, 'leading zeros are the same number');
-    page.editLineupNumber('1:c', '7');
-    assert.equal(page.lineupDuplicates().size, 0);
-    page.updateLineupSaveState();
+    page.lineup.editLineupNumber('1:c', ' 02 ');
+    assert.equal(page.lineup.lineupDuplicates().size, 2, 'leading zeros are the same number');
+    page.lineup.editLineupNumber('1:c', '7');
+    assert.equal(page.lineup.lineupDuplicates().size, 0);
+    page.lineup.updateLineupSaveState();
     assert.equal(save.disabled, false);
-    page.editLineupNumber('1:a', '');
-    page.editLineupNumber('1:c', '');
-    assert.equal(page.lineupDuplicates().size, 0, 'two empty numbers are not a clash');
+    page.lineup.editLineupNumber('1:a', '');
+    page.lineup.editLineupNumber('1:c', '');
+    assert.equal(page.lineup.lineupDuplicates().size, 0, 'two empty numbers are not a clash');
     // Moving a number onto another channel's that is itself being changed away is fine.
-    page.editLineupNumber('1:b', '9'); page.editLineupNumber('1:c', '2');
-    assert.equal(page.lineupDuplicates().size, 0);
+    page.lineup.editLineupNumber('1:b', '9'); page.lineup.editLineupNumber('1:c', '2');
+    assert.equal(page.lineup.lineupDuplicates().size, 0);
 });
 
 test('a failed switch save in Settings says so when it flips back', async () => {
@@ -377,8 +377,8 @@ test('a failed switch save in Settings says so when it flips back', async () => 
     const el = (id) => (toggles[id] ||= { id, checked: false, listeners: {}, addEventListener(t, fn) { this.listeners[t] = fn; }, disabled: false });
     const c = sandbox({ document: { getElementById: el, addEventListener() {}, querySelectorAll: () => [] }, API: { settings: { update: async () => { throw new Error('offline'); } } } });
     vm.runInContext(settingsSource(), c);
-    const page = Object.create(c.window.SettingsPage.prototype);
-    page.initHwDecodeSettings();
+    const page = newSettingsPage(c.window);
+    page.hardware.initHwDecodeSettings();
     const sw = el('setting-vaapi-hw-decode');
     sw.checked = true;
     await sw.listeners.change();

@@ -38,7 +38,7 @@ test('no part defines a method or name that its main file or another part alread
     const { loadUi } = require('./helpers/webUi');
     const { createDocument } = require('./helpers/fakeDom');
     for (const [main, name] of [['js/components/VideoPlayer.js', 'VideoPlayer'], ['js/components/ChannelList.js', 'ChannelList'], ['js/components/EpgGuide.js', 'EpgGuide'],
-        ['js/pages/RecordingsPage.js', 'RecordingsPage'], ['js/pages/SportsPage.js', 'SportsPage'], ['js/pages/Settings.js', 'SettingsPage'], ['js/pages/SportView.js', 'SportView']]) {
+        ['js/pages/RecordingsPage.js', 'RecordingsPage'], ['js/pages/SportsPage.js', 'SportsPage'], ['js/pages/SportView.js', 'SportView']]) {
         const twice = [];
         const context = vm.createContext({ console, document: createDocument(), setTimeout, clearTimeout, localStorage: { getItem: () => null }, API: {} });
         context.window = context;
@@ -56,4 +56,32 @@ test('no part defines a method or name that its main file or another part alread
         assert.deepEqual(twice, [], name);
         assert.ok(Object.getOwnPropertyNames(target).length > before, `${name}: its parts add to it`);
     }
+});
+
+test('every Settings panel is a class of its own, made by the page', () => {
+    const { newSettingsPage, settingsSource } = require('./helpers/settingsPage');
+    const context = vm.createContext({ console });
+    context.window = context;
+    vm.runInContext(settingsSource(), context);
+    const page = newSettingsPage(context);
+    const panels = Object.values(page).map(p => p.constructor.name);
+    const declared = webFiles('js/pages/Settings.js').slice(1).map(f => {
+        const source = html(f);
+        assert.doesNotMatch(source, /SettingsPage\.prototype/, `${f} adds nothing to the page itself`);
+        return (source.match(/^class (\w+) \{\n    constructor\(page\)/m) || [])[1];
+    });
+    assert.deepEqual(panels, declared, 'one per file of pages/settings/, in order');
+    for (const p of Object.values(page)) assert.equal(p.page, page);
+});
+
+test('no two scripts of the page declare the same name', () => {
+    const seen = new Map(), twice = [];
+    for (const f of scripts('index.html').filter(f => !f.startsWith('js/vendor/'))) {
+        for (const [, name] of html(f).matchAll(/^(?:class|const|let|var|function|async function) (\w+)/gm)) {
+            if (seen.has(name)) twice.push(`${name}: ${seen.get(name)} and ${f}`);
+            seen.set(name, f);
+        }
+    }
+    assert.ok(seen.size > 40, `${seen.size} names`);
+    assert.deepEqual(twice, []);
 });

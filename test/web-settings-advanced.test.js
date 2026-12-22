@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { SETTINGS_FILES, settingsSource, newSettingsPage } = require('./helpers/settingsPage');
 const { webSource } = require('./helpers/webSource');
 
 // #322 (Mark, 14 Nov 2026): the hardware encoder, GPU decode, CPU scale and User-Agent controls are in one Advanced
@@ -29,7 +29,7 @@ function page(role) {
     ctx.window = ctx;
     require('./helpers/webUi').loadUi(ctx);
     vm.runInContext(settingsSource(), ctx);
-    const p = Object.create(ctx.SettingsPage.prototype);
+    const p = newSettingsPage(ctx);
     p.app = { currentUser: { role } };
     return { p, advanced };
 }

@@ -1,8 +1,12 @@
 /**
  * Settings › Playback › Transcoding: the panel's values from one GET, the encoder and the User-Agent.
- * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
+ * A panel of its own, made by SettingsPage (pages/Settings.js) as `transcoding`; `page` is that page (#64).
  */
-Object.assign(SettingsPage.prototype, {
+class TranscodingSettings {
+    constructor(page) {
+        this.page = page;
+    }
+
     /**
      * #276: the Playback → transcoding panel's values (encoder, decoding, recovery, User-Agent), from one
      * GET. Its controls stay disabled until they arrive, and after a failed load, which says so with Try again.
@@ -25,8 +29,8 @@ Object.assign(SettingsPage.prototype, {
         SettingsPage.lockPanel(panel, 'ready');
         if (state) state.innerHTML = '';
         this.applyTranscodeSettings(s);
-        this.applyHwDecodeSettings(s);
-    },
+        this.page.hardware.applyHwDecodeSettings(s);
+    }
 
     /** The transcoding panel's change handlers; its values come from loadTranscodeSettings when it is shown. */
     initTranscodingSettings() {
@@ -40,7 +44,7 @@ Object.assign(SettingsPage.prototype, {
 
         // Event listeners for encoder settings
         hwEncoderSelect?.addEventListener('change', () => {
-            this.savePlayerSetting('hwEncoder', hwEncoderSelect, { shown: (v) => v || 'auto' });
+            this.page.player.savePlayerSetting('hwEncoder', hwEncoderSelect, { shown: (v) => v || 'auto' });
         });
 
         // User-Agent handlers
@@ -51,19 +55,19 @@ Object.assign(SettingsPage.prototype, {
         };
 
         userAgentSelect?.addEventListener('change', () => {
-            this.savePlayerSetting('userAgentPreset', userAgentSelect, { shown: (v) => v || 'chrome', after: toggleCustomInput });
+            this.page.player.savePlayerSetting('userAgentPreset', userAgentSelect, { shown: (v) => v || 'chrome', after: toggleCustomInput });
             toggleCustomInput();
         });
 
         userAgentCustomInput?.addEventListener('change', () => {
-            this.savePlayerSetting('userAgentCustom', userAgentCustomInput);
+            this.page.player.savePlayerSetting('userAgentCustom', userAgentCustomInput);
         });
-    },
+    }
 
     /** The transcoding panel's values from GET /api/settings (#276: was fetched at start, with defaults on failure). */
     applyTranscodeSettings(s) {
         // #64: the player's copy holds what the panel shows, so a refused change goes back to this value.
-        const copy = this.app?.player?.settings;
+        const copy = this.page.app?.player?.settings;
         if (copy) for (const k of ['hwEncoder', 'userAgentPreset', 'userAgentCustom']) if (k in s) copy[k] = s[k];
         const set = (id, value) => { const el = document.getElementById(id); if (el) el.value = value; };
         set('setting-hw-encoder', s.hwEncoder || 'auto');
@@ -71,5 +75,5 @@ Object.assign(SettingsPage.prototype, {
         set('setting-user-agent-custom-tc', s.userAgentCustom || '');
         const customUa = document.getElementById('custom-user-agent-container-tc');
         if (customUa) customUa.style.display = (s.userAgentPreset || 'chrome') === 'custom' ? 'flex' : 'none';
-    },
-});
+    }
+}
