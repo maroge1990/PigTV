@@ -139,23 +139,38 @@ function notOf(g: Played, start: number, end: number): boolean {
 /** A programme at a time the game had before (one later than its start now by over `later`), so of the date it was moved from. */
 const atFormer = (g: Played, start: number, end: number, later = -Infinity): boolean => Boolean(g.was?.some(w => w - g.start > later && end > w - WAS_MS && start <= w + lasts(g) + WAS_MS));
 
+/**
+ * The competition a listing is of. The event of one nobody follows carries only what the guide's category says ("Sport",
+ * "Cricket", "Rugby"), so a competition its titles name, of those with games, comes first. "Cricket" in a title says less
+ * than a cricket competition's own name, so that one stays.
+ */
+function leagueOf(e: GuideEvent, has: (league: string) => boolean): string {
+    const said = [e.title, ...(e.aliases || [])].map(classify.detectLeague).filter(Boolean) as string[];
+    if (said.includes(e.league)) return e.league;
+    const own = said.find(l => has(l) && !catalog.CRICKET_GROUPS.includes(l));
+    return own || (classify.canonicalLeague(e.league) ? e.league : said.find(l => catalog.CRICKET_GROUPS.includes(l)) || e.league);
+}
+
 const isUnset = (g: Wanted): boolean => g.startKnown === false && !isOff(g.state);
 
 async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[]): Promise<Listings<E>> {
     const joined = new Map<string, E[]>(games.map(g => [g.id, []])), loose = new Set<E>(), pause = slicer();
-    const gamesIn = new Map<string, Wanted[]>(), eventsIn = new Map<string, E[]>(), unnamed: E[] = [];
+    const gamesIn = new Map<string, Wanted[]>(), eventsIn = new Map<string, E[]>(), unnamed: E[] = [], leagues = new Map<E, string>();
     for (const g of games) if (g.league) (gamesIn.get(g.league) || gamesIn.set(g.league, []).get(g.league)!).push(g);
     for (const e of events) {
         if (e.kind && e.kind !== 'event') continue;
-        if (gamesIn.has(e.league)) (eventsIn.get(e.league) || eventsIn.set(e.league, []).get(e.league)!).push(e);
-        else if (!classify.canonicalLeague(e.league)) unnamed.push(e);
+        await pause();
+        const league = leagueOf(e, l => gamesIn.has(l));
+        leagues.set(e, league);
+        if (gamesIn.has(league)) (eventsIn.get(league) || eventsIn.set(league, []).get(league)!).push(e);
+        if (!classify.canonicalLeague(e.league)) unnamed.push(e);
     }
     for (const [league, own] of eventsIn) {
         await pause();
         const named = dashboard.withNicknames(gamesIn.get(league)!), unset = named.filter(isUnset), readied = (of: Wanted[]) => dashboard.guideJoin<E>(of, undefined, undefined, undefined, named);
         const join = readied(named.filter(g => !isUnset(g))), given = new Map<E, Listing<E>>();
         for (const event of own) {
-            const copy = dashboard.withoutDay(event), parsed = dashboard.prepareEvent(copy);
+            const copy = dashboard.withoutDay({ ...event, league }), parsed = dashboard.prepareEvent(copy);
             given.set(copy, { event, parsed });
             join.take(copy, parsed);
             await pause();
@@ -175,17 +190,19 @@ async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[]): P
     if (other.length) {
         const taken = new Set([...joined.values()].flat());
         const join = dashboard.guideJoin<E>(dashboard.withNicknames(other)), given = new Map<E, E>(), of = new Map(other.map(g => [g.id, g]));
-        for (const event of events) {
-            if ((event.kind && event.kind !== 'event') || !catalog.CRICKET_GROUPS.includes(event.league) || taken.has(event)) continue;
+        for (const [event, league] of leagues) {
+            if (!catalog.CRICKET_GROUPS.includes(league) || taken.has(event)) continue;
             // as its own competition's listings are: without the day, on any day of the match
-            const copy = { ...dashboard.withoutDay(event), league: catalog.OTHER_CRICKET };
+            const copy = { ...dashboard.withoutDay({ ...event, league }), league: catalog.OTHER_CRICKET };
             given.set(copy, event);
             join.take(copy);
             await pause();
         }
         for (const [id, on] of join.found) for (const copy of on) if (!notOf(of.get(id)!, copy.start, copy.end)) { joined.get(id)!.push(given.get(copy)!); loose.delete(given.get(copy)!); }
     }
-    await unnamedListings(games.filter(g => !isUnset(g)), unnamed, joined, pause);
+    // (one that names a competition, and is of none of its games, may still be another's)
+    const taken = new Set([...[...joined.values()].flat(), ...loose]);
+    await unnamedListings(games.filter(g => !isUnset(g)), unnamed.filter(e => !taken.has(e)), joined, pause);
     return { joined, loose };
 }
 
@@ -221,7 +238,7 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
     const early = matches.filter(p => { const on = joined.get(p.game.id)!; return on.length > 0 && on.every(e => e.start < p.game.start - LATE_MS); })
         .filter(p => twin(p) && listings.some(l => l.event.start >= p.game.start - LATE_MS && during(p, l.event)));
     for (const p of early) {
-        listings.push(...joined.get(p.game.id)!.map(event => ({ event, parsed: dashboard.prepareEvent(dashboard.withoutDay(event)) })));
+        listings.push(...joined.get(p.game.id)!.map(event => ({ event, parsed: dashboard.prepareEvent(dashboard.withoutDay({ ...event, league })) })));
         joined.set(p.game.id, []);
     }
     let bare = matches.filter(p => !joined.get(p.game.id)!.length);

@@ -1,0 +1,97 @@
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
+
+// #458, #533, independent check of 4.4.0, round 10 (medium): the event list says what is a game and of which competition before
+// a rule sees it. A match of several days with no day in its title and no live flag was a replay every second day, and a listing
+// of a competition nobody follows carried only the guide's category, so a rule missed games whose titles name the competition.
+// The list is built by the real worker here; nobody follows anything.
+process.env.PIGTV_DB_BACKUPS = '0';
+delete process.env.PIGTV_SPORT_FIXTURES;
+const sandbox = serverSandbox('rule-listing-leagues');
+const load = p => require(path.join(sandbox, 'server', p));
+const sources = load('db.mts').sources, db = load('db/sqlite.mts');
+load('db/recordingsDb.mts').initSchema();
+load('services/recordingEngine.mts')._setPrepareQueue(false);
+const dashboard = load('services/sportsDashboard.mts'), events = load('services/sportsEvents.mts'), rules = load('services/recordingRules.mts');
+
+const H = 3600e3, NOW = Date.now(), DAY = 24 * H;
+const AT = Math.ceil((NOW + 12 * H) / DAY) * DAY + 10 * H;
+const real = { log: console.log, warn: console.warn, fetch: global.fetch };
+const DAYS = [0, 1, 2, 3].map(n => AT + n * DAY);
+const side = name => ({ id: name.toLowerCase(), name, aliases: [name], logo: null });
+let ids = 0, source;
+
+before(async () => {
+    console.log = console.warn = () => {};
+    global.fetch = async () => { throw new Error('offline'); };
+    dashboard.store(); // the collector's tables
+    const d = db.getDb();
+    source = (await sources.create({ type: 'm3u', name: 'Provider', url: 'http://provider.invalid/list.m3u' })).id;
+    d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden, stream_url)
+        VALUES (?, ?, 'pos_1', 'live', 'One', 'Sport', 1, 'one', 'one', 0, 'http://provider.invalid/1.ts')`).run(`${source}:pos_1`, source);
+});
+const clear = () => { for (const t of ['epg_programs', 'sport_games', 'scheduled_recordings', 'recording_rules']) db.getDb().prepare(`DELETE FROM ${t}`).run(); };
+beforeEach(clear);
+after(() => {
+    Object.assign(console, { log: real.log, warn: real.warn });
+    global.fetch = real.fetch;
+    try { events.shutdown(); } catch { /* never started */ }
+    try { db.getDb().close(); } catch { /* closed */ }
+    removeSandbox(sandbox);
+});
+
+/** The starts a rule for `league` books, from listings { title, at } of one game of `teams`. */
+async function booked(league, teams, category, listings, { format = null, days = 1, rule = league } = {}) {
+    const d = db.getDb(), id = `espn:x/${++ids}:1`;
+    const programme = (at, hours, title, of) => d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data)
+        VALUES ('one', ?, ?, ?, ?, ?, 0, NULL)`).run(source, at, at + hours * H, title, JSON.stringify([of]));
+    for (const { title, at, hours = 3 } of listings) {
+        programme(at, hours, title, category);
+        programme(at + hours * H, 1, 'The Evening News', 'News'); // the same title alone, over and over, is a channel's loop
+    }
+    dashboard.store().putCoverage(league, { from: NOW - 36 * H, to: NOW + 200 * H, at: NOW - 1000, listed: [id], teams: [] });
+    dashboard.store().ingest([{ id, league, start: AT, end: days > 1 ? AT + (days - 1) * DAY + 8 * H : null, title: teams.join(' v '), session: null, circuit: null, format,
+        competitors: teams.map(side), snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } }], NOW - 1000);
+    const made = Number(d.prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', ?, 1, 1)").run(rule).lastInsertRowid);
+    for (const later of [0, DAY, 2 * DAY]) await rules.evaluate({ now: NOW + later, fresh: true }); // a day's listing is booked once it is within three days
+    assert.equal(events.stats.inlineBuilds, 0);
+    return d.prepare("SELECT program_start AS at FROM scheduled_recordings WHERE rule_id = ? AND status = 'scheduled' ORDER BY at").all(made).map(s => s.at);
+}
+const everyDay = (title, day) => DAYS.map((at, n) => ({ title: `${title}${day ? `, Day ${n + 1}` : ''}`, at, hours: 7 }));
+const long = { format: 'first-class', days: 4 };
+
+for (const category of ['Cricket', 'Sport']) for (const day of [true, false]) {
+    const as = `${category}, ${day ? 'with' : 'without'} the day`;
+    test(`other cricket: every day of a match is recorded, though no listing is flagged live (${as})`, async () => {
+        assert.deepEqual(await booked('Other cricket', ['Surrey', 'Essex'], category, everyDay('Cricket: Surrey v Essex', day), long), DAYS);
+    });
+    test(`a competition nobody follows, named by the title: every day is recorded (${as})`, async () => {
+        assert.deepEqual(await booked('Sheffield Shield', ['Tasmania', 'Victoria'], category, everyDay('Sheffield Shield: Tasmania v Victoria', day), long), DAYS);
+    });
+}
+
+test('a competition nobody follows, named by the title, whatever sport the guide\'s category says', async () => {
+    for (const category of ['Sport', 'Rugby', 'Rugby League']) {
+        clear();
+        assert.deepEqual(await booked('NRL', ['Broncos', 'Storm'], category, [{ title: 'NRL: Broncos v Storm', at: AT }]), [AT], category);
+    }
+});
+
+test('a listing that says only "cricket" is still its competition\'s, and a repeat the same night is not a day of play', async () => {
+    assert.deepEqual(await booked('Sheffield Shield', ['Tasmania', 'Victoria'], 'Sport', [{ title: 'Cricket: Tasmania v Victoria', at: AT, hours: 7 }], long), [AT]);
+    clear();
+    assert.deepEqual(await booked('Other cricket', ['Surrey', 'Essex'], 'Cricket',
+        [{ title: 'Cricket: Surrey v Essex', at: AT, hours: 7 }, { title: 'Cricket: Surrey v Essex', at: AT + 12 * H, hours: 7 }, { title: 'Cricket: Surrey v Essex', at: AT + DAY, hours: 7 }], long), [AT, AT + DAY]);
+});
+
+test('a one-day match\'s repeat the next night is a repeat, not another day of play', () => {
+    const follow = events.compileFollow(['Cricket', 'IPL']);
+    const kinds = title => {
+        const progs = [AT, AT + DAY].map(at => ({ channel_id: 'one', title, start_time: at, end_time: at + 4 * H, categories: '["Cricket"]', flags: 0 }));
+        return events.eventsFromProgrammes([{ key: '1:one', id: 'pos_1', sourceId: 1, order: 1, tvgId: 'one', sportChannel: true, name: 'One' }], progs, follow, undefined, NOW).map(e => e.kind);
+    };
+    assert.deepEqual(kinds('Cricket: Surrey v Essex'), ['event', 'event']);
+    for (const title of ['T20 Cricket: Surrey v Essex', 'One-Day Cricket: Surrey v Essex', 'IPL: Chennai Super Kings v Delhi Capitals']) assert.deepEqual(kinds(title), ['event', 'replay'], title);
+});
