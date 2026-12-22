@@ -171,6 +171,8 @@ def split_top(s,ch):
     out.append(cur);return out
 WR={'State','Binding','Bindable','ObservedObject','StateObject','GestureState','FocusState','Environment','EnvironmentObject','Namespace',
     'AccessibilityFocusState','ScaledMetric','AppStorage','FocusState.Binding','ViewBuilder','UIApplicationDelegateAdaptor'}
+STATIC={'DetailMetrics.logo':'CGSize'}   # a constant's own type is not its owner's; only these are used without a written type
+NONISO={'PlaybackEvent'}  # built from nonisolated code today, which the implicit initialiser allows
 def infer(d):
     d=d.strip()
     if re.fullmatch(r'-?\d+',d): return 'Int'
@@ -180,8 +182,8 @@ def infer(d):
     if re.fullmatch(r'"[^"]*"',d): return 'String'
     m=re.fullmatch(r'([A-Z][\w.]*(?:<.*>)?)\(.*\)',d,re.S)
     if m: return m[1]
-    m=re.fullmatch(r'([A-Z]\w*)\.\w+',d)
-    if m: return m[1]
+    m=re.fullmatch(r'([A-Z]\w*)\.(\w+)',d)
+    if m: return STATIC.get(m[1]+'.'+m[2])
 def active(src,pos,tv):
     st=[]
     for x in re.finditer(rb'(?m)^[ \t]*#(if|elseif|else|endif)\b([^\n]*)',src[:pos]):
@@ -264,15 +266,18 @@ def memberwise(m,src,path,warn,tv):
     return ps,body
 def job(a):
     path,only,inits=a
-    src=open(path,'rb').read(); ins=set(); warn=[]; add={}
+    src=open(path,'rb').read(); ins=set(); warn=[]; add={}; NI={}
     structs=[]; tree,errs=parse(path,src); warn+=[path+' '+e for e in errs]
     collect(tree,ins,structs,src,only)
     for m in structs:
         if nm(m) not in inits: continue
         r=[memberwise(m,src,path,warn,tv) if active(src,m['range']['start'],tv) else None for tv in(True,False)]
-        if any(r): add[m['range']['end']]=r
+        if any(r): add[m['range']['end']]=r; NI[m['range']['end']]=nm(m) in NONISO
     out=src; edits=[(p,b'package ') for p in ins]
-    def text(r,i):
+    def text(r,i,ni=False):
+        t=text0(r,i)
+        return t.replace('package init','nonisolated package init',1) if ni else t
+    def text0(r,i):
         ps,body=r
         if not body: return i+'package init() {}\n'
         one='%spackage init(%s) {'%(i,', '.join(ps))
@@ -281,8 +286,10 @@ def job(a):
     for e,(a_,b_) in add.items():
         ls=src.rfind(b'\n',0,e)+1; own=not src[ls:e].strip(); i=(src[ls:e].decode() if own else re.match(rb'\s*',src[ls:])[0].decode().replace('\n',''))+'    '
         if a_ and b_ and a_!=b_: t=i+'#if os(tvOS)\n'+text(a_,i)+i+'#else\n'+text(b_,i)+i+'#endif\n'
-        else: t=text(a_ or b_,i)
+        else: t=text(a_ or b_,i,NI[e])
         edits.append((ls if own else e,('\n'+t).encode()))
+    # compiled into the Top Shelf extension too, an Xcode target, which has no `package`
+    if 'PigShared' in path: edits=[(p,b.replace(b'package ',b'public ')) for p,b in edits]
     for p,b in sorted(edits,reverse=True): out=out[:p]+b+out[p:]
     open(path,'wb').write(out)
     return len(ins),len(add),sorted(set(warn))

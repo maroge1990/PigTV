@@ -1,0 +1,2 @@
+cd /tmp/swift && python3 /tmp/split/names.py
+for i in 1 2 3 4 5 6 7; do (cd /tmp/acc; git checkout -q --detach move; git checkout -q .); python3 /tmp/split/access.py /tmp/acc /tmp/split/spec.json /tmp/split/inits.json >/tmp/split/out.txt; python3 /tmp/split/close.py /tmp/acc >/tmp/split/c.txt; cat /tmp/split/c.txt; grep -q "^added 0" /tmp/split/c.txt && break; done; cat /tmp/split/out.txt | cut -c1-250
