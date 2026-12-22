@@ -805,10 +805,10 @@ ProvidersSettings.deleteText = (name, next, r, nextOff = false) => {
 };
 
 /** What a provider being deleted still waits for (GET /api/sources/providers `removing`). */
-ProvidersSettings.removingText = (waits, next) => waits.includes('lineup') ? `Deleted once its favourites, channel numbers and recordings have moved to ${next}. Move it to the top to keep it.`
+ProvidersSettings.removingText = (waits, next) => waits.includes('lineup') ? `Deleted once every favourite and recording on it that has a match has moved to ${next}. Move it to the top to keep it.`
     : waits.includes('recording') ? 'Deleted once its recording has finished.' : 'Deleted in a moment.';
 ProvidersSettings.deleteNowText = (name, waits) => `Delete ${name} now?\n\n${waits.includes('lineup')
-    ? 'Its favourites, channel numbers, series rules and scheduled recordings have not moved yet and are lost.'
+    ? 'Not everything on it has moved yet. A favourite, channel number, series rule or scheduled recording that is still on it can be lost.'
     : 'Everything with a match has moved. A recording that is running on it can stop early.'}`;
 
 window.ProvidersSettings = ProvidersSettings;

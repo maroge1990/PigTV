@@ -334,13 +334,13 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   first **complete** live import applies it before numbers are refreshed: carried channels shown, every other hidden,
   numbers moved, favourites, guide matches, series rules and pending recordings re-pointed. A provider that was the
   primary before (its own `hidden_channels` record, judged when the plan is stored) keeps its own choice instead, so
-  moving back restores it. Links cover shown channels only; sport groups are marked again by hand. Matched
+  moving back restores it, and no group counts as new until its whole list is in (`restoring`). Links cover shown channels only; sport groups are marked again by hand. Matched
   channels not listed at that import, and a star whose place is taken, wait in `lineup_left` (30 days) for a later one, which
   only adds; with none listed nothing is hidden, and a switch away then starts from the new primary's own lineup. A recording under way keeps its channel and goes on with the new one if its
   feed ends (`recording_moves`). Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
   or to come stands in while the channel's own guide id has none (`epgMapping.effectiveTvgId`); one the admin sets or clears
   ends that. **Deleting** the primary (`providerRemoval.mts`) is that same change: the old one stays as a backup, `removing`,
-  and is deleted once nothing a person has on it can still move (`neededBy`: the waiting lineup, or a booking or series rule
-  in `lineup_left`), no recording runs on it and it is not syncing (after each sync, every minute, at start-up).
+  and is deleted once nothing a person has on it can still move (`neededBy`: the waiting lineup, or a star, booking or
+  series rule in `lineup_left`), no recording runs on it and it is not syncing (after each sync, every minute, at start-up).
   `DELETE ?now=1` does not wait. An edit or putting it first again keeps it, and so does a provider put first that its lineup
   does not match (`strandedBy`; `kept` in the preview, which the question names).

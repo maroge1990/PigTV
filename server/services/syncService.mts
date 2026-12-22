@@ -1417,7 +1417,7 @@ class SyncService {
         const publish = (complete = true) => {
             if (published) return;
             published = true;
-            const listed = hiddenChannels.after(db, source.id, state);
+            const listed = hiddenChannels.after(db, source.id, providerPromotion.restoring(source.id, db) ? null : state);
             if (listed.length) console.log(`[Sync] ${listed.length} new group(s) on ${source.name} arrive hidden, listed for review: ${listed.map(g => g.name).join(', ')}`);
             if (!complete) return;
             // #15 (0374): a backup just made the primary takes over the old primary's lineup through its links.

@@ -48,8 +48,12 @@ export const placesOf = (ids: number[]) => ids.map((id, i) => ({ id, role: i ===
 
 /** Everything kept under a source's id, but for the favourites, rules and bookings, which are a person's. */
 export function dropRows(db: Db, sourceId: number): void {
-    for (const table of ['categories', 'playlist_items', 'epg_programs', 'epg_state', 'sync_status', 'epg_mappings', 'epg_inherited']) {
+    for (const table of ['categories', 'playlist_items', 'epg_programs', 'epg_state', 'sync_status']) {
         db.prepare(`DELETE FROM ${table} WHERE source_id = ?`).run(sourceId);
+    }
+    providerPromotion.ensure(db);
+    for (const table of ['epg_mappings', 'epg_inherited']) { // those of a channel that may still move go with it
+        db.prepare(`DELETE FROM ${table} WHERE source_id = ? AND channel_key NOT IN (SELECT old_key FROM lineup_left WHERE from_source_id = ? AND user_id = 0)`).run(sourceId, sourceId);
     }
     providerPromotion.forget(db, sourceId); // 0117: its numbers are free
     providerAccounts.remove(sourceId); // 0168
@@ -76,6 +80,7 @@ export function remove(sourceId: number): void {
 
 /** Delete every provider whose turn has come. `busy`: it is syncing, and would write rows after its delete. */
 export function finish(busy: (sourceId: number) => boolean): void {
+    providerPromotion.pending(); // first: it takes the mark off one that an older version has moved from
     for (const s of sources.listParsed()) {
         if (!isRemoving(s) || busy(s.id) || waitsFor(s.id).length) continue;
         remove(s.id);

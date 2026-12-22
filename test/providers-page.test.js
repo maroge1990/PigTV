@@ -373,12 +373,12 @@ test('Providers: one being deleted says what it waits for, and is deleted at onc
     panel.load = async () => {}; panel.refreshChannels = () => {};
     panel.providers = [{ id: 4, role: 'primary', name: 'Dream4K', enabled: true }, { id: 1, role: 'backup', priority: 1, name: 'Strong8K', enabled: true, removing: ['lineup'] }];
     const card = panel.cardHtml(panel.providers[1], 1, 2);
-    assert.match(card, /Being deleted[\s\S]*Delete now[\s\S]*have moved to Dream4K\. Move it to the top to keep it/);
+    assert.match(card, /Being deleted[\s\S]*Delete now[\s\S]*has moved to Dream4K\. Move it to the top to keep it/);
     context.confirm = (m) => { asked.push(m); return asked.length > 1; };
     await panel.remove(panel.providers[1], {});
     assert.equal(requests.length, 0, 'declined');
     await panel.remove(panel.providers[1], {});
-    assert.match(asked[1], /Delete Strong8K now\?[\s\S]*have not moved yet and are lost/);
+    assert.match(asked[1], /Delete Strong8K now\?[\s\S]*that is still on it can be lost/);
     assert.match(requests[0].url || requests[0][1] || JSON.stringify(requests[0]), /now=1/);
     assert.match(context.ProvidersSettings.removingText(['recording'], 'Dream4K'), /once its recording has finished/);
 });

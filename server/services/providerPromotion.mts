@@ -20,6 +20,7 @@
  * hash the backup row was keyed by. Nothing here reads a stream URL.
  */
 import * as sqlite from '../db/sqlite.mts';
+import { sources } from '../db.mts';
 import type { Db } from '../db/types.mts';
 import { LISTED_SQL } from './channelNumbers.mts';
 import { bumpLineupRev } from './libraryRev.mts';
@@ -168,7 +169,10 @@ function pending(db: Db = getDb()): Waiting | null {
         const sound = currentPrimary(db) === row.toId && (row.imported === 1
             || (pairs.length ? promoted?.fromId === row.fromId && promoted.toId === row.toId : !hasChannels(db, row.toId)));
         if (sound) return { fromId: row.fromId, toId: row.toId, pairs, own: row.own === 1, imported: row.imported === 1 };
-        db.prepare('DELETE FROM lineup_plans').run();
+        db.transaction(() => {
+            db.prepare('DELETE FROM lineup_plans').run();
+            if (pairs.length) sources.keep(row.fromId); // what that version left on it does not move by itself any more
+        })();
     }
     return promoted ? { fromId: promoted.fromId, toId: promoted.toId, pairs: JSON.parse(promoted.mapping) as Pairs, own: promoted.own === 1, imported: false } : null;
 }
@@ -186,14 +190,16 @@ type Report = ReturnType<typeof plan>['report'] & { kept?: string[] };
 
 const planFor = (db: Db, fromId: number, toId: number) => db.prepare<[number, number], PlanRow>(`SELECT ${PLAN_COLUMNS} FROM lineup_plans WHERE from_source_id = ? AND to_source_id = ?`).get(fromId, toId);
 
-/** The matches left for a later import of the primary that a booking or series rule still waits on, by the provider they are on. */
+/** The matches left for a later import of the primary that a star, booking or series rule still waits on, by the provider they are on. */
 function awaited(db: Db): { fromId: number; key: string }[] {
     const main = currentPrimary(db);
-    if (main === null || !tableExists(db, 'scheduled_recordings') || !tableExists(db, 'recording_rules')) return [];
+    if (main === null) return [];
+    const recorder = tableExists(db, 'scheduled_recordings') && tableExists(db, 'recording_rules');
     return db.prepare<[number, number], { fromId: number; key: string }>(`SELECT l.from_source_id AS fromId, l.old_key AS key FROM lineup_left l
-        WHERE l.to_source_id = ? AND l.user_id = 0 AND l.created_at >= ? AND (
-            EXISTS (SELECT 1 FROM scheduled_recordings s WHERE s.source_id = l.from_source_id AND s.status IN ('scheduled', 'waiting') AND COALESCE(s.channel_stable_id, s.channel_item_id) = l.old_key)
-            OR EXISTS (SELECT 1 FROM recording_rules r WHERE r.source_id = l.from_source_id AND r.kind = 'series' AND COALESCE(r.channel_stable_id, r.channel_item_id) = l.old_key))`)
+        WHERE l.to_source_id = ? AND l.created_at >= ? AND (
+            EXISTS (SELECT 1 FROM favorites f WHERE f.source_id = l.from_source_id AND f.item_type = 'channel' AND COALESCE(f.stable_id, f.item_id) = l.old_key AND l.user_id IN (0, f.user_id))
+            ${recorder ? `OR l.user_id = 0 AND (EXISTS (SELECT 1 FROM scheduled_recordings s WHERE s.source_id = l.from_source_id AND s.status IN ('scheduled', 'waiting') AND COALESCE(s.channel_stable_id, s.channel_item_id) = l.old_key)
+            OR EXISTS (SELECT 1 FROM recording_rules r WHERE r.source_id = l.from_source_id AND r.kind = 'series' AND COALESCE(r.channel_stable_id, r.channel_item_id) = l.old_key))` : ''})`)
         .all(main, Date.now() - LEFT_KEPT_MS);
 }
 
@@ -236,7 +242,9 @@ function switchTo(toId: number, db: Db = getDb()): Report | null {
                 .run(fromId, id, JSON.stringify([...mapping.entries()]), JSON.stringify(report), report.visibility === 'own' ? 1 : 0);
         };
         if (!unmoved) {
-            if (waiting && waiting.fromId !== toId) leave(db, from, waiting.fromId, waiting.pairs, !waiting.own);
+            // Put back first, it still has its own numbers: those given since to the one it takes over from are not carried.
+            if (waiting?.fromId === toId) db.prepare('DELETE FROM channel_numbers WHERE source_id = ?').run(from);
+            else if (waiting) leave(db, from, waiting.fromId, waiting.pairs, !waiting.own);
             clear(db);
             for (const id of backupIds(db)) add(id);
         } else if (toId !== fromId) {
@@ -248,7 +256,7 @@ function switchTo(toId: number, db: Db = getDb()): Report | null {
         }
         const row = toId === fromId ? null : planFor(db, fromId, toId)!;
         const kept = strandedBy(toId, waiting, !!row && row.mapping !== '[]', db);
-        for (const { id } of kept) db.prepare(`UPDATE app_sources SET data = json_remove(data, '$.removing') WHERE id = ?`).run(id);
+        for (const { id } of kept) sources.keep(id);
         if (!row) { clear(db); return null; }
         db.prepare('UPDATE lineup_plans SET waiting = 1 WHERE to_source_id = ?').run(toId);
         // With no channel matched there is nothing to apply: an empty plan would hide every channel of the new primary.
@@ -266,6 +274,7 @@ function preview(toId: number, db: Db = getDb()): Report | null {
     if (fromId === null || fromId === toId) return null;
     const row = unmoved && planFor(db, fromId, toId);
     const report: Report = (row && JSON.parse(row.report)) || plan(fromId, toId, db).report;
+    if (waiting?.fromId === toId) report.numbers = { total: 0, carried: 0 }; // it has its own
     const kept = strandedBy(toId, waiting, report.shown.carried > 0, db);
     return kept.length ? { ...report, kept: kept.map(k => k.name) } : report;
 }
@@ -276,10 +285,29 @@ function leave(db: Db, toId: number, fromId: number, pairs: Pairs, show: boolean
     for (const [from, to] of pairs) insert.run(toId, fromId, from, to, userId, show ? 1 : 0, Date.now());
 }
 
+/** Matches that move no more, with the guide matches a deleted provider kept for them (dropRows). */
+function dropLeft(db: Db, where: string, ...args: (string | number)[]) {
+    for (const table of ['epg_mappings', 'epg_inherited']) {
+        db.prepare(`DELETE FROM ${table} WHERE source_id NOT IN (SELECT id FROM app_sources)
+            AND (source_id, channel_key) IN (SELECT from_source_id, old_key FROM lineup_left WHERE user_id = 0 AND ${where})`).run(...args);
+    }
+    db.prepare(`DELETE FROM lineup_left WHERE ${where}`).run(...args);
+}
+
+/**
+ * Whether this provider is showing again what it showed as the primary before, with part of its list still to come: its own
+ * record says what is hidden, so a group is not hidden for being new (hiddenChannels.after).
+ */
+function restoring(sourceId: number, db: Db = getDb()): boolean {
+    const waiting = pending(db);
+    return (waiting?.toId === sourceId && waiting.own)
+        || !!db.prepare('SELECT 1 FROM lineup_left WHERE to_source_id = ? AND user_id = 0 AND show = 0 AND created_at >= ? LIMIT 1').get(sourceId, Date.now() - LEFT_KEPT_MS);
+}
+
 /** What a deleted provider leaves here: nothing moves to it, and its numbers are free but for those that may still move. */
 function forget(db: Db, sourceId: number) {
     ensure(db);
-    db.prepare('DELETE FROM lineup_left WHERE to_source_id = ?').run(sourceId);
+    dropLeft(db, 'to_source_id = ?', sourceId);
     db.prepare('DELETE FROM channel_numbers WHERE source_id = ? AND channel_key NOT IN (SELECT old_key FROM lineup_left WHERE from_source_id = ? AND user_id = 0)').run(sourceId, sourceId);
     if (pending(db)?.fromId === sourceId) clear(db);
 }
@@ -374,18 +402,19 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
     }
     moved.schedules += repoint('scheduled_recordings', "status IN ('scheduled', 'waiting')");
     if (show) {
-        // New here, so hidden by nobody. A group with nothing else on screen is shown for it, as at the first import.
-        const targets = new Set(mapping.values()), groups = new Set<string>(), busy = new Set<string>();
-        const showRow = db.prepare('UPDATE playlist_items SET is_hidden = 0 WHERE id = ?');
-        for (const row of rows) {
-            if (!targets.has(row.k)) { if (!row.is_hidden && row.category_id !== null) busy.add(row.category_id); continue; }
-            if (row.category_id !== null) groups.add(row.category_id);
-            if (row.is_hidden) { showRow.run(row.id); row.is_hidden = 0; }
-        }
+        // New here, so hidden by nobody. A hidden group is opened for it, with the group's other channels hidden one by one.
+        const targets = new Set(mapping.values()), groups = new Set<string>();
+        for (const row of rows) if (targets.has(row.k) && row.category_id !== null) groups.add(row.category_id);
+        const open = new Set<string | null>();
         for (const group of groups) {
-            if (!busy.has(group)) db.prepare(`UPDATE categories SET is_hidden = 0 WHERE source_id = ? AND type = 'live' AND category_id = ?`).run(toId, group);
-            db.prepare(`DELETE FROM new_channel_groups WHERE source_id = ? AND category_id = ?
-                AND EXISTS (SELECT 1 FROM categories c WHERE c.source_id = new_channel_groups.source_id AND c.type = 'live' AND c.category_id = new_channel_groups.category_id AND c.is_hidden = 0)`).run(toId, group);
+            if (db.prepare(`UPDATE categories SET is_hidden = 0 WHERE source_id = ? AND type = 'live' AND category_id = ? AND is_hidden = 1`).run(toId, group).changes) open.add(group);
+            db.prepare('DELETE FROM new_channel_groups WHERE source_id = ? AND category_id = ?').run(toId, group);
+        }
+        const setFlag = db.prepare('UPDATE playlist_items SET is_hidden = ? WHERE id = ?');
+        for (const row of rows) {
+            const hidden = targets.has(row.k) ? 0 : open.has(row.category_id) ? 1 : row.is_hidden;
+            if (hidden !== row.is_hidden) setFlag.run(hidden, row.id);
+            row.is_hidden = hidden;
         }
     }
 }
@@ -430,7 +459,7 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
     let fromId = plan?.fromId;
     let changed = !!plan, showed = false;
     db.transaction(() => {
-        db.prepare('DELETE FROM lineup_left WHERE created_at < ?').run(Date.now() - LEFT_KEPT_MS);
+        dropLeft(db, 'created_at < ?', Date.now() - LEFT_KEPT_MS);
         if (tableExists(db, 'scheduled_recordings')) db.prepare(`DELETE FROM recording_moves WHERE schedule_id NOT IN (SELECT id FROM scheduled_recordings WHERE status = 'recording')`).run();
         if (plan && !own) {
             const shown = new Set(plan.pairs.map(([, to]) => to));
@@ -457,13 +486,13 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
         }
         const channels = new Map<string, { fromId: number; show: boolean; pairs: Pairs }>(); // moved together: each move reads the whole list
         for (const l of left) {
-            db.prepare('DELETE FROM lineup_left WHERE to_source_id = ? AND from_source_id = ? AND old_key = ? AND user_id = ?').run(toId, l.fromId, l.old_key, l.user_id);
             if (!l.user_id) {
                 const key = `${l.fromId}:${l.show}`;
                 if (!channels.has(key)) channels.set(key, { fromId: l.fromId, show: l.show === 1, pairs: [] });
                 channels.get(key)!.pairs.push([l.old_key, l.new_key]);
                 continue;
             }
+            dropLeft(db, 'to_source_id = ? AND from_source_id = ? AND old_key = ? AND user_id = ?', toId, l.fromId, l.old_key, l.user_id);
             const before = moved.favourites;
             const kept = db.prepare(`SELECT 1 FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = 'channel' AND COALESCE(stable_id, item_id) = ?`).get(l.user_id, l.fromId, l.old_key);
             if (kept) moveStar(db, l.fromId, listed, [l.old_key, l.new_key], l.user_id, moved);
@@ -471,6 +500,7 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
         }
         for (const c of channels.values()) {
             movePairs(db, c.fromId, listed, c.pairs, moved, { late: true, show: c.show });
+            for (const [key] of c.pairs) dropLeft(db, 'to_source_id = ? AND from_source_id = ? AND old_key = ? AND user_id = 0', toId, c.fromId, key);
             showed ||= c.show;
             changed = true; fromId ??= c.fromId;
         }
@@ -485,4 +515,4 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
     return { fromSourceId: fromId!, ...moved };
 }
 
-export { plan, preview, neededBy, keyOf, currentPrimary, switchTo, clear, pending, applyIfPlanned, forget, followMove, bookingWaits };
+export { plan, preview, neededBy, restoring, ensure, keyOf, currentPrimary, switchTo, clear, pending, applyIfPlanned, forget, followMove, bookingWaits };

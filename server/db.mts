@@ -318,6 +318,11 @@ export const sources = {
     });
   },
 
+  /** Not deleted after all: take the `removing` mark off. Synchronous, as setOrder. */
+  keep(id: Id): void {
+    writeSources((db) => { db.prepare(`UPDATE app_sources SET data = json_remove(data, '$.removing') WHERE id = ?`).run(parseInt(id as string)); });
+  },
+
   async toggleEnabled(id: Id): Promise<Source | undefined> {
     const key = parseInt(id as string);
     return writeSources((db) => {
