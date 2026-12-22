@@ -922,6 +922,18 @@ test('#217: a recording waiting for a provider past the guide end keeps waiting 
     await settingsDb.update({ defaultPostBufferMin: 5 });
 });
 
+// 2-RECORDING F7: the stop for a viewer noted "nothing missed at the start" over what had been.
+test('a recording that started late and is then stopped for a viewer still says how much of the start it missed', async () => {
+    const s = due();
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_start = ? WHERE id = ?').run(Date.now() - 12 * 60000, s.id);
+    await until(() => rowsOf(s.id).length === 1 && captures().length === 1, 'recording');
+    const late = rowsOf(s.id)[0].missed_start_ms;
+    assert.ok(late >= 12 * 60000, `noted at the start (${late})`);
+    assert.equal(await engine.stopForViewer(s.id), true);
+    assert.equal(rowsOf(s.id)[0].missed_start_ms, late);
+    assert.equal(rowsOf(s.id)[0].is_partial, 1);
+});
+
 test('nothing this feature logged or stored carries a URL', () => {
     for (const line of logLines.filter(l => l.startsWith('[Recordings]') || l.startsWith('[Providers]'))) noUrl(line, 'log');
     for (const r of engine.listRecordings()) noUrl(r.error || '', `recording #${r.id}`);

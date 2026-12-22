@@ -679,10 +679,11 @@ const recordings = {
         return db.prepare<unknown[], RecordingRow>('SELECT * FROM recordings WHERE scheduled_id = ? ORDER BY id ASC').all(scheduledId);
     },
 
+    /** Not the whole programme; `missedStartMs` 0 (it was cut short) keeps the late start already noted. */
     markPartial(id: number, missedStartMs: number): void {
         const db = getDb();
         initSchema();
-        db.prepare('UPDATE recordings SET is_partial = 1, missed_start_ms = ? WHERE id = ?')
+        db.prepare('UPDATE recordings SET is_partial = 1, missed_start_ms = MAX(COALESCE(missed_start_ms, 0), ?) WHERE id = ?')
             .run(Math.max(0, Math.round(missedStartMs)), id);
     },
 
