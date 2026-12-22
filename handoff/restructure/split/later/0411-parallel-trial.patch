@@ -1,0 +1,178 @@
+From 92e584022c846a6509d535117a89b92cd3c4b196 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 10:57:45 +0000
+Subject: [PATCH 2/2] tools: a trial switch that tests the Apple TV and the
+ iPad at the same time
+
+PIGTV_PARALLEL=1, off by default: same suites and the same judging, each device with its own build folder. The Mac has 8 GB, so
+only a trial can say if it holds. Refs maroge1990/PigTV#466
+---
+ Tools/mac-gate.sh           |  2 +-
+ Tools/test.sh               | 49 ++++++++++++++++++++++++++----
+ Tools/test_parallel_test.sh | 60 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 105 insertions(+), 6 deletions(-)
+ create mode 100644 Tools/test_parallel_test.sh
+
+diff --git a/Tools/mac-gate.sh b/Tools/mac-gate.sh
+index f305b91c..a139c7cc 100644
+--- a/Tools/mac-gate.sh
++++ b/Tools/mac-gate.sh
+@@ -115,7 +115,7 @@ START=$(date +%s)
+     echo "== run on the Mac: ${ONLY:+only $ONLY, else }Tools/test.sh ${TIER%%+*}"
+     [ -n "$SEL_TEXT" ] && printf '== selection\n%s\n' "$SEL_TEXT"
+     # Numbers only, so they need no quoting on the way.
+-    BUDGETS="$(env | grep -E '^PIGTV_GUIDEPERF_[A-Z_]+=[0-9.]+$' | tr '\n' ' ')"
++    BUDGETS="$(env | grep -E '^(PIGTV_GUIDEPERF_[A-Z_]+=[0-9.]+|PIGTV_PARALLEL=1)$' | tr '\n' ' ')"
+     # The script goes over first as a file, then runs with its stdin from /dev/null: fed on ssh's stdin, anything in a tier
+     # that reads stdin (ffmpeg in the visual tier did) ate the rest of the script after the tests had passed.
+     mac "cat > $G/gate-run.sh" <<'REMOTE' || exit 1
+diff --git a/Tools/test.sh b/Tools/test.sh
+index 3626f895..7790060a 100755
+--- a/Tools/test.sh
++++ b/Tools/test.sh
+@@ -16,6 +16,8 @@
+ #                             empty = none). The iPhone runs Xcode Cloud's plan. Every platform runs even after a failure, and
+ #                             each suite's result is printed (IMPACT-RESULT lines) so the next run can resume. Tools/mac-gate.sh
+ #                             changed computes the selection.
++#                             PIGTV_PARALLEL=1 (a trial, off by default): the Apple TV's and the iPad's UI suites at the same
++#                             time, then the iPhone's. Same suites, same judging.
+ #   sh Tools/test.sh record   the test impact map: every UI suite alone with code coverage, on each of PIGTV_RECORD_PLATFORMS
+ #                             (default "tvos iphone ipad"), merged into build/impact/map.json (Tools/mac-gate.sh record brings
+ #                             it back as Tools/test-impact-map.json). Hours long; not a gate.
+@@ -237,11 +239,21 @@ changed_ui() {
+     fi
+     P="$1"; D="$2"; PLAN="$3"; SEL="$4"; SKIPOK="$5"; shift 5
+     RC=0
++    # PIGTV_PARALLEL: two of these run at once, so each keeps to its own build folder and shuts down only its own simulator.
++    ACTION=test
++    if [ "${PIGTV_PARALLEL:-}" = 1 ]; then
++        [ "$P" = tvos ] && ACTION=test-without-building || set -- "$@" -derivedDataPath build/dd-ios
++        [ "$P" = ipad ] && ACTION=test-without-building
++    fi
+     xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan "$PLAN" -destination "$D" \
+-        -resultBundlePath "build/changed-$P.xcresult" test "$@" || RC=$?
++        -resultBundlePath "build/changed-$P.xcresult" "$ACTION" "$@" || RC=$?
+     RES="$(impact_results "$P" "build/changed-$P.xcresult" "$RC")"
+     printf '%s\n' "$RES"
+-    xcrun simctl shutdown all >/dev/null 2>&1 || true
++    if [ "${PIGTV_PARALLEL:-}" = 1 ]; then
++        xcrun simctl shutdown "$(printf '%s' "$D" | sed 's/.*name=\([^,]*\).*/\1/')" >/dev/null 2>&1 || true
++    else
++        xcrun simctl shutdown all >/dev/null 2>&1 || true
++    fi
+     if [ "$SEL" != "*" ] && [ "$RC" = 0 ]; then
+         for s in $SEL; do
+             V="$(printf '%s\n' "$RES" | sed -n "s/^IMPACT-RESULT $P \([a-z]*\) $s\$/\1/p" | head -1)"
+@@ -280,13 +292,40 @@ changed_tier() {
+     # Every platform's whole set is every suite but the speed suites and the screenshot suites (Mark, 21 Dec, "both
+     # trims": the screenshot suites run only in the visual pass; Tools/test-impact.py never selects them either).
+     ALL="-only-testing:PigTVUITests"; for s in $PERF $VISUAL; do ALL="$ALL -skip-testing:PigTVUITests/$s"; done
+-    changed_ui tvos "$DEST" PigTV "${PIGTV_SEL_TVOS-*}" "$ALL" "${PIGTV_SKIPOK_TVOS-}" || FAILED=1
+     # Mark (21 Dec, "both trims"): the unit tests run once, on the Apple TV above; the iPhone and iPad run only their UI
+     # suites. The iPhone's run under Xcode Cloud's plan (its skips and missing sources apply, as on Cloud). The iOS
+     # build is still proven: by a selected iOS suite, or else one iPhone build for testing; the cloud tier runs the
+     # iOS unit tests before every tf tag, and GitHub CI builds both.
+-    changed_ui iphone "$(IPHONE_DEST)" XcodeCloud "${PIGTV_SEL_IPHONE-*}" "$ALL" "${PIGTV_SKIPOK_IPHONE-}" || FAILED=1
+-    changed_ui ipad "$(IPAD_DEST)" PigTV "${PIGTV_SEL_IPAD-*}" "$ALL" "${PIGTV_SKIPOK_IPAD-}" || FAILED=1
++    if [ "${PIGTV_PARALLEL:-}" = 1 ]; then
++        # The iPad's build is made before either starts, so no compile slows a test down.
++        IPAD_READY=0
++        if [ -n "${PIGTV_SEL_IPAD-*}" ]; then
++            echo "== iPad build for testing"
++            xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan PigTV -destination "$(IPAD_DEST)" \
++                -derivedDataPath build/dd-ios build-for-testing || { IPAD_READY=1; FAILED=1; }
++        fi
++        echo "== Apple TV and iPad at the same time"
++        perf_facts before
++        TV_RC=0; PAD_RC=0; mkdir -p build
++        ( changed_ui tvos "$DEST" PigTV "${PIGTV_SEL_TVOS-*}" "$ALL" "${PIGTV_SKIPOK_TVOS-}" ) > build/out-tvos.log 2>&1 &
++        TV=$!
++        if [ $IPAD_READY = 0 ]; then
++            ( changed_ui ipad "$(IPAD_DEST)" PigTV "${PIGTV_SEL_IPAD-*}" "$ALL" "${PIGTV_SKIPOK_IPAD-}" ) > build/out-ipad.log 2>&1 || PAD_RC=$?
++        else
++            echo "== ipad: the build failed, so no suite ran" > build/out-ipad.log
++            echo "IMPACT-RESULT ipad unknown" >> build/out-ipad.log
++        fi
++        wait $TV || TV_RC=$?
++        # One device's lines after the other's: the log's readers take whole lines.
++        cat build/out-tvos.log build/out-ipad.log
++        perf_facts after
++        [ $TV_RC = 0 ] && [ $PAD_RC = 0 ] || FAILED=1
++        changed_ui iphone "$(IPHONE_DEST)" XcodeCloud "${PIGTV_SEL_IPHONE-*}" "$ALL" "${PIGTV_SKIPOK_IPHONE-}" || FAILED=1
++    else
++        changed_ui tvos "$DEST" PigTV "${PIGTV_SEL_TVOS-*}" "$ALL" "${PIGTV_SKIPOK_TVOS-}" || FAILED=1
++        changed_ui iphone "$(IPHONE_DEST)" XcodeCloud "${PIGTV_SEL_IPHONE-*}" "$ALL" "${PIGTV_SKIPOK_IPHONE-}" || FAILED=1
++        changed_ui ipad "$(IPAD_DEST)" PigTV "${PIGTV_SEL_IPAD-*}" "$ALL" "${PIGTV_SKIPOK_IPAD-}" || FAILED=1
++    fi
+     if [ -z "${PIGTV_SEL_IPHONE-*}" ] && [ -z "${PIGTV_SEL_IPAD-*}" ]; then
+         echo "== iOS: no UI suite touched; one iPhone build for testing"
+         xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan PigTV -destination "$(IPHONE_DEST)" build-for-testing \
+diff --git a/Tools/test_parallel_test.sh b/Tools/test_parallel_test.sh
+new file mode 100644
+index 00000000..105363f6
+--- /dev/null
++++ b/Tools/test_parallel_test.sh
+@@ -0,0 +1,60 @@
++#!/bin/sh
++# Tests for the changed tier with and without PIGTV_PARALLEL=1, with a stand-in xcodebuild: sh Tools/test_parallel_test.sh.
++set -eu
++cd "$(dirname "$0")/.."
++work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
++mkdir -p "$work/bin" "$work/tree/Tools"
++cp Tools/test.sh "$work/tree/Tools/"
++for f in test-contracts.sh test_contracts_test.sh; do echo 'exit 0' > "$work/tree/Tools/$f"; done
++echo '' > "$work/tree/Tools/test_impact_test.py"
++echo 'exit 0' > "$work/tree/Tools/generate-brand-review-media.sh"
++cat > "$work/bin/xcodebuild" <<'STUB'
++#!/bin/sh
++all="$*"; bundle=""; dest=""
++while [ $# -gt 0 ]; do case "$1" in -resultBundlePath) bundle="$2" ;; -destination) dest="$2" ;; esac; shift; done
++case "$bundle" in *changed-*) ;; *) echo "build $all" >> "$CALLS"; case "$all" in *"$FAIL_BUILD"*build-for-testing*) [ -z "$FAIL_BUILD" ] || exit 65 ;; esac; exit 0 ;; esac
++p="${bundle##*changed-}"; p="${p%.xcresult}"
++echo "start $p $all" >> "$CALLS"; mkdir -p "$bundle"; echo "$p" > "$bundle/p"
++sleep 1
++echo "end $p" >> "$CALLS"
++[ "$p" = "$FAIL_ON" ] && exit 65
++exit 0
++STUB
++cat > "$work/bin/xcrun" <<'STUB'
++#!/bin/sh
++case "$*" in
++    *"list devices available"*) printf '    iPad Pro (11111111-1111-1111-1111-111111111111) (Shutdown)\n    iPhone 17e (22222222-2222-2222-2222-222222222222) (Shutdown)\n' ;;
++    *"simctl shutdown"*) shift 2; echo "shutdown $*" >> "$CALLS" ;;
++    *xcresulttool*) p="$(cat "${6:-/nonexistent}/p" 2>/dev/null || true)"; r=Passed; [ "$p" = "$FAIL_ON" ] && r=Failed
++        echo '{"testNodes":[{"nodeType":"UI test bundle","name":"PigTVUITests","children":[{"nodeType":"Test Suite","name":"AUITests","children":[{"nodeType":"Test Case","name":"t","result":"'$r'"}]}]}]}' ;;
++esac
++STUB
++chmod +x "$work/bin/"*
++printf '#!/bin/sh\nexit 0\n' > "$work/bin/zsh"; printf '#!/bin/sh\nexit 0\n' > "$work/bin/ffmpeg"; chmod +x "$work/bin/"*
++fail=0
++run() { # $1 PIGTV_PARALLEL, $2 the platform whose tests fail, $3 the destination whose build fails; the rest: selections
++    P="$1"; F="$2"; FB="$3"; shift 3
++    : > "$work/calls"; RC=0
++    (cd "$work/tree" && rm -rf build && env "$@" CALLS="$work/calls" FAIL_ON="$F" FAIL_BUILD="$FB" PIGTV_PARALLEL="$P" PATH="$work/bin:$PATH" \
++        sh Tools/test.sh changed > "$work/out" 2>&1) || RC=$?
++}
++order() { grep -E '^(start|end)' "$work/calls" | awk '{print $1":"$2}' | paste -sd' ' -; }
++is() { [ "$2" = "$3" ] || { echo "FAIL: $1: got '$2', wanted '$3'" >&2; fail=1; }; }
++run "" none "" A=1
++is "one after the other" "$(order)" "start:tvos end:tvos start:iphone end:iphone start:ipad end:ipad"; is "its result" "$RC" 0
++run 1 none "" A=1
++case "$(order)" in "start:tvos start:ipad "*"start:iphone end:iphone"|"start:ipad start:tvos "*"start:iphone end:iphone") ;; *) is "together, then the iPhone" "$(order)" "" ;; esac
++is "its result" "$RC" 0
++is "every device has its result line" "$(grep -c '^IMPACT-RESULT [a-z]* pass AUITests$' "$work/out")" 3
++is "each shuts down its own simulator" "$(grep -c '^shutdown Apple TV 4K (3rd generation)$\|^shutdown iPad Pro$\|^shutdown iPhone 17e$' "$work/calls")" 3
++grep '^start ipad' "$work/calls" | grep -q 'build/dd-ios' || { echo "FAIL: the iPad shares the Apple TV's build folder" >&2; fail=1; }
++for p in tvos iphone ipad; do
++    run 1 $p "" A=1; is "a failure on $p fails the gate" "$((RC != 0))" 1
++    is "and is named" "$(grep -c "^IMPACT-RESULT $p fail AUITests$" "$work/out")" 1
++    is "and the others still ran" "$(grep -c '^end' "$work/calls")" 3
++done
++run 1 none iPad A=1; is "an iPad build that fails fails the gate" "$((RC != 0))" 1
++is "and leaves no pass for the iPad" "$(grep -c '^IMPACT-RESULT ipad unknown$' "$work/out")" 1
++run 1 none "" PIGTV_SEL_TVOS=AUITests PIGTV_SEL_IPAD= PIGTV_SEL_IPHONE=; is "one device chosen" "$(order)" "start:tvos end:tvos"; is "its result" "$RC" 0
++run 1 none "" PIGTV_SEL_TVOS=BUITests PIGTV_SEL_IPAD= PIGTV_SEL_IPHONE=; is "a chosen suite with no result fails" "$((RC != 0))" 1
++[ $fail = 0 ] && echo "test_parallel_test: passed" || { cat "$work/out" >&2; exit 1; }
+-- 
+2.43.0
+

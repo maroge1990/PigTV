@@ -1,0 +1,156 @@
+From 09fc0519b8f33f5482c529714e518635e1fcebe9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 10:56:29 +0000
+Subject: [PATCH 1/2] tools: a lighter area choice, off by default
+
+A shared file runs the suites of the areas that name what it declares, an area's file its own area's, and the smoke suites
+always run. No gate passes --light. Refs maroge1990/PigTV#466
+---
+ Tools/test-areas.json     |  7 ++++++
+ Tools/test-impact.py      | 51 ++++++++++++++++++++++++++++++++++++---
+ Tools/test_impact_test.py | 21 ++++++++++++++++
+ 3 files changed, 75 insertions(+), 4 deletions(-)
+
+diff --git a/Tools/test-areas.json b/Tools/test-areas.json
+index aa1de53c..67bd11ed 100644
+--- a/Tools/test-areas.json
++++ b/Tools/test-areas.json
+@@ -55,6 +55,13 @@
+    "StagingSportTVUITests"
+   ]
+  },
++ "smoke": [
++  "SignInUITests",
++  "SplashPageReadyUITests",
++  "TabPushUITests",
++  "OutsidePlayUITests",
++  "RecordPageUITests"
++ ],
+  "suites": {
+   "CricketPageUITests": {
+    "areas": [
+diff --git a/Tools/test-impact.py b/Tools/test-impact.py
+index 5683574d..63ad6951 100644
+--- a/Tools/test-impact.py
++++ b/Tools/test-impact.py
+@@ -449,19 +449,55 @@ def area_users(sources, uses, shared=()):
+     return out
+ 
+ 
+-def area_name(table, users=None):
+-    """A repository path -> its key, or keys, in the area selection (`area_map`): its own area and those that use it."""
++def direct_users(sources, uses, shared):
++    """{path: [areas]}: for the lighter choice (`--light`), the areas that themselves name what a shared file declares, a type or
++    a member. A file no area names is left out, and so runs every suite. A use through another shared file, or by the
++    root, is NOT followed: that is what makes it lighter. Following those (measured 22 Dec 2026) leaves 1 shared file of 97 with fewer than
++    every area, so the full choice keeps running everything for a shared file."""
++    code = {p: re.sub(r"//.*", "", t) for p, t in sources.items()}
++    area = lambda p: p.split("/")[2]
++    words = {p: set(re.findall(r"\b[A-Za-z_]\w*", t)) for p, t in code.items()}
++    reached = {p: set(re.findall(r"\.(\w+)", t)) for p, t in code.items()}
++    out = {}
++    for p, t in code.items():
++        if area(p) not in shared:
++            continue
++        names = set(re.findall(DECLARED % "", t)) - EVERYWHERE
++        members = set(re.findall(MEMBER, t)) - EVERYWHERE
++        found = set(area(q) for q in code if area(q) not in shared and area(p) in uses.get(area(q), []) and (names & words[q] or members & reached[q]))
++        if found:
++            out[p] = sorted(found)
++    return out
++
++
++def area_name(table, users=None, shared_by=None):
++    """A repository path -> its key, or keys, in the area selection (`area_map`): its own area and those that use it. `shared_by`
++    (`direct_users`, the lighter choice): the areas a shared file counts for; one it does not name runs every suite."""
+     def name(path):
+         m = re.match(r"^PigKit/Sources/(\w+)/.*\.swift$", path)
+         if not m:
+             return path  # anything else in the package runs every suite, as it does with the map
+         area = m.group(1)
+         if area not in table["areas"]:
+-            return SHARED + area
++            return ["PigTV/@%s.swift" % a for a in (shared_by or {}).get(path, []) if a in table["areas"]] or SHARED + area
+         return ["PigTV/@%s.swift" % a for a in [area] + (users or {}).get(path, []) if a in table["areas"]]
+     return name
+ 
+ 
++def with_smoke(result, table, suites, excluded=None, never=None):
++    """The lighter choice always opens the app too: the table's `smoke` suites, on every device that has them."""
++    for p in PLATFORMS:
++        r = result[p]
++        if r["mode"] == "full":
++            continue
++        for s in set(table.get("smoke") or []) & set(platform_suites(p, suites, excluded, never)) - set(table["skips"].get(p, [])) - set(r["run"]):
++            r["run"] = sorted(r["run"] + [s])
++            r["why"][s] = ["smoke"]
++            r["reused"] = [x for x in r.get("reused") or [] if x != s]
++            r["mode"] = "selected"
++    return result
++
++
+ def area_map(table):
+     """The table in the map's form, so both selections share one set of rules (fail open, new suites, resume). `skips`: the
+     suites that skip themselves whole on a device."""
+@@ -547,11 +583,15 @@ def cmd_select(a):
+         if table and not a.base:
+             table, no_table = None, "an area selection needs --base, the last commit whose gate passed"
+     if a.areas and table:
+-        with_users = area_name(table, area_users(package_sources(rev), table["uses"], table["shared"]))
++        sources = package_sources(rev)
++        with_users = area_name(table, None, direct_users(sources, table["uses"], table["shared"])) if a.light \
++            else area_name(table, area_users(sources, table["uses"], table["shared"]))
+         result, state_bad = choose(area_map(table), a.base, with_users)
+         if a.with_map:
+             by_map, bad = choose(mapping, a.base)
+             result, state_bad = both(by_map, result), state_bad or bad
++        if a.light:
++            result = with_smoke(result, table, suites, excluded, never)
+     elif a.areas:
+         result, state_bad = choose(None, None)
+     else:
+@@ -702,6 +742,9 @@ def main(argv=None):
+     s.add_argument("--state")
+     s.add_argument("--areas", action="store_true", help="choose by area (Tools/test-areas.json) instead of by the map")
+     s.add_argument("--with-map", action="store_true", help="with --areas: also every suite the map chooses (while the area choice is being proven)")
++    s.add_argument("--light", action="store_true", help="with --areas: a change runs its own area's suites (a shared file: the areas that name what it "
++                   "declares) and the smoke suites, not the suites of every area that uses it. For a 0.0.1 build once Mark has agreed the "
++                   "level; no gate passes it")
+     s.add_argument("--areas-file", default=DEFAULT_AREAS)
+     s.add_argument("--format", default="text", choices=["text", "env", "json"])
+     s.add_argument("--env-out", help="also write the env lines of this same selection to this file")
+diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
+index 861c1639..d9663fe4 100644
+--- a/Tools/test_impact_test.py
++++ b/Tools/test_impact_test.py
+@@ -497,6 +497,27 @@ class AreaTests(unittest.TestCase):
+                 with open(os.path.join(ti.ROOT, suites[s]["file"]), encoding="utf-8") as f:
+                     self.assertRegex(f.read(), r"XCTSkip|func setUp", "%s no longer skips: take it out of skips.%s" % (s, p))
+ 
++    def test_the_lighter_choice_runs_the_area_the_named_users_of_a_shared_file_and_the_smoke_suites(self):
++        sources = {"PigKit/Sources/PigBase/Look.swift": "package struct Look {\n    package var glow = 1\n}\n",
++                   "PigKit/Sources/PigBase/Hidden.swift": "extension Notification {}\n",
++                   "PigKit/Sources/SportUI/Card.swift": "let look = Look()\n",
++                   "PigKit/Sources/GuideUI/Row.swift": "// Look\nlet row = 1\n"}
++        shared_by = ti.direct_users(sources, {"GuideUI": ["PigBase"], "SportUI": ["PigBase"], "PigBase": []}, ["PigBase"])
++        self.assertEqual(shared_by, {"PigKit/Sources/PigBase/Look.swift": ["SportUI"]})
++        table = dict(TABLE, smoke=["SplashUITests"])
++        suites = dict(SUITES, SplashUITests=SUITES["SportUITests"])
++        def light(f):
++            keys = ti.area_name(table, None, shared_by)(f)
++            return ti.with_smoke(ti.plan([keys] if isinstance(keys, str) else keys, ti.area_map(table), suites), table, suites)["tvos"]
++        self.assertEqual(light("PigKit/Sources/PigBase/Look.swift")["run"], ["SplashUITests", "SportUITests"])
++        self.assertEqual(light("PigKit/Sources/PigBase/Hidden.swift")["mode"], "full", "nothing names it")
++        self.assertEqual(light("PigKit/Sources/PigBase/New.swift")["mode"], "full")
++        self.assertEqual(light("docs/x.md")["run"], ["SplashUITests"], "the app is opened whatever changed")
++
++    def test_the_smoke_suites_are_real(self):
++        table, _, _ = self.real()
++        self.assertEqual(sorted(set(table["smoke"]) - set(table["suites"])), [])
++
+     def test_both_choices_run_every_suite_either_names(self):
+         a = by_area(["PigKit/Sources/SportUI/SportHomePage.swift"])
+         b = by_area(["PigKit/Sources/GuideUI/GuideView.swift"])
+-- 
+2.43.0
+
