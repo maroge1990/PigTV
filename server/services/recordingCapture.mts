@@ -34,6 +34,8 @@ export interface CaptureEntry {
 /** Which epoch a part is, and what the next one inherits: short failed-over runs in a row (#284), the outage it began in (#288). */
 export interface EpochState { workDir: string; epoch: number; offsetSec: number; resumes: number; shortRun: ShortRun | null; outageSince: number | null }
 export interface ShortRun { count: number; of: number }
+/** How a capture ended, for its recording and schedule. */
+export interface CaptureEnd { exitCode?: number | null; stderrTail?: string[]; why?: string | null; inputUrl?: string | null }
 /** Why the shared ingest ended a feed. */
 export interface FeedLost { reason?: string; providerReason?: boolean; onlyPlaceholder?: boolean }
 /** #302: a recording between parts: what continues, since when nothing was recorded, and whether its gap is a new one. */

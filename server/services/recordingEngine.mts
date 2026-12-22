@@ -55,7 +55,7 @@ import * as sportsDashboard from './sportsDashboard.mts';
 import type { ShareError } from './shareFs.mts';
 import type { Settings } from '../db.mts';
 import type { RecordingRow, ScheduledRow, ScheduleStatus, StatusExtra } from '../db/recordingsDb.mts';
-import type { CaptureEntry, Continuation, EpochStart, EpochState, FeedLost, ShortRun, StartChoice, StartOptions, StartOwner } from './recordingCapture.mts';
+import type { CaptureEntry, Continuation, CaptureEnd, EpochStart, EpochState, FeedLost, ShortRun, StartChoice, StartOptions, StartOwner } from './recordingCapture.mts';
 import type { EndView, Game, GuideMove, ScoreStore } from './recordingGuideEnd.mts';
 import type { Candidate, Choice, Coordinator, Feed, Ingest, Lease, Route, Router } from './recordingRoute.mts';
 import type { Listed } from './recordingRows.mts';
@@ -91,6 +91,8 @@ jobs.capturing = () => active.size; // capture outranks every recording job
 // for a free connection. Still `recording`; retried every tick until the stop time.
 // scheduledId -> { schedule, lostAt, starting, waitingLogged } (lostAt: when the recording last grew, #302)
 const continuations: Map<number, Continuation> = new Map();
+// Captures that are over but whose end could not be written (a database error), by schedule: tried again every tick.
+const unended: Map<number, { recordingId: number; opts: CaptureEnd }> = new Map();
 
 // The settings the last tick read, for callers that cannot wait for them (#12's clash list).
 let knownSettings: Settings | null = null;
@@ -486,7 +488,7 @@ function listActive() {
     // pools - the one it was started on, else its schedule's source.
     // 0177: a schedule waiting for a free connection to continue in its next part
     // holds no connection, so it is not listed.
-    return scheduledDb.findActive().filter(row => !continuations.has(row.id)).map(row => {
+    return scheduledDb.findActive().filter(row => !continuations.has(row.id) && !unended.has(row.id)).map(row => {
         const entry = active.get(row.id);
         return { ...row, providerId: entry && entry.providerId !== undefined ? entry.providerId : (row.source_id ?? null),
             ...(entry && entry.ingestKey ? { ingestKey: entry.ingestKey } : {}) }; // Wave 5: one connection per shared ingest
@@ -687,6 +689,7 @@ async function deleteRecordingOnce(id: number): Promise<void> {
             endSegmentCapture(scheduledId, id);
         }
     }
+    for (const [scheduledId, end] of [...unended]) if (end.recordingId === id) endSegmentCapture(scheduledId, id, end.opts);
     if (rec.work_dir) await segments.removeWork(rec);
     // What the row says now (a publication that finished before the retirement may have moved it on).
     rec = recordingsDb.getById(id) || rec;
@@ -836,7 +839,7 @@ function movedFrom(now: ScheduledRow, schedule: ScheduledRow): boolean {
 function joinedAsPromised(schedule: ScheduledRow, owner: StartOwner, feed: Feed | null, candidate: Candidate): boolean {
     if (!owner.mustJoin) return true;
     if (feed && ingestKeyOf(candidate) === owner.mustJoin) return true;
-    if (feed) { try { feed.leave(); } catch (e) { /* gone */ } }
+    leaveFeed(feed);
     waitForSlot(schedule);
     return false;
 }
@@ -890,8 +893,11 @@ function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null 
     return winner ? scheduledDb.getById(winner) : null;
 }
 
-function abandonStart(schedule: ScheduledRow, feed: Feed | null): false {
+function leaveFeed(feed: Feed | null): void {
     if (feed) { try { feed.leave(); } catch (e) { /* gone */ } }
+}
+function abandonStart(schedule: ScheduledRow, feed: Feed | null): false {
+    leaveFeed(feed);
     console.log(`[Recordings] Schedule #${schedule.id}: not started (cancelled, taken or shutting down while it got ready)`);
     return false;
 }
@@ -929,6 +935,36 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
     const feed = await feedFor(settings, candidate, route); // Wave 5
     if (!startStillWanted(schedule, owner)) return abandonStart(schedule, feed);
     if (!joinedAsPromised(schedule, owner, feed, candidate)) return false;
+    // Its row and its schedule in one write: a failure leaves neither, and the next tick starts it again.
+    const create = getDb().transaction(() => {
+        const made = createRecording(schedule, candidate);
+        setScheduleStatus(schedule.id, 'recording', { recording_id: made.id });
+        return made;
+    });
+    let recording: RecordingRow;
+    try { recording = create(); } catch (err) { leaveFeed(feed); throw err; }
+    const workDir = recording.work_dir!;
+    coordinator.clearPrompt(schedule.id);
+    if (lease) coordinator.bindLeaseToRecording(lease, recording.id);
+    try {
+        spawnEpoch(schedule, settings, { recordingId: recording.id, workDir, route, index, lease, resumes: 0, feed });
+    } catch (err) { // its folder could not be made (appdata filled up), say: it goes on as after an outage
+        if (active.has(schedule.id)) throw err;
+        leaveFeed(feed);
+        console.error(`[Recordings] Recording #${recording.id} could not start its capture (${(err as Error).message}); tried again next tick`);
+        resumeLater(schedule, { recordingId: recording.id, workDir, resumes: 0, why: 'the capture could not start' });
+        return false;
+    }
+    return true;
+}
+
+/** Queue a recording whose capture is not running to go on in a new epoch (continuePart), or to end once its time is over. */
+function resumeLater(schedule: ScheduledRow, resume: Continuation['resume'], lostAt = Date.now()): void {
+    continuations.set(schedule.id, { schedule, lostAt, starting: false, waitingLogged: false, newGap: true, outageSince: lostAt, lastTryAt: Date.now(), resume });
+}
+
+/** The recording's one row, with its folder in appdata named (not made yet). */
+function createRecording(schedule: ScheduledRow, candidate: Candidate): RecordingRow {
     const recording = recordingsDb.create({
         scheduled_id: schedule.id,
         title: schedule.title,
@@ -951,12 +987,7 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
         segment_folder: sanitizeForFs(schedule.channel_name || 'Unknown Channel')
     });
     noteLateStart(schedule, recording.id);
-
-    coordinator.clearPrompt(schedule.id);
-    setScheduleStatus(schedule.id, 'recording', { recording_id: recording.id });
-    if (lease) coordinator.bindLeaseToRecording(lease, recording.id);
-    spawnEpoch(schedule, settings, { recordingId: recording.id, workDir, route, index, lease, resumes: 0, feed });
-    return true;
+    return recordingsDb.getById(recording.id)!;
 }
 
 /** How much of the recording was missed before it started (a viewer held it back). */
@@ -1031,8 +1062,14 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
 
     proc.on('close', (code) => {
         // #146: kept, so a stop can wait for the capture's exit handling (onCaptureExit).
-        entry.exited = onCaptureExit(schedule, entry, code).catch((err: Error) =>
-            console.error(`[Recordings] Error ending recording #${recordingId}:`, err.message));
+        entry.exited = onCaptureExit(schedule, entry, code).catch((err: Error) => {
+            console.error(`[Recordings] Error ending recording #${recordingId}:`, err.message);
+            // Nothing decided what happens next: asked for, it ends; else it goes on (or ends, its time over) next tick.
+            if (active.get(schedule.id) === entry) active.delete(schedule.id);
+            if (entry.leaveForRestart || active.has(schedule.id) || continuations.has(schedule.id)) return;
+            if (entry.stopRequested) endSegmentCapture(schedule.id, recordingId);
+            else resumeLater(schedule, { recordingId, workDir, resumes: resumes + 1, why: 'the capture ended' }, entry.lastGrowthAt ?? entry.spawnedAt);
+        });
     });
 
     // Hard stop at program end + post-buffer, in case something upstream never closes the connection
@@ -1180,10 +1217,24 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
  * the recording waits for its MP4 (status stays 'recording', segment_state 'finishing', and it
  * can still be watched from the start); with none, both have failed.
  */
-function endSegmentCapture(scheduleId: number, recordingId: number, { exitCode = null, stderrTail = [], why = null, inputUrl = null }: { exitCode?: number | null; stderrTail?: string[]; why?: string | null; inputUrl?: string | null } = {}): void {
+function endSegmentCapture(scheduleId: number, recordingId: number, opts: CaptureEnd = {}): void {
     if (active.get(scheduleId)?.recordingId === recordingId) active.delete(scheduleId);
+    try {
+        writeCaptureEnd(scheduleId, recordingId, opts);
+        unended.delete(scheduleId);
+    } catch (err) {
+        unended.set(scheduleId, { recordingId, opts });
+        console.error(`[Recordings] The end of recording #${recordingId} could not be saved (${(err as Error).message}); tried again next tick`);
+    }
+}
+function writeCaptureEnd(scheduleId: number, recordingId: number, { exitCode = null, stderrTail = [], why = null, inputUrl = null }: CaptureEnd): void {
     const rec = recordingsDb.getById(recordingId);
-    if (!rec) return;
+    // A later try: its schedule may have been cancelled (or ended for a viewer) meanwhile, and keeps that.
+    const endSchedule = (status: ScheduleStatus, extra: StatusExtra): void => {
+        if (scheduledDb.getById(scheduleId)?.status === 'recording') setScheduleStatus(scheduleId, status, extra);
+    };
+    if (!rec) return endSchedule('failed', { error: 'Recording failed: it was deleted' });
+    if (rec.segment_state !== 'capturing') return; // ended already
     segments.sealAll(rec.work_dir!);
     const count = segments.archiveSegmentCount(rec.work_dir!);
     const startedAt = rec.started_at || Date.now();
@@ -1195,7 +1246,7 @@ function endSegmentCapture(scheduleId: number, recordingId: number, { exitCode =
                 segment_state: 'finishing', ended_at: Date.now(),
                 duration_sec: Math.round(segments.recordedSeconds(rec.work_dir!))
             });
-            setScheduleStatus(scheduleId, 'completed', why ? { error: `Stopped early: ${why}` } : {});
+            endSchedule('completed', why ? { error: `Stopped early: ${why}` } : {});
         });
         console.log(`[Recordings] Recording #${recordingId} captured ${count} segments in ${Math.round((Date.now() - startedAt) / 1000)}s; making its MP4`);
         segments.processQueue().catch((err: Error) => console.error('[Recordings] Finishing queue error:', err.message));
@@ -1204,7 +1255,7 @@ function endSegmentCapture(scheduleId: number, recordingId: number, { exitCode =
     const error = stripUrls((stderrTail || []).slice(-10).join('\n'), [inputUrl]) || (exitCode === null ? 'Nothing was recorded.' : `ffmpeg exited with code ${exitCode}`);
     together(() => {
         recordingsDb.setSegmentFields(recordingId, { status: 'failed', segment_state: 'failed', ended_at: Date.now(), error });
-        setScheduleStatus(scheduleId, 'failed', { error: why ? `Recording failed: ${why}` : `Recording failed (exit code ${exitCode})` });
+        endSchedule('failed', { error: why ? `Recording failed: ${why}` : `Recording failed (exit code ${exitCode})` });
     });
     segments.removeWork(rec).catch(() => {});
     console.log(`[Recordings] Recording #${recordingId} finished (failed), nothing recorded`);
@@ -1266,20 +1317,28 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
         const ours = () => continuations.get(scheduleId) === cont && generation === stopAllGeneration && !active.has(scheduleId);
         // R3: the same recording, a new epoch.
         const rec = recordingsDb.getById(cont.resume.recordingId);
-        if (!rec || rec.segment_state !== 'capturing') { continuations.delete(scheduleId); finishSchedule(scheduleId); return; }
+        if (!rec || rec.segment_state !== 'capturing') { finishSchedule(scheduleId); continuations.delete(scheduleId); return; }
         const feed = await feedFor(settings, route!.candidates[index]!, route); // Wave 5
         if (!ours()) return abandonStart(schedule, feed);
         // #302 (Codex round 1): the gap ends when the next part is spawned, after the feed is awaited (a shared
         // ingest's subscribe can spend ~10 s timing out): that wait is missing too, and the next part's gap counts
         // from its spawn, so the gaps touch.
         const gapMs = Date.now() - cont.lostAt;
+        try {
+            spawnEpoch(schedule, settings, { recordingId: rec.id, workDir: rec.work_dir!, route: route!, index, resumes: cont.resume.resumes, shortRun: cont.resume.shortRun, feed,
+                outageSince: cont.outageSince ?? null });
+        } catch (err) { // still queued: tried again
+            if (active.has(scheduleId)) throw err;
+            leaveFeed(feed);
+            cont.lastTryAt = Date.now();
+            console.error(`[Recordings] #${rec.id} could not continue (${(err as Error).message}); tried again next tick`);
+            return;
+        }
+        continuations.delete(scheduleId);
         noteSegmentGap(rec.id, gapMs, cont.resume.why || 'the provider dropped out', { newGap: cont.newGap !== false });
         if (route!.candidates[index]!.providerId !== rec.provider_id) recordingsDb.setProvider(rec.id, route!.candidates[index]!.providerId ?? null);
         console.log(`[Recordings] #${rec.id} continues after ${Math.round(gapMs / 1000)}s` +
             (route!.multi ? ` on ${route!.candidates[index]!.providerName}` : ''));
-        continuations.delete(scheduleId);
-        spawnEpoch(schedule, settings, { recordingId: rec.id, workDir: rec.work_dir!, route: route!, index, resumes: cont.resume.resumes, shortRun: cont.resume.shortRun, feed,
-            outageSince: cont.outageSince ?? null });
     } finally {
         cont.starting = false;
     }
@@ -1448,6 +1507,7 @@ async function tick(): Promise<void> {
     tickRunning = true;
     try {
         const now = Date.now();
+        for (const [id, end] of [...unended]) endSegmentCapture(id, end.recordingId, end.opts);
 
         // #377: a rule's booking of a game now postponed or cancelled goes first: never started at the old time, nor
         // holding back a recording it clashes with
@@ -1525,7 +1585,9 @@ async function tick(): Promise<void> {
 
         // 0177: a part whose provider died and that waits for a free one. (A capture that has stopped growing is
         // its own watchdog's: watchForStall, #274.)
-        for (const scheduleId of [...continuations.keys()]) await continuePart(scheduleId, now);
+        for (const scheduleId of [...continuations.keys()]) {
+            await continuePart(scheduleId, now).catch((err: Error) => console.error(`[Recordings] Could not continue schedule #${scheduleId}:`, err.message));
+        }
         followEvents(now); // #217
         keepWatchCopies(); // #17: beside the tick (0457)
 

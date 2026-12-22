@@ -1288,6 +1288,113 @@ for (const [label, segments_, ends] of [['with segments', true, 'finishing'], ['
     });
 }
 
+// Codex round 1 on the Recording conversion (high): the schedule was marked recording before its epoch folder was made (and
+// a resume left the queue before it), so a folder that could not be made left a recording nobody ran, holding a provider.
+async function whileNoEpochFolder(run) {
+    const real = fs.mkdirSync;
+    let refused = 0;
+    fs.mkdirSync = (p, ...a) => { if (/[\\/]rec-\d+[\\/]e\d+$/.test(p)) { refused++; throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); } return real(p, ...a); };
+    try { await run(); } finally { fs.mkdirSync = real; }
+    assert.ok(refused > 0, 'a folder was refused');
+}
+
+test('a recording whose folder cannot be made when it starts holds no provider, and records once it can', async () => {
+    tuning.endGraceMs = 0;
+    const s = due({ windowMs: 20000 });
+    await whileNoEpochFolder(async () => {
+        await engine.tick();
+        assert.equal(captures().length, 0);
+        assert.deepEqual(engine.listActive().map(r => r.id), [], 'no provider connection is counted for it');
+        await engine.tick();
+        assert.equal(rowsOf(s.id).length, 1, 'one row, however many tries');
+    });
+    await until(() => captures().length === 1, 'recording once the folder can be made');
+    assert.equal(rowsOf(s.id).length, 1);
+    assert.ok(engine._activeEntry(s.id));
+    await engine.cancelScheduled(s.id);
+});
+
+test('a recording that never gets its folder fails at its stop time, and can be cancelled before', async () => {
+    tuning.endGraceMs = 0;
+    const s = due({ windowMs: 1500 }), c = due({ windowMs: 20000 });
+    await whileNoEpochFolder(async () => {
+        await engine.tick();
+        await engine.cancelScheduled(c.id);
+        assert.equal(scheduled.getById(c.id).status, 'cancelled');
+        await until(() => scheduled.getById(s.id).status === 'failed', 'failed at its stop time', 6000);
+    });
+    for (const id of [s.id, c.id]) assert.equal(rowsOf(id)[0].status, 'failed');
+});
+
+test('a recording that goes on after an outage stays queued when its next folder cannot be made', async () => {
+    tuning.endGraceMs = 0;
+    const { s, rec } = leftByACrash({ windowMs: 20000 });
+    engine._reconcileOnStartup();
+    await whileNoEpochFolder(async () => {
+        await engine.tick();
+        assert.ok(engine._continuations.has(s.id), 'still queued');
+        assert.deepEqual(engine.listActive().map(r => r.id), []);
+        assert.equal(recordings.getById(rec.id).error, null, 'no gap is noted for a try that did not start');
+    });
+    await until(() => captures().length === 1, 'continued');
+    assert.match(recordings.getById(rec.id).error, /^Gaps: 1, /);
+    await engine.cancelScheduled(s.id);
+});
+
+// Codex round 1 (medium): one failed write at the end of a live capture left it unfinished until a restart.
+function refuseWrites(table, column) {
+    const d = sqlite.getDb();
+    d.exec(`CREATE TRIGGER refused BEFORE UPDATE OF ${column} ON ${table} WHEN NEW.${column} IN ('completed', 'finishing', 'failed')
+            BEGIN SELECT RAISE(ABORT, 'refused here'); END`);
+    return () => d.exec('DROP TRIGGER refused');
+}
+
+for (const [table, column] of [['scheduled_recordings', 'status'], ['recordings', 'segment_state']]) {
+    test(`a capture whose end the database refuses (${table}) is finished once it accepts it, without a restart`, async () => {
+        const s = due({ windowMs: 1500 });
+        await until(() => captures().length === 1 && rowsOf(s.id).length === 1, 'recording');
+        const accept = refuseWrites(table, column);
+        try {
+            await settle(() => !engine._activeEntry(s.id), 'its capture is over');
+            await engine.tick();
+            assert.equal(rowsOf(s.id)[0].segment_state, 'capturing');
+            assert.deepEqual(engine.listActive().map(r => r.id), [], 'no provider connection is counted for it');
+        } finally { accept(); }
+        await until(() => rowsOf(s.id)[0].status === 'completed', 'finished', 10000);
+        assert.equal(scheduled.getById(s.id).status, 'completed');
+    });
+}
+
+test('a recording cancelled while its end could not be written stays cancelled, and what it recorded is kept', async () => {
+    const s = due({ windowMs: 20000 });
+    await until(() => captures().length === 1 && rowsOf(s.id).length === 1, 'recording');
+    await sleep(300);
+    const accept = refuseWrites('recordings', 'segment_state');
+    try {
+        assert.equal((await engine.cancelScheduled(s.id)).status, 'cancelled');
+        assert.equal(rowsOf(s.id)[0].segment_state, 'capturing');
+    } finally { accept(); }
+    await until(() => rowsOf(s.id)[0].status === 'completed', 'its MP4 is made', 10000);
+    assert.equal(scheduled.getById(s.id).status, 'cancelled');
+});
+
+test('a capture whose exit cannot be judged (a database read fails) goes on in the same recording', async () => {
+    tuning.endGraceMs = 0;
+    const s = due({ windowMs: 20000 });
+    await until(() => captures().length === 1 && engine._activeEntry(s.id), 'recording');
+    await sleep(200);
+    const entry = engine._activeEntry(s.id), real = scheduled.getById;
+    let failed = false;
+    scheduled.getById = function (...a) {
+        if (!failed && /onCaptureExit/.test(new Error().stack)) { failed = true; throw new Error('database is locked'); }
+        return real.apply(this, a);
+    };
+    try { entry.proc.kill('SIGKILL'); await settle(() => failed, 'its exit failed'); } finally { scheduled.getById = real; }
+    await until(() => captures().length === 2, 'it goes on');
+    assert.equal(rowsOf(s.id).length, 1);
+    await engine.cancelScheduled(s.id);
+});
+
 // 2-RECORDING F3: the answer was the work folder's playlist, saved under the recording's name.
 test('a recording that is not finished cannot be downloaded: 409, as /stream answers', async () => {
     const { rec } = leftByACrash({ windowMs: 20000 });
