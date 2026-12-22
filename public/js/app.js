@@ -295,16 +295,18 @@ class App {
     }
 
     /**
-     * Who this browser is signed in as, or null when the server says the sign-in is no good (401, 403, or 404: the
-     * user is gone). No answer, or an error of the server's own (it is restarting, or being updated), says nothing about
-     * the sign-in: it is kept, the splash says so, and the server is asked again until it answers.
+     * Who this browser is signed in as, or null when the server says the sign-in is no good: 401, or PigTV's own 404 (the
+     * user is gone). No answer, an error, or a page from a proxy in front of the server (some answer 404 or 403
+     * themselves while it restarts or is updated) says nothing about the sign-in: it is kept, the splash says so, and
+     * the server is asked again until it answers.
      */
     async signedInUser() {
         for (;;) {
             try {
                 const response = await API.authFetch('/api/auth/me');
                 if (response.ok) return await response.json();
-                if ([401, 403, 404].includes(response.status)) return null;
+                if (response.status === 401) return null;
+                if (response.status === 404 && (await response.json().catch(() => null))?.error === 'User not found') return null;
                 console.warn(`The sign-in check answered ${response.status}; asking again`);
             } catch (err) {
                 console.warn('The sign-in check got no answer; asking again:', err.message);

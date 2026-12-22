@@ -121,6 +121,7 @@ async function signInCheck(answers) {
     vm.runInContext('API', ctx).authFetch = async () => {
         const status = left.shift();
         if (status === 'down') throw new TypeError('Failed to fetch');
+        if (typeof status === 'object') return { ok: false, status: status.status, json: async () => { if (!status.body) throw new SyntaxError('not JSON'); return status.body; } };
         return { ok: status === 200, status, json: async () => ({ id: 1, role: 'viewer' }) };
     };
     const app = Object.create(vm.runInContext('App', ctx).prototype);
@@ -139,9 +140,16 @@ test('a page opened while the server restarts keeps the sign-in and goes on once
 });
 
 test('a sign-in the server refuses still ends at the sign-in page', async () => {
-    for (const status of [401, 403, 404]) {
-        const r = await signInCheck([status]);
-        assert.equal(r.signedIn, false, `${status}`);
-        assert.deepEqual(r.went, ['/login.html'], `${status}`);
+    for (const answer of [{ status: 401, body: { error: 'Invalid token' } }, { status: 404, body: { error: 'User not found' } }]) {
+        const r = await signInCheck([answer]);
+        assert.equal(r.signedIn, false, `${answer.status}`);
+        assert.deepEqual(r.went, ['/login.html'], `${answer.status}`);
     }
+});
+
+test('a proxy that answers for the server while it restarts signs nobody out', async () => {
+    const r = await signInCheck([{ status: 404 }, { status: 403 }, { status: 404, body: { error: 'no such service' } }, 200]);
+    assert.equal(r.signedIn, true);
+    assert.deepEqual(r.went, []);
+    assert.deepEqual(r.left, []);
 });
