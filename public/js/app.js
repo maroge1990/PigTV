@@ -272,34 +272,50 @@ class App {
             return;
         }
 
-        try {
-            // Verify token with server
-            const response = await API.authFetch('/api/auth/me');
-
-            if (!response.ok) {
-                throw new Error('Invalid token');
-            }
-
-            this.currentUser = await response.json();
-
-            // Hide settings for viewers; the Status page is for admins only
-            if (this.currentUser.role === 'viewer') {
-                const settingsLink = document.querySelector('.nav-link[data-page="settings"]');
-                if (settingsLink) {
-                    settingsLink.style.display = 'none';
-                }
-            }
-            if (this.currentUser.role === 'admin') {
-                document.querySelectorAll('.nav-link.admin-only').forEach(link => { link.style.display = ''; });
-            }
-
-            // Add logout button to navbar
-            this.addLogoutButton();
-
-        } catch (err) {
-            console.error('Authentication error:', err);
+        this.currentUser = await this.signedInUser();
+        if (!this.currentUser) {
             localStorage.removeItem('authToken');
             window.location.replace('/login.html');
+            return;
+        }
+
+        // Hide settings for viewers; the Status page is for admins only
+        if (this.currentUser.role === 'viewer') {
+            const settingsLink = document.querySelector('.nav-link[data-page="settings"]');
+            if (settingsLink) {
+                settingsLink.style.display = 'none';
+            }
+        }
+        if (this.currentUser.role === 'admin') {
+            document.querySelectorAll('.nav-link.admin-only').forEach(link => { link.style.display = ''; });
+        }
+
+        // Add logout button to navbar
+        this.addLogoutButton();
+    }
+
+    /**
+     * Who this browser is signed in as, or null when the server says the sign-in is no good: 401, or PigTV's own 404 (the
+     * user is gone). No answer, an error, or a page from a proxy in front of the server (some answer 404 or 403
+     * themselves while it restarts or is updated) says nothing about the sign-in: it is kept, the splash says so, and
+     * the server is asked again until it answers. After a few tries the splash offers signing in again, for a server
+     * that never gives a usable answer.
+     */
+    async signedInUser() {
+        for (let tries = 1; ; tries++) {
+            try {
+                // A request that hangs counts as no answer (a browser without AbortSignal.timeout waits as long as it does)
+                const response = await API.authFetch('/api/auth/me', { signal: window.AbortSignal?.timeout?.(App.SIGN_IN_WAIT_MS) });
+                if (response.ok) return await response.json();
+                if (response.status === 401) return null;
+                if (response.status === 404 && (await response.json().catch(() => null))?.error === 'User not found') return null;
+                console.warn(`The sign-in check answered ${response.status}; asking again`);
+            } catch (err) {
+                console.warn('The sign-in check got no answer; asking again:', err.message);
+            }
+            if (tries === 1) App.showNoAnswer();
+            if (tries === App.SIGN_IN_OFFER_AFTER) App.offerSignIn();
+            await new Promise(resolve => setTimeout(resolve, App.SIGN_IN_RETRY_MS));
         }
     }
 
@@ -549,6 +565,32 @@ App.FILES = {
     'providerReminders.js': () => ProviderReminders,
     'recordingsFeed.js': () => RecordingsFeed
 };
+/** The sign-in check: how long one try may take, how long until the next, and after how many the splash offers signing in. */
+App.SIGN_IN_WAIT_MS = 10000;
+App.SIGN_IN_RETRY_MS = 3000;
+App.SIGN_IN_OFFER_AFTER = 3;
+/** On the splash: the server gave no usable answer yet. */
+App.showNoAnswer = () => {
+    const text = document.querySelector('#app-splash .splash-text');
+    if (text) text.textContent = 'PigTV’s server isn’t answering. Trying again…';
+};
+/** Below that: the way out. The sign-in is forgotten only when it is pressed. */
+App.offerSignIn = () => {
+    const text = document.querySelector('#app-splash .splash-text');
+    if (!text) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-secondary';
+    button.textContent = 'Sign in again';
+    button.addEventListener('click', () => {
+        localStorage.removeItem('authToken');
+        window.location.replace('/login.html');
+    });
+    const line = document.createElement('p');
+    line.appendChild(button);
+    text.appendChild(line);
+};
+
 App.filesNotLoaded = () => Object.keys(App.FILES).filter(file => {
     try { return !App.FILES[file](); } catch { return true; }
 });
