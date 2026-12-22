@@ -35,7 +35,8 @@ reach a database a released build has marked. Left as it is: with that setting p
 
 ## Workflow replay (`scripts/workflow-replay.js`, 22 Dec)
 
-Main (1135) against this branch, 104 steps: no difference beyond the dropped columns and tables.
+Main (3.16.3, 1160, 78e7d9f) against b3d210c (the clean-out, with channels, sources and guide,
+sport, database and sign-in in TypeScript), 178 steps: 0 differences beyond the dropped columns and tables and the log line that names them.
 
 A rollback is safe but does not bring the old watch history back: only the copy taken before 1162 dropped it has it.
 Only the newest three such copies are kept, so copy that file elsewhere before switching builds back and forth. **Still to do before release:** the same on the Unraid rehearsal container, by digest.
