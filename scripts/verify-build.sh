@@ -1155,8 +1155,11 @@ check_absent server/services/recordingEngine.mts "const durationOk = !sourceDura
 
 echo "=== 0194: recordings routes read files asynchronously (audit R09) ==="
 check_absent server/routes/recordings.mts "fs.statSync(" "no synchronous stat in a recordings request"
+check_absent server/services/recordingFileServe.mts "fs.statSync(" "no synchronous stat in a recordings request"
 check_absent server/routes/recordings.mts "fs.existsSync(" "no synchronous existence check in a recordings request"
+check_absent server/services/recordingFileServe.mts "fs.existsSync(" "no synchronous existence check in a recordings request"
 check_absent server/routes/recordings.mts "fs.readFileSync(" "no synchronous read in a recordings request"
+check_absent server/services/recordingFileServe.mts "fs.readFileSync(" "no synchronous read in a recordings request"
 
 echo "=== 0195: sport events built on a worker thread (audit R09) ==="
 check_absent server/services/sportsEvents.mts "runBuild(bucket, key, decorateChannels);" "no synchronous rebuild on the serving loop"
