@@ -772,11 +772,9 @@ function providerLimit(providerId: ProviderId, settings: SomeSettings = {}, dir:
         const live = sharers.filter(src => src.enabled !== false);
         return Math.min(own, ...(live.length ? live : sharers).map(src => accounts.effectiveLimit(src, account(src.id))));
     };
-    if (pool !== PRIMARY_POOL) {
-        const own = dir.disabled?.has(pool) && sharers.some(src => src.enabled !== false) ? Infinity : accounts.effectiveLimit(dir.backups.get(pool), account(pool));
-        return lowestShared(own);
-    }
     const primary = dir.primary;
+    if ((pool === PRIMARY_POOL ? primary?.enabled === false : dir.disabled?.has(pool)) && sharers.some(src => src.enabled !== false)) return lowestShared(Infinity);
+    if (pool !== PRIMARY_POOL) return lowestShared(accounts.effectiveLimit(dir.backups.get(pool), account(pool)));
     if (!primary) return legacy;
     return lowestShared(Math.max(accounts.effectiveLimit(primary, account(primary.id)), legacy));
 }
