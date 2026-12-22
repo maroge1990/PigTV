@@ -21,10 +21,6 @@ test('cross-references name where things are now', () => {
     assert.doesNotMatch(read('js/pages/BackupLinksSettings.js'), /set its role to Backup/);
 });
 
-test('deleting a provider says it removes favourites, numbers and scheduled recordings too', () => {
-    assert.match(read('js/pages/ProvidersSettings.js'), /with the favourites, channel numbers and scheduled recordings on its channels/);
-});
-
 test('a renewal switch that cannot run is unticked and saved off, as the standby is', () => {
     const js = settingsSource();
     assert.match(js, /if \(renewal\.disabled && renewal\.checked\) \{\s*renewal\.checked = false;\s*await saveOff\('ingestReconnectRenewal'\)/);
