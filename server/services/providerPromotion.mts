@@ -343,7 +343,11 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
         for (const r of db.prepare<[number], { id: number; k: string }>(`SELECT s.id, COALESCE(m.stable_id, s.channel_stable_id, s.channel_item_id) AS k FROM scheduled_recordings s
                 LEFT JOIN recording_moves m ON m.schedule_id = s.id WHERE s.status = 'recording' AND COALESCE(m.source_id, s.source_id) = ?`).all(fromId)) {
             const to = mapping.get(r.k);
-            if (to) goOn.run(r.id, toId, to, itemOf.get(to));
+            if (!to) continue;
+            goOn.run(r.id, toId, to, itemOf.get(to));
+            // The same airing, set to record on the new channel as well, is this recording.
+            const [running] = bookingsOn(db, 'id = ?', r.id), same = sameAiring(running!, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting')`, toId, to));
+            if (same) merge(db, same, running!);
         }
     }
     moved.schedules += moveBookings(db, fromId, { toId, itemOf }, mapping);
@@ -367,33 +371,48 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
 
 const SAME_AIRING_MS = 15 * 60 * 1000; // recordingRules.NEAR_MS
 
+interface Booking { id: number; k: string; status: string; title: string; start: number; end: number; pre: number; post: number; rule_id: number | null; created_by: number | null; sport_game_id: string | null; cancelling: number | null }
+
+const ON_CHANNEL = 'source_id = ? AND COALESCE(channel_stable_id, channel_item_id) = ? AND COALESCE(cancelling, 0) = 0';
+const bookingsOn = (db: Db, where: string, ...args: (string | number)[]) => db.prepare<unknown[], Booking>(`SELECT id, COALESCE(channel_stable_id, channel_item_id) AS k, status, title, program_start AS start, program_end AS end,
+    pre_buffer_min AS pre, post_buffer_min AS post, rule_id, created_by, sport_game_id, cancelling FROM scheduled_recordings WHERE ${where} ORDER BY id`).all(...args);
+
+/**
+ * The one of these bookings, on the channel `b`'s is matched with, that is of the same airing: one channel starts one
+ * programme at a time; where the two guides differ by up to 15 minutes, the title is the same and they are on together for
+ * more than half of the shorter one (a short programme shown twice in a row is two airings).
+ */
+function sameAiring(b: Booking, others: Booking[]): Booking | undefined {
+    const title = (x: Booking) => x.title.trim().toLowerCase(), gap = (o: Booking) => Math.abs(o.start - b.start);
+    const together = (o: Booking) => Math.min(o.end, b.end) - Math.max(o.start, b.start) > Math.min(o.end - o.start, b.end - b.start) / 2;
+    return others.filter(o => o.id !== b.id && (gap(o) === 0 || (gap(o) <= SAME_AIRING_MS && title(o) === title(b) && together(o)))).sort((x, y) => gap(x) - gap(y))[0];
+}
+
+/** `b` is the airing `into` records: one is left, for all the time either had, and a viewer's own stays a viewer's. */
+function merge(db: Db, b: Booking, into: Booking) {
+    const minutes = (ms: number) => Math.ceil(ms / 60000);
+    db.prepare(`UPDATE scheduled_recordings SET pre_buffer_min = MAX(pre_buffer_min, ?), post_buffer_min = MAX(post_buffer_min, ?), sport_game_id = COALESCE(sport_game_id, ?) WHERE id = ?`)
+        .run(b.pre + minutes(into.start - b.start), b.post + minutes(b.end - into.end), b.sport_game_id, into.id);
+    if (b.rule_id === null) db.prepare('UPDATE scheduled_recordings SET rule_id = NULL, created_by = ? WHERE id = ? AND rule_id IS NOT NULL').run(b.created_by, into.id);
+    db.prepare('UPDATE recording_rule_hits SET schedule_id = ? WHERE schedule_id = ?').run(into.id, b.id);
+    db.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(b.id);
+}
+
 /**
  * The pending bookings, and what a viewer cancelled of a rule's, so it is not booked again on the new channel. One already
- * set to record there is that airing: one booking is left, with the longer buffers, and a viewer's own stays a viewer's. What
+ * set to record there for the same airing (`sameAiring`) is left as the one. What
  * a series rule has acted on follows its channel too (recording_rule_hits names it `air:<provider>:<channel>|<time>`).
  */
 function moveBookings(db: Db, fromId: number, { toId, itemOf }: Pick<Listed, 'toId' | 'itemOf'>, mapping: Map<string, string>): number {
     if (!tableExists(db, 'scheduled_recordings')) return 0;
-    interface Booking { id: number; k: string; status: string; title: string; start: number; pre: number; post: number; rule_id: number | null; created_by: number | null; sport_game_id: string | null; cancelling: number | null }
     const update = db.prepare('UPDATE scheduled_recordings SET source_id = ?, channel_stable_id = ?, channel_item_id = ? WHERE id = ?');
-    const twin = db.prepare<unknown[], { id: number }>(`SELECT id FROM scheduled_recordings WHERE source_id = ? AND COALESCE(channel_stable_id, channel_item_id) = ? AND id <> ?
-        AND status IN ('scheduled', 'waiting', 'recording') AND COALESCE(cancelling, 0) = 0
-        AND (program_start = ? OR (ABS(program_start - ?) <= ${SAME_AIRING_MS} AND lower(trim(title)) = lower(trim(?)))) ORDER BY ABS(program_start - ?), id LIMIT 1`);
     let n = 0;
-    for (const b of db.prepare<[number, number], Booking>(`SELECT id, COALESCE(channel_stable_id, channel_item_id) AS k, status, title, program_start AS start, pre_buffer_min AS pre, post_buffer_min AS post,
-            rule_id, created_by, sport_game_id, cancelling FROM scheduled_recordings
-            WHERE source_id = ? AND (status IN ('scheduled', 'waiting') OR (status = 'cancelled' AND rule_id IS NOT NULL AND program_end > ?)) ORDER BY id`).all(fromId, Date.now())) {
+    for (const b of bookingsOn(db, "source_id = ? AND (status IN ('scheduled', 'waiting') OR (status = 'cancelled' AND rule_id IS NOT NULL AND program_end > ?))", fromId, Date.now())) {
         const to = mapping.get(b.k);
         if (!to) continue;
-        const same = b.status !== 'cancelled' && !b.cancelling ? twin.get(toId, to, b.id, b.start, b.start, b.title, b.start) : undefined;
-        if (!same) {
-            update.run(toId, to, itemOf.get(to), b.id);
-        } else {
-            db.prepare(`UPDATE scheduled_recordings SET pre_buffer_min = MAX(pre_buffer_min, ?), post_buffer_min = MAX(post_buffer_min, ?), sport_game_id = COALESCE(sport_game_id, ?) WHERE id = ?`).run(b.pre, b.post, b.sport_game_id, same.id);
-            if (b.rule_id === null) db.prepare('UPDATE scheduled_recordings SET rule_id = NULL, created_by = ? WHERE id = ? AND rule_id IS NOT NULL').run(b.created_by, same.id);
-            db.prepare('UPDATE recording_rule_hits SET schedule_id = ? WHERE schedule_id = ?').run(same.id, b.id);
-            db.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(b.id);
-        }
+        const same = b.status === 'cancelled' || b.cancelling ? undefined : sameAiring(b, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting', 'recording')`, toId, to));
+        if (same) merge(db, b, same);
+        else update.run(toId, to, itemOf.get(to), b.id);
         if (b.status !== 'cancelled') n++;
     }
     const own = `air:${fromId}:`;

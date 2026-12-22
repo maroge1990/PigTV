@@ -873,7 +873,7 @@ test('an airing set to record on both providers is one booking after the move, a
     await putFirst(backup);
     await replaced(primary.id);
     assert.deepEqual(bookings(), [
-        { s: backup.id, k: 's9100', title: 'A BOOKING ', status: 'scheduled', rule: null, who: admin.id, pre: 5, post: 20 },
+        { s: backup.id, k: 's9100', title: 'A BOOKING ', status: 'scheduled', rule: null, who: admin.id, pre: 6, post: 20 },
         { s: backup.id, k: 's9100', title: 'Another', status: 'scheduled', rule: 42, who: null, pre: 5, post: 5 }
     ]);
     assert.deepEqual(q('SELECT schedule_id AS id FROM recording_rule_hits WHERE rule_id = 41'), [{ id: twin }]);
@@ -1046,4 +1046,21 @@ test('a match is waited for while a copy of its channel is still shown, and not 
             await clean();
         }
     } finally { playlists['/p.m3u'] = real; }
+});
+
+test('two showings of one programme in a row stay two bookings, and a running recording takes in its airing on the new channel', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    const d = sqlite.getDb(), min = 60e3, now = Math.floor(Date.now() / min) * min;
+    d.prepare('DELETE FROM scheduled_recordings').run();
+    const add = (src, key, title, from, to, status, post) => d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, status, created_at, post_buffer_min)
+        VALUES (?, ?, 'pos_1', ?, 'x', ?, ?, ?, 1, ?)`).run(title, src, key, now + from * min, now + to * min, status, post).lastInsertRowid;
+    const kept = [add(primary.id, 's100', 'News', 60, 70, 'scheduled', 0), add(backup.id, 's9100', 'News', 70, 80, 'scheduled', 0),
+        add(primary.id, 's101', 'Match', -30, 60, 'recording', 5)];
+    add(backup.id, 's9101', 'Match', -25, 65, 'scheduled', 10); // its guide is five minutes later
+    const later = add(backup.id, 's9101', 'Match', 65, 155, 'scheduled', 0);
+    await putFirst(backup);
+    await replaced(primary.id);
+    assert.deepEqual(q('SELECT id, source_id AS s, status, post_buffer_min AS post FROM scheduled_recordings ORDER BY id'), [
+        { id: kept[0], s: backup.id, status: 'scheduled', post: 0 }, { id: kept[1], s: backup.id, status: 'scheduled', post: 0 },
+        { id: kept[2], s: primary.id, status: 'recording', post: 15 }, { id: later, s: backup.id, status: 'scheduled', post: 0 }]);
 });
