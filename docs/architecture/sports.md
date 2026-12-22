@@ -334,8 +334,8 @@ per-account revision settings and revalidated actions. Required Apple gates/revi
    the NFL page passes every team it knows, so a title naming a team on a bye joins no game; Cricket passes each
    match's own league, so a women's match never takes the men's programme, and keeps only the airings of the day it shows (the join takes a Test's every day). F1 has no two sides, so its page
    matches by session name and airing time, and refuses a title naming another Grand Prix's place (`sportsClassify.f1OtherPlace`: a place list and the season's
-   calendar). Cricket sides' nicknames (`sportsDashboard.withNicknames`) are added for the pages' guide joins (front, C-I
-   overrun, Cricket page), never for a recording rule's.
+   calendar). The pages' guide joins (`sportsDashboard.matchForPages`: front, C-I overrun, the sport pages) add cricket
+   sides' nicknames and drop a title's closing "Day 5"; a recording rule's join does neither.
 3. Allow one game to join many broadcasts and one long cricket broadcast to cover appropriate daily sessions;
    deduplicate guide-backed and catalog-backed cards without merging unrelated doubleheaders/legs/sessions. Changes
    to guide matching must preserve existing classification tests and future league/team view behavior.

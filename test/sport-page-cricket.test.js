@@ -256,6 +256,17 @@ test('nickname-only listings join on the Sport front as on the Cricket page; a r
     assert.deepEqual([...page].map(([id, on]) => [id, on.map(c => c.id)]).sort(), [['bbl', ['nick']], ['ferns', ['ferns']], ['tour', ['caps']]]);
 });
 
+// Codex round 2 (medium): only the Cricket page read a title ending in the Test's day.
+test('a title ending in the Test day joins on every page\'s join, giving back the guide\'s own event', () => {
+    const dashboard = require('../server/services/sportsDashboard.mts');
+    const games = [{ id: 'tour', league: 'Cricket', start: DAY5.start, format: 'test', competitors: ['South Africa', 'New Zealand'].map(name => ({ name, aliases: [name] })) }];
+    const event = { id: 'd5', league: 'Cricket', kind: 'event', title: 'Test Cricket: South Africa v Blackcaps, Day 5', aliases: [], ...DAY5, channels: [{ sourceId: 8, id: 'd5' }] };
+    assert.equal(dashboard.matchForPages(games, [event]).get('tour')[0], event, 'the front and C-I overrun');
+    const airing = { id: 'tour', league: 'Cricket', teams: ['South Africa', 'New Zealand'], aliases: [['South Africa'], ['New Zealand']], format: 'test', matchStart: DAY5.start, ...DAY5, inPlay: false };
+    assert.deepEqual(cricket.channelsForMatches([airing], [event]).get('tour').map(c => c.id), ['d5'], 'the Cricket page');
+    assert.deepEqual(dashboard.matchBroadcasts(games, [event]).get('tour'), [], 'a recording rule\'s join is as before');
+});
+
 // The route, its flag and its auth, in a sandbox (the database opens in it).
 test('GET /api/sports/pages/cricket: 401 signed out, the page signed in, /api/info advertises it', async (t) => {
     const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-cricket-'));

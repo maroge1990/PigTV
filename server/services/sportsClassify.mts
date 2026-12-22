@@ -877,6 +877,8 @@ const f1PlaceWords = (location: string[]) => unsponsored(placeWords(location));
 // The F1 page's refusals only, never a join: places F1_PLACES leaves out (two races in a country, or a new venue)
 const F1_PAGE_PLACES = [...F1_PLACES, ['miami'], ['spain', 'spanish grand prix', 'spanish gp', 'espana', 'madrid', 'madring'],
     ['barcelona', 'catalunya', 'catalonia'], ['emilia romagna', 'imola'], ['portugal', 'portuguese', 'portimao']];
+// the groups that are a country with a second race ("united states" is also Austin's own name)
+const F1_SHARED = ['united states', 'italy', 'spain'].map(name => F1_PAGE_PLACES.findIndex(g => g.includes(name)));
 /**
  * The F1 page: `title` names a Grand Prix place that is not the weekend's (`grandPrix`): a known place, or another race
  * of the season's calendar (`season`, its titles). One naming no place is not another's.
@@ -885,6 +887,8 @@ function f1OtherPlace(grandPrix: string | null | undefined, title: unknown, seas
     if (!grandPrix) return false;
     const groups = (text: unknown) => placeGroups(f1PlaceWords(normText(text).split(' ')), F1_PAGE_PLACES);
     const ours = groups(grandPrix), said = groups(title);
+    // a venue decides over the country it shares with another race ("United States Miami GP" is Miami's)
+    if (said.size > 1) for (const i of F1_SHARED) said.delete(i);
     if (said.size) return ![...said].some(g => ours.has(g));
     const at = (text: unknown) => parseTitle(text).location, location = at(title);
     return !placeJoin('F1', at(grandPrix), location) && season.some(race => placeJoin('F1', at(race), location));

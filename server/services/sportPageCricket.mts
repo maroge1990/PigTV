@@ -23,7 +23,6 @@
 import { createPageCache } from './sportPageCache.mts';
 import * as espn from './sportsFixturesEspn.mts';
 import * as sportPageLeague from './sportPageLeague.mts';
-import * as sportsDashboard from './sportsDashboard.mts';
 import { espnState, edgeKey } from './espnState.mts';
 import { OTHER_CRICKET } from './sportCatalog.mts'; // #230
 import * as sportCatalog from './sportCatalog.mts';
@@ -483,15 +482,11 @@ function ttlOf(value: { lead?: Lead | null; others?: OtherMatch[] } | null | und
 /**
  * C-I channels for each airing, by the join every surface uses (sportPageLeague.channelsForGames): an event of the match's
  * own league naming both its teams. That join takes a Test's every day; only the events overlapping this day's window stay.
- * A day label closing a title ("South Africa v Australia, Day 5") would be read as part of the second team's name.
  */
-const DAY_LABEL_RE = /,?\s+day\s+\d+(?:,?\s+session\s+\d+)?\s*$/i;
 function channelsForMatches(airings: Airing[], events: Raw[] | null | undefined, { now, observedAt }: { now?: number; observedAt?: number } = {}) {
-    const bare = (title: unknown) => String(title || '').replace(DAY_LABEL_RE, '');
     const games = airings.map(a => ({ id: a.id, league: a.league, start: a.matchStart, format: a.format, status: a.inPlay ? 'live' : 'scheduled',
         competitors: a.aliases.map((aliases, i) => ({ name: a.teams[i], aliases })), day: a }));
-    return sportPageLeague.channelsForGames(sportsDashboard.withNicknames(games),
-        (events || []).map(e => ({ ...e, title: bare(e.title), aliases: (e.aliases || []).map(bare) })), { now, observedAt, airs: ({ day }, e) => e.start < day.end && e.end > day.start });
+    return sportPageLeague.channelsForGames(games, events, { now, observedAt, airs: ({ day }, e) => e.start < day.end && e.end > day.start });
 }
 
 /**

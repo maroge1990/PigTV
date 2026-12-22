@@ -616,9 +616,9 @@ function followingOf(teams: Record<string, Team | undefined> | null | undefined,
 function channelsForGames<G extends JoinCandidate & { status?: string }>(joinGames: G[], events: Raw[] | null | undefined, { now, observedAt, known, airs = () => true }: {
     now?: number | undefined; observedAt?: number | undefined; known?: JoinCandidate[]; airs?: (game: G, event: GuideEvent, channel: GuideChannel) => boolean;
 } = {}) {
-    const { matchBroadcasts } = sportsDashboard;
+    const { matchForPages } = sportsDashboard;
     const out = new Map<string, Raw[]>();
-    const matched = matchBroadcasts(joinGames, (events || []) as GuideEvent[], undefined, undefined, undefined, known);
+    const matched = matchForPages(joinGames, (events || []) as GuideEvent[], undefined, undefined, undefined, known);
     for (const g of joinGames) {
         const seen = new Set<string>();
         const list: Raw[] = [];

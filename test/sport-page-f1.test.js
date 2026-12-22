@@ -148,6 +148,11 @@ test('a place outside the one-weekend list is still another race: Miami, Spain, 
     assert.deepEqual(got(['Miami GP · Qualifying', 'Formula 1: Qualifying'], 'Mexico City Grand Prix'), ['Formula 1: Qualifying']);
     assert.deepEqual(got(['Formula 1 : Spain Race - Qualifying', 'F1: Miami Grand Prix', 'F1: Barcelona GP Qualifying', 'F1: Australian GP Qualifying'],
         'Australian Grand Prix'), ['F1: Australian GP Qualifying']);
+    // Codex round 2 (high): a venue decides over the country it shares with another race
+    assert.deepEqual(got(['United States Miami GP · Qualifying', 'F1: United States GP Qualifying', 'F1: Qualifying'], 'United States Grand Prix'),
+        ['F1: United States GP Qualifying', 'F1: Qualifying']);
+    assert.deepEqual(got(['United States Miami GP · Qualifying', 'F1: United States Las Vegas GP Qualifying'], 'Miami Grand Prix'), ['United States Miami GP · Qualifying']);
+    assert.deepEqual(got(['Formula 1: Spain Barcelona GP Qualifying'], 'Spanish Grand Prix'), []);
     // a weekend keeps its own name, listed or not
     assert.deepEqual(got(['F1: Miami GP Qualifying'], 'Miami Grand Prix'), ['F1: Miami GP Qualifying']);
     assert.deepEqual(got(['Formula 1 : Spain Race - Qualifying'], 'Spanish Grand Prix'), ['Formula 1 : Spain Race - Qualifying']);
