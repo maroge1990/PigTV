@@ -1,16 +1,16 @@
 const { test, mock, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { createDocument, FakeEvent } = require('./helpers/fakeDom');
 const { loadApi } = require('./helpers/webApi');
+const { webSource } = require('./helpers/webSource');
 
 // #276 review (Codex high, Opus M2/M3, rig keyboard pass): UI.undoable is the one place a change waits for its Undo
 // notice. Each waiting change is sent exactly once: when the notice ends without Undo, or at once, with keepalive, when
 // the page goes (pagehide), the tab is hidden, or before sign-out; never after Undo. Focus never falls to the page.
-const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const read = (f) => webSource(path.relative('public', f));
 
 afterEach(() => mock.timers.reset());
 

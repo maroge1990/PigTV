@@ -34,10 +34,10 @@ export interface Router {
     quarantine(providerId: number | undefined, channelKey: string | null | undefined, now?: number, ms?: number): void;
 }
 interface IngestAsk { pool: string; url: string; channelKey: string | null; userAgent: string; providerId: number | null; purpose: string;
-    channel: string | null; providerName: string | null; channelRef: Candidate['channelRef'] | null }
+    channel: string | null; providerName: string | null; channelRef: Candidate['channelRef'] | null; schedule: ScheduledRow | null; joinOnly: number | null }
 /** The shared ingest (ingest.js), as the recordings use it. */
 export interface Ingest {
-    enabled(settings: Settings): boolean; keyOf(pool: string, url: string): string; liveFor(pool: string, url: string): unknown;
+    enabled(settings: Settings): boolean; keyOf(pool: string, url: string): string; liveFor(pool: string, url: string): unknown; openId(key: string): number | null;
     subscribe(ask: IngestAsk): Promise<Feed>;
 }
 const coordinator = streamCoordinator as unknown as Coordinator;
@@ -60,7 +60,8 @@ export interface Feed extends Readable { bytesOut: number; endReason: string | n
 /** R11: a provider connection held for a start (streamCoordinator.takeLease); only the coordinator looks inside. */
 export type Lease = object;
 export interface Verdict { allowed: boolean; reason: string; lease?: Lease | null }
-export interface Choice { route: Route | null; index: number; verdict: Verdict }
+/** `joinId`: let in, with no lease, to join this open feed (ingest id) and nothing else. */
+export interface Choice { route: Route | null; index: number; verdict: Verdict; joinId?: number | null }
 
 /**
  * The identity (stable_id) of the channel a caller named, accepting the composite id the web app sends and the
@@ -182,12 +183,13 @@ function recordingWouldUse(route: Route | null, c: Candidate | null, settings: S
  * candidate's stream, or null for today's path (the switch is off, or the ingest was refused:
  * not MPEG-TS, or the first connection failed - the usual path then meets the same answer).
  */
-async function feedFor(settings: Settings, candidate: Candidate, route: Route | null = null): Promise<Feed | null> {
+async function feedFor(settings: Settings, candidate: Candidate, route: Route | null, schedule: ScheduledRow, joinOnly: number | null = null): Promise<Feed | null> {
     if (!ingest.enabled(settings) || !candidate || !/^https?:/i.test(String(candidate.url || ''))) return null;
     try {
         const feed = await ingest.subscribe({ pool: coordinator.poolOf(candidate.providerId), url: candidate.url, channelKey: candidate.channelKey ?? null,
             userAgent: getUserAgent(settings), providerId: candidate.providerId ?? null, purpose: 'recording',
-            channel: candidate.channelName ?? null, providerName: candidate.providerName ?? null, channelRef: candidate.channelRef ?? null });
+            channel: candidate.channelName ?? null, providerName: candidate.providerName ?? null, channelRef: candidate.channelRef ?? null,
+            schedule, joinOnly });
         // #324 (Codex high): a looping feed is ended for this recording only when it would move to that candidate.
         feed.loopFilter = (c) => recordingWouldUse(route, c, settings);
         return feed;
@@ -219,7 +221,8 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
         // #137: a recording that may only join a running recording's ingest gets that candidate, not the first live one.
         const promised = joinKey ? route.candidates.findIndex(c => liveIngestFor(c) && ingestKeyOf(c) === joinKey) : -1;
         const joinAt = promised >= 0 ? promised : route.candidates.findIndex(c => liveIngestFor(c));
-        if (joinAt >= 0) return { route, index: joinAt, verdict: { allowed: true, reason: 'It joins a shared connection already open', lease: null } };
+        if (joinAt >= 0) return { route, index: joinAt, joinId: ingest.openId(ingestKeyOf(route.candidates[joinAt]!)!),
+            verdict: { allowed: true, reason: 'It joins a shared connection already open', lease: null } };
     }
     if (!route.multi) {
         return { route, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, schedule.source_id) };
@@ -230,17 +233,19 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     }
     // Free: requestForRecording is still called, for its reclaim of abandoned streams in
     // that pool. It can only say no when the pool is one live viewer plus abandoned
-    // streams at a limit above 1 - there is a free connection (canRecordFreely), so the
-    // recording goes ahead without a prompt either way.
+    // streams at a limit above 1 (there is a free connection, so the recording goes ahead
+    // without a prompt either way), or when nothing it released came free.
     const verdict = await coordinator.requestForRecording(schedule, settings, route.candidates[index]!.providerId);
+    // R11: the lease on the connection (requestForRecording took it when it allowed). When it said no, a connection may be
+    // free all the same: counted again now, as what it released may have left a feed open for another recording.
+    const providerId = route.candidates[index]!.providerId;
+    const lease = verdict.lease || (coordinator.canRecordFreely(providerId, settings) ? coordinator.takeLease(providerId, 'recording', { schedule }) : null);
+    if (!lease) return { route, index, verdict };
     if (!verdict.allowed) coordinator.clearPrompt(schedule.id);
     if (index > 0) {
         console.log(`[Recordings] Schedule #${schedule.id} records on ${route.candidates[index]!.providerName}: ` +
             `${route.candidates[0]!.providerName} has no free connection`);
     }
-    // R11: the lease on the connection (requestForRecording took it when it allowed; when it
-    // said no, a connection is free all the same - canRecordFreely - so take one now).
-    const lease = verdict.lease || coordinator.takeLease(route.candidates[index]!.providerId, 'recording', { schedule });
     return { route, index, verdict: { allowed: true, reason: verdict.allowed ? verdict.reason : 'A provider connection is free', lease } };
 }
 

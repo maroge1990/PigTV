@@ -1,9 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // 0121 (W2.1): the web app reads /api/library - the API the Apple client uses -
 // instead of the Xtream-emulation routes (/api/proxy/xtream/...) and the whole-EPG
@@ -13,7 +12,7 @@ const { loadUi } = require('./helpers/webUi');
 
 // Values made inside the vm are from another realm; compare them as plain data.
 const plain = (v) => JSON.parse(JSON.stringify(v));
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 
 const CATEGORIES = [
     { id: 'Sport', sourceId: 1, name: 'Sport', channelCount: 1 },
@@ -277,7 +276,7 @@ test('Codex r7: a delayed Guide favourites answer that lands after a newer Live 
     const routes = { ...libraryRoutes, 'GET /api/library/categories': () => CATEGORIES,
         'GET /api/library/guide': () => ({ channels: [{ ...row(5, 'pos_5', 'Channel 5', 'News'), programmes: [] }], nextCursor: null }) };
     const { list, context } = channelList(routes, {});
-    vm.runInContext(js('components/EpgGuide.js'), context);
+    vm.runInContext(webSource('js/components/EpgGuide.js'), context);
     await list.loadChannels();
     // the server's favourites answered when the test says, in the order asked
     context.API.library.favourites = () => new Promise(res => answers.push(res));

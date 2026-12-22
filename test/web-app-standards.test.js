@@ -6,9 +6,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { webSource } = require('./helpers/webSource');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
-const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
+const read = (f) => webSource(f);
 const noComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
 /** Every rule of a stylesheet as { media, selectors, body } (nested @media/@supports walked, other at-rules skipped). */
@@ -181,7 +182,7 @@ test('rule 26: Live TV says which channel plays with aria-current (no tint); the
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
     b.context.Icons = { favorite: '', favoriteOutline: '' };
-    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
     const ChannelList = vm.runInContext('ChannelList', b.context);
     const cl = Object.create(ChannelList.prototype);
     Object.assign(cl, { favoriteKeys: new Set(), channels: [] });
@@ -231,7 +232,7 @@ const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - 
 const over = (fg, alpha, bg) => fg.map((c, i) => Math.round(c * alpha + bg[i] * (1 - alpha)));
 
 test('Codex 4: the player Live words use a media live colour that is >= 4.5:1 on the player scrim in both appearances', () => {
-    const css = read('css/main.css');
+    const css = webSource('css/main.css');
     const root = css.slice(css.indexOf('\n:root {'), css.indexOf('\n}', css.indexOf('\n:root {')));
     const light = css.slice(css.indexOf('\n[data-theme="light"] {'), css.indexOf('\n}', css.indexOf('\n[data-theme="light"] {')));
     const text = (root.match(/--media-live-text: (#[0-9A-Fa-f]{6});/) || [])[1];
@@ -255,7 +256,7 @@ test('Codex 3: Go to live words, accessible name and style come from one state; 
     const context = vm.createContext({ document, console: { log() {}, warn() {}, error() {} }, navigator: { userAgent: '' },
         localStorage: { getItem: () => null, setItem() {} }, setTimeout: () => 0, clearTimeout() {}, addEventListener() {} });
     context.window = context;
-    vm.runInContext(read('js/components/VideoPlayer.js'), context);
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
     const player = Object.create(vm.runInContext('VideoPlayer', context).prototype);
     const show = (latency) => {
         player.getLiveLatency = () => latency; player.updateLiveButton();
@@ -276,7 +277,7 @@ test('Codex 9: the playing glyph and aria-current follow the player, on one row:
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
     vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
-    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
     const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' }, nine = { sourceId: 1, stableId: 's9', id: '9', name: 'Nine', groupTitle: 'News' };
@@ -308,7 +309,7 @@ test('Codex 9: the playing glyph and aria-current follow the player, on one row:
     cl.render();
     assert.equal(count(/aria-current|is-playing/g), 0, 'stopped: none');
     // the player tells the list: play() and stop() call setPlaying
-    const player = read('js/components/VideoPlayer.js');
+    const player = webSource('js/components/VideoPlayer.js');
     assert.match(player, /this\._playing = true;[\s\S]{0,200}this\._watchGeneration = this\._playGeneration;/, 'r4: armed at the source');
     assert.match(player, /publishPlaying\(\) \{[\s\S]{0,200}channelList\?\.setPlaying\?\.\(this\.currentChannel\)/, 'published when the media plays');
     assert.match(player, /this\._playing = false;\s*window\.app\?\.channelList\?\.setPlaying\?\.\(null\)/);
@@ -327,7 +328,7 @@ test('Codex 9 (sign-off): the playing mark goes on a row that shows: Favourites 
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
     vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
-    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
     const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
@@ -366,7 +367,7 @@ test('Codex 3 (sign-off): Live needs an established live edge: hls.js startup (l
     const context = vm.createContext({ document, console: { log() {}, warn() {}, error() {} }, navigator: { userAgent: '' },
         localStorage: { getItem: () => null, setItem() {} }, setTimeout: () => 0, clearTimeout() {}, addEventListener() {} });
     context.window = context;
-    vm.runInContext(read('js/components/VideoPlayer.js'), context);
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
     const player = Object.create(vm.runInContext('VideoPlayer', context).prototype);
     const range = (end) => (end === null ? { length: 0, end() { throw new Error('empty'); } } : { length: 1, end: () => end });
     const state = (hls, end, currentTime = 0) => { player.hls = hls; player.video = { seekable: range(end), currentTime }; player.updateLiveButton(); return btn.getAttribute('data-live-state'); };
@@ -388,11 +389,11 @@ test('Codex 3 (sign-off): Live needs an established live edge: hls.js startup (l
     player.resetLiveEdge();
     assert.equal(btn.getAttribute('data-live-state'), 'unknown');
     assert.ok(!btn.classList.contains('at-live'));
-    assert.match(read('js/components/VideoPlayer.js'), /this\.currentStreamUrl = streamUrl;\s*this\.resetLiveEdge\(\);/, 'play() resets it as it starts');
+    assert.match(webSource('js/components/VideoPlayer.js'), /this\.currentStreamUrl = streamUrl;\s*this\.resetLiveEdge\(\);/, 'play() resets it as it starts');
 });
 
 test('Codex 4 (sign-off): the Go to live words sit on a solid dark backing (and hover), >= 4.5:1 whatever the frame', () => {
-    const css = read('css/main.css');
+    const css = webSource('css/main.css');
     const root = css.slice(css.indexOf('\n:root {'), css.indexOf('\n}', css.indexOf('\n:root {')));
     const tok = (n) => (root.match(new RegExp(`--${n}: (#[0-9A-Fa-f]{6});`)) || [])[1];
     assert.deepEqual(decl(body('main', '#btn-go-live'), 'background'), ['var(--media-control-backing)']);
@@ -411,7 +412,7 @@ test('Codex r2: the playing mark follows the stable identity when a refresh give
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
     vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
-    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
     Object.assign(cl, { favoriteKeys: new Set(), favoriteRows: [], renderedChannels: [], categories: [], collapsedGroups: new Set(),
@@ -454,7 +455,7 @@ test('Codex r3: unfavouriting (and the rollback) while playing keeps the render 
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
     vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
-    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
     seedFavourites(b, [{ sourceId: 1, stableId: 's7', id: '7' }]); // Codex r6: the shared favourites
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
@@ -502,7 +503,7 @@ function playerHarness(app) {
         API: { withStreamToken: (u) => u } });
     context.window = context;
     context.app = app;
-    vm.runInContext(read('js/components/VideoPlayer.js'), context);
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
     const player = Object.create(vm.runInContext('VideoPlayer', context).prototype);
     return { player, context, document };
 }
@@ -527,7 +528,7 @@ test('Codex r4: Watching is published when the media plays (this play only), not
     player.stop = () => calls.push(['stop']);
     player.userStop();
     assert.deepEqual(calls.slice(1), [['stop'], ['ended']]);
-    const src = read('js/components/VideoPlayer.js');
+    const src = webSource('js/components/VideoPlayer.js');
     assert.match(src, /btnStop\?\.addEventListener\('click', \(e\) => \{\s*e\.stopPropagation\(\);\s*this\.userStop\(\);/);
     assert.match(src, /stop\?\.addEventListener\('click', \(\) => this\.userStop\(\)\);/);
 });
@@ -536,7 +537,7 @@ test('Codex r4: PageUp / PageDown (and track keys) step channels while a games s
     const vm = require('node:vm');
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
-    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     const seven = { id: '7', sourceId: 1 }, nine = { id: '9', sourceId: 1 };
     const did = [];
@@ -557,7 +558,7 @@ test('Codex r4: overlapping favourite changes: a stale failure does not roll bac
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
     vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
-    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
     seedFavourites(b, [{ sourceId: 1, stableId: 's7', id: '7' }]); // Codex r6: the shared favourites
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     cl.container = b.document.createElement('div');
@@ -595,9 +596,9 @@ function favList({ library = null } = {}) {
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
     vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
-    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
     seedFavourites(b, [{ sourceId: 1, stableId: 's7', id: '7' }]); // Codex r6: the shared favourites
-    vm.runInContext(js('components/EpgGuide.js'), b.context);
+    vm.runInContext(webSource('js/components/EpgGuide.js'), b.context);
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     cl.container = b.document.createElement('div');
     const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
@@ -704,7 +705,7 @@ test('Codex r8: the Favourites group matches a row with an identity only by it (
     const vm = require('node:vm');
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
-    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     // the favourites snapshot says A at pos_1; the lineup now has B at pos_1 and A at pos_2; L (no identity) at pos_5
     cl.channels = [{ sourceId: 1, stableId: 'sB', id: 'pos_1', name: 'B', number: 1 }, { sourceId: 1, stableId: 'sA', id: 'pos_2', name: 'A', number: 2 },

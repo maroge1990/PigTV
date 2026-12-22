@@ -1,0 +1,325 @@
+/* Favourite stars, control sizes, Status, users and the admin tables. One piece of the shared stylesheet: main.css and its pieces are one cascade, in the order index.html links them. */
+/* =====================================================
+   Favourites
+   ===================================================== */
+
+/* Favorites Button */
+/* Favorites Button Base */
+.favorite-btn {
+  background: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-lg);
+  opacity: 0;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+  z-index: 5;
+  padding: 0;
+}
+
+/* Channel List Favorites */
+.channel-item .favorite-btn {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-lg);
+  opacity: 0;
+  /* Hide by default in list until hover or active */
+  margin-left: var(--space-xs);
+}
+
+.channel-item:hover .favorite-btn,
+.channel-item .favorite-btn.active {
+  opacity: 1;
+}
+
+.favorite-btn:hover {
+  transform: scale(1.1);
+}
+
+.favorite-btn.active {
+  /* Review F8: a favourite is the accent role, as on the Apple client; red (danger) is for errors.
+     The text accent: readable on the light theme's surfaces as well as the dark. */
+  color: var(--color-accent-text);
+}
+
+/* Filter Button Active State */
+.btn-ghost.active {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+/* =====================================================
+   Controls and icons
+   ===================================================== */
+/* Unified Control Sizing */
+.guide-controls .source-select {
+  min-width: 150px;
+}
+
+.guide-controls .search-wrapper {
+  width: 220px;
+}
+
+/* Icons */
+.icon {
+  width: 1.25em;
+  height: 1.25em;
+  display: inline-block;
+  vertical-align: middle;
+  fill: currentColor;
+}
+
+.nav-link .icon {
+  width: 1.5em;
+  height: 1.5em;
+}
+
+/* User Management Styles */
+.user-list-container {
+  margin: var(--space-lg) 0;
+  overflow-x: auto;
+}
+
+/* Status page (0124) */
+
+.status-section h4 {
+  margin: var(--space-md) 0 var(--space-sm);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.status-table td {
+  font-size: var(--text-sm);
+  vertical-align: top;
+}
+
+.status-event {
+  font-weight: 600;
+}
+
+.status-failure {
+  color: var(--color-error-text);
+}
+
+/* D-85 (S1, Q6 A): live on an admin screen too is a red dot and red text. */
+.status-live {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--color-error-text);
+}
+
+/* D-85 (S1): the one live dot (red; its word beside it in --color-error-text). */
+.live-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-error);
+}
+
+/* #268: the player's "Sound out of step" mark in Recent plays */
+.status-av-desync {
+  color: var(--color-warning-text);
+}
+
+/* 0157: the recordings-folder warning banner */
+.status-warning {
+  border-left: 3px solid var(--color-warning);
+}
+
+.status-warning h3 {
+  color: var(--color-warning-text);
+}
+
+/* 0147: EPG categories panel (collapsed list) */
+.status-epg-categories summary {
+  cursor: pointer;
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+/* Channel numbers (Settings, 0123) */
+.lineup-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-md) 0;
+}
+
+.lineup-toolbar .search-wrapper {
+  flex: 1;
+  min-width: 200px;
+  max-width: 360px;
+}
+
+.lineup-status {
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+.lineup-status.error {
+  color: var(--color-error-text);
+}
+
+.lineup-table-container {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.lineup-number-input {
+  width: 6em;
+  font-variant-numeric: tabular-nums;
+}
+
+.lineup-table tr.changed td {
+  background: var(--color-accent-dim);
+}
+
+/* EPG matching (Settings, 0134) */
+.epg-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.epg-candidate {
+  font-size: var(--text-sm);
+  padding: var(--space-2xs) var(--space-sm);
+}
+
+/* Settings → Sports (0149): follow-list chips and the preview's channel lists */
+.sports-chips {
+  margin: var(--space-sm) 0;
+}
+
+.sports-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  cursor: default;
+}
+
+.sports-channel-list {
+  margin: var(--space-xs) 0 0;
+  padding-left: 1.2em;
+  font-size: var(--text-sm);
+}
+
+.sports-event-row summary {
+  cursor: pointer;
+}
+
+/* 0151: the preview grouped by kind */
+.sports-kind-row th {
+  text-align: left;
+  padding-top: var(--space-md);
+}
+
+.sports-kind-toggle {
+  background: none;
+  border: none;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  padding: 0;
+}
+
+.sports-aliases summary {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.epg-candidate .epg-score {
+  color: var(--color-text-muted);
+  margin-left: var(--space-xs);
+}
+
+.epg-search-panel {
+  margin: var(--space-sm) 0 var(--space-md);
+}
+
+.epg-match-row.selected td {
+  background: var(--color-accent-dim);
+}
+
+.user-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.user-table thead {
+  background: var(--color-bg-tertiary);
+}
+
+/* Text-size exception (Mark, 11 Nov 2026; docs/DESIGN.md): the admin tables (backup links, users, channel numbers,
+   guide matching, the sport preview, Status) are one step denser at 14 px: these two rules, .status-table td,
+   .links-table td and #links-summary's cells. */
+.user-table th {
+  font-size: var(--text-sm);
+  padding: var(--space-md);
+  text-align: left;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.user-table td {
+  font-size: var(--text-sm);
+  padding: var(--space-md);
+  color: var(--color-text-secondary);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.user-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.user-table tbody tr:hover {
+  background: var(--color-bg-tertiary);
+}
+
+.user-table .btn {
+  padding: var(--space-xs) var(--space-sm);
+  margin: 0 var(--space-xs);
+  font-size: var(--text-md);
+}
+
+.add-user-section {
+  margin-top: var(--space-2xl);
+  padding: var(--space-lg);
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-md);
+}
+
+.user-form {
+  display: grid;
+  gap: var(--space-md);
+  max-width: 500px;
+}
+
+.form-group {
+  margin-bottom: var(--space-md);
+  display: flex;
+  flex-direction: column;
+}
+
+.form-group label {
+  display: block;
+  font-size: var(--text-md);
+  margin-bottom: var(--space-xs);
+  color: var(--color-text-primary);
+  font-weight: 500;
+}

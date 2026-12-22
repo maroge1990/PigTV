@@ -3,12 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { webSource } = require('./helpers/webSource');
 
 // #64: one way to make a signed-in request. Before, there were four: API.request, API.streamFetch, a hand-built
 // Authorization header on six raw fetches in VideoPlayer.js, and another two in app.js (the sign-in check and
 // sign-out). Now API.authFetch (api.js) is the one place the header is made; everything else goes through it.
 const PUBLIC = path.join(__dirname, '../public');
-const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
+const read = (f) => webSource(f);
 const walk = (dir) => fs.readdirSync(path.join(PUBLIC, dir), { withFileTypes: true }).flatMap((d) => {
     const rel = `${dir}/${d.name}`;
     return d.isDirectory() ? (d.name === 'vendor' ? [] : walk(rel)) : d.name.endsWith('.js') ? [rel] : [];
@@ -26,6 +27,22 @@ test('only api.js builds the sign-in header or calls fetch for /api (the version
     }
     assert.deepEqual(hits, []);
     assert.doesNotMatch(read('js/api.js'), /streamFetch/, 'one name for it');
+});
+
+test('no page writes the address of a request itself: each is a named call in api.js', () => {
+    const hits = [];
+    for (const f of walk('js').filter((f) => f !== 'js/api.js')) {
+        fs.readFileSync(path.join(PUBLIC, f), 'utf8').split('\n').forEach((line, i) => { if (/\bAPI\.request\(/.test(line)) hits.push(`${f}:${i + 1} ${line.trim()}`); });
+    }
+    assert.deepEqual(hits, []);
+});
+
+test('every named call is used by some page', () => {
+    const { ctx } = context();
+    const pages = ['index.html', ...walk('js')].map((f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8')).join('\n');
+    const names = Object.entries(vm.runInContext('API', ctx)).flatMap(([group, calls]) => (typeof calls === 'object' ? Object.keys(calls).map((c) => `${group}.${c}`) : []));
+    assert.ok(names.length > 60, `${names.length} calls`);
+    assert.deepEqual(names.filter((n) => !new RegExp(`\\bAPI\\.${n.replace('.', '\\.')}\\b`).test(pages)), []);
 });
 
 function context(extra = {}) {
@@ -65,7 +82,7 @@ test('the player gives a session back through API.authFetch, with keepalive on p
         API: { authFetch: (url, init = {}) => { via.push([url, init.method, init.keepalive]); return Promise.resolve({ ok: true, status: 200, json: async () => ({}) }); } }
     });
     ctx.window = ctx;
-    vm.runInContext(read('js/components/VideoPlayer.js'), ctx);
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), ctx);
     const player = Object.create(vm.runInContext('VideoPlayer', ctx).prototype);
     player.currentSessionId = 'abc';
     await player.stopTranscodeSession({ keepalive: true });

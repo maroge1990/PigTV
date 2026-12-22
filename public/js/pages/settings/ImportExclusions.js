@@ -1,8 +1,12 @@
 /**
  * Settings › Providers › Groups never imported (R8, pilot).
- * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
+ * A panel of its own, made by SettingsPage (pages/Settings.js) as `importExclusions`; `page` is that page (#64).
  */
-Object.assign(SettingsPage.prototype, {
+class ImportExclusionSettings {
+    constructor(page) {
+        this.page = page;
+    }
+
     /** R8 (pilot): the provider picker and its groups, with what each holds or skipped. */
     async loadImportExclusions() {
         const select = document.getElementById('import-exclusions-provider');
@@ -22,7 +26,7 @@ Object.assign(SettingsPage.prototype, {
             console.error('Failed to load import exclusions:', err);
             UI.setState(document.getElementById('import-exclusions-list'), 'error', 'The providers could not be loaded.', { run: () => this.loadImportExclusions() });
         }
-    },
+    }
 
     async renderImportExclusions(sourceId) {
         const list = document.getElementById('import-exclusions-list');
@@ -44,7 +48,7 @@ Object.assign(SettingsPage.prototype, {
             console.error('Import exclusion groups failed to load:', err);
             UI.setState(list, 'error', 'The groups could not be loaded.', { run: () => this.renderImportExclusions(sourceId) });
         }
-    },
+    }
 
     async saveImportExclusions() {
         const select = document.getElementById('import-exclusions-provider');
@@ -56,5 +60,5 @@ Object.assign(SettingsPage.prototype, {
         } catch (err) {
             if (status) status.textContent = UI.errorText(err, 'The excluded groups were not saved.');
         }
-    },
-});
+    }
+}

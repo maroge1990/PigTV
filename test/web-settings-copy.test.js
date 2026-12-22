@@ -1,11 +1,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // #65 (0360): settings that misled or set traps. The page's own text, read from the files the browser loads.
-const read = (f) => fs.readFileSync(path.join(__dirname, '../public', f), 'utf8');
+const read = (f) => webSource(f);
 
 test('the encode-only options say they apply only when PigTV re-encodes', () => {
     const html = read('index.html');
@@ -29,5 +28,5 @@ test('deleting a provider says it removes favourites, numbers and scheduled reco
 test('a renewal switch that cannot run is unticked and saved off, as the standby is', () => {
     const js = settingsSource();
     assert.match(js, /if \(renewal\.disabled && renewal\.checked\) \{\s*renewal\.checked = false;\s*await saveOff\('ingestReconnectRenewal'\)/);
-    assert.match(js, /const saveOff = \(key\) => this\.saveOnChange\(\{ key, value: false, saved: true, save: \(v\) => API\.settings\.update\(\{ \[key\]: v \}\)/);
+    assert.match(js, /const saveOff = \(key\) => this\.page\.saveOnChange\(\{ key, value: false, saved: true, save: \(v\) => API\.settings\.update\(\{ \[key\]: v \}\)/);
 });

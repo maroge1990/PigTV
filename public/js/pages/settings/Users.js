@@ -1,8 +1,12 @@
 /**
  * Settings › System › Users (admin): add, edit and delete accounts.
- * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
+ * A panel of its own, made by SettingsPage (pages/Settings.js) as `users`; `page` is that page (#64).
  */
-Object.assign(SettingsPage.prototype, {
+class UserSettings {
+    constructor(page) {
+        this.page = page;
+    }
+
     initUserManagement() {
         // User tab visibility is handled in show() method
         // when currentUser is available
@@ -27,7 +31,7 @@ Object.assign(SettingsPage.prototype, {
                 }
             });
         }
-    },
+    }
 
     async loadUsers() {
         const userList = document.getElementById('user-list');
@@ -81,7 +85,7 @@ Object.assign(SettingsPage.prototype, {
             console.error('Error loading users:', err);
             UI.setState(userList, 'error', 'The users could not be loaded.', { run: () => this.loadUsers() }, { colspan: 4 });
         }
-    },
+    }
 
     openEditUserModal(userId) {
         console.log('openEditUserModal called with ID:', userId, 'Type:', typeof userId);
@@ -130,7 +134,7 @@ Object.assign(SettingsPage.prototype, {
             console.error('Error populating modal:', err);
             UI.toast(UI.errorText(err, 'Could not open the edit window.'), { kind: 'error' });
         }
-    },
+    }
 
     setupModalHandlers(modal) {
         const dialog = UI.dialog.attach(modal);
@@ -163,7 +167,7 @@ Object.assign(SettingsPage.prototype, {
 
         this.modalHandlersSetup = true;
         return dialog;
-    },
+    }
 
 
     async deleteUser(userId, username) {
@@ -177,5 +181,5 @@ Object.assign(SettingsPage.prototype, {
         } catch (err) {
             UI.toast(UI.errorText(err, 'Could not delete the user.'), { kind: 'error' });
         }
-    },
-});
+    }
+}

@@ -11,9 +11,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const sport = require('./helpers/sportWeb');
+const { webSource } = require('./helpers/webSource');
 
 const root = path.join(__dirname, '..');
-const js = (f) => fs.readFileSync(path.join(root, 'public/js', f), 'utf8');
+const js = (f) => webSource(`js/${f}`);
 
 const IDS = ['recordings-page-state', 'recorded-section', 'recorded-count', 'recordings-list', 'recorded-foot',
     'scheduled-section', 'scheduled-count', 'scheduled-recordings-list', 'rules-section', 'rules-count', 'rules-sub',
@@ -40,7 +41,7 @@ function recordingsPage(respond) {
     context.window = context;
     loadUi(context);
     vm.runInContext(js('api.js'), context);
-    vm.runInContext(js('pages/RecordingsPage.js'), context);
+    vm.runInContext(webSource('js/pages/RecordingsPage.js'), context);
     const page = new context.RecordingsPage({ recordingsFeed: { latest: [] } });
     const writes = () => calls.filter(c => c[0] !== 'GET').map(c => c.slice(0, 2).join(' '));
     return { context, page, calls, writes, toasts: context.toasts };
@@ -194,10 +195,12 @@ test('no web file sends DELETE /recordings/scheduled/:id except Recent problems\
         if (e.isDirectory()) { if (e.name !== 'vendor') walk(path.join(d, e.name)); } else if (e.name.endsWith('.js')) files.push(path.join(d, e.name));
     } };
     walk(dir);
-    const hits = files.filter(f => /'DELETE',\s*`\/recordings\/scheduled\/\$\{/.test(fs.readFileSync(f, 'utf8')));
-    assert.deepEqual(hits.map(f => path.relative(root, f)), []);
-    const recordings = js('pages/RecordingsPage.js');
+    const hits = files.filter(f => !/api\.js$/.test(f)).flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/deleteScheduled\(|'DELETE',\s*`\/recordings\/scheduled\/\$\{/g)].map(() => f));
+    assert.deepEqual(hits.map(f => path.relative(root, f)), [path.join('public', 'js', 'pages', 'recordings', 'Undo.js')]);
+    const api = fs.readFileSync(path.join(dir, 'api.js'), 'utf8');
+    assert.deepEqual([...api.matchAll(/(\w+): \([^\n]*'DELETE',\s*[`'"]\/recordings\/scheduled\//g)].map(m => m[1]), ['deleteScheduled'], 'one call in api.js sends it, by a name that says so');
+    const recordings = webSource('js/pages/RecordingsPage.js');
     const del = recordings.match(/\n    deleteProblem\(id\) \{([\s\S]*?)\n    \}/);
-    assert.ok(del && del[1].includes('path: `/recordings/scheduled/${id}` })') && !del[1].includes('cancel:'),
+    assert.ok(del && del[1].includes('send: (options) => API.recordings.deleteScheduled(id, options) })') && !del[1].includes('cancel:'),
         'the explicit Delete keeps the DELETE (a defer with no cancel)');
 });

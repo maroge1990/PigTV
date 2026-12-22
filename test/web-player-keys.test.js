@@ -1,11 +1,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const { webSource } = require('./helpers/webSource');
 
 // #320 (2): the player's keys act only while Live TV is the page showing. The real VideoPlayer script, no browser.
-const SOURCE = fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8');
+const SOURCE = webSource('js/components/VideoPlayer.js');
 
 function harness({ page = 'live', documentExtra = {} } = {}) {
     const context = vm.createContext({

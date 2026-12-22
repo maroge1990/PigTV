@@ -5,14 +5,15 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { createDocument, FakeEvent } = require('./helpers/fakeDom');
-const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { newSettingsPage } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // #275: one dialog. UI.dialog is a native <dialog> opened with showModal: Escape (the `cancel` event) and a click on the
 // backdrop close it, focus goes back to what opened it, and it is labelled. The pages' dialogs all open through it.
 // The fake <dialog> (test/helpers/fakeDom.js) proves the wiring, not the browser: not the real Escape key, the backdrop's
 // geometry, focus trapping, inertness of the page behind, scrolling, or fullscreen in the player.
 const root = path.join(__dirname, '..');
-const js = (f) => fs.readFileSync(path.join(root, 'public/js', f), 'utf8');
+const js = (f) => webSource(`js/${f}`);
 
 function browser(files, extra = {}) {
     const document = createDocument();
@@ -124,7 +125,7 @@ test('The backup-link picker opens through UI.dialog; Cancel, Escape and a chose
 
 function editUserPage(extraApi = {}) {
     const updates = [];
-    const { context, document } = browser(SETTINGS_FILES, { API: { users: { update: async (...a) => { updates.push(a); if (extraApi.fail) throw new Error('nope'); }, getAll: async () => [] } } });
+    const { context, document } = browser(['pages/Settings.js'], { API: { users: { update: async (...a) => { updates.push(a); if (extraApi.fail) throw new Error('nope'); }, getAll: async () => [] } } });
     // The markup of index.html's Edit user dialog, as the elements the page looks up.
     const make = (tag, id, parent, props = {}) => { const e = document.createElement(tag); if (id) e.id = id; Object.assign(e, props); parent.appendChild(e); return e; };
     const dlg = make('dialog', 'edit-user-modal', document.body);
@@ -135,9 +136,9 @@ function editUserPage(extraApi = {}) {
     make('p', 'edit-password-hint', dlg);
     const cancel = make('button', 'edit-user-cancel', dlg); cancel.setAttribute('data-dialog-close', '');
     make('button', 'edit-user-save', dlg);
-    const page = Object.create(context.window.SettingsPage.prototype);
-    page.users = [{ id: 7, username: 'sam', role: 'viewer' }];
-    page.loadUsers = () => { page.reloaded = (page.reloaded || 0) + 1; };
+    const page = newSettingsPage(context.window);
+    page.users.users = [{ id: 7, username: 'sam', role: 'viewer' }];
+    page.users.loadUsers = () => { page.reloaded = (page.reloaded || 0) + 1; };
     return { page, document, dlg, updates, context };
 }
 
@@ -145,7 +146,7 @@ test('Edit user opens through UI.dialog and Escape, the backdrop, the close butt
     const { page, document, dlg } = editUserPage();
     const edit = opener(document, 'Edit');
     for (const how of ['escape', 'backdrop', 'x', 'cancel']) {
-        page.openEditUserModal(7);
+        page.users.openEditUserModal(7);
         assert.equal(dlg.open, true, how);
         assert.equal(document.getElementById('edit-username').value, 'sam');
         if (how === 'escape') dlg.escape();
@@ -160,7 +161,7 @@ test('Edit user opens through UI.dialog and Escape, the backdrop, the close butt
 
 test('Edit user still saves the same payload, closes, and reloads the list; a failure keeps it open and says why', async () => {
     const ok = editUserPage();
-    ok.page.openEditUserModal(7);
+    ok.page.users.openEditUserModal(7);
     ok.document.getElementById('edit-username').value = 'sam2';
     ok.document.getElementById('edit-role').value = 'admin';
     ok.document.getElementById('edit-user-save').onclick();
@@ -170,14 +171,14 @@ test('Edit user still saves the same payload, closes, and reloads the list; a fa
     assert.equal(ok.page.reloaded, 1);
 
     const withPassword = editUserPage();
-    withPassword.page.openEditUserModal(7);
+    withPassword.page.users.openEditUserModal(7);
     withPassword.document.getElementById('edit-password').value = 'secret';
     withPassword.document.getElementById('edit-user-save').onclick();
     await new Promise(setImmediate);
     assert.deepEqual(JSON.parse(JSON.stringify(withPassword.updates)), [['7', { username: 'sam', role: 'viewer', password: 'secret' }]]);
 
     const bad = editUserPage({ fail: true });
-    bad.page.openEditUserModal(7);
+    bad.page.users.openEditUserModal(7);
     bad.document.getElementById('edit-user-save').onclick();
     await new Promise(setImmediate);
     assert.equal(bad.dlg.open, true);
@@ -241,7 +242,7 @@ test('index.html has no .modal-overlay and no #modal; its Edit user dialog is a 
     assert.doesNotMatch(html, /modal-overlay/);
     assert.doesNotMatch(html, /id="modal"/);
     assert.match(html, /<dialog class="ui-dialog" id="edit-user-modal" aria-labelledby="edit-user-title">/);
-    const css = fs.readFileSync(path.join(root, 'public/css/main.css'), 'utf8');
+    const css = webSource('css/main.css');
     assert.doesNotMatch(css, /\.modal-overlay|\.modal-content|\.modal-header|\.modal-footer/);
 });
 
@@ -249,7 +250,7 @@ test('index.html has no .modal-overlay and no #modal; its Edit user dialog is a 
 // A CSS-text check: the vm tests have no layout. The real proof is a browser (Chromium, 1280x800 and 390x844: the
 // Edit user dialog was at [0,0] before and is centred after).
 test('.ui-dialog centres itself (margin: auto, outside any media query)', () => {
-    const css = fs.readFileSync(path.join(root, 'public/css/main.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const css = webSource('css/main.css').replace(/\/\*[\s\S]*?\*\//g, '');
     const topLevel = css.replace(/@media[^{]*\{(?:[^{}]|\{[^{}]*\})*\}/g, '').replace(/@keyframes[^{]*\{(?:[^{}]|\{[^{}]*\})*\}/g, '');
     const rule = topLevel.match(/(?:^|\})\s*\.ui-dialog\s*\{([^}]*)\}/);
     assert.ok(rule, 'a top-level .ui-dialog rule');

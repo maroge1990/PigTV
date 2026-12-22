@@ -1,15 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // #335 (D-67): Go to live on a recording still recording. The Recordings player (the real RecordingsPage and api.js in a
 // vm, a small fake DOM, timers the test runs) offers it only for a /watch of a recording in progress, as the modal's
 // last control, never by itself: only while playback is more than 30 s behind the newest point; the jump offers
 // "Back to h:mm:ss" for 8 s, which returns to the exact place.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 
 function el(extra = {}) {
     const listeners = {};
@@ -59,7 +58,7 @@ function make(respond) {
     loadUi(context); // before createElement exists: ui.js builds no toast, and UI.toast is a recorder anyway
     vm.runInContext(js('api.js'), context);
     document.createElement = document.makeOverlay;
-    vm.runInContext(js('pages/RecordingsPage.js'), context);
+    vm.runInContext(webSource('js/pages/RecordingsPage.js'), context);
     const page = new context.RecordingsPage({});
     return { page, timers, get overlay() { return overlay; }, part: (s) => overlay.parts[s], video: () => overlay.parts.video };
 }
@@ -70,7 +69,7 @@ const watching = (url) => (url.includes('/watch') ? json({ url: '/api/recordings
     : url.includes('/position') ? json({ position_sec: 0 }) : json({ url: '/api/recordings/2/media.mp4', container: 'mp4', durationSec: 600 }));
 
 test('#335: the player draws Go to live as the last control of the modal, red, with its own icon, hidden at first', () => {
-    const src = js('pages/RecordingsPage.js');
+    const src = webSource('js/pages/RecordingsPage.js');
     const box = src.slice(src.indexOf('<div class="recording-player-box">'), src.indexOf('`;', src.indexOf('<div class="recording-player-box">')));
     const controls = [...box.matchAll(/<(?:button|div)[^>]*class="([^"]+)"/g)].map(m => m[1]);
     assert.match(controls.at(-1), /\bgo-live-btn\b/, `Go to live is the last control (${controls.join(' | ')})`);

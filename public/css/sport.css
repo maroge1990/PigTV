@@ -339,7 +339,6 @@
 .sp .circuit .stats dd { margin: 0 0 0 auto; font-weight: 700; white-space: nowrap; }
 .sp .circuit img { flex: 0 0 110px; width: 110px; height: 80px; object-fit: contain; align-self: center; }
 .sp .circuit-p { margin-top: 12px; }
-.sp .hero-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
 .sp .lists3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 18px; }
 .sp .mrow { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; border-radius: 10px; font-size: 14px; }
 .sp .mrow .ps { width: 22px; text-align: right; color: var(--color-text-secondary); }
@@ -507,8 +506,6 @@
   .sp .gitem .more-btn span { background: var(--color-bg-secondary); }
 }
 .sp-menu .msub { padding-left: 32px; }
-.sp-dialog .sp-field { display: block; margin-block: 12px; font-size: 16px; }
-.sp-dialog .sp-field input { display: block; width: 7em; min-height: 44px; margin-top: 6px; }
 
 /* ---------- loading (#326): neutral blocks shaped like the real cards, pulsing (iOS SportPlaceholders) ---------- */
 .sp .sp-ph .ph-in { display: flex; flex-direction: column; gap: 18px; }
@@ -593,8 +590,6 @@
 .sp-win .pill svg { width: 18px; height: 18px; }
 .sp-win .pill:focus-visible, .sp-win .rchoice:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .sp-win .rnote { margin: 12px 0 0; font-size: 14px; color: var(--color-text-secondary); }
-.sp-win .rsec { margin: 20px 0 8px; font-size: 14px; font-weight: 700; color: var(--color-text-secondary); }
-.sp-win .num { font-size: 14px; color: var(--color-text-secondary); }
 /* D-65: the quality badge: "4K" the accent fill, the others subtle, then the frame rate; a quality taken from the name
    (never measured) dashed. A row with several qualities has them as chips, best first (on a phone: touch and hold). */
 .sp-win .qb, .sp-menu .qb { display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 6px; border: 1px solid transparent; border-radius: 6px;

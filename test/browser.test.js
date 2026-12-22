@@ -1,12 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const { webSource } = require('./helpers/webSource');
 
 function browserScript(file, extra = {}) {
     const context = vm.createContext({ window: {}, console, ...extra });
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8'), context);
+    vm.runInContext(webSource(`js/${file}`), context);
     return context;
 }
 

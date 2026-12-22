@@ -1,13 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { createDocument } = require('./helpers/fakeDom');
+const { webSource } = require('./helpers/webSource');
 
 // #320 (rig, real Chromium): on the idle player, moving the mouse over it showed the controls overlay on top of the
 // Resume button, so a click on Resume did nothing. The controls overlay stays hidden while the idle overlay shows.
-const SOURCE = fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8');
+const SOURCE = webSource('js/components/VideoPlayer.js');
 
 function harness() {
     const document = createDocument();

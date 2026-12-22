@@ -5,8 +5,9 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const { webSource } = require('./helpers/webSource');
 
-const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'main.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = webSource('css/main.css').replace(/\/\*[\s\S]*?\*\//g, '');
 
 /** Every rule as { media, selectors, body }; `media` is the text of the enclosing @media query, or ''. */
 function rules() {
@@ -116,7 +117,7 @@ test('#295: status tags and words are coloured with the text shades, never the b
         assert.ok(c.includes(`--color-${kind}-text`), `${sel} uses the ${kind} text shade: ${c}`);
     }
     // No text colour anywhere takes the bright status colour (icons and fills are background, border, fill or stroke).
-    assert.deepEqual(css.match(/(?<![-\w])color:\s*var\(--color-(success|warning|error)\b(?!-)/g), ['color: var(--color-warning'], 'only the warning icon keeps a bright colour');
+    assert.doesNotMatch(css, /(?<![-\w])color:\s*var\(--color-(success|warning|error)\b(?!-)/);
 });
 
 test('#295: Providers > Groups never imported keeps the tick box beside the name on a phone', () => {

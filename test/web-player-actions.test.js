@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { makeLivePlayer } = require('./helpers/livePlayer');
 const { FakeEvent } = require('./helpers/fakeDom');
+const { webSource } = require('./helpers/webSource');
 
 // #321 (2): the web player gains the Apple player's actions (CustomPlayer.swift: Favourite, Record, Audio & subtitles,
 // Go to live, Last channel, in that order): Favourite toggles through the channel list, Record schedules the programme
@@ -232,7 +233,7 @@ test('Codex r8 fix: after a reorder, Try again resolved by identity at the new p
 /** Codex r8 fix: the real Guide, loaded through its own loader from these library rows, beside the player. */
 async function withGuide(h, channels) {
     const vm = require('node:vm');
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/components/EpgGuide.js'), 'utf8'), h.context);
+    vm.runInContext(webSource('js/components/EpgGuide.js'), h.context);
     h.context.API.library = { ...(h.context.API.library || {}), categories: async () => [], favourites: async () => [],
         guide: async () => ({ channels, nextCursor: null }) };
     const guide = Object.create(vm.runInContext('EpgGuide', h.context).prototype);

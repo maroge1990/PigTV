@@ -248,7 +248,7 @@ class App {
         banner.style.display = 'none';
         if (R.dismissedToday(localStorage)) return;
         try {
-            const reminders = await API.request('GET', '/providers/reminders');
+            const reminders = await API.sources.reminders();
             if (!Array.isArray(reminders) || reminders.length === 0) return;
             text.innerHTML = R.lines(reminders).map(l => `<div>${UI.escape(l)}</div>`).join('');
             // Assigned, not added: a second sign-in must not stack listeners.
@@ -476,21 +476,110 @@ class App {
     }
 }
 
+/**
+ * Every script the app cannot start without, and something only that script defines. A file that did not arrive (a dropped
+ * connection, or an update of the server while the page was loading) would otherwise leave the splash up for good.
+ * A new script gets its line here (test/web-parts.test.js). If it is app.js itself that is missing, its tag in index.html says so.
+ */
+App.FILES = {
+    'icons.js': () => Icons,
+    'api.js': () => API,
+    'ui.js': () => UI,
+    'favouriteStore.js': () => FavouriteStore,
+    'components/VideoPlayer.js': () => VideoPlayer,
+    'components/player/Session.js': () => VideoPlayer.prototype.resolvePlayback,
+    'components/player/Recovery.js': () => VideoPlayer.prototype.recoverPlayback,
+    'components/player/Report.js': () => VideoPlayer.prototype.armStartWatch,
+    'components/player/Controls.js': () => VideoPlayer.prototype.initCustomControls,
+    'components/player/Tracks.js': () => VideoPlayer.prototype.updateCaptionsTracks,
+    'components/player/Actions.js': () => VideoPlayer.prototype.initPlayerActions,
+    'components/player/NowPlaying.js': () => VideoPlayer.prototype.initNowPlayingBar,
+    'components/FirstRun.js': () => FirstRun,
+    'components/ChannelList.js': () => ChannelList,
+    'components/channels/Favourites.js': () => ChannelList.prototype.loadFavorites,
+    'components/channels/ContextMenu.js': () => ChannelList.prototype.showContextMenu,
+    'components/channels/LiveGames.js': () => ChannelList.prototype.startGames,
+    'components/SourceManager.js': () => SourceManager,
+    'components/EpgGuide.js': () => EpgGuide,
+    'components/guide/Search.js': () => EpgGuide.prototype.searchProgrammes,
+    'components/guide/Recording.js': () => EpgGuide.prototype.syncRecordingMarks,
+    'components/guide/ProgrammeMenu.js': () => EpgGuide.prototype.showProgramDetails,
+    'components/SearchPanel.js': () => SearchPanel,
+    'pages/LivePage.js': () => LivePage,
+    'pages/Guide.js': () => GuidePage,
+    'pages/SportView.js': () => SportView,
+    'pages/sport/ChannelView.js': () => SportView.channelGroups,
+    'pages/sport/CardView.js': () => SportView.resolveHero,
+    'pages/sport/SkeletonView.js': () => SportView.shapeOf,
+    'pages/sport/HomeView.js': () => SportView.frontDesktop,
+    'pages/sport/SportPageView.js': () => SportView.sportGames,
+    'pages/sport/FixtureView.js': () => SportView.fixtureDetail,
+    'pages/sport/F1View.js': () => SportView.countdown,
+    'pages/sport/CricketView.js': () => SportView.scoreboard,
+    'pages/sport/EventsView.js': () => SportView.golfHtml,
+    'pages/sport/PageView.js': () => SportView.pageModel,
+    'pages/SportsPage.js': () => SportsPage,
+    'pages/sport/LeaguePages.js': () => SportsPage.prototype.loadLeague,
+    'pages/sport/Watch.js': () => SportsPage.prototype.watch,
+    'pages/sport/GameMenu.js': () => SportsPage.prototype.openMenu,
+    'pages/sport/RecordState.js': () => SportsPage.prototype.record,
+    'pages/sport/RecordWindow.js': () => SportsPage.prototype.makeWindow,
+    'pages/RecordingsPage.js': () => RecordingsPage,
+    'pages/recordings/Recorded.js': () => RecordingsPage.prototype.drawRecorded,
+    'pages/recordings/ComingUp.js': () => RecordingsPage.prototype.drawComingUp,
+    'pages/recordings/Rules.js': () => RecordingsPage.prototype.drawRules,
+    'pages/recordings/Undo.js': () => RecordingsPage.prototype.defer,
+    'pages/recordings/Player.js': () => RecordingsPage.prototype.startPlayback,
+    'pages/ProvidersSettings.js': () => ProvidersSettings,
+    'pages/BackupLinksSettings.js': () => BackupLinksSettings,
+    'pages/SportSettings.js': () => SportFollowSettings,
+    'pages/Settings.js': () => SettingsPage,
+    'pages/settings/Player.js': () => PlayerSettings,
+    'pages/settings/Transcoding.js': () => TranscodingSettings,
+    'pages/settings/Hardware.js': () => HardwareSettings,
+    'pages/settings/Lineup.js': () => LineupSettings,
+    'pages/settings/EpgMatching.js': () => EpgMatchingSettings,
+    'pages/settings/SportPreview.js': () => SportPreviewSettings,
+    'pages/settings/Recording.js': () => RecordingSettings,
+    'pages/settings/Appearance.js': () => AppearanceSettings,
+    'pages/settings/Devices.js': () => DeviceSettings,
+    'pages/settings/Users.js': () => UserSettings,
+    'pages/settings/ImportExclusions.js': () => ImportExclusionSettings,
+    'pages/StatusPage.js': () => StatusPage,
+    'providerReminders.js': () => ProviderReminders,
+    'recordingsFeed.js': () => RecordingsFeed
+};
+App.filesNotLoaded = () => Object.keys(App.FILES).filter(file => {
+    try { return !App.FILES[file](); } catch { return true; }
+});
+/** In place of the splash's "Loading": what happened, and a way out. Uses nothing from the other files, which may be the missing ones. */
+App.showNotLoaded = (files) => {
+    console.error('PigTV did not load fully. Missing:', files.join(', '));
+    const text = document.querySelector('#app-splash .splash-text');
+    if (!text) return;
+    text.textContent = 'PigTV didn’t load fully.';
+    const reload = document.createElement('button');
+    reload.type = 'button';
+    reload.className = 'btn btn-primary';
+    reload.textContent = 'Reload';
+    reload.addEventListener('click', () => window.location.reload());
+    const line = document.createElement('p');
+    line.appendChild(reload);
+    text.appendChild(line);
+};
+
 // Start app when DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
+    const missing = App.filesNotLoaded();
+    if (missing.length) { App.showNotLoaded(missing); return; }
     window.app = new App();
 
-    // Fetch and display version badge. Prefer the server's ready-made
-    // `display` string (e.g. "v3.7.0 · build 0048") so the top-left badge
-    // says exactly which build is running; fall back to the bare version for
-    // an older server that predates /api/version's build fields.
+    // The badge says which build is running ("v3.7.0 · build 0048"), as the server words it.
     fetch('/api/version')
         .then(res => res.json())
         .then(data => {
             const badge = document.getElementById('version-badge');
-            if (!badge) return;
-            if (data.display) badge.textContent = data.display;
-            else if (data.version) badge.textContent = `v${data.version}`;
+            if (badge && data.display) badge.textContent = data.display;
         })
         .catch(() => { });
 });

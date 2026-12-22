@@ -1,12 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // #62: Recordings > Rules lets a series rule be switched between new episodes only and repeats too (PUT newOnly, C-M).
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 const stub = () => ({ innerHTML: '', hidden: false, querySelectorAll: () => [], classList: { toggle() {}, contains: () => false } });
 const IDS = ['recordings-page-state', 'recorded-section', 'recorded-count', 'recordings-list', 'recorded-foot',
     'scheduled-section', 'scheduled-count', 'scheduled-recordings-list', 'rules-section', 'rules-count', 'rules-sub',
@@ -26,7 +25,7 @@ function setup() {
     loadUi(context);
     vm.runInContext(js('api.js'), context);
     loadUi(context);
-    vm.runInContext(js('pages/RecordingsPage.js'), context);
+    vm.runInContext(webSource('js/pages/RecordingsPage.js'), context);
     return { elements, calls, page: new context.RecordingsPage({}) };
 }
 

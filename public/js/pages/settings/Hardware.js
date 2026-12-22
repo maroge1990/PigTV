@@ -1,14 +1,18 @@
 /**
  * Settings › Playback › Transcoding: the stream recovery and hardware decoding switches, and the detected hardware.
- * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
+ * A panel of its own, made by SettingsPage (pages/Settings.js) as `hardware`; `page` is that page (#64).
  */
-Object.assign(SettingsPage.prototype, {
+class HardwareSettings {
+    constructor(page) {
+        this.page = page;
+    }
+
     initHwDecodeSettings() {
         // #64: each switch saves when changed (saveOnChange): a failed save puts it back and says why.
         const bind = (id, key, after = null) => {
             const el = document.getElementById(id);
             if (!el) return;
-            el.addEventListener('change', () => this.saveOnChange({
+            el.addEventListener('change', () => this.page.saveOnChange({
                 key, value: el.checked, saved: !el.checked,
                 save: (v) => API.settings.update({ [key]: v }).then(() => v),
                 show: (v) => { el.checked = v; if (after) after(); }
@@ -23,7 +27,7 @@ Object.assign(SettingsPage.prototype, {
         const shared = document.getElementById('setting-shared-ingest');
         // A switch that cannot run is turned off and saved off (below); if that save fails it stays off here, as the
         // server treats it while the switch it needs is off, and the notice says to check it.
-        const saveOff = (key) => this.saveOnChange({ key, value: false, saved: true, save: (v) => API.settings.update({ [key]: v }).then(() => v), tail: 'Check it before you rely on it.' });
+        const saveOff = (key) => this.page.saveOnChange({ key, value: false, saved: true, save: (v) => API.settings.update({ [key]: v }).then(() => v), tail: 'Check it before you rely on it.' });
         // #65 (0360): like the standby (0203), a renewal switch that cannot run is unticked and saved off, not left
         // ticked and greyed, which read as "still on".
         const syncRenewalAvailability = async () => {
@@ -53,7 +57,7 @@ Object.assign(SettingsPage.prototype, {
         // 0203: turning recovery off also turns the standby off (it cannot run without it), and
         // says so: a ticked-but-greyed switch read as "still on".
         relay?.addEventListener('change', resync);
-    },
+    }
 
     applyHwDecodeSettings(s) {
         const hw = document.getElementById('setting-vaapi-hw-decode');
@@ -76,7 +80,7 @@ Object.assign(SettingsPage.prototype, {
             const shared = document.getElementById('setting-shared-ingest');
             if (shared) shared.checked = s.sharedIngestEnabled === true;
         }
-    },
+    }
 
     /**
      * Load and display hardware info in Transcoding tab
@@ -87,7 +91,7 @@ Object.assign(SettingsPage.prototype, {
 
         try {
             // #61 (0367): "Re-detect GPU" probes again (a device passed through after the container started).
-            const hwInfo = await API.request(redetect ? 'POST' : 'GET', redetect ? '/settings/hw-info/refresh' : '/settings/hw-info');
+            const hwInfo = await (redetect ? API.settings.detectHardware() : API.settings.hardware());
             const e = (v) => UI.escape(v);
 
             const detected = [];
@@ -137,7 +141,7 @@ Object.assign(SettingsPage.prototype, {
             console.error('Error loading hardware info:', err);
             UI.setState(container, 'error', 'The hardware information could not be loaded.', { run: () => this.loadHardwareInfo({ redetect }) });
         }
-    },
+    }
 
     wireHwRedetect(container) {
         const button = container.querySelector?.('[data-hw-redetect]');
@@ -146,5 +150,5 @@ Object.assign(SettingsPage.prototype, {
             button.textContent = 'Detecting…';
             this.loadHardwareInfo({ redetect: true });
         });
-    },
-});
+    }
+}

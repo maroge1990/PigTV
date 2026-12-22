@@ -1,15 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { createDocument } = require('./helpers/fakeDom');
+const { webSource } = require('./helpers/webSource');
 
 // #320 (5): the player remembers the last channel per signed-in user in this browser, Live TV opens on it with a
 // one-click Resume (never auto-play), the tab says what is playing, and Media Session carries the channel and programme.
 // The real VideoPlayer and ChannelList scripts over a fake DOM.
-const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+const read = (f) => webSource(f);
 
 const SEVEN = { id: '7', sourceId: 's1', name: 'Seven News', tvgLogo: 'https://logos.example/seven.png' };
 const NINE = { id: '9', sourceId: 's1', name: 'Nine', tvgLogo: '' };
@@ -42,7 +41,7 @@ function harness({ user = { id: 5, username: 'mark' }, storage = new Map(), bloc
     context.window = context;
     context.app = { currentUser: user, currentPage: 'live', channelList, pages: {}, titleFor: (page) => `${page === 'live' ? 'Live TV' : page} · PigTV` };
     loadUi(context);
-    vm.runInContext(read('js/components/VideoPlayer.js'), context);
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
     const player = Object.create(vm.runInContext('VideoPlayer', context).prototype);
     Object.assign(player, {
         overlay, container: null, settings: {}, currentChannel: null,
@@ -160,7 +159,7 @@ test('ChannelList.selectChannel with play:false selects but does not start the p
     const plays = [];
     context.window.app = { player: { play: (c) => plays.push(c) } };
     loadUi(context);
-    vm.runInContext(read('js/components/ChannelList.js'), context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), context);
     const list = Object.create(vm.runInContext('ChannelList', context).prototype);
     list.channels = [SEVEN];
     list.container = { querySelectorAll: () => [], querySelector: () => null };
@@ -188,7 +187,7 @@ test('restoring the last channel (play:false) leaves the groups the person had o
             Icons: {}, localStorage: { getItem: () => null, setItem() {} }, setTimeout: () => 0
         });
         loadUi(context);
-        vm.runInContext(read('js/components/ChannelList.js'), context);
+        vm.runInContext(webSource('js/components/ChannelList.js'), context);
         const list = Object.create(vm.runInContext('ChannelList', context).prototype);
         Object.assign(list, {
             channels: [SEVEN], renderedChannels: [], collapsedGroups: new Set(), saveCollapsedState() {},

@@ -1,14 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { createDocument, FakeEvent } = require('./helpers/fakeDom');
+const { webSource } = require('./helpers/webSource');
 
 // #321 (5): the guide's search also finds programmes by title in the next 24 h, from the guide already loaded (no
 // request), and a hit opens the programme menu. The channel filter stays instant; the programme scan waits for a pause.
-const js = (f) => fs.readFileSync(path.join(__dirname, '../public/js', f), 'utf8');
+const js = (f) => webSource(`js/${f}`);
 const HOUR = 3600000;
 
 function browser() {
@@ -23,7 +22,7 @@ function browser() {
     });
     context.window = context;
     loadUi(context);
-    vm.runInContext(js('components/EpgGuide.js'), context);
+    vm.runInContext(webSource('js/components/EpgGuide.js'), context);
     const guide = new context.EpgGuide();
     return { context, document, guide, timers, fire: () => timers.splice(0).forEach((t) => t.fn && t.fn()) };
 }

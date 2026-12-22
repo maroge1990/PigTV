@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // The web app's string checks, moved out of scripts/verify-build.sh (#275) so that editing the web app does not mean
 // editing a shell script. Each row says: this file must contain (or, with absent: true, must NOT contain) this text,
@@ -89,7 +90,6 @@ const ROWS = [
     { file: 'js/api.js', text: 'killAllSessions', why: '0017: settings reorganisation: transcode api group' },
     { file: 'js/api.js', text: 'withStreamToken', why: '0038: web client sends stream auth tokens: shared token helper exists' },
     { file: 'js/api.js', text: 'authFetch(url, options = {})', why: '0038: web client sends stream auth tokens: authenticated fetch helper for transcode management calls (#64: API.authFetch, the one way)' },
-    { file: 'js/api.js', bre: 'streamUrl: (id) => API.withStreamToken', why: '0045: native recording playback contract: web client sends token on recording stream URL' },
     { file: 'js/api.js', bre: 'downloadUrl: (id) => API.withStreamToken', why: '0045: native recording playback contract: web client sends token on recording download URL' },
     { file: 'js/api.js', bre: 'API.request(\'GET\', \'/library/categories?all=1\')', why: '0121: the web reads /api/library (W2.1): api.js has the library helpers' },
     { file: 'js/api.js', bre: '/sources/${id}/catalogue?type=live', why: '0121: the web reads /api/library (W2.1): and the Sources catalogue' },
@@ -201,10 +201,10 @@ const ROWS = [
     { file: 'js/pages/settings/Recording.js', text: 'loadRecordingSettings', why: '0017: settings reorganisation: recording handlers' },
     { file: 'js/pages/settings/Appearance.js', text: 'loadUiSettings', why: '0017: settings reorganisation: ui handlers' },
     { file: 'js/pages/settings/Lineup.js', bre: 'API.lineup.get()', why: '0123: channel-number editor (Settings -> Channel numbers): the panel reads GET /api/lineup' },
-    { file: 'js/pages/Settings.js', bre: 'if (panel === \'lineup\' && !this.lineupEdits?.size) this.loadLineup();', why: '0123: channel-number editor (Settings -> Channel numbers): and loads when the panel opens (unless numbers are typed but unsaved, #128)' },
+    { file: 'js/pages/Settings.js', bre: 'if (panel === \'lineup\' && !this.lineup.lineupEdits?.size) this.lineup.loadLineup();', why: '0123: channel-number editor (Settings -> Channel numbers): and loads when the panel opens (unless numbers are typed but unsaved, #128)' },
     { file: 'js/pages/settings/Lineup.js', bre: 'this.setLineupStatus(UI.errorText(err', why: '0123: channel-number editor (Settings -> Channel numbers): the server\'s validation error is shown' },
     { file: 'js/pages/settings/EpgMatching.js', text: 'async loadEpgMatching()', why: '0134: EPG matching (S4.2): which loads the unmatched list' },
-    { file: 'js/pages/Settings.js', bre: 'if (this.isAdmin()) this.loadSports();', why: '0149: web Settings -> Sports (C-I): loaded when the tab opens (the preview is admin-only)' },
+    { file: 'js/pages/Settings.js', bre: 'if (this.isAdmin()) this.sportPreview.loadSports();', why: '0149: web Settings -> Sports (C-I): loaded when the tab opens (the preview is admin-only)' },
     { file: 'js/pages/Settings.js', bre: 'this.sportFollow.load();', why: '0149: web Settings -> Sports (C-I): and filled when the tab opens' },
     { file: 'js/pages/settings/SportPreview.js', bre: 'await this.loadSportsPreview();', why: '0149: web Settings -> Sports (C-I): the preview loads with the tab' },
     { file: 'js/pages/settings/SportPreview.js', bre: 'this.sportsOpenKinds = new Set(\\[\'event\', \'replay\'\\]);', why: '0151: web Settings -> Sports preview grouped by kind: events and replays open, the rest collapsed' },
@@ -327,7 +327,7 @@ function matcher(row) {
     return (line) => re.test(line);
 }
 
-const read = (f) => fs.readFileSync(path.join(__dirname, '../public', f), 'utf8');
+const read = (f) => webSource(f);
 
 test('the BRE translator reads patterns the way grep does', () => {
     const m = (bre, line) => breToRegExp(bre).test(line);
@@ -375,10 +375,10 @@ for (const file of [...new Set(ROWS.map((r) => r.file))]) {
 // alt attributes of index.html and login.html, and the quoted strings (two words or more) of public/js outside code lines
 // that only log. The tables below are the rules; an allow-list names what is deliberately kept, and why.
 
+// A page or component is read whole, with the parts it is split into (helpers/webSource.js).
 const JS_FILES = ['app.js', 'api.js', 'ui.js', 'providerReminders.js', 'recordingsFeed.js', 'favouriteStore.js']
     .concat(fs.readdirSync(path.join(__dirname, '../public/js/pages')).filter((f) => f.endsWith('.js')).map((f) => `pages/${f}`))
-    .concat(SETTINGS_FILES.filter((f) => f.startsWith('pages/settings/')))
-    .concat(fs.readdirSync(path.join(__dirname, '../public/js/components')).map((f) => `components/${f}`));
+    .concat(fs.readdirSync(path.join(__dirname, '../public/js/components')).filter((f) => f.endsWith('.js')).map((f) => `components/${f}`));
 // VideoPlayer.js is outside this batch (its "✓ Copied!" and the strings it returns to Settings are listed in #276).
 const WORDS_JS = JS_FILES.filter((f) => f !== 'components/VideoPlayer.js');
 
@@ -540,7 +540,7 @@ test('D-85: no "LIVE" word drawn by the web app outside SportView.js and SportsP
     const files = [];
     const walk = (dir) => fs.readdirSync(path.join(__dirname, '../public', dir), { withFileTypes: true }).forEach((d) => {
         const rel = `${dir}/${d.name}`;
-        if (d.isDirectory()) walk(rel); else if (d.name.endsWith('.js') && !/SportView\.js$|SportsPage\.js$/.test(d.name)) files.push(rel);
+        if (d.isDirectory()) walk(rel); else if (d.name.endsWith('.js') && !/SportView\.js$|SportsPage\.js$|\/sport\//.test(rel)) files.push(rel);
     });
     walk('js');
     const hits = [];

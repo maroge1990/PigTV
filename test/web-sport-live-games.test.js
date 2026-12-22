@@ -11,6 +11,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { browser, answer, page, js, assertNoScores, NOW } = require('./helpers/sportWeb');
+const { webSource } = require('./helpers/webSource');
 
 function list({ front = answer(), prefs = { known: true, spoilerFree: false }, playing = true } = {}) {
     const b = browser({ request: async () => front });
@@ -18,7 +19,7 @@ function list({ front = answer(), prefs = { known: true, spoilerFree: false }, p
     let cl;
     // the player: it plays what it is given and says so (the lifecycle ChannelList.setPlaying follows)
     b.context.app = { player: { play: (ch) => { played.push(ch.id); cl.setPlaying(ch); } } };
-    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
     const ChannelList = vm.runInContext('ChannelList', b.context);
     cl = Object.create(ChannelList.prototype);
     const sw = b.document.createElement('div'); sw.id = 'channel-mode-switch'; sw.hidden = true; b.document.body.appendChild(sw);
@@ -444,7 +445,7 @@ test('Codex r3: Watching follows the player: not on request, set when the channe
     assert.match(rowOf(cl, 'nfl'), /aria-current="true"/);
     cl.setPlaying(null);
     assert.doesNotMatch(cl.container.innerHTML, /aria-current|Watching/, 'stopped');
-    const player = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public/js/components/VideoPlayer.js'), 'utf8');
+    const player = webSource('js/components/VideoPlayer.js');
     assert.match(player, /abandonPlay\(\) \{\s*window\.app\?\.channelList\?\.playEnded\?\.\(\);/, 'a decline or cancel tells the list');
     assert.match(player, /showError\(message, \{ retry = false \} = \{\}\) \{[\s\S]{0,200}this\._retryGame = window\.app\?\.channelList\?\.playEnded\?\.\(\) \|\| null;/, 'a terminal failure too (kept for Try again, Codex r5)');
     stop(cl);

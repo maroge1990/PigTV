@@ -3,14 +3,15 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { webSource } = require('./helpers/webSource');
 
 // #276: the web app's CSS foundations against brand guide 1.8 (16 px text, one focus ring, disabled states, touch
 // targets, colour roles, no hand-made glass, the accessibility settings, motion tokens, the vendored kit files).
 // Static checks over the stylesheets and pages; the screenshots and keyboard pass are in the batch's evidence.
 const PUBLIC = path.join(__dirname, '../public');
-const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
+const read = (f) => webSource(f);
 const noComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
-const CSS = noComments(read('css/main.css'));
+const CSS = noComments(webSource('css/main.css'));
 const LOGIN = read('login.html');
 const LOGIN_CSS = noComments((LOGIN.match(/<style>([\s\S]*?)<\/style>/) || [, ''])[1]);
 
@@ -70,7 +71,7 @@ test('B9: form controls are at least 16 px; the phone breakpoint no longer shrin
 });
 
 test('B9/C11: the TV Guide density is a named exception; headings are tight and large ones tracked in', () => {
-    assert.match(read('css/main.css'), /EPG Guide\s+The TV Guide grid[\s\S]{0,160}exception \(Mark, 10 Nov 2026/);
+    assert.match(webSource('css/main.css'), /EPG Guide\s+The TV Guide grid[\s\S]{0,160}exception \(Mark, 10 Nov 2026/);
     assert.match(fs.readFileSync(path.join(__dirname, '../docs/DESIGN.md'), 'utf8'), /Two recorded exceptions[\s\S]{0,80}TV Guide grid \(Mark, 10 Nov/);
     const h = ALL.find((r) => r.sel === 'h1, h2, h3, h4, h5, h6');
     assert.deepEqual(decls(h.body, 'line-height'), ['1.2']);
@@ -79,7 +80,7 @@ test('B9/C11: the TV Guide density is a named exception; headings are tight and 
 });
 
 test('B9: only the named exceptions are denser than 16 px: the Guide grid, the Live TV channel list, the admin tables', () => {
-    const raw = read('css/main.css');
+    const raw = webSource('css/main.css');
     assert.match(raw, /Text-size exception \(Mark, 11 Nov 2026; docs\/DESIGN\.md\): the Live TV channel list/);
     assert.match(raw, /Text-size exception \(Mark, 11 Nov 2026; docs\/DESIGN\.md\): the admin tables/);
     assert.match(fs.readFileSync(path.join(__dirname, '../docs/DESIGN.md'), 'utf8'), /Live TV channel list and admin tables at 14 px[\s\S]{0,80}Mark, 11 Nov 2026/);
@@ -109,13 +110,9 @@ test('B9: only the named exceptions are denser than 16 px: the Guide grid, the L
     }
 });
 
-test('range inputs keep a visible track: the Control boundary on Raised rows, the media white on the player, system drawing in forced colours', () => {
-    const slider = ALL.find((r) => r.sel === '.volume-slider' && !r.media.length);
-    assert.deepEqual(decls(slider.body, 'background'), ['var(--color-control-border)']);
-    const coarse = ALL.find((r) => r.sel === '.volume-slider' && inMedia(r, /pointer: coarse/));
-    assert.match(coarse.body, /linear-gradient\(var\(--color-control-border\), var\(--color-control-border\)\)/);
+test('the player\'s volume, the one range input, keeps a visible track: the media white, system drawing in forced colours', () => {
     assert.match(ALL.find((r) => r.sel === '.watch-volume' && !r.media.length).body, /background:\s*rgba\(255, 255, 255, 0\.3\)/);
-    assert.ok(ALL.some((r) => inMedia(r, /forced-colors/) && r.sel === '.volume-slider, .watch-volume' && /appearance:\s*auto/.test(r.body)));
+    assert.ok(ALL.some((r) => inMedia(r, /forced-colors/) && r.sel === '.watch-volume' && /appearance:\s*auto/.test(r.body)));
 });
 
 test('B7: one focus ring (the kit\'s 3 px / 4 px), one inset variant for clipping boxes, and no ring removed', () => {
@@ -169,7 +166,7 @@ test('B10: on a coarse pointer every control in the audit is at least 44 x 44 px
     const MIN44 = ['.btn', '.tab', '.subtab', '.btn-close', '.sidebar-collapse-btn', '.sidebar-expand-btn', '.recording-player-close',
         '.ui-toast-action', '.ui-toast-close', '.mobile-menu-toggle', '.group-header', '.context-item', '.overflow-menu-item',
         '.captions-option', '.ui-menu-item', '.checkbox-label', '.search-input', '.form-input', '.source-select',
-        '.settings-section select', '.volume-slider', '.watch-volume'];
+        '.settings-section select', '.watch-volume'];
     assert.deepEqual(MIN44.filter((s) => !sized(s)), []);
     assert.deepEqual(['.favorite-btn', '.search-clear', '.setting-toggle'].filter((s) => !hit(s)), []);
     const widths = coarse.find((r) => r.sel.split(',').map((s) => s.trim()).includes('.btn') && /min-width:\s*44px/.test(r.body));
@@ -268,7 +265,6 @@ test('review: a locked switch is grey and dashed, a locked field dashed; never t
     assert.equal(decls(sw.body, 'border-style')[0], 'dashed');
     const field = ALL.find((r) => r.sel === 'input:disabled, select:disabled, textarea:disabled');
     assert.equal(decls(field.body, 'border-style')[0], 'dashed');
-    assert.ok(ALL.some((r) => r.sel === '.volume-slider:disabled::-webkit-slider-thumb'), 'a locked slider\'s handle is not the accent');
 });
 
 test('review: provider facts use the card width with one label column; the player menu keeps a label on one line; the rule example fits a phone', () => {

@@ -143,7 +143,7 @@ test('the states keep the title: loading blocks (no spinner), can\'t reach (one 
     assert.doesNotMatch(none, /<span class="xsc/, 'scores blank');
 });
 
-test('the front page (rule 48): the server\'s four sections, More sports from `more` live first, else derived; nothing on says so', () => {
+test('the front page (rule 48): the server\'s four sections, More sports from `more`; nothing on says so', () => {
     const { V } = browser();
     const ctx = c('wide', { links: true, heroId: null, followIndex: null });
     const html = V.front(ctx);
@@ -152,10 +152,6 @@ test('the front page (rule 48): the server\'s four sections, More sports from `m
     const tiles = [...html.matchAll(/class="xtile [^"]*" data-act="open-sport" data-sport="([^"]+)"/g)].map(m => m[1]);
     assert.deepEqual(tiles, ['Combat', 'American football', 'Motorsport', 'Rugby league', 'Golf']);
     assert.match(html, /data-sport="Combat" data-key="tile:Combat"><span class="s">UFC<\/span><span class="lv"><span class="dot" aria-hidden="true"><\/span>1 live<\/span>/);
-    // without sections/more (an older server): the first four sports, the rest as tiles, live first
-    const old = R.front(); delete old.sections; delete old.more;
-    assert.equal((V.front({ ...ctx, front: old }).match(/<section class="fsec" /g) || []).length, 4);
-    assert.deepEqual(V.prioritySections(old).length, 4);
     // nothing live or starting in the next 12 hours
     const quiet = V.front({ ...ctx, front: R.front({ games: [], rails: [], sections: [] }) });
     assert.match(quiet, /No games live or starting in the next 12 hours/);
@@ -167,17 +163,13 @@ test('the front page (rule 48): the server\'s four sections, More sports from `m
     // Codex high on 1017: the server's sections decide "nothing on": a Test resuming in 5 h (its card's start long past,
     // status unknown) keeps Cricket's section on both layouts
     const test = R.front({ games: [], sections: [{ sport: 'Cricket', reason: 'soon', leagues: ['Cricket'] }], more: [] });
-    assert.equal(V.nothingOn(test, Date.now()), false);
+    assert.equal(V.nothingOn(test), false);
     assert.doesNotMatch(V.front({ ...ctx, front: test }), /No games live or starting in the next 12 hours/);
     // Codex medium on 1017: a More tile's next date a week or more away carries its calendar date
     const now = Date.parse('2026-12-11T01:00:00Z'), day = 86400000;
     const far = (d) => V.moreTiles(R.front({ sections: [], more: [{ sport: 'Golf', live: 0, leagues: ['PGA Tour'], next: now + d * day }] }), now, { link: true })
         .match(/class="nx">([^<]+)</)[1];
     assert.notEqual(far(2), far(9));
-    // Codex round 2 (medium): an older server's filled sections with nothing on keep the quiet note (a rollback)
-    const old16 = R.front({ games: [], rails: [], sections: [{ sport: 'Golf', reason: 'fill', leagues: ['PGA Tour'] }], more: [] });
-    assert.equal(V.nothingOn(old16, Date.now()), true);
-    assert.match(V.front({ ...ctx, front: old16 }), /No games live or starting in the next 12 hours/);
 });
 
 test('S1, S7: no filled live pills or LIVE badges; focus is a :focus-visible ring, live and next draw no inset', () => {

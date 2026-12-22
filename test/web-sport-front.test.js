@@ -237,7 +237,7 @@ test('the address: Sport is a page with places, so Back and the nav link reach i
     assert.match(app, /if \(controller\?\.opensRoot\) \{ controller\.openPath\(sub, historyMode\); return; \}/);
     const html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
     assert.match(html, /<link rel="stylesheet" href="css\/sport\.css[^"]*">/);
-    assert.match(html, /<script src="\/js\/pages\/SportView\.js[^"]*"><\/script>\s*<script src="\/js\/pages\/SportsPage\.js/);
+    assert.match(html, /<script src="\/js\/pages\/SportView\.js[^"]*"><\/script>[\s\S]*<script src="\/js\/pages\/SportsPage\.js/);
 });
 
 test('the golden C-R answer renders in both layouts, hidden and shown', () => {

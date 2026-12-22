@@ -1,6 +1,6 @@
 /**
- * Settings Page Controller: the tabs, the address and which panel loads what. Each section's methods are in
- * pages/settings/ (one file per section, added to SettingsPage.prototype), loaded after this file by index.html (#64).
+ * Settings Page Controller: the tabs, the address, the one save model and which panel loads what. Each panel is a class
+ * of its own (pages/settings/, ProvidersSettings, BackupLinksSettings, SportSettings), made here (#64).
  */
 
 class SettingsPage {
@@ -9,7 +9,23 @@ class SettingsPage {
         this.tabs = document.querySelectorAll('.tabs .tab');
         this.tabContents = document.querySelectorAll('.tab-content');
 
+        this.makePanels();
         this.init();
+    }
+
+    /** The panels of pages/settings/. Each finds its own part of the page, and none does anything until init(). */
+    makePanels() {
+        this.player = new PlayerSettings(this);
+        this.transcoding = new TranscodingSettings(this);
+        this.hardware = new HardwareSettings(this);
+        this.lineup = new LineupSettings(this);
+        this.epgMatching = new EpgMatchingSettings(this);
+        this.sportPreview = new SportPreviewSettings(this);
+        this.recording = new RecordingSettings(this);
+        this.appearance = new AppearanceSettings(this);
+        this.devices = new DeviceSettings(this);
+        this.users = new UserSettings(this);
+        this.importExclusions = new ImportExclusionSettings(this);
     }
 
     init() {
@@ -43,25 +59,25 @@ class SettingsPage {
         });
 
         // Player settings
-        this.initPlayerSettings();
+        this.player.initPlayerSettings();
 
         // Transcoding settings
-        this.initTranscodingSettings();
+        this.transcoding.initTranscodingSettings();
 
         // User management (admin only)
-        this.initUserManagement();
+        this.users.initUserManagement();
 
         // Recording / UI tabs
-        this.initHwDecodeSettings();
+        this.hardware.initHwDecodeSettings();
         // #276: these panels show their controls only once the server's values are in them.
         SettingsPage.lockPanel(document.getElementById('tab-transcode'), 'loading');
         SettingsPage.lockPanel(document.getElementById('tab-recording'), 'loading');
-        this.initDevices();
-        this.initRecordingSettings();
-        this.initUiSettings();
-        this.initLineup();
-        this.initEpgMatching();
-        this.initSports();
+        this.devices.initDevices();
+        this.recording.initRecordingSettings();
+        this.appearance.initUiSettings();
+        this.lineup.initLineup();
+        this.epgMatching.initEpgMatching();
+        this.sportPreview.initSports();
         this.providers = new ProvidersSettings();
         this.backupLinks = new BackupLinksSettings();
         // #199 (D-41): what this account follows, a panel of its own (#64)
@@ -200,17 +216,17 @@ class SettingsPage {
 
     /** What a panel needs fetched when it comes into view. */
     loadPanel(panel) {
-        if (panel === 'transcode') { this.loadTranscodeSettings(); this.loadHardwareInfo(); }
-        if (panel === 'devices') this.loadDevices();
-        if (panel === 'recording') this.loadRecordingSettings();
-        if (panel === 'ui') this.loadUiSettings();
-        if (panel === 'lineup' && !this.lineupEdits?.size) this.loadLineup(); // #128: typed numbers survive a tab switch
-        if (panel === 'epg') this.loadEpgMatching();
-        if (panel === 'sports') { this.sportFollow.load(); if (this.isAdmin()) this.loadSports(); }
-        if (panel === 'providers') { this.providers.load(); if (this.isAdmin()) this.loadImportExclusions(); }
+        if (panel === 'transcode') { this.transcoding.loadTranscodeSettings(); this.hardware.loadHardwareInfo(); }
+        if (panel === 'devices') this.devices.loadDevices();
+        if (panel === 'recording') this.recording.loadRecordingSettings();
+        if (panel === 'ui') this.appearance.loadUiSettings();
+        if (panel === 'lineup' && !this.lineup.lineupEdits?.size) this.lineup.loadLineup(); // #128: typed numbers survive a tab switch
+        if (panel === 'epg') this.epgMatching.loadEpgMatching();
+        if (panel === 'sports') { this.sportFollow.load(); if (this.isAdmin()) this.sportPreview.loadSports(); }
+        if (panel === 'providers') { this.providers.load(); if (this.isAdmin()) this.importExclusions.loadImportExclusions(); }
         if (panel === 'backuplinks') { if (this.backupLinks.stale) this.backupLinks.load(); else this.backupLinks.reload(); }
         if (panel === 'content') this.app.sourceManager.loadContentSources();
-        if (panel === 'users') this.loadUsers();
+        if (panel === 'users') this.users.loadUsers();
     }
 
     async show(path) {
@@ -241,7 +257,7 @@ class SettingsPage {
         }
 
         // Update EPG last refreshed display
-        this.updateEpgLastRefreshed();
+        this.player.updateEpgLastRefreshed();
     }
 
     hide() {

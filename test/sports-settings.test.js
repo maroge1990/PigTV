@@ -4,13 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
-const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { SETTINGS_FILES, settingsSource, newSettingsPage } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // 0149 (contract C-I): Settings -> Sports. The followed leagues (GET /api/sports/follow; read-only since D-42, the
 // keyword list retired) and a preview of the recognised events (GET /api/sports/preview) with the rule that matched
 // and the channels. Also the Manage Content Sport
 // toggle's tooltip now says it helps sport recognition. The old web app has no such tab.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
 
 function harness(replies) {
@@ -36,7 +37,7 @@ function harness(replies) {
     vm.runInContext(js('api.js'), context);
     loadUi(context);
     vm.runInContext(settingsSource(), context);
-    const settings = Object.create(context.SettingsPage.prototype);
+    const settings = newSettingsPage(context);
     return { settings, elements, requests };
 }
 
@@ -57,8 +58,8 @@ test('D-42 (#195): the followed leagues show read-only (no keyword editing), and
         'GET /api/sports/follow': { keywords: ['NFL', 'F1'], leagues: [] },
         'GET /api/sports/preview': { now: NOW, events: [event('NFL: Chiefs <v> Bills')] }
     });
-    settings.initSports();
-    await settings.loadSports();
+    settings.sportPreview.initSports();
+    await settings.sportPreview.loadSports();
     assert.match(elements['sports-follow-chips'].innerHTML, /NFL[\s\S]*F1/);
     assert.doesNotMatch(elements['sports-follow-chips'].innerHTML, /data-sports-remove/, 'nothing to remove');
     assert.doesNotMatch(html, /id="sports-follow-(?:input|add|save)"|id="sports-league-select"|id="sports-team-league"/, 'no keyword editor');
@@ -86,8 +87,8 @@ test('the preview groups by kind: events and replays open, shows and placeholder
                 aliases: ['NFL Game Re-Airs - 2026: Packers vs. Jets - Week 2'] })
         ] }
     });
-    settings.initSports();
-    await settings.loadSports();
+    settings.sportPreview.initSports();
+    await settings.sportPreview.loadSports();
     const html = () => elements['sports-preview-list'].innerHTML;
     const order = ['Events (1)', 'Replays (1)', 'Shows (1)', 'Placeholders (1)'].map(h => html().indexOf(h));
     assert.ok(order.every((i, n) => i > 0 && (n === 0 || i > order[n - 1])), 'Events, Replays, Shows, Placeholders in that order');
@@ -96,10 +97,10 @@ test('the preview groups by kind: events and replays open, shows and placeholder
     assert.match(html(), /<summary><span class="pig-amount">2<\/span> guide titles<\/summary>[\s\S]*Live AFLW: Carlton v Richmond[\s\S]*Women&#39;s AFL - AFLW/);
     assert.ok(html().includes('event: a match-up'), 'why it is an event');
 
-    settings.toggleSportsKind('show');
+    settings.sportPreview.toggleSportsKind('show');
     assert.ok(html().includes('NFL Blitz') && html().includes('show: &quot;blitz&quot;'), 'a click opens the shows');
     assert.match(html(), /data-sports-kind="show" aria-expanded="true"/);
-    settings.toggleSportsKind('event');
+    settings.sportPreview.toggleSportsKind('event');
     assert.ok(!html().includes('Carlton Blues v Richmond Tigers'), 'events collapse too');
 });
 

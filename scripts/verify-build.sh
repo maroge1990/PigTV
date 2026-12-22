@@ -109,10 +109,15 @@ else
     echo "  \u2713 no nodecast references in branded files"
 fi
 
+# main.css is cut into parts; the checks below read them as one stylesheet, in the order index.html links them.
+export MAIN_CSS="$(mktemp)"
+sed -n 's|.*href="/*css/\([a-z-]*\)\.css?v=.*|\1|p' public/index.html | grep -vE '^(pig-radiance|pig-glass|sport|player)$' |
+    while read -r part; do cat "public/css/$part.css"; done > "$MAIN_CSS"
+
 echo "=== 0023: light theme fix + manual compress ==="
 python3 - <<'PYCHK'
-import re, sys
-s = open('public/css/main.css').read()
+import os, re, sys
+s = open(os.environ['MAIN_CSS']).read()
 root_start = s.index(':root {')
 root_end = s.index('\n}', root_start)
 light = s.index('[data-theme="light"]')
@@ -796,8 +801,8 @@ check .github/workflows/docker-publish.yml "paths-ignore: \[ 'docs/\*\*', '\*\*.
 
 echo "=== #241: no selector is defined twice at the top level of main.css (the later one silently won) ==="
 python3 - <<'CSS_DUPES' || FAIL=1
-import re, sys, collections
-css = re.sub(r'/\*.*?\*/', '', open('public/css/main.css').read(), flags=re.S)
+import os, re, sys, collections
+css = re.sub(r'/\*.*?\*/', '', open(os.environ['MAIN_CSS']).read(), flags=re.S)
 depth, start, selectors = 0, 0, []
 for i, c in enumerate(css):
     if c == '{':
@@ -815,8 +820,8 @@ CSS_DUPES
 
 echo "=== #241: one type scale, spacing from tokens, three breakpoints ==="
 python3 - <<'CSS_SCALE' || FAIL=1
-import re, sys, glob
-css = re.sub(r'/\*.*?\*/', '', open('public/css/main.css').read(), flags=re.S)
+import os, re, sys, glob
+css = re.sub(r'/\*.*?\*/', '', open(os.environ['MAIN_CSS']).read(), flags=re.S)
 rules = css.replace('\n', ' ')
 problems = []
 for v in re.findall(r'font-size:\s*([^;]+);', rules):
@@ -840,8 +845,8 @@ CSS_SCALE
 
 echo "=== #241: status colours are the kit's roles, not Tailwind or Material literals ==="
 python3 - <<'CSS_STATUS' || FAIL=1
-import re, sys
-css = re.sub(r'/\*.*?\*/', '', open('public/css/main.css').read(), flags=re.S)
+import os, re, sys
+css = re.sub(r'/\*.*?\*/', '', open(os.environ['MAIN_CSS']).read(), flags=re.S)
 # amber/orange, blue, green and red literals (Tailwind, Material) outside the token blocks
 banned = re.compile(r'#(f59e0b|f97316|4caf50|e76717|dc2626|ffe79c|694300|ffe0df|9b1717)\b|rgba\(\s*(245,\s*158,\s*11|251,\s*191,\s*36|255,\s*153,\s*0|59,\s*130,\s*246|76,\s*175,\s*80|16,\s*185,\s*129|239,\s*68,\s*68|255,\s*68,\s*68|198,\s*40,\s*40)\s*,', re.I)
 found = []

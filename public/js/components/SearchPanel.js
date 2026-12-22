@@ -293,7 +293,7 @@ class SearchPanel {
     /** Follow a team: the account's follows (C-U) with this name added to its sport (and its league when not followed). */
     async follow(team) {
         try {
-            const [catalog, follows] = await Promise.all([API.request('GET', '/sports/catalog'), API.request('GET', '/sports/follows')]);
+            const [catalog, follows] = await Promise.all([API.sports.catalog(), API.sports.follows()]);
             const sport = (catalog.sports || []).find((s) => (s.leagues || []).some((l) => (typeof l === 'string' ? l : l.league) === team.league));
             if (!sport) throw new Error(`${team.league} cannot be followed.`);
             const sports = (follows.sports || []).map((s) => ({ sport: s.sport, leagues: [...(s.leagues || [])], teams: [...(s.teams || [])] }));
@@ -301,7 +301,7 @@ class SearchPanel {
             if (!entry) { entry = { sport: sport.sport, leagues: [], teams: [] }; sports.push(entry); }
             if (!entry.leagues.includes(team.league)) entry.leagues.push(team.league);
             if (!entry.teams.some((n) => n.toLowerCase() === team.name.toLowerCase())) entry.teams.push(team.name);
-            await API.request('PUT', '/sports/follows', { sports });
+            await API.sports.setFollows({ sports });
             team.followed = true;
             UI.toast(`Following ${team.name}`);
         } catch (err) {

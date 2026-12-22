@@ -1,17 +1,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
-const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { SETTINGS_FILES, settingsSource, newSettingsPage } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // Names that come from the server (paired device names, usernames and emails,
 // provider names, detected hardware names, recording artwork and status) are
 // escaped when the web app renders them, and the users table wires its buttons
 // with listeners instead of inline handlers built from data. The real scripts,
 // with a recorded fetch and a minimal DOM stand-in.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 const MARKUP = '<img src=x>';
 
 const unescapeAttr = (v) => v.replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -77,7 +76,7 @@ function settingsPage(elements, routes) {
     const ctx = context(elements, routes);
     loadUi(ctx);
     vm.runInContext(settingsSource(), ctx);
-    return Object.create(ctx.SettingsPage.prototype);
+    return newSettingsPage(ctx);
 }
 
 test('paired device names and platforms are escaped in the Devices list', async () => {
@@ -85,7 +84,7 @@ test('paired device names and platforms are escaped in the Devices list', async 
     const page = settingsPage({ 'devices-list': list }, {
         'GET /api/devices': [{ id: 'dev-1"x', name: `Lounge ${MARKUP}`, platform: '<b>tvOS</b>', created_at: 1, last_seen_at: null, revoked_at: null }]
     });
-    await page.loadDevices();
+    await page.devices.loadDevices();
     assert.ok(!list.innerHTML.includes(MARKUP), list.innerHTML);
     assert.ok(!list.innerHTML.includes('<b>'), list.innerHTML);
     assert.ok(list.innerHTML.includes('Lounge &lt;img src=x&gt;'));
@@ -103,9 +102,9 @@ test('usernames and emails are escaped in the users table, and its buttons are w
         ]
     });
     const calls = [];
-    page.deleteUser = (id, name) => calls.push(['delete', id, name]);
-    page.openEditUserModal = (id) => calls.push(['edit', id]);
-    await page.loadUsers();
+    page.users.deleteUser = (id, name) => calls.push(['delete', id, name]);
+    page.users.openEditUserModal = (id) => calls.push(['edit', id]);
+    await page.users.loadUsers();
     const html = list.innerHTML;
     assert.ok(!/\bon[a-z]+=/i.test(html), `no inline handlers: ${html}`);
     assert.ok(!html.includes('<b>') && !html.includes(MARKUP), html);
@@ -130,7 +129,7 @@ test('detected hardware names are escaped in the Transcoding panel', async () =>
             vaapi: { available: true, device: '<u>/dev/dri</u>' }, qsv: { available: false }, recommended: '<s>nvenc</s>'
         }
     });
-    await page.loadHardwareInfo();
+    await page.hardware.loadHardwareInfo();
     for (const raw of [MARKUP, '<i>', '<u>', '<s>']) assert.ok(!box.innerHTML.includes(raw), `${raw} in ${box.innerHTML}`);
     assert.ok(box.innerHTML.includes('GPU &lt;img src=x&gt;'));
 });
@@ -156,7 +155,7 @@ test('recording artwork, status and error text are escaped in the Recordings lis
     const elements = { 'scheduled-recordings-list': container(), 'recordings-list': container() };
     const ctx = context(elements, {});
     loadUi(ctx);
-    vm.runInContext(js('pages/RecordingsPage.js'), ctx);
+    vm.runInContext(webSource('js/pages/RecordingsPage.js'), ctx);
     const page = new ctx.RecordingsPage({});
     const art = 'http://x.invalid/a.png" data-injected="1';
     page.renderScheduled([{ id: 1, title: 'News', channel_name: 'BBC', status: `odd${MARKUP}`, image: art, program_start: 0, program_end: 1 }]);
@@ -175,7 +174,7 @@ test('the channel menu offers Hide only to an admin', () => {
     const ctx = context({}, {});
     ctx.Icons = { favorite: '', favoriteOutline: '' };
     loadUi(ctx);
-    vm.runInContext(js('components/ChannelList.js'), ctx);
+    vm.runInContext(webSource('js/components/ChannelList.js'), ctx);
     const list = Object.create((ctx.window.ChannelList || ctx.ChannelList).prototype);
     list.contextMenu = menu;
     const event = { preventDefault() {}, clientX: 1, clientY: 1 };
