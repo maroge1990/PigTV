@@ -540,9 +540,13 @@ class TranscodeSession extends EventEmitter {
             if (!requested && diedEarly && couldBeHwDecode && !this._triedSwDecode) {
                 this._triedSwDecode = true;
                 this.options.vaapiHwDecode = false;
+                // As the retries below: the wait for the first segment moves by the time this attempt used,
+                // and what the failed attempt printed is not the retry's.
+                this.retryAllowanceMs = (this.retryAllowanceMs || 0) + (this.timings.spawned ? Date.now() - this.timings.spawned : 0);
                 console.warn(`[TranscodeSession ${this.id}] Retrying with software decode`);
                 this.process = null;
                 this.status = 'pending';
+                this.stderrTail = [];
                 // Without append_list (see the HLS output args), a
                 // stale playlist or leftover segments from the
                 // failed hardware-decode attempt would confuse the

@@ -274,3 +274,33 @@ test('waitForPlaylist\'s timeout is extended by exactly the retries, so the last
     assert.ok(Date.now() - t0 < 3000);
     await transcodeSession.removeSession(quiet.id);
 });
+
+// ---- (d) the software-decode retry ----
+
+/** A session that decodes on the GPU: the first attempt dies after `afterMs` printing `says`; the retry runs `then`. */
+async function gpuSession({ afterMs, says, then }) {
+    const s = await fakeSession('');
+    let attempts = 0;
+    s.buildFFmpegArgs = () => {
+        s._usedVaapiDecode = attempts++ === 0;
+        return ['-e', s._usedVaapiDecode
+            ? `setTimeout(() => { process.stderr.write(${JSON.stringify(says + '\n')}); process.exitCode = 1; }, ${afterMs});`
+            : then];
+    };
+    return s;
+}
+
+test('the software-decode retry gets its full time: the wait moves by what the failed attempt used', async () => {
+    const s = await gpuSession({ afterMs: 1500, says: 'Failed to create a VAAPI device', then: `setTimeout(() => { ${PRODUCES} }, 1500);` });
+    const { result: ready } = await captureLogs(async () => { await s.start(); return s.waitForPlaylist(2500); });
+    assert.equal(ready, true, 'the retry played inside its own 2.5 s; the old code counted the failed attempt too');
+    await transcodeSession.removeSession(s.id);
+});
+
+test('what the failed hardware attempt printed is not taken for the retry\'s own failure', async () => {
+    const s = await gpuSession({ afterMs: 0, says: `Error opening input files: Server returned ${NOT_FOUND}`, then: 'process.exitCode = 1;' });
+    await captureLogs(async () => { await s.start(); await s.waitForPlaylist(10000); });
+    assert.equal(s.hasFailed(), true);
+    assert.equal(transcodeSession.classifyInputFailure(s.stderrTail), null, 'the retry said nothing about the provider');
+    await transcodeSession.removeSession(s.id);
+});
