@@ -7182,6 +7182,11 @@ components:
           type:
             - boolean
             - "null"
+        noFixtures:
+          type:
+            - boolean
+            - "null"
+          description: "`sport` rules only (4.4.0): PigTV has no fixtures for it, so it records nothing"
         enabled:
           type:
             - boolean

@@ -48,7 +48,7 @@ Rolling back below server 4.4.0: the older build does not follow a game that has
 guide lists it. Before you roll back, look in Recordings for a rule (a team, one game) whose game moved in the last days and
 delete it, which cancels its bookings (switching it off does not: they would still record). Then stop the server, start the older
 version, and add the rule again once the guide lists the new time. A "Record every
-game" rule of a whole competition goes by the guide alone there.
+game" rule of a whole competition goes by the guide alone there, and one marked `noFixtures` records again.
 
 **Stream renewal (D-81):** on by default since 0924. To turn it off without a rollback: Settings → Playback → Stream
 recovery → untick "Renew timeline after a reconnect" (applies to new plays; plays then recover as at 0903). On an upgrade it goes by the stored value only: a stored off

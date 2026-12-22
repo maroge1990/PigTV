@@ -417,7 +417,7 @@ const offences = (rows, test) => rows.filter(test).map((r) => `${r.where}  ${r.t
 
 test('#276 corpus: the pages and scripts yielded the text a person reads (a dead extractor would pass every rule)', () => {
     assert.ok(CORPUS.length > 800, `only ${CORPUS.length} pieces of text`);
-    for (const must of ['Live TV', 'Add rule', 'Loading…', 'Sign in']) assert.ok(CORPUS.some((r) => r.text.includes(must)), must);
+    for (const must of ['Live TV', 'Recording rules', 'Loading…', 'Sign in']) assert.ok(CORPUS.some((r) => r.text.includes(must)), must);
 });
 
 // The glossary: the word to use, and the words that mean the same thing.

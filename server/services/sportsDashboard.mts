@@ -956,7 +956,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
             if (espnOwn) for (const [id, state] of espn.offIds(json, league, source)) if (!read.has(id)) facts.push({ id, league, asked: held.asked, state });
         };
         // #272: whether the series lists are whole (every day answered, every series readable and classed, none past the cap)
-        let discoveryWhole = true, discoveryAt = Infinity;
+        let discoveryWhole = true, discoveryRead = true, discoveryAt = Infinity;
         const seriesCut = new Set<string>();
         if (CRICKET_GROUPS.some(l => wanted.has(l)) || wanted.has(OTHER_CRICKET)) {
             const series = new Map<string, string>(); // series id -> its group
@@ -972,7 +972,8 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
                 const panel = await read(url, live ? 30000 : 900000, live ? {} : {cold:true,maxCold:hot.size ? CATALOG_RESERVE : Infinity});
                 const held = cache.get(url)?.data;
                 if (!Array.isArray(held?.json.scores) || (held!.json.scores as Raw[]).some(block => !Array.isArray(block?.leagues)
-                    || (block.leagues as Raw[]).some(l => !/^\d{1,12}$/.test(String(l?.id))) || cricketGroupOf(block.events) === undefined)) discoveryWhole = false;
+                    || (block.leagues as Raw[]).some(l => !/^\d{1,12}$/.test(String(l?.id))))) discoveryWhole = discoveryRead = false;
+                else if ((held!.json.scores as Raw[]).some(block => cricketGroupOf(block.events) === undefined)) discoveryWhole = false;
                 else discoveryAt = Math.min(discoveryAt, held!.observedAt);
                 // 0555 (batch D review M2): the series come from the same list the wholeness was judged from (the held one,
                 // this tick's answer when there is one): a series it names must never drop out of a group's coverage because
@@ -1211,8 +1212,9 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
         const reads = new Map<string, number | null>([...wanted].map(league => [league, null]));
         const panels = days.slice(1).map(date => `${espn.BASE}cricket/scorepanel?dates=${date}`);
         for (const league of wanted) {
-            // nor while a series list is missing, cannot be read or is cut (Codex, round 2): which series there are is not known
-            if (CRICKET_GROUPS.includes(league) && (!discoveryWhole || seriesCut.has(league))) continue;
+            // nor while a series list is missing, cannot be read or is cut (Codex, round 2): which series there are is not known.
+            // One readable series ESPN gives no class is no outage (it would be called critical for as long as it is listed).
+            if (CRICKET_GROUPS.includes(league) && (!discoveryRead || seriesCut.has(league))) continue;
             const urls = jobs.filter(j => j.league === league && (j.date === 'current' || j.date > days[0]!)).map(j => j.url)
                 .concat(CRICKET_GROUPS.includes(league) || league === OTHER_CRICKET ? panels : []);
             const at = Math.min(...urls.map(url => cache.get(url)?.data?.observedAt ?? -Infinity));

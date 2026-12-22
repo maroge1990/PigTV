@@ -11,7 +11,9 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // before for every fixture here (the golden test). The old code has no ids: its Sydney FC rule books both teams' games.
 const sandbox = serverSandbox('team-ids');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
-process.env.PIGTV_SPORT_FIXTURES = '0'; // no ESPN: rosters come from the kept table only
+delete process.env.PIGTV_SPORT_FIXTURES;
+const realFetch = global.fetch; // no ESPN: rosters come from the kept table only
+global.fetch = async (url, opts) => { if (!/^http:\/\/127\.0\.0\.1:/.test(String(url))) throw new Error('offline'); return realFetch(url, opts); };
 process.chdir(sandbox);
 
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module

@@ -19,7 +19,7 @@ Object.assign(RecordingsPage.prototype, {
         if (this.data.rules === null) { el.innerHTML = this.skeleton('rows'); return; }
         const rules = this.visible(this.data.rules, 'rule');
         if (!rules.length) {
-            el.innerHTML = '';
+            el.innerHTML = '<p class="rec-hint">No rules yet. Record every game of a team you follow in Settings › Sport, or a series from the TV Guide.</p>';
             return;
         }
         if (this.rulesCount) this.rulesCount.innerHTML = `<span class="pig-amount">${rules.length}</span> ${rules.length === 1 ? 'rule' : 'rules'}`;
@@ -29,7 +29,7 @@ Object.assign(RecordingsPage.prototype, {
                 ? `Series: ${e(rule.match)} on ${e(rule.channelName || 'its channel')}${rule.newOnly ? ' (new episodes only)' : ''}`
                 : `Every game: ${e(rule.match)}`;
             const n = Number(rule.upcoming) || 0;
-            const upcoming = n === 0 ? 'Nothing scheduled yet'
+            const upcoming = rule.noFixtures ? 'Records nothing: PigTV has no fixtures for this' : n === 0 ? 'Nothing scheduled yet'
                 : `<span class="pig-amount">${n}</span> ${n === 1 ? 'recording' : 'recordings'} scheduled`;
             return `
             <li class="rec-row" data-rule-id="${e(rule.id)}">
@@ -55,22 +55,6 @@ Object.assign(RecordingsPage.prototype, {
         el.querySelectorAll('[data-action="delete-rule"]').forEach(btn => {
             btn.addEventListener('click', () => this.deleteRule(btn.dataset.id));
         });
-    },
-
-    async addSportRule() {
-        const input = document.getElementById('rule-add-match');
-        const status = document.getElementById('rule-add-status');
-        const match = (input?.value || '').trim();
-        if (!match) return;
-        if (status) status.textContent = 'Adding…';
-        try {
-            const rule = await API.recordings.addRule({ kind: 'sport', match });
-            if (input) input.value = '';
-            if (status) status.textContent = rule.scheduled === 1 ? 'Added: 1 game scheduled' : `Added: ${rule.scheduled || 0} games scheduled`;
-            await this.refresh();
-        } catch (err) {
-            if (status) status.textContent = UI.errorText(err, 'The rule was not added.');
-        }
     },
 
     async toggleRule(id, enabled) {

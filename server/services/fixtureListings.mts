@@ -112,6 +112,7 @@ function share<E extends GuideEvent>(games: Prepared[], listings: Listing<E>[], 
 
 /** The sport a listing with no competition says it is, for a game of `league`: its guide category names that sport, or none. */
 function sportFits(said: string | null | undefined, league: string): boolean {
+    if (league === catalog.OTHER_CRICKET && catalog.CRICKET_GROUPS.includes(said!)) return true;
     const word = classify.normText(said), sport = classify.normText(catalog.sportOf(league) || '');
     return !word || word === 'sport' || word === sport || (word === 'soccer' && sport === 'football');
 }
@@ -168,6 +169,14 @@ async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[]): P
         const taken = new Set([...joined.values()].flat());
         for (const { games: of, listings } of await bySides([...given.values()].filter(l => !taken.has(l.event)), readied(unset).byLeague.get(league)!, () => true, pause))
             share(of, listings, (p, l) => { joined.get(p.game.id)!.push(l.event); loose.delete(l.event); });
+    }
+    // #533: the guide calls a match of no listed competition only "cricket": an international by its league, so what no
+    // international took is asked of the other matches
+    const other = (gamesIn.get(catalog.OTHER_CRICKET) || []).filter(g => !isUnset(g));
+    if (other.length) {
+        const taken = new Set([...joined.values()].flat());
+        await unnamedListings(other, events.filter(e => (!e.kind || e.kind === 'event') && catalog.CRICKET_GROUPS.includes(e.league) && !taken.has(e)), joined, pause);
+        for (const g of other) for (const e of joined.get(g.id)!) loose.delete(e);
     }
     await unnamedListings(games.filter(g => !isUnset(g)), unnamed, joined, pause);
     return { joined, loose };

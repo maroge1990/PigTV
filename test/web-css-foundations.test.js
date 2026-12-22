@@ -267,12 +267,10 @@ test('review: a locked switch is grey and dashed, a locked field dashed; never t
     assert.equal(decls(field.body, 'border-style')[0], 'dashed');
 });
 
-test('review: provider facts use the card width with one label column; the player menu keeps a label on one line; the rule example fits a phone', () => {
+test('review: provider facts use the card width with one label column; the player menu keeps a label on one line', () => {
     assert.ok(ALL.some((r) => r.sel === '.provider-body:not(:has(.provider-form))' && /minmax\(0, 1fr\)/.test(r.body)));
     const dt = ALL.find((r) => r.sel === '.provider-facts dt');
     assert.ok(decls(dt.body, 'min-width').length, 'every card the same label column');
     const item = ALL.find((r) => r.sel === '.overflow-menu-item');
     assert.equal(decls(item.body, 'white-space')[0], 'nowrap');
-    const placeholder = read('index.html').match(/id="rule-add-match"[^>]*placeholder="([^"]+)"/)[1];
-    assert.ok(placeholder.length <= 30, `"${placeholder}" fits the 390 px field`);
 });
