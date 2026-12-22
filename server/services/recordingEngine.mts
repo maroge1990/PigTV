@@ -836,7 +836,9 @@ function startStillWanted(schedule: ScheduledRow, owner: StartOwner): boolean {
         return false;
     }
     // #377 (Codex round 1, high): its game was postponed while it got ready: cancelled here and now (round 2, high)
-    if (recordingRules.offBooking(now)) {
+    const off = recordingRules.offBooking(now);
+    if (off === 'moved') return false; // its game has another date: held while the guide is looked at for it (settleMoved)
+    if (off) {
         try { cancelOffBooking(now.id, now.rule_id); } catch (err) { console.warn(`[Recordings] Schedule #${now.id} not cancelled:`, (err as Error).message); }
         console.log(`[Recordings] Schedule #${schedule.id}: its game was called off while it got ready; not started`);
         return false;
@@ -1564,6 +1566,7 @@ async function tick(): Promise<void> {
             // this tick were awaited: one moved meanwhile is admitted on its new channel (or not yet, if no longer due).
             const schedule = stillPending(listed.id);
             if (!schedule || recordingWindow(schedule).startsAt > Date.now()) continue;
+            if (recordingRules.offBooking(schedule)) continue; // #458: its game has another date: held, asking nobody for a connection
             try {
                 // Skip if its window already fully passed (findMissed handles the log/status)
                 if (recordingWindow(schedule).stopsAt < now) continue;
@@ -1644,7 +1647,7 @@ async function tick(): Promise<void> {
         for (const schedule of scheduledDb.listUpcoming()) {
             if (schedule.status !== 'scheduled' && schedule.status !== 'waiting') continue;
             const { startsAt } = recordingWindow(schedule);
-            if (startsAt - now <= leadMs && startsAt > now) {
+            if (startsAt - now <= leadMs && startsAt > now && !recordingRules.offBooking(schedule)) {
                 // 0177: no warning when a provider has a free connection for it.
                 const providerId = await announceProviderFor(schedule, settingsForLead);
                 if (providerId !== undefined) coordinator.announceUpcoming(schedule, settingsForLead, providerId);

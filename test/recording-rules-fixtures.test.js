@@ -362,11 +362,11 @@ test('the season and the collector: the one asked last says whether a booked gam
     const card = (state) => fixture(AFL, T, 'Collingwood', 'Carlton', { state }), season = (state) => seasonGame(1, T, 'Collingwood', 'Carlton', { state });
     events = [listing('AFL: Collingwood v Carlton', T)];
     card('scheduled'); await rules.evaluate({ now: NOW });
-    assert.equal(off(), false);
+    assert.equal(off(), null);
     season('postponed'); // (heard at once, as the collector's)
     assert.deepEqual(booked(r.id), []);
     season('scheduled'); await rules.evaluate({ now: NOW });
-    assert.equal(off(), false, 'booked again');
+    assert.equal(off(), null, 'booked again');
     card('cancelled'); // (heard at once)
     assert.deepEqual(booked(r.id), []);
     season('unknown'); await rules.evaluate({ now: NOW });
@@ -376,7 +376,7 @@ test('the season and the collector: the one asked last says whether a booked gam
 });
 
 test('a game given another date: its old slot never starts, the new one is booked; not for a delay, nor a time not settled', async () => {
-    const at = (s) => s.program_start - 30e3, one = (r) => booked(r.id)[0];
+    const one = (r) => booked(r.id)[0];
     for (const [what, days] of [['later', 2], ['earlier', -0.5]]) {
         sqlite.getDb().prepare('DELETE FROM recording_rules').run();
         for (const t of ['recording_rule_hits', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
@@ -385,13 +385,17 @@ test('a game given another date: its old slot never starts, the new one is booke
         events = [listing('AFL: Collingwood v Carlton', start)];
         await rules.evaluate({ now: NOW });
         fixture(AFL, start + 2 * H, 'Collingwood', 'Carlton');
-        assert.equal(rules.offBooking(one(r)), false, `${what}: two hours late, still on this programme`);
+        assert.equal(rules.offBooking(one(r)), null, `${what}: two hours late, still on this programme`);
         seasonGame(1, moved, 'Collingwood', 'Carlton', { settled: 0 });
-        assert.equal(rules.offBooking(one(r)), false, `${what}: a time not settled`);
+        assert.equal(rules.offBooking(one(r)), null, `${what}: a time not settled`);
         seasonGame(1, moved, 'Collingwood', 'Carlton');
-        assert.equal(rules.offBooking(one(r)), true, what);
+        assert.equal(rules.offBooking(one(r)), 'moved', what);
         assert.equal(rules.checkOffGames(NOW), 0, 'it waits for the new listing');
-        assert.equal(rules.checkOffGames(at(one(r))), 1, 'until it would start');
+        const due = one(r).program_start - one(r).pre_buffer_min * 60e3, idle = async () => { await rules.evaluate({ now: NOW, fresh: true }); await new Promise(setImmediate); };
+        assert.equal(rules.checkOffGames(due - 60e3), 0, 'a last look at the guide first');
+        await idle();
+        assert.equal(rules.checkOffGames(due - 1), 0, 'not a moment before it would start');
+        assert.equal(rules.checkOffGames(due), 1, 'then it goes');
         events = [listing('AFL: Collingwood v Carlton', moved)];
         await rules.evaluate({ now: NOW });
         assert.deepEqual(dayBookings(r), [[moved, AFL]], what);
@@ -409,7 +413,7 @@ test('a game moved later that day while the guide still lists its old time: the 
         await rules.evaluate({ now: NOW });
         fixture(AFL, T + 4 * H, 'Collingwood', 'Carlton');
         for (let i = 0; i < 2; i++) await rules.evaluate({ now: NOW });
-        assert.equal(rules.offBooking(booked(r.id)[0]), true, `${what}: still known to have moved`);
+        assert.equal(rules.offBooking(booked(r.id)[0]), 'moved', `${what}: still known to have moved`);
         forget(); // (or no rule yet when it moved)
         const next = make();
         await rules.evaluate({ now: NOW });
@@ -420,6 +424,24 @@ test('a game moved later that day while the guide still lists its old time: the 
     }
 });
 
+// Codex on 4.4.0, round 3 (H2)
+test('a moved game whose new time the guide lists at the last moment: its booking moves there and is never cancelled', async () => {
+    fixture(AFL, T, 'Collingwood', 'Carlton');
+    const r = every();
+    events = [listing('AFL: Collingwood v Carlton', T)];
+    await rules.evaluate({ now: NOW });
+    const [first] = booked(r.id), due = first.program_start - first.pre_buffer_min * 60e3;
+    fixture(AFL, T + 5 * H, 'Collingwood', 'Carlton');
+    await rules.evaluate({ now: NOW, fresh: true });
+    events = [listing('AFL: Collingwood v Carlton', T + 5 * H)]; // listed since the last pass
+    assert.equal(rules.checkOffGames(due), 0, 'due, and held: not started, not cancelled');
+    assert.equal(engine._startStillWanted(first), false);
+    assert.equal(booked(r.id).length, 1);
+    await rules.evaluate({ now: NOW, fresh: true }); await new Promise(setImmediate);
+    assert.equal(rules.checkOffGames(due), 0);
+    assert.deepEqual(booked(r.id).map(s => [s.id, s.program_start]), [[first.id, T + 5 * H]]);
+});
+
 test('a Test put back a day keeps the days its old listings still fit', async () => {
     const day = (d) => listing(`Test Cricket: Australia v South Africa, Day ${d + 1}`, T + d * 24 * H, { league: 'Cricket', hours: 7 }), at = (start) => fixture('espn:cricket/1:9', start, 'Australia', 'South Africa', { league: 'Cricket', format: 'test' });
     at(T);
@@ -428,7 +450,7 @@ test('a Test put back a day keeps the days its old listings still fit', async ()
     await rules.evaluate({ now: NOW });
     at(T + 24 * H);
     await rules.evaluate({ now: NOW });
-    assert.deepEqual(booked(r.id).map(s => rules.offBooking(s)), [true, false, false]);
+    assert.deepEqual(booked(r.id).map(s => rules.offBooking(s)), ['moved', null, null]);
 });
 
 test('a recording under way when its game is given another date is left alone, and the new date is booked', async () => {

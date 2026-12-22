@@ -168,7 +168,7 @@ function checkOffGames(now = Date.now()): number {
         if (rule.kind === 'game') notePostponed(rule, now);
         releasePostponed(rule, now);
     }
-    return pendingMade().filter(s => calledOff(s.game) && engine.cancelOffBooking(s.id, s.rule_id)).length + dropMoved(now);
+    return pendingMade().filter(s => calledOff(s.game) && engine.cancelOffBooking(s.id, s.rule_id)).length + settleMoved(now);
 }
 
 /** A booking a rule made: its official game, and the start that game had when it was last booked from (null: not known). */
@@ -203,10 +203,34 @@ function movedAway(s: Omit<MadeBooking, 'id' | 'rule_id' | 'pre_buffer_min'>): b
     try { g = officialGames.game(s.game); } catch (e) { return false; }
     return Boolean(g?.startKnown) && Math.abs(g!.start - s.booked) > MOVED_MS && !fits(g!, s.program_start, s.program_end);
 }
-/** Such a booking waits for the guide to list the new time, and moves there (evaluate). None by the time it would start: cancelled, as one whose game is off, so the new date is booked afresh. */
-function dropMoved(now: number): number {
-    return pendingMade().filter(s => s.program_start - s.pre_buffer_min * 60e3 <= now + 60e3 && movedAway(s) && engine.cancelOffBooking(s.id, s.rule_id)).length;
+/** The guide is looked at for a moved booking's new time this long before the booking would start, so the answer is there by then. */
+const LOOK_MS = 2 * 60 * 1000;
+const looked = new Map<number, { start: number; done: boolean }>(); // schedule -> the last look for its new time, by the start it had
+/**
+ * Such a booking waits for the guide to list the new time, and moves there (evaluate). Codex on 4.4.0 (round 3, high): when
+ * the recorder would start it, not a minute sooner, and only after a last look at the guide: moved by then it stays; if not
+ * it is cancelled, as one whose game is off, so the new date is booked afresh. While that look runs it is held (offBooking).
+ */
+function settleMoved(now: number): number {
+    let cancelled = 0, look = false;
+    const waiting = pendingMade().filter(s => dueAt(s) <= now + LOOK_MS && movedAway(s));
+    for (const id of looked.keys()) if (!waiting.some(s => s.id === id)) looked.delete(id);
+    for (const s of waiting) {
+        const seen = looked.get(s.id);
+        if (seen?.start !== s.program_start) { looked.set(s.id, { start: s.program_start, done: false }); look = true; }
+        else if (seen.done && dueAt(s) <= now && engine.cancelOffBooking(s.id, s.rule_id)) cancelled++;
+    }
+    if (look) {
+        const asked = waiting.map(s => looked.get(s.id)!).filter(l => !l.done), began = Date.now();
+        evaluate({ fresh: true }).catch((err: Error) => console.warn('[Rules] a moved game was not looked for in the guide:', err.message)).finally(() => {
+            for (const l of asked) l.done = true;
+            try { settleMoved(now + Date.now() - began); } catch { /* the recorder's next tick */ }
+        });
+    }
+    return cancelled;
 }
+/** When the recorder starts it (recordingsDb.findDueToStart). */
+const dueAt = (s: MadeBooking): number => s.program_start - s.pre_buffer_min * 60e3;
 const noteFixture = (scheduleId: number, c: AiringCandidate): void => {
     if (c.fixture) db().prepare('INSERT OR REPLACE INTO schedule_fixture (schedule_id, game_id, start) VALUES (?, ?, ?)').run(scheduleId, c.fixture.id, c.fixture.start);
 };
@@ -217,10 +241,13 @@ function stillAt(f: { id: string; start: number }): boolean {
     return !g || (!officialGames.isOff(g.state) && !(g.startKnown && Math.abs(g.start - f.start) > MOVED_MS));
 }
 
-/** #377: a schedule a rule made, whose game is off or on another date now: never started (recordingEngine.startStillWanted). */
-function offBooking(s: Pick<ScheduledRow, 'id' | 'rule_id'>): boolean {
+/**
+ * #377: a schedule a rule made, whose game is off or on another date now: never started (recordingEngine.startStillWanted).
+ * `off`: cancelled then; `moved`: held, for settleMoved to move or cancel.
+ */
+function offBooking(s: Pick<ScheduledRow, 'id' | 'rule_id'>): 'off' | 'moved' | null {
     const made = s.rule_id ? db().prepare<[number], MadeBooking>(`${MADE} AND s.id = ?`).get(s.id) : null;
-    return Boolean(made && (calledOff(made.game) || movedAway(made)));
+    return made ? (calledOff(made.game) ? 'off' : movedAway(made) ? 'moved' : null) : null;
 }
 
 /**
