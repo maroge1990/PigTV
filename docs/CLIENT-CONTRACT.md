@@ -129,7 +129,8 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have; both answer 409 for a segmented recording whose MP4 is not made yet.
   Since 1181 (#514) a recording with Dolby sound (AC-3/E-AC-3) has two sound tracks in `media.mp4`: the Dolby one, unchanged and
   first, then the same sound as AAC-LC stereo for browsers. They share an alternate group and the Dolby track names the stereo one
-  as its fallback, so AVPlayer offers one audible option. Recordings finished before 1181 have the Dolby track alone.
+  as its fallback, so AVPlayer offers one audible option. Any recording may have the Dolby
+  track alone: one finished before 1181, prepared from an older capture, or whose stereo track could not be made. `audioCodecs` says which.
   `?audio=1` (the web) adds `audioCodecs`, the tracks' codecs in order, when they could be read; without it the answer is unchanged.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
   Since #377 (Codex r7) the body may also carry the channel's `stableId` (optional, additive). With it the server writes

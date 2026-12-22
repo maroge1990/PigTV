@@ -367,7 +367,7 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
 }
 
 /**
- * A finished recording's MP4 at `partial`, checked by the caller before it is published. #514: a Dolby one gets its stereo track too (`stereo`: a first attempt), and when that
+ * A finished recording's MP4 at `partial`, checked by the caller before it is published. #514: a Dolby one gets its stereo track too (`stereo`: the first try), and when that
  * cannot be made or labelled, the MP4 is made again without it: the web's sound never costs the recording.
  */
 async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, signal, io }: Signal & { stereo: boolean; io: FileIo }): Promise<FfmpegResult> {
@@ -379,7 +379,7 @@ async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo,
         let why = made.tail.slice(-1)[0] || `ffmpeg exited with code ${made.code}`;
         if (made.code === 0) {
             try { await io.labelSound(partial); return made; } catch (err) {
-                if (unresponsive(err)) throw err;
+                if (unresponsive(err)) throw Object.assign(err as ShareError, { labelling: true });
                 why = (err as Error).message;
             }
         }
@@ -870,5 +870,5 @@ export {
     tools, limits, setToolPaths, getFreeSpaceGB, ioFor, compressionTargetPath, nativePlaybackTargetPath, preparedTargetPath, probeCodecs,
     probeDuration, buildNativeRemuxArgs, makeMp4, runFfmpegCollectingTail, nativeTools, verifiedNativeFiles, ensureNativePlayback,
     pollNativePlayback, startNativePlayback, startNativePlaybackAndWait, prepareRecording, processNativeQueue, nativeQueueStatus,
-    playableSound, checkPrepared, NATIVE_VERSION, _setPrepareQueue
+    isDolby, playableSound, checkPrepared, NATIVE_VERSION, _setPrepareQueue
 };

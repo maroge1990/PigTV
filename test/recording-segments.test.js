@@ -1533,6 +1533,72 @@ test('a share with room for a Dolby recording but not for its stereo track too f
     assert.equal(fs.readFileSync(mp4, 'utf8'), 'whole');
 });
 
+// #514, Codex round 2 (high): a full disk and a silent share give the attempt back, so the stereo track was tried again for ever.
+for (const [label, fail] of [
+    ['a share that never answers the labelling', { labelSound: 'hang' }],
+    ['a share that is full at the publishing link', { link: 'full' }],
+    ['a server stopped during the first try', { ffmpeg: 'stopped' }]
+]) {
+    test(`the stereo track is tried once: ${label} leaves the recording finished with its Dolby sound alone`, async () => {
+        const shareFs = load('services/shareFs.mts');
+        const { rec, workDir, mp4 } = finishingRow();
+        const runs = [], partials = [];
+        let settle, trouble = true;
+        const settled = new Promise(r => { settle = r; });
+        const real = { labelSound: shareFs.labelSound, link: shareFs.link };
+        replaceExport(shareFs, 'labelSound', async () => {
+            if (fail.labelSound) throw Object.assign(new Error('did not answer'), { code: 'SHARE_UNRESPONSIVE', sent: true, settled });
+            return true;
+        });
+        replaceExport(shareFs, 'link', async (...a) => {
+            if (fail.link && runs.at(-1)) throw Object.assign(new Error('ENOSPC: no space left on device, link'), { code: 'ENOSPC' });
+            return real.link(...a);
+        });
+        try {
+            await withTools({
+                codecs: async () => ({ video: 'h264', audio: 'eac3', audioChannels: 6 }),
+                ffmpeg: async (args) => {
+                    runs.push(args.includes('-c:a:1'));
+                    partials.push(args.at(-1));
+                    fs.writeFileSync(args.at(-1), 'an MP4');
+                    if (fail.ffmpeg && trouble) throw Object.assign(new Error('stopped'), { code: 'SHARE_UNRESPONSIVE' }); // the attempt is given back, as after a restart
+                    return { code: 0, tail: [] };
+                }
+            }, async () => {
+                await segments.finishOne(recordings.getById(rec.id));
+                assert.equal(recordings.getById(rec.id).segment_state, 'finishing');
+                assert.equal(recordings.getById(rec.id).segment_attempts, 0);
+                trouble = false;
+                if (fail.labelSound) assert.ok(fs.existsSync(partials[0]), 'the first file is held while the late call may still write it');
+                await segments.finishOne(recordings.getById(rec.id)); // the late call is still out
+            });
+            assert.deepEqual(runs, [true, false]);
+            assert.notEqual(partials[0], partials[1], 'a file of its own');
+            assert.equal(recordings.getById(rec.id).status, 'completed', recordings.getById(rec.id).error);
+            assert.equal(recordings.getById(rec.id).file_path, mp4);
+            assert.equal(fs.existsSync(workDir), false);
+            settle();
+            await until(() => !fs.existsSync(partials[0]), 'the first file goes', 5000);
+            assert.deepEqual(sqlite.getDb().prepare('SELECT path FROM recording_cleanup WHERE path = ?').all(partials[0]), []);
+        } finally { settle(); for (const op of Object.keys(real)) replaceExport(shareFs, op, real[op]); }
+    });
+}
+
+test('no stereo track for a file that goes into appdata: the recordings running now need that space', async () => {
+    const { rec, workDir } = finishingRow();
+    const runs = [];
+    const away = `${mount}-away`;
+    fs.renameSync(mount, away);
+    try {
+        await withTools({ codecs: async () => ({ video: 'h264', audio: 'eac3', audioChannels: 6 }),
+            ffmpeg: async (args) => { runs.push(args.includes('-c:a:1')); fs.writeFileSync(args.at(-1), 'an MP4'); return { code: 0, tail: [] }; } },
+        () => segments.finishOne(recordings.getById(rec.id)));
+        assert.equal(recordings.getById(rec.id).file_path, path.join(workDir, 'final.mp4'));
+    } finally { fs.renameSync(away, mount); }
+    assert.deepEqual(runs, [false]);
+    await segments.moveOne(recordings.getById(rec.id));
+});
+
 // Codex round 3: a list that could not be made again, but a shorter one could: the placeholder clean-up marked that one final.
 test('nothing is taken out of a part while pieces of it are not listed, or it cannot be read', () => {
     const { rec, workDir } = withLostList({ list: CUT_LIST.replace(/#EXTINF:4\.0$/, '#EXTINF:4.000000,\na000001.ts\n') });

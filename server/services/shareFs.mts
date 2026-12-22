@@ -27,7 +27,7 @@ import * as shareFsWorker from './shareFsWorker.mts';
 import type { ChildProcess } from 'node:child_process';
 
 /** A failed file call: an errno code, or SHARE_UNRESPONSIVE with whether it was `sent` and, if so, when it can no longer land. */
-export interface ShareError extends Error { code?: string; sent?: boolean; settled?: Promise<void>; /** the failed call was the unlink itself (recordingOwners) */ fromUnlink?: boolean; /** the partial it was made from stays for the next attempt (recordingSegments) */ keepPartial?: boolean }
+export interface ShareError extends Error { code?: string; sent?: boolean; settled?: Promise<void>; /** the failed call was the unlink itself (recordingOwners) */ fromUnlink?: boolean; /** the failed call was labelling an MP4's sound (recordingMedia.makeMp4) */ labelling?: boolean; /** the partial it was made from stays for the next attempt (recordingSegments) */ keepPartial?: boolean }
 export interface Space { freeBytes: number; totalBytes: number }
 export interface FileSize { size: number; mtimeMs: number }
 interface CallOptions { timeoutMs?: number }
