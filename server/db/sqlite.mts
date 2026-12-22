@@ -466,16 +466,17 @@ export function initSchema(): void {
     // R10: a mapping made by "Auto-map" carries its batch (null = the admin's own), so a batch can
     // be undone without touching anything chosen by hand.
     try { db.exec('ALTER TABLE epg_mappings ADD COLUMN batch TEXT'); } catch (e) { /* already present */ }
-    // The matches a new primary took over from the old one (services/providerPromotion.mts). They count only while the
-    // channel's own guide id has no programmes and theirs has, asked at every guide (services/epgMapping.mts).
+    // The matches a new primary took over from the ones before it, the latest first by `place` (services/providerPromotion.mts).
+    // The first with programmes counts, only while the channel's own guide id has none (services/epgMapping.mts).
     db.exec(`
         CREATE TABLE IF NOT EXISTS epg_inherited (
             source_id INTEGER NOT NULL,
             channel_key TEXT NOT NULL,
             tvg_id TEXT NOT NULL,
+            place INTEGER NOT NULL,
             updated_at INTEGER NOT NULL,
             batch TEXT,
-            PRIMARY KEY (source_id, channel_key)
+            PRIMARY KEY (source_id, channel_key, tvg_id)
         );
     `);
 

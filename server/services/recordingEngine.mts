@@ -40,6 +40,7 @@ import * as folderHealth from './recordingFolderHealth.mts'; // 0157
 import sharedIngest from './ingest.js'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
+import { bookingWaits } from './providerPromotion.mts';
 import { channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
     announceProviderFor, finiteAnswers } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
@@ -753,6 +754,10 @@ async function startRecording(schedule: ScheduledRow, choice: StartChoice | null
             const now = stillPending(schedule.id);
             if (!now || movedFrom(now, schedule)) {
                 console.log(`[Recordings] Schedule #${schedule.id}: moved or cancelled while it got ready; its old channel's failure is dropped`);
+                return;
+            }
+            if (bookingWaits(now)) {
+                console.log(`[Recordings] Schedule #${schedule.id}: its channel is moving to another provider; tried again next tick`);
                 return;
             }
             console.error(`[Recordings] Could not resolve stream for schedule ${schedule.id}:`, (err as Error).message);

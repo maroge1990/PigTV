@@ -1019,7 +1019,7 @@
       "method": "DELETE",
       "path": "/api/sources/{p}",
       "queries": [
-        "abandon={p}"
+        "now={p}"
       ],
       "kinds": [
         "API.request"

@@ -321,15 +321,17 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   primary's identities, so the links carry it: per shown channel the best usable link to a channel in the backup's own
   playlist (`backup_channels.listed`: not the extra channels an M3U backup takes from the provider's whole list) gives
   its key as a primary channel (`s<stream id>`, else the hash). `GET /api/sources/:id/promotion-preview` is the dry run
-  the web shows before the order changes. `PUT /order` stores the plan (`provider_promotions`, one at a time; until it is
-  used only the old primary back first, which drops it, may change the primary: 409 otherwise), and the new primary's
+  the web shows before the order changes. `PUT /order` saves the roles and the plan
+  together (`provider_promotions`, the only part an older version reads; `lineup_plans` keeps one for every backup, so
+  another can be put first before the first has imported, and the old primary back first drops them), and the new primary's
   first **complete** live import applies it before numbers are refreshed: carried channels shown, every other hidden,
   numbers moved, favourites, guide matches, series rules and pending recordings re-pointed. A provider that was the
   primary before (its own `hidden_channels` record, judged when the plan is stored) keeps its own choice instead, so
-  moving back restores it. Links cover shown channels only; sport groups are marked again by hand. **Deleting** the
-  primary carries the lineup to the first enabled backup the same way, planned before its rows go; with no channel matched
-  yet nothing moves, and the web's question says so. Until that move is done, deleting the new primary or putting another
-  first is 409 `lineup-moving`, unless sent with `abandon`. An import with none of the planned channels hides nothing and
-  keeps the plan; a later one then only adds, never hiding, showing or renumbering a channel. Guide matches go to
-  `epg_inherited` and stand in only while the channel's own guide id has no programmes and theirs has
-  (`epgMapping.effectiveTvgId`, asked at every guide); a match the admin sets or clears ends that.
+  moving back restores it. Links cover shown channels only; sport groups are marked again by hand. Matched
+  channels not listed at that import, and a star whose place is taken, wait in `lineup_left` (30 days) for a later one, which
+  only adds; with none listed nothing is hidden. A recording under way keeps its channel and goes on with the new one if its
+  feed ends (`recording_moves`). Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
+  or to come stands in while the channel's own guide id has none (`epgMapping.effectiveTvgId`); one the admin sets or clears
+  ends that. **Deleting** the primary (`providerRemoval.mts`) is that same change: the old one stays as a backup, `removing`,
+  and is deleted once its lineup has moved, no recording runs on it and it is not syncing (after each sync, every minute, at
+  start-up). `DELETE ?now=1` does not wait; an edit, or putting it first again, keeps it.

@@ -42,25 +42,29 @@ interface EpgChannel extends Prepared { tvgId: string; name: string }
 export interface TvgRow { tvg_id?: string | null; data?: string | null; stable_id?: string | null; item_id: string }
 interface PlanEntry { sourceId: number; id: string; name: string; tvgId: string; epgName: string; score: number }
 
-/** Maps "sourceId:channelKey" -> tvgId, and which of the guide ids asked about have programmes. Kept until `reset`. */
-interface Cache { own: Map<string, string>; inherited: Map<string, string>; inGuide: Map<string, boolean> }
+/** Maps "sourceId:channelKey" -> tvgId (inherited: the latest first), and until when each guide id asked about has programmes (0: none). Kept until `reset`. */
+interface Cache { own: Map<string, string>; inherited: Map<string, string[]>; guideEnds: Map<string, number> }
 let cache: Cache | null = null;
 
 function overrides(): Cache {
     if (cache) return cache;
-    const read = (table: 'epg_mappings' | 'epg_inherited') => new Map(getDb()
-        .prepare<unknown[], { source_id: number; channel_key: string; tvg_id: string }>(`SELECT source_id, channel_key, tvg_id FROM ${table}`).all()
+    const own = new Map(getDb().prepare<[], { source_id: number; channel_key: string; tvg_id: string }>('SELECT source_id, channel_key, tvg_id FROM epg_mappings').all()
         .map(r => [`${r.source_id}:${r.channel_key}`, r.tvg_id]));
-    cache = { own: read('epg_mappings'), inherited: read('epg_inherited'), inGuide: new Map() };
+    const inherited = new Map<string, string[]>();
+    for (const r of getDb().prepare<[], { source_id: number; channel_key: string; tvg_id: string }>('SELECT source_id, channel_key, tvg_id FROM epg_inherited ORDER BY place').all()) {
+        const k = `${r.source_id}:${r.channel_key}`;
+        inherited.set(k, [...(inherited.get(k) || []), r.tvg_id]);
+    }
+    cache = { own, inherited, guideEnds: new Map() };
     return cache;
 }
 
-/** Whether the guide on screen has programmes for this guide id. */
+/** Whether the guide on screen has a programme on now or to come for this guide id. */
 function inGuide(tvgId: string): boolean {
-    const known = overrides().inGuide;
-    let has = known.get(tvgId);
-    if (has === undefined) known.set(tvgId, has = !!getDb().prepare('SELECT 1 FROM epg_live WHERE channel_id = ? LIMIT 1').get(tvgId));
-    return has;
+    const known = overrides().guideEnds;
+    let end = known.get(tvgId);
+    if (end === undefined) known.set(tvgId, end = getDb().prepare<[string], { end: number | null }>('SELECT MAX(end_time) AS end FROM epg_live WHERE channel_id = ?').get(tvgId)?.end || 0);
+    return end > Date.now();
 }
 
 /** The mapped tvg-id for a channel identity, or null. */
@@ -75,8 +79,8 @@ function overrideFor(sourceId: number | string, stableId: string | null | undefi
 }
 
 /**
- * The tvg-id the library should use for a channel: the admin's mapping, else the playlist's. A match taken over from the
- * previous primary stands in only while that one has no programmes and the inherited one has. Decided at each guide, not
+ * The tvg-id the library should use for a channel: the admin's mapping, else the playlist's. A match taken over from an
+ * earlier primary, the latest first, stands in only while that one has no programmes and the inherited one has. Decided at each guide, not
  * once: the new primary's guide arrives after its channels, perhaps from another source, or empty at first.
  */
 function effectiveTvgId(sourceId: number | string, stableId: string | null | undefined, itemId: string, playlistTvgId: string | null | undefined) {
@@ -84,8 +88,8 @@ function effectiveTvgId(sourceId: number | string, stableId: string | null | und
     try {
         const { inherited } = overrides();
         const kept = inherited.size ? inherited.get(`${sourceId}:${stableId || itemId}`) : undefined;
-        if (!kept || kept === own) return own;
-        return !own || (!inGuide(own) && inGuide(kept)) ? kept : own;
+        if (!kept || (own && inGuide(own))) return own;
+        return kept.find(inGuide) || own || kept[0]!;
     } catch (e) {
         return own;
     }
@@ -327,7 +331,8 @@ function listMappings() {
                   AND COALESCE(p.stable_id, p.item_id) = m.channel_key ORDER BY p.sort_order LIMIT 1) AS item_id
         FROM (SELECT source_id, channel_key, tvg_id, updated_at FROM epg_mappings
               UNION ALL SELECT source_id, channel_key, tvg_id, updated_at FROM epg_inherited i
-                WHERE NOT EXISTS (SELECT 1 FROM epg_mappings e WHERE e.source_id = i.source_id AND e.channel_key = i.channel_key)) m
+                WHERE i.place = (SELECT MIN(f.place) FROM epg_inherited f WHERE f.source_id = i.source_id AND f.channel_key = i.channel_key)
+                AND NOT EXISTS (SELECT 1 FROM epg_mappings e WHERE e.source_id = i.source_id AND e.channel_key = i.channel_key)) m
         ORDER BY name
     `).all().map((r: any) => ({
         sourceId: r.source_id, id: r.item_id || null, name: r.name || null, tvgId: r.tvg_id, updatedAt: r.updated_at

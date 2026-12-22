@@ -340,7 +340,7 @@ test('Providers: deleting the primary first shows what moves to the next provide
     const panel = new context.ProvidersSettings();
     panel.providers = [{ id: 1, role: 'primary', name: 'Strong8K' }, { id: 4, role: 'backup', priority: 1, name: 'Dream4K' }];
     await panel.remove(panel.providers[0], {});
-    assert.match(asked[0], /Dream4K becomes the primary provider\.\n\nCarried over: 543 of 1,140 channel numbers, 6 of 7 favourites\.\nAnything without a match on Dream4K is not kept\.\nThey move when Dream4K has synced[^\n]*A recording due before then can fail\./);
+    assert.match(asked[0], /Dream4K becomes the primary provider\.\n\nCarried over: 543 of 1,140 channel numbers, 6 of 7 favourites\.\nAnything without a match on Dream4K is not kept\.\nStrong8K stays as a backup until Dream4K has synced[^\n]*then it is deleted\./);
     await panel.remove(panel.providers[1], {});
     assert.match(asked[1], /Delete Dream4K\?/);
     assert.ok(!/becomes the primary/.test(asked[1]));
@@ -348,7 +348,7 @@ test('Providers: deleting the primary first shows what moves to the next provide
     const text = context.ProvidersSettings.deleteText;
     assert.match(text('A', 'B', { ...report, shown: { total: 5, carried: 0 } }), /No channel on B is matched yet[\s\S]*wait until it has synced/);
     assert.match(text('A', 'B', null), /move to B only where its channels are matched/);
-    assert.match(text('A', 'B', report, true), /B is disabled: no channels show, nothing moves and nothing records until you enable it/);
+    assert.match(text('A', 'B', report, true), /B is disabled: no channels show, nothing moves and A is not deleted until you enable B/);
 });
 
 test('Providers: the provider named to take over is the first one that is on', async () => {
@@ -363,17 +363,21 @@ test('Providers: the provider named to take over is the first one that is on', a
     assert.equal(requests.length, 1);
 });
 
-test('Providers: a lineup still moving is given up only when the person says so', async () => {
-    const { context } = harness({});
+test('Providers: one being deleted says what it waits for, and is deleted at once only after a question', async () => {
+    const asked = [];
+    const { context, requests } = harness({ 'DELETE /api/sources/1': { success: true } });
     const panel = new context.ProvidersSettings();
-    const sent = [];
-    const send = async (abandon) => { sent.push(abandon); if (!abandon) throw Object.assign(new Error('Still waiting to move.'), { status: 409, code: 'lineup-moving' }); return { success: true }; };
-    context.confirm = () => false;
-    assert.equal(await panel.unlessMoving(send), null);
-    assert.deepEqual(sent, [false], 'kept waiting: nothing more is sent');
-    context.confirm = (m) => /still waiting to move to the new primary[\s\S]*lose them\?/.test(m);
-    assert.deepEqual(plain(await panel.unlessMoving(send)), { success: true });
-    assert.deepEqual(sent, [false, false, true]);
+    panel.load = async () => {}; panel.refreshChannels = () => {};
+    panel.providers = [{ id: 4, role: 'primary', name: 'Dream4K', enabled: true }, { id: 1, role: 'backup', priority: 1, name: 'Strong8K', enabled: true, removing: ['lineup'] }];
+    const card = panel.cardHtml(panel.providers[1], 1, 2);
+    assert.match(card, /Being deleted[\s\S]*Delete now[\s\S]*have moved to Dream4K\. Move it to the top to keep it/);
+    context.confirm = (m) => { asked.push(m); return asked.length > 1; };
+    await panel.remove(panel.providers[1], {});
+    assert.equal(requests.length, 0, 'declined');
+    await panel.remove(panel.providers[1], {});
+    assert.match(asked[1], /Delete Strong8K now\?[\s\S]*have not moved yet and are lost/);
+    assert.match(requests[0].url || requests[0][1] || JSON.stringify(requests[0]), /now=1/);
+    assert.match(context.ProvidersSettings.removingText(['recording'], 'Dream4K'), /once its recording has finished/);
 });
 
 test('link helpers: status badges, decision buttons, paging, filters', () => {

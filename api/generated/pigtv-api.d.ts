@@ -6370,8 +6370,8 @@ export interface operations {
     deleteSources: {
         parameters: {
             query?: {
-                /** @description `1` gives up a deleted provider's lineup that is still waiting to move to this one (409 `lineup-moving`). */
-                abandon?: string;
+                /** @description `1` deletes it at once. Without it, the primary (or one whose lineup is still moving) is answered `removing: true`, becomes a backup and is deleted once its lineup has moved. */
+                now?: string;
             };
             header?: never;
             path: {
@@ -6393,7 +6393,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
-            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };
@@ -6745,7 +6744,6 @@ export interface operations {
             content: {
                 "application/json": {
                     ids?: unknown;
-                    abandon?: boolean;
                 };
             };
         };
@@ -6762,7 +6760,6 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Error"];
-            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };

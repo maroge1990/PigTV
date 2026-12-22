@@ -162,8 +162,7 @@ test('#181: a playlist import that fails part-way keeps the plan; the next compl
     const promotion = load('services/providerPromotion.mts');
     approvedLinks();
     // The switch as the order route makes it, without its background syncs (so nothing races the failed import).
-    promotion.store(primary.id, backup.id);
-    await db.sources.setOrder([{ id: backup.id, role: 'primary', priority: null }, { id: primary.id, role: 'backup', priority: 1 }]);
+    db.sources.setOrder([{ id: backup.id, role: 'primary', priority: null }, { id: primary.id, role: 'backup', priority: 1 }], { before: () => promotion.switchTo(backup.id) });
     await sync.syncSource(primary.id); // demoted: out of the library
     await sync.withHiddenChannels(backup, async () => {
         // One channel written, then the playlist connection drops.
@@ -171,11 +170,11 @@ test('#181: a playlist import that fails part-way keeps the plan; the next compl
             VALUES (?, ?, 'pos_1', 'live', 'AU| FOX FOOTY HD', 'AU Sport', 0, 1, 's9100')`).run(`${backup.id}:pos_1`, backup.id);
         throw new Error('the playlist connection dropped');
     }).catch(() => {});
-    assert.deepEqual(promotion.pending(), { fromId: primary.id, toId: backup.id }, 'kept after a failed import');
+    assert.deepEqual([promotion.pending()?.fromId, promotion.pending()?.toId], [primary.id, backup.id], 'kept after a failed import');
     await sync.syncSource(backup.id);
     assert.equal(promotion.pending(), null, 'used by the complete sync');
     assert.deepEqual(shownKeys(backup.id), ['s9100', 's9101', 's9102']);
-    await db.sources.setOrder([{ id: primary.id, role: 'primary', priority: null }, { id: backup.id, role: 'backup', priority: 1 }]);
+    db.sources.setOrder([{ id: primary.id, role: 'primary', priority: null }, { id: backup.id, role: 'backup', priority: 1 }]);
     await sync.syncSource(backup.id);
     await sync.syncSource(primary.id);
     assert.deepEqual(shownKeys(primary.id), ['s100', 's101', 's102', 's103']);
@@ -190,8 +189,9 @@ test('#182: a partial first import and a retry show exactly the carried channels
     d.prepare('DELETE FROM hidden_channels WHERE source_id = ?').run(backup.id); // as a backup that was never the primary
     d.prepare(`DELETE FROM meta WHERE key = ?`).run(`hidden_channels_captured:${backup.id}`);
     approvedLinks();
-    assert.equal(promotion.store(primary.id, backup.id).shown.carried, 3);
-    await db.sources.setOrder([{ id: backup.id, role: 'primary', priority: null }, { id: primary.id, role: 'backup', priority: 1 }]);
+    let report;
+    db.sources.setOrder([{ id: backup.id, role: 'primary', priority: null }, { id: primary.id, role: 'backup', priority: 1 }], { before: () => { report = promotion.switchTo(backup.id); } });
+    assert.equal(report.shown.carried, 3);
     await sync.syncSource(primary.id);
     await sync.withHiddenChannels(backup, async () => {
         // One group and its channel written, then the import fails.
@@ -203,7 +203,7 @@ test('#182: a partial first import and a retry show exactly the carried channels
     await sync.syncSource(backup.id);
     assert.equal(promotion.pending(), null);
     assert.deepEqual(shownKeys(backup.id), ['s9100', 's9101', 's9102'], 'exactly the carried channels, the groups the retry saw as new included');
-    await db.sources.setOrder([{ id: primary.id, role: 'primary', priority: null }, { id: backup.id, role: 'backup', priority: 1 }]);
+    db.sources.setOrder([{ id: primary.id, role: 'primary', priority: null }, { id: backup.id, role: 'backup', priority: 1 }]);
     await sync.syncSource(backup.id);
     await sync.syncSource(primary.id);
 });
