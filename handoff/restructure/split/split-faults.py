@@ -51,11 +51,12 @@ def choose(root):
     ti.ROOT = root
     table, problem = ti.load_areas(os.path.join(root, "Tools", "test-areas.json"))
     assert table, problem
-    suites = ti.ui_suites(root); excluded = ti.plan_skipped_suites(suites, root=root); mapping = ti.load_map(os.path.join(root, "Tools", "test-impact-map.json"))
+    suites = ti.ui_suites(root); excluded = ti.plan_skipped_suites(suites, root=root)
+    name_of = ti.area_name(table, ti.area_users(ti.package_sources(), table["uses"]))
     bad = 0
     for name, kind, f, old, new, ui, unit in FAULTS:
         n = text(root, f).count(old)
-        r = ti.plan([ti.area_name(table)(f)], ti.area_map(table, mapping), suites, excluded=excluded)
+        r = ti.plan(name_of(f), ti.area_map(table), suites, excluded=excluded)
         for p in DEVICES:
             ok = p not in ui or (r[p]["mode"] == "selected" and ui[p].split("/")[0] in r[p]["run"] and ui[p].split("/")[1] in suites[ui[p].split("/")[0]]["tests"])
             bad += not ok
