@@ -235,6 +235,7 @@ function initSchema() {
             created_at INTEGER NOT NULL,
             PRIMARY KEY (rule_id, identity)
         );
+        CREATE INDEX IF NOT EXISTS idx_rule_hits_schedule ON recording_rule_hits(schedule_id);
     `);
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN rule_id INTEGER');
@@ -454,6 +455,11 @@ const scheduled = {
         return schedule.sport_game_id || getDb().prepare<[number], { game_id: string }>('SELECT game_id FROM schedule_fixture WHERE schedule_id = ?').get(schedule.id)?.game_id || null;
     },
 
+    /** Whether a viewer chose a booking in a clash, or changed the times of one a rule made: no rule cancels it for its game's new time (#458). */
+    isKept(id: number): boolean {
+        return Boolean(getDb().prepare('SELECT 1 FROM scheduled_recordings s LEFT JOIN schedule_rule_made m ON m.schedule_id = s.id WHERE s.id = ? AND (s.chosen_at IS NOT NULL OR m.changed = 1)').get(id));
+    },
+
     /** Schedule id -> the sport game it records (#345), for the schedules that have one. */
     gameIds(): Map<number, string> {
         const db = getDb();
@@ -533,7 +539,7 @@ const scheduled = {
               ${windowed ? 'AND program_start < ? AND COALESCE(program_end_original, program_end) > ?' : ''}
               ${excludeId != null ? 'AND id != ?' : ''}
             ORDER BY id
-        `).all(...params).find(s => !notOf?.(gameId, s.program_start, s.program_end)));
+        `).all(...params).find(s => !notOf?.(gameId, s.program_start, s.program_end_original ?? s.program_end)));
     },
 
     /**

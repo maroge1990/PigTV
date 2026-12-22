@@ -134,9 +134,10 @@ const lasts = (g: Played): number => {
 function notOf(g: Played, start: number, end: number): boolean {
     if (g.startKnown === false) return false;
     if (end <= g.start) return true;
-    const last = lasts(g);
-    return start > g.start + last && Boolean(g.was?.some(w => w - g.start > NEAR_MS && end > w - WAS_MS && start <= w + last + WAS_MS));
+    return start > g.start + lasts(g) && atFormer(g, start, end, NEAR_MS);
 }
+/** A programme at a time the game had before (one later than its start now by over `later`), so of the date it was moved from. */
+const atFormer = (g: Played, start: number, end: number, later = -Infinity): boolean => Boolean(g.was?.some(w => w - g.start > later && end > w - WAS_MS && start <= w + lasts(g) + WAS_MS));
 
 const isUnset = (g: Wanted): boolean => g.startKnown === false && !isOff(g.state);
 
@@ -242,11 +243,12 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
     settle();
     const twins = asked.filter(twin);
     await sameSides(listings.filter(l => !loose.has(l.event)), bare.filter(p => !perhaps.has(p) || twins.includes(p)), true);
-    const open = twins.filter(p => !fixtures.seenOver(p.game.id)); // once it is over, one left is a repeat
+    // once it is over, one left is a repeat; one at a time it was moved from is not of it. (Over by a start that never moved, it is kept: that start is often a guess.)
+    const open = twins.filter(p => !fixtures.seenOver(p.game.id));
     for (const l of listings) {
         await pause();
         if (loose.has(l.event) || !l.parsed.pairs.length) continue;
-        if (open.some(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && dashboard.sameGame({ ...p, game: { ...p.game, start: l.event.start } }, l.parsed))) loose.add(l.event);
+        if (open.some(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && !(notOf(p.game, l.event.start, l.event.end) && atFormer(p.game, l.event.start, l.event.end)) && dashboard.sameGame({ ...p, game: { ...p.game, start: l.event.start } }, l.parsed))) loose.add(l.event);
     }
 }
 

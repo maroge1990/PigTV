@@ -41,8 +41,9 @@ Back on 3.8.0 or later, press Record on each again. On the older server, Record 
 Rolling back below server 3.16.2: the older build deletes a postponed game's rule 36 h after its old date and does not record it
 if it is played meanwhile. Nothing to do first: the rule comes back by itself once 3.16.2 or later runs again (table `postponed_rules`).
 Rolling back below server 4.4.0: the older build does not follow a game that has just moved, and can record its old time while the
-guide lists it. Before you roll back, look in Recordings for a rule (a team, one game) whose game moved in the last days, switch
-it off, stop the server, start the older version, and switch the rule on again once the guide lists the new time. A "Record every
+guide lists it. Before you roll back, look in Recordings for a rule (a team, one game) whose game moved in the last days and
+delete it, which cancels its bookings (switching it off does not: they would still record). Then stop the server, start the older
+version, and add the rule again once the guide lists the new time. A "Record every
 game" rule of a whole competition goes by the guide alone there.
 
 **Stream renewal (D-81):** on by default since 0924. To turn it off without a rollback: Settings → Playback → Stream
