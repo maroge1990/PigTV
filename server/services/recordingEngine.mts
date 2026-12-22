@@ -856,13 +856,15 @@ function appdataReady(schedule: ScheduledRow, settings: Settings): boolean {
     const minFreeGB = Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10;
     try { fs.mkdirSync(segments.workRoot(), { recursive: true }); } catch (e) { /* reported by the check */ }
     const check = checkRecordingsFolder(segments.workRoot(), minFreeGB);
-    if (check.ok && !segments.canMakeFolder()) Object.assign(check, { ok: false, problem: 'not-writable' });
+    const folderProblem = check.ok ? segments.folderProblem() : null;
+    if (folderProblem) Object.assign(check, { ok: false, problem: folderProblem });
     if (check.ok) return true;
     const why = appdataWait(check, minFreeGB);
     const now = stillPending(schedule.id);
     if (!now) return false;
     waitForSlot(now, why, now.clash_winner ?? null);
-    coordinator.clearPrompt(now.id); // a viewer already asked to stop would stop for nothing
+    // A viewer already asked would stop for nothing. One who chose Keep watching is asked no more, and that is remembered.
+    if (!coordinator._prompts.get(now.id)?.declinedAt) coordinator.clearPrompt(now.id);
     if (now.error !== why) {
         console.error(`[Recordings] Schedule #${schedule.id} is due but waits: ${refusalMessage(check, segments.workRoot(), minFreeGB)}`);
         try { notify.recordingWaitsForDisk(now.title, why); } catch (e) { /* best-effort (R11) */ }

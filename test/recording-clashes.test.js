@@ -184,7 +184,7 @@ test('a recording whose folders cannot be made waits without opening the provide
     fs.mkdirSync = (p, ...a) => { if (/[\\/]e1$/.test(p)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return real(p, ...a); };
     try { await engine.tick(); await engine.tick(); } finally { fs.mkdirSync = real; }
     assert.equal(connections['/ff.ts'] || 0, 0, 'the provider is not opened');
-    assert.equal(scheduled.getById(s.id).error, 'Appdata cannot be written to.');
+    assert.equal(scheduled.getById(s.id).error, 'Appdata is full.');
     await until(() => engine._activeEntry(s.id), 'it starts');
 });
 

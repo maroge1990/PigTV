@@ -517,6 +517,22 @@ test('a viewer already asked is asked no more once a recording waits for appdata
     assert.match(scheduled.getById(s.id).error, /^Not recorded\. Appdata has less than/);
 });
 
+// Codex round 4 (high): withdrawing the prompt forgot that the viewer had chosen Keep watching.
+test('a viewer who chose Keep watching is not asked again after the recording waited for appdata', async () => {
+    for (const src of [A, B, C]) await viewerOn(src.id);
+    const s = due();
+    await engine.tick();
+    coordinator.declinePrompt(s.id);
+    assert.ok(coordinator._prompts.get(s.id).declinedAt);
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    await engine.tick();
+    assert.match(scheduled.getById(s.id).error, /^Appdata has less than/);
+    await db.settings.update({ minFreeSpaceGB: 0 });
+    await engine.tick();
+    assert.ok(coordinator._prompts.get(s.id)?.declinedAt, 'the choice stands');
+    assert.equal(coordinator.activeStreams().length, 3, 'and every viewer keeps watching');
+});
+
 // #286 (Opus L6, L7): the low-disk pass looked only at running captures, so a recording waiting between parts (for hours
 // in an outage, #288) was left to start its next part into a full appdata; and the notice gave the count before the stops.
 test('#286: low disk space also ends a recording waiting between parts, and the notice counts every one stopped', async () => {
