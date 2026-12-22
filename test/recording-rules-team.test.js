@@ -628,8 +628,8 @@ test('#377: a postponement heard as a rule books the game leaves no hit behind',
     list('ff', old);
     const book = engine.scheduleFromProgram;
     let made;
-    replaceExport(engine, 'scheduleFromProgram', async (...a) => { const s = await book(...a); if (s.sport_game_id === gid) dashboard.store().ingest([g('postponed', old)], Date.now() - 2000); return s; });
-    try { made = (await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gid })).body; } finally { replaceExport(engine, 'scheduleFromProgram', book); }
+    replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', async (...a) => { const s = await book(...a); if (s.sport_game_id === gid) dashboard.store().ingest([g('postponed', old)], Date.now() - 2000); return s; });
+    try { made = (await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gid })).body; } finally { replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', book); }
     const row = d.prepare('SELECT * FROM scheduled_recordings WHERE sport_game_id = ?').get(gid);
     assert.deepEqual([row?.status, row?.rule_id], ['cancelled', null], 'booked, then cancelled at once');
     dashboard.store().ingest([g('scheduled', moved)], Date.now() - 1000);
@@ -760,8 +760,8 @@ test('#377: a booking cancelled to change channel holds no other rule back from 
     try { await rules.evaluate({ fresh: true }).catch(() => {}); } finally { d.exec('DROP TRIGGER stop_hits'); }
     assert.deepEqual([scheduled.getById(first.id).status, hits()], ['scheduled', [one.id, team.id]]);
     const engine = load('services/recordingEngine.mts'), real = engine.scheduleFromProgram;
-    replaceExport(engine, 'scheduleFromProgram', async () => ({ refused: true })); // called off before the replacement was made
-    try { await rules.evaluate({ fresh: true }); } finally { replaceExport(engine, 'scheduleFromProgram', real); }
+    replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', async () => ({ refused: true })); // called off before the replacement was made
+    try { await rules.evaluate({ fresh: true }); } finally { replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', real); }
     assert.equal(scheduled.getById(first.id).status, 'cancelled');
     assert.deepEqual(hits(), []);
     rules.remove(one.id);
@@ -887,8 +887,8 @@ test('disabling a provider neither cancels nor moves what a rule booked on it, a
     const { rule } = rules.create({ kind: 'team', match: 'Port Adelaide', sport: 'Australian football' }, user.id);
     const real = engine.scheduleFromProgram;
     let off = false;
-    replaceExport(engine, 'scheduleFromProgram', async (o) => { if (!off) { off = true; await toggle(); } return real(o); });
-    try { await rules.evaluate({ fresh: true }); } finally { replaceExport(engine, 'scheduleFromProgram', real); }
+    replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', async (o) => { if (!off) { off = true; await toggle(); } return real(o); });
+    try { await rules.evaluate({ fresh: true }); } finally { replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', real); }
     assert.ok(off, 'the rule had something to book');
     assert.deepEqual(scheduled.listUpcoming().filter(s => s.rule_id === rule.id && s.title.includes('Gold Coast')), []);
     await toggle();

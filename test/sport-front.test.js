@@ -734,14 +734,14 @@ test('front: the recording schedules unreadable: no game carries scores or a sit
     try {
         const shown = (await front()).games.find(g => g.id === 'espn:football/nfl:501');
         assert.deepEqual(shown.scores, ['21', '14'], 'schedules readable: the score shows');
-        replaceExport(engine, 'listScheduled', () => { throw new Error('database is locked'); });
+        replaceExport(load('services/recordingSchedules.mts'), 'listScheduled', () => { throw new Error('database is locked'); });
         const f = await front();
         const g = f.games.find(x => x.id === 'espn:football/nfl:501');
         assert.ok(g, 'the game is still listed');
         assert.equal(g.scores, undefined);
         assert.equal(g.situation, undefined);
         assert.ok(f.games.every(x => x.scores === undefined && x.situation === undefined));
-    } finally { replaceExport(engine, 'listScheduled', real); }
+    } finally { replaceExport(load('services/recordingSchedules.mts'), 'listScheduled', real); }
 });
 
 // O4 (C-R additive): a card's venue and each side's ESPN record; the record never with spoilers avoided (the account's
@@ -764,10 +764,10 @@ test('front: O4 venue and records on a card; no record when spoiler-free or when
         assert.deepEqual(avoided.competitors.map(c => 'record' in c), [false, false], 'spoiler-free: no record');
         assert.deepEqual(avoided.venue, { name: 'Lambeau Field', city: 'Green Bay' });
         assert.equal((await legacyFollows({ spoilerFree: false })).status, 200);
-        replaceExport(engine, 'listScheduled', () => { throw new Error('database is locked'); });
+        replaceExport(load('services/recordingSchedules.mts'), 'listScheduled', () => { throw new Error('database is locked'); });
         const held = (await front()).games.find(g => g.id === gid);
         assert.deepEqual(held.competitors.map(c => 'record' in c), [false, false], 'withheld: no record');
-    } finally { replaceExport(engine, 'listScheduled', real); }
+    } finally { replaceExport(load('services/recordingSchedules.mts'), 'listScheduled', real); }
 });
 
 // O4, Codex round 2 on 1.4.3 (high): a record is the team's latest, counting every game, so a final held for an unwatched
@@ -1021,12 +1021,12 @@ test('front: withRecordings keeps recordingCancelling for a cancelling schedule 
     const real = engine.listScheduled;
     const c = { id: 'espn:football/nfl:615', status: 'live', start: now - H, end: now + 2 * H, competitors: [], events: [{ start: now - H, end: now + 2 * H }],
         channels: [{ sourceId: 1, id: 'pos_3', stableId: null, name: 'Fox HD', start: now - H, end: now + 2 * H }] };
-    replaceExport(engine, 'listScheduled', () => [{ id: 91, status: 'cancelling', title: 'Packers v Bears', source_id: 1, channel_item_id: 'pos_3', channel_stable_id: null,
+    replaceExport(load('services/recordingSchedules.mts'), 'listScheduled', () => [{ id: 91, status: 'cancelling', title: 'Packers v Bears', source_id: 1, channel_item_id: 'pos_3', channel_stable_id: null,
         program_start: now - H, program_end: now + 2 * H, stopsAt: now + 2 * H, gameId: null }]);
     try {
         await load('services/sportFront.mts').withRecordings([c], { userId: null, now });
         assert.deepEqual(c.recordingCancelling, [{ scheduleId: 91, start: now - H, end: now + 2 * H }]);
-    } finally { replaceExport(engine, 'listScheduled', real); }
+    } finally { replaceExport(load('services/recordingSchedules.mts'), 'listScheduled', real); }
 });
 
 // Codex round 2 on r50-mainfix (medium): the catalogue counts play only by an explicit live or result state.
@@ -1090,10 +1090,10 @@ test('front: a DVR-protected shoot-out, spoilers on, drops its period as hidden 
         const card = (await front()).games.find(c => c.id === gid);
         assert.equal(card.scores, undefined);
         assert.equal(card.progress.period, undefined);
-        replaceExport(engine, 'listScheduled', () => { throw new Error('database is locked'); });
+        replaceExport(load('services/recordingSchedules.mts'), 'listScheduled', () => { throw new Error('database is locked'); });
         assert.equal((await front()).games.find(c => c.id === gid).progress.period, undefined, 'fail closed');
     } finally {
-        replaceExport(engine, 'listScheduled', real);
+        replaceExport(load('services/recordingSchedules.mts'), 'listScheduled', real);
         sql().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(made.id);
         clearGames();
     }
