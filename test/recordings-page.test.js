@@ -4,13 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // 0156: the web Recordings page gets a "Recent problems" section (missed/failed
 // schedules from the last 7 days), shown only when there is something to show -
 // otherwise a schedule like #3's "0.0 GB free" failure simply vanished.
 // #276 (option B, 11 Nov 2026): picture cards, Recorded first, one rose primary, the reasons written in the card,
 // a "⋯" menu, deleting and cancelling at once with a 10-second Undo (only Stop still confirms), page-shaped states.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 const indexHtml = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
 const recordingsHtml = indexHtml.match(/<div id="page-recordings"[\s\S]*?<!-- Status Page/)[0];
 
@@ -77,7 +78,7 @@ function makeContext(elements, respond, { confirmAnswer = true } = {}) {
     loadUi(context);
     vm.runInContext(js('api.js'), context);
     loadUi(context);
-    vm.runInContext(js('pages/RecordingsPage.js'), context);
+    vm.runInContext(webSource('js/pages/RecordingsPage.js'), context);
     const fire = (where, type) => (where === 'window' ? winListeners : docListeners)[type]?.forEach(fn => fn());
     return { context, requests, calls, fire, document };
 }
@@ -583,7 +584,7 @@ test('#276: the page order is Recorded, Coming up, then Recording rules and Rece
 });
 
 test('#276: every date on the page goes through UI.dateTime / UI.dateRange (no toLocaleString)', () => {
-    const src = js('pages/RecordingsPage.js');
+    const src = webSource('js/pages/RecordingsPage.js');
     assert.doesNotMatch(src, /toLocale(Date|Time)?String/);
     assert.match(src, /UI\.dateTime\(/);
     assert.match(src, /UI\.dateRange\(/);
@@ -598,7 +599,7 @@ test('0207: resume time is shown as H:MM:SS', () => {
 });
 
 test('0207: the Recordings page scrolls (the .page clip would hide the rest)', () => {
-    const css = fs.readFileSync(path.join(__dirname, '../public/css/main.css'), 'utf8');
+    const css = webSource('css/main.css');
     assert.match(css, /#page-recordings\s*\{[^}]*overflow-y:\s*auto/);
 });
 
@@ -621,7 +622,7 @@ test('R5: rules are listed with their state, and the box adds a sport rule then 
     loadUi(context);
     vm.runInContext(js('api.js'), context);
     loadUi(context);
-    vm.runInContext(js('pages/RecordingsPage.js'), context);
+    vm.runInContext(webSource('js/pages/RecordingsPage.js'), context);
     const page = new context.RecordingsPage({});
     page.renderRules([
         { id: 1, kind: 'sport', match: 'AFL', enabled: true, upcoming: 2 },

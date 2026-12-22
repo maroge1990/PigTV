@@ -1,9 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { makeLivePlayer } = require('./helpers/livePlayer');
+const { webSource } = require('./helpers/webSource');
 
 // #321 (3): leaving Live TV keeps the stream playing out of sight (LivePage.hide()). A Now playing bar now says so on
 // every other page: the channel and programme, Back to Live TV, and Stop (which gives the session back). It is a row of
@@ -11,7 +10,7 @@ const { makeLivePlayer } = require('./helpers/livePlayer');
 // The real VideoPlayer and LivePage scripts over the fake DOM (helpers/livePlayer).
 
 const SEVEN = { id: '7', sourceId: 1, name: 'Seven News' };
-const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+const read = (f) => webSource(f);
 
 function barDom(document, { app, el }) {
     el('main', { className: 'main-content', parent: app });

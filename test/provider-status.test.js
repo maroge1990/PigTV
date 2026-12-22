@@ -4,10 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // 0176 (multi-provider P8): the admin licence banner's day rule and wording, and the
 // Status page's Providers panel.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 
 function reminders() {
     const context = vm.createContext({});

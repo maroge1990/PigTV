@@ -1,13 +1,13 @@
 // #323: the web Sport pages' test fixtures: the real modules in a vm with the fake DOM, and a C-R answer with distinctive
 // scores and score-revealing details in every place they can appear (for the hidden-scores rule, #192).
-const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { loadUi } = require('./webUi');
 const { createDocument } = require('./fakeDom');
+const { webSource } = require('./webSource');
 const root = path.join(__dirname, '..', '..');
-const js = (f) => fs.readFileSync(path.join(root, 'public/js', f), 'utf8');
+const js = (f) => webSource(`js/${f}`);
 
 function browser(api = {}) {
     const document = createDocument();
@@ -17,8 +17,8 @@ function browser(api = {}) {
         localStorage: { getItem: () => 'tok' }, API: api });
     context.window = context;
     loadUi(context);
-    vm.runInContext(js('pages/SportView.js'), context);
-    vm.runInContext(js('pages/SportsPage.js'), context);
+    vm.runInContext(webSource('js/pages/SportView.js'), context);
+    vm.runInContext(webSource('js/pages/SportsPage.js'), context);
     return { context, document, V: context.window.SportView };
 }
 

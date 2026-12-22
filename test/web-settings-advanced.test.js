@@ -1,13 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // #322 (Mark, 14 Nov 2026): the hardware encoder, GPU decode, CPU scale and User-Agent controls are in one Advanced
 // block under Settings → Playback, shown only to admins. They keep working; a viewer never sees them.
-const read = (f) => fs.readFileSync(path.join(__dirname, '../public', f), 'utf8');
+const read = (f) => webSource(f);
 const CONTROLS = ['setting-hw-encoder', 'setting-vaapi-hw-decode', 'setting-vaapi-cpu-scale', 'setting-user-agent-tc',
     'setting-user-agent-custom-tc'];
 

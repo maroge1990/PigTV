@@ -1,14 +1,13 @@
 // The real VideoPlayer (public/js/components/VideoPlayer.js), built by its own constructor over the fake DOM, with its
 // real event wiring, hls.js faked, fetch answered by the test and a clock the test moves (timers run in order).
 // What it does NOT prove: real media timing, hls.js's own retries, layout. Those need a browser (T3).
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { createDocument, FakeEvent } = require('./fakeDom');
 const { loadUi } = require('./webUi');
 const { loadApi } = require('./webApi');
+const { webSource } = require('./webSource');
 
-const SOURCE = fs.readFileSync(path.join(__dirname, '../../public/js/components/VideoPlayer.js'), 'utf8');
+const SOURCE = webSource('js/components/VideoPlayer.js');
 
 function makeClock() {
     let now = 0;

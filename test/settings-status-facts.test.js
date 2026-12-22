@@ -1,13 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // #61: facts the server already had that the web never showed. The real Settings.js with a recorded fetch.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 
 function settingsPage(elements, routes, calls) {
     const ctx = vm.createContext({

@@ -1,8 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const { webSource } = require('./helpers/webSource');
 
 // The real player script, with timers we control instead of waiting fifteen seconds.
 function makePlayer(videoOverrides = {}) {
@@ -12,7 +11,7 @@ function makePlayer(videoOverrides = {}) {
         setTimeout: (fn, ms) => timers.push({ fn, ms, cleared: false }),
         clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].cleared = true; }
     });
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8'), context);
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
     const reports = [];
     const video = {
         currentSrc: 'http://pigtv.local/api/remux?url=http%3A%2F%2Fprovider.example%2Flive%2Fu%2Fp%2F1.ts&token=secret',

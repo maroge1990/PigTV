@@ -3,14 +3,15 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { webSource } = require('./helpers/webSource');
 
 // #276: the web app's CSS foundations against brand guide 1.8 (16 px text, one focus ring, disabled states, touch
 // targets, colour roles, no hand-made glass, the accessibility settings, motion tokens, the vendored kit files).
 // Static checks over the stylesheets and pages; the screenshots and keyboard pass are in the batch's evidence.
 const PUBLIC = path.join(__dirname, '../public');
-const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
+const read = (f) => webSource(f);
 const noComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
-const CSS = noComments(read('css/main.css'));
+const CSS = noComments(webSource('css/main.css'));
 const LOGIN = read('login.html');
 const LOGIN_CSS = noComments((LOGIN.match(/<style>([\s\S]*?)<\/style>/) || [, ''])[1]);
 
@@ -70,7 +71,7 @@ test('B9: form controls are at least 16 px; the phone breakpoint no longer shrin
 });
 
 test('B9/C11: the TV Guide density is a named exception; headings are tight and large ones tracked in', () => {
-    assert.match(read('css/main.css'), /EPG Guide\s+The TV Guide grid[\s\S]{0,160}exception \(Mark, 10 Nov 2026/);
+    assert.match(webSource('css/main.css'), /EPG Guide\s+The TV Guide grid[\s\S]{0,160}exception \(Mark, 10 Nov 2026/);
     assert.match(fs.readFileSync(path.join(__dirname, '../docs/DESIGN.md'), 'utf8'), /Two recorded exceptions[\s\S]{0,80}TV Guide grid \(Mark, 10 Nov/);
     const h = ALL.find((r) => r.sel === 'h1, h2, h3, h4, h5, h6');
     assert.deepEqual(decls(h.body, 'line-height'), ['1.2']);
@@ -79,7 +80,7 @@ test('B9/C11: the TV Guide density is a named exception; headings are tight and 
 });
 
 test('B9: only the named exceptions are denser than 16 px: the Guide grid, the Live TV channel list, the admin tables', () => {
-    const raw = read('css/main.css');
+    const raw = webSource('css/main.css');
     assert.match(raw, /Text-size exception \(Mark, 11 Nov 2026; docs\/DESIGN\.md\): the Live TV channel list/);
     assert.match(raw, /Text-size exception \(Mark, 11 Nov 2026; docs\/DESIGN\.md\): the admin tables/);
     assert.match(fs.readFileSync(path.join(__dirname, '../docs/DESIGN.md'), 'utf8'), /Live TV channel list and admin tables at 14 px[\s\S]{0,80}Mark, 11 Nov 2026/);

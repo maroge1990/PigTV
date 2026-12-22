@@ -1,15 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { createDocument, FakeEvent } = require('./helpers/fakeDom');
 const { loadApi } = require('./helpers/webApi');
+const { webSource } = require('./helpers/webSource');
 
 // #320 (6): the clash prompts are a banner inside the player, not confirm(): same words, two buttons, the action and
 // Cancel, resolving the same yes/no. Focus goes to the action, Escape cancels, a newer play or a stop cancels it.
 // The real VideoPlayer script over a fake DOM (it does not prove painting, fullscreen or real focus: that is T3/T5).
-const SOURCE = fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8');
+const SOURCE = webSource('js/components/VideoPlayer.js');
 const SEVEN = { id: '7', sourceId: 's1', name: 'Seven News' };
 
 function harness({ page = 'live', responses = [] } = {}) {

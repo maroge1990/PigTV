@@ -3,12 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { webSource } = require('./helpers/webSource');
 
 // #64: one way to make a signed-in request. Before, there were four: API.request, API.streamFetch, a hand-built
 // Authorization header on six raw fetches in VideoPlayer.js, and another two in app.js (the sign-in check and
 // sign-out). Now API.authFetch (api.js) is the one place the header is made; everything else goes through it.
 const PUBLIC = path.join(__dirname, '../public');
-const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
+const read = (f) => webSource(f);
 const walk = (dir) => fs.readdirSync(path.join(PUBLIC, dir), { withFileTypes: true }).flatMap((d) => {
     const rel = `${dir}/${d.name}`;
     return d.isDirectory() ? (d.name === 'vendor' ? [] : walk(rel)) : d.name.endsWith('.js') ? [rel] : [];
@@ -65,7 +66,7 @@ test('the player gives a session back through API.authFetch, with keepalive on p
         API: { authFetch: (url, init = {}) => { via.push([url, init.method, init.keepalive]); return Promise.resolve({ ok: true, status: 200, json: async () => ({}) }); } }
     });
     ctx.window = ctx;
-    vm.runInContext(read('js/components/VideoPlayer.js'), ctx);
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), ctx);
     const player = Object.create(vm.runInContext('VideoPlayer', ctx).prototype);
     player.currentSessionId = 'abc';
     await player.stopTranscodeSession({ keepalive: true });

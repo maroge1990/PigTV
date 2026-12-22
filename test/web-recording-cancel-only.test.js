@@ -11,9 +11,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const sport = require('./helpers/sportWeb');
+const { webSource } = require('./helpers/webSource');
 
 const root = path.join(__dirname, '..');
-const js = (f) => fs.readFileSync(path.join(root, 'public/js', f), 'utf8');
+const js = (f) => webSource(`js/${f}`);
 
 const IDS = ['recordings-page-state', 'recorded-section', 'recorded-count', 'recordings-list', 'recorded-foot',
     'scheduled-section', 'scheduled-count', 'scheduled-recordings-list', 'rules-section', 'rules-count', 'rules-sub',
@@ -40,7 +41,7 @@ function recordingsPage(respond) {
     context.window = context;
     loadUi(context);
     vm.runInContext(js('api.js'), context);
-    vm.runInContext(js('pages/RecordingsPage.js'), context);
+    vm.runInContext(webSource('js/pages/RecordingsPage.js'), context);
     const page = new context.RecordingsPage({ recordingsFeed: { latest: [] } });
     const writes = () => calls.filter(c => c[0] !== 'GET').map(c => c.slice(0, 2).join(' '));
     return { context, page, calls, writes, toasts: context.toasts };
@@ -196,7 +197,7 @@ test('no web file sends DELETE /recordings/scheduled/:id except Recent problems\
     walk(dir);
     const hits = files.filter(f => /'DELETE',\s*`\/recordings\/scheduled\/\$\{/.test(fs.readFileSync(f, 'utf8')));
     assert.deepEqual(hits.map(f => path.relative(root, f)), []);
-    const recordings = js('pages/RecordingsPage.js');
+    const recordings = webSource('js/pages/RecordingsPage.js');
     const del = recordings.match(/\n    deleteProblem\(id\) \{([\s\S]*?)\n    \}/);
     assert.ok(del && del[1].includes('path: `/recordings/scheduled/${id}` })') && !del[1].includes('cancel:'),
         'the explicit Delete keeps the DELETE (a defer with no cancel)');

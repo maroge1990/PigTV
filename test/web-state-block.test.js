@@ -5,10 +5,11 @@ const path = require('node:path');
 const UI = require('../public/js/ui.js');
 const { FakeEvent, createDocument } = require('./helpers/fakeDom');
 const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // #276 (B3): loading, empty and load-error are one set, drawn by UI.stateBlock / UI.setState (public/js/ui.js).
 const ROOT = path.join(__dirname, '../public');
-const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const read = (f) => webSource(f);
 
 test('UI.stateBlock: loading is a status with a spinner and "Loading…" (one ellipsis character)', () => {
     const html = UI.stateBlock('loading');
@@ -99,7 +100,7 @@ test('no in-scope page says "Loading..." with three dots, or uses the old state 
         for (const m of text.matchAll(/Loading[\w ]*\.\.\.|\b(empty-state|loading-state)\b|class="loading"/g)) hits.push(`${f}: ${m[0]}`);
     }
     assert.deepEqual(hits, []);
-    assert.doesNotMatch(read('js/components/ChannelList.js'), /loading-spinner/, 'the list-bottom loader has a styled spinner');
+    assert.doesNotMatch(webSource('js/components/ChannelList.js'), /loading-spinner/, 'the list-bottom loader has a styled spinner');
 });
 
 test('no in-scope load error shows the raw err.message', () => {
@@ -236,7 +237,7 @@ test('Your sport: a loading block first, and under a load error Try again and no
 });
 
 test('the CSS: one .state-block, tokens only, a spinner that stops for reduced motion, a 44 px action on touch', () => {
-    const css = read('css/main.css');
+    const css = webSource('css/main.css');
     const rules = [...css.matchAll(/([^{}]*\.state-block[^{}]*|[^{}]*\.batch-loader[^{}]*)\{([^}]*)\}/g)];
     assert.ok(rules.length >= 4, 'state-block rules exist');
     for (const [, sel, body] of rules) {

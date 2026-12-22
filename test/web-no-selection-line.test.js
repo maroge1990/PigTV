@@ -1,7 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const { webSource } = require('./helpers/webSource');
 
 // #344 (owner, 18 Nov): a selected item (Settings tab and nav, pill, chip, row, tile) is shown by shading only: no pink
 // line (border, underline, bar, inset or outer ring in the accent) on it. Forced-colors keeps its outline (shading
@@ -29,7 +28,7 @@ const LINE = [/border(-(top|right|bottom|left))?(-color)?\s*:[^;]*var\(--color-a
 
 for (const file of ['main.css', 'sport.css']) {
     test(`${file}: no accent line on a selected item`, () => {
-        const css = noComments(fs.readFileSync(path.join(__dirname, '../public/css', file), 'utf8'));
+        const css = noComments(webSource(`css/${file}`));
         const bad = [];
         for (const r of rules(css)) {
             if (r.media.some((m) => /forced-colors/.test(m)) || !SELECTED.test(r.sel)) continue;

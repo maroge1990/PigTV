@@ -2,13 +2,14 @@ const { test, mock, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { webSource } = require('./helpers/webSource');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { createDocument, FakeEvent } = require('./helpers/fakeDom');
 
 // #275: the notice (UI.toast) replaces alert(): one pill at a time, info leaves by itself, error stays until closed.
 const PUBLIC_JS = path.join(__dirname, '../public/js');
-const js = (f) => fs.readFileSync(path.join(PUBLIC_JS, f), 'utf8');
+const js = (f) => webSource(`js/${f}`);
 
 afterEach(() => mock.timers.reset());
 

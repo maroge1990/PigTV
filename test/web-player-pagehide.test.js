@@ -1,14 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { createDocument } = require('./helpers/fakeDom');
 const { loadApi } = require('./helpers/webApi');
+const { webSource } = require('./helpers/webSource');
 
 // #320 (4): closing the tab gives the stream back at once (a DELETE with keepalive), and a page restored from the
 // back/forward cache comes back to a Resume prompt, not a dead player. The real VideoPlayer script over a fake DOM.
-const SOURCE = fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8');
+const SOURCE = webSource('js/components/VideoPlayer.js');
 const SEVEN = { id: '7', sourceId: 's1', name: 'Seven News' };
 
 function harness() {

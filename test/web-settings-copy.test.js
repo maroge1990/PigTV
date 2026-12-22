@@ -1,11 +1,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // #65 (0360): settings that misled or set traps. The page's own text, read from the files the browser loads.
-const read = (f) => fs.readFileSync(path.join(__dirname, '../public', f), 'utf8');
+const read = (f) => webSource(f);
 
 test('the encode-only options say they apply only when PigTV re-encodes', () => {
     const html = read('index.html');

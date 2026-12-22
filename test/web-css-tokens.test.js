@@ -2,12 +2,13 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { webSource } = require('./helpers/webSource');
 
 // #275: a var(--x) that nothing defines silently falls back to the browser's default (Canvas, CanvasText), and a
 // fallback inside var() hides it. Every custom property the pages READ must be DEFINED by a stylesheet they load
 // (main.css, pig-radiance.css, pig-glass.css, #323's sport.css for the Sport pages, player.css) or set from JS.
 const PUBLIC = path.join(__dirname, '../public');
-const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
+const read = (f) => webSource(f);
 const noComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 const jsFiles = (dir) => fs.readdirSync(path.join(PUBLIC, dir), { withFileTypes: true }).flatMap((d) => {
     const rel = `${dir}/${d.name}`;
@@ -36,7 +37,7 @@ test('every custom property a page reads is defined by a loaded stylesheet or se
 });
 
 test('the phone breakpoint that sets the navbar height is one block, and spin is keyframed once', () => {
-    const css = noComments(read('css/main.css'));
+    const css = noComments(webSource('css/main.css'));
     const phoneNavbar = css.split(/@media \(max-width: 480px\)/).slice(1).filter((b) => /--navbar-height\s*:/.test(b.split(/\n}\n/)[0]));
     assert.equal(phoneNavbar.length, 1);
     assert.equal((css.match(/@keyframes spin\b/g) || []).length, 1);

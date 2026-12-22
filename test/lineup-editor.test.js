@@ -1,10 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // 0123: Settings -> "Channel numbers". The real Settings.js and api.js against a
 // recorded fetch: GET /api/lineup fills the list, a search narrows it, an edited
@@ -12,7 +11,7 @@ const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
 // server's own validation message is what the admin sees. The old code has no
 // such panel (SettingsPage.prototype.loadLineup is undefined).
 
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const LINEUP = [

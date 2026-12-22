@@ -1,15 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // 0209: the web app's three navigation/refresh races from the 15 Oct review (F1-F3), run on the
 // real page scripts. On 0208 each test fails: an older guide response replaced the newer window,
 // and Back pushed a new entry. (The Home-revisit race went with the Home page, #276.)
 
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 
 function load(files, globals = {}) {
     const context = vm.createContext({
@@ -238,13 +237,13 @@ test('F7: start-up does not download the whole guide; Live TV and the Guide load
     const init = app.slice(app.indexOf('async init()'), app.indexOf('navigateTo(initialPage'));
     assert.ok(!/epgGuide\.(loadEpg|fetchEpgData|ensureLoaded)\(/.test(init), 'no guide download in App.init');
     assert.match(live.slice(live.indexOf('async show()')), /epgGuide\.ensureLoaded\(\)/);
-    const guide = js('components/EpgGuide.js');
+    const guide = webSource('js/components/EpgGuide.js');
     assert.equal((guide.match(/setInterval\(\(\) => this\.updateNowIndicator\(\)/g) || []).length, 1, 'one minute timer');
 });
 
 // F8: one meaning for a favourite on every client: the accent, never the error red; Australian-English copy.
 test('F8: an active favourite uses the accent text colour, and the visible copy says favourites and programme', () => {
-    const css = fs.readFileSync(path.join(__dirname, '../public/css/main.css'), 'utf8');
+    const css = webSource('css/main.css');
     const colours = [...css.matchAll(/([^{}]*\.favorite-btn(?::hover|\.active)[^{}]*)\{([^}]*)\}/g)]
         .map(m => (m[2].match(/(?:^|;|\s)color:\s*([^;]+);/) || [])[1]).filter(Boolean);
     assert.ok(colours.length >= 1);

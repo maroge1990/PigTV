@@ -1,15 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { createDocument } = require('./helpers/fakeDom');
+const { webSource } = require('./helpers/webSource');
 
 // #321 (4): the guide's programme menu follows Apple's: Watch now when the programme is on air, Record or Cancel
 // recording as it already is or not, Record every episode, and the buffers under an Options disclosure. One rose
 // (primary) button. #321 (5) and #62 are in web-guide-search.test.js and web-guide-recording-marks.test.js.
-const js = (f) => fs.readFileSync(path.join(__dirname, '../public/js', f), 'utf8');
+const js = (f) => webSource(`js/${f}`);
 
 function browser() {
     const document = createDocument();
@@ -30,7 +29,7 @@ function browser() {
     });
     context.window = context;
     loadUi(context);
-    vm.runInContext(js('components/EpgGuide.js'), context);
+    vm.runInContext(webSource('js/components/EpgGuide.js'), context);
     const guide = Object.create(context.EpgGuide.prototype);
     Object.assign(guide, { schedules: [] });
     const played = [];

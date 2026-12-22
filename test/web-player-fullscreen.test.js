@@ -1,12 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const { webSource } = require('./helpers/webSource');
 
 // #320 (3): fullscreen is one cross-browser function (it was defined twice; the plain one, later in the class, replaced
 // the Safari-aware one). The real VideoPlayer script, no browser.
-const SOURCE = fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8');
+const SOURCE = webSource('js/components/VideoPlayer.js');
 
 function harness({ page = 'live', documentExtra = {} } = {}) {
     const context = vm.createContext({

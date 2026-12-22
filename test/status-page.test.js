@@ -4,9 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // 0124: the web Status page reads GET /api/status and refreshes every 5 s while shown.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 
 test('the Status page renders /api/status and refreshes every 5 seconds only while shown', async () => {
     const handlers = [];
@@ -188,7 +189,7 @@ test('R16: every nav link has a name and a tooltip, aria-current moves with the 
     assert.match(app, /removeAttribute\('aria-current'\)/);
     assert.match(app, /setAttribute\('aria-expanded'/);
     assert.match(app, /logoutLink\.setAttribute\('aria-label', 'Sign out'\)/);
-    assert.match(fs.readFileSync(path.join(__dirname, '../public/css/main.css'), 'utf8'), /\.nav-link:focus-visible/);
+    assert.match(webSource('css/main.css'), /\.nav-link:focus-visible/);
 });
 
 // ---- 0288 ----
@@ -413,7 +414,7 @@ test('#268: Status shows an av-desync mark in the recent plays as "Sound out of 
     const html = elements['status-content'].innerHTML;
     assert.ok(html.includes('<span class="status-event status-av-desync">Sound out of step</span>'), 'the small label');
     assert.ok(html.includes('behind 5.8s, rate 0.97, catching up'), 'what the player said');
-    assert.match(fs.readFileSync(path.join(__dirname, '../public/css/main.css'), 'utf8'), /\.status-av-desync \{\s*color: var\(--color-warning-text\);/);
+    assert.match(webSource('css/main.css'), /\.status-av-desync \{\s*color: var\(--color-warning-text\);/);
 });
 
 test('#44: Status shows a "Restarts" line after a crash in the last 24 h (name, time, count), and nothing without one', () => {

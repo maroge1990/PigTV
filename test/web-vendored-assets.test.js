@@ -5,11 +5,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { startServer, stopServer } = require('./helpers/server');
+const { webSource } = require('./helpers/webSource');
 
 // #275: the web app needs no internet at run time. The font and the player library are bundled, the pages load
 // nothing from another host, and the bundled player is the exact file the page loaded from the CDN.
 const PUBLIC = path.join(__dirname, '../public');
-const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
+const read = (f) => webSource(f);
 
 const HLS_FILE = 'js/vendor/hls-1.5.7.min.js';
 // hls.js 1.5.7 dist/hls.min.js: identical from npm and from cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js.
@@ -43,12 +44,12 @@ test('the bundled player is byte-identical to hls.js 1.5.7, and index.html loads
 test('Inter is bundled with its licence, and main.css (which both pages load) declares it', () => {
     assert.ok(fs.existsSync(path.join(PUBLIC, 'css/fonts/OFL.txt')));
     assert.match(read('css/fonts/OFL.txt'), /SIL Open Font License, Version 1\.1/);
-    const css = read('css/main.css');
+    const css = webSource('css/main.css');
     for (const [file, range] of [['Inter-latin-wght-normal', 'U\\+0000-00FF'], ['Inter-latin-ext-wght-normal', 'U\\+0100-02BA']]) {
         assert.match(css, new RegExp(`@font-face\\s*\\{[^}]*font-family:\\s*'Inter'[^}]*font-weight:\\s*400 700[^}]*font-display:\\s*swap[^}]*url\\('fonts/${file}\\.woff2'\\)[^}]*unicode-range:\\s*${range}`));
     }
     assert.match(read('login.html'), /href="css\/main\.css(\?v=\d+)?"/);
-    assert.doesNotMatch(read('css/main.css') + read('index.html') + read('login.html'), /Outfit/);
+    assert.doesNotMatch(webSource('css/main.css') + read('index.html') + read('login.html'), /Outfit/);
 });
 
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-vendored-'));

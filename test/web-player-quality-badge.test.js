@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { makeLivePlayer } = require('./helpers/livePlayer');
+const { webSource } = require('./helpers/webSource');
 
 // D-67 (#265 step 2): the web player's quality badge shows the D-65 badge, the channel's measured quality and frame
 // rate ("4K 50", accent for 4K) when the server measured it (C-X `measured`), else the decoded picture's height as
@@ -44,7 +45,7 @@ test('the channel list keeps a library row\'s `measured`, so the channel the pla
     const vm = require('node:vm');
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
-    vm.runInContext(js('components/ChannelList.js'), b.context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
     const ChannelList = vm.runInContext('ChannelList', b.context);
     const from = (row) => ChannelList.prototype.fromLibraryRow.call({}, row, new Map(), new Map([[2, 'xtream']]));
     const row = { id: '1002', sourceId: 2, stableId: 's1002', name: 'UK| SKY SPORTS F1 UHD/4K', category: '101', quality: 'UHD' };

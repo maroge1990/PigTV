@@ -5,8 +5,9 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const { webSource } = require('./helpers/webSource');
 
-const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'main.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = webSource('css/main.css').replace(/\/\*[\s\S]*?\*\//g, '');
 
 /** Every rule as { media, selectors, body }; `media` is the text of the enclosing @media query, or ''. */
 function rules() {

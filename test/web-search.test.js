@@ -1,16 +1,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { createDocument, FakeEvent } = require('./helpers/fakeDom');
+const { webSource } = require('./helpers/webSource');
 
 // #57 (D-66): Search from the magnifier in the top bar of every page: one window, the query left and the results right
 // (stacked when narrow), grouped Teams, Games, Programmes (LIVE / NEW, the episode), Channels, Recordings, with Follow,
 // Watch, Record and Play; recent searches (8, this browser) before typing and "Nothing found for …" after.
 const PUBLIC = path.join(__dirname, '../public');
-const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
+const read = (f) => webSource(f);
 const H = 3600000;
 
 function browser({ store = {}, storageThrows = false } = {}) {
@@ -193,7 +193,7 @@ test('the magnifier is in the top bar of every page and opens the window; the pa
     assert.match(app, /this\.search = new SearchPanel\(this\)/);
     assert.match(app, /getElementById\('nav-search'\)[\s\S]{0,120}this\.search\.open\(searchBtn\)/);
     assert.match(read('js/api.js'), /search: \(q, limit = 20\) => API\.request\('GET', `\/library\/search\?q=\$\{encodeURIComponent\(q\)\}&limit=\$\{limit\}`\)/);
-    const css = read('css/main.css');
+    const css = webSource('css/main.css');
     assert.match(css, /\.search-layout \{[^}]*grid-template-columns: minmax\(14rem, 18rem\) minmax\(0, 1fr\)/, 'side by side when wide');
     assert.match(css, /@media \(max-width: 768px\) \{\s*\.search-layout \{ grid-template-columns: minmax\(0, 1fr\)/, 'stacked when narrow');
 });

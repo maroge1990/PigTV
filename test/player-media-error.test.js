@@ -1,13 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const { webSource } = require('./helpers/webSource');
 
 // Load the real web player script in a bare context, as browser.test.js does.
 function loadPlayer(extra = {}) {
     const context = vm.createContext({ window: {}, console: { ...console, error() {} }, URL, ...extra });
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8'), context);
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
     return context.window.VideoPlayer.prototype;
 }
 

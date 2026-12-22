@@ -1,9 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadApi } = require('./helpers/webApi');
+const { webSource } = require('./helpers/webSource');
 
 // The real player script, with a clock, storage and fetch we control.
 function makePlayer({ stored = {}, storageThrows = false } = {}) {
@@ -31,7 +30,7 @@ function makePlayer({ stored = {}, storageThrows = false } = {}) {
         fetch: async (url, init) => { requests.push({ url, body: JSON.parse(init.body) }); return { ok: true, status: 200, json: async () => ({ strategy: 'transcode', container: 'hls', url: '/api/transcode/abc/stream.m3u8', sessionId: 'abc' }) }; }
     });
     loadApi(context);
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8'), context);
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
 
     const reports = [];
     const badge = [];
@@ -98,12 +97,12 @@ test('0115: a master.m3u8 decision is played as it is - nothing assumes stream.m
     player.beginPlayMeasurement();
     await player.playDecision(decision, channel);
     assert.deepEqual(played, ['/api/transcode/abc/master.m3u8']);
-    const src = fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8');
+    const src = webSource('js/components/VideoPlayer.js');
     assert.ok(!src.includes('stream.m3u8'), 'no code path builds or matches the media playlist name');
 });
 
 test('the browser-side strategies are gone: no remux, no legacy pipe, no probe of its own', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8');
+    const src = webSource('js/components/VideoPlayer.js');
     for (const gone of ['/api/remux', '/api/transcode?url=', '/api/probe', 'forceRemux', 'autoTranscode',
                         'startTranscodeSession', 'getRemuxUrl', 'pigtv_hls_delivery']) {
         assert.ok(!src.includes(gone), `${gone} is still in the live player`);

@@ -5,12 +5,13 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // 0149 (contract C-I): Settings -> Sports. The followed leagues (GET /api/sports/follow; read-only since D-42, the
 // keyword list retired) and a preview of the recognised events (GET /api/sports/preview) with the rule that matched
 // and the channels. Also the Manage Content Sport
 // toggle's tooltip now says it helps sport recognition. The old web app has no such tab.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
 
 function harness(replies) {
