@@ -18,7 +18,7 @@ import { getDb } from '../db/sqlite.mts';
 import streamCoordinator from './streamCoordinator.js';
 import { formatLocalStamp, sanitizeForFs } from './recordingNames.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
-import { checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, appdataWait, APPDATA_WAIT, TINY_FS_BYTES } from './recordingsFolder.mts';
+import { checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, appdataWait, TINY_FS_BYTES } from './recordingsFolder.mts';
 import * as shareFs from './shareFs.mts'; // #8: file calls on the recordings share, off the event loop
 import routing from './providerRouting.js';
 import { bareChannelId } from './channelIds.mts';
@@ -30,7 +30,7 @@ import { getFreeSpaceGB, compressionTargetPath, nativePlaybackTargetPath, verifi
 import { processAdDetectionQueue } from './recordingPost.mts';
 import { jobs } from './recordingJobs.mts';
 import * as segments from './recordingSegments.mts';
-import { footageLeft } from './recordingPieces.mts'; // R3: segmented recordings
+import { footageLeft, markEnded } from './recordingPieces.mts'; // R3: segmented recordings
 import * as owners from './recordingOwners.mts'; // R5-D1: recordings being deleted, for every job
 import { recordingWindow, stopOf } from './recordingWindow.mts';
 import { recordingSlots, clashOutcome } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
@@ -851,16 +851,18 @@ function waitForSlot(schedule: ScheduledRow, reason = SLOT_REASON, winnerId: num
         setScheduleStatus(now, 'waiting', { error: reason, clash_winner: winnerId }, { pendingOnly: true });
     }
 }
-/** Can appdata take a recording now? If not, the schedule waits and is asked again each tick (told once). */
+/** Can appdata take a recording now (its folders too, tried before any feed is opened)? If not, the schedule waits and is asked again each tick (told once). */
 function appdataReady(schedule: ScheduledRow, settings: Settings): boolean {
     const minFreeGB = Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10;
     try { fs.mkdirSync(segments.workRoot(), { recursive: true }); } catch (e) { /* reported by the check */ }
     const check = checkRecordingsFolder(segments.workRoot(), minFreeGB);
+    if (check.ok && !segments.canMakeFolder()) Object.assign(check, { ok: false, problem: 'not-writable' });
     if (check.ok) return true;
     const why = appdataWait(check, minFreeGB);
     const now = stillPending(schedule.id);
     if (!now) return false;
     waitForSlot(now, why, now.clash_winner ?? null);
+    coordinator.clearPrompt(now.id); // a viewer already asked to stop would stop for nothing
     if (now.error !== why) {
         console.error(`[Recordings] Schedule #${schedule.id} is due but waits: ${refusalMessage(check, segments.workRoot(), minFreeGB)}`);
         try { notify.recordingWaitsForDisk(now.title, why); } catch (e) { /* best-effort (R11) */ }
@@ -1234,6 +1236,7 @@ function endSegmentCapture(scheduleId: number, recordingId: number, opts: Captur
         unended.delete(scheduleId);
     } catch (err) {
         unended.set(scheduleId, { recordingId, opts });
+        markEnded(segments.workDirFor(recordingId), opts.why ?? null); // for a restart before it is saved
         console.error(`[Recordings] The end of recording #${recordingId} could not be saved (${(err as Error).message}); tried again next tick`);
     }
 }
@@ -1620,20 +1623,17 @@ async function tick(): Promise<void> {
 
         const missed = scheduledDb.findMissed(now);
         for (const schedule of missed) {
+            coordinator.clearPrompt(schedule.id);
+            if (startup.failedForAppdata(schedule)) continue;
             // Say why it was missed. "The viewer kept watching" is actionable;
             // "the window passed" is not.
             const wasWaiting = schedule.status === 'waiting';
-            if (wasWaiting && String(schedule.error || '').startsWith(APPDATA_WAIT)) { // a failure, so it is notified as one
-                setScheduleStatus(schedule.id, 'failed', { error: `Not recorded. ${schedule.error}` });
-                continue;
-            }
             setScheduleStatus(schedule.id, 'missed', {
                 error: wasWaiting && schedule.error === SLOT_REASON ? SLOT_MISSED
                     : wasWaiting && String(schedule.error || '').startsWith(CLASH_PREFIX) ? `Not recorded. ${schedule.error}`
                     : wasWaiting ? 'Playback continued for the whole programme, so the provider stream was never free.'
                         : 'Recording window passed without starting.'
             });
-            coordinator.clearPrompt(schedule.id);
         }
 
         await enforceFreeSpaceDuringRecording();
@@ -1771,6 +1771,7 @@ export {
     owners as _owners, // 0270: the deletion's writer wait and the start-up sweep
     active as _active, // #347: a capture in progress, as cancelScheduled stops it
     continuations as _continuations, // #347: what a restart resumes
+    unended as _unended,
     reconcileJobsOnStartup as _reconcileJobsOnStartup,
     reconcileOnStartup as _reconcileOnStartup, // R3: what a restart does to a recording in progress
     failoverTuning as _failoverTuning, heldAgainst as _heldAgainst, slatePart as _slatePart,
