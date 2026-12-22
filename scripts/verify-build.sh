@@ -175,7 +175,7 @@ PYCHK
 echo "=== schema sanity ==="
 python3 - <<'PYCHK'
 import re, sys, collections
-src = open('server/db/sqlite.js').read()
+src = open('server/db/sqlite.mts').read()
 names = re.findall(r'CREATE TABLE IF NOT EXISTS\s+(\w+)', src)
 dupes = [n for n, c in collections.Counter(names).items() if c > 1]
 if dupes:
@@ -683,7 +683,7 @@ fi
 echo "=== 0059: Favourites id normalisation (P1-3 server half) ==="
 # The bug: web and native wrote different spellings, so favourites never crossed.
 # Each of add/remove must normalise, or one of them silently misses.
-if [ "$(grep -c "if (itemType === 'channel') itemId = bareChannelId(itemId);" server/db/sqlite.js)" = "2" ]; then
+if [ "$(grep -c "if (itemType === 'channel') itemId = bareChannelId(itemId);" server/db/sqlite.mts)" = "2" ]; then
   echo "  ✓ add and remove both normalise channel ids"
 else
   echo "  ✗ MISSING: favorites add/remove must each normalise channel ids"; FAIL=1
@@ -1067,7 +1067,7 @@ check_absent server/routes/transcode.js "router.post('/session'" "no POST /api/t
 check_absent server/routes/channels.mts "router.get('/recent'" "no /api/channels/recent (movie/series only)"
 
 echo "=== 0124: admin status page (W2.2) ==="
-check_absent server/routes/status.js "url: summary.url" "a session's URL is never passed through"
+check_absent server/routes/status.mts "url: summary.url" "a session's URL is never passed through"
 
 echo "=== 0128: the tuner model, T3 - timeshift ==="
 check_absent server/services/compressionFilter.mts "'video/mp2t'" "never for segments"
@@ -1102,7 +1102,7 @@ check scripts/playback-report.js "Where the time goes" "a per-path median / p90 
 echo "=== 0147: EPG programme categories stored (C-I) ==="
 python3 - <<'PY2' || FAIL=1
 import sys
-s = open('server/db/sqlite.js').read()
+s = open('server/db/sqlite.mts').read()
 if not (s.index('ADD COLUMN categories') < s.index("DROP VIEW epg_live") < s.index('CREATE VIEW IF NOT EXISTS epg_live')):
     print("  ✗ the column and the view drop must come before the view is created"); sys.exit(1)
 print("  ✓ the column is added, and a stale view dropped, before epg_live is created")
@@ -1117,7 +1117,7 @@ check_absent server/services/sportsEvents.js "if (EXCLUDE_RE.test(text) || categ
 echo "=== 0152: live or replay from flags, the first airing and league hours (C-I) ==="
 python3 - <<'PY3' || FAIL=1
 import sys
-s = open('server/db/sqlite.js').read()
+s = open('server/db/sqlite.mts').read()
 if not (s.index('ADD COLUMN flags') < s.index("DROP VIEW epg_live") < s.index('CREATE VIEW IF NOT EXISTS epg_live')):
     print("  ✗ the flags column and the view drop must come before the view is created"); sys.exit(1)
 print("  ✓ the flags column is added, and a stale view dropped, before epg_live is created")
@@ -1192,7 +1192,7 @@ check docker/entrypoint.sh "setpriv" "privileges dropped with setpriv"
 check docker/entrypoint.sh 'exec setpriv' "node is exec'd so SIGTERM reaches it"
 check_absent docker/entrypoint.sh 'chown -R .*recordings' "the recordings share is never chowned"
 check package.json '"node": ">=24' "engines matches the Node version CI tests (D-52)"
-check server/services/dbBackup.js "VACUUM INTO ?').run(workerData.dest)" "database backup is a consistent SQLite copy, VACUUM INTO (R12; compact since 0489), never a plain file copy"
+check server/services/dbBackup.mts "VACUUM INTO ?').run(workerData.dest)" "database backup is a consistent SQLite copy, VACUUM INTO (R12; compact since 0489), never a plain file copy"
 check docs/OPERATIONS.md "Restore" "restore procedure documented"
 python3 - <<'PY' || FAIL=1
 import re, sys
@@ -1253,7 +1253,7 @@ check_absent server/services/streamCoordinator.js "releaseOwnerElsewhere" "retir
 check_absent server/services/streamCoordinator.js "liveViewers" "retired liveViewers stays gone"
 check_absent server/services/streamCoordinator.js "staleStreams" "retired staleStreams stays gone"
 check_absent server/services/streamRelay.js "closeForOwner" "retired closeForOwner stays gone"
-check_absent server/services/dbBackup.js "stopNightly" "retired stopNightly stays gone"
+check_absent server/services/dbBackup.mts "stopNightly" "retired stopNightly stays gone"
 
 echo "=== 0506: no break detection during capture (#271) ==="
 # Every recording is segmented and live detection never ran for one: detection runs once the recording has finished.

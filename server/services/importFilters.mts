@@ -16,7 +16,7 @@
  * skipped (import_exclusion_stats), so the effect can be measured before anything is promised.
  */
 import * as dbApi from '../db.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import type { Db } from '../db/types.mts';
 
 const { getDb } = sqlite;

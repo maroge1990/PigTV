@@ -16,7 +16,7 @@
  */
 
 import { createRequire } from 'node:module';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import { sources, settings, getUserAgent } from '../db.mts';
 import type { Source } from '../db.mts';
 import type { Db, Flag } from '../db/types.mts';

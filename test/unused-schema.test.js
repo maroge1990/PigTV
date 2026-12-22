@@ -71,6 +71,19 @@ old.exec(`
 `);
 old.close();
 
+/**
+ * The server as its next start loads it: a second copy of the code on the same data folder, because Node never loads a
+ * TypeScript module again (docs/architecture/typescript.md).
+ */
+let starts = 0;
+const nextStart = () => {
+    const root = path.join(sandbox, `start-${++starts}`);
+    fs.mkdirSync(root);
+    fs.cpSync(path.join(sandbox, 'server'), path.join(root, 'server'), { recursive: true });
+    fs.copyFileSync(path.join(sandbox, 'package.json'), path.join(root, 'package.json'));
+    for (const shared of ['data', 'node_modules']) fs.symlinkSync(path.join(sandbox, shared), path.join(root, shared), 'junction');
+    return require(path.join(root, 'server/db/sqlite'));
+};
 let sqlite = require(path.join(sandbox, 'server/db/sqlite'));
 const columns = table => sqlite.getDb().prepare('SELECT name FROM pragma_table_info(?)').all(table).map(c => c.name);
 const hasTable = name => !!sqlite.getDb().prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name);
@@ -85,8 +98,7 @@ const history = () => sqlite.getDb().prepare('SELECT channel_name FROM channel_h
 const restart = (from = null) => {
     if (from) sqlite.getDb().prepare(`UPDATE meta SET value = ? WHERE key = 'schema_build'`).run(from);
     sqlite.getDb().close();
-    for (const id of Object.keys(require.cache)) if (id.startsWith(fs.realpathSync(sandbox))) delete require.cache[id];
-    sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+    sqlite = nextStart();
     sqlite.getDb();
 };
 
@@ -143,8 +155,7 @@ for (const stamp of ['', `; INSERT INTO meta VALUES ('schema_build', NULL)`]) te
     new Database(file).exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)${stamp}`).close(); // no build in it yet
     fs.writeFileSync(backups, 'in the way');
     const open = () => {
-        for (const id of Object.keys(require.cache)) if (id.startsWith(fs.realpathSync(sandbox))) delete require.cache[id];
-        sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+        sqlite = nextStart();
         return sqlite.getDb();
     };
     open().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name) VALUES ('1:1', 1, '1', 'live', 'One')`).run();

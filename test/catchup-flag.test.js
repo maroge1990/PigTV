@@ -40,7 +40,7 @@ test('tv_archive becomes archive days (1 when no duration, 0 when off) and is st
 });
 
 test('the Status route reports it by provider name', () => {
-    const src = fs.readFileSync(path.join(sandbox, 'server/routes/status.js'), 'utf8');
+    const src = fs.readFileSync(path.join(sandbox, 'server/routes/status.mts'), 'utf8');
     assert.match(src, /catchup:[\s\S]{0,200}archiveSummary\(\)/);
 });
 

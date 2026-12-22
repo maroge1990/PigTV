@@ -108,9 +108,9 @@ test('every root resolves to exactly the string it did before (recordings.work_d
     assert.equal(require('../server/db/sqlite').databasePath(), root.DB_FILE);
 });
 
-test('the database stays at data/content.db when db/sqlite.js moves', () => {
+test('the database stays at data/content.db when db/sqlite.mts moves', () => {
     let sqlite;
-    const seen = pathsTouched(() => { sqlite = loadMoved('db/sqlite.js'); });
+    const seen = pathsTouched(() => { sqlite = loadMoved('db/sqlite.mts'); });
     assert.equal(sqlite.databasePath(), path.join(DATA, 'content.db'));
     assertNotUnderMoved(seen);
 });

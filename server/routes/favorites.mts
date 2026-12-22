@@ -1,7 +1,7 @@
 import express from 'express';
 import type { Request } from 'express';
 import { requireAuth } from '../auth.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import type { Account } from './types.mts';
 
 const router = express.Router();

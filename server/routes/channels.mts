@@ -1,7 +1,7 @@
 import express from 'express';
 import type { Response } from 'express';
 import { requireAdmin } from '../auth.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import libraryRev from '../services/libraryRev.js';
 import syncService from '../services/syncService.js';
 import { refreshChannelNumbers } from '../services/channelNumbers.mts';

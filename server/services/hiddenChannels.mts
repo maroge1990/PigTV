@@ -18,7 +18,7 @@
  * (`new_channel_groups`, "New on the provider", D-37), unless one of its channels was shown before the sync (a
  * renamed group keeps its channels on screen).
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import libraryRev from './libraryRev.js';
 import type { Db, Flag } from '../db/types.mts';
 

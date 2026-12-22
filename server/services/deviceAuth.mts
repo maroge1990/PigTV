@@ -16,7 +16,7 @@
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import JWT_SECRET from '../authSecret.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import type { Request } from 'express';
 import type { Statement } from 'better-sqlite3';
 import type { Db } from '../db/types.mts';
