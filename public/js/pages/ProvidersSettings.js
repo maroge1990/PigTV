@@ -752,7 +752,7 @@ ProvidersSettings.promotionText = (next, first, r) => {
     if (!r || !r.shown) return `${head}\n\nFavourites, channel numbers and scheduled recordings belong to the current primary's channels.`;
     const lines = [head, ''];
     if (r.visibility === 'own') {
-        lines.push(`${next} shows the channels you chose when it was the primary before.`);
+        lines.push(`${next} shows the channels you chose when it was the primary before.${r.seriesRules?.total ? ' A series rule on a channel you hid there waits until you show it.' : ''}`);
     } else if (!r.shown.carried) {
         lines.push(`No channel on ${next} is matched yet, so all of its channels are shown and none of ${first}'s choices move to it.`);
     } else {

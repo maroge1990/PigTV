@@ -1095,3 +1095,27 @@ test('a running recording goes on with the old provider when the new one drops i
     await sync.syncSource(backup.id);
     assert.equal(await goesOn(), '9100.ts');
 });
+
+test('a series rule whose channel is hidden on the new primary waits until it is shown there', async () => {
+    const { primary, backup } = await wasMain();
+    const d = sqlite.getDb(), ruleOn = () => q('SELECT source_id AS s, channel_stable_id AS k FROM recording_rules');
+    // Hidden there in its time as the primary.
+    await stopped(() => putFirst(backup));
+    await takesOver(backup, primary);
+    const flag = (h) => { d.prepare(`UPDATE playlist_items SET is_hidden = ? WHERE source_id = ? AND stable_id = 's9101'`).run(h, backup.id); load('services/hiddenChannels.mts').capture(d, backup.id); };
+    flag(1);
+    await stopped(() => putFirst(primary));
+    await takesOver(primary, backup);
+    d.prepare(`UPDATE recording_rules SET source_id = ?, channel_stable_id = 's101'`).run(primary.id); // made there
+    for (const [key, stream] of [['s100', '9100'], ['s101', '9101']]) d.prepare(`INSERT OR REPLACE INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
+        VALUES (?, ?, ?, ?, 'manual', 'approved', 1, 0, 0)`).run(primary.id, key, backup.id, stream);
+    await stopped(() => putFirst(backup));
+    await takesOver(backup, primary);
+    assert.deepEqual([onScreen(backup.id), ruleOn()], [['s9100'], [{ s: primary.id, k: 's101' }]], 'not moved to where it finds nothing');
+    d.prepare('UPDATE lineup_left SET created_at = 1').run(); // however long that takes
+    await sync.syncSource(backup.id);
+    assert.deepEqual(ruleOn(), [{ s: primary.id, k: 's101' }]);
+    flag(0);
+    await sync.syncSource(backup.id);
+    assert.deepEqual([ruleOn(), q('SELECT * FROM lineup_left')], [[{ s: backup.id, k: 's9101' }], []]);
+});
