@@ -1,4 +1,4 @@
-# patches 0400-0405 from sp3 into the hand-off, applied again on a clean copy to prove them
+# patches 0400-0406 from sp3 into the hand-off, applied again on a clean copy to prove them
 set -e
 O=/home/user/PigTV/handoff/restructure/split; D=$(mktemp -d)
 cd /tmp/sp3; git format-patch -q -M -o "$D" seams~1..sp3
@@ -8,8 +8,8 @@ T="\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: 
 M={'A':"refactor: every top-level item in the folder of its area, still one module (split step 1)\n\nMoved by handoff/restructure/split/move.py: no line of code is lost or changed, only imports and #if lines repeat."+T,
 'B':"refactor: package access and written initialisers in what other areas use (split step 3)"+T,
 'D':"refactor: each area is its own target with its own imports (split step 4)"+T}
-names=['0400-seams','0401-areas-in-folders','0402-scans-read-parts','0403-package-access','0404-area-targets','0405-area-selector']
-fs=sorted(glob.glob(sys.argv[1]+'/*')); assert len(fs)==6
+names=['0400-seams','0401-areas-in-folders','0402-scans-read-parts','0403-package-access','0404-area-targets','0405-area-selector','0406-record-over-list-test']
+fs=sorted(glob.glob(sys.argv[1]+'/*')); assert len(fs)==7
 for n,f in zip(names,fs):
     s=open(f).read(); m=re.search(r'^Subject: (\[PATCH[^\]]*\] )([ABD])\n\n---\n',s,re.M)
     if m:
@@ -23,4 +23,4 @@ rm -f -- /home/user/PigTV/handoff/restructure/split/areas2.py /home/user/PigTV/h
 cd /home/user/PigTV; git add -A handoff; git commit -qm "docs: hand-off, split patches ($1)
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF"; git push origin claude/project-thread-4bezcg 2>&1 | tail -1; cp "$O"/* /mnt/project-files/restructure-app/split/
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF"; git push origin claude/project-thread-4bezcg 2>&1 | tail -1; cp -r "$O"/* /mnt/project-files/restructure-app/split/
