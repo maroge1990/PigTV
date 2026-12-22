@@ -1,4 +1,4 @@
-From 29c228e66d173de84b14149310239290c4d74e47 Mon Sep 17 00:00:00 2001
+From 24b7a6de4627c3c497e2a6a6a6194681749240b5 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:42:23 +0000
 Subject: [PATCH] tools: a lighter level for a fix-only TestFlight
@@ -16,12 +16,12 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  Tools/mac-gate.sh               |  84 +++--
  Tools/release-evidence.py       |   6 +-
  Tools/test-areas.json           | 550 ++++++++++++++++++++++++++++++++
- Tools/test-impact.py            | 329 +++++++++++++++++--
- Tools/test.sh                   |  52 ++-
- Tools/test_impact_test.py       | 264 +++++++++++++++
- Tools/test_release_gate_test.sh |  92 +++++-
+ Tools/test-impact.py            | 331 +++++++++++++++++--
+ Tools/test.sh                   |  56 +++-
+ Tools/test_impact_test.py       | 275 ++++++++++++++++
+ Tools/test_release_gate_test.sh |  94 +++++-
  Tools/testflight.sh             |   9 +-
- 9 files changed, 1312 insertions(+), 78 deletions(-)
+ 9 files changed, 1328 insertions(+), 81 deletions(-)
  create mode 100644 Tools/test-areas.json
 
 diff --git a/AGENTS.md b/AGENTS.md
@@ -824,7 +824,7 @@ index 00000000..e1153c88
 + }
 +}
 diff --git a/Tools/test-impact.py b/Tools/test-impact.py
-index 35ff59fa..0c1c2dd5 100644
+index 35ff59fa..4a358c9b 100644
 --- a/Tools/test-impact.py
 +++ b/Tools/test-impact.py
 @@ -4,6 +4,8 @@
@@ -900,6 +900,15 @@ index 35ff59fa..0c1c2dd5 100644
          if name.endswith(".swift"):
              with open(os.path.join(folder, name), encoding="utf-8") as f:
                  yield name, f.read()
+@@ -127,7 +141,7 @@ def ui_suites(root=ROOT, rev=None):
+         stack = []  # each entry: set of OSes allowed by that #if branch
+         current = None
+         for line in text.splitlines():
+-            s = line.strip()
++            s = re.sub(r"//.*", "", line).strip()  # a suite named in a comment is none
+             m = re.match(r"#if\s+os\((\w+)\)\s*$", s)
+             if m:
+                 stack.append({"cond": m.group(1), "neg": False})
 @@ -156,12 +170,32 @@ def ui_suites(root=ROOT, rev=None):
      return out
  
@@ -914,7 +923,7 @@ index 35ff59fa..0c1c2dd5 100644
 +    per platform, say), of which it keeps one."""
 +    found, out = {}, set()
 +    for name, text in sources:
-+        code = re.sub(r"//.*", "", text)
++        code = re.sub(r"//.*", "", re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', text))
 +        suites = [m for line in code.splitlines() for m in re.findall(SUITE_LINE, line)]
 +        for s in suites:
 +            found.setdefault(s, []).append(name)
@@ -1284,14 +1293,14 @@ index 35ff59fa..0c1c2dd5 100644
      u.add_argument("--platform", required=True, choices=PLATFORMS)
      u.set_defaults(fn=cmd_suites)
 diff --git a/Tools/test.sh b/Tools/test.sh
-index dd0cf629..611633d5 100755
+index dd0cf629..8faf702f 100755
 --- a/Tools/test.sh
 +++ b/Tools/test.sh
 @@ -24,6 +24,9 @@
  #                             unit tests, on the Apple TV, the iPhone and the iPad, with no selection and nothing reused, then `visual` (the
  #                             Apple TV, as always), and every part must be proven by its results (Tools/release-evidence.py). It
  #                             unlocks an upload only through Tools/mac-gate.sh release, which checks the files and keeps the record
-+#   sh Tools/test.sh light    before a 0.0.1 TestFlight (Mark, 23 Dec 2026): the contract checks, every unit test on the Apple TV,
++#   sh Tools/test.sh light    before a 0.0.1 TestFlight (Mark, 23 Dec 2026): the contract checks, every unit test on each device,
 +#                             the UI suites Tools/mac-gate.sh light names, and the smoke tests below on each device, proven as
 +#                             in `release`. What it leaves out, the full run each night covers.
  #   sh Tools/test.sh perf     the speed tests only (#362): GuidePerfUITests and the 1,000-channel tab switch; prints their
@@ -1346,13 +1355,15 @@ index dd0cf629..611633d5 100755
      rm -rf "build/changed-$1.xcresult"
      if [ "$4" = "*" ]; then
          echo "== $1: every UI suite (the selection could not judge)"
-@@ -252,16 +265,18 @@ changed_ui() {
+@@ -252,16 +265,20 @@ changed_ui() {
              case " $PERF $VISUAL " in *" $s "*) echo "== $1: the selection names $s, a speed/screenshot suite this runner never runs here: the gate fails"; return 1 ;; esac
          done
          echo "== $1 UI suites: $4"
 -        ARGS=""; for s in $4; do ARGS="$ARGS -only-testing:PigTVUITests/$s"; done
 +        [ -z "$SMOKE" ] || echo "== $1 smoke tests: $SMOKE"
 +        ARGS=""; for s in $4 $SMOKE; do ARGS="$ARGS -only-testing:PigTVUITests/$s"; done
++        # The Apple TV cannot run the tests of the touch screens, and Xcode Cloud does not run before this upload.
++        [ "$TIER" != light ] || [ "$1" = tvos ] || ARGS="$ARGS $UNIT"
          # shellcheck disable=SC2086
          set -- "$1" "$2" "$3" "$4" "$6" $ARGS
      fi
@@ -1363,11 +1374,11 @@ index dd0cf629..611633d5 100755
          TARGETS="PigTVUITests PigTVTests"
          case "$P" in tvos) ON="Apple TV"; TARGETS=PigTVUITests ;; iphone) ON=iPhone ;; *) ON=iPad ;; esac
          SOURCES="$(/usr/bin/python3 Tools/test-impact.py suites --platform "$P" || echo unknown)"
-+        if [ "$TIER" = light ]; then TARGETS=PigTVUITests; SOURCES="$SEL"; fi
++        [ "$TIER" != light ] || SOURCES="$SEL"
          xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan "$PLAN" -destination "$D" build-for-testing || return 1
          listed "changed-$P" "$ON" "$SOURCES" "$TARGETS" -testPlan "$PLAN" -destination "$D" "$@" || return 1
      fi
-@@ -269,7 +284,7 @@ changed_ui() {
+@@ -269,7 +286,7 @@ changed_ui() {
          -resultBundlePath "build/changed-$P.xcresult" test "$@" || RC=$?
      RES="$(impact_results "$P" "build/changed-$P.xcresult" "$RC")"
      printf '%s\n' "$RES"
@@ -1376,7 +1387,7 @@ index dd0cf629..611633d5 100755
      # how long each screen test took, one TIME line each (a report only, never a reason to fail)
      /usr/bin/python3 Tools/test-times.py "$P" "build/changed-$P.xcresult" 2>/dev/null | grep "^TIME" || true
      xcrun simctl shutdown all >/dev/null 2>&1 || true
-@@ -297,7 +312,7 @@ review_media() {
+@@ -297,7 +314,7 @@ review_media() {
  # A release run that can no longer pass stops here: the long parts are still to come, and all of it has to run again.
  # Not used between the devices' parts: once those have begun, the run goes on so that one run shows every failure.
  release_can_pass() {
@@ -1385,7 +1396,7 @@ index dd0cf629..611633d5 100755
  }
  changed_tier() {
      FAILED=0
-@@ -306,7 +321,7 @@ changed_tier() {
+@@ -306,7 +323,7 @@ changed_tier() {
      echo "== contract checks"
      sh Tools/test-contracts.sh || FAILED=1
      sh Tools/test_contracts_test.sh || FAILED=1
@@ -1394,16 +1405,18 @@ index dd0cf629..611633d5 100755
          echo "== release gate tests"
          sh Tools/test_release_gate_test.sh || FAILED=1
          release_can_pass
-@@ -335,7 +350,7 @@ changed_tier() {
+@@ -334,8 +351,8 @@ changed_tier() {
+     # suites. The iPhone's run under Xcode Cloud's plan (its skips and missing sources apply, as on Cloud). The iOS
      # build is still proven: by a selected iOS suite, or else one iPhone build for testing; the cloud tier runs the
      # iOS unit tests before every tf tag, and GitHub CI builds both.
-     # A release run leaves nothing out: there the iPhone has the full plan too, and both have the unit tests.
+-    # A release run leaves nothing out: there the iPhone has the full plan too, and both have the unit tests.
 -    IPHONE_PLAN=XcodeCloud
++    # A release run leaves nothing out: there the iPhone has the full plan too, and both have the unit tests (as in light).
 +    IPHONE_PLAN=XcodeCloud; [ "$TIER" != light ] || IPHONE_PLAN=PigTV
      if [ "$TIER" = release ]; then IPHONE_PLAN=PigTV; ALL="$ALL $UNIT"; fi
      changed_ui iphone "$(IPHONE_DEST)" "$IPHONE_PLAN" "${PIGTV_SEL_IPHONE-*}" "$ALL" "${PIGTV_SKIPOK_IPHONE-}" || FAILED=1
      changed_ui ipad "$(IPAD_DEST)" PigTV "${PIGTV_SEL_IPAD-*}" "$ALL" "${PIGTV_SKIPOK_IPAD-}" || FAILED=1
-@@ -424,12 +439,21 @@ if [ "$TIER" = cloud ]; then
+@@ -424,12 +441,21 @@ if [ "$TIER" = cloud ]; then
      echo "== cloud: passed (without the source tree, as on Xcode Cloud)"; exit 0
  fi
  if [ "$TIER" = changed ]; then changed_tier; exit $?; fi
@@ -1428,7 +1441,7 @@ index dd0cf629..611633d5 100755
      RELEASE_RC=0
      changed_tier || RELEASE_RC=1
      visual_ui || RELEASE_RC=1
-@@ -446,6 +470,6 @@ case "$TIER" in
+@@ -446,6 +472,6 @@ case "$TIER" in
      all)    fast; regression_ui; visual_ui ;;
      perf)   perf_ui ;;
      profile) profile_ui ;;
@@ -1437,7 +1450,7 @@ index dd0cf629..611633d5 100755
  esac
  echo "== $TIER: passed"
 diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
-index 20ac268c..89ed567b 100644
+index 20ac268c..eab17fcf 100644
 --- a/Tools/test_impact_test.py
 +++ b/Tools/test_impact_test.py
 @@ -4,6 +4,7 @@ sys.dont_write_bytecode = True
@@ -1448,7 +1461,7 @@ index 20ac268c..89ed567b 100644
  import unittest
  
  HERE = os.path.dirname(os.path.abspath(__file__))
-@@ -326,5 +327,268 @@ class MergeTests(unittest.TestCase):
+@@ -326,5 +327,279 @@ class MergeTests(unittest.TestCase):
              self.assertIn("PigTV/Guide.swift", m["files"])
  
  
@@ -1664,6 +1677,7 @@ index 20ac268c..89ed567b 100644
 +    def test_a_file_the_suite_list_cannot_place_is_named(self):
 +        plain = "/// The class that opens Home.\nfinal class AUITests: XCTestCase {\n    override class func setUp() {}\n    func testA() {}\n}\n"
 +        self.assertEqual(ti.unread_suites([("AUITests.swift", plain), ("Help.swift", "class Marker {}\n")]), [])
++        self.assertEqual(ti.unread_suites([("AUITests.swift", plain + 'let s = "a \\"first class seat\\"" // class C\n')]), [], "words, not code")
 +        for more in ("final class B\n    : XCTestCase {}\n", "final class B: AUITests {}\n", "extension CUITests { func testB() {} }\n",
 +                     "#if os(tvOS)\nclass B\n    : XCTestCase {}\n#else\nclass B: XCTestCase {}\n#endif\n",
 +                     "#if os(tvOS)\nclass B: XCTestCase {}\n#else\nclass B: XCTestCase {}\n#endif\n"):
@@ -1671,6 +1685,16 @@ index 20ac268c..89ed567b 100644
 +        self.assertEqual(ti.unread_suites([("AUITests.swift", "struct A {}\n")]), ["AUITests.swift"])
 +        self.assertEqual(ti.unread_suites([("AUITests.swift", plain), ("Help.swift", plain)]), ["AUITests.swift", "Help.swift"], "one name in two files")
 +        self.assertEqual(ti.unread_suites(ti._ui_sources(ti.ROOT, None)), [], "write it as the other suites are")
++
++    def test_a_suite_named_in_a_comment_is_not_taken_from_its_own_file(self):
++        import tempfile
++        with tempfile.TemporaryDirectory() as root:
++            os.makedirs(os.path.join(root, "PigTVUITests"))
++            for name, text in (("AUITests", ""), ("BUITests", "// Moved out: final class AUITests: XCTestCase\n")):
++                with open(os.path.join(root, "PigTVUITests", name + ".swift"), "w", encoding="utf-8") as f:
++                    f.write("%sfinal class %s: XCTestCase {\n    func testA() {}\n}\n" % (text, name))
++            self.assertEqual({s: v["file"] for s, v in ti.ui_suites(root).items()},
++                             {s: "PigTVUITests/%s.swift" % s for s in ("AUITests", "BUITests")})
 +
 +    def test_a_suite_in_a_folder_is_found_there(self):
 +        import tempfile
@@ -1718,7 +1742,7 @@ index 20ac268c..89ed567b 100644
  if __name__ == "__main__":
      unittest.main()
 diff --git a/Tools/test_release_gate_test.sh b/Tools/test_release_gate_test.sh
-index e91620d9..a0b15d4c 100644
+index e91620d9..4514a3df 100644
 --- a/Tools/test_release_gate_test.sh
 +++ b/Tools/test_release_gate_test.sh
 @@ -1,6 +1,6 @@
@@ -1752,11 +1776,13 @@ index e91620d9..a0b15d4c 100644
  case "$*" in *"/gate-run.sh"*) [ -f "$HOOK.nostage" ] && exit 1 ;; esac
  sh -c "$*"; RC=$?
  case "$*" in *"tar -x"*) [ -f "$HOOK.send" ] && echo changed >> "$HOME/pigtv-build/gate-apple/src/PigTV/App.swift" ;; esac
-@@ -81,10 +82,11 @@ listing = "-enumerate-tests" in a
+@@ -80,11 +81,12 @@ if ios: only.remove("PigTVTests"); skip.discard("testServerContracts")
+ listing = "-enumerate-tests" in a
  if not listing:
      with open(os.environ["CALLS"], "a") as f:
-         f.write("%s|%s|%s\n" % (device, value("-testPlan"), "unit" if unit else ("unit and " if ios else "") + "all but " + " ".join(sorted(skip)) if only == ["PigTVUITests"] else " ".join(o.split("/")[-1] for o in only)))
+-        f.write("%s|%s|%s\n" % (device, value("-testPlan"), "unit" if unit else ("unit and " if ios else "") + "all but " + " ".join(sorted(skip)) if only == ["PigTVUITests"] else " ".join(o.split("/")[-1] for o in only)))
 -suites = ["RulesTests"] if unit else [o.split("/")[-1] for o in only]
++        f.write("%s|%s|%s\n" % (device, value("-testPlan"), "unit" if unit else ("unit and " if ios else "") + "all but " + " ".join(sorted(skip)) if only == ["PigTVUITests"] else ("unit and " if ios else "") + " ".join(o.split("/")[-1] for o in only)))
 +suites = ["RulesTests"] if unit else list(dict.fromkeys(o.split("/")[1] for o in only if "/" in o))
  if only == ["PigTVUITests"]:
 -    suites = [s for s in re.findall(r"class (\w+): XCTestCase", "".join(open(p).read() for p in glob.glob("PigTVUITests/*.swift"))) if s not in skip]
@@ -1824,16 +1850,16 @@ index e91620d9..a0b15d4c 100644
 +smoke() { names "$(sed -n "s/^SMOKE_$1=\"\(.*\)\"$/\1/p" Tools/test.sh)"; }
 +fix $UI/SportUI/Card.swift 1.24.1; refused "a fix before its light run" "$NOPASS"
 +gate light && ok "light: a fix in one area" || { bad "light: a fix in one area"; tail -5 "$S/gate.out"; tail -30 .gate-logs/*light.log; }
-+printf 'Apple TV|PigTV|unit\nApple TV|PigTV|HomeUITests %s\niPhone|PigTV|HomeUITests %s\niPad|PigTV|HomeUITests %s\n' "$(smoke TVOS)" "$(smoke IPHONE)" "$(smoke IPAD)" > "$S/want"
-+cmp -s "$S/want" "$CALLS" && ok "light runs the unit tests, the area's suite and the smoke tests" || { bad "light ran something else"; diff "$S/want" "$CALLS"; }
++printf 'Apple TV|PigTV|unit\nApple TV|PigTV|HomeUITests %s\niPhone|PigTV|unit and HomeUITests %s\niPad|PigTV|unit and HomeUITests %s\n' "$(smoke TVOS)" "$(smoke IPHONE)" "$(smoke IPAD)" > "$S/want"
++cmp -s "$S/want" "$CALLS" && ok "light runs the unit tests on each device, the area's suite and the smoke tests" || { bad "light ran something else"; diff "$S/want" "$CALLS"; }
 +[ -f "$LIGHT" ] && [ ! -f "$RECORD" ] && [ "$(cat "$FULL")" = "$FULLRUN" ] && ok "light leaves its own record" || bad "light's records are wrong"
 +accepted "a fix after its light run"
-+for hooks in fail-unit fail-iPhone nobundle-iPad short-AppleTV smokeskip-iPhone smokelost-AppleTV edit; do
++for hooks in fail-unit fail-iPhone nounits-iPhone nounits-iPad nobundle-iPad short-AppleTV smokeskip-iPhone smokelost-AppleTV edit; do
 +    gate light >/dev/null; hook $hooks
 +    if gate light; then bad "light with $hooks passed"; else refused "light with $hooks" "$NOPASS"; fi; hook
 +done
 +fix $UI/PigBase/Look.swift 1.24.2; gate light && grep -q 'Apple TV|PigTV|HomeUITests ' "$CALLS" && ! grep -q SearchUITests "$CALLS" && ok "light: a shared file runs the area that uses it" || bad "light: a shared file"
-+fix docs.md 1.24.1; gate light && grep -q "iPad|PigTV|$(smoke IPAD)" "$CALLS" && ok "light: the smoke tests run whatever changed" || bad "light without an area"
++fix docs.md 1.24.1; gate light && grep -q "iPad|PigTV|unit and $(smoke IPAD)" "$CALLS" && ok "light: the smoke tests run whatever changed" || bad "light without an area"
 +no_light() { # $1 = what, $2 = the words
 +    : > "$CALLS"; gate light; [ $? = 2 ] && grep -q "$2" "$S/gate.out" && [ ! -s "$CALLS" ] && ok "light, $1: sent to a full run" || { bad "light, $1"; tail -3 "$S/gate.out"; }
 +}
