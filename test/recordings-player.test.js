@@ -282,12 +282,22 @@ test('#514: watching a recording in progress whose Dolby sound the browser canno
         static Events = { ERROR: 'error', LEVEL_UPDATED: 'level' };
         static ErrorTypes = { MEDIA_ERROR: 'mediaError' };
         on(e, fn) { handlers[e] = fn; }
-        loadSource() {} attachMedia() {} recoverMediaError() { this.recovered = true; } destroy() {}
+        loadSource() {} attachMedia() {} recoverMediaError() { recovered++; } destroy() {}
     }
+    let recovered = 0;
     const t = make(() => json({ url: '/api/recordings/7/live/master.m3u8', container: 'hls', recording: true }), { hls: Hls, holdClock: true });
     t.page.play(7, { watch: true });
     await settle();
-    handlers.error({}, { fatal: true, type: 'mediaError', details: 'bufferAddCodecError' }); // as Edge 159 reports it
+    // any other codec trouble keeps its one recovery, and is not called Dolby
+    for (const other of [{ details: 'bufferAddCodecError', mimeType: 'video/mp4;codecs=hvc1.2.4.L153.B0,mp4a.40.2' }, { details: 'bufferIncompatibleCodecsError' }]) {
+        handlers.error({}, { fatal: true, type: 'mediaError', ...other });
+        assert.equal(recovered, 1);
+        assert.doesNotMatch(t.status().innerHTML, /Dolby/);
+    }
+    t.page.closePlayer();
+    t.page.play(7, { watch: true });
+    await settle();
+    handlers.error({}, { fatal: true, type: 'mediaError', details: 'bufferAddCodecError', mimeType: 'video/mp4;codecs=ec-3,avc1.64001E' }); // as Edge 159 reports it
     assert.match(t.status().innerHTML, /Dolby sound/);
     assert.doesNotMatch(t.status().innerHTML, /stopped playing/);
 });
