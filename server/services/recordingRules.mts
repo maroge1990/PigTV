@@ -213,11 +213,12 @@ function movedAway(s: Omit<MadeBooking, 'id' | 'rule_id' | 'pre_buffer_min'>): b
 }
 /** The guide is looked at for a moved booking's new time this long before the booking would start, so the answer is there by then. */
 const LOOK_MS = 2 * 60 * 1000;
-const looked = new Map<number, { start: number; done: boolean }>(); // schedule -> the last look for its new time, by the start it had
+const looked = new Map<number, { start: number; at: number; done: boolean }>(); // schedule -> the last look for its new time, by the start it had
 /**
  * Such a booking waits for the guide to list the new time, and moves there (evaluate). Codex on 4.4.0 (round 3, high): when
  * the recorder would start it, not a minute sooner, and only after a last look at the guide: moved by then it stays; if not
- * it is cancelled, as one whose game is off, so the new date is booked afresh. While that look runs it is held (offBooking).
+ * it is cancelled, as one whose game is off, so the new date is booked afresh. While that look runs it is held (offBooking);
+ * a look whose guide could not be read is no look, and is taken again each minute.
  */
 function settleMoved(now: number): number {
     let cancelled = 0, look = false;
@@ -225,13 +226,12 @@ function settleMoved(now: number): number {
     for (const id of looked.keys()) if (!waiting.some(s => s.id === id)) looked.delete(id);
     for (const s of waiting) {
         const seen = looked.get(s.id);
-        if (seen?.start !== s.program_start) { looked.set(s.id, { start: s.program_start, done: false }); look = true; }
+        if (seen?.start !== s.program_start || (!seen.done && now - seen.at >= RETRY_MS)) { looked.set(s.id, { start: s.program_start, at: now, done: false }); look = true; }
         else if (seen.done && dueAt(s) <= now && engine.cancelOffBooking(s.id, s.rule_id)) cancelled++;
     }
     if (look) {
-        const asked = waiting.map(s => looked.get(s.id)!).filter(l => !l.done), began = Date.now();
-        evaluate({ fresh: true }).catch((err: Error) => console.warn('[Rules] a moved game was not looked for in the guide:', err.message)).finally(() => {
-            for (const l of asked) l.done = true;
+        const asked = waiting.map(s => ({ rule: s.rule_id, look: looked.get(s.id)! })).filter(a => !a.look.done), began = Date.now();
+        evaluate({ fresh: true }).then(() => { for (const { rule, look: l } of asked) l.done = unread !== null && !unread.has(rule); }).catch((err: Error) => console.warn('[Rules] a moved game was not looked for in the guide:', err.message)).finally(() => {
             try { settleMoved(now + Date.now() - began); } catch { /* the recorder's next tick */ }
         });
     }
@@ -1210,6 +1210,7 @@ const pairAirings = (candidates: AiringCandidate[], now: number, reserved: Set<n
 
 let running: Promise<Made[]> | null = null;
 let lastRun = 0, retries = 0;
+let unread: Set<number> | null = null; // the rules the last pass could not read the guide for (null: it could not read the rules)
 const RETRY_MS = 60 * 1000, RETRIES = 5;
 
 /**
@@ -1225,7 +1226,9 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
     starting?.();
     running = (async () => {
         const made: Made[] = [];
-        let rules: Rule[] = [], failed = false;
+        let rules: Rule[] = [];
+        const failed = new Set<number>();
+        unread = null;
         try { restorePostponed(); noteOlder(); } catch (e) { /* no table (a partial test db) */ }
         try { rules = db().prepare<[], Rule>('SELECT * FROM recording_rules WHERE enabled = 1 ORDER BY id').all(); } catch (e) { return made; }
         // #234: a game rule is spent once its game is long over (or gone from the catalogue a week on): removed, its
@@ -1263,7 +1266,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                     : rule.kind === 'game' ? await gameCandidates(rule, now, {}, pass) : seriesCandidates(rule, now);
             } catch (err) {
                 console.warn(`[Rules] Rule #${rule.id} could not be evaluated: ${(err as Error).message}`);
-                failed = true;
+                failed.add(rule.id);
                 continue;
             }
             // An airing of a provider disabled since the lists were read neither pairs with a booking nor moves it.
@@ -1390,8 +1393,9 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
         }
         // Codex on 4.4.0 (round 3, high): a rule whose guide could not be read (a game rule's is built apart from the shared
         // list, so that one being there says nothing) is tried again within a minute, a few times, not a quarter of an hour on
-        retries = failed ? retries + 1 : 0;
-        lastRun = Date.now() - (failed && retries <= RETRIES ? EVALUATE_EVERY_MS - RETRY_MS : 0);
+        unread = failed;
+        retries = failed.size ? retries + 1 : 0;
+        lastRun = Date.now() - (failed.size && retries <= RETRIES ? EVALUATE_EVERY_MS - RETRY_MS : 0);
         return made;
     })().finally(() => { running = null; });
     return running;

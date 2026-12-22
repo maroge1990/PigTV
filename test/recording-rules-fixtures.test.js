@@ -834,3 +834,22 @@ test('a one-day match booked on its second session by an older build is not take
     assert.equal(rules.offBooking(booked(r.id)[0]), 'moved', 'one that is');
     await rules.evaluate({ now: NOW, fresh: true }); // (the pass that change asked for)
 });
+
+test('a last look that could not read the guide is no look: the moved booking is held, and looked for again', async () => {
+    fixture(AFL, T, 'Collingwood', 'Carlton');
+    const r = every(), guide = load('services/sportsEvents.mts').stubs, read = guide.eventsFor, idle = async () => { await rules.evaluate({ now: NOW, fresh: true }); await new Promise(setImmediate); };
+    events = [listing('AFL: Collingwood v Carlton', T)];
+    await rules.evaluate({ now: NOW, fresh: true });
+    const [first] = booked(r.id), due = first.program_start - first.pre_buffer_min * 60e3;
+    fixture(AFL, T + 5 * H, 'Collingwood', 'Carlton');
+    await rules.evaluate({ now: NOW, fresh: true });
+    guide.eventsFor = async () => { throw new Error('the list was not made'); };
+    try {
+        for (const at of [due - 90e3, due, due + 60e3]) { assert.equal(rules.checkOffGames(at), 0); await idle(); }
+        assert.equal(rules.checkOffGames(due + 61e3), 0);
+        assert.equal(rules.offBooking(booked(r.id)[0]), 'moved');
+    } finally { guide.eventsFor = read; }
+    events = [listing('AFL: Collingwood v Carlton', T + 5 * H)];
+    assert.equal(rules.checkOffGames(due + 125e3), 0); await idle();
+    assert.deepEqual(booked(r.id).map(s => [s.id, s.program_start]), [[first.id, T + 5 * H]]);
+});
