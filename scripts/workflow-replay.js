@@ -750,4 +750,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).then(code => process.exit(code), err => { console.error(err.message); process.exit(2); });
-module.exports = { diff, mask, Pairs, options, JOBS, playlist, playlistShape, older, contents, Run };
+module.exports = { diff, mask, Pairs, options, JOBS, playlist, playlistShape, older, contents, Run, Side };

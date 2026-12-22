@@ -1,0 +1,504 @@
+#!/usr/bin/env node
+/**
+ * Opens two versions of the web app (public/) in a real browser, does the same things in both and compares what each
+ * shows, step by step (restructure plan, phase 5, R1-M6; docs/TESTING.md). It is the proof that a change to how the web
+ * code is laid out changes nothing a person sees.
+ *
+ *   node scripts/web-compare.js --ref origin/main [--cand .] [--only sport,guide] [--sizes wide,phone] [--no-presses]
+ *                               [--out <folder>] [--list]
+ *
+ * --ref / --cand  a commit or branch of this repository, or a folder (`.`: the working tree as it is)
+ * --only          only the journeys whose name contains one of these
+ * --no-presses    leave out the round that presses every control of every place (the longest part)
+ * --out           where a difference leaves its two pictures and pages (default: a new folder under the system's temp)
+ *
+ * It needs Playwright and its Chromium, which are not dependencies of this repository: install them beside it, or name
+ * the folder that holds `playwright` in NODE_PATH. Nothing leaves this machine: one real server (the working tree's) runs on
+ * scripts/fake-provider.js and stored sport answers, as scripts/workflow-replay.js starts it, on data made here.
+ *
+ * Each side is the same server behind its own small front: the front gives the side's own public/ files (with the headers
+ * the server gives them) and hands /api on. What the server answered the first side is what the second side is told,
+ * until the page changes something: so a difference is the web app's, never the moment's. A request only one side makes is a
+ * difference too. The page's clock is this script's: it moves by the same amount on both sides after each step.
+ *
+ * Compared after each step: the page's address, title and whole markup (with what is typed, ticked, scrolled and focused),
+ * the picture, the console, uncaught errors, failed files and the requests made. Files and their order are allowed to
+ * differ: that is what a split changes.
+ *
+ *   journeys   a person's way through each page, at three window sizes, dark and light
+ *   presses    every place of the app, and every control in it pressed once, each from a freshly opened page
+ *   play       a channel and a recording really played (compared without the picture, whose moment differs)
+ *   upgrade    a browser that holds the first side's files, reloaded once the server has the second's: the page must be
+ *              the second side's, with no error and no stale file
+ */
+'use strict';
+const fs = require('node:fs'), http = require('node:http'), os = require('node:os'), path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const express = require('express');
+const { Side } = require('./workflow-replay.js');
+
+const REPO = path.join(__dirname, '..');
+const WORKERS = 4;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const SIZES = { wide: { width: 1440, height: 900 }, tablet: { width: 820, height: 1180 }, phone: { width: 390, height: 844 } };
+const ADMIN = { username: 'admin', password: 'compare-pass-1' }, VIEWER = { username: 'compare-viewer', password: 'compare-pass-2' };
+
+// ---- the server, and what is in it ------------------------------------------------------------------------------
+/** Accounts, two providers, favourites, followed teams, a finished recording, bookings of every kind and rules. */
+async function fill(side) {
+    const ask = async (method, url, body, as = 'admin') => {
+        const r = await side.request(method, url, { body, as });
+        if (r.status >= 400) throw new Error(`${method} ${url}: ${r.status} ${JSON.stringify(r.body).slice(0, 200)}`);
+        return r.body;
+    };
+    const until = async (what, fn, ms = 90000) => {
+        for (const end = Date.now() + ms; !await fn();) { if (Date.now() > end) throw new Error(`"${what}" did not happen`); await sleep(400); }
+    };
+    await ask('POST', '/api/auth/setup', ADMIN, null);
+    side.token.admin = (await ask('POST', '/api/auth/login', ADMIN, null)).token;
+    await ask('POST', '/api/auth/users', { ...VIEWER, role: 'viewer' });
+    side.token.viewer = (await ask('POST', '/api/auth/login', VIEWER, null)).token;
+    await ask('PUT', '/api/settings', { recordingsPath: side.recordings, minFreeSpaceGB: 1, maxConcurrentRecordings: 2, maxProviderStreams: 2 });
+    const add = async (name, port) => {
+        const { id } = await ask('POST', '/api/sources', { type: 'xtream', name, url: `http://127.0.0.1:${port}`, username: 'pigtv', password: 'fake' });
+        await until(`${name} synced`, async () => (await ask('GET', '/api/sources/status')).some(r => r.source_id === id && r.type === 'all' && r.status === 'success'));
+        return id;
+    };
+    const source = await add('Main', side.providerPort);
+    await add('Backup', side.backupPort);
+    await ask('POST', '/api/links/relink', {});
+    await until('the guide', async () => (await ask('GET', '/api/library/guide?limit=500')).channels.some(c => c.programmes.length > 3));
+    const { channels } = await ask('GET', '/api/library/guide?limit=500');
+    const named = name => channels.find(c => c.sourceId === source && c.name.includes(name));
+    for (const name of ['BBC ONE', 'FOX FOOTY']) await ask('POST', '/api/favorites', { sourceId: source, itemId: named(name).id, itemType: 'channel', stableId: named(name).stableId });
+    const follows = { spoilerFree: false, sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Brisbane Lions'] },
+        { sport: 'American football', leagues: ['NFL'], teams: ['Green Bay Packers'] }, { sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] },
+        { sport: 'Motorsport', leagues: ['F1'], teams: ['Oscar Piastri'] }, { sport: 'Cricket', leagues: ['Cricket'], teams: ['Australia'] },
+        { sport: 'Tennis', leagues: ['ATP Tour'], teams: [] }, { sport: 'Golf', leagues: ['PGA Tour'], teams: [] }, { sport: 'Combat', leagues: ['UFC'], teams: [] }] };
+    await ask('PUT', '/api/sports/follows', follows);
+    await ask('PUT', '/api/sports/follows', { sports: follows.sports.slice(0, 1), spoilerFree: true }, 'viewer');
+    await until('the scores', async () => { const f = await ask('GET', '/api/sports/front'); return f.scores !== 'unavailable' && (f.games || []).some(g => /Brisbane Lions/.test(JSON.stringify(g))); });
+    const book = (name, start, end, extra = {}) => { const c = named(name); return ask('POST', '/api/recordings/schedule', { sourceId: source, channelItemId: c.id, channelName: c.name,
+        channelStableId: c.stableId, title: `Compare ${name}`, programStart: start, programEnd: end, preBufferMin: 0, postBufferMin: 0, ...extra }); };
+    const now = Date.now(), hour = 3600e3;
+    await book('BBC ONE', now - 60e3, now + 45e3);
+    await until('a recording is finished', async () => (await ask('GET', '/api/recordings')).some(r => r.status === 'completed'), 180000);
+    for (const [name, at] of [['ABC NEWS', 24], ['CHANNEL 9', 48], ['ITV1', 48], ['FOX FOOTY', 48.2]]) await book(name, now + at * hour, now + (at + 1) * hour);
+    const later = named('BBC ONE').programmes.at(-1);
+    await ask('POST', '/api/recordings/rules', { kind: 'series', match: later.title, title: later.title, sourceId: source, channelId: named('BBC ONE').id, channelName: named('BBC ONE').name });
+    await sleep(3000);
+}
+
+// ---- one side's front -------------------------------------------------------------------------------------------
+const PASSED_ON = /^\/api\/(transcode|playback|recordings\/[^/]+\/(playback|watch|media\.mp4|stream|live|download|position|markers|thumb))/;
+const media = url => PASSED_ON.test(url);
+/** What the server answered, by who asked, for what and after which changes: the second side is told the same. */
+class Memory {
+    constructor() { this.answers = new Map(); }
+    key(req, body, epoch) { return `${epoch} ${req.headers.authorization || '-'} ${req.method} ${req.url} ${body}`; }
+}
+class Front {
+    /** `leader`: its answers come from the server and are remembered; else they come from `memory`. */
+    constructor(name, dir, server, memory, leader) { Object.assign(this, { name, dir, server, memory, leader, epoch: 0, asked: [], unknown: [], waiting: 0 }); }
+    async start() {
+        const app = express();
+        app.use((req, res, next) => (req.url.startsWith('/api/') ? this.api(req, res) : next()));
+        // as server/index.js serves public/
+        app.use((req, res, next) => express.static(this.dir, { setHeaders: (r, file) => { if (file.endsWith('.html')) r.set('Cache-Control', 'no-cache'); } })(req, res, next));
+        await new Promise(r => { this.http = http.createServer(app).listen(0, '127.0.0.1', r); });
+        this.base = `http://127.0.0.1:${this.http.address().port}`;
+    }
+    stop() { this.http.closeAllConnections(); this.http.close(); }
+    async api(req, res) {
+        const parts = []; for await (const d of req) parts.push(d);
+        const body = Buffer.concat(parts);
+        if (media(req.url)) return this.forward(req, res, body);
+        this.waiting++;
+        try {
+            const change = req.method !== 'GET' && !/^\/api\/(epg\/auto-map|sources\/(estimate|test))$/.test(req.url);
+            const key = this.memory.key(req, body, this.epoch);
+            this.asked.push(`${req.method} ${req.url} ${body.toString().slice(0, 300)}`.trim());
+            let answer = this.memory.answers.get(key);
+            if (!answer) {
+                if (!this.leader) this.unknown.push(`${req.method} ${req.url} ${body.toString().slice(0, 300)}`);
+                answer = (async () => {
+                    const r = await fetch(this.server.server.base + req.url, { method: req.method, headers: this.headers(req), ...(body.length ? { body } : {}) });
+                    return { status: r.status, headers: Object.fromEntries(['content-type', 'content-disposition', 'retry-after', 'cache-control'].map(h => [h, r.headers.get(h)]).filter(h => h[1])), body: Buffer.from(await r.arrayBuffer()) };
+                })();
+                this.memory.answers.set(key, answer);
+            }
+            const a = await answer;
+            if (change) this.epoch++;
+            res.writeHead(a.status, a.headers); res.end(a.body);
+        } catch (err) { res.writeHead(502); res.end(String(err)); } finally { this.waiting--; }
+    }
+    headers(req) { const h = {}; for (const n of ['authorization', 'content-type', 'range', 'x-pigtv-device', 'user-agent']) if (req.headers[n]) h[n] = req.headers[n]; return h; }
+    forward(req, res, body) {
+        const to = new URL(this.server.server.base + req.url);
+        const up = http.request(to, { method: req.method, headers: { ...req.headers, host: to.host } }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+        up.on('error', () => res.destroy()); res.on('close', () => up.destroy()); up.end(body);
+    }
+}
+
+// ---- what a page shows ------------------------------------------------------------------------------------------
+/** Runs in the page: its whole markup as text, with what markup leaves out. Scripts and stylesheets are the split's own. */
+function readPage() {
+    const lines = [];
+    const walk = (el, depth) => {
+        if (el.nodeType === 3) { const t = el.nodeValue.trim(); if (t) lines.push(' '.repeat(depth) + t); return; }
+        if (el.nodeType !== 1 || /^(SCRIPT|STYLE)$/.test(el.tagName) || (el.tagName === 'LINK' && el.rel === 'stylesheet')) return;
+        const more = [];
+        if ('value' in el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) more.push(`value=${JSON.stringify(el.value)}`);
+        if (el.checked) more.push('checked');
+        if (el.disabled) more.push('off');
+        if (el.scrollTop || el.scrollLeft) more.push(`scrolled=${Math.round(el.scrollLeft)},${Math.round(el.scrollTop)}`);
+        if (el === document.activeElement && el !== document.body) more.push('focused');
+        lines.push(`${' '.repeat(depth)}<${el.tagName.toLowerCase()} ${[...el.attributes].filter(a => a.name !== 'style' || a.value).map(a => `${a.name}=${JSON.stringify(a.value)}`).join(' ')}${more.length ? ` | ${more.join(' ')}` : ''}>`);
+        for (const c of el.childNodes) walk(c, depth + 1);
+    };
+    walk(document.documentElement, 0);
+    return `${location.hash}\n${document.title}\n${lines.join('\n')}`;
+}
+/** Runs in the page: every computed style of everything drawn, as one number per element (which rule wins, wherever it is). */
+function readStyles() {
+    const out = [];
+    for (const el of document.querySelectorAll('body, body *')) {
+        if (!el.getClientRects().length) continue;
+        for (const pseudo of [null, '::before', '::after']) {
+            const s = getComputedStyle(el, pseudo);
+            if (pseudo && (s.content === 'none' || s.content === 'normal')) continue;
+            let h = 7;
+            for (const p of s) { const v = p + s.getPropertyValue(p).replaceAll(location.origin, ''); for (let i = 0; i < v.length; i++) h = (h * 31 + v.charCodeAt(i)) | 0; }
+            out.push(`${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${String(el.className.baseVal ?? el.className).trim().replace(/\s+/g, '.')}${pseudo || ''} ${h}`);
+        }
+    }
+    return out.join('\n');
+}
+const CONTROLS = 'a[href], button, select, input, textarea, summary, [role="button"], [tabindex="0"], [data-act], .channel-item, .epg-program, .group-header';
+
+/** One browser window on one side. */
+class View {
+    constructor(front, browser) { this.front = front; this.browser = browser; this.noise = []; }
+    async open({ size = 'wide', theme = 'dark', who = 'admin', time, context, real } = {}) {
+        this.context = context || await this.browser.newContext({ viewport: SIZES[size], colorScheme: theme, hasTouch: size !== 'wide', isMobile: false, reducedMotion: 'reduce',
+            locale: 'en-AU', timezoneId: 'Australia/Melbourne', permissions: ['clipboard-read', 'clipboard-write'], acceptDownloads: true });
+        await this.context.addInitScript(token => { if (token && !sessionStorage.getItem('compare-set')) { localStorage.setItem('authToken', token); sessionStorage.setItem('compare-set', '1'); } }, who ? this.front.server.token[who] : null);
+        this.page = await this.context.newPage();
+        this.real = !!real; // a play needs real timers
+        if (real) await this.page.clock.setFixedTime(time);
+        else { await this.page.clock.install({ time }); await this.page.clock.pauseAt(time + 1000); }
+        const base = s => String(s).replaceAll(this.front.base, '');
+        this.page.on('console', m => this.noise.push(`${m.type()}: ${base(m.text())}`));
+        this.page.on('pageerror', err => this.noise.push(`uncaught: ${base(err.stack || err).split('\n')[0]}`));
+        this.page.on('response', r => { if (r.status() >= 400) this.noise.push(`${r.status()} ${r.request().method()} ${base(r.url())}`); });
+        this.page.on('dialog', d => { this.noise.push(`dialog: ${d.message()}`); d.dismiss().catch(() => {}); });
+    }
+    async go(hash, file = '/index.html') {
+        await this.page.goto('about:blank');
+        await this.page.goto(`${this.front.base}${file === '/index.html' ? '/' : file}${hash}`);
+        await this.rest();
+    }
+    /** Until nothing is asked for and nothing moves; then the clock on by a second, and again. */
+    async rest() {
+        const still = async () => {
+            let last = '', same = 0;
+            for (let i = 0; i < 100 && same < 2; i++) {
+                await sleep(this.real ? 150 : 40);
+                const now = await this.page.evaluate(readPage).catch(() => `leaving ${i}`);
+                same = now === last && !this.front.waiting ? same + 1 : 0;
+                last = now;
+            }
+            return last;
+        };
+        await still();
+        if (!this.real) for (const ms of [50, 250, 700]) { await this.page.clock.runFor(ms); await still(); }
+        return still();
+    }
+    async look({ picture = true, styles = false, mask = [] } = {}) {
+        const markup = await this.rest();
+        const out = { markup: markup.replaceAll(this.front.base, ''), noise: this.noise.splice(0).sort(), asked: [...new Set(this.front.asked.splice(0))].sort(), unknown: this.front.unknown.splice(0) };
+        if (picture) out.picture = await this.page.screenshot({ animations: 'disabled', caret: 'hide', mask: mask.map(m => this.page.locator(m)) });
+        if (styles) out.styles = await this.page.evaluate(readStyles);
+        return out;
+    }
+    async close() { await this.context.close(); }
+}
+
+// ---- the two together -------------------------------------------------------------------------------------------
+class Compare {
+    constructor({ fronts, browser, time, out }) { Object.assign(this, { fronts, browser, time, out }); this.steps = 0; this.wrong = []; this.report = []; }
+    note(name, diffs, looks) {
+        this.steps++;
+        this.report.push({ name, diffs });
+        if (!diffs.length) { console.log(`✓ ${name}`); return; }
+        this.wrong.push(name);
+        console.log(`✖ ${name}`);
+        for (const d of diffs.slice(0, 8)) console.log(`    ${d}`);
+        const file = path.join(this.out, name.replace(/[^\w]+/g, '-').slice(0, 100));
+        looks.forEach((l, i) => { fs.writeFileSync(`${file}.${this.fronts[i].name}.txt`, `${l.markup}\n\n${l.noise.join('\n')}\n\n${l.styles || ''}`); if (l.picture) fs.writeFileSync(`${file}.${this.fronts[i].name}.png`, l.picture); });
+    }
+    differences([a, b]) {
+        const out = [];
+        const first = (what, x, y) => { const p = x.split('\n'), q = y.split('\n'); const i = p.findIndex((l, n) => l !== q[n]); out.push(`${what}: line ${i + 1}\n      ref  ${(p[i] || '').trim().slice(0, 240)}\n      cand ${(q[i] || '(ends)').trim().slice(0, 240)}`); };
+        if (a.markup !== b.markup) first('markup', a.markup, b.markup);
+        if (a.styles !== b.styles) first('styles', a.styles, b.styles);
+        if (a.picture && !a.picture.equals(b.picture)) out.push('the picture');
+        if (a.noise.join('\n') !== b.noise.join('\n')) out.push(`console: ref ${JSON.stringify(a.noise).slice(0, 400)}\n      cand ${JSON.stringify(b.noise).slice(0, 400)}`);
+        const only = (x, y) => x.asked.filter(l => !y.asked.includes(l));
+        for (const [l, side] of [...only(a, b).map(l => [l, 'ref']), ...only(b, a).map(l => [l, 'cand'])]) out.push(`only ${side} asked: ${l.slice(0, 200)}`);
+        for (const l of b.unknown) out.push(`the candidate asked what the reference did not, or at another moment: ${l.slice(0, 200)}`);
+        return out;
+    }
+    async views(options) {
+        const views = this.fronts.map(f => new View(f, this.browser));
+        for (const f of this.fronts) { f.epoch = Math.max(...this.fronts.map(x => x.epoch)); f.asked = []; f.unknown = []; } // both start from the same changes
+        for (const v of views) await v.open({ time: this.time, ...options });
+        return views;
+    }
+    /** One step on both, the reference first (its answers are the candidate's). `act(page, view)`. */
+    async step(views, name, act, options) {
+        const looks = [];
+        for (const v of views) {
+            let failed = null;
+            try { await act(v.page, v); } catch (err) { failed = String(err.message).split('\n')[0]; }
+            const look = await v.look(options);
+            if (failed) look.noise.push(`the step failed: ${failed.replaceAll(v.front.base, '')}`);
+            looks.push(look);
+        }
+        const diffs = this.differences(looks);
+        // a step that does nothing on either side would compare as equal and prove nothing
+        if (looks[0].noise.some(n => /^the step failed/.test(n))) diffs.push(`the step did not work: ${looks[0].noise.at(-1)}`);
+        this.note(name, diffs, looks);
+        return looks;
+    }
+}
+
+// ---- the journeys -----------------------------------------------------------------------------------------------
+const PLACES = {
+    live: '#live', guide: '#guide', recordings: '#recordings', status: '#status', sport: '#sports',
+    'sport AFL': '#sports/Australian%20football', 'sport NFL': '#sports/American%20football', 'sport football': '#sports/Football', 'sport F1': '#sports/Motorsport',
+    'sport cricket': '#sports/Cricket', 'sport tennis': '#sports/Tennis', 'sport golf': '#sports/Golf', 'sport UFC': '#sports/Combat', 'sport baseball': '#sports/Baseball',
+    'settings providers': '#settings/providers', 'settings backup links': '#settings/providers/backup-links', 'settings content': '#settings/channels/content',
+    'settings lineup': '#settings/channels/lineup', 'settings epg': '#settings/channels/epg', 'settings playback': '#settings/playback', 'settings recording': '#settings/recording',
+    'settings sport': '#settings/sport', 'settings system': '#settings/system'
+};
+const press = selector => async page => { await page.locator(selector).locator('visible=true').first().click({ timeout: 3000 }); };
+const key = k => page => page.keyboard.press(k);
+const type = (selector, text) => async page => { await page.locator(selector).locator('visible=true').first().fill(text); };
+const right = selector => async page => { await page.locator(selector).locator('visible=true').first().click({ button: 'right', timeout: 3000 }); };
+/** Every ordered way through a page; each line is [what, act, options]. */
+const JOURNEYS = {
+    live: [['open', '#live', { styles: true }], ['open a group', press('.group-header')], ['its menu', right('.channel-item')], ['close it', key('Escape')], ['expand all', press('#toggle-groups')],
+        ['favourite', press('.channel-item .favorite-btn')], ['search', type('#channel-search', 'fox')], ['clear', press('.search-clear')], ['fold the list', press('#sidebar-collapse-btn')], ['unfold it', press('#sidebar-expand-btn')]],
+    guide: [['open', '#guide', { styles: true }], ['a programme', press('.epg-program:not(.past)'), { styles: true }], ['close it', key('Escape')], ['later', press('#guide-next')], ['a later programme', press('.epg-program')], ['record it', press('dialog button:has-text("Record")')],
+        ['close', key('Escape')], ['earlier', press('#guide-prev')], ['search', type('#epg-search', 'news')], ['a result', press('.epg-hit')], ['close that', key('Escape')], ['one group', page => page.locator('#epg-group-select').selectOption({ index: 2 })]],
+    recordings: [['open', '#recordings', { styles: true }], ['a recording\'s menu', press('#recordings-list [data-action="more"]')], ['close', key('Escape')],
+        ['a rule without words', press('#rule-add-form button')], ['a rule', async page => { await page.fill('#rule-add-match', 'Collingwood'); await page.click('#rule-add-form button'); }], ['cancel a booking', press('#scheduled-recordings-list button:has-text("Cancel")')],
+        ['undo', press('button:has-text("Undo")')], ['delete a rule', press('#recording-rules-list button:has-text("Delete")')], ['leave', page => page.evaluate(() => { location.hash = '#guide'; })]],
+    sport: [['open', '#sports', { styles: true }], ['a card\'s menu', right('#page-sports [data-act="game"]')], ['close', key('Escape')], ['down the page', page => page.evaluate(() => { const p = document.querySelector('#page-sports'); p.scrollTop = 900; window.scrollTo(0, 900); })],
+        ['a sport', '#sports/American%20football', { styles: true }], ['back', page => page.goBack()], ['Search', press('#nav-search')], ['for a team', type('dialog input', 'packers')], ['close Search', key('Escape')]],
+    settings: [['open', '#settings', { styles: true }], ...['channels', 'playback', 'recording', 'sports', 'system'].map(t => [t, press(`.tab[data-tab="${t}"]`), { styles: true }]), ['numbers', async page => { await page.click('.tab[data-tab="channels"]'); await page.click('.subtab[data-subtab="lineup"]'); }, { styles: true }],
+        ['EPG matching', press('.subtab[data-subtab="epg"]'), { styles: true }], ['light theme', async page => { await page.click('.tab[data-tab="system"]'); await page.locator('#setting-theme').selectOption('light'); }], ['Status', '#status', { styles: true }]]
+};
+
+/** Its own fronts and answers, so jobs run side by side without one's changes reaching another's steps. */
+async function apart(t, fn) {
+    const memory = new Memory(), fronts = [];
+    for (const [i, f] of t.fronts.entries()) { const own = new Front(f.name, f.dir, f.server, memory, i === 0); await own.start(); fronts.push(own); }
+    try { return await fn(Object.assign(Object.create(t), { fronts })); } finally { for (const f of fronts) f.stop(); }
+}
+/** Runs the jobs `WORKERS` at a time. */
+async function all(t, jobs) {
+    let next = 0;
+    await Promise.all(Array.from({ length: WORKERS }, async () => { while (next < jobs.length) await apart(t, jobs[next++]); }));
+}
+
+/** [what, act] in one browser window a side. A control this size or this person does not have is said to be "not there". */
+async function way(t, name, options, steps) {
+    const views = await t.views(options);
+    for (const [what, act, looking] of steps) {
+        const looks = [];
+        for (const v of views) {
+            let missing = false;
+            try { await (typeof act === 'string' ? v.go(act) : act(v.page, v)); } catch { missing = true; }
+            looks.push({ ...await v.look(looking), missing });
+        }
+        const diffs = t.differences(looks), step = `${name}: ${what}`;
+        if (looks[0].missing !== looks[1].missing) diffs.push('only one side has this control');
+        t.note(looks[0].missing ? `${step} (not there)` : step, diffs, looks);
+        if (looks[0].missing) t.missing.push(step);
+    }
+    for (const v of views) await v.close();
+}
+function journeys({ only, sizes }) {
+    const jobs = [];
+    for (const [size, theme, who] of [['wide', 'dark', 'admin'], ['wide', 'light', 'admin'], ['tablet', 'dark', 'admin'], ['phone', 'dark', 'admin'], ['phone', 'light', 'viewer']].filter(r => sizes.includes(r[0]))) {
+        for (const [name, steps] of Object.entries(JOURNEYS)) if (only(`journey ${name}`)) jobs.push(t => way(t, `${name}, ${size} ${theme} ${who}`, { size, theme, who }, steps));
+    }
+    if (only('journey signin')) for (const size of sizes) jobs.push(t => way(t, `sign in, ${size}`, { size, who: null }, [
+        ['open', (page, v) => v.go('', '/login.html'), { styles: true }],
+        ['a wrong password', async page => { await page.fill('#username', 'admin'); await page.fill('#password', 'nope-nope-1'); await page.click('#submit-btn'); }, { styles: true }],
+        ['signed in', async page => { await page.fill('#username', ADMIN.username); await page.fill('#password', ADMIN.password); await page.click('#submit-btn'); await page.waitForURL(u => !/login/.test(String(u))); }]]));
+    return jobs;
+}
+
+/** Every place, opened fresh, and every kind of control in it pressed once, each from the page as it opens. */
+function presses({ only }) {
+    return Object.entries(PLACES).filter(([name]) => only(`press ${name}`)).map(([name, hash]) => async t => {
+        let views = await t.views({ size: 'wide' });
+        await t.step(views, `${name}: opened`, (page, v) => v.go(hash), { styles: true });
+        // one of each kind: a second channel or programme runs the same code. Leaving the page and playing have their own parts
+        const kinds = await views[0].page.evaluate(sel => { const seen = new Set(), out = []; [...document.querySelectorAll(sel)].filter(el => el.checkVisibility({ visibilityProperty: true }) && el.getClientRects().length).forEach((el, i) => {
+            const kind = `${el.tagName} ${String(el.className.baseVal ?? el.className).replace(/\s*\b(active|playing|is-\w+|current|btn|btn-\w+)\b/g, '')} ${el.id || el.dataset.act || el.dataset.action || el.dataset.tab || ''} ${el.closest('[id]')?.id || ''}`.trim().replace(/\s+/g, ' ');
+            if (seen.has(kind) || /^A nav-link|channel-item|logout|epg-channel-name/.test(kind)) return; seen.add(kind); out.push([i, kind]); }); return out; }, CONTROLS);
+        for (const [i, kind] of kinds) {
+            for (const v of views) await v.close();
+            views = await t.views({ size: 'wide' });
+            for (const v of views) { await v.go(hash); v.noise = []; v.front.asked = []; v.front.unknown = []; }
+            await t.step(views, `${name}: press ${kind.slice(0, 90)}`, async page => {
+                const el = await page.evaluateHandle(([sel, n]) => [...document.querySelectorAll(sel)].filter(e => e.checkVisibility({ visibilityProperty: true }) && e.getClientRects().length)[n], [CONTROLS, i]);
+                const tag = await el.evaluate(n => n.tagName);
+                if (tag === 'SELECT') await el.evaluate(n => { n.selectedIndex = n.options.length - 1; n.dispatchEvent(new Event('change', { bubbles: true })); });
+                else if (tag === 'TEXTAREA' || await el.evaluate(n => n.matches('input[type=text], input[type=search], input:not([type])'))) await el.evaluate(n => { n.focus(); n.value = 'fox'; n.dispatchEvent(new Event('input', { bubbles: true })); });
+                else await el.evaluate(n => { n.focus(); n.click(); });
+            });
+        }
+        for (const v of views) await v.close();
+    });
+}
+
+/** A channel and a recording really played. The picture's moment differs, and the time in it: neither is compared. */
+async function play(t, { only }) {
+    if (!only('play')) return;
+    const steady = look => ({ ...look, picture: undefined, asked: look.asked.filter(l => !/client-event/.test(l)), unknown: [],
+        markup: look.markup.replace(/blob:\S+?"/g, 'blob"').replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/g, '<id>').replace(/\d+:\d\d(:\d\d)?/g, '<time>').replace(/style=\\?"[^"]*(left|width)[^"]*"/g, 'style').replace(/value="[\d.]+"/g, 'value') });
+    const run = async (name, steps, size = 'wide') => {
+        const all = [];
+        for (const f of t.fronts) { // one after the other: they share the provider's connections
+            const v = new View(f, t.browser);
+            f.epoch = Math.max(...t.fronts.map(x => x.epoch)); f.asked = []; f.unknown = [];
+            await v.open({ size, time: t.time, real: true });
+            const looks = [];
+            for (const [what, act] of steps) {
+                let failed = '';
+                try { await act(v.page, v); } catch (err) { failed = String(err.message).split('\n')[0]; }
+                const look = steady(await v.look({ picture: false }));
+                if (failed) look.noise.push(`failed: ${failed}`);
+                looks.push([what, look, failed]);
+            }
+            await v.close(); await sleep(1500);
+            all.push(looks);
+        }
+        all[0].forEach(([what, look, failed], i) => t.note(`${name}: ${what}`, [...t.differences([look, all[1][i][1]]), ...(failed ? [`the step did not work: ${failed}`] : [])], [look, all[1][i][1]]));
+    };
+    const playing = async page => page.waitForFunction(() => [...document.querySelectorAll('video')].some(v => !v.paused && v.currentTime > 0.5 && v.videoWidth), null, { timeout: 40000 });
+    const move = async page => { await page.mouse.move(800, 400); await page.mouse.move(820, 420); };
+    await run('play a channel', [
+        ['open', (p, v) => v.go('#live')],
+        ['it plays', async p => { await press('.group-header')(p).catch(() => {}); await p.locator('.channel-item', { hasText: 'BBC ONE' }).locator('visible=true').first().click(); await playing(p); await sleep(7000); }],
+        ['captions menu', async p => { await move(p); await p.locator('#player-captions-btn').click(); }], ['more menu', async p => { await p.locator('#btn-overflow').click(); }],
+        ['mute', async p => { await move(p); await p.locator('#btn-mute').click(); }], ['keys', async p => { for (const k of ['m', 'ArrowLeft', 'i']) await p.keyboard.press(k); }],
+        ['favourite', async p => { await move(p); await p.locator('#btn-favourite').click(); }], ['record', async p => { await move(p); await p.locator('#btn-record').click(); await sleep(500); }],
+        ['on the Guide: the bar', async p => { await p.locator('.nav-link[data-page="guide"]').click(); }], ['back', async p => { await p.locator('.nav-link[data-page="live"]').click(); }],
+        ['next channel', async p => { await p.keyboard.press('PageDown'); await sleep(1500); await playing(p); await sleep(7000); }],
+        ['stop', async p => { await move(p); await p.locator('#btn-stop').click(); await sleep(500); }]]);
+    await run('play a recording', [['open', (p, v) => v.go('#recordings')],
+        ['it plays', async p => { await p.locator('#recordings-list button:has-text("Play"), #recordings-list [aria-label^="Play"]').locator('visible=true').first().click(); await playing(p); await sleep(2000); }],
+        ['close', async p => { await p.keyboard.press('Escape'); await sleep(500); }]]);
+    await run('play from the Guide', [['open', (p, v) => v.go('#guide')], ['a channel', async p => { await p.locator('.epg-channel-info').locator('visible=true').nth(1).click(); await playing(p); await sleep(7000); }], ['stop', async p => { await move(p); await p.locator('#btn-stop').click(); }]]);
+}
+
+/** A browser that holds the reference's files, once the server has the candidate's: reloaded, it must be the candidate. */
+async function upgrade(t, { only }) {
+    if (!only('upgrade')) return;
+    const [ref, cand] = t.fronts;
+    for (const [from, to, name] of [[ref, cand, 'the new version over the old one\'s files'], [cand, ref, 'back to the old version over the new one\'s files']]) {
+        const memory = ref.memory;
+        const own = new Front('moving', from.dir, from.server, memory, true);
+        own.epoch = Math.max(ref.epoch, cand.epoch);
+        await own.start();
+        const v = new View(own, t.browser), clean = new View(to, t.browser);
+        to.epoch = own.epoch;
+        await v.open({ time: t.time });
+        for (const place of ['#live', '#sports', '#recordings', '#settings/recording']) await v.go(place);
+        own.dir = to.dir; // the server now has the other version
+        v.noise = []; own.asked = []; own.unknown = [];
+        await clean.open({ time: t.time });
+        for (const place of ['#live', '#sports', '#guide', '#recordings', '#settings/recording']) {
+            const got = [], files = [];
+            for (const view of [clean, v]) {
+                view.front.asked = []; view.front.unknown = [];
+                const seen = [];
+                const listen = r => { if (/\.(js|css)(\?|$)/.test(r.url())) seen.push(r); };
+                view.page.on('response', listen);
+                await view.page.goto(`${view.front.base}/${place}`); await view.page.reload(); await view.rest();
+                view.page.off('response', listen);
+                const bodies = {};
+                for (const r of seen) { const u = new URL(r.url()); bodies[u.pathname] = await r.body().then(b => b.toString()).catch(() => null); }
+                files.push(bodies);
+                got.push({ ...await view.look({ styles: true }), unknown: [] });
+            }
+            const stale = Object.entries(files[1]).filter(([f, text]) => text !== null && text !== fs.readFileSync(path.join(to.dir, f), 'utf8')).map(([f]) => `an old copy of ${f} ran`);
+            t.note(`upgrade, ${name}: ${place}`, [...t.differences(got), ...stale], got);
+        }
+        await v.close(); await clean.close(); own.stop();
+    }
+}
+
+// ---- running it -------------------------------------------------------------------------------------------------
+function options(argv) {
+    const o = { ref: null, cand: '.', only: null, sizes: Object.keys(SIZES), presses: true, out: null, list: false, parts: null };
+    for (let i = 0; i < argv.length; i++) {
+        const a = argv[i], value = () => { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); return argv[++i]; };
+        if (a === '--ref') o.ref = value(); else if (a === '--cand') o.cand = value(); else if (a === '--only') o.only = value().split(',').map(s => s.trim()).filter(Boolean);
+        else if (a === '--sizes') o.sizes = value().split(','); else if (a === '--no-presses') o.presses = false; else if (a === '--out') o.out = path.resolve(value()); else if (a === '--list') o.list = true;
+        else throw new Error(`unknown option ${a}`);
+    }
+    if (o.sizes.some(s => !SIZES[s])) throw new Error(`--sizes: ${Object.keys(SIZES).join(', ')}`);
+    if (!o.ref && !o.list) throw new Error('--ref <commit, branch or folder> is needed');
+    return o;
+}
+/** A version's public/ on its own, so an edit made meanwhile changes nothing. */
+function publicOf(spec, to) {
+    fs.mkdirSync(to, { recursive: true });
+    if (fs.existsSync(spec)) fs.cpSync(path.join(spec, 'public'), path.join(to, 'public'), { recursive: true });
+    else execFileSync('tar', ['-x', '-C', to], { input: execFileSync('git', ['archive', spec, 'public'], { cwd: REPO, maxBuffer: 1 << 28 }) });
+    return path.join(to, 'public');
+}
+
+async function main(argv) {
+    const o = options(argv);
+    if (o.list) { console.log([...Object.keys(JOURNEYS).map(j => `journey ${j}`), 'journey signin', ...Object.keys(PLACES).map(p => `press ${p}`), 'play', 'upgrade'].join('\n')); return 0; }
+    const only = name => !o.only || o.only.some(w => name.includes(w));
+    const { chromium } = require('playwright');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-web-'));
+    const out = o.out || path.join(root, 'differences');
+    fs.mkdirSync(out, { recursive: true });
+    const server = new Side('server', root);
+    let browser = null; const fronts = [];
+    try {
+        await server.prepare(REPO); await server.startProviders(); await server.start();
+        console.log('filling the server…');
+        await fill(server);
+        const memory = new Memory();
+        for (const [name, spec] of [['ref', o.ref], ['cand', o.cand]]) { const f = new Front(name, publicOf(spec, path.join(root, name)), server, memory, name === 'ref'); await f.start(); fronts.push(f); }
+        browser = await chromium.launch();
+        const t = Object.assign(new Compare({ fronts, browser, time: Date.now(), out }), { missing: [] });
+        await all(t, [...journeys({ only, sizes: o.sizes }), ...(o.presses ? presses({ only }) : [])]);
+        await upgrade(t, { only });
+        await play(t, { only });
+        console.log(`\n${t.steps} steps compared, ${t.wrong.length} differ${t.missing.length ? `; ${t.missing.length} had nothing to press on either side` : ''}`);
+        fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ steps: t.steps, differ: t.wrong, notThere: t.missing, report: t.report }, null, 1));
+        console.log(`details: ${out}`);
+        return t.wrong.length || !t.steps ? 1 : 0;
+    } finally {
+        if (browser) await browser.close();
+        for (const f of fronts) f.stop();
+        if (server.server) await server.stop();
+        for (const p of server.providers || []) p.kill('SIGKILL');
+        if (o.out) fs.rmSync(root, { recursive: true, force: true });
+    }
+}
+
+if (require.main === module) main(process.argv.slice(2)).then(code => process.exit(code), err => { console.error(err.stack || err.message); process.exit(2); });
+module.exports = { options, JOURNEYS, PLACES };
