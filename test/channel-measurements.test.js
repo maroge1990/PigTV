@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 
 // #265 step 2 (D-65): a channel's measured quality, from the channel audit's results or a play's probe, newest first.
 // One rule makes the label (height >= 2000 "4K", >= 1000 "1080", >= 700 "720", else "SD"; fps a whole number). The old
-// code has no channel_measurements table, no services/channelMeasurements.js and no scripts/import-channel-audit.js.
+// code has no channel_measurements table, no services/channelMeasurements.mts and no scripts/import-channel-audit.js.
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-measurements-'));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
 fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
@@ -18,7 +18,7 @@ process.env.PIGTV_DB_BACKUPS = '0';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const m = load('services/channelMeasurements');
+const m = load('services/channelMeasurements.mts');
 const { getDb } = load('db/sqlite');
 
 after(() => {

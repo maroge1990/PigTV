@@ -161,12 +161,12 @@ test('recording thumbnails stay data/recording-thumbs when recordingThumbs.mts m
     assert.equal(thumbs.root(), path.join(DATA, 'recording-thumbs'));
 });
 
-test('the transcode cache stays transcode-cache/ under the working directory, wherever transcodeSession.js is', () => {
+test('the transcode cache stays transcode-cache/ under the working directory, wherever transcodeSession is', () => {
     const cwd = process.cwd();
     const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-app-root-cwd-')));
     process.chdir(scratch);
     try {
-        assert.equal(loadMoved('services/transcodeSession.js').CACHE_DIR, path.join(scratch, 'transcode-cache'));
+        assert.equal(loadMoved('services/transcodeSession.mts').CACHE_DIR, path.join(scratch, 'transcode-cache'));
         assert.equal(require('../server/appRoot').transcodeCacheDir(), path.join(scratch, 'transcode-cache'));
     } finally {
         process.chdir(cwd);

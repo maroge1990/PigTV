@@ -1,27 +1,23 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Copy the server so its relative data paths never touch real data (same
 // approach as access.test.js; a junction so it works on Windows without admin).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-audioenc-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('audioenc');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const { TranscodeSession } = transcodeSession;
 const db = load('db');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // --- resolve(): the request reaches the HLS session (the remux URL it used to ride on is gone, 0103) ---
@@ -42,7 +38,7 @@ async function resolveSession(url, extra = {}) {
     seedProbe(url);
     const real = transcodeSession.createSession;
     const seen = {};
-    transcodeSession.createSession = async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     const realLog = console.log;
     console.log = () => {};
     try {
@@ -50,7 +46,7 @@ async function resolveSession(url, extra = {}) {
         return { decision, options: seen.options };
     } finally {
         console.log = realLog;
-        transcodeSession.createSession = real;
+        replaceExport(transcodeSession, 'createSession', real);
     }
 }
 

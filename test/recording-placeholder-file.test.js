@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,8 +24,8 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
-const ingest = load('services/ingest');
-const routing = load('services/providerRouting');
+const ingest = load('services/ingest.mts');
+const routing = load('services/providerRouting.mts');
 const segments = load('services/recordingSegments.mts');
 const { scheduled, recordings } = load('db/recordingsDb.mts');
 const { stubNativeTools, drainSegmentQueue } = require('./helpers/fakeSegmentFfmpeg');
@@ -53,10 +54,10 @@ before(async () => {
                             VALUES (?, ?, 'pos_1', 'live', 'NFL Network', 'Sport', 0, 1, 'nfl', ?)`).run(`${A.id}:pos_1`, A.id, streamUrl());
     // The real plan needs channel links; what it returns is what matters. `backups`: a server with backups, this
     // channel on one provider (a route with the channel's key, so it can be held back); else the 'single' route.
-    routing.plan = async () => ({
+    replaceExport(routing, 'plan', async () => ({
         candidates: [{ providerId: A.id, providerName: 'Strong8K', role: 'primary', via: 'primary', url: streamUrl(), channelKey: 'nfl', channelName: 'NFL Network' }],
         primaryKey: 'nfl', channelName: 'NFL Network', backupsConfigured: backups, channelProviders: 1
-    });
+    }));
     await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5, maxProviderStreams: 2 });
     engine.init({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' });
     engine.shutdown();
@@ -74,7 +75,7 @@ afterEach(async () => {
 });
 
 after(async () => {
-    routing.plan = realPlan;
+    replaceExport(routing, 'plan', realPlan);
     await fake?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
     process.chdir(os.tmpdir());
@@ -222,7 +223,7 @@ test('Codex #333 high: programme then the placeholder file in one ffmpeg run kee
 });
 
 test('Codex #333 sign-off: PIGTV_BLANK_KBPS=500 never lets a buffered real 448 kbps programme be a file, or be deleted', { skip: !hasFfmpeg && 'no ffmpeg' }, () => {
-    const placeholderRule = load('services/feedPlaceholder');
+    const placeholderRule = load('services/feedPlaceholder.mts');
     const before = process.env.PIGTV_BLANK_KBPS;
     process.env.PIGTV_BLANK_KBPS = '500';
     try {

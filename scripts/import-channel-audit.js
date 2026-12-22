@@ -14,6 +14,6 @@ if (!file || file === '-h' || file === '--help') {
 }
 let text;
 try { text = fs.readFileSync(file, 'utf8'); } catch (err) { console.error(`Cannot read ${file}: ${err.message}`); process.exit(1); }
-const { importAudit } = require('../server/services/channelMeasurements');
+const { importAudit } = require('../server/services/channelMeasurements.mts');
 const r = importAudit(text);
 console.log(`Channel audit import: ${r.read} rows read, ${r.imported} measurements kept, ${r.skipped} ignored (blank, failed, older or unreadable)`);

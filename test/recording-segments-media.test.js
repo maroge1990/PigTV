@@ -19,7 +19,7 @@ const hevc = /libx265/.test(encoders);
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-segments-media-'));
 const segments = require('../server/services/recordingSegments.mts');
 const media = require('../server/services/recordingMedia.mts');
-const { parseMediaPlaylist } = require('../server/services/hlsPlaylist');
+const { parseMediaPlaylist } = require('../server/services/hlsPlaylist.mts');
 segments._setWorkRoot(path.join(sandbox, 'work'));
 
 const sample = path.join(sandbox, 'sample.ts');
@@ -245,7 +245,7 @@ for (const unknown of [false, true]) test(`review ${unknown ? 'L1 unknown probe'
         '-c:a', 'copy', '-f', 'hls', '-hls_time', '4', '-hls_list_size', '0',
         '-hls_segment_filename', path.join(dir, 'a%06d.ts'), path.join(dir, 'archive.m3u8')]);
     assert.equal(made.code, 0, made.err);
-    const { adtsObjectType } = require('../server/services/adtsProfile');
+    const { adtsObjectType } = require('../server/services/adtsProfile.mts');
     assert.equal(adtsObjectType(fs.readFileSync(path.join(dir, 'a000000.ts'))), 1, 'not an LC-labelled generated fixture');
     const codecs = unknown ? {} : await media.probeCodecs(path.join(dir, 'a000000.ts'));
     if (!unknown) assert.equal(codecs.audio, 'aac');

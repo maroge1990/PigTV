@@ -22,8 +22,8 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
-const ingest = load('services/ingest');
-const coordinator = load('services/streamCoordinator');
+const ingest = load('services/ingest.mts');
+const coordinator = load('services/streamCoordinator.mts');
 const { scheduled, recordings } = load('db/recordingsDb.mts');
 const perf = require(path.join(__dirname, 'helpers', 'perf'));
 

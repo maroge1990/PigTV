@@ -43,7 +43,7 @@ const { redact } = require(path.join(ROOT, 'server/redact'));
 // the rule can disagree with the code it is meant to explain, which is worse
 // than having no diagnostic - this way "what the doctor says" and "what the
 // server will do" cannot drift apart.
-const { classifyTimestamps } = require(path.join(ROOT, 'server/services/streamProbe'));
+const { classifyTimestamps } = require(path.join(ROOT, 'server/services/streamProbe.mts'));
 
 const DATA = path.join(ROOT, 'data');
 // Samples go under the data directory because that is the bind mount
@@ -82,7 +82,7 @@ function userAgent() {
 }
 
 // An M3U sync leaves stream_url empty and keeps the URL in the data blob, which is
-// where routes/playback.js looks too - so look in both, in the same order it does.
+// where routes/playback looks too - so look in both, in the same order it does.
 function urlOf(row) {
     if (!row) return null;
     if (row.stream_url) return row.stream_url;
@@ -284,7 +284,7 @@ function cmdClassify(file) {
         const vs = (json.streams || []).find((s) => s.codec_type === 'video') || {};
         const kbps = Math.round((fs.statSync(file).size * 8) / tl.video.seconds / 1000);
         // The server's own threshold, for the same reason as classifyTimestamps above.
-        const { blankKbps } = require(path.join(ROOT, 'server/services/transcodeSession'));
+        const { blankKbps } = require(path.join(ROOT, 'server/services/transcodeSession.mts'));
         const limit = blankKbps(Number(vs.height) || 0);
         console.log('  media rate      : ' + kbps + ' kbps over ' + Math.round(tl.video.seconds) + 's' + (vs.height ? ` at ${vs.height}p` : ''));
         console.log('  PICTURE         : ' + (kbps < limit
@@ -378,7 +378,7 @@ function forFile(args, input, outDir, segExt) {
 async function cmdBench(file) {
     if (!fs.existsSync(file)) die(`No such file: ${file}`);
     const sample = path.resolve(file);
-    const transcodeSession = require(path.join(ROOT, 'server/services/transcodeSession'));
+    const transcodeSession = require(path.join(ROOT, 'server/services/transcodeSession.mts'));
 
     // Codecs read off the sample, never assumed: handing an HEVC sample the h264
     // bitstream filter fails the session outright and reads like a server bug.
@@ -443,8 +443,8 @@ async function cmdBenchViaIngest(file) {
     if (!fs.existsSync(file)) die(`No such file: ${file}`);
     const sample = path.resolve(file);
     const http = require('http');
-    const transcodeSession = require(path.join(ROOT, 'server/services/transcodeSession'));
-    const ingest = require(path.join(ROOT, 'server/services/ingest'));
+    const transcodeSession = require(path.join(ROOT, 'server/services/transcodeSession.mts'));
+    const ingest = require(path.join(ROOT, 'server/services/ingest.mts'));
     ingest.tuning.reconnectMs = 1000; // the sample ends: give up quickly, as the URL run does
     ingest.tuning.slowBytes = 1024 * 1024 * 1024; // a file arrives faster than real time; a live feed does not
 
@@ -633,7 +633,7 @@ function outputOf(dir) {
 }
 
 async function cmdBenchWindow(files) {
-    const transcodeSession = require(path.join(ROOT, 'server/services/transcodeSession'));
+    const transcodeSession = require(path.join(ROOT, 'server/services/transcodeSession.mts'));
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-doctor-window-'));
     console.log(`ffmpeg: ${(spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).stdout || '').split('\n')[0]}`);
     const rows = [];

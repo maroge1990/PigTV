@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -17,13 +18,12 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
-const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const transcodeSession = load('services/transcodeSession');
-const playbackEvents = load('services/playbackEvents');
+const transcodeSession = load('services/transcodeSession.mts');
+const playbackEvents = load('services/playbackEvents.mts');
 
 // The provider's credentials, in every form they reach the server in.
 const SECRET = 'hunter2secret';
@@ -80,7 +80,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     app.use('/api/status', load('routes/status'));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -201,11 +201,11 @@ test('R16: the status document carries the preparation queue, loop delay, sport 
 test('bug 9: a viewer and a recording reading one shared ingest count as one connection, each marked shared', async () => {
     // 18 Oct, 0225 with the shared connection on: the TV and a recording of the same channel joined one ingest,
     // and Status showed Strong8K at 2/1. Grouped by ingestKey as the coordinator's pools count them.
-    const coordinator = load('services/streamCoordinator');
+    const coordinator = load('services/streamCoordinator.mts');
     const engine = load('services/recordingEngine.mts');
     const realStreams = coordinator.activeStreams, realRecordings = engine.listActive;
     const key = `pool-${source.id}|abc123`;
-    coordinator.activeStreams = () => [{ id: session.id, providerId: source.id, startTime: Date.now() - 5000, ingestKey: key }];
+    replaceExport(coordinator, 'activeStreams', () => [{ id: session.id, providerId: source.id, startTime: Date.now() - 5000, ingestKey: key }]);
     replaceExport(engine, 'listActive', () => [{ id: 1, providerId: source.id, channel_name: 'Fox Sports 505', ingestKey: key }]);
     try {
         let p = (await get('/api/status', adminToken)).body.providers.find(x => x.id === source.id);
@@ -213,15 +213,15 @@ test('bug 9: a viewer and a recording reading one shared ingest count as one con
         assert.deepEqual(p.uses.map(u => [u.purpose, u.shared]), [['viewer', true], ['recording', true]]);
 
         // A second channel opens its own connection; a recording without an ingest holds one too.
-        coordinator.activeStreams = () => [{ id: session.id, providerId: source.id, startTime: Date.now(), ingestKey: key },
-                                           { id: 'other', providerId: source.id, startTime: Date.now() }];
+        replaceExport(coordinator, 'activeStreams', () => [{ id: session.id, providerId: source.id, startTime: Date.now(), ingestKey: key },
+                                           { id: 'other', providerId: source.id, startTime: Date.now() }]);
         replaceExport(engine, 'listActive', () => [{ id: 1, providerId: source.id, ingestKey: key }, { id: 2, source_id: source.id }]);
         p = (await get('/api/status', adminToken)).body.providers.find(x => x.id === source.id);
         assert.equal(p.connections.used, 3, 'the shared ingest, the second session and the unshared recording');
         assert.equal(p.uses.filter(u => u.shared).length, 2);
         assert.ok(p.uses.filter(u => !u.shared).every(u => !('shared' in u)), 'unshared uses keep the old fields');
     } finally {
-        coordinator.activeStreams = realStreams;
+        replaceExport(coordinator, 'activeStreams', realStreams);
         replaceExport(engine, 'listActive', realRecordings);
     }
 });
@@ -306,16 +306,16 @@ test('#299: a session\'s provider is named from the source list, and no app_sour
 });
 
 test('#61: ?details=0 still carries the warming summary (enabled, active) the page draws, and the full response its counters', async () => {
-    const warming = load('services/channelWarming');
+    const warming = load('services/channelWarming.mts');
     const real = warming.status;
-    warming.status = () => ({ enabled: true, active: 3, hits: 5, misses: 1, expired: 0, reclaimed: 0 });
+    replaceExport(warming, 'status', () => ({ enabled: true, active: 3, hits: 5, misses: 1, expired: 0, reclaimed: 0 }));
     try {
         const { body } = await get('/api/status?details=0', adminToken);
         assert.deepEqual(body.warming, { enabled: true, active: 3 });
         const full = await get('/api/status', adminToken);
         assert.equal(full.body.warming.hits, 5);
     } finally {
-        warming.status = real;
+        replaceExport(warming, 'status', real);
     }
 });
 

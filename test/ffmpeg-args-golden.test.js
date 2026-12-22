@@ -6,7 +6,7 @@ const path = require('node:path');
 // 0125 code from test/fixtures/ffmpeg-args-matrix.js; 0144 changed pacing on purpose). This guard went with the
 // tuner (a641db0); #322 brings it back to prove that fixing the transcode values (1080p, medium, audio mix auto) and
 // removing upscaling left every other play's arguments as they were.
-const { TranscodeSession } = require('../server/services/transcodeSession');
+const { TranscodeSession } = require('../server/services/transcodeSession.mts');
 const { URL_, matrix, SESSION_DIR } = require('./fixtures/ffmpeg-args-matrix');
 const golden = require('./fixtures/ffmpeg-args-golden.json');
 

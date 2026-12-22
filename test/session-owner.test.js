@@ -1,20 +1,16 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Ending a playback session (DELETE /api/transcode/:id, and DELETE /api/playback/:id
 // which the Apple client sends) is for the account that started it, a device paired
 // to that account, or an admin. Another viewer's request is refused and the session
 // keeps running. An id that names no session still answers success, as before.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-session-owner-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'),
-    process.platform === 'win32' ? 'junction' : 'dir');
-const cwd = process.cwd();
+const sandbox = serverSandbox('session-owner');
 process.chdir(sandbox); // the session cache folder is relative to the working directory
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const load = p => require(path.join(sandbox, 'server', p));
@@ -22,8 +18,8 @@ const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
 const deviceAuth = load('services/deviceAuth');
-const transcodeSession = load('services/transcodeSession');
-const relay = load('services/streamRelay');
+const transcodeSession = load('services/transcodeSession.mts');
+const relay = load('services/streamRelay.mts');
 
 let server, base;
 const tokens = {};
@@ -44,8 +40,8 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/transcode', auth.streamAuth, load('routes/transcode'));
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/transcode', auth.streamAuth, load('routes/transcode.mts').default);
+    app.use('/api/playback', load('routes/playback.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -57,8 +53,7 @@ after(async () => {
         await new Promise(resolve => server.close(resolve));
     }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(cwd);
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // A session as the playback path registers it: owner key in its options, never started.
@@ -109,9 +104,9 @@ test('a followed stream (relay) is owned by the viewer that started it', async (
     const realGet = relay.get;
     const closed = [];
     const fake = { ctx: { owner: `user:${ids.alice}` } };
-    relay.get = (id) => (id === 'relay-1' ? fake : realGet(id));
+    replaceExport(relay, 'get', (id) => (id === 'relay-1' ? fake : realGet(id)));
     const realClose = relay.close;
-    relay.close = async (id) => { if (id === 'relay-1') { closed.push(id); return true; } return realClose(id); };
+    replaceExport(relay, 'close', async (id) => { if (id === 'relay-1') { closed.push(id); return true; } return realClose(id); });
     try {
         assert.equal((await end('/api/playback', 'relay-1', tokens.bob)).status, 403);
         assert.equal((await end('/api/transcode', 'relay-1', tokens.bob)).status, 403);
@@ -119,7 +114,7 @@ test('a followed stream (relay) is owned by the viewer that started it', async (
         assert.equal((await end('/api/playback', 'relay-1', tokens.alice)).status, 200);
         assert.deepEqual(closed, ['relay-1']);
     } finally {
-        relay.get = realGet;
-        relay.close = realClose;
+        replaceExport(relay, 'get', realGet);
+        replaceExport(relay, 'close', realClose);
     }
 });

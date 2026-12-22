@@ -1,22 +1,21 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // PB1 (22 Oct review, 0230): a session stopped or cleaned up while its start awaits (the folder,
 // the shared-ingest subscription) must never spawn ffmpeg afterwards, and a subscription that
 // arrives late is given straight back. The real TranscodeSession; ffmpeg is a script that logs its
 // start and waits; the ingest's subscribe() is replaced by a deferred promise the test settles.
 // On 0229 the late subscription spawned ffmpeg after cleanup (status 'running', nothing could stop it).
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-session-cancel-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('session-cancel');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
-const { TranscodeSession } = load('services/transcodeSession');
-const ingest = load('services/ingest');
+const { TranscodeSession } = load('services/transcodeSession.mts');
+const ingest = load('services/ingest.mts');
 
 const startsLog = path.join(sandbox, 'starts.log');
 const FFMPEG = path.join(sandbox, 'ffmpeg-fake');
@@ -35,7 +34,7 @@ const realLog = console.log, realWarn = console.warn;
 
 before(() => { console.log = () => {}; console.warn = () => {}; });
 afterEach(async () => {
-    ingest.subscribe = realSubscribe;
+    replaceExport(ingest, 'subscribe', realSubscribe);
     for (const s of sessions.splice(0)) {
         await s.cleanup();
         try { s.process?.kill('SIGKILL'); } catch { /* gone */ } // on old code a late spawn outlives cleanup
@@ -44,18 +43,16 @@ afterEach(async () => {
 });
 after(() => {
     console.log = realLog; console.warn = realWarn;
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 function deferSubscribe() {
     // As the real one: a cancelled wait (the session's teardown aborts `signal`) settles at once as a cancellation.
-    ingest.subscribe = ({ signal } = {}) => new Promise((resolve, reject) => {
+    replaceExport(ingest, 'subscribe', ({ signal } = {}) => new Promise((resolve, reject) => {
         pending = { resolve, reject, signal };
         if (signal) signal.addEventListener('abort', () => reject(Object.assign(new Error('Shared ingest not used: its reader stopped'),
             { ingestCancelled: true, providerReason: false })), { once: true });
-    });
+    }));
 }
 function fakeFeed() {
     const feed = new EventEmitter();
@@ -133,6 +130,16 @@ test('PB1: stopped while the folder is made - nothing spawns, and a later start 
     await assert.rejects(s.start(), (err) => err.superseded === true);
     await new Promise(r => setTimeout(r, 200));
     assert.equal(starts(), 0);
+});
+
+test('the shared ingest is told whose stream it feeds, so a repeating clip is judged for that viewer', async () => {
+    let asked = null;
+    replaceExport(ingest, 'subscribe', async (request) => { asked = request; return fakeFeed(); });
+    const s = newSession();
+    s.options.owner = 'device:tv';
+    await s.start();
+    assert.equal(asked.purpose, 'viewer');
+    assert.equal(asked.owner, 'device:tv');
 });
 
 test('PB1: the ordinary start still reads its subscription and spawns once', async () => {

@@ -62,9 +62,9 @@ test('server code is never safe, even a sport file', () => {
 });
 
 test('a playback or shared change runs the full suite', () => {
-    for (const f of ['server/services/playbackStrategy.js', 'server/db.js', 'server/auth.js', 'package.json', 'Dockerfile',
+    for (const f of ['server/services/playbackStrategy.mts', 'server/db.js', 'server/auth.js', 'package.json', 'Dockerfile',
         '.github/workflows/test.yml', 'scripts/verify-build.sh', 'test/helpers/server.js', 'public/img/logo.png',
-        'server/routes/playback.js', 'server/services/streamCoordinator.js']) {
+        'server/routes/playback.mts', 'server/services/streamCoordinator.mts']) {
         const p = plan(['public/js/app.js', f], root, OK);
         assert.equal(p.mode, 'full', f);
         assert.deepEqual(p.skipped, [], f);

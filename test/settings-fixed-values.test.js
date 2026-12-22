@@ -1,27 +1,23 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #322 (Mark, 14 Nov 2026): a play PigTV has to re-encode is made at up to 1080p, medium quality, audio mixed by
 // "auto", whatever an older settings page stored (maxResolution, quality, audioMixPreset are retired settings).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-fixed-values-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('fixed-values');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const { TranscodeSession } = transcodeSession;
 const db = load('db');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const quietly = (fn) => { const log = console.log; console.log = () => {}; try { return fn(); } finally { console.log = log; } };
@@ -61,10 +57,10 @@ test('the playback strategy hands the session none of the retired transcode sett
     probeCache.set(key, { result: analyzeProbeResult(raw, url, caps), timestamp: Date.now() });
     const real = transcodeSession.createSession;
     let seen = null;
-    transcodeSession.createSession = async (u, options) => { seen = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     try {
         await quietly(() => strategy.resolve({ url, capabilities: {}, settings: SETTINGS }));
-    } finally { transcodeSession.createSession = real; }
+    } finally { replaceExport(transcodeSession, 'createSession', real); }
     assert.ok(seen, 'an HLS session was asked for');
     for (const k of Object.keys(OLD_STORED)) assert.equal(k in seen, false, k);
 });
@@ -92,10 +88,10 @@ test('neither a stored upscaling switch nor an upscale request forces a re-encod
     probeCache.set(key, { result: analyzeProbeResult(raw, url, caps), timestamp: Date.now() });
     const real = transcodeSession.createSession;
     let seen = null;
-    transcodeSession.createSession = async (u, options) => { seen = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     try {
         const decision = await quietly(() => strategy.resolve({ url, capabilities: {}, settings: SETTINGS, upscale: true }));
         assert.equal(decision.videoMode, 'copy', 'the video is copied, not re-encoded');
-    } finally { transcodeSession.createSession = real; }
+    } finally { replaceExport(transcodeSession, 'createSession', real); }
     for (const k of ['upscaleEnabled', 'upscaleMethod', 'upscaleTarget']) assert.equal(k in seen, false, k);
 });

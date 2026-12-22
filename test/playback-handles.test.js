@@ -22,11 +22,11 @@ process.chdir(sandbox);
 
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
+const strategy = load('services/playbackStrategy.mts');
 const recordingEngine = load('services/recordingEngine.mts');
 const db = load('db');
 replaceExport(recordingEngine, 'listActive', () => []);
-load('services/streamCoordinator').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
+load('services/streamCoordinator.mts').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
 
 const STREAM = 'http://provider.invalid/live/user/pass/441367.m3u8';
 const BODY = Buffer.alloc(32 * 1024, 9);
@@ -55,8 +55,8 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/info', load('routes/info'));
-    app.use('/api/playback', load('routes/playback'));
-    app.use('/api/proxy', load('routes/proxy'));
+    app.use('/api/playback', load('routes/playback.mts').default);
+    app.use('/api/proxy', load('routes/proxy.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -70,7 +70,7 @@ after(() => {
 });
 
 async function primeDirectProbe(url, capabilities) {
-    const { probeCache, analyzeProbeResult } = load('services/streamProbe');
+    const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
     const settings = await db.settings.get();
     const caps = { ...strategy.DEFAULT_CAPABILITIES, ...capabilities };
     const raw = { streams: [{ codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080 },
@@ -100,11 +100,11 @@ test('a direct resolve returns ?h=<32 hex> and no provider URL anywhere in the J
     }
     // And the handle leads back to the stream.
     const h = new URL(decision.url, base).searchParams.get('h');
-    assert.equal(load('services/playbackHandles').resolveHandle(h), STREAM);
+    assert.equal(load('services/playbackHandles.mts').resolveHandle(h), STREAM);
 });
 
 test('an unknown, malformed or expired handle is a 404', async () => {
-    const handles = load('services/playbackHandles');
+    const handles = load('services/playbackHandles.mts');
     const expired = handles.createHandle(`${upstreamBase}/expired.ts`, Date.now() - handles.TTL_MS - 1000);
     for (const h of ['0123456789abcdef0123456789abcdef', 'not-a-handle', expired]) {
         const r = await fetch(`${base}/api/proxy/stream?h=${encodeURIComponent(h)}`);
@@ -114,7 +114,7 @@ test('an unknown, malformed or expired handle is a 404', async () => {
 });
 
 test('a known handle streams the upstream it stands for', async () => {
-    const h = load('services/playbackHandles').createHandle(`${upstreamBase}/live/1.ts`);
+    const h = load('services/playbackHandles.mts').createHandle(`${upstreamBase}/live/1.ts`);
     const r = await fetch(`${base}/api/proxy/stream?h=${h}`);
     assert.equal(r.status, 200);
     assert.equal(r.headers.get('content-type'), 'video/mp2t');
@@ -122,7 +122,7 @@ test('a known handle streams the upstream it stands for', async () => {
 });
 
 test('a manifest reached through a handle hands out handles, not the upstream addresses', async () => {
-    const h = load('services/playbackHandles').createHandle(`${upstreamBase}/live/index.m3u8`);
+    const h = load('services/playbackHandles.mts').createHandle(`${upstreamBase}/live/index.m3u8`);
     const manifest = await (await fetch(`${base}/api/proxy/stream?h=${h}&token=abc`)).text();
     assert.ok(!manifest.includes(upstreamBase) && !manifest.includes('127.0.0.1:1/'), manifest);
     const uris = manifest.split('\n').filter(l => l && !l.startsWith('#'));
@@ -145,7 +145,7 @@ test('?url= is refused with a 400, whatever it names (R01: the proxy takes handl
 });
 
 test('the registry: 32 hex, one handle per live URL, 12 h expiry, bounded size', () => {
-    const handles = load('services/playbackHandles');
+    const handles = load('services/playbackHandles.mts');
     handles.clearHandles();
     const a = handles.createHandle('http://x.invalid/a.ts');
     assert.match(a, /^[0-9a-f]{32}$/);
@@ -170,7 +170,7 @@ test('a direct resolve always hands out an opaque handle', async () => {
 });
 
 test('the proxy\'s log lines carry no provider URL (redact(), and #315: no address at all)', async () => {
-    const h = load('services/playbackHandles').createHandle(`${upstreamBase}/live/secretuser/secretpass/404.ts`);
+    const h = load('services/playbackHandles.mts').createHandle(`${upstreamBase}/live/secretuser/secretpass/404.ts`);
     const lines = [];
     const realError = console.error;
     console.error = (...args) => { lines.push(args.join(' ')); };

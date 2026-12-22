@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,15 +25,15 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
-const transcodeSession = load('services/transcodeSession');
-const coordinator = load('services/streamCoordinator');
-const ingest = load('services/ingest');
-const relay = load('services/streamRelay');
-const routing = load('services/providerRouting');
-const strategy = load('services/playbackStrategy');
-const interruptions = load('services/playbackInterruptions');
-const playbackEvents = load('services/playbackEvents');
-const { probeCache } = load('services/streamProbe');
+const transcodeSession = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
+const ingest = load('services/ingest.mts');
+const relay = load('services/streamRelay.mts');
+const routing = load('services/providerRouting.mts');
+const strategy = load('services/playbackStrategy.mts');
+const interruptions = load('services/playbackInterruptions.mts');
+const playbackEvents = load('services/playbackEvents.mts');
+const { probeCache } = load('services/streamProbe.mts');
 const originalTuning = { ...ingest.tuning };
 const realPlan = routing.plan;
 const { takeLease } = coordinator;
@@ -132,7 +133,7 @@ before(async () => {
     candA = { providerId: A.id, providerName: 'Strong8K', role: 'primary', via: 'primary', url: `${base}/loop.ts`, channelKey: 'fox-footy', channelName: 'FOX Footy' };
     channelRef.sourceId = A.id;
     candB = { providerId: B.id, providerName: 'Dream 4K', role: 'backup', via: 'backup', url: `${base}/live.ts`, channelKey: '504', channelName: 'FOX Footy' };
-    routing.plan = async () => ({ candidates: [candA, candB].filter(c => !routing.isQuarantined(c.providerId, c.channelKey)), primaryKey: 'fox-footy', channelName: 'FOX Footy' });
+    replaceExport(routing, 'plan', async () => ({ candidates: [candA, candB].filter(c => !routing.isQuarantined(c.providerId, c.channelKey)), primaryKey: 'fox-footy', channelName: 'FOX Footy' }));
 });
 
 afterEach(async () => {
@@ -149,7 +150,7 @@ afterEach(async () => {
 });
 
 after(() => {
-    routing.plan = realPlan;
+    replaceExport(routing, 'plan', realPlan);
     provider?.closeAllConnections?.(); provider?.close();
     try { load('db/sqlite').getDb().close(); } catch { /* closed */ }
     process.chdir(os.tmpdir());
@@ -284,7 +285,7 @@ for (const [label, setUp] of [
     const out = captureLog();
     const realOther = routing.otherFeedFor;
     let asked = 0;
-    routing.otherFeedFor = (...a) => { asked++; return realOther(...a); };
+    replaceExport(routing, 'otherFeedFor', (...a) => { asked++; return realOther(...a); });
     try {
         const source = ingest.sourceFor(candA, await settingsNow(), channelRef);
         const viewer = await ingest.subscribe({ ...source, purpose: 'viewer', owner: 'device:tv' });
@@ -309,7 +310,7 @@ for (const [label, setUp] of [
         assert.equal(routing._breakers.get(A.id)?.failures.length ?? 0, 0, 'nothing counted');
         assert.ok(!out.lines.join('\n').includes(base), 'no provider URL in the log');
         viewer.leave(); recording.leave();
-    } finally { out.restore(); routing.otherFeedFor = realOther; }
+    } finally { out.restore(); replaceExport(routing, 'otherFeedFor', realOther); }
 });
 
 // Codex #324 high: "somewhere to go" must be where the readers would really go. The relay skips a provider whose feed
@@ -410,11 +411,11 @@ test('a start that fails on a feed just found repeating is held against the chan
     routing.noteStartFailure(candB, 'fox-footy');
     assert.equal(routing._breakers.get(B.id)?.failures.length ?? 0, 1, 'any other start failure still counts');
     // The play route's two start paths and the relay's legs note start failures this way.
-    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.js'), 'utf8');
-    const relaySrc = fs.readFileSync(path.join(sandbox, 'server/services/streamRelay.js'), 'utf8');
+    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8');
+    const relaySrc = fs.readFileSync(path.join(sandbox, 'server/services/streamRelay.mts'), 'utf8');
     assert.equal((route.match(/providerRouting\.noteStartFailure\(/g) || []).length, 2);
     assert.ok(!/providerRouting\.noteFailure\((candidate|first), routing\.primaryKey\)/.test(route));
-    assert.match(relaySrc, /routing\(\)\.noteStartFailure\(candidate, ctx\.primaryKey\)/);
+    assert.match(relaySrc, /routing\.noteStartFailure\(candidate, ctx\.primaryKey\)/);
 });
 
 // Opus #324: plan() falls back to the primary even when that provider is down or expired, and otherFeedFor took it.
@@ -452,4 +453,29 @@ test('when a looping feed that played on stops repeating, Status no longer says 
         assert.equal(feed.endReason, null);
         feed.leave();
     } finally { out.restore(); }
+});
+
+// #485: a standby that took over is the viewer's stream, so a clip repeating on it is judged for that viewer too.
+test('a repeating clip on a promoted standby is judged for the viewer, whose own connection the provider\'s other feed may take', { skip }, async () => {
+    gate = new Promise(r => { releaseGate = r; }); // the first feed never gets to its loop
+    const usual = routing.plan;
+    const out = captureLog();
+    try {
+        const { session: front, settings } = await startPlay(candA);
+        const followed = relay.adopt(front, { sourceId: A.id, channelId: 'pos_504', capabilities: { segmentedDelivery: true }, settings, ffprobePath: FFPROBE,
+            owner: 'device:tv', channelName: 'FOX Footy', primaryKey: 'fox-footy', candidate: candA });
+        followed.standbyAt = 0;
+        await until(() => followed.standbyReady(), 'the standby is ready');
+        front.emit('lost', { how: 'exit', providerReason: true });
+        await until(() => followed.active.candidate.providerId === B.id, 'the standby took over');
+        const feed = followed.active.session.feed.ingest;
+        // The only other feed is that same provider's: just the viewer's own stream stands in its way.
+        const sibling = { ...candB, via: 'sibling', url: `${base}/live2.ts`, channelKey: '505' };
+        replaceExport(routing, 'plan', async () => ({ candidates: [candB, sibling], primaryKey: 'fox-footy', channelName: 'FOX Footy' }));
+        followed.standbyOn = false;
+        await until(() => !transcodeSession.peekSession(front.id), 'the first leg is gone');
+        feed.onLoop({ periodSec: 24, runSec: 60, keyframes: 12, audio: 'same' });
+        await until(() => !feed.loopDeciding, 'decided');
+        assert.equal(feed.closed, true, 'the feed ended: the provider\'s other feed can take over');
+    } finally { out.restore(); releaseGate(); replaceExport(routing, 'plan', usual); }
 });

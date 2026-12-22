@@ -83,7 +83,7 @@ test('R1-M4: private builder options must exist on their own encoder, not merely
 });
 
 test('R1-L5: bundled version mismatch is reported without echoing tool text or paths', () => {
-    const { inspect } = require('../server/services/mediaToolVersions');
+    const { inspect } = require('../server/services/mediaToolVersions.mts');
     const report = inspect({ ffmpeg: '/x/node_modules/ffmpeg-static/ffmpeg', ffprobe: '/x/node_modules/@ffprobe-installer/ffprobe' },
         file => ({ status: 0, stdout: file.includes('ffmpeg-static') ? 'ffmpeg version 6.0 release https://secret.invalid/password' : 'ffprobe version n4.4.1 release' }));
     assert.equal(report.ffmpeg.version, '6.0'); assert.equal(report.ffprobe.version, '4.4.1');

@@ -1,8 +1,9 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #240: a channel whose stored profile (channel_profiles, 0114) already says what it carries starts with
 // a shorter ffmpeg analysis window; a start that fails with it runs once more with the full window, and a
@@ -10,27 +11,23 @@ const path = require('node:path');
 // and every start before #240, use the full 5 MB / 5 s.
 //
 // Sandbox copy of the server, as in channel-profiles.test.js; ffmpeg is played by node, as in start-failure.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-window-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('window');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const streamProbe = load('services/streamProbe');
+const streamProbe = load('services/streamProbe.mts');
 let probeCalls = 0;
 const RAW = { streams: [{ codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '50/1' },
                         { codec_type: 'audio', codec_name: 'aac', profile: 'LC', channels: 2 }],
               format: { format_name: 'mpegts' }, packets: [] };
-streamProbe.probeStream = async () => { probeCalls++; return JSON.parse(JSON.stringify(RAW)); };
+replaceExport(streamProbe, 'probeStream', async () => { probeCalls++; return JSON.parse(JSON.stringify(RAW)); });
 
-const strategy = load('services/playbackStrategy');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const { getDb } = load('db/sqlite');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const SETTINGS = { userAgentPreset: 'chrome', ffmpegPath: 'ffmpeg' };
@@ -54,14 +51,14 @@ let nextSession = { ready: true, fellBack: false };
 const realCreate = transcodeSession.createSession;
 const realRemove = transcodeSession.removeSession;
 function stubSessions() {
-    transcodeSession.createSession = async (url, options) => {
+    replaceExport(transcodeSession, 'createSession', async (url, options) => {
         created.push(options);
         const { ready, fellBack } = nextSession;
         return { id: 'stub', start: async () => {}, waitForPlaylist: async () => ready, analysisWindowFellBack: fellBack };
-    };
-    transcodeSession.removeSession = async () => {};
+    });
+    replaceExport(transcodeSession, 'removeSession', async () => {});
 }
-function realSessions() { transcodeSession.createSession = realCreate; transcodeSession.removeSession = realRemove; }
+function realSessions() { replaceExport(transcodeSession, 'createSession', realCreate); replaceExport(transcodeSession, 'removeSession', realRemove); }
 
 beforeEach(() => {
     probeCalls = 0;

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 // it, so the joiner's ffmpeg starts video and audio together. The old code had no such parser (0577:
 // the last PAT), and 0578 joined at the PAT before the key frame, which let through the sound and
 // pictures between that PAT and the key frame whenever PATs are not sent at key frames.
-const { keyframeJoin } = require('../server/services/tsKeyframes');
+const { keyframeJoin } = require('../server/services/tsKeyframes.mts');
 const ts = require('./helpers/fakeTs');
 
 const GOP = 10;

@@ -1,22 +1,19 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // PB4 (22 Oct review, 0236): the proxy logged a 403's body and the provider's reason phrase, sent
 // the reason phrase to the client, and on a failed fetch logged and returned the error's own
 // message. Each is provider- or URL-derived text that can carry the stream's credentials. A local
 // "provider" answers 403 with the credential-bearing address in its reason and body, and a handle
 // whose address has userinfo makes fetch itself reject quoting it. No real provider is contacted.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-proxy-redact-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('proxy-redact');
 process.chdir(sandbox);
-const handles = require(path.join(sandbox, 'server/services/playbackHandles'));
+const handles = require(path.join(sandbox, 'server/services/playbackHandles.mts'));
 
 const SECRET = 'hunter2secret';
 const LEAK = `http://prov.invalid/get.php?username=bob&password=${SECRET} http://prov.invalid/live/bob/${SECRET}/123.ts`;
@@ -34,7 +31,7 @@ before(async () => {
     await once(upstream, 'listening');
     upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
     const app = express();
-    app.use('/api/proxy', require(path.join(sandbox, 'server/routes/proxy')));
+    app.use('/api/proxy', require(path.join(sandbox, 'server/routes/proxy.mts')).default);
     proxy = app.listen(0, '127.0.0.1');
     await once(proxy, 'listening');
     proxyBase = `http://127.0.0.1:${proxy.address().port}`;
@@ -42,9 +39,7 @@ before(async () => {
 after(() => {
     Object.assign(console, realConsole);
     for (const s of [upstream, proxy]) { s?.closeAllConnections?.(); s?.close(); }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 test('PB4: a 403 whose reason and body quote the credentials - neither reaches the log or the client', async () => {

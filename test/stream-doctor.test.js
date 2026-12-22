@@ -71,7 +71,7 @@ test('its verdict is the server\'s, not a second opinion', { skip: !haveFfmpeg &
     // The whole point of the tool reusing streamProbe.classifyTimestamps. If it
     // ever grows its own copy of the rule, the two drift and the diagnostic starts
     // explaining behaviour the server does not have.
-    const { classifyTimestamps } = require('../server/services/streamProbe');
+    const { classifyTimestamps } = require('../server/services/streamProbe.mts');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-doctor-agree-'));
     try {
         const { clean, uneven } = fixtures(dir);

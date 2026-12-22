@@ -1,38 +1,36 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #348: a live play that turns out to be the provider's placeholder moves on by itself. Production, 18 Nov (0819):
 // Sportsnet Event's only stream answered with a 10-minute 1080p30 file (the shared ingest refused it as "a file with a
 // length"), the play went on without a feed, and the 20 s blank verdict only noted it: the viewer sat on black. The real
 // route, strategy and sessions against a fake provider over local HTTP (never a real one): the placeholder file is caught
 // at resolve (the next candidate, else C-B's "not available right now"); a long real-rate file still plays.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-move-on-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('move-on');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const transcodeSession = load('services/transcodeSession');
-const coordinator = load('services/streamCoordinator');
-const ingest = load('services/ingest');
-const routing = load('services/providerRouting');
-const interruptions = load('services/playbackInterruptions');
-const playbackEvents = load('services/playbackEvents');
-const channelProfiles = load('services/channelProfiles');
+const transcodeSession = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
+const ingest = load('services/ingest.mts');
+const routing = load('services/providerRouting.mts');
+const interruptions = load('services/playbackInterruptions.mts');
+const playbackEvents = load('services/playbackEvents.mts');
+const channelProfiles = load('services/channelProfiles.mts');
 const sportsEvents = load('services/sportsEvents.mts');
-const { ALLOWED_PREFIXES } = load('services/playbackErrors');
-const { probeCache } = load('services/streamProbe');
+const { ALLOWED_PREFIXES } = load('services/playbackErrors.mts');
+const { probeCache } = load('services/streamProbe.mts');
 
 const PLACEHOLDER_TEXT = 'This channel is not available right now: nothing is on this stream at the moment.';
 
@@ -141,7 +139,7 @@ before(async () => {
     app.use(express.json());
     app.locals.ffmpegPath = FFMPEG;
     app.locals.ffprobePath = FFPROBE;
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     routeBase = `http://127.0.0.1:${server.address().port}`;
@@ -163,9 +161,7 @@ after(() => {
     server?.closeAllConnections?.(); server?.close();
     provider?.closeAllConnections?.(); provider?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 function captureLog() {
@@ -179,7 +175,7 @@ function captureLog() {
 const profileCount = () => sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM channel_profiles').get().n;
 /** The probe cache and profile key the strategy uses for this stream and the test's capabilities. */
 async function analysisKeyOf(p) {
-    const strategy = load('services/playbackStrategy');
+    const strategy = load('services/playbackStrategy.mts');
     const caps = { ...strategy.DEFAULT_CAPABILITIES, segmentedDelivery: true };
     const capKey = Object.keys(caps).filter(k => caps[k]).sort().join(',');
     const userAgent = db.getUserAgent(await db.settings.get());
@@ -223,7 +219,7 @@ test('a profile kept by an earlier undetected play of the placeholder file is dr
     const first = await play('pos_2');
     assert.equal(first.status, 503);
     routing.reset();
-    const { analyzeProbeResult } = load('services/streamProbe');
+    const { analyzeProbeResult } = load('services/streamProbe.mts');
     const { key, caps } = await analysisKeyOf('/file2.ts');
     const info = analyzeProbeResult({ streams: [{ codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '30/1' },
         { codec_type: 'audio', codec_name: 'aac', profile: 'LC', channels: 2 }], format: { format_name: 'mpegts', duration: '600.0' } }, `${base}/file2.ts`, caps);
@@ -249,7 +245,7 @@ test('a long real-rate file on a live channel plays as before; a 10-minute file 
 });
 
 test('the rule: a source with a length that has the slate\'s shape or lasts at most 15 min', () => {
-    const { isPlaceholderFile } = load('services/playbackStrategy');
+    const { isPlaceholderFile } = load('services/playbackStrategy.mts');
     const shape = { width: 1920, height: 1080, fps: 30 };
     assert.equal(isPlaceholderFile({ ...shape, finite: true, durationSec: 7200 }), true, 'the slate\'s shape');
     assert.equal(isPlaceholderFile({ width: 1280, height: 720, fps: 25, finite: true, durationSec: 600 }), true, '10 min');
@@ -507,7 +503,7 @@ test('Codex high: the game\'s channels are found by stable id after a sync moved
 
 test('Codex medium: a resolve-time placeholder detection is health reason "placeholder", so the channel sinks in the game\'s order', async () => {
     const dbh = sqlite.getDb();
-    const health = load('services/channelHealth');
+    const health = load('services/channelHealth.mts');
     dbh.prepare('DELETE FROM channel_health').run();
     health.reset();
     const order = () => {
@@ -544,7 +540,7 @@ test('Codex medium: a resolve-time placeholder detection is health reason "place
 });
 
 test('Codex medium: the resolve deadline bounds the shared ingest\'s wait and the probe; no direct probe once it is spent', async () => {
-    const strategy = load('services/playbackStrategy');
+    const strategy = load('services/playbackStrategy.mts');
     const marker = path.join(sandbox, 'probe-ran');
     const PROBE = path.join(sandbox, 'ffprobe-marker');
     fs.writeFileSync(PROBE, `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(marker)}, 'x'); setTimeout(() => process.exit(1), 30000);\n`);
@@ -561,8 +557,8 @@ test('Codex medium: the resolve deadline bounds the shared ingest\'s wait and th
         (err) => err.providerReason === true && /^The provider did not respond/.test(err.message));
         assert.ok(Date.now() - started < 1400, `gave up at the deadline, not after the ingest's wait (${Date.now() - started} ms)`);
         // The ingest refuses within the budget but leaves under half a second: no direct probe either.
-        ingest.subscribe = () => new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error('Shared ingest not used: refused'),
-            { ingestRefused: true })), 600));
+        replaceExport(ingest, 'subscribe', () => new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error('Shared ingest not used: refused'),
+            { ingestRefused: true })), 600)));
         started = Date.now();
         await assert.rejects(strategy.resolve({ url: `${base}/real77.ts`, capabilities: { segmentedDelivery: true }, settings, ffprobePath: PROBE, live: true,
             providerId: A.id, ingestSource: { pool: 'primary', url: `${base}/real77.ts`, providerId: A.id, channelKey: 's177' }, deadlineAt: Date.now() + 1000 }),
@@ -572,7 +568,7 @@ test('Codex medium: the resolve deadline bounds the shared ingest\'s wait and th
         assert.equal(fs.existsSync(marker), false, 'no direct probe with the budget spent');
         assert.ok(left < 1400, `${left} ms`);
     } finally {
-        ingest.subscribe = realSubscribe;
+        replaceExport(ingest, 'subscribe', realSubscribe);
     }
 });
 
@@ -605,14 +601,14 @@ test('Codex high: a removeSession during the placeholder teardown waits for the 
 
 test('Codex high: a sync that reuses the requested position during its probe: the game, the exclusion and the health row stay the requested stream\'s', async () => {
     const dbh = sqlite.getDb();
-    const health = load('services/channelHealth');
+    const health = load('services/channelHealth.mts');
     dbh.prepare('DELETE FROM channel_health').run();
     health.reset();
     liveGames({ id: 'g', title: 'NHL: Seattle vs Dallas', channels: [ch('pos_2', 's1803789', 'Sportsnet Event'), ch('pos_5', 's105', 'Sportsnet One')] });
     const realSubscribe = ingest.subscribe;
     let synced = false;
     // While the requested channel's probe is pending, a sync moves Sportsnet Event to pos_20 and gives pos_2 to another station.
-    ingest.subscribe = (opts) => {
+    replaceExport(ingest, 'subscribe', (opts) => {
         if (!synced) {
             synced = true;
             dbh.prepare(`UPDATE playlist_items SET name = 'Shopping Channel', stable_id = 's999', stream_url = ? WHERE id = ?`).run(`${base}/real99.ts`, `${A.id}:pos_2`);
@@ -620,7 +616,7 @@ test('Codex high: a sync that reuses the requested position during its probe: th
                          VALUES (?, ?, 'pos_20', 'live', 'Sportsnet Event', 'Sport', 0, 20, 's1803789', ?)`).run(`${A.id}:pos_20`, A.id, `${base}/file2.ts`);
         }
         return realSubscribe(opts);
-    };
+    });
     try {
         const r = await play('pos_2');
         assert.ok(synced, 'the sync ran during the play');
@@ -631,7 +627,7 @@ test('Codex high: a sync that reuses the requested position during its probe: th
         const rows = dbh.prepare('SELECT channel_key, ok, reason FROM channel_health WHERE ok = 0').all().map(x => ({ ...x }));
         assert.deepEqual(rows, [{ channel_key: 's1803789', ok: 0, reason: 'placeholder' }], 'the health row is the requested stream\'s');
     } finally {
-        ingest.subscribe = realSubscribe;
+        replaceExport(ingest, 'subscribe', realSubscribe);
         dbh.prepare('DELETE FROM playlist_items WHERE id = ?').run(`${A.id}:pos_20`);
         dbh.prepare(`UPDATE playlist_items SET name = 'Sportsnet Event', stable_id = 's1803789', stream_url = ? WHERE id = ?`).run(`${base}/file2.ts`, `${A.id}:pos_2`);
         dbh.prepare('DELETE FROM channel_health').run();
@@ -640,7 +636,7 @@ test('Codex high: a sync that reuses the requested position during its probe: th
 });
 
 test('Codex high: an ingest wait cut by the resolve deadline drops its waiter and closes the connection nobody else needs', async () => {
-    const strategy = load('services/playbackStrategy');
+    const strategy = load('services/playbackStrategy.mts');
     const settings = { ...(await db.settings.get()), ffmpegPath: FFMPEG };
     const source = ingest.sourceFor({ providerId: A.id, providerName: 'Strong8K', url: `${base}/stall.ts`, channelKey: 's188' }, settings);
     const opened = stalled.length;
@@ -663,7 +659,7 @@ test('Codex high: an ingest wait cut by the resolve deadline drops its waiter an
 
 test('Codex medium: each game channel found to be the placeholder on the way gets a placeholder health row; the one that played stays a success', async () => {
     const dbh = sqlite.getDb();
-    const health = load('services/channelHealth');
+    const health = load('services/channelHealth.mts');
     dbh.prepare('DELETE FROM channel_health').run();
     health.reset();
     liveGames({ id: 'g', title: 'NHL: Utah vs Chicago', channels: [ch('pos_2', 's1803789', 'Sportsnet Event'), ch('pos_6', 's106', 'Sportsnet East'),
@@ -689,7 +685,7 @@ test('Codex medium: each game channel found to be the placeholder on the way get
 
 test('Codex medium: a successful start\'s health row (and the play-start / play-end after it) is the planned stream\'s, whatever a sync did to its position', async () => {
     const dbh = sqlite.getDb();
-    const health = load('services/channelHealth');
+    const health = load('services/channelHealth.mts');
     const owner = 'device:device:tv';
     const realSubscribe = ingest.subscribe;
     const reuse = (pos, key, url) => {
@@ -708,7 +704,7 @@ test('Codex medium: a successful start\'s health row (and the play-start / play-
     try {
         // An ordinary start: Sportsnet Ontario (s107) moves while its probe runs.
         let once = false;
-        ingest.subscribe = (opts) => { if (!once) { once = true; reuse('pos_7', 's997', `${base}/real97.ts`); } return realSubscribe(opts); };
+        replaceExport(ingest, 'subscribe', (opts) => { if (!once) { once = true; reuse('pos_7', 's997', `${base}/real97.ts`); } return realSubscribe(opts); });
         const r = await play('pos_7');
         assert.equal(r.status, 200, JSON.stringify(r.body));
         assert.equal(health.clientStarted(owner, 2.5), true);
@@ -720,7 +716,7 @@ test('Codex medium: a successful start\'s health row (and the play-start / play-
         routing.reset();
         // A game alternative: Sportsnet One (s105) moves while it starts.
         liveGames({ id: 'g', title: 'NHL: Nashville vs Tampa', channels: [ch('pos_2', 's1803789', 'Sportsnet Event'), ch('pos_5', 's105', 'Sportsnet One')] });
-        ingest.subscribe = (opts) => { if (/real5\.ts/.test(opts.url) && !once) { once = true; reuse('pos_5', 's995', `${base}/real95.ts`); } return realSubscribe(opts); };
+        replaceExport(ingest, 'subscribe', (opts) => { if (/real5\.ts/.test(opts.url) && !once) { once = true; reuse('pos_5', 's995', `${base}/real95.ts`); } return realSubscribe(opts); });
         once = false;
         const moved = await play('pos_2');
         assert.equal(moved.status, 200, JSON.stringify(moved.body));
@@ -731,7 +727,7 @@ test('Codex medium: a successful start\'s health row (and the play-start / play-
         assert.deepEqual(got.filter(x => x.ok === 1), [{ channel_key: 's105', ok: 1, first_picture_sec: 3, watched_sec: 60 }]);
         assert.ok(!got.some(x => x.channel_key === 's995'), 'nothing written for the station now at pos_5');
     } finally {
-        ingest.subscribe = realSubscribe;
+        replaceExport(ingest, 'subscribe', realSubscribe);
         restore('pos_7', 'Sportsnet Ontario', 's107', `${base}/real7.ts`);
         restore('pos_5', 'Sportsnet One', 's105', `${base}/real5.ts`);
         dbh.prepare('DELETE FROM channel_health').run();
@@ -740,8 +736,8 @@ test('Codex medium: a successful start\'s health row (and the play-start / play-
 });
 
 test('Codex medium: a start from a cached analysis opens the shared ingest within the resolve deadline; past it the session is removed and the start fails', async () => {
-    const strategy = load('services/playbackStrategy');
-    const { analyzeProbeResult } = load('services/streamProbe');
+    const strategy = load('services/playbackStrategy.mts');
+    const { analyzeProbeResult } = load('services/streamProbe.mts');
     const settings = { ...(await db.settings.get()), ffmpegPath: FFMPEG };
     const { key, caps } = await analysisKeyOf('/stall5.ts');
     const info = analyzeProbeResult({ streams: [{ codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '25/1' },
@@ -771,7 +767,7 @@ test('Codex medium: a start from a cached analysis opens the shared ingest withi
 
 test('Codex medium: a game channel is marked the placeholder only when every copy of it was seen as one, under the provider that sent it', async () => {
     const dbh = sqlite.getDb();
-    const health = load('services/channelHealth');
+    const health = load('services/channelHealth.mts');
     // Dream 4K's one connection is another viewer's (Sportsnet West). TNT Sports 1's primary is the slate; its Dream 4K
     // copy, another stream, would need that connection.
     const other = await play('pos_1', { sourceId: B.id }, 'device:a');
@@ -796,8 +792,8 @@ test('Codex medium: a game channel is marked the placeholder only when every cop
 });
 
 test('Codex high: a session removed while its start waits on a stalled shared ingest gives that wait up and closes the connection before it leaves', async () => {
-    const strategy = load('services/playbackStrategy');
-    const { analyzeProbeResult } = load('services/streamProbe');
+    const strategy = load('services/playbackStrategy.mts');
+    const { analyzeProbeResult } = load('services/streamProbe.mts');
     const settings = { ...(await db.settings.get()), ffmpegPath: FFMPEG, maxProviderStreams: 1 };
     const { key, caps } = await analysisKeyOf('/stall6.ts');
     probeCache.set(key, { result: analyzeProbeResult({ streams: [{ codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '25/1' },
@@ -828,7 +824,7 @@ test('Codex high: a session removed while its start waits on a stalled shared in
 
 test('Codex medium: the requested channel is marked the placeholder only when every copy was seen as one (a busy copy leaves no verdict), under the provider that sent it', async () => {
     const dbh = sqlite.getDb();
-    const health = load('services/channelHealth');
+    const health = load('services/channelHealth.mts');
     // Dream 4K's one connection is another viewer's (Sportsnet West); TNT Sports 1's own Dream 4K copy would need it.
     const other = await play('pos_1', { sourceId: B.id }, 'device:a');
     assert.equal(other.status, 200, JSON.stringify(other.body));

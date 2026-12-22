@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -25,8 +26,8 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
-const ingest = load('services/ingest');
-const routing = load('services/providerRouting');
+const ingest = load('services/ingest.mts');
+const routing = load('services/providerRouting.mts');
 const segments = load('services/recordingSegments.mts');
 const { scheduled, recordings } = load('db/recordingsDb.mts');
 const { stubNativeTools, drainSegmentQueue } = require('./helpers/fakeSegmentFfmpeg');
@@ -93,13 +94,13 @@ before(async () => {
     sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
                             VALUES (?, ?, 'pos_1', 'live', 'FOX Footy', 'Sport', 0, 1, 'ff', ?)`).run(`${A.id}:pos_1`, A.id, `${base}/loop.ts`);
     // The channel's providers (the real plan needs channel links; what it returns is what matters here).
-    routing.plan = async () => ({
+    replaceExport(routing, 'plan', async () => ({
         candidates: [
             { providerId: A.id, providerName: 'Strong8K', role: 'primary', via: 'primary', url: `${base}/loop.ts`, channelKey: 'ff', channelName: 'FOX Footy' },
             { providerId: B.id, providerName: 'Dream 4K', role: 'backup', via: 'backup', url: `${base}/live.ts`, channelKey: '504', channelName: 'FOX Footy' }
         ].filter(c => !routing.isQuarantined(c.providerId, c.channelKey)),
         primaryKey: 'ff', channelName: 'FOX Footy', backupsConfigured: true, channelProviders: 2
-    });
+    }));
     await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5,
         maxProviderStreams: 1, sharedIngestEnabled: true });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: 'ffprobe' });
@@ -117,7 +118,7 @@ afterEach(async () => {
 });
 
 after(() => {
-    routing.plan = realPlan;
+    replaceExport(routing, 'plan', realPlan);
     server?.closeAllConnections?.(); server?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
     process.chdir(os.tmpdir());
@@ -163,9 +164,9 @@ test('the recording\'s candidates carry the channel they play (channelRef), from
         pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
     let seen = null;
     const subscribe = ingest.subscribe;
-    ingest.subscribe = async (opts) => { if (opts.purpose === 'recording') seen = opts.channelRef; return subscribe(opts); };
+    replaceExport(ingest, 'subscribe', async (opts) => { if (opts.purpose === 'recording') seen = opts.channelRef; return subscribe(opts); });
     try {
         await until(() => seen !== null, 'the recording subscribed');
         assert.deepEqual(seen, { sourceId: A.id, channelId: 'pos_1' });
-    } finally { ingest.subscribe = subscribe; await engine.cancelScheduled(s.id); }
+    } finally { replaceExport(ingest, 'subscribe', subscribe); await engine.cancelScheduled(s.id); }
 });

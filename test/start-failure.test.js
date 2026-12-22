@@ -1,8 +1,9 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0113: a session whose ffmpeg cannot open the provider's stream fails fast, says why
 // in words a viewer can use, and is retried once when the provider refused the first
@@ -15,21 +16,17 @@ const path = require('node:path');
 //
 // Sandbox copy of the server, and ffmpeg played by node running a one-line script, as
 // in session-hardening.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-startfail-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('startfail');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const transcodeSession = load('services/transcodeSession');
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
+const transcodeSession = load('services/transcodeSession.mts');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
 const db = load('db');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const URL_ = 'http://provider.invalid/live/u/p/441372.ts';
@@ -137,11 +134,11 @@ test('resolve answers a refused channel quickly, with that reason, in the same {
 
     // The real session class, with ffmpeg replaced by a script that is refused a 404 (no retry for that).
     const realCreate = transcodeSession.createSession;
-    transcodeSession.createSession = async (u, o) => {
+    replaceExport(transcodeSession, 'createSession', async (u, o) => {
         const s = await realCreate(u, { ...o, ffmpegPath: process.execPath });
         s.buildFFmpegArgs = () => ['-e', `${refusal(NOT_FOUND)} process.exitCode = 1;`];
         return s;
-    };
+    });
     let failure;
     const t0 = Date.now();
     try {
@@ -156,7 +153,7 @@ test('resolve answers a refused channel quickly, with that reason, in the same {
         assert.ok(failure.info && failure.info.video === 'h264', 'info still rides on the error, for the {error, info} body');
         const timing = lines.find(l => l.includes('resolve timing'));
         assert.match(timing, /first segment NOT produced - ffmpeg ended after [\d.]+s \(provider HTTP 404\)/);
-    } finally { transcodeSession.createSession = realCreate; }
+    } finally { replaceExport(transcodeSession, 'createSession', realCreate); }
 });
 
 // ---- (c) one retry when the provider refused the first connection ----
@@ -193,7 +190,7 @@ test('at most twice: a provider that keeps refusing fails with the reason after 
     const { result: ready } = await captureLogs(async () => { await s.start(); return s.waitForPlaylist(15000); });
     assert.equal(ready, false);
     assert.equal(count(), 3, 'two retries, no more');
-    await sleep(1300);
+    await sleep(600); // twice the longest retry wait
     assert.equal(count(), 3, 'and nothing restarts it later');
     assert.equal(s.status, 'error');
     assert.match(s.failureReason(), /refused this channel \(HTTP 403\)/);
@@ -205,16 +202,20 @@ test('a 404 is not retried: the channel is not there, and asking again will not 
     const count = countStarts(s);
     const { result: ready } = await captureLogs(async () => { await s.start(); return s.waitForPlaylist(15000); });
     assert.equal(ready, false);
-    await sleep(1200);
+    await sleep(450); // three times the first retry's wait
     assert.equal(count(), 1);
     await transcodeSession.removeSession(s.id);
 });
 
 test('a refusal later than the first ~3 s is not retried (that is a feed dropping, not the probe\'s connection)', async () => {
-    const s = await fakeSession(`setTimeout(() => { ${refusal(FORBIDDEN)} process.exitCode = 1; }, 3500);`);
+    const s = await fakeSession(`${refusal(FORBIDDEN)} process.exitCode = 1;`);
     const count = countStarts(s);
-    await captureLogs(async () => { await s.start(); return s.waitForPlaylist(15000); });
-    await sleep(1200);
+    await captureLogs(async () => {
+        await s.start();
+        s.timings.spawned -= 3000; // as if it had started 3 s before: the refusal comes just past the window
+        return s.waitForPlaylist(15000);
+    });
+    await sleep(450);
     assert.equal(count(), 1);
     await transcodeSession.removeSession(s.id);
 });
@@ -268,8 +269,60 @@ test('waitForPlaylist\'s timeout is extended by exactly the retries, so the last
     const quiet = await fakeSession('setInterval(() => {}, 1000);');
     await quiet.start();
     const t0 = Date.now();
-    const { result: none } = await captureLogs(() => quiet.waitForPlaylist(1500));
+    const { result: none } = await captureLogs(() => quiet.waitForPlaylist(500));
     assert.equal(none, false);
-    assert.ok(Date.now() - t0 < 3000);
+    assert.ok(Date.now() - t0 < 2500);
     await transcodeSession.removeSession(quiet.id);
+});
+
+// ---- (d) the software-decode retry ----
+
+/** A session that decodes on the GPU: the first attempt dies after `afterMs` printing `says`; the retry runs `then`. */
+async function gpuSession({ afterMs, says, then }) {
+    const s = await fakeSession('');
+    let attempts = 0;
+    s.buildFFmpegArgs = () => {
+        s._usedVaapiDecode = attempts++ === 0;
+        return ['-e', s._usedVaapiDecode
+            ? `setTimeout(() => { process.stderr.write(${JSON.stringify(says + '\n')}); process.exitCode = 1; }, ${afterMs});`
+            : then];
+    };
+    s.attempts = () => attempts;
+    return s;
+}
+
+test('the software-decode retry gets its full time: the wait moves by what the failed attempt used', async () => {
+    const s = await gpuSession({ afterMs: 1500, says: 'Failed to create a VAAPI device', then: `setTimeout(() => { ${PRODUCES} }, 1500);` });
+    const { result: ready } = await captureLogs(async () => { await s.start(); return s.waitForPlaylist(2500); });
+    assert.equal(ready, true, 'the retry played inside its own 2.5 s; the old code counted the failed attempt too');
+    await transcodeSession.removeSession(s.id);
+});
+
+test('what the failed hardware attempt printed is not taken for the retry\'s own failure', async () => {
+    // A driver's own words, which read like a network error.
+    const s = await gpuSession({ afterMs: 0, says: 'Device creation failed: -5. Input/output error', then: 'process.exitCode = 1;' });
+    await captureLogs(async () => { await s.start(); await s.waitForPlaylist(10000); });
+    assert.equal(s.attempts(), 2, 'it was still tried in software');
+    assert.equal(s.hasFailed(), true);
+    assert.equal(transcodeSession.providerFailureIn(s.stderrTail), false, 'the retry said nothing about the provider');
+    await transcodeSession.removeSession(s.id);
+});
+
+test('a provider\'s 404 is the start\'s answer: no software-decode retry hides it', async () => {
+    const s = await gpuSession({ afterMs: 0, says: `Error opening input files: Server returned ${NOT_FOUND}`, then: PRODUCES });
+    const { result: ready } = await captureLogs(async () => { await s.start(); return s.waitForPlaylist(10000); });
+    assert.equal(ready, false);
+    assert.equal(s.attempts(), 1, 'not started again');
+    assert.match(s.failureReason(), /HTTP 404/);
+    assert.equal(transcodeSession.providerFailureIn(s.stderrTail), true, 'so the resolve tries the next provider');
+    await transcodeSession.removeSession(s.id);
+});
+
+test('a refused connection on a hardware start waits for the provider, and keeps the hardware decode', async () => {
+    const s = await gpuSession({ afterMs: 0, says: `Error opening input files: Server returned ${FORBIDDEN}`, then: PRODUCES });
+    const { result: ready, lines } = await captureLogs(async () => { await s.start(); return s.waitForPlaylist(10000); });
+    assert.equal(ready, true);
+    assert.ok(lines.some(l => /Provider refused the connection; retry 1 of 2/.test(l)));
+    assert.notEqual(s.options.vaapiHwDecode, false);
+    await transcodeSession.removeSession(s.id);
 });

@@ -28,8 +28,8 @@ function packets(pcr = true, from = 0) {
 }
 
 test('a real shared feed raises only its channel/provider after a lag reconnect, and the next same pause is tolerated', async t => {
-    const ingest = load('services/ingest');
-    const adaptive = load('services/feedLagLimit');
+    const ingest = load('services/ingest.mts');
+    const adaptive = load('services/feedLagLimit.mts');
     const downMs = adaptive.tuning.downMs;
     const server = http.createServer((req, res) => { res.writeHead(200); res.write(packets(req.url !== '/no-pcr')); });
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -63,21 +63,20 @@ test('a real shared feed raises only its channel/provider after a lag reconnect,
     } finally { adaptive.tuning.downMs = downMs; ingest.closeAll(); server.closeAllConnections(); await new Promise(r => server.close(r)); }
 });
 
-test('levels persist across a module reload, isolate provider and stable channel identity, and never exceed 28 s', () => {
-    const adaptive = load('services/feedLagLimit');
+test('levels persist once nothing holds them, isolate provider and stable channel identity, and never exceed 28 s', () => {
+    const adaptive = load('services/feedLagLimit.mts');
     const a = adaptive.open('stable:ceiling', 8, 24000);
     for (let n = 0; n < 6; n++) adaptive.lag(a);
     assert.equal(a.limitMs, 28000);
-    delete require.cache[require.resolve(path.join(sandbox, 'server/services/feedLagLimit'))];
-    const reloaded = load('services/feedLagLimit');
-    assert.equal(reloaded.open('stable:ceiling', 8, 24000).limitMs, 28000);
-    assert.equal(reloaded.open('stable:other', 8, 24000).limitMs, 24000);
-    assert.equal(reloaded.open('stable:ceiling', 7, 24000).limitMs, 24000);
-    assert.equal(reloaded.open('stable:ceiling', 8, 99000).limitMs, 28000, 'configuration cannot exceed client headroom');
+    adaptive.release(a); // forgotten in memory, as by a restart: the next open reads what was stored
+    assert.equal(adaptive.open('stable:ceiling', 8, 24000).limitMs, 28000);
+    assert.equal(adaptive.open('stable:other', 8, 24000).limitMs, 24000);
+    assert.equal(adaptive.open('stable:ceiling', 7, 24000).limitMs, 24000);
+    assert.equal(adaptive.open('stable:ceiling', 8, 99000).limitMs, 28000, 'configuration cannot exceed client headroom');
 });
 
 test('three measured reading hours with worst lag at least four seconds below the level lower it one step', () => {
-    const a = load('services/feedLagLimit');
+    const a = load('services/feedLagLimit.mts');
     let state = a.open('stable:clean', 8, 24000); a.lag(state); a.lag(state);
     a.observe(state, 2 * 3600000, 24);
     a.flush(state);
@@ -99,8 +98,8 @@ test('three measured reading hours with worst lag at least four seconds below th
 });
 
 test('Feed lag shows the current level by identity, surviving renames and separating identically named channels', () => {
-    const a = load('services/feedLagLimit');
-    const feedLag = load('services/feedLag');
+    const a = load('services/feedLagLimit.mts');
+    const feedLag = load('services/feedLag.mts');
     const now = Date.now();
     const row = { channel: 'Same name', providerId: 8, providerName: 'Provider', startedAt: now - 120000,
         endedAt: now, worstBehindSec: 25 };
@@ -116,7 +115,7 @@ test('Feed lag shows the current level by identity, surviving renames and separa
 });
 
 test('failed persistence retains safe in-memory decisions and fixed warnings', () => {
-    const a = load('services/feedLagLimit');
+    const a = load('services/feedLagLimit.mts');
     const dbh = sqlite.getDb();
     const original = dbh.prepare;
     const warn = console.warn;
@@ -136,7 +135,7 @@ test('failed persistence retains safe in-memory decisions and fixed warnings', (
 });
 
 test('two active readers share learned limits and cannot undo each other on flush or close', () => {
-    const adaptive = load('services/feedLagLimit');
+    const adaptive = load('services/feedLagLimit.mts');
     const a = adaptive.open('stable:two-readers', 8, 24000);
     const b = adaptive.open('stable:two-readers', 8, 24000);
     adaptive.lag(a);
@@ -157,8 +156,8 @@ test('two active readers share learned limits and cannot undo each other on flus
 });
 
 test('two different URLs for one stable channel retain a raise when either ingest closes', async t => {
-    const ingest = load('services/ingest');
-    const adaptive = load('services/feedLagLimit');
+    const ingest = load('services/ingest.mts');
+    const adaptive = load('services/feedLagLimit.mts');
     const server = http.createServer((req, res) => { res.writeHead(200); res.write(packets()); });
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const base = `http://127.0.0.1:${server.address().port}`;
