@@ -1,0 +1,75 @@
+From d58a204b372ab4a67957e09e667a38adb65f0112 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 14:45:45 +0000
+Subject: [PATCH] fix: the press after a hold menu acts on Apple TV's game
+ lists
+
+The row kept the hold's beginning because the system's menu takes the end of the press, so the next press counted as the end of
+that hold and was ignored. Coming back to the row now forgets it.
+
+Refs maroge1990/PigTV#521
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ .../Sources/SportUI/SportFrontLiveRow.swift   |  3 ++
+ PigTVUITests/SportUpcomingUITests.swift       | 29 +++++++++++++++++++
+ 2 files changed, 32 insertions(+)
+
+diff --git a/PigKit/Sources/SportUI/SportFrontLiveRow.swift b/PigKit/Sources/SportUI/SportFrontLiveRow.swift
+index a152c0e2..494e91f5 100644
+--- a/PigKit/Sources/SportUI/SportFrontLiveRow.swift
++++ b/PigKit/Sources/SportUI/SportFrontLiveRow.swift
+@@ -335,6 +335,9 @@ package struct SportGameTileStyle: ButtonStyle {
+             .foregroundStyle(Color.pigText)
+             .pigFocus(focused, in: shape, lift: .tile)
+             .onChange(of: configuration.isPressed) { _, pressed in note(pressed) }
++            // #521: the hold menu takes the remote's press and the row never hears its end, so the next press ended "that hold" and did
++            // nothing. The focus comes back from the menu, or from a pop-up its action opened: what was pressed before is over.
++            .onChange(of: focused) { _, focused in if focused { press?.wrappedValue = SportListPress() } }
+         #else
+         configuration.label
+             .foregroundStyle(Color.pigText)
+diff --git a/PigTVUITests/SportUpcomingUITests.swift b/PigTVUITests/SportUpcomingUITests.swift
+index 95f61a52..c2fce06a 100644
+--- a/PigTVUITests/SportUpcomingUITests.swift
++++ b/PigTVUITests/SportUpcomingUITests.swift
+@@ -179,6 +179,35 @@ final class SportUpcomingUITests: XCTestCase {
+         attach(app, "452-sport-upcoming-after-record")
+     }
+ 
++    /// #521: after the hold menu the next press on the same row acts, whether Record was chosen in it or it was left with Menu.
++    @MainActor
++    func testAPressAfterTheHoldMenuRecords() throws {
++        let app = try launch()
++        _ = openUpcoming(app)
++        let record = app.descendants(matching: .any)["record.page"]
++        for chosen in [true, false] {
++            let how = chosen ? "Record in the menu" : "leaving the menu"
++            XCTAssertTrue(waitUntil(5) { self.row(app, Self.chiefs).hasFocus }, "\(how): on the Chiefs: \(focused(app).identifier)")
++            XCUIRemote.shared.press(.select, forDuration: 1.5)
++            Thread.sleep(forTimeInterval: 1) // the system menu is outside the accessibility tree
++            XCTAssertFalse(record.exists, "a hold opens the menu, not Record itself")
++            if chosen {
++                XCUIRemote.shared.press(.select)
++                XCTAssertTrue(record.waitForExistence(timeout: 5), "the menu's Record opened Record")
++                sleep(1)
++            }
++            XCUIRemote.shared.press(.menu)
++            XCTAssertTrue(record.waitForNonExistence(timeout: 5), "\(how): Record is closed")
++            XCTAssertTrue(waitUntil(5) { self.row(app, Self.chiefs).hasFocus }, "\(how): back on the row: \(focused(app).identifier)")
++            sleep(1)
++            XCUIRemote.shared.press(.select)
++            XCTAssertTrue(record.waitForExistence(timeout: 5), "\(how): the next press opened Record")
++            sleep(1)
++            XCUIRemote.shared.press(.menu)
++            XCTAssertTrue(record.waitForNonExistence(timeout: 5), "\(how): Menu closes Record")
++        }
++    }
++
+     /// The split by area (Codex, 22 Dec): Record over the list keeps what was chosen in it. Its page is drawn by the app's
+     /// root through a hook the list's cover calls (`AppPopUpPages`), so a redraw of the page under it must not start it again:
+     /// the feed chosen stays through a minute's clock change, Back returns inside Record first, then to the list's row.
+-- 
+2.43.0
+
