@@ -124,8 +124,14 @@ function teamsFor(q: string, userId: number, limit: number) {
 async function eventsFor(q: string, userId: number, limit: number, now: number, decorateChannels: unknown) {
     const match = matcher(q);
     const { events } = await lazyRequire('./sportsEvents').eventsFor({ hours: EVENT_HOURS, userId, now, decorateChannels });
-    return events
-        .filter((ev: any) => ev.kind === 'event' && ev.end > now && (match(ev.title) || (ev.aliases || []).some((a: string) => match(a))))
+    const named = events.filter((ev: any) => ev.kind === 'event' && ev.end > now && (match(ev.title) || (ev.aliases || []).some((a: string) => match(a))));
+    if (!named.length) return [];
+    // #458: a game is one the official fixtures have (joined as Sport's pages join it); a guide listing alone, which may be
+    // a replay a channel marks live or a show, is only among the programmes
+    const dashboard = lazyRequire('./sportsDashboard'), catalogue = dashboard.store().catalog();
+    const real = new Set([...dashboard.matchForPages(catalogue, named, undefined, undefined, undefined, catalogue).values()].flat());
+    return named
+        .filter((ev: any) => real.has(ev))
         .sort((a: any, b: any) => a.start - b.start || a.title.localeCompare(b.title))
         .slice(0, limit);
 }
