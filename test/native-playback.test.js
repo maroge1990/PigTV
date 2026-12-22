@@ -94,13 +94,6 @@ test('the remux is written to the given path in mp4 format, with the index up fr
     assert.deepEqual(args.slice(-5, -1), ['-movflags', '+faststart', '-f', 'mp4'], '-f is needed because the temporary name has no .mp4 extension');
 });
 
-test('HEVC compression output is tagged hvc1 as well', () => {
-    const hevc = engine.buildCompressArgs('in.mkv', 'out.mp4', { postRecordCodec: 'hevc', postRecordBitrateKbps: 3000, hwEncoder: 'software' });
-    assert.ok(hevc.join(' ').includes('-tag:v hvc1'));
-    const h264 = engine.buildCompressArgs('in.mkv', 'out.mp4', { postRecordCodec: 'h264', postRecordBitrateKbps: 3000, hwEncoder: 'software' });
-    assert.ok(!h264.includes('-tag:v'));
-});
-
 test('two requests for the same recording share one remux', async () => {
     const r = makeRecording();
     const [a, b, c] = await Promise.all([engine.ensureNativePlayback(r.rec), engine.ensureNativePlayback(r.rec), engine.ensureNativePlayback(r.rec)]);

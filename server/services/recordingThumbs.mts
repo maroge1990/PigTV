@@ -12,7 +12,7 @@
  * the stored duration allows (`-frames:v`), however long the file really is. They live in appdata, never on the share:
  * data/recording-thumbs/rec-<id>/ with sheet-<gen>-001.jpg... and manifest.json, which records the run's generation id
  * (in every sheet's name and URL, so a URL always names one generation's bytes) and the source file's path and version
- * (shareFs version: identity, size, times, change time): once the file changes (prepared, compressed, replaced) the
+ * (shareFs version: identity, size, times, change time): once the file changes (prepared, replaced) the
  * sheets are stale and made again.
  *
  * Each run is a writer of its recording (recordingOwners.write): a deletion kills its ffmpeg, and a run whose recording
@@ -265,13 +265,13 @@ async function status(rec: RecordingRow | null | undefined): Promise<ThumbStatus
 
 /**
  * Why a new run may not start now, or null. `automatic` (started by playback): not while a capture or any
- * post-processing (preparation, compression, break detection) runs. Asked for: not while a capture runs. Neither while
+ * post-processing (preparation, break detection) runs. Asked for: not while a capture runs. Neither while
  * `maxAbandoned` stopped children are still alive.
  */
 function refusal({ automatic = false }: { automatic?: boolean } = {}): string | null {
     if (abandoned.size >= tuning.maxAbandoned) return 'stuck';
     if (jobs.capturing() > 0) return 'capturing';
-    if (automatic && (jobs.preparing != null || jobs.compressing != null || jobs.detecting != null)) return 'post-processing';
+    if (automatic && (jobs.preparing != null || jobs.detecting != null)) return 'post-processing';
     return null;
 }
 
@@ -383,7 +383,7 @@ function pump() {
  * not see capturing (made before this build, or finished across a restart) keep the first-play start: no backfill.
  * A refusal (admission) spends nothing; a share that does not answer is tried again `shareRetryMs` later; only a run
  * past every admission check that fails counts toward `maxAutoTries` (each after its 10 minutes). A file changed
- * afterwards (a compression asked for later) is made again once, on the next ask or play, by the version check.
+ * afterwards is made again once, on the next ask or play, by the version check.
  * Never throws.
  */
 const seenCapturing: Set<number> = new Set(); // ids a tick saw recording
@@ -395,7 +395,6 @@ function ownWorkAhead(rec: RecordingRow, { detectionOn, prepareOn }: { detection
     // Pending only counts when the queue will run it: detection is off by default, and a segmented completion marks
     // every recording pending (a manual run that is running is admission's to wait for).
     if (rec.ad_detect_status === 'pending' && detectionOn) return true;
-    if (['pending', 'running'].includes(rec.compress_status!)) return true;
     if (rec.native_status === 'preparing' || jobs.preparing === rec.id) return true;
     if (rec.native_status === 'pending' && prepareOn) return true;
     return false;

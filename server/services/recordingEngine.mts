@@ -27,7 +27,7 @@ import transcodeSession from './transcodeSession.js';
 // after one (post); jobs is what each is busy with. Everything is re-exported below.
 import * as media from './recordingMedia.mts';
 import { getFreeSpaceGB, compressionTargetPath, nativePlaybackTargetPath, verifiedNativeFiles } from './recordingMedia.mts';
-import { processCompressionQueue, processAdDetectionQueue } from './recordingPost.mts';
+import { processAdDetectionQueue } from './recordingPost.mts';
 import { jobs } from './recordingJobs.mts';
 import * as segments from './recordingSegments.mts'; // R3: segmented recordings
 import * as owners from './recordingOwners.mts'; // R5-D1: recordings being deleted, for every job
@@ -1643,12 +1643,9 @@ async function tick(): Promise<void> {
 
         // Fire and forget: both can outlive many ticks, and the guards inside
         // stop either starting twice. Detection runs on every finished
-        // recording; compression only picks up what has been asked for, and
-        // waits for detection because it reads the same file.
+        // recording.
         processAdDetectionQueue().catch((err: Error) =>
             console.error('[Recordings] Break detection queue error:', err.message));
-        processCompressionQueue().catch((err: Error) =>
-            console.error('[Recordings] Compression queue error:', err.message));
         media.processNativeQueue().catch((err: Error) =>
             console.error('[Recordings] Preparation queue error:', err.message));
         // R3: segmented recordings whose capture is over get their MP4 (and wait for the share).
@@ -1756,11 +1753,10 @@ export {
     linkGame, // tests: a schedule linked to its game
     listScheduled, chooseScheduled, editScheduled, moveScheduled, cancelOffBooking, listActive, withChannelLogo, withImage,
     stopForViewer, listRecordings, cancelScheduled, deleteRecording, resolveStreamUrl, tick, checkFolderHealthNow, getRecordingsRoot,
-    processCompressionQueue, processAdDetectionQueue, // after a recording (recordingPost.mts)
+    processAdDetectionQueue, // after a recording (recordingPost.mts)
     segments
 };
 export { get as getFolderHealth } from './recordingFolderHealth.mts';
-export { buildCompressArgs } from './recordingPost.mts';
 // Playable files (recordingMedia.mts)
 export {
     processNativeQueue, nativeQueueStatus, ensureNativePlayback, pollNativePlayback, startNativePlayback, startNativePlaybackAndWait,
@@ -1769,7 +1765,6 @@ export {
 // Test seams: stand-ins for ffmpeg/ffprobe (the same object recordingMedia uses), one job
 // each without the queues' timing, and the failover timings (0177).
 export { nativeTools as _nativeTools, prepareRecording as _prepareRecording, _setPrepareQueue } from './recordingMedia.mts';
-export { compressRecording as _compressRecording } from './recordingPost.mts';
 /** Tests: is a start of this (possibly stale) schedule still wanted, with no lease and no shutdown since. */
 export const _startStillWanted = (schedule: ScheduledRow): boolean => startStillWanted(schedule, { lease: null, generation: stopAllGeneration });
 export const _activeEntry = (id: number | string): CaptureEntry | undefined => active.get(Number(id)); // tests: the running capture of a schedule

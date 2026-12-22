@@ -11,7 +11,7 @@ C-M and C-N in [`../CLIENT-CONTRACT.md`](../CLIENT-CONTRACT.md). What a user not
 **Recordings** (`recordingEngine.mts`: scheduling, starting parts and what their exit means; `recordingRoute.mts`: which provider and
 connection a recording uses; `recordingCapture.mts`: a running part's stall watch, fast-read check and stop; `recordingStartup.mts`:
 what a restart does, wired by the engine, never requiring it; `recordingMedia.mts`: probes, MP4 remux, native playback,
-preparation; `recordingPost.mts`: compression, break detection; `recordingJobs.mts`: which recording each job is on)
+preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which recording each job is on)
 - `scheduled → waiting → recording → …`, where `waiting` = due but held back, by a viewer on the provider's stream or (0324,
   #12) by the recording slot (`error` "Another recording is using the recording slot."; missed with its own text) (listed,
   cancellable, duplicate-checked).
@@ -87,7 +87,7 @@ preparation; `recordingPost.mts`: compression, break detection; `recordingJobs.m
   the response is then cut, or answered 503 if nothing was sent. At most 8 readers exist at once, killed ones that have
   not exited included (`MAX_READERS`; a slot frees on the child's exit): beyond that a request is a 503 at once. Range handling and headers are as before (the download
   as `res.download` answered it); a file in appdata is read in-process. One finish or move per recording at a time. That remux's stall watchdog reads the file's size
-  through it too, one check at a time; compression and preparation still read it in-process. `getRecordingsRoot()` only creates the final folder
+  through it too, one check at a time; preparation still reads it in-process. `getRecordingsRoot()` only creates the final folder
   when its parent already exists. Settings → Recording → Storage refuses an unusable `recordingsPath` with 400 instead of
   saving it silently (`services/recordingsFolder.mts` `validateRecordingsPathSetting()`).
 - **An unanswered "give up the stream" prompt no longer blocks a recording forever** (0158): if a due recording finds a
@@ -209,6 +209,9 @@ preparation; `recordingPost.mts`: compression, break detection; `recordingJobs.m
 
 ## Thumbnails
 
+- **Compressing a recording was removed** (Mark, 22 Dec 2026; route, job, settings and web parts). One compressed before
+  still plays and is deleted with its files (`<name>.compressed.mp4`, `compress_status` `done`); a row left `pending` or
+  `running` is cleared at start-up, a half-made file with it. The `compress_*` columns and answer fields stay.
 - **Scrubbing previews** (#378, `recordingThumbs.mts`; contract `recordingThumbnails`): a finished recording's sprite
   sheets, made by one ffmpeg run over its key frames only (`-skip_frame nokey`, 2 decoder threads; `-filter_threads 1`
   and `-threads 1` for the encoder; the code base has no priority helper, so it runs at normal priority): one 320x180
@@ -252,7 +255,7 @@ preparation; `recordingPost.mts`: compression, break detection; `recordingJobs.m
   first makes the file read-only (the shareFs `protect` the first byte-range request does), so that request does not
   change the change time afterwards and the previews and their URLs stay valid; its version comes from the very stat
   that shows the write bits clear (share and appdata alike), and a file not confirmed read-only is not snapshotted
-  (retryable, no try spent). Any other file or version since (prepared, compressed, replaced with the same size
+  (retryable, no try spent). Any other file or version since (prepared, replaced with the same size
   and mtime) makes them stale, made again on the next ask. Just before publication the version and the row's path are
   read again: a source changed during the run publishes nothing, and is not remembered as a failure. A share that does
   not answer is a 503 and tried again on the next ask; any other failure is remembered 10 minutes.
@@ -265,13 +268,13 @@ preparation; `recordingPost.mts`: compression, break detection; `recordingJobs.m
   recording is in progress (between captures too) or a schedule is due within 5 minutes. Own work ahead: a segmented recording not yet in its final place
   (`segment_state` finishing or moving: its MP4 waits in appdata for the share), break detection running, or pending
   while detection is on (a segmented completion marks every recording pending, and with detection off, the default,
-  nothing clears it), compression pending or running, preparation running, or pending while the preparation queue is
+  nothing clears it), preparation running, or pending while the preparation queue is
   on. So the run reads the final file, no double work. Recordings this server run did not see capturing (made before
   this build, or finished across a restart) keep the first-play start: no backfill. A refusal (admission, at any of its
   checks) spends nothing and the recording stays wanted; a share that does not answer is tried again 60 s later; only a
   run past every admission check (ffmpeg started) that fails counts, at most 3, each after its 10 minutes. So a
-  completion during post-processing gets its run once that ends; a file changed later (a compression asked for
-  afterwards) is made again once, on the next ask or play, by the version check. Instant play and play-while-recording
+  completion during post-processing gets its run once that ends; a file changed later
+  is made again once, on the next ask or play, by the version check. Instant play and play-while-recording
   are untouched: a recording still capturing has no run and its manifest is a 409; the player shows the paused picture
   until sheets exist.
 - **Giving way** (Codex round 2): a completion run (only those; the first-play fallback and asked-for runs keep the
@@ -287,7 +290,7 @@ preparation; `recordingPost.mts`: compression, break detection; `recordingJobs.m
   nothing more is evicted, nothing is published, no try is spent and it stays wanted.
 - **Admission**: never while a capture runs (an ask then is a 503 `busy`). Resolving `/:id/playback` (the fallback for
   older recordings) starts a run 60 s later (the first pictures of playback are not contended), and only if no capture,
-  preparation, compression or break detection runs then; otherwise the next ask starts it. A queued run keeps its mode (automatic or asked for; an ask
+  preparation or break detection runs then; otherwise the next ask starts it. A queued run keeps its mode (automatic or asked for; an ask
   joining an automatic one, or a manifest ask answered "preparing" while it waits, makes it asked for), and admission is
   checked again when it leaves the queue, before it makes room in the budget (so a refused run removes no cached
   previews), and right before each child (ffprobe, ffmpeg): an asked-for one refused then ends retryable (the next ask is a 503 `busy`), an
@@ -313,13 +316,13 @@ Durable facts from the 22–26 Oct repair batches (0227–0280):
   kept original from 0227–0242 is claimed only by its bytes (segments still in appdata), else re-published under its
   own name, or (segments gone) left in place and logged (0256). A deletion retires the recording before it awaits, and
   every publication (MP4, kept original, fallback .ts, share move) removes its own output if it is no longer owned (0257);
-  `recordingOwners` holds that retirement for every job, including the native remux, preparation and compression (0261),
+  `recordingOwners` holds that retirement for every job, including the native remux and preparation (0261),
   and every step writing a file for a recording runs as one of its writers: a deletion stops them (ffmpeg killed, a stream
   destroyed, a copy awaited) and waits until each has removed what it made, before it removes the files and the row (0264),
   at most 30 s (0270). Every file a writer makes has a name of its own and is journalled in `recording_cleanup` until it
   is published or removed; the start-up sweep removes what a crash or an abandoned writer left (0273).
   A recording's MP4 is published with `link()`, never by rename over an existing name. The later jobs (remux for native playback, adopting the
-  MP4, compression) also go through shareFs, with `rename()` into place. That rename runs inside the job's writer (a
+  MP4) also go through shareFs, with `rename()` into place. That rename runs inside the job's writer (a
   deletion waits for it): its final name is journalled with the file's identity before it, ownership is asked again after
   it, and a rename that misses its deadline keeps the writer until it can no longer land. A call the share does not answer
   deletes nothing and leaves the job pending for a later pass, which first takes back what the missed call may have left.

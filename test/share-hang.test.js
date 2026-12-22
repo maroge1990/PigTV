@@ -471,7 +471,7 @@ test('#141: start-up clean-up of interrupted compressions and old MP4s goes thro
         assert.equal(real(() => fs.existsSync(`${target}.partial`)), false);
         assert.equal(real(() => fs.existsSync(native)), false, 'the old MP4 is gone');
         assert.equal(recordings.getById(old.id).native_status, 'pending', 'and it is prepared again');
-        assert.equal(recordings.getById(squash.id).compress_status, 'pending');
+        assert.equal(recordings.getById(squash.id).compress_status, null, 'waiting for nothing: compression was removed');
     } finally {
         sql.prepare(`UPDATE recordings SET compress_status = NULL, native_status = NULL WHERE id IN (?, ?)`).run(squash.id, old.id);
         await db.settings.update({ recordingsPath });
@@ -766,7 +766,7 @@ test('#287: an ffmpeg job on a local file is never stopped because the share is 
     const stop = new AbortController();
     try {
         await assert.rejects(() => shareFs.stat(out), { code: 'SHARE_UNRESPONSIVE' });
-        // Compression and preparation pass no size check: a growing local file keeps it running past two stall windows.
+        // Preparation passes no size check: a growing local file keeps it running past two stall windows.
         const run = media.runFfmpegCollectingTail(['-i', 'http://provider.invalid/ff.ts', out], { watchFile: out, stallMs: 1000, signal: stop.signal });
         await new Promise(r => setTimeout(r, 3500));
         stop.abort();
@@ -1125,7 +1125,7 @@ test('#287: take-back leaves alone a partial that a writer of the recording name
     shareFs.reset();
     const taking = owners.takeBack(id, () => slow);
     await asking;
-    // Meanwhile a writer of the same recording (a compression, say) names and makes its partial.
+    // Meanwhile a writer of the same recording (a remux, say) names and makes its partial.
     const partial = owners.partialFor(path.join(foxFooty, 'Compressing.mp4'));
     let done;
     const writing = owners.write(id, async (signal, made) => {
@@ -1266,7 +1266,7 @@ test('#287: a withdraw while the share fails fast leaves no mark: once the share
     assert.deepEqual(journalOf(900016), []);
 });
 
-// ---- the rest of the post-capture pipeline: compression, preparation, the remux, the playback poll, the settings check ----
+// ---- the rest of the post-capture pipeline: preparation, the remux, the playback poll, the settings check ----
 
 /** A finished recording with a 20 kB .mkv beside the others in `dirPath` (bigger than the stand-in ffmpeg's 5 kB result). */
 function postRecording(dirPath, name) {
@@ -1276,25 +1276,19 @@ function postRecording(dirPath, name) {
 }
 const sqlDb = () => load('db/sqlite').getDb();
 
-test('compression, preparation, the remux and the playback poll make no synchronous call on the share', async () => {
+test('preparation, the remux and the playback poll make no synchronous call on the share', async () => {
     const { recordings } = load('db/recordingsDb.mts');
     const media = load('services/recordingMedia.mts');
     hangMs = 400;
     try {
-        const kept = postRecording(slowRecordings, 'Squeezed kept');
-        const replaced = postRecording(slowRecordings, 'Squeezed replaced');
+        const kept = postRecording(slowRecordings, 'Squeezed kept'); // compressed before that was removed, its original kept
+        real(() => fs.writeFileSync(media.compressionTargetPath(kept.file_path), 'compressed'));
+        sqlDb().prepare(`UPDATE recordings SET compress_status = 'done' WHERE id = ?`).run(kept.id);
         const prepared = postRecording(slowRecordings, 'Prepared');
         const played = postRecording(slowRecordings, 'Played');
         blocked.length = 0;
         const { worst } = await loopFreeze(async () => {
-            await engine._compressRecording(kept, { postRecordKeepOriginal: true });
-            assert.equal(recordings.getById(kept.id).compress_status, 'done');
             assert.deepEqual(await engine.pollNativePlayback(recordings.getById(kept.id)), { state: 'ready' }, 'served from the compressed file');
-
-            await engine._compressRecording(replaced, { postRecordKeepOriginal: false });
-            const after = recordings.getById(replaced.id);
-            assert.equal(after.compress_status, 'done');
-            assert.equal(after.file_path, media.compressionTargetPath(replaced.file_path));
 
             await engine._prepareRecording(prepared);
             const ready = recordings.getById(prepared.id);
@@ -1308,24 +1302,20 @@ test('compression, preparation, the remux and the playback poll make no synchron
         assert.deepEqual([...blocked], [], 'no synchronous call on the share');
         assert.ok(worst() < 300, `the event loop stalled for ${worst()} ms`);
         real(() => {
-            assert.equal(fs.existsSync(replaced.file_path), false, 'the original it replaced is gone');
-            assert.equal(fs.existsSync(prepared.file_path), false, 'and the .mkv the MP4 replaced');
+            assert.equal(fs.existsSync(prepared.file_path), false, 'the .mkv the MP4 replaced is gone');
             assert.equal(fs.existsSync(kept.file_path), true, 'a kept original stays');
-            assert.equal(fs.existsSync(media.compressionTargetPath(replaced.file_path)), true);
         });
     } finally {
         hangMs = 3000;
     }
 });
 
-test('with the share hung, compression, preparation, the remux and the poll end within the deadline and delete nothing', async () => {
-    const media = load('services/recordingMedia.mts');
+test('with the share hung, preparation, the remux and the poll end within the deadline and delete nothing', async () => {
     const { recordings } = load('db/recordingsDb.mts');
     hangMs = 400;
     shareFs.reset();
     shareFs.tuning.timeoutMs = 600;
     try {
-        const squeeze = postRecording(recordingsPath, 'Hung squeeze');
         const prep = postRecording(recordingsPath, 'Hung prepare');
         const play = postRecording(recordingsPath, 'Hung play');
         const poll = postRecording(recordingsPath, 'Hung poll');
@@ -1334,10 +1324,7 @@ test('with the share hung, compression, preparation, the remux and the poll end 
         const timed = async (work) => { const began = Date.now(); const out = await work(); return { out, ms: Date.now() - began }; };
         const { worst } = await loopFreeze(async () => {
             shareFs.reset();
-            let t = await timed(() => assert.rejects(() => engine._compressRecording(squeeze, { postRecordKeepOriginal: false }), { code: 'SHARE_UNRESPONSIVE' }));
-            assert.ok(t.ms < 3000, `compression ended in ${t.ms} ms`);
-            shareFs.reset();
-            t = await timed(() => engine._prepareRecording(prep));
+            let t = await timed(() => engine._prepareRecording(prep));
             assert.ok(t.ms < 3000, `preparation ended in ${t.ms} ms`);
             const row = recordings.getById(prep.id);
             assert.equal(row.native_status, 'pending', 'and is tried again later');
@@ -1353,9 +1340,7 @@ test('with the share hung, compression, preparation, the remux and the poll end 
         });
         assert.deepEqual([...blocked], [], 'no synchronous call on the share');
         assert.ok(worst() < 300, `the event loop stalled for ${worst()} ms`);
-        real(() => { for (const r of [squeeze, prep, play, poll]) assert.equal(fs.existsSync(r.file_path), true, `${path.basename(r.file_path)} is still there`); });
-        assert.equal(recordings.getById(squeeze.id).file_path, squeeze.file_path);
-        void media;
+        real(() => { for (const r of [prep, play, poll]) assert.equal(fs.existsSync(r.file_path), true, `${path.basename(r.file_path)} is still there`); });
     } finally {
         shareFs.reset();
         shareFs.tuning.timeoutMs = 1500;
@@ -1373,14 +1358,10 @@ test('a rename the share does not answer leaves the original and the row alone; 
     shareFs._spawner.fork = helpers.fork;
     hangMs = 400;
     try {
-        const squeeze = postRecording(slowRecordings, 'Late squeeze');
         const prep = postRecording(slowRecordings, 'Late prepare');
         const play = postRecording(slowRecordings, 'Late play');
         blocked.length = 0;
         const { worst } = await loopFreeze(async () => {
-            await assert.rejects(() => engine._compressRecording(squeeze, { postRecordKeepOriginal: false }), { code: 'SHARE_UNRESPONSIVE' });
-            assert.equal(recordings.getById(squeeze.id).file_path, squeeze.file_path, 'the row still has the original');
-            assert.notEqual(recordings.getById(squeeze.id).compress_status, 'done');
             await engine._prepareRecording(prep);
             assert.equal(recordings.getById(prep.id).native_status, 'pending');
             assert.equal(recordings.getById(prep.id).file_path, prep.file_path);
@@ -1388,7 +1369,7 @@ test('a rename the share does not answer leaves the original and the row alone; 
         });
         assert.deepEqual([...blocked], [], 'no synchronous call on the share');
         assert.ok(worst() < 300, `the event loop stalled for ${worst()} ms`);
-        real(() => { for (const r of [squeeze, prep, play]) assert.equal(fs.existsSync(r.file_path), true, `${path.basename(r.file_path)} was not deleted`); });
+        real(() => { for (const r of [prep, play]) assert.equal(fs.existsSync(r.file_path), true, `${path.basename(r.file_path)} was not deleted`); });
         // The share answers again: the renames it held land late. The next pass finds a whole MP4 where it was going.
         helpers.release();
         shareFs._spawner.fork = realFork;
@@ -1469,11 +1450,10 @@ function leftOf(rec, name) {
     };
 }
 
-/** The three jobs that publish by rename, each started on `rec`, and which rename is theirs (the file it moves). */
+/** The two jobs that publish by rename, each started on `rec`, and which rename is theirs (the file it moves). */
 const renameJobs = {
     remux: { run: (rec) => engine.ensureNativePlayback(rec), from: (rec, file) => file.startsWith(load('services/recordingMedia.mts').nativePlaybackTargetPath(rec.file_path) + '.') },
-    adopt: { run: (rec) => engine._prepareRecording(rec), from: (rec, file) => file === load('services/recordingMedia.mts').nativePlaybackTargetPath(rec.file_path) },
-    compress: { run: (rec) => engine._compressRecording(rec, { postRecordKeepOriginal: false }), from: (rec, file) => file.startsWith(load('services/recordingMedia.mts').compressionTargetPath(rec.file_path) + '.') }
+    adopt: { run: (rec) => engine._prepareRecording(rec), from: (rec, file) => file === load('services/recordingMedia.mts').nativePlaybackTargetPath(rec.file_path) }
 };
 
 for (const [job, { run, from }] of Object.entries(renameJobs)) {
@@ -1535,50 +1515,6 @@ for (const [job, { run, from }] of Object.entries(renameJobs)) {
         }
     });
 }
-
-test('a compression whose rename misses its deadline is pending again, and a later pass completes it with no copy left over', async () => {
-    const { recordings } = load('db/recordingsDb.mts');
-    const media = load('services/recordingMedia.mts');
-    const rec = postRecording(slowRecordings, 'Squeeze retried');
-    const others = sqlDb().prepare(`SELECT id FROM recordings WHERE compress_status = 'pending' AND id != ?`).all(rec.id).map(r => r.id);
-    for (const id of others) sqlDb().prepare(`UPDATE recordings SET compress_status = NULL WHERE id = ?`).run(id);
-    sqlDb().prepare(`UPDATE recordings SET compress_status = 'pending' WHERE id = ?`).run(rec.id);
-    const kept = (await db.settings.get()).postRecordKeepOriginal;
-    await db.settings.update({ postRecordKeepOriginal: false });
-    const output = media.compressionTargetPath(rec.file_path);
-    const helpers = stallingHelpers((op, file) => op === 'rename' && file.startsWith(output + '.'));
-    const realFork = shareFs._spawner.fork;
-    shareFs.reset();
-    shareFs.tuning.timeoutMs = 1000;
-    shareFs._spawner.fork = helpers.fork;
-    try {
-        await engine.processCompressionQueue();
-        assert.equal(helpers.heldCount(), 1, 'the rename missed its deadline');
-        let row = recordings.getById(rec.id);
-        assert.equal(row.compress_status, 'pending', 'tried again later, not failed');
-        assert.match(row.compress_error || '', /did not answer/);
-        assert.equal(row.file_path, rec.file_path);
-        helpers.release(); // the rename lands late: a full-size copy beside the original
-        assert.equal(real(() => fs.existsSync(output)), true, 'the late rename landed');
-        shareFs._spawner.fork = realFork;
-        shareFs.reset();
-        shareFs.tuning.timeoutMs = 1500;
-        await engine.processCompressionQueue();
-        row = recordings.getById(rec.id);
-        assert.equal(row.compress_status, 'done');
-        assert.equal(row.file_path, output);
-        assert.deepEqual(real(() => fs.readdirSync(slowRecordings)).filter(n => n.startsWith('Squeeze retried.')), ['Squeeze retried.compressed.mp4'],
-            'the original replaced, and no other copy or partial left');
-        assert.ok(await until(() => journalOf(rec.id).length === 0, 3000), `journal: ${JSON.stringify(journalOf(rec.id))}`);
-    } finally {
-        helpers.release();
-        shareFs._spawner.fork = realFork;
-        shareFs.reset();
-        shareFs.tuning.timeoutMs = 1500;
-        for (const id of others) sqlDb().prepare(`UPDATE recordings SET compress_status = 'pending' WHERE id = ?`).run(id);
-        await db.settings.update({ postRecordKeepOriginal: kept });
-    }
-});
 
 test('preparation stays pending through more deadline misses than its attempts, each pass bounded; then it completes', async () => {
     const { recordings } = load('db/recordingsDb.mts');

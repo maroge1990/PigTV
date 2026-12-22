@@ -1,5 +1,5 @@
 /**
- * Settings › Recording: storage, scheduling, commercial breaks, compression and the notification webhook.
+ * Settings › Recording: storage, scheduling, commercial breaks and the notification webhook.
  * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
  */
 Object.assign(SettingsPage.prototype, {
@@ -56,9 +56,6 @@ Object.assign(SettingsPage.prototype, {
             document.getElementById('dvr-setting-max').value = s.maxConcurrentRecordings ?? 1;
             document.getElementById('dvr-setting-prompt-timeout').value = s.recordingPromptTimeoutMin ?? 3;
             document.getElementById('dvr-setting-minfree').value = s.minFreeSpaceGB ?? 10;
-            document.getElementById('dvr-setting-codec').value = s.postRecordCodec || 'h264';
-            document.getElementById('dvr-setting-bitrate').value = s.postRecordBitrateKbps ?? 3000;
-            document.getElementById('dvr-setting-keep-original').checked = s.postRecordKeepOriginal === true;
             document.getElementById('dvr-setting-addetect').checked = s.adDetectionEnabled === true;
             document.getElementById('dvr-setting-adautoskip').checked = s.adAutoSkip === true;
             const notifyUrl = document.getElementById('notify-url');
@@ -76,7 +73,7 @@ Object.assign(SettingsPage.prototype, {
         const status = document.getElementById('dvr-settings-status');
         const numbers = {};
         for (const [key, id] of [['defaultPreBufferMin', 'dvr-setting-pre'], ['defaultPostBufferMin', 'dvr-setting-post'], ['maxConcurrentRecordings', 'dvr-setting-max'],
-            ['recordingPromptTimeoutMin', 'dvr-setting-prompt-timeout'], ['minFreeSpaceGB', 'dvr-setting-minfree'], ['postRecordBitrateKbps', 'dvr-setting-bitrate']]) {
+            ['recordingPromptTimeoutMin', 'dvr-setting-prompt-timeout'], ['minFreeSpaceGB', 'dvr-setting-minfree']]) {
             numbers[key] = UI.readWholeNumber(document.getElementById(id));
         }
         if (Object.values(numbers).some(v => v === null)) {
@@ -88,8 +85,6 @@ Object.assign(SettingsPage.prototype, {
             await API.settings.update({
                 recordingsPath: document.getElementById('dvr-setting-path').value.trim() || '/app/recordings',
                 ...numbers,
-                postRecordCodec: document.getElementById('dvr-setting-codec').value,
-                postRecordKeepOriginal: document.getElementById('dvr-setting-keep-original').checked,
                 adDetectionEnabled: document.getElementById('dvr-setting-addetect').checked,
                 adAutoSkip: document.getElementById('dvr-setting-adautoskip').checked
             });

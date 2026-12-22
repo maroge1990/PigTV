@@ -362,14 +362,14 @@ test('admission is checked again when a run leaves the queue: a capture (or, for
         await until(() => starts().length === 3, 'c started');
         thumbs.kick(recordings.getById(d.id));
         await wait(100);
-        jobs.compressing = 999999;
+        jobs.detecting = 999999;
         await readyAnswer(c.id);
         await wait(300);
         assert.equal(starts().length, 3, 'd was not started during post-processing');
         assert.equal(fs.existsSync(path.join(ROOT, `rec-${d.id}`)), false);
         assert.equal((await get(`/api/recordings/${d.id}/thumbnails`)).status, 202, 'the next ask starts it');
         await readyAnswer(d.id);
-    } finally { jobs.capturing = capturing; jobs.compressing = null; }
+    } finally { jobs.capturing = capturing; jobs.detecting = null; }
 });
 
 test('admission is checked again right before ffmpeg: a capture begun while the source was read stops the run', async () => {
@@ -431,11 +431,11 @@ test('an ask for a queued playback run makes it an asked-for one: post-processin
         thumbs.kick(recordings.getById(d.id)); // automatic, queued behind c
         await wait(100);
         assert.equal((await get(`/api/recordings/${d.id}/thumbnails`)).status, 202, 'preparing: the client asked for it');
-        jobs.compressing = 999999;
+        jobs.detecting = 999999;
         await readyAnswer(c.id);
         await until(() => starts().length === 2, 'd started although post-processing runs', 3000);
         await readyAnswer(d.id);
-    } finally { jobs.compressing = null; }
+    } finally { jobs.detecting = null; }
 });
 
 test('deleting a recording while its thumbnails are made kills the run and leaves no folder', async () => {
@@ -646,14 +646,14 @@ test('resolving playback starts the thumbnails after a delay, and never while a 
     } finally { jobs.capturing = capturing; }
 
     try {
-        jobs.compressing = 999999;
+        jobs.detecting = 999999;
         const t = makeRecording();
         assert.equal((await get(`/api/recordings/${t.id}/playback`)).status, 200);
         await wait(1000);
         assert.equal(starts().length, 1, 'not automatically while post-processing runs');
         assert.equal((await get(`/api/recordings/${t.id}/thumbnails`)).status, 202, 'an explicit ask may');
         await readyAnswer(t.id);
-    } finally { jobs.compressing = null; }
+    } finally { jobs.detecting = null; }
 });
 
 /** The 10x10 cells of a sheet that hold a picture (testsrc is bright; tile's padding is black). */
@@ -980,11 +980,11 @@ test('a recording completing while post-processing runs (its own or any) gets it
     recordings.finish(r.id, { status: 'completed', ended_at: Date.now(), file_size_bytes: 9, duration_sec: 3600 });
     const db = sqlite.getDb();
     try {
-        db.prepare("UPDATE recordings SET compress_status = 'pending' WHERE id = ?").run(r.id);
+        db.prepare("UPDATE recordings SET native_status = 'preparing' WHERE id = ?").run(r.id);
         thumbs.processCompleted();
         await wait(300);
-        assert.equal(starts().length, 0, 'not before its own compression');
-        db.prepare("UPDATE recordings SET compress_status = 'done' WHERE id = ?").run(r.id);
+        assert.equal(starts().length, 0, 'not before its own preparation');
+        db.prepare("UPDATE recordings SET native_status = NULL WHERE id = ?").run(r.id);
         jobs.detecting = 999999;
         thumbs.processCompleted();
         await wait(300);
@@ -1039,14 +1039,14 @@ test('completion runs: a tick looks at a bounded number of wanted recordings, wa
     const waiting = [];
     for (let i = 0; i < thumbs.tuning.autoScanMax + 2; i++) {
         const r = await wantedRecording();
-        sqlite.getDb().prepare("UPDATE recordings SET compress_status = 'pending' WHERE id = ?").run(r.id);
+        sqlite.getDb().prepare("UPDATE recordings SET native_status = 'preparing' WHERE id = ?").run(r.id);
         waiting.push(r);
     }
     const ready = await wantedRecording();
     assert.equal(await thumbs.processCompleted(), null, 'only the first few are looked at in one tick');
     assert.equal(await thumbs.processCompleted(), ready.id, 'the next tick reaches the rest');
     await until(() => fs.existsSync(path.join(ROOT, `rec-${ready.id}`, 'manifest.json')), 'made');
-    for (const r of waiting) sqlite.getDb().prepare("UPDATE recordings SET compress_status = 'done' WHERE id = ?").run(r.id);
+    for (const r of waiting) sqlite.getDb().prepare("UPDATE recordings SET native_status = NULL WHERE id = ?").run(r.id);
 });
 
 test('completion runs: a minute after the recording ended, never beside a recording in progress or a schedule due soon', async () => {

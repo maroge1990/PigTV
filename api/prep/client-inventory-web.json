@@ -1,6 +1,6 @@
 {
   "generatedBy": "api/prep/web-inventory.js",
-  "count": 117,
+  "count": 116,
   "requests": [
     {
       "method": "GET",
@@ -76,7 +76,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:289"
+        "public/js/api.js:288"
       ]
     },
     {
@@ -87,7 +87,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:288"
+        "public/js/api.js:287"
       ]
     },
     {
@@ -98,7 +98,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:286"
+        "public/js/api.js:285"
       ]
     },
     {
@@ -109,7 +109,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:287"
+        "public/js/api.js:286"
       ]
     },
     {
@@ -597,17 +597,6 @@
     },
     {
       "method": "POST",
-      "path": "/api/recordings/{p}/compress",
-      "queries": [],
-      "kinds": [
-        "API.request"
-      ],
-      "sites": [
-        "public/js/api.js:254"
-      ]
-    },
-    {
-      "method": "POST",
       "path": "/api/recordings/{p}/detect-ads",
       "queries": [],
       "kinds": [
@@ -625,7 +614,7 @@
         "literal"
       ],
       "sites": [
-        "public/js/api.js:281"
+        "public/js/api.js:280"
       ]
     },
     {
@@ -636,7 +625,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:255"
+        "public/js/api.js:254"
       ]
     },
     {
@@ -649,7 +638,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:278"
+        "public/js/api.js:277"
       ]
     },
     {
@@ -660,7 +649,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:267"
+        "public/js/api.js:266"
       ]
     },
     {
@@ -671,7 +660,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:268"
+        "public/js/api.js:267"
       ]
     },
     {
@@ -682,7 +671,7 @@
         "media-url"
       ],
       "sites": [
-        "public/js/api.js:280"
+        "public/js/api.js:279"
       ]
     },
     {
@@ -693,7 +682,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:279"
+        "public/js/api.js:278"
       ]
     },
     {
@@ -704,7 +693,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:276"
+        "public/js/api.js:275"
       ]
     },
     {
@@ -726,7 +715,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:275",
+        "public/js/api.js:274",
         "public/js/pages/SportSettings.js:344",
         "public/js/pages/SportSettings.js:486"
       ]
@@ -739,7 +728,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:274",
+        "public/js/api.js:273",
         "public/js/pages/SportSettings.js:327",
         "public/js/pages/SportSettings.js:439",
         "public/js/pages/SportSettings.js:475"
@@ -753,7 +742,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:272",
+        "public/js/api.js:271",
         "public/js/pages/SportSettings.js:199"
       ]
     },
@@ -765,7 +754,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:273",
+        "public/js/api.js:272",
         "public/js/pages/SportSettings.js:475"
       ]
     },
@@ -777,7 +766,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:259",
+        "public/js/api.js:258",
         "public/js/components/EpgGuide.js:1199",
         "public/js/pages/SportsPage.js:1622"
       ]
@@ -790,7 +779,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:263"
+        "public/js/api.js:262"
       ]
     },
     {
@@ -852,7 +841,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:270",
+        "public/js/api.js:269",
         "public/js/pages/SportsPage.js:691"
       ]
     },

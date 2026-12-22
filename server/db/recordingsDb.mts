@@ -131,7 +131,7 @@ function initSchema() {
         );
     `);
 
-    // Migrations for databases created before compression existed.
+    // Migrations for databases created before these columns existed (compress_*: read for recordings compressed before that was removed).
     for (const col of [
         'compress_status TEXT',      // null|pending|running|done|failed|skipped
         'original_size_bytes INTEGER',
@@ -686,27 +686,6 @@ const recordings = {
             .run(Math.max(0, Math.round(missedStartMs)), id);
     },
 
-    setCompressStatus(id: number, status: string, extra: { error?: string | null; originalSize?: number | null; fileSize?: number | null; filePath?: string | null } = {}): void {
-        const db = getDb();
-        initSchema();
-        db.prepare(`
-            UPDATE recordings
-            SET compress_status = ?,
-                compress_error = COALESCE(?, compress_error),
-                original_size_bytes = COALESCE(?, original_size_bytes),
-                file_size_bytes = COALESCE(?, file_size_bytes),
-                file_path = COALESCE(?, file_path)
-            WHERE id = ?
-        `).run(
-            status,
-            extra.error ?? null,
-            extra.originalSize ?? null,
-            extra.fileSize ?? null,
-            extra.filePath ?? null,
-            id
-        );
-    },
-
     /**
      * 0192 (audit R06). `attempt` counts a fresh try; `error` is replaced, not kept,
      * so a recording that succeeds on its second attempt stops showing the first's.
@@ -784,27 +763,17 @@ const recordings = {
     },
 
     /**
-     * After a restart nothing is preparing or compressing any more: put what was
-     * mid-way back in the queue. Returns the rows whose compression was cut short,
-     * so the caller can clear away what that encode left behind.
+     * After a restart nothing is preparing any more: what was mid-way goes back in the queue. Compression was removed
+     * (22 Dec 2026): a row an older version left waiting or mid-way is no longer waiting for anything. Returns the rows
+     * whose compression was cut short, so the caller can clear away what that encode left behind.
      */
     requeueInterrupted(): RecordingRow[] {
         const db = getDb();
         initSchema();
         const compressing = db.prepare<unknown[], RecordingRow>(`SELECT * FROM recordings WHERE compress_status = 'running'`).all();
-        db.prepare(`UPDATE recordings SET compress_status = 'pending' WHERE compress_status = 'running'`).run();
+        db.prepare(`UPDATE recordings SET compress_status = NULL WHERE compress_status IN ('pending', 'running')`).run();
         db.prepare(`UPDATE recordings SET native_status = 'pending' WHERE native_status = 'preparing'`).run();
         return compressing;
-    },
-
-    findPendingCompression(): RecordingRow[] {
-        const db = getDb();
-        initSchema();
-        return db.prepare<unknown[], RecordingRow>(`
-            SELECT * FROM recordings
-            WHERE status = 'completed' AND compress_status = 'pending'
-            ORDER BY ended_at ASC
-        `).all();
     },
 
     create(data: NewRecording): RecordingRow {

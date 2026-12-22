@@ -10,6 +10,8 @@
  * every web play. The web's now-playing overlay shows for 5 s and the last volume is always remembered
  * (`overlayDuration`, `defaultVolume`, `rememberVolume`). Comskip always uses its bundled tuning (`comskipIniPath`,
  * which nothing could set).
+ * Compressing a recording was removed on 22 Dec 2026 (Mark): `postRecordCodec`, `postRecordBitrateKbps`,
+ * `postRecordKeepOriginal`.
  */
 const RETIRED: readonly string[] = Object.freeze(['autoPlayNextEpisode', 'autoTranscode', 'forceProxy', 'forceRemux', 'forceTranscode',
     'forceVideoTranscode', 'probeCacheTTL', 'requireStreamAuth', 'seriesProbeCacheDays', 'showMovies', 'showSeries',
@@ -17,5 +19,6 @@ const RETIRED: readonly string[] = Object.freeze(['autoPlayNextEpisode', 'autoTr
     // #322
     'maxResolution', 'quality', 'audioMixPreset', 'upscaleEnabled', 'upscaleMethod', 'upscaleTarget',
     'overlayDuration', 'defaultVolume', 'rememberVolume',
-    'comskipIniPath']);
+    'comskipIniPath',
+    'postRecordCodec', 'postRecordBitrateKbps', 'postRecordKeepOriginal']);
 export default RETIRED;

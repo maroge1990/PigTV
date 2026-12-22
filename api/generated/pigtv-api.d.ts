@@ -927,23 +927,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/recordings/{id}/compress": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Queue compression of a finished recording */
-        post: operations["postRecordingsCompress"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/recordings/{id}/detect-ads": {
         parameters: {
             query?: never;
@@ -5183,36 +5166,6 @@ export interface operations {
             };
             401: components["responses"]["EitherUnauthorized"];
             404: components["responses"]["Error"];
-            500: components["responses"]["Error"];
-        };
-    };
-    postRecordingsCompress: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        success: boolean;
-                        queued?: boolean;
-                    };
-                };
-            };
-            400: components["responses"]["Error"];
-            401: components["responses"]["EitherUnauthorized"];
-            404: components["responses"]["Error"];
-            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };

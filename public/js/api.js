@@ -251,7 +251,6 @@ const API = {
         getScheduledWithRecent: () => API.request('GET', '/recordings/scheduled?include=recent'),
         getActive: () => API.request('GET', '/recordings/active'),
         detectAds: (id) => API.request('POST', `/recordings/${id}/detect-ads`), // #62: find (or find again) commercial breaks
-        compress: (id) => API.request('POST', `/recordings/${id}/compress`),
         getMarkers: (id) => API.request('GET', `/recordings/${id}/markers`),
         // #417 (C-M "Cancel only"): cancels or stops an upcoming/running schedule and never deletes. One that failed or
         // was missed meanwhile (an Undo's 10 s) answers 409 `ended`, unknown 410 `gone`: nothing to cancel

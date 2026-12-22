@@ -47,7 +47,6 @@ const ROWS = [
     { file: 'index.html', bre: 'favicon-dark.ico', why: '0021: PigTV rebrand + recording fix: dark favicon fallback' },
     { file: 'index.html', bre: 'js/theme.js', why: '0022: HE-AAC, categories, themes, compression: theme loaded early' },
     { file: 'index.html', text: 'setting-theme', why: '0022: HE-AAC, categories, themes, compression: theme selector' },
-    { file: 'index.html', text: 'dvr-setting-bitrate', why: '0022: HE-AAC, categories, themes, compression: compression tuning UI' },
     { file: 'index.html', text: 'pair-code', why: '0027: devices, library, history: pairing UI' },
     { file: 'index.html', text: 'dvr-setting-addetect', why: '0032: ad detection: detection setting' },
     { file: 'index.html', text: 'version-badge', why: '0048: Build identity surfaced: badge markup present in the header' },
@@ -88,7 +87,6 @@ const ROWS = [
 
     // public/js/api.js
     { file: 'js/api.js', text: 'killAllSessions', why: '0017: settings reorganisation: transcode api group' },
-    { file: 'js/api.js', text: 'compress:', why: '0023: light theme fix + manual compress: compress api method' },
     { file: 'js/api.js', text: 'withStreamToken', why: '0038: web client sends stream auth tokens: shared token helper exists' },
     { file: 'js/api.js', text: 'authFetch(url, options = {})', why: '0038: web client sends stream auth tokens: authenticated fetch helper for transcode management calls (#64: API.authFetch, the one way)' },
     { file: 'js/api.js', bre: 'streamUrl: (id) => API.withStreamToken', why: '0045: native recording playback contract: web client sends token on recording stream URL' },
@@ -190,9 +188,9 @@ const ROWS = [
     { file: 'js/pages/ProvidersSettings.js', bre: 'these count as one connection. Check this provider\'s settings.', why: '0181: the same account is one connection pool (P10): Settings -> Providers warns' },
 
     // public/js/pages/RecordingsPage.js
-    { file: 'js/pages/RecordingsPage.js', text: 'startCompressionWatch', why: '0023: light theme fix + manual compress: compression polling' },
+    { file: 'js/pages/RecordingsPage.js', text: 'startBreaksWatch', why: '0023: light theme fix + manual compress: compression polling' },
     { file: 'js/pages/RecordingsPage.js', bre: 'this.recordings = items', why: '0023: light theme fix + manual compress: recordings list stored' },
-    { file: 'js/pages/RecordingsPage.js', text: 'resumeCompressionWatchIfNeeded', why: '0025: CQP fallback + status: resumes watching' },
+    { file: 'js/pages/RecordingsPage.js', text: 'resumeBreaksWatchIfNeeded', why: '0025: CQP fallback + status: resumes watching' },
     { file: 'js/pages/RecordingsPage.js', bre: 'recordingsList.offsetParent', why: '0025: CQP fallback + status: pauses when off screen' },
     { file: 'js/pages/RecordingsPage.js', text: 'attachAdSkipping', why: '0032: ad detection: player skip support' },
     { file: 'js/pages/RecordingsPage.js', text: 'waiting: \'Waiting for viewer\'', why: '0082: a recording waiting for a viewer is listed, cancellable and not duplicated: the web page labels it instead of showing the raw status' },

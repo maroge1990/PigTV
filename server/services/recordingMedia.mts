@@ -211,20 +211,15 @@ function nativePlaybackTargetPath(originalPath: string): string {
 
 /**
  * A file already in native-compatible shape, if one exists, without doing
- * any work. Two cases already produce one: compression itself outputs an
- * MP4 (H.264/HEVC + AAC, +faststart) and, when "keep original" is off,
- * rec.file_path is updated to point straight at it. When "keep original" is
- * on, the compressed file exists on disk but rec.file_path still points at
- * the .mkv it was compressed from — checked for here so that setting
- * doesn't cause a redundant second remux of the same content.
+ * any work: the recording itself as an MP4, or the MP4 the removed
+ * compression left beside an .mkv ("keep original"), whose row still
+ * points at the .mkv.
  */
 async function readyNativePlaybackPath(rec: RecordingRow): Promise<string | null> {
     const original = rec.file_path;
     if (path.extname(original).toLowerCase() === '.mp4') return original;
 
-    // 0192 (audit R08): only once compression has finished and verified it. The
-    // encode now writes under a temporary name, but a file left in place by an
-    // older version's interrupted encode must not be served either.
+    // 0192 (audit R08): only one that was finished and verified, never what an interrupted encode left.
     const compressed = compressionTargetPath(original);
     if (rec.compress_status === 'done' && await ioFor(compressed).exists(compressed)) return compressed;
 
@@ -728,8 +723,7 @@ async function prepareRecording(rec: RecordingRow): Promise<void> {
             prepared = await ensureNativePlayback(rec);
         }
         if (!owners.owned(rec.id)) return; // R5-D1: deleted meanwhile (the deletion removed its files)
-        // Compression already made a playable MP4 beside it ("keep original"): it is
-        // served from there and the original is compression's to keep.
+        // The removed compression left a playable MP4 beside it ("keep original"): it is served from there and both stay.
         if (prepared !== nativePlaybackTargetPath(original) && prepared !== leftover) {
             recordingsDb.setNativeStatus(rec.id, 'ready');
             recordingsDb.setNativeVersion(rec.id, NATIVE_VERSION);
@@ -780,7 +774,7 @@ async function processNativeQueue(now = Date.now()): Promise<void> {
     if (preparingNative || !prepareQueueOn) return; // another call started meanwhile
     const pending = recordingsDb.findPendingNative()
         // Never touch files another job is reading; it is picked up afterwards.
-        .filter(r => r.id !== jobs.compressing && r.id !== jobs.detecting)
+        .filter(r => r.id !== jobs.detecting)
         // Capture first: with a recording running only fresh ones go ahead.
         .filter(r => jobs.capturing() === 0 || (r.ended_at && now - r.ended_at < NATIVE_FRESH_MS));
     if (pending.length === 0) return;

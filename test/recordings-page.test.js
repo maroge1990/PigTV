@@ -239,9 +239,8 @@ test('#276: the reasons are written in the card, not only in a hover title', () 
     assert.match(cardOf(html, 5), /Partial:<\/b> missing the first 12 minutes/);
     assert.match(cardOf(html, 6), /Partial:<\/b> stopped before the programme ended/);
     assert.match(cardOf(html, 4), /The provider stopped sending the programme/);
-    assert.match(cardOf(html, 5), /Compression failed:<\/b> ffmpeg exited with code 1/);
     assert.match(cardOf(html, 5), /Break detection failed:<\/b> comskip crashed/);
-    for (const word of ['Completed', 'Failed', 'Partial', 'Compression failed', 'Break detection failed', 'Compressed', 'Watched']) {
+    for (const word of ['Completed', 'Failed', 'Partial', 'Break detection failed', 'Compressed', 'Watched']) {
         assert.match(html, new RegExp(`class="rec-tag[^"]*">[^<]*${word}<`), `${word} is a tag`);
     }
 });
@@ -287,7 +286,7 @@ test('#276: recordings but nothing scheduled: no Coming up box, one quiet line',
     assert.match(elements['recorded-count'].innerHTML, /<span class="pig-amount">2<\/span> programmes/);
 });
 
-test('#276: the "⋯" menu holds Download, Compress (when offered) and Delete; a failed recording has only Delete', () => {
+test('#276: the "⋯" menu holds Download, Find breaks and Delete; a failed recording has only Delete', () => {
     const elements = makeElements();
     const { context } = makeContext(elements, () => jsonResponse([]));
     const page = new context.RecordingsPage({});
@@ -297,9 +296,9 @@ test('#276: the "⋯" menu holds Download, Compress (when offered) and Delete; a
     assert.ok(!cardOf(html, 2).includes('data-action="delete"'), 'Delete is in the menu, not on the card');
     assert.ok(!cardOf(html, 2).includes('>Download<'), 'Download is in the menu');
     const labels = (id) => page.menuItems(id).map(i => `${i.label}${i.danger ? '!' : ''}${i.href ? '@' : ''}`).join(' ');
-    assert.equal(labels(2), 'Download@ Compress Find breaks Delete!');
-    assert.equal(labels(1), 'Download@ Find breaks Delete!', 'already compressed: no Compress');
-    assert.equal(labels(5), 'Download@ Compress Retry finding breaks Delete!', 'compression failed: offered again');
+    assert.equal(labels(2), 'Download@ Find breaks Delete!');
+    assert.equal(labels(1), 'Download@ Find breaks Delete!');
+    assert.equal(labels(5), 'Download@ Retry finding breaks Delete!', 'compressing was removed: an old failure of it is not shown or offered again');
     assert.match(page.menuItems(2)[0].href, /^\/api\/recordings\/2\/download/);
     assert.ok(!cardOf(html, 4).includes('data-action="play"'), 'a failed recording has no Play');
     assert.ok(!cardOf(html, 4).includes('data-action="more"'));

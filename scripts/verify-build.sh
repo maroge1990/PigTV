@@ -121,16 +121,7 @@ sys.exit(0 if light > root_end else 1)
 PYCHK
 [ $? -eq 0 ] || FAIL=1
 
-echo "=== 0024: compress helpers, EPG staleness, startup order ==="
-python3 - <<'PYCHK'
-import sys
-s = open('server/db/recordingsDb.mts').read()
-r = s.index('const recordings = {')
-ok = s.index('setCompressStatus') > r and s.index('findPendingCompression') > r
-print('  \u2713 compress helpers on recordings object' if ok else '  \u2717 MISSING: compress helpers on wrong object')
-sys.exit(0 if ok else 1)
-PYCHK
-[ $? -eq 0 ] || FAIL=1
+echo "=== 0024: EPG staleness, startup order ==="
 if grep -q "cache.get('epg'" server/services/syncService.mts; then
     echo "  \u2717 MISSING: still reads the phantom epg cache"; FAIL=1
 else
@@ -213,24 +204,16 @@ check Dockerfile "Comskip" "comskip built into image"
 check Dockerfile "comskip.ini" "tuning shipped"
 check docker/comskip.ini "detect_method" "tuning has detection methods"
 
-echo "=== compression is request-only ==="
+echo "=== break detection is automatic ==="
 python3 - <<'PYCHK'
 import re, sys
 # 0507: a recording is finished by recordingSegments.completed() (every recording is segmented).
 seg = open('server/services/recordingSegments.mts').read()
-src = open('server/services/recordingEngine.mts').read() + seg
 i = seg.index('function completed(')
 fin = seg[i:i+800]
-auto_compress = "setCompressStatus(rec.id, 'pending')" in fin
 auto_detect = "setAdDetectStatus(rec.id, 'pending')" in fin
-gated = 'postRecordCompress' in src
-ok = (not auto_compress) and auto_detect and (not gated)
-if ok:
-    print('  \u2713 compression waits to be asked; detection is automatic')
-else:
-    if auto_compress: print('  \u2717 MISSING: compression is still queued automatically')
-    if not auto_detect: print('  \u2717 MISSING: detection is no longer queued automatically')
-    if gated: print('  \u2717 MISSING: postRecordCompress gate still present')
+ok = auto_detect
+print('  \u2713 detection is queued for every finished recording' if ok else '  \u2717 MISSING: detection is no longer queued automatically')
 sys.exit(0 if ok else 1)
 PYCHK
 [ $? -eq 0 ] || FAIL=1
@@ -702,12 +685,8 @@ check docker-compose.yml "TZ=\${TZ:-UTC}" "compose passes TZ through (UTC fallba
 check_absent server/services/recordingEngine.mts "Chrome/123.0.0.0" "no hard-coded Chrome UA left in the recording engine"
 
 echo "=== 0062: Recording native playback (P1-2 server half) ==="
-# Both the remux and the HEVC compression output need the tag.
-if [ "$(cat server/services/recordingMedia.mts server/services/recordingPost.mts | grep -c "'-tag:v', 'hvc1'")" = "2" ]; then
-  echo "  ✓ hvc1 is applied to both the native remux and HEVC compression"
-else
-  echo "  ✗ MISSING: hvc1 must be applied in both buildNativeRemuxArgs and buildCompressArgs"; FAIL=1
-fi
+# The remux needs the tag.
+check server/services/recordingMedia.mts "'-tag:v', 'hvc1'" "hvc1 is applied to the native remux"
 
 echo "=== 0063: Body cap + rate limits (P2-7, partial) ==="
 check_absent server/index.js "50mb" "the 50 MB body limit is gone"
@@ -1165,7 +1144,7 @@ echo "=== 0192: recording codec probe reads ffprobe JSON (audit R02) ==="
 check_absent server/services/recordingEngine.mts "const \[type, name\] = line.split(',');" "never by CSV column position"
 check .github/workflows/test.yml "uses: ./.github/actions/setup-media-tools" "CI selects the pinned production media recipe, so real-media tests run"
 
-echo "=== 0193: recordings prepared ahead of Play; verified compression (audit R06, R08) ==="
+echo "=== 0193: recordings prepared ahead of Play (audit R06, R08) ==="
 check_absent server/services/recordingEngine.mts "const durationOk = !sourceDuration || !newDuration" "an unreadable length no longer passes verification"
 
 echo "=== 0194: recordings routes read files asynchronously (audit R09) ==="
