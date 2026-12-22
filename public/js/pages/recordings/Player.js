@@ -114,9 +114,11 @@ Object.assign(RecordingsPage.prototype, {
             hls.on(window.Hls.Events.ERROR, (event, data) => {
                 if (!data || !data.fatal) return;
                 // #514: the browser has no decoder for the sound (Dolby, copied as it is recorded): hls.js cannot play any of it.
-                // The type names the picture's codec too, so the browser is asked about the sound alone.
+                // The type names the picture's codec too, so the media source hls.js uses is asked about the sound alone.
                 const dolby = data.details === 'bufferAddCodecError' && /\b(ac-3|ec-3)\b/i.exec(data.mimeType || '');
-                if (dolby && window.MediaSource && !window.MediaSource.isTypeSupported(`audio/mp4; codecs="${dolby[0].toLowerCase()}"`)) {
+                let refused = false;
+                try { refused = Boolean(dolby) && window.Hls.getMediaSource().isTypeSupported(`audio/mp4; codecs="${dolby[0].toLowerCase()}"`) === false; } catch (e) { /* not known: the usual recovery */ }
+                if (refused) {
                     if (this._playerOverlay !== overlay) return;
                     this.teardownMedia(overlay);
                     this.playerStatus(overlay, 'error', { title: 'This browser can’t play this recording yet.', detail: 'Its Dolby sound can’t be played here while it records. Try again when it has finished, or watch it in the PigTV app.' }, { label: 'Try again', run: retry });

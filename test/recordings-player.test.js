@@ -283,6 +283,7 @@ test('#514: watching a recording in progress whose Dolby sound the browser canno
         static ErrorTypes = { MEDIA_ERROR: 'mediaError' };
         on(e, fn) { handlers[e] = fn; }
         loadSource() {} attachMedia() {} recoverMediaError() { recovered++; } destroy() {}
+        static getMediaSource() { return source(); }
     }
     let recovered = 0;
     const t = make(() => json({ url: '/api/recordings/7/live/master.m3u8', container: 'hls', recording: true }), { hls: Hls, holdClock: true });
@@ -290,7 +291,9 @@ test('#514: watching a recording in progress whose Dolby sound the browser canno
     await settle();
     // any other codec trouble keeps its one recovery, and is not called Dolby
     let playsDolby = true; // then it is the picture it refused
-    t.context.MediaSource = { isTypeSupported: (type) => playsDolby || !/ac-3|ec-3/.test(type) };
+    const asks = { isTypeSupported: (type) => playsDolby || !/ac-3|ec-3/.test(type) };
+    let source = () => asks; // the one hls.js uses; the page's own MediaSource, when there is one, says the opposite
+    t.context.MediaSource = { isTypeSupported: (type) => !asks.isTypeSupported(type) };
     for (const other of [{ details: 'bufferAddCodecError', mimeType: 'video/mp4;codecs=hvc1.2.4.L153.B0,mp4a.40.2' }, { details: 'bufferIncompatibleCodecsError' },
         { details: 'bufferAddCodecError', mimeType: 'video/mp4;codecs=ec-3,hvc1.2.4.L153.B0' }]) {
         handlers.error({}, { fatal: true, type: 'mediaError', ...other });
@@ -298,9 +301,19 @@ test('#514: watching a recording in progress whose Dolby sound the browser canno
         assert.doesNotMatch(t.status().innerHTML, /Dolby/);
     }
     playsDolby = false;
-    t.page.closePlayer();
-    t.page.play(7, { watch: true });
-    await settle();
+    const again = async () => { t.page.closePlayer(); t.page.play(7, { watch: true }); await settle(); };
+    // no media source to ask, or one that fails: not known, so the recovery stays
+    for (const unknown of [() => undefined, () => ({ isTypeSupported() { throw new Error('no'); } })]) {
+        source = unknown;
+        await again();
+        recovered = 0;
+        handlers.error({}, { fatal: true, type: 'mediaError', details: 'bufferAddCodecError', mimeType: 'video/mp4;codecs=ec-3,avc1.64001E' });
+        assert.equal(recovered, 1);
+        assert.doesNotMatch(t.status().innerHTML, /Dolby/);
+    }
+    source = () => asks;
+    delete t.context.MediaSource; // ManagedMediaSource alone, as on an iPhone
+    await again();
     handlers.error({}, { fatal: true, type: 'mediaError', details: 'bufferAddCodecError', mimeType: 'video/mp4;codecs=ec-3,avc1.64001E' }); // as Edge 159 reports it
     assert.match(t.status().innerHTML, /Dolby sound/);
     assert.doesNotMatch(t.status().innerHTML, /stopped playing/);
