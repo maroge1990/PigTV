@@ -1035,3 +1035,39 @@ test('a provider that a running recording would go on with is not deleted under 
     await api('DELETE', `/api/sources/${backup.id}?now=1`);
     assert.deepEqual([goesOn(), q('SELECT * FROM recording_moves')], [[primary.id, 's100'], []]);
 });
+
+test('a former primary: a channel hidden in one group and shown in another keeps both, whatever its first lists lack', () => {
+    const hidden = load('services/hiddenChannels.mts'), d = sqlite.getDb(), src = 77;
+    const flags = () => Object.fromEntries(q('SELECT category_id AS c, name, is_hidden AS h FROM playlist_items WHERE source_id = ?', src).map(r => [`${r.c}/${r.name}`, r.h]));
+    const show = (group, name, h) => d.prepare('UPDATE playlist_items SET is_hidden = ? WHERE source_id = ? AND category_id = ? AND name = ?').run(h, src, group, name);
+    /** A sync's list: every row written shown, then the record applied. */
+    const reads = (...rows) => {
+        d.prepare('DELETE FROM playlist_items WHERE source_id = ?').run(src);
+        rows.forEach(([group, name], i) => d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id) VALUES (?, ?, ?, 'live', ?, ?, 0, ?, ?)`).run(`${src}:pos_${i}`, src, `pos_${i}`, name, group, i, `s${name}`));
+        hidden.after(d, src, null);
+    };
+    const whole = [['X', 'one'], ['Y', 'one'], ['X', 'two'], ['Y', 'three']];
+    for (const [short, byHand] of [
+        [[['Y', 'one'], ['X', 'two'], ['Y', 'three']], null], // its copy in X is missing
+        [[['Y', 'one'], ['Y', 'three']], null], // all of X is
+        [[['Y', 'one'], ['Y', 'three']], 'one'] // and it is shown by hand meanwhile
+    ]) {
+        d.prepare('DELETE FROM hidden_channels').run();
+        reads(...whole);
+        show('X', 'one', 1);
+        hidden.capture(d, src);
+        hidden.restore(d, src);
+        reads(...short);
+        if (byHand) {
+            show('Y', byHand, 0);
+            hidden.capture(d, src);
+            reads(...short);
+            assert.equal(flags()['Y/one'], 0, 'it stays as it was put');
+        }
+        show('Y', 'three', 1); // something else is hidden: the record is written anew
+        hidden.capture(d, src);
+        reads(...whole);
+        assert.deepEqual(flags(), { 'X/one': 1, 'Y/one': 0, 'X/two': 0, 'Y/three': 1 });
+    }
+    hidden.restore(d, src, false);
+});
