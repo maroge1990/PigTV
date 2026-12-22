@@ -23,4 +23,5 @@ Frozen documents: history, not instructions. **Read [`../../AGENTS.md`](../../AG
 | `SPORTS-DASHBOARD-DESIGN.md`, `SPORTS-DASHBOARD-ROADMAP.md`, `SPORTS-DASHBOARD-CONTINUE.md` | The 29 Oct Live now dashboard design, its delivery roadmap and continuation prompt (superseded by the sport vision, D-33) |
 | `brand-standard-1.6.0.md` | What PigTV took from the Pig family kit 1.6.0 (now `docs/DESIGN.md` › Brand) |
 | `fork-issue-templates/` | The upstream fork's issue templates, replaced by `.github/ISSUE_TEMPLATE/issue.md` |
+| `ROADMAP-2026-12-14.md` | The roadmap up to app 1.7.0 and server 3.9.0, before the restructure (replaced by `ROADMAP.md`) |
 | `reviews/` | Handovers, agent prompts and dated roadmaps from `docs/reviews/` (16–28 Oct); the review evidence itself moved to `docs/evidence/` |

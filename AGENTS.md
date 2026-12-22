@@ -10,7 +10,8 @@ Repos (public): `github.com/maroge1990/PigTV` and `…/PigTV-Swift` (its own `AG
 
 | File | Holds |
 |---|---|
-| [`ROADMAP.md`](ROADMAP.md) + [`docs/PARITY.md`](docs/PARITY.md) | **Source of truth for what's next:** state, release train, parity plan, backlog; per-element parity (builds update it) |
+| [`docs/areas/`](docs/areas/README.md) | **Read first: one page per area** (playback, recordings, guide and channels, providers, sport, web, platform): files, tests, what to read |
+| [`ROADMAP.md`](ROADMAP.md) + [`docs/PARITY.md`](docs/PARITY.md) | **Source of truth for what's next:** state, order of work, parity plan, backlog; per-element parity (builds update it) |
 | [`docs/PRODUCT.md`](docs/PRODUCT.md) | What PigTV does per feature, where, status; non-goals; known limitations |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) + [`docs/architecture/`](docs/architecture/) | How it works and what to know before touching each area (playback, recording, ingest, sports) |
 | [`docs/CLIENT-CONTRACT.md`](docs/CLIENT-CONTRACT.md) | The API the Apple client relies on: read it before changing anything the client can see |
@@ -44,6 +45,19 @@ handover or status files (yes/no); issues updated (which, with a comment each); 
 origin/main..main`); and any issue Mark asked to keep open for a device check (T5): ask whether it is done. A change's story
 goes in its commit message, not the docs.
 
+## Keeping AI work cheap (the goal is Mark's, 23 Dec 2026; the numbers are Claude's, from 30 days measured)
+
+Re-sending a long conversation is the main cost, not reading files. None of this shortens a gate, a review or a test.
+- **Never sit through a wait.** The lead session starts any run over 5 minutes (gate, full tests, CI, Codex) in the background, with a log
+  file and a "finished" marker file, then does the next piece that doesn't need the result, or ends its turn. It looks again
+  when told, or within 45 minutes (the desktop app closes an idle session at about an hour): the marker, then only the failures.
+- **A sub-agent never waits:** it ends with its diff and the command to run, and the lead runs it. A failure goes to a new
+  sub-agent with the failing lines, not to one that has sat idle.
+- **One job, one session.** Start fresh rather than wake a session idle for over an hour. At about 200k tokens, finish the step, write
+  a hand-over in the thread or issue (goal, branch and commit, what is proven, what is left, traps) and carry on in a new session.
+- **Routine work on Sonnet;** design, reviews and tricky debugging on Opus; no other Claude model, sub-agents included (Mark, 22 Dec). Codex reviews stay.
+- **Read parts, not files:** the area page, `grep -n`, then those lines. Send long output to a file and read its failures.
+
 ## How changes ship
 
 **Claude commits to `main` and pushes it once the batch has passed its reviews** (D-34). No feature branches.
@@ -58,7 +72,7 @@ goes in its commit message, not the docs.
    and builds `ghcr.io/maroge1990/pigtv` **only if the tests pass**: the only publish route, so watch it; if red, fix or `git revert` at once (`gh run view <id> --log-failed`). Docs-only pushes skip CI (D-38).
 5. Tell Mark what is committed, the build number, and numbered device steps ([`docs/TESTING.md`](docs/TESTING.md)):
    a guide to what changed, not a gate (D-78). Production runs `:latest` by Mark's choice
-   (D-58), so a green push reaches it at his next Force Update; `release.yml` still tags `:release` on his go-ahead (D-45, [`docs/OPERATIONS.md`](docs/OPERATIONS.md) › Deployment).
+   (D-58), so a green push reaches it at his next Force Update (during the restructure he installs an exact image instead: its plan, decision 9); `release.yml` still tags `:release` on his go-ahead (D-45, [`docs/OPERATIONS.md`](docs/OPERATIONS.md) › Deployment).
 
 ## Work in batches (D-35)
 
@@ -102,7 +116,8 @@ caches or shared ownership/accounting, auth/redaction, or anything in `docs/CLIE
 over ~150 non-test lines (D-17). Docs- and test-only commits are exempt. **Claude launches it** in each repo touched (Bash in the
 background, output to the scratchpad): `node ~/.claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/codex-companion.mjs adversarial-review --wait --base <commit before the batch> "<focus: the batch, its issues>"`; it needs `codex login`, else give Mark the command. **One round per batch; a second
 only if round one leaves a high** (D-38, D-19). Every fix made for a finding goes back to Codex for sign-off before the push (one
-narrow check; Claude never signs off its own fix); a high from that check goes to Mark (D-46, D-51). In a sport or web batch only
+narrow check; Claude never signs off its own fix); a new high from that check goes to an independent Opus reviewer (never
+the fixer) until it is resolved, and to Mark only if Opus can't resolve it (D-90). In a sport or web batch only
 highs are fixed, mediums and lows go in the batch's issue; recording, playback, providers, sign-in and the client contract keep the
 full rule. Fixed findings go in the batch's evidence README; a high or anything unfixed becomes a `finding` issue; each fix has a
 failing-before test.
