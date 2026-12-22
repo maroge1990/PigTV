@@ -210,6 +210,24 @@ test('Codex on 1113 (high): a booking another account\'s rule still wants stays 
     assert.equal(status(shared.id), 'cancelled');
 });
 
+test('#547: a rule that is off when a booking is cancelled by an unfollow books the game once it is on', async () => {
+    const pat = await account('pat', 'Geelong'), id = 'espn:australian-football/afl:7', start = NOW + 70 * H;
+    dashboard.store().ingest([game(id, 'AFL', start, 'Geelong', 'Melbourne')], Date.now() - 1000);
+    sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data)
+        SELECT channel_id, source_id, ?, ?, 'AFL: Geelong v Melbourne', categories, flags, data FROM epg_programs WHERE title LIKE 'AFL: Richmond%' LIMIT 1`).run(start, start + 3 * H);
+    sportsEvents.reset();
+    const team = await call(pat, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Geelong', sport: 'Australian football' });
+    const one = await call(pat, 'POST', '/api/recordings/rules', { kind: 'game', gameId: id });
+    const [booked] = activeOfGame(id);
+    assert.equal(booked?.rule_id, team.body.id);
+    await call(pat, 'PUT', `/api/recordings/rules/${one.body.id}`, { enabled: false });
+    await stopAll(pat);
+    assert.equal(status(booked.id), 'cancelled');
+    await call(pat, 'PUT', `/api/recordings/rules/${one.body.id}`, { enabled: true });
+    assert.deepEqual(activeOfGame(id).map(s => s.rule_id), [one.body.id]);
+    await call(pat, 'DELETE', `/api/recordings/rules/${one.body.id}`);
+});
+
 test('Codex on 1113 (medium): a booking waiting for a provider past its nominal start, inside its window, is cancelled', async () => {
     const lee = await account('lee', 'Adelaide');
     const leeRule = await call(lee, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Adelaide', sport: 'Australian football' });

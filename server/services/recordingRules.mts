@@ -313,8 +313,8 @@ async function followsStopped(userId: number | null | undefined, now = Date.now(
                 continue;
             }
             if (!db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ? AND status = 'cancelled'`).run(s.id).changes) continue;
-            // no viewer cancelled it: every team rule's hit on it goes, so one that wants the game again books it afresh
-            db().prepare(`DELETE FROM recording_rule_hits WHERE schedule_id = ? AND rule_id IN (SELECT id FROM recording_rules WHERE kind = 'team')`).run(s.id);
+            // no viewer cancelled it: every rule's hit on it goes (one that is off now too), so one that wants the game again books it afresh
+            db().prepare('DELETE FROM recording_rule_hits WHERE schedule_id = ?').run(s.id);
             cancelled++;
         }
     }
