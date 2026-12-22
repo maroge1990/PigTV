@@ -12,8 +12,8 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const engine = load('services/recordingEngine');
-const { scheduled, initSchema } = load('db/recordingsDb');
+const engine = load('services/recordingEngine.mts');
+const { scheduled, initSchema } = load('db/recordingsDb.mts');
 initSchema(); // the engine does this in init(), which a test has no reason to run
 const coordinator = load('services/streamCoordinator.mts');
 
@@ -23,7 +23,7 @@ after(() => {
     try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
 });
 
-const { recordings, __resetInitForTests } = load('db/recordingsDb');
+const { recordings, __resetInitForTests } = load('db/recordingsDb.mts');
 
 const inOneHour = Date.now() + 3600 * 1000;
 let n = 0;
@@ -143,7 +143,7 @@ test("1.3.1 Codex round 1: a badge that arrives later is taken, kept through a l
     db.prepare("DELETE FROM sports_dashboard_catalog WHERE id = ?").run(GAME);
     assert.equal(logos()[1], badge, "and once the catalogue prunes the game");
 
-    // With the collector off: a fixture card (#282) of the schedule read, the same id the client recorded
+    // A game only an older build's fixture refresh stored (#282, sport_fixtures), the same id the client recorded
     const FIX = "espn:soccer/eng.1:9001";
     db.prepare("INSERT OR REPLACE INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)").run("EPL", "9001", inOneHour,
         JSON.stringify({ id: "9001", source: "soccer/eng.1", start: inOneHour, teams: [{ id: "1", displayName: "Everton", logo: url("1") },
@@ -161,7 +161,7 @@ test("1.3.1 Codex round 1: a badge that arrives later is taken, kept through a l
     }
 });
 
-test("1.3.1 Codex fix check: fixtures before a frozen catalogue; badges follow the team through a reorder or rename; one logo write", async () => {
+test("1.3.1 Codex fix check: a stored fixture fills a badge the catalogue lacks; badges follow the team through a reorder or rename; one logo write", async () => {
     const { getDb } = load("db/sqlite");
     const db = getDb();
     load("services/sportsDashboardStore.mts").initSchema(db);
@@ -183,31 +183,22 @@ test("1.3.1 Codex fix check: fixtures before a frozen catalogue; badges follow t
         JSON.stringify({ id: "9102", source: "soccer/eng.1", start: inOneHour, teams: [{ id: "11", displayName: "Everton", logo: url("11") },
             { id: "12", displayName: "Fulham", logo: url("12") }] }), Date.now());
     const both = await schedule({ gameId: BOTH });
-    const was = process.env.PIGTV_SPORTS_DASHBOARD;
-    process.env.PIGTV_SPORTS_DASHBOARD = "0";
-    try {
-        assert.ok(teamsOf(both).every(t => /^\/api\/logo\//.test(t.logo)), "scores off: the fixture's badges, not the frozen catalogue's none");
-    } finally {
-        if (was === undefined) delete process.env.PIGTV_SPORTS_DASHBOARD; else process.env.PIGTV_SPORTS_DASHBOARD = was;
-    }
+    assert.ok(teamsOf(both).every(t => /^\/api\/logo\//.test(t.logo)), "the stored fixture's badges where the catalogue has none");
 
-    // The other way: the fixture has no badge but the catalogue does: taken, and kept once the catalogue prunes the game
+    // The catalogue comes first (its names and order), and its badges are kept once it prunes the game, whatever the fixture says
     const FILL = "espn:soccer/eng.1:9103";
     put(FILL, [{ id: "22", name: "Leeds", logo: url("22") }, { id: "21", name: "Burnley", logo: url("21") }]);
     db.prepare("INSERT OR REPLACE INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)").run("EPL", "9103", inOneHour,
         JSON.stringify({ id: "9103", source: "soccer/eng.1", start: inOneHour, teams: [{ id: "21", displayName: "Burnley FC", logo: null },
             { id: "22", displayName: "Leeds", logo: null }] }), Date.now());
     const fill = await schedule({ gameId: FILL });
-    process.env.PIGTV_SPORTS_DASHBOARD = "0";
-    try {
-        const filled = teamsOf(fill);
-        assert.deepEqual(filled.map(t => t.name), ["Burnley FC", "Leeds"], "the fixture's names and order");
-        assert.ok(filled.every(t => /^\/api\/logo\//.test(t.logo)), "the catalogue's badges, by team");
-        db.prepare("DELETE FROM sports_dashboard_catalog WHERE id = ?").run(FILL);
-        assert.deepEqual(teamsOf(fill), filled);
-    } finally {
-        if (was === undefined) delete process.env.PIGTV_SPORTS_DASHBOARD; else process.env.PIGTV_SPORTS_DASHBOARD = was;
-    }
+    const filled = teamsOf(fill);
+    assert.deepEqual(filled.map(t => t.name), ["Leeds", "Burnley"], "the catalogue's names and order");
+    assert.ok(filled.every(t => /^\/api\/logo\//.test(t.logo)));
+    db.prepare("DELETE FROM sports_dashboard_catalog WHERE id = ?").run(FILL);
+    const pruned = teamsOf(fill);
+    assert.deepEqual(pruned.map(t => t.name), ["Burnley FC", "Leeds"], "then the fixture's");
+    assert.deepEqual(pruned.map(t => t.logo), [filled[1].logo, filled[0].logo], "the kept badges, by team");
 
     // A cold list: the copies in one transaction, every new badge in one more
     for (let i = 0; i < 4; i++) {

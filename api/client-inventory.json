@@ -48,7 +48,7 @@
       "method": "DELETE",
       "path": "/api/transcode/sessions/all",
       "sites": [
-        "public/js/api.js:245"
+        "public/js/api.js:246"
       ],
       "why": "the scan files this authFetch as a literal GET"
     },
@@ -141,7 +141,7 @@
     {
       "method": "GET",
       "path": "/api/library/channels",
-      "site": "public/js/api.js:143",
+      "site": "public/js/api.js:144",
       "fragment": "params.join('&')",
       "names": [
         "limit",
@@ -154,7 +154,7 @@
     {
       "method": "GET",
       "path": "/api/library/guide",
-      "site": "public/js/api.js:162",
+      "site": "public/js/api.js:163",
       "fragment": "params.join('&')",
       "names": [
         "start",
@@ -168,7 +168,7 @@
     {
       "method": "GET",
       "path": "/api/links",
-      "site": "public/js/api.js:120",
+      "site": "public/js/api.js:121",
       "fragment": "params.join('&')",
       "names": [
         "offset",

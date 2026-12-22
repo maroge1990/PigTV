@@ -42,7 +42,7 @@ test('server TypeScript is .mts only: one module format, never left to detection
 // unlaunched library named ...Worker is still required, and a launched file named otherwise fails loudly (rename it).
 const ENTRY = /(Worker|Child)\.mts$/;
 const launched = new Set(walk(SERVER).filter((x) => /\.(js|mts)$/.test(x)).flatMap((f) =>
-    [...fs.readFileSync(f, 'utf8').matchAll(/(?:require|import\.meta)\.resolve\(\s*['"](\.\/[\w.-]+)['"]\s*[,)]/g)]
+    [...fs.readFileSync(f, 'utf8').matchAll(/(?:(?:lazyR|r)equire|import\.meta)\.resolve\(\s*['"](\.\/[\w.-]+)['"]\s*[,)]/g)]
         .map((m) => path.join(path.dirname(f), m[1]))));
 const isEntry = (f) => ENTRY.test(f) && launched.has(f);
 
@@ -51,7 +51,7 @@ test('every worker and child entry point the server starts is named <name>Worker
     // callers as they are written today, so the naming rule holds for every entry point there is.
     for (const f of walk(SERVER).filter((x) => /\.(js|mts)$/.test(x))) {
         const text = fs.readFileSync(f, 'utf8');
-        for (const m of text.matchAll(/(?:require|import\.meta)\.resolve\(\s*['"](\.\/[\w.-]+)['"]/g)) {
+        for (const m of text.matchAll(/(?:(?:lazyR|r)equire|import\.meta)\.resolve\(\s*['"](\.\/[\w.-]+)['"]/g)) {
             const target = path.join(path.dirname(f), m[1]);
             if (!target.startsWith(SERVER)) continue;
             assert.match(path.basename(target), /(Worker|Child)\.(js|mts)$/, `${path.relative(ROOT, f)} starts ${m[1]}`);

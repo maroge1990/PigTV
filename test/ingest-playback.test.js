@@ -28,7 +28,7 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const ingest = load('services/ingest.mts');
 const relay = load('services/streamRelay.mts');
@@ -38,7 +38,7 @@ const originalTuning = { ...ingest.tuning };
 const originalRelayTuning = { ...relay.tuning };
 const responses = new Map();
 const { probeCache } = load('services/streamProbe.mts');
-const { scheduled, recordings } = load('db/recordingsDb');
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 async function until(cond, label, ms = 10000) {

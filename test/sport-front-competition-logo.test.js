@@ -13,7 +13,6 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-competition-logo-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
-delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 const H = 3600000;
 const auth = load('auth'), db = load('db'), dashboard = load('services/sportsDashboard.mts');
@@ -26,7 +25,7 @@ const AFL_DARK = 'https://a.espncdn.com/i/leaguelogos/australian-football/500-da
 before(async () => {
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     const app = express(); app.use(express.json());
     app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
@@ -118,12 +117,6 @@ test('leagueLogo: default light first, else the first with an href; only https a
     assert.equal(leagueLogo({ leagues: [{ logos: [{ href: 'https://evil.example/x.png', rel: ['default'] }] }] }), null);
     assert.equal(leagueLogo({ leagues: [{}] }), null);
     assert.equal(leagueLogo(null), null);
-    // the schedule read (#282, collector off) keeps it on each stored record, as the collector's catalogue does
-    const { recordsFromScoreboard } = load('services/sportsFixturesEspn.mts');
-    const afl = fx('afl-20260926.json');
-    assert.ok(recordsFromScoreboard(afl).every(r => !('competitionLogo' in r)));
-    afl.leagues = [{ logos: [{ href: AFL_DEFAULT, rel: ['full', 'default'] }] }];
-    assert.ok(recordsFromScoreboard(afl).length && recordsFromScoreboard(afl).every(r => r.competitionLogo === AFL_DEFAULT));
 });
 
 // #463 (C-R additive): every follow carries `competitionLogo`, its league's logo as a logo-cache path, so a favourite

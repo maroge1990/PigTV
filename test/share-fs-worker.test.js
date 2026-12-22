@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { run } = require('../server/services/shareFsWorker');
+const { run } = require('../server/services/shareFsWorker.mts');
 
 // #290: a probe killed on a stalled share can create its file later; the next successful probe removes the old ones.
 test('#290: a successful write probe removes stale probe files, and keeps a fresh one and any other file', () => {
@@ -53,10 +53,23 @@ test('#290: a folder that cannot be listed or a probe that fails never throws', 
     assert.equal(run('writeProbe', path.join(os.tmpdir(), 'pigtv-no-such-folder-290')), false);
 });
 
+// Codex round 3 (high): a full share answered as a read-only one.
+test('the write test says a full disk is full, and leaves no file behind', () => {
+    const { checkRecordingsFolder } = require('../server/services/recordingsFolder.mts');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-probe-'));
+    const real = fs.writeFileSync;
+    fs.writeFileSync = (p) => { real(p, ''); throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); };
+    try {
+        assert.throws(() => run('writeProbe', dir), { code: 'ENOSPC' });
+        assert.equal(checkRecordingsFolder(dir, 0).problem, 'low-space');
+        assert.deepEqual(fs.readdirSync(dir), []);
+    } finally { fs.writeFileSync = real; fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // #289, Opus review of Server 3: a copy flushes every `syncBytes`, and reports progress after each flush, so a slow
 // share's flush happens between progress reports instead of all at the close (where it looked like a stall).
 test('#289: a copy into the share is flushed every syncBytes and once at its end, each flush followed by progress', async () => {
-    const { runLong, tuning } = require('../server/services/shareFsWorker');
+    const { runLong, tuning } = require('../server/services/shareFsWorker.mts');
     assert.equal(tuning.syncBytes, 32 * 1024 * 1024, 'every 32 MiB');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-copy-'));
     const realSync = fs.fdatasyncSync;
@@ -87,7 +100,7 @@ test('#289: a copy into the share is flushed every syncBytes and once at its end
 
 // #289, Opus review of Server 3: in the in-process test mode a long call still honours its abort signal.
 test('#289: in-process long calls reject with an AbortError for a signal aborted before or while they run', async () => {
-    const shareFs = require('../server/services/shareFs');
+    const shareFs = require('../server/services/shareFs.mts');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-inproc-'));
     const realOpen = fs.openSync;
     shareFs._inProcess(true);

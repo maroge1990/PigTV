@@ -80,6 +80,7 @@ import * as ingest from './ingest.mts';
 import * as accounts from './providerAccounts.mts';
 import * as channelWarming from './channelWarming.mts';
 import type { Settings, Source } from '../db.mts';
+import type { WindowRow } from './recordingWindow.mts';
 const { recordingWindow } = recordingWindowModule;
 
 /** An opaque owner key (ownerKey): `user:<id>` or `device:<id>`; null when the caller is not identified. */
@@ -118,7 +119,7 @@ export interface ActiveStream {
 }
 /** A running recording, as recordingEngine.listActive gives it (or a recording's lease in its shape). */
 export interface RunningRecording {
-    id: number | string | null; title?: string; channel_name?: string; program_end?: number; post_buffer_min?: number | null; event_stop?: number | null;
+    id: number | string | null; title?: string; channel_name?: string; program_start?: number; program_end?: number; post_buffer_min?: number | null; event_stop?: number | null;
     providerId?: ProviderId; source_id?: number | string | null; ingestKey?: string | null; lease?: Lease; memberIds?: (number | string | null)[];
 }
 export interface Release { stream: ActiveStream; cause: string }
@@ -138,7 +139,7 @@ export interface ViewerRequest {
     force?: boolean; settings?: SomeSettings; owner?: Owner; providerId?: ProviderId; adopt?: string | null; joinIngest?: string | null;
     joinOnly?: boolean; spare?: Set<string> | null; relay?: string | null;
 }
-interface Prompt { issuedAt: number; dueSince: number | null; declinedAt: number | null; schedule: ScheduleRow; providerId: number | string | null; key: string }
+interface Prompt { issuedAt: number; dueSince: number | null; declinedAt: number | null; paused?: boolean; schedule: ScheduleRow; providerId: number | string | null; key: string }
 interface Directory {
     multi: boolean; primary: Source | null; backups: Map<Pool, Source>; poolOf?: Map<number, Pool>; merged?: Map<Pool, Source[]>;
 }
@@ -174,7 +175,8 @@ const DEFAULT_PROMPT_TIMEOUT_MIN = 3;
 //            recording actually needs it.
 // declinedAt set once, by an explicit "Keep watching": today's wait-for-it-to-end
 //            behaviour, unaffected by the timeout below.
-const prompts = new Map<number, Prompt>(); // scheduleId -> { issuedAt, dueSince, declinedAt, schedule }
+// paused: not shown while its recording waits for something else (pausePrompt).
+const prompts = new Map<number, Prompt>(); // scheduleId -> { issuedAt, dueSince, declinedAt, paused, schedule }
 
 // Why a displaced client needs to be told, rather than left to guess.
 //
@@ -906,6 +908,7 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
         console.log(`[Coordinator] Recording #${schedule.id} is waiting for the stream; asking the viewer`);
         return { allowed: false, prompted: true, reason: VIEWER_USING };
     }
+    if (existing.paused) Object.assign(existing, { paused: false, issuedAt: now }); // shown again, with its whole time to answer
     if (!existing.dueSince) existing.dueSince = now; // became due only now; was only announced before
     existing.providerId = providerId ?? null; // the pool whose viewers are asked (pendingPrompt)
 
@@ -967,10 +970,10 @@ function pendingPrompt(settings: SomeSettings = {}, providerId: ProviderId = und
     const dir = providerId === undefined ? null : providerDirectory();
 
     for (const [scheduleId, entry] of prompts) {
-        if (entry.declinedAt) continue;
+        if (entry.declinedAt || entry.paused) continue;
         if (dir && poolKey(entry.providerId, dir) !== poolKey(providerId, dir)) continue;
         const s = entry.schedule;
-        const { startsAt } = recordingWindow(s);
+        const { startsAt } = recordingWindow(s as WindowRow);
         if (startsAt - now > leadMs) continue;
 
         return {
@@ -1015,6 +1018,15 @@ function clearPrompt(scheduleId: number | string, onlyFor: Partial<ScheduleRow> 
     const id = Number(scheduleId);
     if (onlyFor && prompts.get(id)?.key !== promptKey(onlyFor)) return;
     prompts.delete(id);
+}
+
+/**
+ * Its recording waits for something else (room in appdata): the viewer is not asked meanwhile and no time to answer runs.
+ * An answer still counts: the question may be on a screen already. Asked again by requestForRecording.
+ */
+function pausePrompt(scheduleId: number | string): void {
+    const entry = prompts.get(Number(scheduleId));
+    if (entry) Object.assign(entry, { paused: true, dueSince: null });
 }
 
 /**
@@ -1147,7 +1159,7 @@ function requestForViewer({ force = false, settings = {}, owner = null, provider
                     scheduleId: rec.id,
                     title: rec.title,
                     channelName: rec.channel_name,
-                    endsAt: recordingWindow(rec).stopsAt,
+                    endsAt: recordingWindow(rec as WindowRow).stopsAt,
                     message: `"${rec.title}" is recording on ${rec.channel_name}. Your provider allows one stream at a time, so watching now will stop that recording. What has been recorded so far is kept.`
                 })
             };
@@ -1271,6 +1283,7 @@ export {
     ownerKey,
     terminalStatus,
     pendingPrompt,
+    pausePrompt,
     declinePrompt,
     clearPrompt,
     announceUpcoming,

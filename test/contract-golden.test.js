@@ -22,7 +22,6 @@ fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'pac
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.env.JWT_SECRET = 'test-only-golden-signing-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
-delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 delete process.env.PIGTV_BUILD; delete process.env.PIGTV_COMMIT; delete process.env.PIGTV_BUILT_AT;
 // The whole run starts on a fixed clock (#377): the fake provider's guide is made relative to the time it is asked for
@@ -65,9 +64,9 @@ const sync = load('services/syncService.mts').default;
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const transcodeSession = load('services/transcodeSession.mts');
-const engine = load('services/recordingEngine');
-const segments = load('services/recordingSegments');
-const { recordings: recordingsDb } = load('db/recordingsDb');
+const engine = load('services/recordingEngine.mts');
+const segments = load('services/recordingSegments.mts');
+const { recordings: recordingsDb } = load('db/recordingsDb.mts');
 sportsEvents._buildInline(true);
 const { createFakeProvider } = require('../scripts/fake-provider');
 
@@ -96,7 +95,7 @@ before(async () => {
     };
     tokenA = device('golden-apple-tv');
     tokenB = device('golden-ipad');
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 1 });
     segments._setWorkRoot(path.join(sandbox, 'work'));
 
@@ -111,7 +110,7 @@ before(async () => {
     app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
     app.use('/api/info', load('routes/info'));
-    app.use('/api/recordings', streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', streamAuth, load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -265,9 +264,10 @@ test('info, and the fallback a client gets when a feature check throws', async (
     let fallback;
     try { fallback = await get('info-fallback', '/api/info', { token: null }); } finally { dashboard.stubs.collectorEnabled = realCheck; }
     // A client decodes both with one model, so the fallback keeps every identity field (0432: `version` was missing).
-    for (const key of ['name', 'version', 'build', 'display', 'apiVersion']) {
+    for (const key of ['name', 'version', 'build', 'display', 'apiVersion', 'pairing']) {
         assert.equal(typeof fallback[key], typeof info[key], `the fallback's ${key}`);
     }
+    assert.deepEqual([info.pairing, fallback.pairing], [1, 1], 'D-89: the number an app compares with its own');
     // #47 (AUD-APL-5): the client refuses a server without these, so the fallback keeps the flags that are always on.
     assert.deepEqual(fallback.features, { library: true, playbackResolve: true, guide: true, devicePairing: true });
 });
@@ -327,7 +327,7 @@ test('recordings: a finished and a recording-in-progress row; the schedule list 
     assert.match(fresh.body.image, /^\/api\/logo\//);
     assert.equal('image_url' in fresh.body, false);
     const older = programme(cricket, T0 + 20 * H);
-    const earlier = load('db/recordingsDb').scheduled.create({ title: older.title, description: null, source_id: source.id, channel_item_id: cricket.item_id,
+    const earlier = load('db/recordingsDb.mts').scheduled.create({ title: older.title, description: null, source_id: source.id, channel_item_id: cricket.item_id,
         channel_name: cricket.name, channel_logo: null, program_start: older.start_time, program_end: older.end_time, pre_buffer_min: 0, post_buffer_min: 0,
         created_by: owner, created_at: Date.now() });
     sqlite.getDb().prepare('UPDATE scheduled_recordings SET image_url = ? WHERE id = ?').run(JSON.parse(older.data).img, earlier.id);

@@ -1,23 +1,28 @@
-// #8: the child process that makes shareFs.js's file calls on the recordings share. Synchronous calls are fine
+// #8: the child process that makes shareFs.mts's file calls on the recordings share. Synchronous calls are fine
 // here: if the share hangs, only this process waits, and the server kills it after its deadline.
-const fs = require('fs');
-const path = require('path');
+import fs from 'node:fs';
+import path from 'node:path';
+import type { BigIntStats } from 'node:fs';
+import type { ShareError } from './shareFs.mts';
+
+/** A call's further arguments: `to` for link and rename, `sources` for copyInto and sameBytes. */
+interface Extra { to?: unknown; sources?: string[] }
 
 /**
  * Which file is at a path: device, inode, size, modification and creation time (a bigint stat). The one format for
- * recording_cleanup's identity column (recordingOwners.js), wherever the stat is made.
+ * recording_cleanup's identity column (recordingOwners.mts), wherever the stat is made.
  */
-const identityOfStat = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.birthtimeNs}`;
+const identityOfStat = (st: BigIntStats): string => `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.birthtimeNs}`;
 /**
  * #374 (Codex round 10): a recording's version for its strong ETag: its identity and its change time, which every write
  * sets, even one through a handle opened before the file was made read-only that puts the modification time back.
  */
-const versionOfStat = (st) => `${identityOfStat(st)}:${st.ctimeNs}`;
+const versionOfStat = (st: BigIntStats): string => `${identityOfStat(st)}:${st.ctimeNs}`;
 /**
  * Is the open file (its fstat `st`) still `version`? Any other change time is a change, a move too (Codex sign-off of
  * round 10: a move could hide a rewrite before it). A download read while its recording moves is cut, and starts again.
  */
-const sameVersion = (st, version) => versionOfStat(st) === version;
+const sameVersion = (st: BigIntStats, version: string): boolean => versionOfStat(st) === version;
 
 // Tests only: any call under this folder waits (a hung share).
 const HANG = process.env.PIGTV_TEST_SHARE_HANG || null;
@@ -32,7 +37,7 @@ const SLOW_CHUNK_MS = Number(process.env.PIGTV_TEST_SHARE_SLOW_CHUNK_MS) || 0;
 // never the share's file times (a NAS clock that is behind would make a fresh probe look old); one listing, no stat.
 const STALE_PROBE_MS = 60 * 1000;
 const PROBE_NAME = /^\.pigtv-write-test-\d+-(\d+)$/;
-function removeStaleProbes(dir, own) {
+function removeStaleProbes(dir: string, own: string): void {
     const mine = PROBE_NAME.exec(path.basename(own));
     if (!mine) return;
     const at = Number(mine[1]);
@@ -46,11 +51,11 @@ function removeStaleProbes(dir, own) {
     } catch (e) { /* best effort */ }
 }
 
-const under = (f, dir) => f === dir || f.startsWith(dir + path.sep);
-const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const forever = () => { for (;;) wait(60000); };
+const under = (f: string, dir: string): boolean => f === dir || f.startsWith(dir + path.sep);
+const wait = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const forever = (): never => { for (;;) wait(60000); };
 
-function trap(file, extra) {
+function trap(file: string, extra: Extra): void {
     if (HANG && (under(file, HANG) || (extra && extra.to && under(String(extra.to), HANG)))) forever();
 }
 
@@ -63,7 +68,7 @@ const CHUNK = 1024 * 1024;
 const tuning = { syncBytes: 32 * 1024 * 1024 };
 
 /** `to` created exclusively (never over a file), then each source appended in turn: { size }. */
-function* copyInto(to, sources) {
+function* copyInto(to: string, sources: string[]): Generator<number, { size: number }> {
     const out = fs.openSync(to, 'wx');
     const buf = Buffer.allocUnsafe(CHUNK);
     let size = 0;
@@ -89,11 +94,11 @@ function* copyInto(to, sources) {
 }
 
 /** Is `file` byte for byte the sources, joined? Sizes first; a missing file is false. */
-function* sameBytes(file, sources) {
+function* sameBytes(file: string, sources: string[]): Generator<number, boolean> {
     let total = 0;
     for (const src of sources) total += fs.statSync(String(src)).size;
-    let st;
-    try { st = fs.statSync(file); } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+    let st: fs.Stats;
+    try { st = fs.statSync(file); } catch (e) { if ((e as ShareError).code === 'ENOENT') return false; throw e; }
     if (st.size !== total) return false;
     const fh = fs.openSync(file, 'r');
     const mine = Buffer.allocUnsafe(CHUNK);
@@ -118,21 +123,21 @@ function* sameBytes(file, sources) {
     return true;
 }
 
-const LONG = {
+const LONG: Record<string, (file: string, extra: Extra) => Generator<number, unknown>> = {
     copyInto: (file, extra) => copyInto(file, extra.sources || []),
     sameBytes: (file, extra) => sameBytes(file, extra.sources || [])
 };
 
 /** A long call made here, in one go (the in-process test mode, a stand-in helper). */
-function drain(gen) { for (;;) { const r = gen.next(); if (r.done) return r.value; } }
+function drain<T>(gen: Generator<number, T>): T { for (;;) { const r = gen.next(); if (r.done) return r.value; } }
 
 /**
  * A long call in the helper: `progress(bytes)` after each chunk, and a turn of this process's event loop between chunks
  * so each progress message goes out at once.
  */
-async function runLong(op, file, extra, progress) {
+async function runLong(op: string, file: string, extra: Extra, progress: (bytes: number) => void): Promise<unknown> {
     trap(file, extra);
-    const gen = LONG[op](file, extra);
+    const gen = LONG[op]!(file, extra);
     for (;;) {
         const r = gen.next();
         if (r.done) return r.value;
@@ -144,7 +149,7 @@ async function runLong(op, file, extra, progress) {
 }
 
 /** `extra`: a call's further arguments ({ to } for link and rename, { sources } for copyInto and sameBytes). */
-function run(op, file, extra = {}) {
+function run(op: string, file: string, extra: Extra = {}): unknown {
     trap(file, extra);
     if (LONG[op]) return drain(LONG[op](file, extra));
     switch (op) {
@@ -159,11 +164,11 @@ function run(op, file, extra = {}) {
         }
         case 'identity': {
             // #141: null when nothing is there; any other error is the caller's to see.
-            try { return identityOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+            try { return identityOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }
         }
         case 'version': {
             // #374: as identity, with the change time (versionOfStat); null when nothing is there.
-            try { return versionOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+            try { return versionOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }
         }
         case 'protect': {
             // #374 (D-83): a finished recording's file loses its write bits (best effort: true when it has none now).
@@ -175,11 +180,11 @@ function run(op, file, extra = {}) {
         }
         case 'unlink': {
             // #141: true when removed, false when it was not there.
-            try { fs.unlinkSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+            try { fs.unlinkSync(file); return true; } catch (e) { if ((e as ShareError).code === 'ENOENT') return false; throw e; }
         }
         case 'nlink': {
             // #287: how many names the file has (a hard link made), or null when nothing is there.
-            try { return Number(fs.statSync(file).nlink); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+            try { return Number(fs.statSync(file).nlink); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }
         }
         // #287: a second name for `file`, never over an existing one (EEXIST is the caller's to see).
         case 'link': fs.linkSync(file, String(extra.to)); return true;
@@ -187,12 +192,17 @@ function run(op, file, extra = {}) {
         case 'rename': fs.renameSync(file, String(extra.to)); return true;
         case 'readdir': {
             // #289: the names in a folder, or null when it is not there.
-            try { return fs.readdirSync(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+            try { return fs.readdirSync(file); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }
         }
         case 'mkdir': fs.mkdirSync(file); return true;
         case 'writeProbe': {
             const probe = path.join(file, `.pigtv-write-test-${process.pid}-${Date.now()}`);
-            try { fs.writeFileSync(probe, 'pigtv'); fs.unlinkSync(probe); } catch (e) { return false; }
+            try { fs.writeFileSync(probe, 'pigtv'); fs.unlinkSync(probe); } catch (e) {
+                // A full disk is not a read-only one: said as it is. The write may have made the (empty) file first.
+                try { fs.unlinkSync(probe); } catch (gone) { /* never made */ }
+                if (['ENOSPC', 'EDQUOT'].includes((e as NodeJS.ErrnoException).code || '')) throw e;
+                return false;
+            }
             removeStaleProbes(file, probe);
             return true;
         }
@@ -200,23 +210,27 @@ function run(op, file, extra = {}) {
     }
 }
 
-module.exports = { run, runLong, identityOfStat, versionOfStat, sameVersion, tuning, LONG_OPS: Object.keys(LONG) };
-if (require.main !== module || !process.send) return; // required in-process (tests), not forked
+export const LONG_OPS = Object.keys(LONG);
+export {
+    run, runLong, identityOfStat, versionOfStat, sameVersion, tuning
+};
 
-process.on('message', (msg) => {
-    if (!msg || typeof msg.id !== 'number') return;
-    const { id, op, file, ...extra } = msg;
-    if (LONG[op]) {
-        // #289: on a helper of its own (shareFs.long); the parent kills it when its progress stops.
-        runLong(op, String(file), extra, (done) => process.send({ id, progress: done })).then(
-            (result) => process.send({ id, result }),
-            (err) => process.send({ id, error: err.message, code: err.code || 'SHARE_ERROR' }));
-        return;
-    }
-    try {
-        process.send({ id, result: run(op, String(file), extra) });
-    } catch (err) {
-        process.send({ id: msg.id, error: err.message, code: err.code || 'SHARE_ERROR' });
-    }
-});
-process.on('disconnect', () => process.exit(0));
+if (import.meta.main && process.send) { // forked, not required in-process (tests)
+    process.on('message', (msg: { id: number; op: string; file: unknown; sources?: string[]; to?: unknown }) => {
+        if (!msg || typeof msg.id !== 'number') return;
+        const { id, op, file, ...extra } = msg;
+        if (LONG[op]) {
+            // #289: on a helper of its own (shareFs.long); the parent kills it when its progress stops.
+            runLong(op, String(file), extra, (done) => process.send!({ id, progress: done })).then(
+                (result) => process.send!({ id, result }),
+                (err) => process.send!({ id, error: err.message, code: err.code || 'SHARE_ERROR' }));
+            return;
+        }
+        try {
+            process.send!({ id, result: run(op, String(file), extra) });
+        } catch (err) {
+            process.send!({ id: msg.id, error: (err as Error).message, code: (err as ShareError).code || 'SHARE_ERROR' });
+        }
+    });
+    process.on('disconnect', () => process.exit(0));
+}

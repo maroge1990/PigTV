@@ -23,6 +23,10 @@ const router = express.Router();
 // different rates.
 const API_VERSION = 1;
 
+// D-89: which app builds this server goes with. It moves only when the app and the server need each other's newer build;
+// a server that does not send it counts as 0.
+const PAIRING = 1;
+
 async function sendInfo(req: Request, res: Response): Promise<void> {
     const pkg = lazyRequire('../../package.json');
     const build = lazyRequire('../version');
@@ -44,6 +48,7 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
         builtAt: build.builtAt,
         display: build.display,
         apiVersion: API_VERSION,
+        pairing: PAIRING,
 
         // Feature flags rather than version comparisons: a client should ask
         // whether something exists, not infer it from a version number.
@@ -84,7 +89,7 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
             sportsEvents: true,
             // 1161: GET /api/sports/dashboard (C-O, opt-in) is retired, so this is false for the older builds that read it.
             sportsDashboard: false,
-            // 0381 (D-39): GET /api/sports/front, whenever the score collector runs (on by default).
+            // 0381 (D-39): GET /api/sports/front, whenever the score collector runs (unless ESPN fixtures are off).
             sportFront: lazyRequire('../services/sportsDashboard').collectorEnabled(),
             // #21 (C-Z): GET /api/sports/front/banners, a banner per follow for the Sport front page (answers either way).
             sportFrontBanners: true,
@@ -176,7 +181,7 @@ router.get('/', async (req, res) => {
         try { version = lazyRequire('../../package.json').version; } catch { /* identity unknown */ }
         // #47 (AUD-APL-5): the flags that are always on stay (the Apple client refuses a server without library and
         // playbackResolve); every optional flag is absent, which the web app reads as off (the Apple app from 196 ignores that).
-        res.json({ name: 'PigTV', version, build: build.build || null, display: build.display || null, apiVersion: API_VERSION,
+        res.json({ name: 'PigTV', version, build: build.build || null, display: build.display || null, apiVersion: API_VERSION, pairing: PAIRING,
             features: { library: true, playbackResolve: true, guide: true, devicePairing: true } });
     }
 });

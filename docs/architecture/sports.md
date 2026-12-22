@@ -103,30 +103,32 @@ the ESPN cooldown retry are not part of the timers and still run. Status: `/api/
 `running`, `why`, `idleSince`). The score collector uses the same module (`demand()`, unchanged; a rule alone does not give it
 the busy pace). Freshness while idle: stored fixtures keep their `coverage.at`, which `fixtureVerdict` already ages (a "no such
 game" answer is trusted only for 6 h); the event list is rebuilt before it is served once it is more than 10 min old.
-Since 0552 the score collector fetches the scoreboards and the 30-minute pass only rosters (One fetcher, one store, below);
-with the collector off: fixtures are fetched only for the leagues that matter (the follow list, or a marked sport category's name), refreshed every
-30 min and after an EPG sync, kept in SQLite (`sport_fixtures`, `sport_fixture_teams`, `sport_fixture_status`) so a restart or
-an ESPN outage does not lose them, and never block a request - `sportsEvents.buildEvents()` reads the last stored snapshot.
-A successful fetch fully replaces that league's stored fixtures (cricket included, since every refresh re-discovers and
-re-fetches every active series from scratch), so a postponed or removed game never lingers.
-International cricket (Tests/ODIs/T20Is) has no fixed ESPN league id, so its series are found each refresh from ESPN's
+Since 0552 the score collector fetches the scoreboards and the 30-minute pass only rosters (One fetcher, one store, below).
+Both ask only for the leagues that matter (the follow list, or a marked sport category's name). What they
+store is in SQLite, so a restart or an ESPN outage does not lose it, and they never block a request - `sportsEvents.buildEvents()` reads the last stored snapshot.
+International cricket (Tests/ODIs/T20Is) has no fixed ESPN league id, so the collector finds its series from ESPN's
 cricket "scorepanel" and merged under the canonical league `Cricket` (`sportsClassify.LEAGUES`: IPL and BBL stay their own
-leagues). AFLW has no ESPN feed and stays on the heuristics above. `PIGTV_SPORT_FIXTURES=0` turns fixtures off completely
+leagues). AFLW has no ESPN feed and stays on the heuristics above. `PIGTV_SPORT_FIXTURES=0` turns fixtures and scores off completely
 (`.env.example`); the web Status page's "Sport fixtures" panel shows per-league last fetch, fixture count and last error.
+  Since 4.2.1 (#458): an airing that starts once the collector has seen the game finish, in two answers, is a replay, whatever its flags or
+  ESPN's envelope end; only a Test or first-class match has days of play, and one titled with another day ("Day 1" on day
+  four, not flagged live) is a replay; a one-day match not finished goes on the next day when flagged live. A round or final flagged live of a
+  competition with no game at all in the window (not cricket) stays an event for recording rules, and is left off a
+  viewer's list until it starts (`unlisted`): ESPN may lack a moved final. The G League is `NBA G League`, never the NBA.
 
 **Coverage in the collector (#272, 0550).** The score collector keeps, per team league and International cricket group, the
 last window it has wholly answered (`sports_dashboard_coverage`: the span, 36 h back and 72 h ahead of its oldest answer
-within the days asked; that answer's time; the ids of the games it listed), the fixture refresh's coverage in its own table.
+within the days asked; that answer's time; the ids of the games it listed).
 While `loopDemand()` holds and it is before noon UTC it also asks the day 36 h back (every 30 min, ranked last). A card keeps
 `fixture: { end, locations, event }` (ESPN's own end, each side's town, an F1 session's event name), what the classifier reads.
 
-**The classifier reads the collector's store (#272, 0551).** With the collector on, `sportsFixtures.snapshot()` (read by
+**The classifier reads the collector's store (#272, 0551).** `sportsFixtures.snapshot()` (read by
 `sportsEvents.buildEvents`, the one reader) takes each covered league's games from `sports_dashboard_catalog`: only the
-cards its last complete window listed (so a game ESPN no longer lists is gone, as the fixture refresh's full replace did),
+cards its last complete window listed (so a game ESPN no longer lists is gone),
 as `cardFixture` turns them into what `fixtureVerdict` reads (the card's names and aliases plus the side's town, ESPN's own
 end, an F1 session by its label, the place from the event's name). Coverage is `sports_dashboard_coverage`'s. A league the
-collector has not wholly answered yet reads `sport_fixtures` as before (bounded by its own window and age); with the
-collector off (`PIGTV_SPORTS_DASHBOARD=0`) everything does. Games are named by the collector's id (`espn:<path>:<id>`), the one
+collector has not wholly answered yet (the first minutes after an upgrade) reads the rows an older build left in
+`sport_fixtures` (`storedLeague`; bounded by their own window and age). Games are named by the collector's id (`espn:<path>:<id>`), the one
 recording rules, schedules and clients already hold; nothing ever referred to a fixture row's id.
 
 **A game past its guide slot stays in C-I (#297).** C-I is built from the guide, so a game used to leave `/events` when
@@ -138,7 +140,7 @@ its end and its channels' ends rolled on to the minute + OVERRUN_STEP. Kept on t
 per-minute answer's key carries which events it added, so accounts with the same answer share it. The recording rules,
 the front page and the dashboard read the guide's airings as before and apply #191 themselves.
 
-**One fetcher, one store (#272, 0552).** While the score collector is on (the default) it is the only fetcher of ESPN's
+**One fetcher, one store (#272, 0552).** The score collector is the only fetcher of ESPN's
 scoreboards and `sports_dashboard_catalog` the only store of a game's identity, schedule and state. Who reads what:
 
 | Store | Written by | Read by |
@@ -146,30 +148,20 @@ scoreboards and `sports_dashboard_catalog` the only store of a game's identity, 
 | `sports_dashboard_catalog` (+ `sports_score_history`) | the collector | the front page, dashboard, `/events`' games past their slot (#297), the League and NFL pages' games' state (0557, 0558, `sportPageState`) and the F1, Cricket and Events pages' (#297), follows, suggestions, recording rules, recording ends, and (through `sportsFixtures.snapshot`) the guide's live/replay classifier |
 | `sports_dashboard_coverage` | the collector (0550; since 0552 also the teams its window's answers name) | `sportsFixtures.snapshot`, the Status page's fixtures panel, the roster pass |
 | `sport_fixture_teams` | the 30-minute pass: ESPN `/teams` once a day per league, else (cricket, or `/teams` not answering) the teams of the collector's last window; International cricket's every pass | rosters: classifier, follows, Settings, front-page logos |
-| `sport_fixture_status` | the leagues' own feeds (`recordFeed`); the fixture refresh with the collector off | the Status page |
-| `sport_fixtures` | the fixture refresh, only with the collector off | `snapshot` with the collector off, and for a league the collector has not wholly answered yet; the front page's cards with the collector off (#282) |
+| `sport_fixture_status` | the leagues' own feeds (`recordFeed`) and a roster pass that threw; older builds' fixture refresh left its coverage here | the Status page; `storedLeague` |
+| `sport_fixtures` | nothing now (older builds' fixture refresh) | `snapshot`, for a league the collector has not wholly answered yet; a recording's sides when the catalogue lacks its game (`scheduleGames`, #282) |
 
-The 30-minute pass (`refreshAll`, same demand rule and EPG-sync kick) keeps only the rosters while the collector is on; a
-league's first whole window after start runs it at once (a cricket roster comes only from the window). `sport_fixtures` is left in place, unread and unwritten with the collector on, so a rollback (from 0553 or later: OPERATIONS.md › Rollback) finds
-its last rows (that build's own coverage then bounds them, and its first pass replaces them). With
-`PIGTV_SPORTS_DASHBOARD=0` (#297 item 2) the fixture refresh is the schedule read, kept by design: the same ESPN scoreboard
-URLs, once per day of the window every 30 minutes (demand rule as above), storing teams, start, end and F1 session only (no
-score, status or clock) and feeding the classifier as before 0551; the collector never starts and nothing writes its
-tables (test/sport-scores-off.test.js). So `=0` means no live scores and no score polling, not no ESPN; `PIGTV_SPORT_FIXTURES=0`
-is no ESPN schedule either. Each record keeps its ESPN path (`source`, #282), so its game has the collector's id. Request count
+The 30-minute pass (`refreshAll`, same demand rule and EPG-sync kick) keeps only the rosters; a
+league's first whole window after start runs it at once (a cricket roster comes only from the window). `sport_fixtures` is left in place and never written, so a rollback (from 0553 or later: OPERATIONS.md › Rollback) finds
+its last rows (that build's own coverage then bounds them, and its first pass replaces them).
+D-87 removed the switch that turned only the collector off, `PIGTV_SPORTS_DASHBOARD`, and with it the second fetcher that wrote
+the table. Request count
 over a simulated day (test/sport-espn-requests.test.js, NFL and EPL followed): idle 1048 scoreboard requests before and
 after; a viewer 18:00-21:00 UTC 1118 -> 1048; an enabled rule all day 1576 -> 1096.
 
-**The front page with scores off (#282).** With the collector off and fixtures on, `sportFront.scheduleFront` builds the
-front page from the schedule read alone: `sportsFixtures.scheduleStore` turns the followed leagues' `sport_fixtures` rows into
-catalogue games (the collector's ids, teams with ESPN ids, names, aliases and badges; no state), and `buildDashboard` joins
-them to the guide's channels on its worker exactly as it does the collector's (D-41: `guideCards: false`, a listing alone is
-never a card). Every card is then drawn like a future game: `status: "scheduled"`, `freshness: "unavailable"`, no score,
-situation or progress, and the page's `scores` is `"unavailable"`. A game that has started stays while its end (else its start
-plus the sport's typical length) is ahead or it is on air (Watch). Serving it never starts the collector, reads its tables or
-makes a request. Leagues with their own feed (`sportFeeds`: AFLW, NRLW, netball, MotoGP, Supercars) and the whole-event ones
-(tennis, golf, UFC, IndyCar, NASCAR) are not in the schedule read, so they have no cards in this mode; nor do next rounds or a
-followed team's next game past 72 hours (the collector's). With fixtures off too, the page is as in 0503 (D-54): no card.
+**The front page with fixtures off (D-54, D-87).** `PIGTV_SPORT_FIXTURES=0` is the one switch: no roster pass, no collector, no
+scores. `/api/sports/front` then answers with the followed leagues and names alone (no card, no rail, `scores: "unavailable"`)
+and never reads the collector's frozen catalogue (test/sport-front-scores-off.test.js).
 
 **One fetch (#272, 0547).** Every sport feed request (fixtures, the collector, the five pages, suggestions, the leagues' own
 feeds) goes through `services/sportFetch.mts`: only the hosts and path prefixes it lists (`ALLOWED`: ESPN's `/apis/site/v2/sports/`
@@ -341,9 +333,14 @@ per-account revision settings and revalidated actions. Required Apple gates/revi
    the league's games shares ("Packers de Green Bay c. Bears de Chicago", RDS) and naming none of those other teams;
    abbreviations and bare cities are not names there, a replay or highlights never joins, and the title's squad
    (women's, the age group such as U19 or U21, reserves, espoirs) must be the game's own: a women's game never takes a
-   women's U21 or reserves title, U19 never U21, a senior game never a marked title (#319). Unlike the NFL page's own
-   matcher (`sportPageNFL.channelsForGames`), it takes no city-only title, no one-team title and no airing from 2 h
-   before kick-off; it does take abbreviations and a start up to 90 min after (`test/sport-join-nickname.test.js`).
+   women's U21 or reserves title, U19 never U21, a senior game never a marked title (#319). It
+   takes no city-only title and no one-team title; a start up to 90 min either side of kick-off, and abbreviations, it
+   does (`test/sport-join-nickname.test.js`). Every sport page uses this join too (`sportPageLeague.channelsForGames`):
+   the NFL page passes every team it knows, so a title naming a team on a bye joins no game; Cricket passes each
+   match's own league, so a women's match never takes the men's programme, and keeps only the airings of the day it shows (the join takes a Test's every day). F1 has no two sides, so its page
+   matches by session name and airing time, and refuses a title naming another Grand Prix's place (`sportsClassify.f1OtherPlace`: a place list and the season's
+   calendar). The pages' guide joins (`sportsDashboard.matchForPages`: front, C-I overrun, the sport pages) add cricket
+   sides' nicknames and drop a title's closing "Day 5"; a recording rule's join does neither.
 3. Allow one game to join many broadcasts and one long cricket broadcast to cover appropriate daily sessions;
    deduplicate guide-backed and catalog-backed cards without merging unrelated doubleheaders/legs/sessions. Changes
    to guide matching must preserve existing classification tests and future league/team view behavior.
@@ -489,7 +486,7 @@ Kept 10 min within a day of a session, 1 h otherwise; a stale page is served whi
 nothing kept answers `{ available: false }`. Only ESPN's part is kept; each request attaches its own sessions'
 channels from C-I (`channelsForSessions`, the current guide in that user's order, 0342, #157; from
 `sportsEvents.leagueEvents`, which orders only F1's events around the sessions, 0345, #160): an F1 event naming the
-session whose channel's own airing covers its start. A weekend that cannot be fetched fails the refresh (0344, #161). Names drop the title sponsor (`SPONSOR_RE`).
+session (not another weekend's place), whose channel's own airing covers its start. A weekend that cannot be fetched fails the refresh (0344, #161). Names drop the title sponsor (`SPONSOR_RE`).
 
 **The five pages share one cache and one route shape (#272, 0546).** `services/sportPageCache.mts` (`createPageCache`) keeps each
 page's ESPN part: an entry is fresh for its page's TTL; a stale or missing one starts one build that concurrent requests share; a

@@ -1066,3 +1066,27 @@ reviews.
   (under 768 px) is the iPhone layout, so it follows the iPhone's design for each area.
 - **Priority:** Apple TV, then iPad, then iPhone, then web. When the lanes clash, the higher one goes first; minor web
   gaps that fall through are acceptable.
+
+### D-87. No server switch for the score collector alone (22 Dec 2026; Mark)
+
+- **Context:** `PIGTV_SPORTS_DASHBOARD=0` stopped only the score collector, and kept a second ESPN fetcher, its store and a
+  second front page alive for it (#282, #297).
+- **Choice:** remove the switch and that code. `PIGTV_SPORT_FIXTURES=0` stays: no fixtures, so no scores either, and D-54's
+  front page without cards. Hiding scores in the app and on the web is unchanged.
+- **Consequence:** the variable is ignored, whatever its value. The `sport_fixtures` table stays, read only for what an older build
+  stored ([`architecture/sports.md`](architecture/sports.md) › One fetcher, one store).
+
+### D-88. Disabling the main provider hides its channels (22 Dec 2026; Mark)
+
+- **Context:** Disable only stopped the provider's syncs: its channels stayed in every list, with a guide going stale.
+- **Choice:** its channels leave the Guide, channel lists, search and Sport until it is enabled again. Favourites, numbers,
+  hidden choices and backup links are kept. Recordings already booked on it still record; rules book nothing new on it.
+- **Consequence:** the web asks before disabling it, with the number of recordings still to come
+  (`GET /api/sources/:id/disable-preview`). Disabling a backup is unchanged.
+
+### D-89. The app and the server are paired by one number (22 Dec 2026; Mark)
+
+- **Context:** the restructured server and app are the baseline; older builds are not supported beside them for ever.
+- **Choice:** `GET /api/info` sends `pairing: 1`. It moves only when the two need each other; most releases leave it alone.
+- **Consequence:** on a mismatch the app says which side to update. The server goes first, then the app. The app checks it from
+  the build that completes the restructure; until then nothing is refused by it.

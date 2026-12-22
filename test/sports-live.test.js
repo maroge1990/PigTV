@@ -416,3 +416,127 @@ test('#338: a cricket nickname ESPN lacks (Blackcaps) matches its nation, so a r
     assert.ok(!side('Cricket', 'New Zealand', 'White Ferns'), "the women's nickname is not the men's side");
     assert.ok(!side('Rugby', 'New Zealand', 'Blackcaps'), "another sport's New Zealand is not the Blackcaps");
 });
+
+// ---- 22 Dec 2026: Coming up listed a finished Test's repeats, an off-season AFL replay and G League games as the NBA's ----
+
+/** Australia v New Zealand, 2nd Test: over on 21 Dec at 08:15Z, ESPN's end a day and a half later. */
+function finishedTest(over = Date.parse('2026-12-21T08:15Z')) {
+    const { cardFixture } = load('services/sportsFixtures.mts');
+    const team = (name, code) => ({ name, aliases: [name, code] });
+    const start = Date.parse('2026-12-17T00:30Z');
+    const card = { id: 'espn:cricket/1:1', league: 'Cricket', start, end: null, format: 'test', title: 'Australia v New Zealand',
+        fixture: { end: Date.parse('2026-12-22T23:59Z'), locations: [null, null] }, competitors: [team('Australia', 'AUS'), team('New Zealand', 'NZ')] };
+    const at = Date.parse('2026-12-22T04:20Z');
+    return { at, start, card, data: new Map([['Cricket', { fixtures: [cardFixture(card, over)], teamsAliases: [],
+        coverage: { from: at - 6 * 24 * H, to: at + 72 * H, at } }]]) };
+}
+const kindOf = (title, start, league, data, now, flags = 0, hours = 1) => {
+    const a = airing(title, start, { league, flags, hours });
+    classify.resolveLive([a], data, now);
+    return a.kind;
+};
+
+test('a Test\'s repeats after its result are replays, flagged live or not; its last session was live', () => {
+    const { at, data } = finishedTest();
+    const title = 'Test : Australia v New Zealand 2nd Test Day 5';
+    assert.equal(kindOf(title, Date.parse('2026-12-22T04:45Z'), 'Cricket', data, at), 'replay');
+    assert.equal(kindOf('Test : Australia v New Zealand 2nd Test Day 4', Date.parse('2026-12-22T03:45Z'), 'Cricket', data, at), 'replay');
+    assert.equal(kindOf(title, Date.parse('2026-12-21T08:30Z'), 'Cricket', data, at, FLAGS.LIVE), 'replay', 'starts after the result');
+    assert.equal(kindOf(title, Date.parse('2026-12-21T05:30Z'), 'Cricket', data, at, 0, 2.5), 'event', 'the last session was play');
+    assert.equal(kindOf(title, Date.parse('2026-12-21T05:30Z'), 'Cricket', finishedTest(null).data, at, 0, 2.5), 'event', 'no result known');
+});
+
+test('an earlier day of a Test shown during a later day\'s play is a replay; that day\'s own play and a live flag are not', () => {
+    const { start, data } = finishedTest(null);
+    const day4 = start + 3 * 24 * H;
+    for (const [title, flags, kind] of [
+        ['Test : AUS v NZ Second Test Day 1', 0, 'replay'], ['Test : AUS v NZ 2nd Test D2 S1', 0, 'replay'],
+        ['Test : AUS v NZ Second Test Day 4', 0, 'event'], ['Test : AUS v NZ Second Test', 0, 'event'],
+        ['Test : AUS v NZ Second Test Day 3', FLAGS.LIVE, 'event']
+    ]) assert.equal(kindOf(title, day4 + 15 * M, 'Cricket', data, day4, flags), kind, title);
+});
+
+test('a one-day match with an ESPN end a day later is not a match of several days', () => {
+    const { card, start, at } = finishedTest(null);
+    const { cardFixture } = load('services/sportsFixtures.mts');
+    const data = format => new Map([['Cricket', { fixtures: [cardFixture({ ...card, format })], teamsAliases: [], coverage: { from: start - 48 * H, to: at, at } }]]);
+    const next = start + 24 * H;
+    assert.equal(kindOf('Australia v New Zealand', next, 'Cricket', data('t20'), next), 'replay');
+    assert.equal(kindOf('Australia v New Zealand', next, 'Cricket', data('test'), next), 'event');
+    assert.equal(kindOf('Australia v New Zealand', next, 'Cricket', data(null), next), 'event', 'no format given: as before');
+});
+
+test('a side that is one of the league\'s teams is not another team by its letters (South Africa is not SRI)', () => {
+    const side = (...names) => names.map(n => classify.parseSide(n));
+    const at = Date.parse('2026-12-22T13:30Z');
+    const india = side('India', 'IND'), sri = side('Sri Lanka', 'SRI'), africa = side('South Africa', 'RSA');
+    const data = { fixtures: [{ start: at, end: null, teamsAliases: [india, sri] }], teamsAliases: [india, sri, africa],
+        coverage: { from: at - H, to: at + H, at } };
+    const verdict = title => classify.fixtureVerdict(airing(title, at, { league: 'Cricket' }), data, at);
+    assert.equal(verdict('South Africa v India'), null, 'not the India v Sri Lanka game');
+    assert.equal(verdict('SRI v IND')?.live, true);
+    // a roster name the card does not spell ("LA Lakers") is still the same team
+    const roster = side('Los Angeles Lakers', 'LA Lakers', 'LAL'), celtics = side('Boston Celtics', 'BOS');
+    const nba = { fixtures: [{ start: at, end: null, teamsAliases: [side('Los Angeles Lakers', 'LAL'), celtics] }],
+        teamsAliases: [roster, celtics], coverage: data.coverage };
+    assert.equal(classify.fixtureVerdict(airing('LA Lakers v Boston Celtics', at, { league: 'NBA' }), nba, at)?.live, true);
+});
+
+test('off season, a round or final only the guide\'s flag calls live is a game ESPN does not list, never a certain replay', () => {
+    const at = Date.parse('2026-12-23T01:00Z');
+    const side = (...names) => names.map(n => classify.parseSide(n));
+    const swans = side('Sydney Swans', 'Sydney'), tigers = side('Richmond Tigers', 'Richmond'), cats = side('Geelong Cats'), blues = side('Carlton Blues');
+    const data = fixtures => new Map([['AFL', { fixtures, teamsAliases: [swans, tigers, cats, blues], coverage: { from: at - 33 * H, to: at + 51 * H, at } }]]);
+    const read = (title, fixtures = [], flags = FLAGS.LIVE) => { const a = airing(title, at, { league: 'AFL', flags }); classify.resolveLive([a], data(fixtures), at); return [a.kind, a.unlisted === true]; };
+    assert.deepEqual(read('AFL : Round 23, Sydney v Richmond'), ['event', true]);
+    assert.deepEqual(read('AFL : Grand Final, Sydney v Richmond'), ['event', true], 'a final moved is not lost');
+    assert.equal(read('AFL : Round 23, Sydney v Richmond', [], 0)[0], 'replay', 'no flag');
+    assert.deepEqual(read('AFL : Sydney v Richmond'), ['event', false], 'a practice match ESPN may not list');
+    assert.deepEqual(read('AFL : Round 23, Sydney v Richmond', [{ start: at + 24 * H, end: null, teamsAliases: [cats, blues] }]), ['event', false], 'in season the live flag stands');
+});
+
+test('competitions that share a name are kept apart, and cricket wrap shows are shows', () => {
+    for (const [title, league] of [
+        ['NBA G League Basketball - Winter Showcase: Westchester Knicks vs. Texas Legends', 'NBA G League'],
+        ['NBA: New York Knicks v Utah Jazz', 'NBA'],
+        ['CAF Champions League: ES Tunis v Atletico Petroleos', null],
+        ['UEFA Champions League: Arsenal v Inter', 'Champions League'],
+        ["Women's One-Day International Cricket - South Africa vs. India", "Women's Cricket"],
+        ['T20I : New Zealand Women v Bangladesh Women', "Women's Cricket"], ['T20I : New Zealand v Bangladesh', 'Cricket'],
+        ['One-Day International Cricket - South Africa vs. India', 'Cricket']
+    ]) assert.equal(classify.detectLeague(title), league, title);
+    for (const title of ['Test Wrap : Australia v New Zealand 2nd Test', "Keepin' It Cricket - Australia v New Zealand, 2nd Test Day 5"])
+        assert.equal(classify.classifyKind({ title }).kind, 'show', title);
+    const follow = ['NBA'];
+    const channels = [{ key: '1:n', order: 0, tvgId: 'n', name: 'NBA TV', sportChannel: false }];
+    const start = Date.parse('2026-12-22T18:30Z');
+    const rows = ['NBA G League Basketball - Winter Showcase: Westchester Knicks vs. Texas Legends', 'NBA: New York Knicks v Utah Jazz']
+        .map((title, i) => ({ channel_id: 'n', title, start_time: start + i * 3 * H, end_time: start + (i + 1) * 3 * H, flags: FLAGS.LIVE }));
+    assert.deepEqual(sportsEvents.eventsFromProgrammes(channels, rows, follow, new Map()).map(e => e.league), ['NBA'], 'only the NBA game');
+});
+
+// ---- 22 Dec 2026, Codex on 4.2.1: a real live game must not be read as a replay ----
+
+test('a finish seen within half an hour of the start is no finish: the game stays live', () => {
+    const { start, data } = finishedTest(Date.parse('2026-12-17T00:45Z'));
+    assert.equal(kindOf('Australia v New Zealand', start + 20 * M, 'Cricket', data, start), 'event');
+});
+
+test('a one-day match resumed on its reserve day is live while it is not finished', () => {
+    const { card, start, at } = finishedTest(null);
+    const { cardFixture } = load('services/sportsFixtures.mts');
+    const kind = (over, flags) => kindOf('Australia v New Zealand', start + 24 * H, 'Cricket',
+        new Map([['Cricket', { fixtures: [cardFixture({ ...card, format: 'odi' }, over)], teamsAliases: [], coverage: { from: start - 48 * H, to: at, at } }]]), start + 24 * H, flags);
+    assert.equal(kind(null, FLAGS.LIVE), 'event');
+    assert.equal(kind(null, 0), 'replay', 'the guide does not say it is live');
+    assert.equal(kind(start + 8 * H, FLAGS.LIVE), 'replay', 'finished on its day');
+});
+
+test('a club the roster and the fixture name differently is one team by its ESPN id', () => {
+    const side = (...names) => names.map(n => classify.parseSide(n)), at = Date.parse('2026-12-22T20:00Z');
+    const data = ids => ({ fixtures: [{ start: at - 48 * H, end: null, teamIds: [ids, '160'], teamsAliases: [side('Lyonnais', 'Olympique Lyon'), side('Paris Saint-Germain')] }],
+        teamsAliases: [side('Lyon', 'OL'), side('Paris Saint-Germain')], teamIds: ['167', '160'], coverage: { from: at - 72 * H, to: at + 72 * H, at } });
+    const read = d => classify.fixtureVerdict(airing('Lyon v Paris Saint-Germain', at, { league: 'Champions League', flags: FLAGS.LIVE }), d, at);
+    assert.deepEqual([read(data('167')).live, read(data('167')).absence], [false, undefined], 'the game two days ago: a repeat, whatever the flag');
+    assert.equal(read(data('999')).absence, true, 'another club: not that game');
+});

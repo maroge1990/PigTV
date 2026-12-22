@@ -129,9 +129,12 @@ test('#183: a city two teams share names neither; an event naming another team d
     assert.equal(map.get('d'), undefined, 'a bare shared city names no team');
     map = nfl.channelsForGames(games, [ev('NFL: Chiefs v Chargers', 'kc'), ev('Rams Preview Show', 'show')], teams);
     assert.deepEqual(map.get('b').map(c => c.id), ['kc']);
-    assert.deepEqual(map.get('a').map(c => c.id), ['show'], 'one team, the only such event around');
+    // Mark, 22 Dec: both teams must be named, on every page (this pinned the page's old one-team fallback: ['show'])
+    assert.equal(map.get('a'), undefined, 'one team is not the game, though the only such event around');
     map = nfl.channelsForGames(games, [ev('NFL: Seahawks at Rams, then Chiefs', 'mix')], teams);
     assert.equal(map.get('a'), undefined, 'an event that names a team outside the game is not this game');
+    map = nfl.channelsForGames([game('a', 'SEA', 'LAR')], [ev('NFL: Seahawks at Rams, then Chiefs', 'mix')], teams);
+    assert.equal(map.get('a'), undefined, 'nor when that team has no game on the page (a bye)');
 });
 
 // #191 (0386, Codex round 1): the overrun rule trusts the page's `live` only while its ESPN answer is fresh. A cached

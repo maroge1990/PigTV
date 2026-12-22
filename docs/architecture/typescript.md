@@ -52,7 +52,8 @@ pilot module is `server/services/textFold.mts` (pure, ten requirers, loaded in t
 - **Its exports become a module namespace:** a test that replaces an export (`mod.fn = fake`) is silently ignored in
   sloppy code and throws in strict code. Stub through an exported mutable object (`tuning`, `deps`, `_set…`), as the
   newer modules already do. A `.js` caller can hold the module behind a method of its own that a test replaces
-  (`syncService._links()`); or fake a `.js` dependency instead (`db.settings.get`).
+  (`syncService._links()`); or fake a `.js` dependency instead (`db.settings.get`). Else `test/helpers/replaceExport.js`:
+  `replaceExport(mod, 'fn', fake)`, required before the module loads; it also changes the module's own calls of `fn`.
 - **It cannot be forgotten:** deleting a `.mts` from `require.cache` does not make Node load it again. A test that needs a
   second copy (another start of the server) uses a second sandbox folder or a child process, unless the module keeps no state.
 - **Tests that run its source in `vm`** (5 files) get TypeScript they cannot parse: strip it first
@@ -80,3 +81,4 @@ together roughly **15–20 working days**, domain by domain (plan 3.3 order), ea
 | Database, sign-in, settings | `db`, `auth`, `authSecret`, `redact`, `providerLabel`, `retiredSettings`; services `deviceAuth`, `providerAccounts`, `accountKey`, `secretMask`, `rateLimit`, `crashLog`, `serverErrors`, `slowRequestLog`, `compressionFilter`, `dbMinimum`, `loopDelay`; routes `auth`, `devices`, `me`, `info`, `providers`, `settings` | the same |
 | Schema, backups, status | `db/sqlite`, `services/dbBackup`, `routes/status` (`appRoot`, `version` and `index` go last) | the same |
 | Sport | the `sport*` and `sports*` services, `espnState`, `espnRequestPolicy`, `eventChannels` and route `sports` (`gameRuleLife` goes with Recording). Names a test replaces are in each module's exported `stubs`; `sportFetch` loads `sportsDashboard` late | its tests, `verify-build.sh`, the workflow replay |
+| Recording | `recordingsDb`; route `recordings`; `recordingEngine`, `recordingRules`, `recordingSegments` and the other `recording*` services, `shareFs`, `shareFsWorker`, `notify`, `adDetect`, `gameRuleLife` | its tests, `verify-build.sh`, the workflow replay |

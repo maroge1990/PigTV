@@ -17,10 +17,10 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 const { keyForUrl } = load('services/logoCache');
 const { programmeData } = load('services/syncService.mts').default;
-const { recordings, initSchema } = load('db/recordingsDb');
+const { recordings, initSchema } = load('db/recordingsDb.mts');
 
 const IMG = 'https://images.example.invalid/afl/round-7.jpg';
 const START = Date.now() + 3600e3;
@@ -84,7 +84,7 @@ test('a schedule\'s channelLogo is one the server has listed, or none', async ()
     const token = load('auth').generateToken(await db.users.create({ username: 'viewer', role: 'viewer' }));
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     const server = app.listen(0, '127.0.0.1');
     await require('node:events').once(server, 'listening');
     const post = async (url, body) => {

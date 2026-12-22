@@ -13,8 +13,8 @@
 #   scripts/unraid-rig.sh measure-collector [minutes]   #29: follow every catalogue league on staging, play one channel
 #                                  over HLS for that long (default 10) timing each playlist and segment, sample the event
 #                                  loop and the sport collector's counters each minute, and time one Grand Slam's ESPN
-#                                  answer (parse and normalise). Timings and sizes only. Run once with the collector on
-#                                  and once off (PIGTV_RIG_SPORTS_DASHBOARD=0 up) to compare.
+#                                  answer (parse and normalise). Timings and sizes only. Run once with ESPN's feeds on
+#                                  (PIGTV_RIG_SPORT_FIXTURES=1 up) and once off (the default) to compare.
 #   scripts/unraid-rig.sh overrun-t3   #217's T3 (needs PIGTV_RIG_SCORES=fake up): follow the EPL, record the scripted game
 #                                  from ITV1's guide, follow its C-M endsWith/overrun/stopsAt each 30 s while it plays past the
 #                                  guide end, then check it stopped at final + post-padding. Timings and API answers only.
@@ -33,8 +33,7 @@
 #   PIGTV_RIG_CREDS       local file for the staging admin made by `up` (~/.local/state/pigtv-rig/staging-admin.env).
 #                         A throwaway login for the staging server only, generated on first `up`; keep it out of the repo.
 #   PIGTV_RIG_FAKE_FLAGS  extra fake-provider flags (default: a CPU-frugal picture)
-#   PIGTV_RIG_SPORTS_DASHBOARD  0 turns staging's sport score collector off (#29's comparison); default on, as the server's.
-#   PIGTV_RIG_SPORT_FIXTURES  1 lets staging fetch ESPN's free sport feeds (the sport pages, C-P); default 0. ESPN is
+#   PIGTV_RIG_SPORT_FIXTURES  1 lets staging fetch ESPN's free sport feeds (scores, the sport pages); default 0. ESPN is
 #                         not a provider: no provider connection is opened either way.
 #   PIGTV_RIG_SCORES      fake: staging reads its sport scores from scripts/fake-scores.js (pigtv-test-scores) instead of
 #                         ESPN, one scripted Premier League game that the fakes' guide airs on ITV1 (#217's T3). It runs
@@ -195,7 +194,7 @@ cmd_up() {
     rsh "set -e; mkdir -p '$ROOT/staging/data' '$ROOT/staging/recordings'
          chown $RUNTIME_UID '$ROOT/staging/data' '$ROOT/staging/recordings'
          docker run -d --name $STAGING ${CAPS[*]} --cpus 3 --memory 4g -p $PORT:3000 \
-           -e TZ=$TZ_RIG -e PUID=99 -e PGID=100 -e NODE_ENV=production $STAGING_NET -e PIGTV_SPORT_FIXTURES=$FIXTURES -e PIGTV_SPORTS_DASHBOARD=${PIGTV_RIG_SPORTS_DASHBOARD:-} \
+           -e TZ=$TZ_RIG -e PUID=99 -e PGID=100 -e NODE_ENV=production $STAGING_NET -e PIGTV_SPORT_FIXTURES=$FIXTURES \
            -e PIGTV_COMMIT='rig-$rev' -e PIGTV_BUILT_AT=\$(date -u +%FT%TZ) \
            -v '$SRC/server':/app/server:ro -v '$SRC/public':/app/public:ro \
            -v '$SRC/scripts':/app/scripts:ro -v '$SRC/docker':/app/docker:ro \

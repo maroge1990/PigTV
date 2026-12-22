@@ -22,7 +22,7 @@ const strategy = load('services/playbackStrategy.mts');
 const auth = load('auth');
 const db = load('db');
 const sqlite = load('db/sqlite');
-load('services/recordingEngine').listActive = () => [];
+load('services/recordingEngine.mts').listActive = () => [];
 load('services/streamCoordinator.mts').setRecordingsSource(() => []);
 
 const CAPS = { segmentedDelivery: true };

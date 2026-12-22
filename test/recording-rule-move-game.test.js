@@ -25,7 +25,7 @@ const sqlite = load('db/sqlite');
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const prefs = load('services/sportPagePrefs.mts');
-const { scheduled, initSchema } = load('db/recordingsDb');
+const { scheduled, initSchema } = load('db/recordingsDb.mts');
 
 const H = 60 * 60 * 1000;
 const NOW = Date.now();
@@ -54,7 +54,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -84,7 +84,7 @@ const ofGame = (id) => sqlite.getDb().prepare(`SELECT id, channel_name, status F
 
 
 const GAME = 'espn:australian-football/afl:1';
-const rules = () => load('services/recordingRules');
+const rules = () => load('services/recordingRules.mts');
 const sched = (id) => sqlite.getDb().prepare('SELECT id, channel_item_id, program_start, program_end, program_end_original, status, rule_id, sport_game_id FROM scheduled_recordings WHERE id = ?').get(id);
 const activeOfGame = () => sqlite.getDb().prepare(`SELECT * FROM scheduled_recordings WHERE sport_game_id = ? AND status IN ('scheduled', 'waiting', 'recording') ORDER BY id`).all(GAME);
 let ruleRow;

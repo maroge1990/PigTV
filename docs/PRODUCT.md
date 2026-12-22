@@ -24,7 +24,7 @@ exists, not built).
 | Live TV | One playback path: the server probes a channel and starts an HLS session that copies what the client can decode and re-encodes only what it cannot; HDR and frame rate declared so an Apple TV switches mode | ✓ | ✓ | ✓ | shipped |
 | Guide | XMLTV guide in the provider's channel order, with channel numbers as labels, logos, channel health and EPG matching; categories each person shows, hides and orders, synced across devices (tvOS since 1.2.0) | ✓ | ✓ (UIKit grid) | ✓ (grid on iPad, On now list on iPhone) | shipped |
 | Home | Continue watching, favourites on now, starting soon, sport now and next | — (the web has no Home: it opens on Live TV, favourites first in the channel list; the Guide's group menu has Favourites) | ✓ (opens first) | ✓ | shipped |
-| Providers and failover | A primary provider with ordered backups, cross-provider channel links, failover at start; a new provider's details are tested before it is saved and synced ("Save anyway" after a failed test) | admin | — | — | shipped |
+| Providers and failover | A primary provider with ordered backups, cross-provider channel links, failover at start; a new provider's details are tested before it is saved and synced ("Save anyway" after a failed test); disabling the primary hides its channels until it is enabled, what is booked still records (D-88) | admin | — | — | shipped |
 | Shared provider connection | One connection per stream, shared by viewers, recordings, the probe, relay legs and standbys | — | — | — | shipped (on by default) |
 | In-stream recovery and hot standby | A relay that splices a new leg or a ready standby into a play when the feed stops | — | ✓ | ✓ | gated (Settings → Playback) |
 | Relay timeline renewal | A fresh leg after a shared-connection reconnect | — | — | — | on by default since 0924 when in-stream recovery is on (D-81) |
@@ -203,7 +203,7 @@ Problems a user would notice. Technical limits are on each area's page under ARC
 
 ### Live TV
 
-- On servers 0476 to 0502 with scores switched off, the Apple app's Sport tab shows the front page's error state; from 0503 the front page is served without game cards; from #282 (server 0717), with ESPN fixtures on, it shows each followed league's games as upcoming cards (teams, time, channel; no score), except leagues ESPN's fixtures do not cover (AFLW, NRLW, netball, MotoGP, Supercars, tennis, golf, UFC, IndyCar, NASCAR).
+- On servers 0476 to 0502 with scores switched off, the Apple app's Sport tab shows the front page's error state; from 0503 the front page is served without game cards. Scores are off only when ESPN fixtures are (`PIGTV_SPORT_FIXTURES=0`; D-87).
 
 - **The provider cuts the connection about 38 s into a play on some channels and resends ~19 s of old content** (§2). ffmpeg
   rebases the timestamps, so the player neither freezes nor rewinds, but the viewer sees a short repeat and the stream sits

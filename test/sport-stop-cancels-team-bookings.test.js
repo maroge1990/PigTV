@@ -25,8 +25,8 @@ const sqlite = load('db/sqlite');
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const prefs = load('services/sportPagePrefs.mts');
-const rules = load('services/recordingRules');
-const { scheduled, initSchema } = load('db/recordingsDb');
+const rules = load('services/recordingRules.mts');
+const { scheduled, initSchema } = load('db/recordingsDb.mts');
 
 const H = 60 * 60 * 1000;
 const NOW = Date.now();
@@ -72,7 +72,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     app.use('/api/sports', auth.streamAuth, load('routes/sports.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -247,7 +247,7 @@ test('Codex R2 on 1116 (high): a viewer\'s booking taken by their own team rule 
     };
     const beforeUpgrade = adopted('Viv\'s footy', NOW + 15 * H);
     // the upgrade's first start (the schema step runs again: no backfill)
-    const recordingsDb = load('db/recordingsDb');
+    const recordingsDb = load('db/recordingsDb.mts');
     recordingsDb.__resetInitForTests();
     recordingsDb.initSchema();
     // a rollback to an older build: it adopts another of Viv's one-off bookings, made after the upgrade; then 3.14.0 again

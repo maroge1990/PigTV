@@ -58,7 +58,7 @@ class RecordingsPage {
         await this.refresh();
         // Keep the list reasonably fresh while the page is open (status changes
         // as scheduled recordings start/finish)
-        // #239 (0485): not while the tab is hidden (the compression watch below likewise)
+        // #239 (0485): not while the tab is hidden (the breaks watch below likewise)
         this._refreshTimer = setInterval(() => { if (!document.hidden) this.refresh(); }, 30000);
     }
 
@@ -107,13 +107,12 @@ class RecordingsPage {
         try {
             const items = await API.recordings.getAll();
             const wasActive = (this.recordings || []).some(
-                r => ['running', 'pending'].includes(r.compress_status)
-                  || ['running', 'pending'].includes(r.ad_detect_status)
+                r => ['running', 'pending'].includes(r.ad_detect_status)
             );
             this.recordings = items;
             this.data.recordings = items;
             this.failed.recordings = false;
-            if (!wasActive && !this._compressTimer) this.resumeCompressionWatchIfNeeded();
+            if (!wasActive && !this._breaksTimer) this.resumeBreaksWatchIfNeeded();
         } catch (err) {
             console.error('Failed to load recordings:', err);
             this.failed.recordings = true;
@@ -369,10 +368,7 @@ class RecordingsPage {
         if (item.ad_detect_status === 'unavailable') tags.push(tag('Break detection unavailable'));
         if (item.ad_detect_status === 'done') tags.push(tag('Breaks marked'));
         if (item.ad_detect_status === 'failed') tags.push(tag('Break detection failed', 'bad'));
-        if (item.compress_status === 'running') tags.push(tag('Compressing…'));
-        if (item.compress_status === 'pending') tags.push(tag('Queued to compress'));
         if (item.compress_status === 'done') tags.push(tag('Compressed'));
-        if (item.compress_status === 'failed') tags.push(tag('Compression failed', 'bad'));
 
         // The reasons are written in the card, never only in a hover title.
         const notes = [];
@@ -384,7 +380,6 @@ class RecordingsPage {
             notes.push(`<p class="rec-note"><b>Partial:</b> ${why}</p>`);
         }
         if (item.status === 'failed' && item.error) notes.push(`<p class="rec-err">${e(item.error)}</p>`);
-        if (item.compress_status === 'failed' && item.compress_error) notes.push(`<p class="rec-err"><b>Compression failed:</b> ${e(item.compress_error)}</p>`);
         if (item.ad_detect_status === 'unavailable' && item.ad_detect_error) notes.push(`<p class="rec-note"><b>Break detection unavailable:</b> ${e(item.ad_detect_error)}</p>`);
         if (item.ad_detect_status === 'failed' && item.ad_detect_error) notes.push(`<p class="rec-err"><b>Break detection failed:</b> ${e(item.ad_detect_error)}</p>`);
         if (progress) notes.push(`<p class="rec-progress"><span class="pig-amount">${e(progress.left)}</span></p>`);
@@ -418,7 +413,6 @@ class RecordingsPage {
         const items = [];
         if (item.status === 'completed') {
             items.push({ label: 'Download', href: API.recordings.downloadUrl(item.id), download: true });
-            if (!['running', 'pending', 'done'].includes(item.compress_status)) items.push({ label: 'Compress', run: () => this.compress(item.id) });
             // #62: as the Apple app's Find breaks; not while a search runs, and not where this image has no detector.
             if (!['running', 'pending', 'unavailable'].includes(item.ad_detect_status)) {
                 const label = item.ad_detect_status === 'failed' ? 'Retry finding breaks' : (item.ad_detect_status === 'done' ? 'Find breaks again' : 'Find breaks');
@@ -910,60 +904,43 @@ class RecordingsPage {
         return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     }
 
-    async compress(id, btn) {
-        try {
-            if (btn) { btn.disabled = true; btn.textContent = 'Starting…'; }
-            await API.recordings.compress(id);
-            // The server starts work immediately, so refresh straight away to
-            // pick up 'running' rather than leaving the row reading 'queued'
-            // for the length of a poll interval.
-            await this.refresh();
-            this.startCompressionWatch();
-        } catch (err) {
-            UI.toast(UI.errorText(err, 'Could not start compression.'), { kind: 'error' });
-            if (btn) { btn.disabled = false; btn.textContent = 'Compress'; }
-        }
-    }
-
     /** #62: look for commercial breaks now (or again); the card's tag follows it from waiting to marked or failed. */
     async findBreaks(id) {
         try {
             await API.recordings.detectAds(id);
             UI.toast('Looking for commercial breaks. This can take a few minutes.');
             await this.refresh();
-            this.startCompressionWatch();
+            this.startBreaksWatch();
         } catch (err) {
             UI.toast(UI.errorText(err, 'Could not start looking for breaks.'), { kind: 'error' });
         }
     }
 
-    startCompressionWatch() {
-        if (this._compressTimer) clearInterval(this._compressTimer);
-        this._compressTimer = setInterval(async () => {
+    startBreaksWatch() {
+        if (this._breaksTimer) clearInterval(this._breaksTimer);
+        this._breaksTimer = setInterval(async () => {
             // Only refresh while this page is actually on screen, in a visible tab (#239).
             if (document.hidden || (this.recordingsList && this.recordingsList.offsetParent === null)) return;
             await this.refresh();
             const stillGoing = (this.recordings || []).some(
-                r => ['running', 'pending'].includes(r.compress_status)
-                  || ['running', 'pending'].includes(r.ad_detect_status)
+                r => ['running', 'pending'].includes(r.ad_detect_status)
             );
             if (!stillGoing) {
-                clearInterval(this._compressTimer);
-                this._compressTimer = null;
+                clearInterval(this._breaksTimer);
+                this._breaksTimer = null;
             }
         }, 4000);
     }
 
     /**
-     * Resume watching after a page load if the server is mid-compression, so
+     * Resume watching after a page load if the server is finding breaks, so
      * the status is live whether or not this browser started the job.
      */
-    resumeCompressionWatchIfNeeded() {
+    resumeBreaksWatchIfNeeded() {
         const active = (this.recordings || []).some(
-            r => ['running', 'pending'].includes(r.compress_status)
-              || ['running', 'pending'].includes(r.ad_detect_status)
+            r => ['running', 'pending'].includes(r.ad_detect_status)
         );
-        if (active) this.startCompressionWatch();
+        if (active) this.startBreaksWatch();
     }
 
     /**

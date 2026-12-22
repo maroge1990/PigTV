@@ -286,7 +286,7 @@ async function teamSchedule(leagues: string[], name: unknown, now: number, { cac
  * `cache` (the banners' hour-long one unless given: Upcoming keeps its own, a day long); null when unread. Football: every
  * competition PigTV knows, results and games ahead (footballSchedule).
  */
-async function scheduleOf(league: string, teamId: string | number | null | undefined, now: number, { cachedOnly = false, waitMs, cache = schedules, markStale = false }: ReadOpts & { cache?: ScheduleCache } = {}): Promise<ScheduleAnswer | null> {
+async function scheduleOf(league: string, teamId: string | number | null | undefined, now: number, { cachedOnly = false, waitMs, cache = schedules, markStale = false, nextSeason = false }: ReadOpts & { cache?: ScheduleCache; nextSeason?: boolean } = {}): Promise<ScheduleAnswer | null> {
     if (!teamLeague(league) || !/^\d{1,12}$/.test(String(teamId ?? ''))) return null;
     teamId = String(teamId);
     const path = pathsOf(league)[0]!;
@@ -301,8 +301,32 @@ async function scheduleOf(league: string, teamId: string | number | null | undef
     if (path.startsWith('soccer/')) return read(`soccer/all|${teamId}`, () => footballSchedule(base, path, teamId as string, league));
     return read(`${path}|${teamId}`, async () => {
         const r = await fetcher.get(`${base}${path}/teams/${teamId}/schedule`);
-        return r?.ok && Array.isArray(r.json?.events) ? { json: r.json, path, teamId, league } as ScheduleAnswer : null;
+        if (!r?.ok || !Array.isArray(r.json?.events)) return null;
+        const answer: ScheduleAnswer = { json: r.json, path, teamId: teamId as string, league };
+        return nextSeason && !aheadIn(r.json, now).length ? withNextSeason(base, answer, now) : answer;
     });
+}
+
+/** The starts (ms) after `now` in a team schedule answer, soonest first: games still to be played, not one postponed or cancelled. */
+const aheadIn = (json: Raw, now: number): number[] => (json.events as Raw[])
+    .filter(e => !['postponed', 'cancelled'].includes(espnStateModule.espnState(e?.competitions?.[0]?.status || e?.status).state))
+    .map(e => Date.parse(e?.competitions?.[0]?.date || e?.date || '')).filter(t => t > now).sort((a, b) => a - b);
+
+/**
+ * #458: between seasons ESPN's plain team schedule is still the season played (AFL in December: 2026's 25 games, none
+ * ahead, while `?season=2027` lists all 23). The answer with the games of this calendar year's season, else next year's,
+ * whichever first has one after `now`. A season ESPN does not know (400, 404) is not published yet; any other failed read leaves the
+ * games ahead unknown (`aheadKnown: false`), as football's does.
+ */
+async function withNextSeason(base: string, answer: ScheduleAnswer, now: number): Promise<ScheduleAnswer> {
+    const year = new Date(now).getUTCFullYear();
+    for (const season of [year, year + 1]) {
+        const r = await fetcher.get(`${base}${answer.path}/teams/${answer.teamId}/schedule?season=${season}`);
+        if (r?.ok && Array.isArray(r.json?.events)) {
+            if (aheadIn(r.json, now).length) return { ...answer, json: r.json };
+        } else if (r?.status !== 400 && r?.status !== 404) return { ...answer, aheadKnown: false };
+    }
+    return answer;
 }
 
 /**
@@ -343,8 +367,7 @@ async function nextSeasonStart(answer: ScheduleAnswer | null | undefined, now: n
         const entry = await schedules.get(`${answer.path}|${answer.teamId}|${season}`, now, async () => {
             const r = await fetcher.get(`${base}${answer.path}/teams/${answer.teamId}/schedule?season=${season}`);
             if (!r?.ok || !Array.isArray(r.json?.events)) return null;
-            const starts: number[] = (r.json.events as Raw[]).map(e => Date.parse(e?.competitions?.[0]?.date || e?.date || '')).filter(Number.isFinite);
-            return { first: starts.filter(t => t > now).sort((a, b) => a - b)[0] ?? null };
+            return { first: aheadIn(r.json, now)[0] ?? null };
         });
         if (Number.isFinite(entry?.value?.first)) return entry!.value.first;
     }

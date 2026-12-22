@@ -52,16 +52,27 @@ export interface Airing {
     kind: Kind; why: string; parsed: ParsedTitle;
     order?: number; rule?: Rule; generic?: boolean; flags?: number;
     channel?: { name?: string };
+    /** Live by the guide's flag alone while ESPN lists no game of its competition at all (FixtureVerdict.unlisted). */
+    unlisted?: boolean;
 }
 /** An ESPN game or session (services/sportsFixtures.mts's snapshot); a team is each of its names, parsed. */
 export interface Fixture {
     start: number; end?: number | null; teamsAliases?: Side[][] | null; session?: Session | null; location?: string[];
+    /** When the game was seen to be over (null or absent: not known to be). */
+    over?: number | null;
+    /** Cricket: played over several days (a Test, first-class); absent when the feed gives no format. */
+    days?: boolean;
+    /** ESPN's ids of the two teams, in teamsAliases' order. */
+    teamIds?: (string | null)[];
 }
 export interface LeagueFixtures {
-    fixtures?: Fixture[]; teamsAliases?: Side[][]; coverage?: { from: number; to: number; at: number | null } | null;
+    fixtures?: Fixture[]; teamsAliases?: Side[][];
+    /** ESPN's id of each team of teamsAliases. */
+    teamIds?: (string | null)[];
+    coverage?: { from: number; to: number; at: number | null } | null;
 }
 export type FixturesByLeague = ReadonlyMap<string, LeagueFixtures>;
-export interface FixtureVerdict { live: boolean; why: string; absence?: boolean }
+export interface FixtureVerdict { live: boolean; why: string; absence?: boolean; unlisted?: boolean }
 /** Airings of one game, as mergeAirings groups them; `title`, `aliases` and `key` are set by finishItem. */
 export interface MergedItem<A extends Airing = Airing> {
     kind: Kind; why: string; league: string; start: number; end: number; airings: A[];
@@ -102,6 +113,8 @@ const LEAGUES: League[] = ([
     ['NRLW', ['nrlw', 'womens nrl', 'nrl womens']],
     ['NRL', ['nrl']],
     ['WNBA', ['wnba']],
+    // the NBA's development league is a competition of its own, never the NBA
+    ['NBA G League', ['nba g league', 'nba gleague', 'g league']],
     ['NBA', ['nba']],
     ['NFL', ['nfl']],
     ['MLB', ['mlb']],
@@ -127,7 +140,9 @@ const LEAGUES: League[] = ([
     ['WSL', ['wsl', 'womens super league', 'barclays wsl', 'barclays womens super league', 'fa wsl']],
     // 504 S6: TNT Sports writes "Live UCoL: <home> v <away>".
     ['Conference League', ['conference league', 'europa conference league', 'uefa conference league', 'uecl', 'ucol']],
-    ['Champions League', ['champions league', 'uefa champions league', 'ucl']],
+    ['Champions League', ['champions league', 'uefa champions league', 'ucl'],
+        // other confederations' and other sports' competitions of the same name
+        /(?:^| )(?:caf|afc|ofc|concacaf|handball|hockey|volleyball|basketball|futsal)(?: [^ ]+)? champions league(?= |$)/],
     ['Europa League', ['europa league', 'uefa europa league', 'uel']],
     // Groups (D-41): every national-team competition, women's first. Never the bare "world cup" (cricket and rugby
     // have theirs), nor bare "friendly".
@@ -216,11 +231,14 @@ function detectLeague(text: unknown): string | null {
     const t = normText(text);
     if (!t) return null;
     const format = /^\s*(w\s+)?(?:test|odi|t20i?)(?:\s+(?:mini|classic))?\s*:/i.exec(String(text));
-    if (format && parseMatchup(text)) return format[1] ? "Women's Cricket" : 'Cricket';
+    if (format && parseMatchup(text)) return format[1] || /(?:^| )wom[ae]ns?(?= |$)/.test(t) ? "Women's Cricket" : 'Cricket';
     // An "ODI" anywhere in a match-up's title is cricket (TNT Sports: "Live 3rd ODI: Australia v England", "Australia v
     // England - 3rd ODI"); no other sport plays one-day internationals. A bare "Test" stays out: rugby has Tests too.
     if (/\bodis?\b/.test(t) && parseMatchup(text)) return /\bwom[ae]ns?\b/.test(t) ? "Women's Cricket" : 'Cricket';
-    for (const l of LEAGUES) if (l.re.test(t) && !(l.not && l.not.test(t))) return l.name;
+    for (const l of LEAGUES) if (l.re.test(t) && !(l.not && l.not.test(t))) {
+        // "Women's One-Day International Cricket - South Africa vs. India": the women's group, however the format is spelt
+        return l.name === 'Cricket' && /(?:^| )wom[ae]ns?(?= |$)/.test(t) ? "Women's Cricket" : l.name;
+    }
     return null;
 }
 
@@ -237,7 +255,8 @@ const REPLAY_RE = words(['replays?', 're ?airs?', 're ?airing', 'classics?', 'th
 const SHOW_RE = words(['world series in [0-9]+', 'tonight', 'daily', 'report', 'blitz', 'gameday', 'game ?day', 'films?', 'presents', 'network',
     'fantasy', 'total access', 'pro', '360', 'bounce', 'action', 'today', 'documentar[a-z]*', 'draft', 'plays of', 'explained',
     'academy', 'notebook', 'pre ?game', 'post ?game', 'pre ?show', 'post ?show', 'pre ?race', 'post ?race', 'pre qualifying',
-    'previews?', 'review', 'magazine', 'show', 'project', 'talk', 'podcast', 'news', 'best of', 'analysis', 'countdown']);
+    'previews?', 'review', 'magazine', 'show', 'project', 'talk', 'podcast', 'news', 'best of', 'analysis', 'countdown',
+    'test wrap', 'daily wrap', 'keepin it cricket', 'fox box']);
 const LIVE_RE = words(['live']);
 
 // EPG categories that say "not an event" (used only when the title has no match-up or session).
@@ -799,6 +818,7 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
                 const verdict = fixtureVerdict(a, fixturesByLeague.get(a.league), now);
                 // #23: "no such game" is an absence; the guide's explicit live flag outweighs it (rule (a) decides).
                 // A "Live" title does not: a rebroadcast often copies it.
+                if (verdict?.unlisted) a.unlisted = true;
                 if (verdict && !(verdict.absence && (flags & FLAGS.LIVE))) {
                     if (verdict.live) { a.why = `${a.why}, ${verdict.why}`; first = a; } else { replay(a, verdict.why); }
                     continue;
@@ -868,12 +888,31 @@ const placeWords = (location: string[]) => location.map(w => foldText(w));
 // GP" names no place, "MSC Cruises Barcelona GP" Barcelona
 const SPONSOR_RE = / (?:\S+ (?:airways|airlines|air)|saudi aramco|aramco|msc cruises|heineken|crypto com|lenovo|pirelli|moet chandon|aws|tag heuer|stc) /g;
 const unsponsored = (words: string[]) => ` ${words.join(' ')} `.replace(SPONSOR_RE, '  ').replace(SPONSOR_RE, '  ').split(' ').filter(Boolean);
-function placeGroups(words: string[]): Set<number> {
+function placeGroups(words: string[], places: string[][] = F1_PLACES): Set<number> {
     const said = ` ${words.join(' ')} `;
-    return new Set(F1_PLACES.flatMap((names, i) => names.some(n => said.includes(` ${n} `)) ? [i] : []));
+    return new Set(places.flatMap((names, i) => names.some(n => said.includes(` ${n} `)) ? [i] : []));
 }
 /** #377: an F1 location as samePlace compares it: folded, sponsors dropped ("qatar airways" alone is no place). */
 const f1PlaceWords = (location: string[]) => unsponsored(placeWords(location));
+// The F1 page's refusals only, never a join: places F1_PLACES leaves out (two races in a country, or a new venue)
+const F1_PAGE_PLACES = [...F1_PLACES, ['miami'], ['spain', 'spanish grand prix', 'spanish gp', 'espana', 'madrid', 'madring'],
+    ['barcelona', 'catalunya', 'catalonia'], ['emilia romagna', 'imola'], ['portugal', 'portuguese', 'portimao']];
+// the groups that are a country with a second race ("united states" is also Austin's own name)
+const F1_SHARED = ['united states', 'italy', 'spain'].map(name => F1_PAGE_PLACES.findIndex(g => g.includes(name)));
+/**
+ * The F1 page: `title` names a Grand Prix place that is not the weekend's (`grandPrix`): a known place, or another race
+ * of the season's calendar (`season`, its titles). One naming no place is not another's.
+ */
+function f1OtherPlace(grandPrix: string | null | undefined, title: unknown, season: readonly string[] = []): boolean {
+    if (!grandPrix) return false;
+    const groups = (text: unknown) => placeGroups(f1PlaceWords(normText(text).split(' ')), F1_PAGE_PLACES);
+    const ours = groups(grandPrix), said = groups(title);
+    // a venue decides over the country it shares with another race ("United States Miami GP" is Miami's)
+    if (said.size > 1) for (const i of F1_SHARED) said.delete(i);
+    if (said.size) return ![...said].some(g => ours.has(g));
+    const at = (text: unknown) => parseTitle(text).location, location = at(title);
+    return !placeJoin('F1', at(grandPrix), location) && season.some(race => placeJoin('F1', at(race), location));
+}
 /**
  * #377 (Codex round 11): THE session join's place test (sportsDashboard.sameGame, and the F1 season guard through
  * sportsDashboard.placeJoinTitles): both sides name a place once cleaned (F1: sponsors dropped), and samePlace joins them.
@@ -908,6 +947,8 @@ const NO_GAME_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 // ...and the covered window must reach this far either side of the airing, not just touch its
 // start - ESPN saying nothing about the hour before or after is not the same as checking it.
 const NO_GAME_HALF_WINDOW_MS = 12 * 60 * 60 * 1000;
+/** A round of the season ("Round 23", "Rd 5", "R4"). */
+const SEASON_ROUND_RE = /\b(?:round|rd)\s*\d{1,2}\b|\br\d{1,2}\b/i;
 
 /** A weekday + 12-hour time in `tz` ("Sat 1:30 pm"), for the fixture rule's `why`. */
 function espnWhen(ms: number, tz?: string): string {
@@ -931,6 +972,12 @@ const fixtureTeamsExact = (aliasesA: Side[], aliasesB: Side[], teams: Pair) =>
 /** Is this side one of the league's known teams (any alias), even with no fixture pairing it today? */
 const teamIsKnown = (side: Side, teamsAliases: Side[][]) => teamsAliases.some(aliases => aliasHit(aliases, side));
 
+/** The day of a match a title names ("2nd Test Day 5", "3rd Test D2 S1"), or null. */
+function matchDay(title: unknown): number | null {
+    const m = /\b(?:day\s*|d)([1-5])\b/i.exec(String(title || ''));
+    return m ? Number(m[1]) : null;
+}
+
 /**
  * live/replay from a real ESPN kickoff, for one candidate fixture already chosen as the closest
  * to the airing's start. "Live" is about the AIRING starting at/near the real kickoff (0161's
@@ -943,13 +990,23 @@ const teamIsKnown = (side: Side, teamsAliases: Side[][]) => teamsAliases.some(al
  */
 function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerdict {
     const tz = liveHoursFor(a.league)?.tz;
+    // An airing that starts once the game is over is a replay, whatever its flags or ESPN's envelope end say (a Test won on
+    // its fifth day kept an end a day later, and the next day's replays read as play). A finish seen
+    // before the start, or within the half hour an airing of it may start late, is no finish of this game.
+    const over = Number.isFinite(best.over) && best.over! > best.start + ESPN_GRACE_MS && a.start >= best.over!;
     const near = a.start <= best.start + ESPN_GRACE_MS && a.end > best.start;
-    const multiDaySpan = sportCatalog.isCricket(a.league) && best.end && best.end > best.start + DAY_MS
+    // ESPN gives one-day games an envelope end too (a T20's next day): only a match of several days has days of play
+    const multiDaySpan = sportCatalog.isCricket(a.league) && best.days !== false && best.end && best.end > best.start + DAY_MS
         && a.start >= best.start && a.start < best.end;
     const dayStart = best.start + Math.round((a.start - best.start) / DAY_MS) * DAY_MS;
     const dailyPlay = a.start < dayStart + 8 * 60 * 60 * 1000 && a.end > dayStart - ESPN_GRACE_MS;
-    const multiDay = multiDaySpan && ((a.flags! & FLAGS.LIVE) || dailyPlay);
-    if (near || multiDay) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}` };
+    // "Day 1" shown in the morning of day four is not that day's play
+    const titleDay = multiDaySpan ? matchDay(a.title) : null;
+    const otherDay = titleDay !== null && titleDay !== Math.round((a.start - best.start) / DAY_MS) + 1;
+    const multiDay = multiDaySpan && ((a.flags! & FLAGS.LIVE) || (dailyPlay && !otherDay));
+    // a one-day match not finished on its day goes on the next (its reserve day): inside ESPN's end, when the guide flags it live
+    const resumed = sportCatalog.isCricket(a.league) && best.days === false && best.end && a.start > best.start && a.start < best.end && (a.flags! & FLAGS.LIVE);
+    if (!over && (near || multiDay || resumed)) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}` };
     const deltaMs = a.start - best.start;
     const later = deltaMs >= 0;
     return {
@@ -994,7 +1051,15 @@ function fixtureVerdict(a: Airing, leagueData: LeagueFixtures | null | undefined
     if (!(Number.isFinite(from) && Number.isFinite(to)) || a.start < from || a.start > to) return null;
     const p = a.parsed;
     if (p.teams) {
-        const candidates = (leagueData.fixtures || []).filter(f => f.teamsAliases && fixtureTeamsMatch(f.teamsAliases[0]!, f.teamsAliases[1]!, p.teams!));
+        // A side that is exactly one of the league's teams is that team, never another one's abbreviation by its letters
+        // ("South Africa" holds the letters of Sri Lanka's "SRI").
+        // Two names for one club (Lyon, Olympique Lyonnais) are one team by ESPN's id, whatever each list calls it.
+        const roster = (leagueData.teamsAliases || []).map((aliases, i) => ({ aliases, id: leagueData.teamIds?.[i] ?? null }));
+        const known = p.teams.map(side => roster.filter(t => aliasExact(t.aliases, side))).filter(teams => teams.length);
+        const plays = (f: Fixture, teams: typeof roster) => f.teamsAliases!.some((side, i) => teams.some(t => (t.id !== null && t.id === f.teamIds?.[i])
+            || t.aliases.some(alias => aliasExact(side, alias))));
+        const candidates = (leagueData.fixtures || []).filter(f => f.teamsAliases && fixtureTeamsMatch(f.teamsAliases[0]!, f.teamsAliases[1]!, p.teams!)
+            && known.every(teams => plays(f, teams)));
         if (candidates.length) {
             // #22: a fixture naming both teams exactly beats a nearer one that only matches loosely (an abbreviation by
             // its letters, a name inside a longer one: South Australia v Western Australia for South Africa v Australia).
@@ -1008,6 +1073,13 @@ function fixtureVerdict(a: Airing, leagueData: LeagueFixtures | null | undefined
         if (recent && widelyEnoughCovered) {
             const teamsAliases = leagueData.teamsAliases || [];
             if (teamIsKnown(p.teams[0], teamsAliases) && teamIsKnown(p.teams[1], teamsAliases)) {
+                // Off season: a round or a final of a competition with no game at all in the window is most likely an archive
+                // game (Fox Footy flags its own live). Codex on 4.2.1 (high): the list may also lack a real one (a final
+                // moved, a first round not listed yet), so the guide's live flag still wins: `unlisted` only keeps it off a
+                // viewer's list until it starts (sportsEvents), never from a recording rule. Not cricket, listed in part.
+                if (!(leagueData.fixtures || []).length && !sportCatalog.isCricket(a.league) && (p.session || SEASON_ROUND_RE.test(a.title))) {
+                    return { live: false, absence: true, unlisted: true, why: `ESPN has no ${a.league} game at all around this time` };
+                }
                 return { live: false, absence: true, why: 'ESPN has no such game at this time' };
             }
         }
@@ -1201,5 +1273,5 @@ export {
     parseSide, parseDates, teamMatch, pairMatch, clubNameMatch, classifyKind, channelTokens, loopedProgrammes,
     mergeAirings, cleanTitle, WOMENS_LEAGUES, FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock,
     resolveLive, sessionMatch, locationMatch, fixtureVerdict, espnWhen, fixtureAt, foldText, samePlace,
-    f1PlaceWords, placeJoin, replayOrHighlights
+    f1PlaceWords, placeJoin, f1OtherPlace, replayOrHighlights
 };

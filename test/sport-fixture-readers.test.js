@@ -16,7 +16,6 @@ fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { rec
 fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
-delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -25,7 +24,7 @@ const classify = load('services/sportsClassify.mts');
 const fixtures = load('services/sportsFixtures.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const sportsEvents = load('services/sportsEvents.mts');
-const rules = load('services/recordingRules');
+const rules = load('services/recordingRules.mts');
 const requestPolicy = load('services/espnRequestPolicy.mts');
 const sportCatalog = load('services/sportCatalog.mts');
 
@@ -217,7 +216,7 @@ async function answers() {
 }
 
 test('every reader of the scoreboards answers as pinned, for the same recorded ESPN answers', async () => {
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     const got = await answers();
     if (UPDATE) { fs.writeFileSync(GOLDEN, JSON.stringify(got, null, 2) + '\n'); return; }
     const want = JSON.parse(fs.readFileSync(GOLDEN, 'utf8'));

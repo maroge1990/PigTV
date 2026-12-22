@@ -6,9 +6,8 @@
  * Mark follows NFL, AFL, AFLW, NBA, Formula 1, MLB and Cricket (Settings -> Sports). Of those,
  * ESPN's free scoreboard covers NFL, AFL, NBA, F1 and MLB directly (ESPN_LEAGUE_PATHS), plus
  * cricket's IPL and Big Bash by their own fixed league ids. International cricket (Tests, ODIs,
- * T20Is) has no fixed league id, so its series are found each refresh from ESPN's cricket
- * "scorepanel" (services/sportsFixturesEspn.mts discoverCricketSeries) and merged under the
- * canonical league 'Cricket'. AFLW has no ESPN feed at all and stays on the heuristics
+ * T20Is) has no fixed league id, so the score collector finds its series from ESPN's cricket
+ * "scorepanel" and merges them under the canonical league 'Cricket'. AFLW has no ESPN feed at all and stays on the heuristics
  * (sportsClassify.mts LIVE_HOURS etc.) exactly as before this file existed.
  *
  * Only leagues that matter are fetched: those the follow list names (via
@@ -20,16 +19,13 @@
  * syncService.js exactly where it already calls sportsEvents.scheduleRebuild), always through
  * setImmediate/async - never inline on a request, and never allowed to block one: a request only
  * ever reads the last good snapshot() from SQLite. A league's fetch failing keeps its last good
- * rows untouched; failures are logged only when a league's ok/not-ok state actually changes, so a
- * flaky evening does not spam the log every 30 minutes. Each ESPN request has its own 10 s
+ * roster; its failure is logged once, not every 30 minutes. Each ESPN request has its own 10 s
  * timeout (services/sportsFixturesEspn.mts). `PIGTV_SPORT_FIXTURES=0` turns this off completely:
  * no fetch ever runs and snapshot() always returns nothing, so resolveLive's ESPN rule never
  * applies and every league is exactly on the heuristics, as before 0161.
  *
- * #297 (item 2): with the score collector off (PIGTV_SPORTS_DASHBOARD=0) this is the schedule read, kept by design: the
- * same ESPN scoreboard URLs the collector polls, but once per day of the window every 30 minutes, and only what a
- * schedule says is kept (sportsFixturesEspn.competitionRecord: id, teams, start, end, F1 session), never a score, a status
- * or a clock. The guide's live/replay check reads it (snapshot) and, #282, the Sport front page's cards (scheduleStore).
+ * #272 (D-1): the score collector (sportsDashboard.mts) is the one fetcher and store of ESPN's scoreboards; the pass here
+ * keeps each league's roster only, and snapshot() reads the collector's store.
  */
 const { getDb } = sqlite;
 import * as sportsClassify from './sportsClassify.mts';
@@ -55,9 +51,13 @@ type F1SessionName = { id: string; label: string };
 /** What sportsClassify.resolveLive's fixture rule reads of one game or session. */
 export interface Fixture {
     start: number; end: number | null; teamsAliases: ParsedSide[][] | null; session: F1SessionName | null; location: string[];
+    /** When the game was seen to be over; `days`: a cricket match of several days (absent: format not known). */
+    over?: number | null; days?: boolean;
+    /** ESPN's ids of teamsAliases' teams. */
+    teamIds?: (string | null)[];
 }
 export interface LeagueFixtures {
-    fixtures: Fixture[]; teamsAliases: ParsedSide[][];
+    fixtures: Fixture[]; teamsAliases: ParsedSide[][]; teamIds?: (string | null)[];
     coverage: { from: number; to: number; at: number | null };
 }
 /** A row of sport_fixture_status. */
@@ -68,20 +68,14 @@ interface StatusRow {
 interface CoverageRow { covered_from: number; covered_to: number; observed_at: number; listed: string }
 /** A scheduled game: a collector game without a state. */
 export type ScheduleGame = Omit<CollectorGame, 'snapshot'>;
-type FetchedPaths = { ok: boolean; complete?: boolean; records?: FixtureRecord[]; teams?: TeamFields[]; error?: string | null | undefined };
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
-// The same window sportsEvents.mts builds over (services/sportsEvents.mts WINDOW_MS/LOOKBACK_MS):
-// a fixture outside it can never be the closest one to an airing that build ever looks at.
-const LOOKBACK_MS = 36 * HOUR_MS;
-const WINDOW_MS = 72 * HOUR_MS;
 const REFRESH_EVERY_MS = 30 * 60 * 1000;
 const TEAMS_MAX_AGE_MS = DAY_MS;
-const MAX_CRICKET_SERIES = 20; // scorepanel's own list is small; a cap keeps a bad response bounded
 
 // canonical league (sportsClassify.LEAGUES) -> ESPN's URL path, or several whose fixtures are
-// merged (UEFA). 'Cricket' (international) is handled separately (discoverCricketSeries): it has
+// merged (UEFA). 'Cricket' (international) is handled separately (the score collector's discovery): it has
 // no single fixed path. AFLW has no ESPN feed. 0185: every team league below answered with
 // fixtures on 2 Oct 2026. Not here: UFC, IndyCar, NASCAR, golf and tennis (ESPN has them, but
 // as events without two teams, which needs its own matching); MotoGP, Supercars and netball
@@ -206,18 +200,16 @@ function neededLeagues(db: Db = getDb(), { rules = true, now = Date.now() }: { r
     return out;
 }
 
-// ---- state (for "only log on a change") ----------------------------------------------------
+// ---- state (for "only log a failure once") ----------------------------------------------------
 
-let lastOkByLeague = new Map<string, boolean>(); // league -> boolean, only what was last logged
+const failingLogged = new Set<string>(); // the leagues whose failure has been logged
 let refreshTimer: NodeJS.Timeout | null = null;
 let refreshing: Promise<void> | null = null; // a Promise while a refreshAll() is in flight, so two never overlap
 
-function logStateChange(league: string, ok: boolean, detail?: string | null) {
-    const was = lastOkByLeague.get(league);
-    if (was === ok) return;
-    lastOkByLeague.set(league, ok);
-    if (ok) console.log(`[SportFixtures] ${league}: fetch recovered${detail ? ` (${detail})` : ''}`);
-    else console.warn(`[SportFixtures] ${league}: fetch failing${detail ? ` - ${detail}` : ''}`);
+function logFailure(league: string, detail: string) {
+    if (failingLogged.has(league)) return;
+    failingLogged.add(league);
+    console.warn(`[SportFixtures] ${league}: fetch failing${detail ? ` - ${detail}` : ''}`);
 }
 
 // ---- storage --------------------------------------------------------------------------------
@@ -249,18 +241,6 @@ function saveStatus(db: Db, league: string, patch: Partial<StatusRow>) {
         covered_from: row.covered_from ?? null,
         covered_to: row.covered_to ?? null
     });
-}
-
-function saveFixtures(db: Db, league: string, records: FixtureRecord[]) {
-    const now = Date.now();
-    db.transaction(() => {
-        db.prepare('DELETE FROM sport_fixtures WHERE league = ?').run(league);
-        const insert = db.prepare('INSERT OR REPLACE INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)');
-        for (const rec of records) {
-            const fixtureId = rec.sessionAbbr ? `${rec.id}#${rec.sessionAbbr}` : rec.id;
-            insert.run(league, fixtureId, rec.start, JSON.stringify(rec), now);
-        }
-    })();
 }
 
 function saveTeams(db: Db, league: string, teams: TeamFields[] | null | undefined, updatedAt = Date.now()) {
@@ -342,76 +322,14 @@ async function rosterFor(league: string, { db = getDb() }: { db?: Db } = {}): Pr
     return teams;
 }
 
-// ---- refreshing one league --------------------------------------------------------------------
-
-/**
- * One league's ESPN path(s), fetched and merged: { ok, complete, records, teams, error } (ok when
- * any path answered; S5: complete only when every path answered every day).
- */
-async function fetchPaths(paths: string[], now: number): Promise<FetchedPaths> {
-    const records: FixtureRecord[] = [];
-    const teams: TeamFields[] = [];
-    let anyOk = false;
-    let complete = true;
-    let error: string | null | undefined = null;
-    for (const path of paths) {
-        const r = await espn.fetchScoreboard(path, now - LOOKBACK_MS, now + WINDOW_MS);
-        if (!r.ok) { error = r.error; complete = false; continue; }
-        anyOk = true;
-        if (r.complete === false) { complete = false; error = r.error || 'part of the window failed'; }
-        records.push(...r.records!.map(rec => ({ ...rec, source: path }))); // #282: the collector's id is `espn:<path>:<id>`
-        teams.push(...r.teams!);
-    }
-    return anyOk ? { ok: true, complete, records, teams, error } : { ok: false, error };
-}
-
-/**
- * S5 (0248): a refresh that answered only in part. What it got is added to the last snapshot (a
- * failed day keeps the games it had), and coverage is NOT renewed: covered_from/to and
- * last_success_at stay those of the last complete refresh, so once that is older than
- * fixtureVerdict's freshness limit a game's absence is no longer taken as "no such game". Only a
- * complete refresh replaces the set (so a removed game disappears then).
- */
-function savePartial(db: Db, league: string, records: FixtureRecord[], now: number, error: string | null | undefined) {
-    const existing = new Map<string, FixtureRecord>(db.prepare<[string], { fixture_id: string; data: string }>('SELECT fixture_id, data FROM sport_fixtures WHERE league = ?').all(league)
-        .map(r => { try { return [r.fixture_id, JSON.parse(r.data)] as [string, FixtureRecord]; } catch { return null; } }).filter(Boolean) as [string, FixtureRecord][]);
-    for (const rec of records) existing.set(rec.sessionAbbr ? `${rec.id}#${rec.sessionAbbr}` : rec.id, rec);
-    saveFixtures(db, league, [...existing.values()]);
-    saveStatus(db, league, { last_error: `partial: ${error || 'some requests failed'}`, last_error_at: now, fixture_count: existing.size });
-    console.warn(`[Fixtures] ${league}: refresh incomplete (${error || 'some requests failed'}); kept the last complete coverage`);
-}
-
-/** A league with fixed ESPN path(s): everything in ESPN_LEAGUE_PATHS. */
-async function refreshLeague(league: string, { now = Date.now(), db = getDb() }: { now?: number; db?: Db } = {}) {
-    const paths = ([] as string[]).concat(ESPN_LEAGUE_PATHS[league] || []);
-    if (!paths.length) return;
-    saveStatus(db, league, { last_attempt_at: now });
-    const result = await fetchPaths(paths, now);
-    if (!result.ok) {
-        logStateChange(league, false, result.error);
-        saveStatus(db, league, { last_error: result.error || 'failed', last_error_at: now });
-        return;
-    }
-    logStateChange(league, true);
-    if (!result.complete) {
-        savePartial(db, league, result.records!, now, result.error);
-    } else {
-        saveFixtures(db, league, result.records!); // a full replace: a postponed/removed game does not linger
-        saveStatus(db, league, {
-            last_success_at: now, last_error: null, fixture_count: result.records!.length,
-            covered_from: now - LOOKBACK_MS, covered_to: now + WINDOW_MS
-        });
-    }
-
-    await refreshRoster(league, { now, db, fallback: result.teams });
-}
+// ---- refreshing one league's roster --------------------------------------------------------------------
 
 /**
  * A league's roster from ESPN's /teams, read again once a day (#213/#223: at once when an older build saved it without
- * team ids); when /teams gives none (a cricket path 404s there), the teams its scoreboards name: `fallback` (the fixture
- * refresh's own, collector off) or, #272 (D-1), those of the collector's last whole window (sports_dashboard_coverage).
+ * team ids); when /teams gives none (a cricket path 404s there), the teams its scoreboards name, #272 (D-1): those
+ * of the collector's last whole window (sports_dashboard_coverage).
  */
-async function refreshRoster(league: string, { now = Date.now(), db = getDb(), fallback = null }: { now?: number; db?: Db; fallback?: TeamFields[] | null | undefined } = {}) {
+async function refreshRoster(league: string, { now = Date.now(), db = getDb() }: { now?: number; db?: Db } = {}) {
     const paths = ([] as string[]).concat(ESPN_LEAGUE_PATHS[league] || []);
     const cachedTeams = loadTeams(db, league);
     const olderBuild = cachedTeams && !cachedTeams.teams.some(t => t?.id);
@@ -422,7 +340,7 @@ async function refreshRoster(league: string, { now = Date.now(), db = getDb(), f
         if (teamsResult.ok) rosters.push(...teamsResult.teams!);
     }
     if (rosters.length) { saveTeams(db, league, rosters); return; }
-    const named = fallback || windowTeams(db, league);
+    const named = windowTeams(db, league);
     if (isCricket(league) || CRICKET_GROUPS.includes(league) || !cachedTeams?.teams?.length || olderBuild) {
         saveTeams(db, league, named); // cricket paths: no /teams endpoint, so the teams of the series on are the roster
         return;
@@ -434,7 +352,7 @@ async function refreshRoster(league: string, { now = Date.now(), db = getDb(), f
     const keyOf = (t: TeamFields | null | undefined) => String(t?.id ?? t?.displayName ?? '');
     const byKey = new Map(cachedTeams.teams.map(t => [keyOf(t), t]));
     let added = 0;
-    for (const t of named || []) {
+    for (const t of named) {
         if (keyOf(t) && !byKey.has(keyOf(t))) { byKey.set(keyOf(t), t); added++; }
     }
     if (added) saveTeams(db, league, [...byKey.values()], cachedTeams.updatedAt);
@@ -446,113 +364,43 @@ function windowTeams(db: Db, league: string): TeamFields[] {
     catch { return []; }
 }
 
-/**
- * International cricket: discover today's active series, then fetch each one's window and merge under its group (#195,
- * D-41: 'Cricket' the men's internationals, "Women's Cricket" the women's; a series with a fixed league or none is
- * neither's).
- */
-async function refreshCricket({ now = Date.now(), db = getDb(), league = 'Cricket' }: { now?: number; db?: Db; league?: string } = {}) {
-    saveStatus(db, league, { last_attempt_at: now });
-    const discovery = await espn.discoverCricketSeries();
-    if (!discovery.ok) {
-        logStateChange(league, false, discovery.error);
-        saveStatus(db, league, { last_error: discovery.error || 'failed', last_error_at: now });
-        return;
-    }
-    const fixed = new Set(Object.values(ESPN_LEAGUE_PATHS).flat().filter(p => typeof p === 'string' && p.startsWith('cricket/')).map(p => p.slice(8)));
-    const mine = discovery.series!.filter(s => s.group === league && !fixed.has(s.id));
-    const series = mine.slice(0, MAX_CRICKET_SERIES);
-    const records: FixtureRecord[] = [];
-    const teams = new Map<string, TeamFields>();
-    let anyOk = false;
-    let complete = true; // S5
-    let lastError: string | null | undefined = null;
-    if (discovery.complete === false) {
-        // R4-S1 (0258): some entries could not be read: the series they stand for keep their games.
-        complete = false;
-        lastError = discovery.error || 'cricket discovery incomplete';
-    }
-    if (mine.length > series.length) {
-        // R-S5 (0255): series past the cap were not fetched, so this cannot be the whole league:
-        // a partial refresh, which keeps what they had.
-        complete = false;
-        lastError = `${mine.length - series.length} of ${mine.length} series not fetched (limit ${MAX_CRICKET_SERIES})`;
-    }
-    for (const s of series) {
-        const result = await espn.fetchScoreboard(`cricket/${s.id}`, now - LOOKBACK_MS, now + WINDOW_MS);
-        if (!result.ok) { lastError = result.error; complete = false; continue; }
-        anyOk = true;
-        if (result.complete === false) { complete = false; lastError = result.error || lastError; }
-        records.push(...result.records!.map(rec => ({ ...rec, source: `cricket/${s.id}` })));
-        for (const t of result.teams!) teams.set((t.displayName || t.abbreviation || '').toLowerCase(), t);
-    }
-    if (!series.length) anyOk = true; // nothing active is a legitimate, successful answer
-    if (!anyOk) {
-        logStateChange(league, false, lastError);
-        saveStatus(db, league, { last_error: lastError || 'failed', last_error_at: now });
-        return;
-    }
-    logStateChange(league, true);
-    if (!complete) {
-        savePartial(db, league, records, now, lastError);
-        if (teams.size) saveTeams(db, league, [...teams.values()]);
-        return;
-    }
-    // Every refresh re-discovers and re-fetches every currently active series from scratch, so
-    // this is already the WHOLE league's fixture set for this cycle - a full replace (like any
-    // other league) rather than a merge, so a series that finished or was postponed drops out.
-    saveFixtures(db, league, records);
-    saveStatus(db, league, {
-        last_success_at: now, last_error: null, fixture_count: records.length,
-        covered_from: now - LOOKBACK_MS, covered_to: now + WINDOW_MS
-    });
-    if (teams.size) saveTeams(db, league, [...teams.values()]);
-}
-
-// A dashboard-enabled host cooldown defers the rest of a pass without marking those leagues
+// ESPN's shared cooldown (the score collector's too) defers the rest of a pass without marking those leagues
 // as failed. Retry once the cooldown ends rather than leaving them stale for another 30 minutes.
 let cooldownRetryTimer: NodeJS.Timeout | null = null;
-// 0381: the score collector runs by default now, so its ESPN cooldown is shared whenever it is on.
-function sharedCooldown() { return sportsDashboard.collectorEnabled() && requestPolicy.blocked(); }
 function scheduleCooldownRetry() {
-    if (!enabled() || !sharedCooldown() || cooldownRetryTimer) return;
+    if (!enabled() || !requestPolicy.blocked() || cooldownRetryTimer) return;
     const wait = Math.max(1000, requestPolicy.retryAt()! - Date.now() + 1000);
     cooldownRetryTimer = setTimeout(() => { cooldownRetryTimer = null; scheduleRefresh(); }, wait);
     cooldownRetryTimer.unref?.();
 }
 
 /**
- * Refresh every league that currently matters. Never throws; never runs two at once. #272 (D-1): while the score collector
- * is on it is the one fetcher of ESPN's scoreboards (and so of what the classifier reads, snapshot()); this pass then only
- * keeps each team league's /teams roster (once a day). With the collector off it is the schedule read (#297, header).
+ * Refresh every league that currently matters. Never throws; never runs two at once. #272 (D-1): the score collector is
+ * the one fetcher of ESPN's scoreboards (and so of what the classifier reads, snapshot()); this pass only keeps each team
+ * league's /teams roster (once a day).
  */
 async function refreshAll(now = Date.now()) {
     if (!enabled()) return;
     if (refreshing) return refreshing;
-    const collector = sportsDashboard.collectorEnabled();
     refreshing = (async () => {
         const db = getDb();
         const leagues = neededLeagues(db);
         for (const league of leagues) {
-            if (sharedCooldown()) break;
+            if (requestPolicy.blocked()) break;
             if (sportFeeds.has(league)) continue; // #196: its own feed, read by the score collector
             try {
-                if (collector) {
-                    // International cricket's teams change with the series on: kept from every window, as refreshCricket did
-                    if (CRICKET_GROUPS.includes(league)) saveTeams(db, league, windowTeams(db, league));
-                    else if (ESPN_LEAGUE_PATHS[league]) await refreshRoster(league, { now, db });
-                }
-                else if (CRICKET_GROUPS.includes(league)) await refreshCricket({ now, db, league });
-                else await refreshLeague(league, { now, db });
+                // International cricket's teams change with the series on: kept from every window
+                if (CRICKET_GROUPS.includes(league)) saveTeams(db, league, windowTeams(db, league));
+                else if (ESPN_LEAGUE_PATHS[league]) await refreshRoster(league, { now, db });
             } catch (err) {
-                logStateChange(league, false, (err as Error).message);
+                logFailure(league, (err as Error).message);
                 try { saveStatus(db, league, { last_error: (err as Error).message, last_error_at: now }); } catch { /* best-effort */ }
             }
         }
     })();
     try {
         await refreshing;
-        if (sharedCooldown()) scheduleCooldownRetry();
+        if (requestPolicy.blocked()) scheduleCooldownRetry();
         else if (cooldownRetryTimer) { clearTimeout(cooldownRetryTimer); cooldownRetryTimer = null; }
     } finally {
         refreshing = null;
@@ -608,6 +456,9 @@ const CRICKET_NICKNAMES = new Map<string, string[]>([
     ['new zealand women', ['White Ferns']], ['south africa women', ['Proteas Women']], ['west indies women', ['Windies Women']]
 ]);
 
+/** A national cricket side's nicknames by ESPN's display name, [] for none. */
+function cricketNicknames(displayName: string): string[] { return CRICKET_NICKNAMES.get(sportsClassify.normText(displayName)) || []; }
+
 /** parseSide of every non-empty, deduplicated name field a fixture's team carries -> [side, ...], or null. */
 function teamAliasSides(team: Partial<TeamFields> | null | undefined, league: string) {
     if (!team) return null;
@@ -661,34 +512,10 @@ function toFixture(rec: FixtureRecord, league: string): Fixture | null {
 }
 
 /**
- * The pure snapshot resolveLive(airings, fixturesByLeague, now) takes: Map<league, { fixtures,
- * teamsAliases, coverage: { from, to, at } }>. `coverage` is the LAST SUCCESSFUL fetch's own
- * window and when it happened (sport_fixture_status.covered_from/to/last_success_at) - it is what
- * lets fixtureVerdict tell "ESPN checked this moment and found nothing" from "ESPN has not
- * checked this moment" (0162: a league that has never succeeded, or whose covered window does not
- * reach this airing, is simply not something the ESPN rule can answer for - it is omitted here,
- * so resolveLive falls straight through to the heuristics for it). A league IS included with an
- * empty `fixtures` list as long as it has a coverage window: "no games right now" is itself an
- * answer ESPN gave, not an absence of one.
- *
- * Only `leagues` (sportsEvents.mts passes the ones its build actually saw) are read, so a build
- * never pays for a league nobody is watching. Synchronous SQLite reads only - never touches the
- * network, never blocks on one - so it is safe to call on every build.
+ * One league from sport_fixtures, as snapshot() gives it, or null when not covered. Nothing writes that table any more: an
+ * older build's fixture refresh did (all of them before 0552, then only with its score collector switched off), and its
+ * rows answer for a league the collector has not wholly answered yet.
  */
-function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFixtures> {
-    if (!enabled() || !leagues || !leagues.size) return new Map();
-    const db = getDb();
-    // #272 (D-1): the score collector is the one fetcher and store of ESPN's scoreboards while it is on
-    if (sportsDashboard.collectorEnabled()) return snapshotFromCatalog(db, leagues);
-    const out = new Map<string, LeagueFixtures>();
-    for (const league of leagues) {
-        const data = storedLeague(db, league);
-        if (data) out.set(league, data);
-    }
-    return out;
-}
-
-/** One league from the fixture refresh's own store (sport_fixtures), as snapshot() gives it, or null when not covered. */
 function storedLeague(db: Db, league: string): LeagueFixtures | null {
     if (!ESPN_LEAGUE_PATHS[league] && !CRICKET_GROUPS.includes(league)) return null;
     const status = db.prepare<[string], StatusRow>('SELECT covered_from, covered_to, last_success_at FROM sport_fixture_status WHERE league = ?').get(league);
@@ -712,32 +539,61 @@ function storedLeague(db: Db, league: string): LeagueFixtures | null {
  * own end (`fixture.end`; a card stored before 0550 has only its own), an F1 session by its label, the place from the
  * event's name. Null when it names neither two teams nor an F1 session.
  */
-function cardFixture(card: ScheduleGame): Fixture | null {
+function cardFixture(card: ScheduleGame, over: number | null = null): Fixture | null {
     const facts: Partial<NonNullable<ScheduleGame['fixture']>> = card.fixture || {};
     const end = facts.end !== undefined ? facts.end : (card.end ?? null);
     if (Array.isArray(card.competitors) && card.competitors.length === 2) {
         const teams = card.competitors.map((c, i) => nameSides([c.name, ...(c.aliases || []), facts.locations?.[i]], c.name, card.league));
         if (!teams[0] || !teams[1]) return null;
-        return { start: card.start, end, teamsAliases: teams as ParsedSide[][], session: null, location: [] };
+        return { start: card.start, end, over, teamsAliases: teams as ParsedSide[][], session: null, location: [], teamIds: card.competitors.map(c => c.id ?? null),
+            ...(card.format ? { days: ['test', 'first-class'].includes(card.format) } : {}) };
     }
     const session = card.league === 'F1' ? Object.values(F1_SESSIONS).find(x => x.label === card.session) || null : null;
     if (!session) return null;
     const name = facts.event || card.title;
-    return { start: card.start, end, teamsAliases: null, session, location: name ? sportsClassify.parseTitle(name).location : [] };
+    return { start: card.start, end, over, teamsAliases: null, session, location: name ? sportsClassify.parseTitle(name).location : [] };
 }
 
 /**
- * #272 (D-1): snapshot() from the score collector's store: for each league whose window the collector has wholly answered
- * (sports_dashboard_coverage), the cards those answers listed, its span and its oldest answer's time; the roster as
- * before. A league with no such window yet (the first minutes after an upgrade from 0550 or earlier) reads what the
- * fixture refresh last stored, if anything: that store's own window and age bound it as they always did.
+ * The cards an answer listed, each with when its game was over: the time the collector saw it finish, or, for a game first
+ * seen already final (no finish time is known), the first time it was seen so. Null while its latest state is not final,
+ * and until a later answer says the same (OVER_CONFIRMED_MS): one wrong "finished" must not hide a game being played.
  */
-function snapshotFromCatalog(db: Db, leagues: Set<string>) {
+const OVER_CONFIRMED_MS = 5 * 60 * 1000; // the next answer after the one that ended it: a minute or so while others play, else 15
+const CARDS_SQL = `SELECT c.data, c.observed_at AS seen, COALESCE(c.finished_at, (
+        SELECT CASE WHEN json_extract(h.data, '$.state') = 'finished' THEN (SELECT MIN(f.observed_at) FROM sports_score_history f
+            WHERE f.game_id = c.id AND json_extract(f.data, '$.state') = 'finished') END
+        FROM sports_score_history h WHERE h.game_id = c.id ORDER BY h.observed_at DESC LIMIT 1)) AS over
+    FROM sports_dashboard_catalog c WHERE c.id IN (SELECT value FROM json_each(?)) ORDER BY c.start, c.id`;
+
+/**
+ * The pure snapshot resolveLive(airings, fixturesByLeague, now) takes: Map<league, { fixtures,
+ * teamsAliases, coverage: { from, to, at } }>. `coverage` is the LAST SUCCESSFUL fetch's own
+ * window and when it happened (sport_fixture_status.covered_from/to/last_success_at) - it is what
+ * lets fixtureVerdict tell "ESPN checked this moment and found nothing" from "ESPN has not
+ * checked this moment" (0162: a league that has never succeeded, or whose covered window does not
+ * reach this airing, is simply not something the ESPN rule can answer for - it is omitted here,
+ * so resolveLive falls straight through to the heuristics for it). A league IS included with an
+ * empty `fixtures` list as long as it has a coverage window: "no games right now" is itself an
+ * answer ESPN gave, not an absence of one.
+ *
+ * Only `leagues` (sportsEvents.mts passes the ones its build actually saw) are read, so a build
+ * never pays for a league nobody is watching. Synchronous SQLite reads only - never touches the
+ * network, never blocks on one - so it is safe to call on every build.
+ *
+ * #272 (D-1): it reads the score collector's store: for each league whose window the collector has wholly answered
+ * (sports_dashboard_coverage), the cards those answers listed, its span and its oldest answer's time; the roster as
+ * before. A league with no such window yet (the first minutes after an upgrade) reads what an older build's fixture
+ * refresh last stored, if anything (storedLeague): that store's own window and age bound it as they always did.
+ */
+function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFixtures> {
+    if (!enabled() || !leagues || !leagues.size) return new Map();
+    const db = getDb();
     const out = new Map<string, LeagueFixtures>();
-    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => { data: string }[] } | null;
+    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => { data: string; seen: number; over: number | null }[] } | null;
     try {
         coverage = db.prepare<[string], CoverageRow>('SELECT covered_from, covered_to, observed_at, listed FROM sports_dashboard_coverage WHERE league = ?');
-        cards = db.prepare<[string], { data: string }>('SELECT data FROM sports_dashboard_catalog WHERE id IN (SELECT value FROM json_each(?)) ORDER BY start, id');
+        cards = db.prepare<[string], { data: string; seen: number; over: number | null }>(CARDS_SQL);
     } catch { coverage = { get: () => null as unknown as undefined }; cards = null; } // the collector has not stored anything yet
     for (const league of leagues) {
         if (!ESPN_LEAGUE_PATHS[league] && !CRICKET_GROUPS.includes(league)) continue;
@@ -751,24 +607,22 @@ function snapshotFromCatalog(db: Db, leagues: Set<string>) {
         for (const r of cards!.all(row.listed)) {
             let card;
             try { card = JSON.parse(r.data); } catch { continue; }
-            const fixture = cardFixture(card);
+            const fixture = cardFixture(card, r.over !== null && r.seen - r.over >= OVER_CONFIRMED_MS ? r.over : null);
             if (fixture) fixtures.push(fixture);
         }
-        const teamsAliases = (loadTeams(db, league)?.teams || []).map(t => teamAliasSides(t, league)).filter(Boolean) as ParsedSide[][];
-        out.set(league, { fixtures, teamsAliases, coverage: { from: row.covered_from, to: row.covered_to, at: row.observed_at } });
+        const teams = (loadTeams(db, league)?.teams || []).map(t => ({ id: t.id ?? null, aliases: teamAliasSides(t, league) })).filter(t => t.aliases);
+        out.set(league, { fixtures, teamsAliases: teams.map(t => t.aliases!), teamIds: teams.map(t => t.id), coverage: { from: row.covered_from, to: row.covered_to, at: row.observed_at } });
     }
     return out;
 }
 
-// ---- #282: the Sport front page's cards with the score collector off ------------------------------
-
 /**
- * #282: the schedule read's games of `leagues` (sport_fixtures, written only with the collector off) as the collector's
- * catalogue games, which sportsDashboard.buildDashboard turns into the front page's cards (sportFront): the collector's
+ * #282: the games of `leagues` an older build's fixture refresh left in sport_fixtures (nothing writes it now) as the
+ * collector's catalogue games, for a recording's sides when the catalogue lacks them (recordingRows.withTeams): the collector's
  * own id (`espn:<path>:<id>`, what recording rules and clients hold), both teams with their ESPN id, name, aliases and
  * badge, ESPN's start and end (not a cricket match's: an envelope, as the collector), an F1 session by its label and the
  * Grand Prix's name. No state: a schedule has none. Left out: a row without its path in a league of several (stored
- * before #282; the next pass adds it), a team without an ESPN id, an F1 competition that is not a known session.
+ * before #282), a team without an ESPN id, an F1 competition that is not a known session.
  */
 function scheduleGames(db: Db, leagues: Iterable<string>) {
     let rows: { league: string; data: string }[] = [];
@@ -793,7 +647,7 @@ function scheduleGames(db: Db, leagues: Iterable<string>) {
             if (!session) continue;
             seen.add(id);
             out.push({ id, league: 'F1', start: rec.start, end, title: typeof rec.eventName === 'string' ? rec.eventName : 'Formula 1',
-                competitors: [], session, circuit: null, format: null, ...competitionLogoOf(rec) });
+                competitors: [], session, circuit: null, format: null });
             continue;
         }
         if (!Array.isArray(rec.teams) || rec.teams.length !== 2 || !(rec.teams as TeamFields[]).every(t => /^\d{1,12}$/.test(String(t?.id ?? '')))) continue;
@@ -806,21 +660,9 @@ function scheduleGames(db: Db, leagues: Iterable<string>) {
         if (competitors.some(c => !c.name) || competitors[0]!.id === competitors[1]!.id) continue;
         seen.add(id);
         out.push({ id, league: row.league, start: rec.start, end, title: competitors.map(c => c.name).join(' v '), competitors,
-            session: null, circuit: null, format: null, ...competitionLogoOf(rec) });
+            session: null, circuit: null, format: null });
     }
     return out;
-}
-
-/** 1.14.0 (C-R): a stored record's competition logo (sportsFixturesEspn.leagueLogo, re-checked), as a game field; else none. */
-function competitionLogoOf(rec: Partial<FixtureRecord> | null | undefined) {
-    const logo = espn.leagueLogo({ leagues: [{ logos: [{ href: rec?.competitionLogo }] }] });
-    return logo ? { competitionLogo: logo } : {};
-}
-
-/** #282: what buildDashboard reads of a store, from the schedule read alone: its games, no state, no score delay. */
-function scheduleStore(db: Db, leagues: Iterable<string>) {
-    const catalog = scheduleGames(db, leagues);
-    return { preferences: () => ({ avoidSpoilers: false, scoreDelaySeconds: 0 }), view: () => ({ catalog, selected: new Map<never, never>() }) };
 }
 
 // ---- the Status page's "Sport fixtures" panel -------------------------------------------------
@@ -831,21 +673,19 @@ function statusSummary() {
     try {
         const db: Db = getDb();
         const rows = db.prepare<[], StatusRow>('SELECT * FROM sport_fixture_status ORDER BY league').all();
-        // #272 (D-1): with the collector on, a team league's or cricket group's last fetch is the collector's last whole window
-        if (sportsDashboard.collectorEnabled()) {
-            let windows: { league: string; observed_at: number; listed: string }[] = [];
-            try { windows = db.prepare<[], { league: string; observed_at: number; listed: string }>('SELECT league, observed_at, listed FROM sports_dashboard_coverage').all(); } catch { /* none yet */ }
-            for (const w of windows) {
-                let row = rows.find(r => r.league === w.league);
-                if (!row) rows.push(row = { league: w.league } as StatusRow);
-                if (!(row.last_success_at! > w.observed_at)) {
-                    row.last_success_at = w.observed_at;
-                    try { row.fixture_count = JSON.parse(w.listed).length; } catch { /* keep */ }
-                    if (!(row.last_error_at! > w.observed_at)) row.last_error = null;
-                }
+        // #272 (D-1): a team league's or cricket group's last fetch is the collector's last whole window
+        let windows: { league: string; observed_at: number; listed: string }[] = [];
+        try { windows = db.prepare<[], { league: string; observed_at: number; listed: string }>('SELECT league, observed_at, listed FROM sports_dashboard_coverage').all(); } catch { /* none yet */ }
+        for (const w of windows) {
+            let row = rows.find(r => r.league === w.league);
+            if (!row) rows.push(row = { league: w.league } as StatusRow);
+            if (!(row.last_success_at! > w.observed_at)) {
+                row.last_success_at = w.observed_at;
+                try { row.fixture_count = JSON.parse(w.listed).length; } catch { /* keep */ }
+                if (!(row.last_error_at! > w.observed_at)) row.last_error = null;
             }
-            rows.sort((a, b) => a.league.localeCompare(b.league));
         }
+        rows.sort((a, b) => a.league.localeCompare(b.league));
         return {
             enabled: true,
             leagues: rows.map(r => ({
@@ -863,7 +703,7 @@ function statusSummary() {
 }
 
 function reset() {
-    lastOkByLeague = new Map();
+    failingLogged.clear();
 }
 
 /** What a test replaces (a module's own exports cannot be replaced): the exported names call through it. */
@@ -872,8 +712,9 @@ const enabledExport = (...args: Parameters<typeof enabled>) => stubs.enabled(...
 const teamsOfExport = (...args: Parameters<typeof teamsOf>) => stubs.teamsOf(...args);
 const rosterForExport = (...args: Parameters<typeof rosterFor>) => stubs.rosterFor(...args);
 export {
-    enabledExport as enabled, neededLeagues, categoryLeagues, refreshAll, refreshLeague, refreshCricket, scheduleRefresh,
+    cricketNicknames,
+    enabledExport as enabled, neededLeagues, categoryLeagues, refreshAll, scheduleRefresh,
     refreshPass, startBackgroundRefresh, stopBackgroundRefresh, snapshot, statusSummary, reset, ESPN_LEAGUE_PATHS,
     INTERNATIONAL_PATHS, teamsOfExport as teamsOf, soundTeams, misnamed, rosterForExport as rosterFor, recordFeed, refreshRoster, scheduleGames,
-    scheduleStore, toFixture, cardFixture, teamAliasSides, f1Session
+    toFixture, cardFixture, teamAliasSides, f1Session
 };

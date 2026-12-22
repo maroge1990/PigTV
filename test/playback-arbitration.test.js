@@ -21,7 +21,7 @@ process.chdir(sandbox); // transcode-cache lands in the sandbox, not the repo
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession.mts');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const playbackStrategy = load('services/playbackStrategy.mts');
 
 let server, base, source;
@@ -29,7 +29,7 @@ let activeRecordings = [];
 const resolveCalls = [];
 // C-2: the coordinator reads the running recordings from its one source.
 load('services/streamCoordinator.mts').setRecordingsSource(() => activeRecordings);
-recordingEngine.stopForViewer = async () => {};
+replaceExport(recordingEngine, 'stopForViewer', async () => {});
 replaceExport(playbackStrategy, 'resolve', async (opts) => {
     resolveCalls.push(opts);
     return { strategy: 'direct', url: '/api/proxy/stream?h=00000000000000000000000000000000', reason: 'stubbed' };

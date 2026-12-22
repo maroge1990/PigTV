@@ -13,9 +13,9 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const adDetect = load('services/adDetect');
+const adDetect = load('services/adDetect.mts');
 const db = load('db');
-const { recordings } = load('db/recordingsDb');
+const { recordings } = load('db/recordingsDb.mts');
 
 const dir = path.join(sandbox, 'recordings');
 fs.mkdirSync(dir, { recursive: true });
@@ -92,7 +92,7 @@ test('a stored Comskip tuning path is not used: detection runs with the bundled 
     await db.settings.update({ adDetectionEnabled: true }); // a write: the next read sees the stored path
     const r = makeRecording({ status: 'completed' });
     recordings.setAdDetectStatus(r.id, 'pending');
-    const run = load('services/recordingPost').processAdDetectionQueue({ manual: true });
+    const run = load('services/recordingPost.mts').processAdDetectionQueue({ manual: true });
     for (let i = 0; i < 200 && !procs[0]; i++) await new Promise(res => setTimeout(res, 10));
     assert.ok(procs[0], 'Comskip was started');
     assert.equal(procs[0].args.includes(`--ini=${custom}`), false);

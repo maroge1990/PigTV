@@ -121,16 +121,7 @@ sys.exit(0 if light > root_end else 1)
 PYCHK
 [ $? -eq 0 ] || FAIL=1
 
-echo "=== 0024: compress helpers, EPG staleness, startup order ==="
-python3 - <<'PYCHK'
-import sys
-s = open('server/db/recordingsDb.js').read()
-r = s.index('const recordings = {')
-ok = s.index('setCompressStatus') > r and s.index('findPendingCompression') > r
-print('  \u2713 compress helpers on recordings object' if ok else '  \u2717 MISSING: compress helpers on wrong object')
-sys.exit(0 if ok else 1)
-PYCHK
-[ $? -eq 0 ] || FAIL=1
+echo "=== 0024: EPG staleness, startup order ==="
 if grep -q "cache.get('epg'" server/services/syncService.mts; then
     echo "  \u2717 MISSING: still reads the phantom epg cache"; FAIL=1
 else
@@ -213,24 +204,16 @@ check Dockerfile "Comskip" "comskip built into image"
 check Dockerfile "comskip.ini" "tuning shipped"
 check docker/comskip.ini "detect_method" "tuning has detection methods"
 
-echo "=== compression is request-only ==="
+echo "=== break detection is automatic ==="
 python3 - <<'PYCHK'
 import re, sys
 # 0507: a recording is finished by recordingSegments.completed() (every recording is segmented).
-seg = open('server/services/recordingSegments.js').read()
-src = open('server/services/recordingEngine.js').read() + seg
+seg = open('server/services/recordingSegments.mts').read()
 i = seg.index('function completed(')
 fin = seg[i:i+800]
-auto_compress = "setCompressStatus(rec.id, 'pending')" in fin
 auto_detect = "setAdDetectStatus(rec.id, 'pending')" in fin
-gated = 'postRecordCompress' in src
-ok = (not auto_compress) and auto_detect and (not gated)
-if ok:
-    print('  \u2713 compression waits to be asked; detection is automatic')
-else:
-    if auto_compress: print('  \u2717 MISSING: compression is still queued automatically')
-    if not auto_detect: print('  \u2717 MISSING: detection is no longer queued automatically')
-    if gated: print('  \u2717 MISSING: postRecordCompress gate still present')
+ok = auto_detect
+print('  \u2713 detection is queued for every finished recording' if ok else '  \u2717 MISSING: detection is no longer queued automatically')
 sys.exit(0 if ok else 1)
 PYCHK
 [ $? -eq 0 ] || FAIL=1
@@ -475,7 +458,7 @@ import subprocess, sys
 # (reachable by <video src>/AVURLAsset, which cannot send a header) -
 # grepping for each route's existence separately can't tell you which side
 # of the auth boundary either one landed on.
-src = open('server/routes/recordings.js').read()
+src = open('server/routes/recordings.mts').read()
 auth_pos = src.find('router.use(requireAuth)')
 playback_pos = src.find("router.get('/:id/playback'")
 media_pos = src.find("router.get('/:id/media.mp4'")
@@ -699,15 +682,11 @@ fi
 
 echo "=== 0061: Recording time zone + User-Agent (P2-6) ==="
 check docker-compose.yml "TZ=\${TZ:-UTC}" "compose passes TZ through (UTC fallback = unchanged behaviour)"
-check_absent server/services/recordingEngine.js "Chrome/123.0.0.0" "no hard-coded Chrome UA left in the recording engine"
+check_absent server/services/recordingEngine.mts "Chrome/123.0.0.0" "no hard-coded Chrome UA left in the recording engine"
 
 echo "=== 0062: Recording native playback (P1-2 server half) ==="
-# Both the remux and the HEVC compression output need the tag.
-if [ "$(cat server/services/recordingMedia.js server/services/recordingPost.js | grep -c "'-tag:v', 'hvc1'")" = "2" ]; then
-  echo "  ✓ hvc1 is applied to both the native remux and HEVC compression"
-else
-  echo "  ✗ MISSING: hvc1 must be applied in both buildNativeRemuxArgs and buildCompressArgs"; FAIL=1
-fi
+# The remux needs the tag.
+check server/services/recordingMedia.mts "'-tag:v', 'hvc1'" "hvc1 is applied to the native remux"
 
 echo "=== 0063: Body cap + rate limits (P2-7, partial) ==="
 check_absent server/index.js "50mb" "the 50 MB body limit is gone"
@@ -1127,8 +1106,8 @@ echo "=== 0155: a viewer joins a running tuner whose output it can play ==="
 check_absent server/services/playbackStrategy.mts "ac3: true, eac3: true, flac: false, heaac: true" "RECORDING_CAPABILITIES still without heaac"
 
 echo "=== 0156: schedule observability and recent problems ==="
-check_absent server/services/recordingEngine.js "scheduledDb.setStatus(schedule.id, 'missed'" "the missed paths go through it too, not straight to the db"
-check_absent server/services/recordingStartup.js "scheduledDb.setStatus(" "the start-up's missed and failed paths go through it too (split out of the engine)"
+check_absent server/services/recordingEngine.mts "scheduledDb.setStatus(schedule.id, 'missed'" "the missed paths go through it too, not straight to the db"
+check_absent server/services/recordingStartup.mts "scheduledDb.setStatus(" "the start-up's missed and failed paths go through it too (split out of the engine)"
 
 echo "=== 0162: stale/out-of-window ESPN data must never manufacture a replay (C-I) ==="
 check_absent server/services/sportsFixtures.mts "function mergeFixtures(" "cricket is a full replace too, so a postponed game does not linger"
@@ -1162,16 +1141,16 @@ echo "=== 0191: reconnect timestamp loop, blank pictures, raw captures ==="
 check scripts/stream-doctor.js "function rawFetch(" "capture keeps the provider's raw bytes"
 
 echo "=== 0192: recording codec probe reads ffprobe JSON (audit R02) ==="
-check_absent server/services/recordingEngine.js "const \[type, name\] = line.split(',');" "never by CSV column position"
+check_absent server/services/recordingEngine.mts "const \[type, name\] = line.split(',');" "never by CSV column position"
 check .github/workflows/test.yml "uses: ./.github/actions/setup-media-tools" "CI selects the pinned production media recipe, so real-media tests run"
 
-echo "=== 0193: recordings prepared ahead of Play; verified compression (audit R06, R08) ==="
-check_absent server/services/recordingEngine.js "const durationOk = !sourceDuration || !newDuration" "an unreadable length no longer passes verification"
+echo "=== 0193: recordings prepared ahead of Play (audit R06, R08) ==="
+check_absent server/services/recordingEngine.mts "const durationOk = !sourceDuration || !newDuration" "an unreadable length no longer passes verification"
 
 echo "=== 0194: recordings routes read files asynchronously (audit R09) ==="
-check_absent server/routes/recordings.js "fs.statSync(" "no synchronous stat in a recordings request"
-check_absent server/routes/recordings.js "fs.existsSync(" "no synchronous existence check in a recordings request"
-check_absent server/routes/recordings.js "fs.readFileSync(" "no synchronous read in a recordings request"
+check_absent server/routes/recordings.mts "fs.statSync(" "no synchronous stat in a recordings request"
+check_absent server/routes/recordings.mts "fs.existsSync(" "no synchronous existence check in a recordings request"
+check_absent server/routes/recordings.mts "fs.readFileSync(" "no synchronous read in a recordings request"
 
 echo "=== 0195: sport events built on a worker thread (audit R09) ==="
 check_absent server/services/sportsEvents.mts "runBuild(bucket, key, decorateChannels);" "no synchronous rebuild on the serving loop"
@@ -1205,7 +1184,7 @@ print("  ✓ the runtime stage installs no compilers or -dev packages")
 PY
 
 echo "=== 0203: TS captures; audio re-encoded and decode-checked ==="
-check_absent server/services/recordingEngine.js "'-f', 'matroska'," "not Matroska (one audio config per file)"
+check_absent server/services/recordingEngine.mts "'-f', 'matroska'," "not Matroska (one audio config per file)"
 
 echo "=== simplification build ==="
 check_absent server/routes/info.mts "safely(" "no switchable feature flags left to guard"

@@ -8,10 +8,10 @@ C-M and C-N in [`../CLIENT-CONTRACT.md`](../CLIENT-CONTRACT.md). What a user not
 
 ## Recordings
 
-**Recordings** (`recordingEngine.js`: scheduling, starting parts and what their exit means; `recordingRoute.js`: which provider and
-connection a recording uses; `recordingCapture.js`: a running part's stall watch, fast-read check and stop; `recordingStartup.js`:
-what a restart does, wired by the engine, never requiring it; `recordingMedia.js`: probes, MP4 remux, native playback,
-preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js`: which recording each job is on)
+**Recordings** (`recordingEngine.mts`: scheduling, starting parts and what their exit means; `recordingRoute.mts`: which provider and
+connection a recording uses; `recordingCapture.mts`: a running part's stall watch, fast-read check and stop; `recordingStartup.mts`:
+what a restart does, wired by the engine, never requiring it; `recordingMedia.mts`: probes, MP4 remux, native playback,
+preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which recording each job is on)
 - `scheduled → waiting → recording → …`, where `waiting` = due but held back, by a viewer on the provider's stream or (0324,
   #12) by the recording slot (`error` "Another recording is using the recording slot."; missed with its own text) (listed,
   cancellable, duplicate-checked).
@@ -48,14 +48,14 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   with no log line at all. A missed/failed schedule also stays listed for 7 days via
   `GET /api/recordings/scheduled?include=recent` (flag `scheduleHistory`) - the plain route is unchanged - shown on the web
   Recordings page ("Recent problems") and the Status page.
-- **The recordings folder is health-checked, not just space-checked** (0157, `services/recordingsFolder.js`,
+- **The recordings folder is health-checked, not just space-checked** (0157, `services/recordingsFolder.mts`,
   `checkRecordingsFolder()`): missing, not writable, a filesystem under 1 GB total (an unmounted network share or a stale
   Docker bind reads back this way, not as "missing" - what live testing actually hit), or free space below the configured
   minimum. Checked at startup and every 15 minutes (`recordingEngine.getFolderHealth()`, on `/api/status`, a warning banner
   on the web Status page); a warning is logged only on a state change.
 - **A hung share cannot freeze the server** (0327, #8). The share is a network mount; a hung SMB server blocks a
   synchronous call (and fills libuv's thread pool for an asynchronous one), which froze every stream. File calls on it go
-  to one helper process (`shareFs.js`, `shareFsWorker.js`) with a 5 s deadline; a miss kills the helper, a new one starts
+  to one helper process (`shareFs.mts`, `shareFsWorker.mts`) with a 5 s deadline; a miss kills the helper, a new one starts
   on the next call, and the folder reads `unresponsive` ("The recordings folder is not responding"). Killed helpers that
   have not exited (stuck in the kernel) are counted; with two, calls fail at once without forking more (0328, #142).
   Through it: the folder health check and the start pre-flight (`checkRecordingsFolderAsync`), `getRecordingsRoot`, a
@@ -81,15 +81,15 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   that adopts a file found on the share as a kept original (`shareFs.sameBytes`) runs the same way. Playing or
   downloading a recording on the share (`/stream`, `media.mp4`, `/download`; #318): the first check is bounded (503 when
   the share does not answer), and the bytes of each request are read by a child process of their own
-  (`recordingReader.js` spawns `recordingReaderChild.js` with the file and the range; it writes them to stdout, piped to
+  (`recordingReader.mts` spawns `recordingReaderChild.mts` with the file and the range; it writes them to stdout, piped to
   the response), never on the server's thread pool. The child is killed when the response closes or finishes, and when
   it sends nothing for 20 s while the client is ready for more (`stallMs`; a player that stops reading is not a stall):
   the response is then cut, or answered 503 if nothing was sent. At most 8 readers exist at once, killed ones that have
   not exited included (`MAX_READERS`; a slot frees on the child's exit): beyond that a request is a 503 at once. Range handling and headers are as before (the download
   as `res.download` answered it); a file in appdata is read in-process. One finish or move per recording at a time. That remux's stall watchdog reads the file's size
-  through it too, one check at a time; compression and preparation still read it in-process. `getRecordingsRoot()` only creates the final folder
+  through it too, one check at a time; preparation still reads it in-process. `getRecordingsRoot()` only creates the final folder
   when its parent already exists. Settings → Recording → Storage refuses an unusable `recordingsPath` with 400 instead of
-  saving it silently (`services/recordingsFolder.js` `validateRecordingsPathSetting()`).
+  saving it silently (`services/recordingsFolder.mts` `validateRecordingsPathSetting()`).
 - **An unanswered "give up the stream" prompt no longer blocks a recording forever** (0158): if a due recording finds a
   live viewer on the provider's only stream, it still asks once (`streamCoordinator.js` `requestForRecording` /
   `pendingPrompt`), but takes the stream if nobody answers within `recordingPromptTimeoutMin`
@@ -100,7 +100,7 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
 
 ## Segmented recordings
 
-- **Segmented recordings** (R3, 0218, `recordingSegments.js`; `segmentedRecordings`, **always on since 0494** (D-48):
+- **Segmented recordings** (R3, 0218, `recordingSegments.mts`; `segmentedRecordings`, **always on since 0494** (D-48):
   no switch: writes of it are ignored and a stored value never counts; contract C-L). Every recording is captured this
   way; recordings made by the older part-based path (one `.ts` per part, "Part N" in the list) still play, list and
   delete, and one of them left in progress is finished at the next start. A new recording is captured into `/app/data/recordings-work/rec-<id>/e<n>/` as
@@ -147,7 +147,10 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   (`discardEpoch`) only when every segment is in it. Programme read before the file in the same ffmpeg run stays.
   The Apple TV's watch copy (fMP4, `hvc1`) is made by a **local follower ffmpeg** per epoch, only when someone asks
   (`GET /:id/watch`); it never touches the provider. The watch playlist skips an epoch that recorded nothing, also one refused before its first
-  segment (no `archive.m3u8`) once a later epoch exists (#288). At the end the joined playlist is remuxed with preparation's own
+  segment (no `archive.m3u8`) once a later epoch exists (#288). A full appdata leaves `archive.m3u8` empty or cut off beside whole
+  pieces: it is made again from them when the epoch is sealed (`recordingPieces.mts`), and no work folder is deleted, nor
+  its MP4 made, while pieces are unlisted. The work folder's `running` mark, made before a part starts, is renamed `ended` when the
+  database refuses the end (a full disk takes a rename, not a new file), so a restart finishes it; with neither mark it resumes. At the end the joined playlist is remuxed with preparation's own
   arguments straight onto the share under `.partial`, checked (`checkPrepared`), renamed, `native_status` ready; then the
   work folder goes. Those arguments (`buildNativeRemuxArgs`) copy the video and AC-3/E-AC-3 and re-encode any other
   audio to AAC-LC through `aresample=async=1`, never with `first_pts=0` (#333): audio that changes format at a join (or
@@ -155,8 +158,10 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   (~850,000 one-tick AAC packets in the 16 Nov NFL recording; its sound stopped on the iPad). `-bsf:a setts` moves an
   audio packet that would start before the previous one ends (the rebuilt filter's first, up to a frame early) to that
   end: one packet per AAC frame, at most a frame's shift per such join. Share down: the MP4 waits in the work folder (`segment_state` `moving`, playable) and moves every
-  15 min; three failed remuxes deliver the joined `.ts` instead. Appdata gets the health and free-space checks; the share is
-  not needed to start. Appdata below half the minimum free space ends every segmented recording, running or waiting
+  15 min; three failed remuxes deliver the joined `.ts` instead. A disk without room for the file is no failed remux: the recording
+  stays `finishing` (watchable), others go first, and it is tried again until there is room. Appdata gets the health and free-space checks; the share is
+  not needed to start. A schedule due while appdata fails that check waits (`appdataReady`, before any connection is asked
+  for), is tried every tick and has `failed` once its window ends. Appdata below half the minimum free space ends every segmented recording, running or waiting
   between parts, with what it has (schedule error "Stopped early: free space in appdata ran low (N GB free)"), and one
   `disk-low` notice counts those stopped (#286). Measured on ffmpeg 9.0 with synthetic HEVC HDR10 / 50 fps / HE-AAC; **not yet on the reference
   feeds or production's 6.x**.
@@ -168,7 +173,7 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   strong ETag (a download resumes with `If-Range` on it); a file still being written gets a weak one. An MP4 moved from
   appdata to the share is another file with another ETag: a download resumed across the move starts again.
 
-- **Rules** (R5, 0219, `recordingRules.js`, tables `recording_rules`, `recording_rule_hits`; C-M): `sport` = a follow
+- **Rules** (R5, 0219, `recordingRules.mts`, tables `recording_rules`, `recording_rule_hits`; C-M): `sport` = a follow
   keyword over Sport's events (never replays) on the best channel; `series` = a title on one channel (7 days, optionally new
   episodes only). De-duplicated by identity (event id; episode number/subtitle, kept at ingest in `epg_programs.data` as
   `{sub, ep}`; else channel + quarter hour), by any schedule of the same programme within 15 min (any channel for sport),
@@ -209,7 +214,10 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
 
 ## Thumbnails
 
-- **Scrubbing previews** (#378, `recordingThumbs.js`; contract `recordingThumbnails`): a finished recording's sprite
+- **Compressing a recording was removed** (Mark, 22 Dec 2026; route, job, settings and web parts). One compressed before
+  still plays and is deleted with its files (`<name>.compressed.mp4`, `compress_status` `done`); a row left `pending` or
+  `running` is cleared at start-up, a half-made file with it. The `compress_*` columns and answer fields stay.
+- **Scrubbing previews** (#378, `recordingThumbs.mts`; contract `recordingThumbnails`): a finished recording's sprite
   sheets, made by one ffmpeg run over its key frames only (`-skip_frame nokey`, 2 decoder threads; `-filter_threads 1`
   and `-threads 1` for the encoder; the code base has no priority helper, so it runs at normal priority): one 320x180
   picture every `I = max(10, ceil(duration / 599))` s (slots 0..floor(duration / I): at most 600, 6 sheets), tiled 10x10
@@ -252,7 +260,7 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   first makes the file read-only (the shareFs `protect` the first byte-range request does), so that request does not
   change the change time afterwards and the previews and their URLs stay valid; its version comes from the very stat
   that shows the write bits clear (share and appdata alike), and a file not confirmed read-only is not snapshotted
-  (retryable, no try spent). Any other file or version since (prepared, compressed, replaced with the same size
+  (retryable, no try spent). Any other file or version since (prepared, replaced with the same size
   and mtime) makes them stale, made again on the next ask. Just before publication the version and the row's path are
   read again: a source changed during the run publishes nothing, and is not remembered as a failure. A share that does
   not answer is a 503 and tried again on the next ask; any other failure is remembered 10 minutes.
@@ -265,13 +273,13 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   recording is in progress (between captures too) or a schedule is due within 5 minutes. Own work ahead: a segmented recording not yet in its final place
   (`segment_state` finishing or moving: its MP4 waits in appdata for the share), break detection running, or pending
   while detection is on (a segmented completion marks every recording pending, and with detection off, the default,
-  nothing clears it), compression pending or running, preparation running, or pending while the preparation queue is
+  nothing clears it), preparation running, or pending while the preparation queue is
   on. So the run reads the final file, no double work. Recordings this server run did not see capturing (made before
   this build, or finished across a restart) keep the first-play start: no backfill. A refusal (admission, at any of its
   checks) spends nothing and the recording stays wanted; a share that does not answer is tried again 60 s later; only a
   run past every admission check (ffmpeg started) that fails counts, at most 3, each after its 10 minutes. So a
-  completion during post-processing gets its run once that ends; a file changed later (a compression asked for
-  afterwards) is made again once, on the next ask or play, by the version check. Instant play and play-while-recording
+  completion during post-processing gets its run once that ends; a file changed later
+  is made again once, on the next ask or play, by the version check. Instant play and play-while-recording
   are untouched: a recording still capturing has no run and its manifest is a 409; the player shows the paused picture
   until sheets exist.
 - **Giving way** (Codex round 2): a completion run (only those; the first-play fallback and asked-for runs keep the
@@ -287,7 +295,7 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   nothing more is evicted, nothing is published, no try is spent and it stays wanted.
 - **Admission**: never while a capture runs (an ask then is a 503 `busy`). Resolving `/:id/playback` (the fallback for
   older recordings) starts a run 60 s later (the first pictures of playback are not contended), and only if no capture,
-  preparation, compression or break detection runs then; otherwise the next ask starts it. A queued run keeps its mode (automatic or asked for; an ask
+  preparation or break detection runs then; otherwise the next ask starts it. A queued run keeps its mode (automatic or asked for; an ask
   joining an automatic one, or a manifest ask answered "preparing" while it waits, makes it asked for), and admission is
   checked again when it leaves the queue, before it makes room in the budget (so a refused run removes no cached
   previews), and right before each child (ffprobe, ffmpeg): an asked-for one refused then ends retryable (the next ask is a 503 `busy`), an
@@ -313,13 +321,13 @@ Durable facts from the 22–26 Oct repair batches (0227–0280):
   kept original from 0227–0242 is claimed only by its bytes (segments still in appdata), else re-published under its
   own name, or (segments gone) left in place and logged (0256). A deletion retires the recording before it awaits, and
   every publication (MP4, kept original, fallback .ts, share move) removes its own output if it is no longer owned (0257);
-  `recordingOwners` holds that retirement for every job, including the native remux, preparation and compression (0261),
+  `recordingOwners` holds that retirement for every job, including the native remux and preparation (0261),
   and every step writing a file for a recording runs as one of its writers: a deletion stops them (ffmpeg killed, a stream
   destroyed, a copy awaited) and waits until each has removed what it made, before it removes the files and the row (0264),
   at most 30 s (0270). Every file a writer makes has a name of its own and is journalled in `recording_cleanup` until it
   is published or removed; the start-up sweep removes what a crash or an abandoned writer left (0273).
   A recording's MP4 is published with `link()`, never by rename over an existing name. The later jobs (remux for native playback, adopting the
-  MP4, compression) also go through shareFs, with `rename()` into place. That rename runs inside the job's writer (a
+  MP4) also go through shareFs, with `rename()` into place. That rename runs inside the job's writer (a
   deletion waits for it): its final name is journalled with the file's identity before it, ownership is asked again after
   it, and a rename that misses its deadline keeps the writer until it can no longer land. A call the share does not answer
   deletes nothing and leaves the job pending for a later pass, which first takes back what the missed call may have left.

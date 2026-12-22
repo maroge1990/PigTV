@@ -255,9 +255,9 @@ test('#297: a game still being played past its guide slot stays in /events, live
         assert.equal(packers(await ev.eventsFor({ hours: 6, pastSlot: true, userId: adminUser.id, now: minute + 3 * M })), undefined, 'not fresh: gone');
         // the collector off: as before
         store.ingest([card('live', ['17', '14'])], minute + 4 * M - 30000);
-        process.env.PIGTV_SPORTS_DASHBOARD = '0';
+        process.env.PIGTV_SPORT_FIXTURES = '0';
         try { assert.equal(packers(await ev.eventsFor({ hours: 6, pastSlot: true, userId: adminUser.id, now: minute + 4 * M })), undefined, 'collector off'); }
-        finally { delete process.env.PIGTV_SPORTS_DASHBOARD; }
+        finally { delete process.env.PIGTV_SPORT_FIXTURES; }
     } finally {
         d.prepare('DELETE FROM epg_programs WHERE id = ?').run(row);
         store.forget(['espn:football/nfl:297001']);
@@ -845,6 +845,8 @@ test('#24: a roster never overrides a followed competition, another competition\
     assert.equal(league('Live EFL Cup: Man City v Brighton', ['EFL Cup', 'EPL'], [['EPL', epl]]), 'League Cup', 'its canonical name since #195');
     // A title naming another competition is not re-assigned by a roster.
     assert.equal(league('Eredivisie Soccer - PSV vs. Feyenoord', ['Champions League'], [['Champions League', uefa]]), null);
+    const nations = [t('Australia', 'Australia', null, 'AUS'), t('New Zealand', 'New Zealand', null, 'NZ')];
+    assert.equal(league('Constellation Cup: Australia v New Zealand', ['Cricket'], [['Cricket', nations]]), null, 'netball, not cricket');
     assert.equal(league('TBA : Round 21 CAR v BRI', ['FA Cup', 'AFL'], [['FA Cup', faCup]]), null, 'a round number is AFL/NRL, not a cup tie');
     // #155: every round marker parseSide drops, and a code with a trailing full stop.
     for (const title of ['Rd21 CAR v BRI', 'Rd 21 CAR v BRI', 'R21 CAR v BRI', 'Round 21 CAR v BRI.']) {
@@ -1034,7 +1036,7 @@ test('/api/sports/pages/nfl: a finished game\'s due linked replay with no record
     const realGet = nfl.fetcher.get;
     nfl.fetcher.get = async (url) => ({ ok: true, json: /standings/.test(url) ? fx('standings.json') : /week=7/.test(url) ? fx('scoreboard-week7.json') : fx('scoreboard-week8.json') });
     nfl.reset();
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     rdb.initSchema();
     let made = null;
     try {

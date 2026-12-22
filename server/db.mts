@@ -55,7 +55,6 @@ export interface Settings {
   minFreeSpaceGB: number; segmentedRecordings: boolean;
   maxProviderStreams: number; viewerIdleTimeoutSec: number; recordingPromptLeadMin: number; recordingPromptTimeoutMin: number;
   warmNextChannel: boolean; adDetectionEnabled: boolean; adAutoSkip: boolean;
-  postRecordCodec: string; postRecordBitrateKbps: number; postRecordKeepOriginal: boolean;
   notifyWebhookUrl: string; notifyWebhookFormat: string;
   importExclusions: Record<string, string[]>;
 }
@@ -113,13 +112,6 @@ export function getDefaultSettings(): Settings {
     // Commercial break detection
     adDetectionEnabled: false,     // Analyse finished recordings for advert breaks
     adAutoSkip: false,             // Skip detected breaks automatically during playback
-    // Compression, applied on request from the Recordings page rather than
-    // automatically: the space is already spent by the time a recording
-    // finishes, and most recordings are watched and deleted. Compressing is
-    // worth the GPU time only for something being kept.
-    postRecordCodec: 'h264',       // 'h264' (compatible) or 'hevc' (smaller)
-    postRecordBitrateKbps: 3000,   // Target video bitrate
-    postRecordKeepOriginal: false, // Keep the untouched original alongside the result
     // R11 (0215): notifications (services/notify.js); empty = off. Shown to admins only.
     notifyWebhookUrl: '',
     notifyWebhookFormat: 'json',   // 'json' (Home Assistant and most tools) or 'text' (ntfy)

@@ -764,7 +764,7 @@ test('1040 #377: a "PL:" prefix on two Premier League clubs is the Premier Leagu
 
 // Codex fix check (high): the verdict cache shared one verdict between channels whose names classify reads differently.
 test('1040 #377: a women\'s or other-code channel never joins the "PL:" game, whichever channel is read first', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const club = (displayName) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName });
     const clubs = [club('Arsenal'), club('Chelsea')];
     const follow = sportsEvents.compileFollow(['EPL'], new Map([['EPL', clubs], ['FA Cup', clubs]]));
@@ -791,7 +791,7 @@ test('1040 #377: a women\'s or other-code channel never joins the "PL:" game, wh
 // 1.6.1 A8 Codex round 1 (high): a senior listing and a "[W]" listing of the same clubs at the same time were one event, so
 // the senior game took both channels and its recording rule could pick the "[W]" one
 test('1.6.1 A8 Codex round 1: a [W] listing at the senior game\'s time never lends its channel to the senior card or its rule', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const dashboard = load('services/sportsDashboard.mts');
     const club = (displayName) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName });
     const follow = sportsEvents.compileFollow(['EPL'], new Map([['EPL', [club('Arsenal'), club('Chelsea')]]]));
@@ -844,7 +844,7 @@ test('1.6.1 A8 Codex fix check: a [W] event split from the senior one has its ow
 // 1.6.1 A8 Codex fix check (high): a "[W]" listing with no match-up ("AFL: Grand Final [W]") still joined the senior
 // match-up of its session, so the senior card took its channel and the game rule picked it (its start nearer kick-off)
 test('1.6.1 A8 Codex fix check: a [W] session listing with no match-up never joins the senior game\'s event', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const dashboard = load('services/sportsDashboard.mts');
     const follow = sportsEvents.compileFollow(['AFL']);
     const kickOff = Date.parse('2026-09-26T04:30Z');

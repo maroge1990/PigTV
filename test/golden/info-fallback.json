@@ -9,5 +9,6 @@
     "playbackResolve": true
   },
   "name": "PigTV",
+  "pairing": 1,
   "version": "<version>"
 }

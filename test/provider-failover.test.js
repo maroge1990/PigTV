@@ -31,7 +31,7 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const routing = load('services/providerRouting.mts');
 const playbackEvents = load('services/playbackEvents.mts');
 
@@ -134,9 +134,9 @@ before(async () => {
     for (const n of [5001, 5002, 5003, 5004]) bc.run(B.id, String(n), `Trex ${n}`, null);
     for (const n of [7001, 7002, 7003, 7004]) bc.run(C.id, String(n), `Dream ${n}`, url.C(n));
 
-    recordingEngine.listActive = () => [];
+    replaceExport(recordingEngine, 'listActive', () => []);
     coordinator.setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
-    recordingEngine.stopForViewer = async () => {};
+    replaceExport(recordingEngine, 'stopForViewer', async () => {});
     const realCreate = transcodeSession.createSession;
     replaceExport(transcodeSession, 'createSession', async (u, o = {}) => {
         const kind = behaviour.get(u) || 'ok';

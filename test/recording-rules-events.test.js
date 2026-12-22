@@ -17,11 +17,11 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const sportsEvents = load('services/sportsEvents.mts');
-const rules = load('services/recordingRules');
-const { scheduled, initSchema } = load('db/recordingsDb');
+const rules = load('services/recordingRules.mts');
+const { scheduled, initSchema } = load('db/recordingsDb.mts');
 
 const H = 3600000;
 const NOW = Date.now();
@@ -516,5 +516,20 @@ test('#207: between two channels\' staggered starts, the rule records the channe
     assert.equal((await rules.evaluate({ now: NOW })).length, 1, 'the later channel is recorded');
     const [s] = ofRule(r.id);
     assert.deepEqual([s.channel_item_id, s.program_start, s.program_end], ['pos_2', NOW + 30 * 60000, NOW + 3.5 * H]);
+    events = [];
+});
+
+test('an airing of a provider disabled since the sport list was read never moves a booking on another provider', async () => {
+    const other = await db.sources.create({ type: 'm3u', name: 'Second', url: 'http://provider.invalid/second.m3u' });
+    const r = rule();
+    events = [ev(NOW + 2 * H)];
+    await rules.evaluate({ now: NOW });
+    const hits = () => sqlite.getDb().prepare('SELECT identity, schedule_id FROM recording_rule_hits').all();
+    const booked = ofRule(r.id), hit = hits();
+    assert.equal(booked.length, 1);
+    await db.sources.toggleEnabled(other.id);
+    events = [{ ...ev(NOW + 5 * H), channels: [{ sourceId: other.id, id: 'pos_9', name: 'Second Footy' }] }]; // the list from before
+    assert.deepEqual(await rules.evaluate({ now: NOW }), []);
+    assert.deepEqual([ofRule(r.id), hits()], [booked, hit], 'the booking keeps its time, and its hit');
     events = [];
 });

@@ -5,9 +5,17 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 0055–0206) is in `docs/archive/SWIFT-CLIENT-HANDOFF-2026-10-13.md`.
 
 **Rules**
-- Ask the server, don't guess. `GET /api/info` (no token) returns `name`, `version`, `build`, `display`, `apiVersion` and `features`. New
+- Ask the server, don't guess. `GET /api/info` (no token) returns `name`, `version`, `build`, `display`, `apiVersion`, `pairing` and `features`. New
   behaviour is announced with a flag; an older server lacks it, so **gate on the flag** and treat a missing flag as off (the web app does).
   `/api/info` still answers if a feature check fails: the same identity fields (`version` too since 0432; null if unreadable) with only the base flags (`library`, `playbackResolve`, `guide`, `devicePairing`: since 0474, #47) and no optional ones. The web app then turns the optional features off; the Apple app from build 196 (below) uses them anyway and tolerates a failure of each.
+- **A disabled main provider (since 4.1.0, D-88).** Its channels leave `library/*`, `lineup`, search, `sports/*` and the category
+  counts, and the guide version moves; enabling brings them back with the same ids, numbers, favourites and hidden choices. A
+  channel missing from the lists is not deleted: keep what is stored for it. Its recordings and its bookings stay in
+  `recordings*`, still record, and can be cancelled. `GET /api/sources/:id/disable-preview` (admin) counts the bookings still to
+  come plus what is recording now, cancelled ones left out.
+- **Pairing (since 4.1.0, D-89).** `pairing` (an integer, `1` now; a server that does not send it is `0`) also answers in the fallback.
+  It moves only when the app and the server need each other's newer build. An app built for a higher number says to update the
+  server, one built for a lower number says to update the app; nothing is inferred from version numbers.
 - **Minimum server for the Apple app: 0476 (from Apple 196, D-53).** The app refuses a server whose `build` parses as an integer below 476
   ("This PigTV server is too old for this app. Update the server, then try again."); a build that does not parse is accepted. From 196
   it assumes these flags are on and no longer reads them, so they must stay `true`, and their routes stay, while any Apple build from 196
@@ -51,7 +59,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `sportsEvents` | 0148 | `GET /api/sports/events` (C-I) | Sport tab, Home "Sport now & next", `hours=72` |
 | `sportPages` | 0340 | `GET /api/sports/pages/f1` (C-P), on whenever ESPN fixtures are | The Formula 1 page (sport rebuild, #21) |
 | `sportPageNfl` | 0379 | `GET /api/sports/pages/nfl` (C-Q), on whenever ESPN fixtures are | The NFL page (#21) |
-| `sportFront` | 0381 | Scores are collected for `GET /api/sports/front` (C-R): ESPN fixtures on and `PIGTV_SPORTS_DASHBOARD` not `0`. Since 0503 the route answers either way (C-R) | The Sport front page (D-39) |
+| `sportFront` | 0381 | Scores are collected for `GET /api/sports/front` (C-R): true whenever ESPN fixtures are on (`PIGTV_SPORT_FIXTURES` not `0`; no switch of its own, D-87). Since 0503 the route answers either way (C-R) | The Sport front page (D-39) |
 | `sportFrontBanners` | #21 | `GET /api/sports/front/banners` (C-Z): a banner per follow, spoilers applied by the server; always on | The new Sport front page's banner carousel |
 | `sportPageCricket` | 0383 | `GET /api/sports/pages/cricket` (C-S), on whenever ESPN fixtures are | The Cricket page (#21) |
 | `sportPageLeagues` | 0388 | **An array**, not a boolean: the leagues `GET /api/sports/pages/league/:league` (C-T) answers, by canonical name; `[]` when ESPN fixtures are off | One page design for any other team league (#21) |
@@ -118,7 +126,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   (304) first, and serve a `Range` under `If-Range` only for that very ETag (a date or another tag gets the whole file,
   200). A file replaced, rewritten or moved between the look and the read is a 503 with nothing sent (ask again). The iPad's offline
   downloads fetch `media.mp4` in a background URLSession with the Bearer header and resume with these; the server answers `media.mp4` itself and never redirects it (a background transfer follows a redirect without asking the app, so a proxy in front must not redirect it either; the app checks with a one-byte request that refuses redirects before it starts). `media.mp4`,
-  `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have.
+  `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have; both answer 409 for a segmented recording whose MP4 is not made yet.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
   Since #377 (Codex r7) the body may also carry the channel's `stableId` (optional, additive). With it the server writes
   the channel that has that identity **now** (a reorder recycles bare M3U position ids, so the bare id a client holds may
@@ -127,7 +135,9 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   with that identity (and, since Codex r8, a favourite saved before the source's first sync, with no identity, at the
   position the server resolves for it). A `POST` answers 200 only once the favourite exists; another favourite still
   recorded at that position from before a reorder is moved to where its own channel is now. Without `stableId` (the
-  Apple apps today) the bare id is used exactly as before.
+  Apple apps today) the bare id means the channel at that position now. Since 1166 such a `POST` is saved by that channel's
+  identity too, and answers **409** `{error, code: "favourite-not-saved"}` when another favourite, whose channel is not
+  listed at the moment, still holds the position: that one is kept (1170, 1171).
 - `POST /api/playback/resolve` names a channel, `sourceId` + `channelId`; without both it answers **400** `{error}`. Since
   1136 a `url` in the body is not read (no client sent one).
 - `POST /api/playback/resolve` may also carry the channel's `stableId` (Codex r8, #377; optional, additive) next to
@@ -305,7 +315,8 @@ rule) only once its `play-end` says `watchedSec` ≥ 20; a failed start counts h
 Sport is recognised per **programme**, not per channel. How recognition, kinds, merging, live-or-replay and ESPN fixtures
 work is in `docs/architecture/sports.md` › Recognition; the shape the client relies on:
 
-- `GET /api/sports/events?hours=N[&include=all]` (any user; default 6, max 72) →
+- `GET /api/sports/events?hours=N[&include=all]` (any user; default 6, max 72; since 4.2.1 without `include`, not a
+  round or final to come of a competition ESPN lists no game of) →
   `{ now, events: [ { id, title, league, start, end, live, kind, aliases, channels: [ { sourceId, id, stableId, name, number, logo, quality, start, end } ] } ] }`
   - `kind`: `"event"` | `"replay"` | `"show"` | `"placeholder"`; absent means `"event"` (an older server).
   - Default: events and replays; `include=all` adds shows and placeholders after them.
@@ -477,7 +488,9 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   up to ten other schedules it clashes with (more connections at once than the recording limit or its provider allows;
   with shared ingest on, schedules of one channel share a connection and never clash). Absent when there is none. `POST
   /recordings/schedule` answers with the same field. A `waiting` row's `error` says why it waits (a viewer, or "Another
-  recording is using the recording slot.").
+  recording is using the recording slot."; since 4.2.0 also "Appdata has less than N GB free.", "Appdata is full." or "Appdata cannot be
+  written to.": it starts once that is put right, else it is `failed` with "Not recorded. " before that; it used to be
+  `failed` at once).
 - **Who wins a clash (0410, additive; #12, D-42).** The recording scheduled first wins and keeps the connection: a
   recording already running first (a choice never stops one), then a schedule someone chose, then the earliest made.
   A row that loses carries `beatenBy: [id]` (those that win, at most ten; only for the recording limit, never a
@@ -513,8 +526,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - **Recordings name their game's sides (since 1031, Apple 1.3.1, additive, no flag).** The same rows also carry `teams`:
   `[{ name, logo }, { name, logo }]`, the game's two sides in its card's competitor order, `logo` a logo-cache path
   (`/api/logo/<key>`, as a card's `competitors[].logo`) or null; `null` for a row with no `gameId`, or a game the server
-  never held two sides for (a driver's race, a game pruned before this build saw it). From the score catalogue, or with
-  scores off the fixture schedule's card (#282); the server keeps a copy (badges included) so it outlives the catalogue's
+  never held two sides for (a driver's race, a game pruned before this build saw it). From the score catalogue, else a game
+  an older server's fixture read stored (#282); the server keeps a copy (badges included) so it outlives the catalogue's
   8 days, and a badge the feed drops later stays. Clients draw these sides and badges (the
   recording's art) before matching the title against loaded games. Decode it as optional.
   Since 3.15.0 (#448, additive, no flag) a side also carries `color` and `alternateColor` (six lowercase hex, as C-R
@@ -615,7 +628,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   These are heuristics over the guide, not provider identity. A client must not promise more than this.
 - Deleting a recording (`DELETE /api/recordings/:id`) while its start is moving to a backup provider (the seconds after
   the first provider refused it) ends that schedule as `cancelled` (0252); nothing is recorded for it afterwards. A
-  recording deleted while it is being finished (0257), prepared or remuxed for native playback, or compressed (0261)
+  recording deleted while it is being finished (0257), or prepared or remuxed for native playback (0261)
   leaves nothing of it on the share once the deletion has completed: the deletion stops what is writing for it and waits
   for it before it answers (0264), so it can take a few seconds longer - at most 30 s: a writer stuck on a share that
   stopped answering is left, and what it made is removed when it ends or at the next start (0270). A native-playback request waiting for it then
@@ -661,9 +674,9 @@ the channel logo, filling the tile; the channel logo stays the fallback.
 **Server foundation, Apple 59 dashboard slice and web 0317 consumption (locally validated; review/device acceptance pending).** **Since 1161
 (server 4.0.0) `GET /api/sports/dashboard` is retired** (404; Apple builds before 193 were its last callers) and the flag is
 always false; the card shape below is still the front page's (C-R). The preferences routes require a signed-in user or
-valid paired device and answer 404 while the score collector is off, unless `PIGTV_SPORTS_DASHBOARD=1`.
-**Since 0446 (#49):** `GET`/`PUT /api/sports/preferences` are open whenever `sportFront` is true (the collector,
-on by default), since the front page applies each account's `scoreDelaySeconds`; Settings › Sport (Apple 134) shows
+valid paired device and answer 404 while the score collector is off, which is only when ESPN fixtures are (`PIGTV_SPORT_FIXTURES=0`; D-87).
+**Since 0446 (#49):** `GET`/`PUT /api/sports/preferences` are open whenever `sportFront` is true (the collector
+runs), since the front page applies each account's `scoreDelaySeconds`; Settings › Sport (Apple 134) shows
 Score delay when `sportFront` or `sportsDashboard` is true.
 They answer `Cache-Control: private, no-store`; no shared response cache or client-supplied profile ID is used.
 
@@ -761,16 +774,15 @@ They answer `Cache-Control: private, no-store`; no shared response cache or clie
   unchanged (the play start); `canWatch`/`broadcastStatus` follow the airing as before. Every sport. Absent otherwise.
 
 Since 0552 (#272) the collector is also where C-I's live/replay classification takes ESPN's games from (the 30-minute
-fixture refresh then only keeps rosters; with `PIGTV_SPORTS_DASHBOARD=0` it fetches them as before); C-I's answers are
+fixture refresh only keeps rosters); C-I's answers are
 unchanged. At most 12 public ESPN network attempts per 30-second tick across
 all dashboard sources/dates, with two in flight, including dated cricket discovery. Known in-play/near-start source
 dates poll at 30 seconds, including the date whose scoreboard actually listed the game (ESPN groups by US Eastern
 date, so a game after 00:00Z is usually listed under the previous UTC date); other catalog dates use 15 minutes and budget-deferred work rotates through later ticks.
 Three request slots are reserved for eligible least-recent non-hot work, including dated discovery, so busy sources
-cannot indefinitely starve future catalogs; unused capacity can serve either lane. While the score collector is on (the default; `PIGTV_SPORTS_DASHBOARD=0` turns it off), a shared
+cannot indefinitely starve future catalogs; unused capacity can serve either lane. A shared
 429/5xx cooldown also pauses fixture requests, the sport page builders and every other ESPN request (one fetch since 0547). Deferred leagues are not marked as failed and a coalesced pass retries
-after the cooldown (cancelled if another successful pass already completed). With the collector off, no ESPN request
-observes or consults the cooldown state; the fixture refresh keeps its normal sequential/30-minute behavior.
+after the cooldown (cancelled if another successful pass already completed).
 Catalog/history writes are batched once per tick, retaining each response's observation timestamp. Cricket endDate
 hints are not treated as actual match ends; joins use format-bounded windows and retain ambiguous ties as unmatched. Failure leaves catalog/history
 intact and does not label old cached data as newly observed. History keeps a 15-minute window plus, per game, the last-known
@@ -946,6 +958,9 @@ on a race weekend, 1 h otherwise; nothing is fetched unless the page is asked fo
   its channels' own times; spoiler content stays hidden until the preferences are known. Since Apple 74 every C-I
   Watch/Record uses the chosen channel's `start`/`end` (#20). Since #278 the app only reads this route (`GET`): its
   Hide scores chip saves through `PUT /api/sports/follows` (C-U) and the app keeps no device copy.
+- Which programmes count as a session's `channels` (no shape change): an F1 event naming the
+  session, on an airing covering its start; one naming another Grand Prix's place (a known place, or
+  another race of the season's calendar) is not offered, one naming no place ("Formula 1: Qualifying") is.
 - Since #347 (additive, no flag): each `sessions[]` entry carries `card`, its C-R card id (`espn:racing/f1:<ESPN competition
   id>`), or null when ESPN gives the session none. Record sends it as `gameId`; a finished session's recording is found by
   it (C-R › #347).
@@ -982,6 +997,8 @@ The NFL page (mock-up "NFL · Apple TV", DESIGN.md › Sport pages), built like 
   with `detail` `"Suspended"` (0554; before 0548 `done`, `"Final"`); a game ESPN marks completed is `done`.
 - Since 0379 the preferences (C-P) carry `following.NFL`: a team abbreviation ("GB") or null, the household's. `PUT`
   takes it like `F1` (≤ 80 characters); a server before 0379 answers 400 to it, so send it only with this flag.
+- Which programmes count as a game's `channels` (no shape change): the front page's rule (C-R), so the title must name both
+  teams (by name or code); one naming a single team ("Rams Game Day Live") or only the cities is not offered.
 - Since #347 (additive, no flag): each `games[]` entry carries `card`, its C-R card id (`espn:football/nfl:<ESPN id>`).
   Record sends it as `gameId`; a finished game's recording is found by it (C-R › #347).
 
@@ -989,14 +1006,13 @@ The NFL page (mock-up "NFL · Apple TV", DESIGN.md › Sport pages), built like 
 
 What the Sport tab opens on (mock-up "Blend 1", DESIGN.md › Sport pages): the household's followed sports as tiles, a
 hero band (the hero on the left, the followed teams and drivers as a flip list on the right), then a rail per followed
-sport. Built from the C-O score catalog (its collector now runs whenever ESPN fixtures are on; `PIGTV_SPORTS_DASHBOARD=0`
-turns it off) and C-I's guide events. The legacy C-O routes and `features.sportsDashboard` kept their old flag until 1161 retired
+sport. Built from the C-O score catalog (its collector now runs whenever ESPN fixtures are on,
+D-87) and C-I's guide events. The legacy C-O routes and `features.sportsDashboard` kept their old flag until 1161 retired
 the route.
 
 - `GET /api/sports/front` (any user) → `{ now, timezone, spoilerFree, scores, sports, follows, hero, rails, games }`
   - `scores`: `"fresh"` (at least one score card is current) | `"stale"` (cards exist, none current) | `"unavailable"`
-    (no score data at all: the page says so once; since 0390 there are then no cards, #194, except the scores-off
-    schedule cards below, #282).
+    (no score data at all: the page says so once; since 0390 there are then no cards, #194).
   - `sports[]`, in the household's order: `{ league, live (count), next: { gameId, start } | null, line }`; `line`
     is `"live"` | `"next"` | `"quiet"` (the client words it: "Race live", "2 live", a start time, "Nothing scheduled").
   - `follows[]`, one per followed team or driver (order: the 0427 and 0433 bullets below): `{ league, name, logo, state,
@@ -1092,20 +1108,14 @@ the route.
   `league-live`) and its start does not make its sport `soon`; `sports[].next` and `more[].next` still date it. Clients
   hide a card from the row exactly when `inRow` is `false`; absent (an older server): their own copy of the rule.
 - A server before 0381 answers 404 to `/api/sports/front` and 400 to `sports`/`teams`: send them only with this flag.
-- Since 0503 (D-54) `/api/sports/front` also answers 200 when `sportFront` is false (scores off, or ESPN fixtures off),
+- Since 0503 (D-54) `/api/sports/front` also answers 200 when `sportFront` is false (ESPN fixtures off, D-87),
   in the same shape with no game cards: `scores: "unavailable"`, `games: []`, `rails: []`, `hero.reason: "none"`;
   `sports[]` lists the followed leagues (`live: 0`, `next: null`, `line: "quiet"`) and `follows[]` the followed names
   (`state: "none"`, `gameId`/`start` null; `logo` from the stored ESPN roster or null). `features.sportFront` still
   says whether scores are collected. A server from 0381 to 0502 answers 404 there with `sportFront` false.
-- Since #282 (server 0717), with scores off but ESPN fixtures on (`sportFront` false, `PIGTV_SPORT_FIXTURES` not `0`), the
-  page has cards again, built from ESPN's fixture list with the guide's channels joined (D-41: never from a listing alone),
-  each drawn like a future game: the usual card shape and ids (`espn:<path>:<id>`), `status: "scheduled"`, `freshness:
-  "unavailable"`, `observedAt: null`, `progress: {}`, never `scores`, `situation` or `breakLabel`; `channels`, `canWatch`
-  (on air now), `followed`/`followedSides`, `onAir`, `recording` as usual. `scores` stays `"unavailable"` (the client keeps its
-  scores-off notice). A game that has started stays a `scheduled` card while it is expected to be on (its `end`, else its
-  start plus a typical length) or on air; `rails[]` then lists each followed league, `follows[]` point at the cards
-  (`state: "next"`) and the hero may be `follow-next`. Leagues ESPN's fixtures do not cover (AFLW, NRLW, netball, MotoGP,
-  Supercars, tennis, golf, UFC, IndyCar, NASCAR) have no cards; no `nextRound` cards. With fixtures off too, as 0503.
+- From server 0717 (#282) to the one that removed `PIGTV_SPORTS_DASHBOARD` (D-87), a server with scores off but ESPN fixtures
+  on answered with every game as a `scheduled`, `freshness: "unavailable"` card and the page's `scores: "unavailable"`.
+  No later server does: `sportFront` false now always means ESPN fixtures off, and the page is as in 0503 above.
 
 ### C-S. Sport pages: Cricket. Flag: `sportPageCricket` (0383, #21)
 
@@ -1138,6 +1148,10 @@ on demand (kept 2 min while the lead is in play, 10 min on a match day, 1 h othe
   `summary`, `crease` and `seriesLine`, every `result`, and each of `others[]`' `scores` and `line` (the feed's summary,
   which carries the match situation) are hidden; `day`, `status`, `breakLabel`, `days`, `nextStart` and the teams stay. Watch/Record use a
   channel's own times (C-I, #20).
+- Which programmes count as a match's `channels` (no shape change): the front page's rule (C-R), so a programme of the
+  match's own league whose title names both teams (by name, code or nickname, "Sixers v Renegades", "Australia v Blackcaps"; the front page (C-R) reads cricket
+  nicknames the same way); one naming a single team, or the other sex's match of the same two
+  nations, is not offered.
 - Since 0386 (#191): a match whose day is in play (`live`, or a `break` other than stumps) keeps an airing that ended up
   to 4 h ago in its `channels`, `overrun: true`, as C-O.
 - Since 0548 (#272, the one ESPN status reading; the words are unchanged): a postponed match is `done` (its `summary`
@@ -1467,7 +1481,7 @@ on whenever ESPN fixtures are, as the other pages.
   (its own delayed `finished` too); a kept read the delay old, if any, is shown as it was instead. Since 0999 an event
   whose status is `unknown` (finished matches beside a postponed one) with no fresh snapshot takes its detail from the
   kept read the delay old, else is withheld like the blanks above. Since 0999 `scoreDelaySeconds` applies here with
-  the collector off too (`PIGTV_SPORTS_DASHBOARD=0`).
+  the collector off too (`PIGTV_SPORT_FIXTURES=0`).
 - Since 0997 (#377, additive): `events[].resultsWithheld: true` on every event shown without its results, the delayed-view
   blanks above and the spoiler-hidden events below (C-AA `hidden: true`) alike; absent otherwise (an event shown from an
   old enough read is not withheld). In such an event a tennis player keeps its name only when it was known before any
@@ -1882,7 +1896,8 @@ client that gets 404 keeps building Upcoming from `/front` as before.
     before play included); a `/front` card from `horizon` on (a next round) is not. The near window always wins: a game it
     holds is never also a schedule card.
   - Items from `horizon` on come from season schedules, read once a day per follow (kept 24 hours; a football read
-    missing its games ahead, or any failed read, is retried after 15 minutes).
+    missing its games ahead, or any failed read, is retried after 15 minutes). Between seasons they are the next
+    season's games, once ESPN lists them (4.2.1, #458).
   - `complete`: false when a season schedule or calendar could not be read (ESPN failure, including a failed refresh or
     a read over a day old), or a followed team's ESPN id is not known yet: those follows' items past the horizon are
     from their last good read while it is under 7 days old, else missing until a later read works; the near window is

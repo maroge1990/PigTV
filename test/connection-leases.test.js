@@ -22,7 +22,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const db = load('db');
 const transcodeSession = load('services/transcodeSession.mts');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const playbackStrategy = load('services/playbackStrategy.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
@@ -31,7 +31,7 @@ let server, base;
 // C-2: the coordinator reads the running recordings from its one source (the engine registered listActive).
 let activeRecordings = [];
 coordinator.setRecordingsSource(() => activeRecordings);
-recordingEngine.stopForViewer = async () => {};
+replaceExport(recordingEngine, 'stopForViewer', async () => {});
 
 const S = { maxProviderStreams: 1, viewerIdleTimeoutSec: 60 };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));

@@ -231,6 +231,31 @@ router.put('/categories/sport', requireAdmin, (req, res) => {
     }
 });
 
+/** One page of the channel list in SQL: COUNT for `total`, then the page by OFFSET (a search, or no index: #481). */
+function channelPageFromSql(db: Db, { category, search, offset, limit, userId }: { category: any; search: any; offset: number; limit: number; userId: number | string | undefined }) {
+    // The one rule for a visible channel (channelNumbers.VISIBLE_SQL), linked siblings excluded.
+    const where = [channelNumbers.VISIBLE_SQL];
+    const params = [];
+    if (category) { where.push('p.category_id = ?'); params.push(category); }
+    // C-AB (1026): asked with hidden=omit, the list of All (no category, no search) leaves out the categories this
+    // account hides. Not by default: the same list feeds Favourites and the web's Live games, which ignore hiding.
+    else if (userId !== undefined) { where.push(HIDDEN_FOR_ACCOUNT_SQL); params.push(Number(userId)); }
+    // #57: % and _ in what was typed are themselves, not wildcards.
+    if (search) { where.push("p.name LIKE ? ESCAPE '\\'"); params.push(likeAnywhere(search)); }
+    const clause = where.join(' AND ');
+    const total = db.prepare<unknown[], { n: number }>(`SELECT COUNT(*) n FROM playlist_items p WHERE ${clause}`).get(...params)!.n;
+    // The guide's order (id last), so a page reads the same whichever way it was found.
+    const rows = db.prepare(`
+        SELECT ${GUIDE_ROW_COLUMNS}
+        FROM playlist_items p
+        ${NUMBER_JOIN}
+        WHERE ${clause}
+        ${GUIDE_ORDER_BY}
+        LIMIT ? OFFSET ?
+    `).all(...params, limit, offset);
+    return { total, rows };
+}
+
 /**
  * GET /api/library/channels?category=&search=&limit=&offset=
  * Visible channels in provider order, each with what is on now and next.
@@ -242,29 +267,14 @@ router.get('/channels', (req, res) => {
         const offset = clamp(req.query.offset, 0, 1e7, 0);
         const { category, search } = req.query;
 
-        // The one rule for a visible channel (channelNumbers.VISIBLE_SQL), linked siblings excluded.
-        const where = [channelNumbers.VISIBLE_SQL];
-        const params = [];
-
-        if (category) { where.push('p.category_id = ?'); params.push(category); }
-        // C-AB (1026): asked with hidden=omit, the list of All (no category, no search) leaves out the categories this
-        // account hides. Not by default: the same list feeds Favourites and the web's Live games, which ignore hiding.
-        else if (!search && omitsHidden(req)) { where.push(HIDDEN_FOR_ACCOUNT_SQL); params.push(Number(req.user!.id)); }
-        // #57: % and _ in what was typed are themselves, not wildcards.
-        if (search) { where.push("p.name LIKE ? ESCAPE '\\'"); params.push(likeAnywhere(search)); }
-
-        const clause = where.join(' AND ');
-        const total = db.prepare<unknown[], { n: number }>(`SELECT COUNT(*) n FROM playlist_items p WHERE ${clause}`).get(...params)!.n;
-
-        const rows = db.prepare(`
-            SELECT p.item_id, p.source_id, p.name, p.stream_icon, p.category_id, p.sort_order, p.data, p.stable_id,
-                   n.number AS channel_number
-            FROM playlist_items p
-            ${NUMBER_JOIN}
-            WHERE ${clause}
-            ORDER BY CASE WHEN p.sort_order IS NULL THEN 1 ELSE 0 END, p.sort_order ASC, p.name ASC
-            LIMIT ? OFFSET ?
-        `).all(...params, limit, offset);
+        // #481: the page's ids and `total` from the guide's in-memory order, as /guide has them (0888): the web asks for
+        // every page of the list at once, and counting and sorting the whole playlist for each one made the last wait
+        // seconds. A search, or a page the index cannot answer exactly, is SQL as before.
+        const hiddenSet = category || search || !omitsHidden(req) ? null : guideCategories.hiddenSet(req.user!.id);
+        const page = guideIndexEnabled && !search && (!category || typeof category === 'string')
+            ? guidePageFromIndex(db, { category, cursorKey: null, offset, limit, hidden: hiddenSet && hiddenSet.size ? hiddenSet : null }) : null;
+        const { total, rows } = page ? { total: page.total, rows: page.rows.slice(0, limit) }
+            : channelPageFromSql(db, { category, search, offset, limit, userId: hiddenSet ? req.user!.id : undefined });
 
         const channels = decorate(rows);
         // 0133 (C-G): `health` ok | flaky | null, from the last 7 days' starts.
@@ -307,7 +317,7 @@ router.get('/favourites', (req, res) => {
     try {
         const db = getDb();
         // Joined on the channel's identity, falling back to the stored item_id for
-        // rows that predate identities. GROUP BY that identity because 845 of this
+        // rows that predate identities. One row per identity because 845 of this
         // provider's 18 000 channels are listed in more than one category: without
         // it, favouriting one of them would show the same channel several times in
         // the favourites list. The row kept is the earliest in provider order, which
@@ -316,18 +326,20 @@ router.get('/favourites', (req, res) => {
             SELECT p.item_id, p.source_id, p.name, p.stream_icon, p.category_id, p.sort_order, p.data, p.stable_id,
                    n.number AS channel_number
             FROM favorites f
-            JOIN playlist_items p
-              ON p.source_id = f.source_id AND p.type = 'live'
-             AND ((f.stable_id IS NOT NULL AND p.stable_id = f.stable_id)
-                  OR (f.stable_id IS NULL AND p.item_id = f.item_id))
+            JOIN playlist_items p ON p.id = (SELECT id FROM (
+                SELECT id, sort_order FROM playlist_items WHERE source_id = f.source_id AND type = 'live' AND stable_id = f.stable_id
+                UNION ALL
+                SELECT id, sort_order FROM playlist_items WHERE f.stable_id IS NULL AND source_id = f.source_id AND type = 'live' AND item_id = f.item_id
+            ) ORDER BY sort_order IS NULL, sort_order, id LIMIT 1)
             ${NUMBER_JOIN}
-            WHERE f.user_id = ? AND f.item_type = 'channel'
-            GROUP BY COALESCE(p.stable_id, p.item_id), p.source_id
-            HAVING p.sort_order = MIN(p.sort_order) OR MIN(p.sort_order) IS NULL
-            ORDER BY CASE WHEN p.sort_order IS NULL THEN 1 ELSE 0 END, p.sort_order ASC, p.name ASC
+            WHERE f.user_id = ? AND f.item_type = 'channel' AND ${channelNumbers.PROVIDER_ON_SQL}
+            ORDER BY CASE WHEN p.sort_order IS NULL THEN 1 ELSE 0 END, p.sort_order ASC, p.name ASC, p.id ASC
         `).all(String(req.user!.id));
+        // An old favourite with no identity can name another copy of a channel already here: the first in order is kept.
+        const seen = new Set<string>();
+        const once = rows.filter((r: any) => { const k = `${r.source_id}:${r.stable_id ?? r.item_id}`; return !seen.has(k) && !!seen.add(k); });
 
-        res.json(decorate(rows));
+        res.json(decorate(once));
     } catch (err) {
         res.status(500).json({ error: (err as Error).message });
     }

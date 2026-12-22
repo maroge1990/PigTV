@@ -21,7 +21,7 @@ Update changes nothing.
 
 **Rollback:** release the previous version again (`gh workflow run release.yml -f version=v0476 -f commit=v0476`), then
 Force Update; `git revert` the bad commits on `main`. In a hurry, the template can point at `:v<build>` directly.
-Since 0552 the fixture refresh no longer writes `sport_fixtures` while the score collector is on (#272, the table is kept):
+Since 0552 the fixture refresh no longer writes `sport_fixtures` (#272, the table is kept):
 a build from before 0552 then classifies live/replay from that table's last rows, bounded by their own stored window and
 age, until its first fixture pass (the first look at Sport, or a sport recording rule, runs it).
 A table an earlier build writes never changes shape (#272: 0549–0552 added a column to `sports_score_history`, which every

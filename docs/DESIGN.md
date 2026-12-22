@@ -107,8 +107,8 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
   ("Settings · Recording · PigTV", `#settings/recording`); Settings tabs and sub-tabs are in the address.
 - Recordings (#276, option B): Recorded first as picture cards (one rose Play, on the newest recording not yet watched;
   "Open the TV Guide" when there are none), Coming up as a strip, then Recording rules and Recent problems side by side.
-  A card writes its reasons (Partial, a failure, a compression error) instead of hiding them in a tooltip; Download,
-  Compress and Delete sit in a "⋯" menu (`UI.menu`). Deleting a recording, a recent problem or a rule, and cancelling a
+  A card writes its reasons (Partial, a failure) instead of hiding them in a tooltip; Download
+  and Delete sit in a "⋯" menu (`UI.menu`). Deleting a recording, a recent problem or a rule, and cancelling a
   schedule, happen at once with a 10-second Undo; only Stop on a recording in progress confirms. Dates use
   `UI.dateTime` / `UI.dateRange` ("Sat 7 Nov, 3:50 – 5:30 am").
 

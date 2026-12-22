@@ -24,7 +24,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const db = load('db');
 const transcodeSession = load('services/transcodeSession.mts');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const playbackStrategy = load('services/playbackStrategy.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const warming = load('services/channelWarming.mts');
@@ -34,7 +34,7 @@ const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
 let server, base;
 let activeRecordings = [];
 coordinator.setRecordingsSource(() => activeRecordings); // C-2: the coordinator's one recordings source
-recordingEngine.stopForViewer = async () => {};
+replaceExport(recordingEngine, 'stopForViewer', async () => {});
 
 // One provider, one channel per id.
 replaceExport(providerRouting, 'plan', async (sourceId, channelId) => ({

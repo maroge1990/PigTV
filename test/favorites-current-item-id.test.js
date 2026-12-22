@@ -250,3 +250,48 @@ test('Codex r8 fix: an identified unfavourite removes legacy rows at every posit
     assert.equal((await write('DELETE', { sourceId: source.id, itemId: 'pos_3', itemType: 'channel', stableId: 'sC' })).status, 200);
     assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM favorites').get().n, 0, 'both legacy rows gone');
 });
+
+test('starring from an app that sends the bare id only is saved, also where an older favourite was stored', async () => {
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    channel('pos_1', 'A', 'http://provider.invalid/a.ts', 'sA', source.id);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 200);
+    // the provider reorders: B is at pos_1 now, A at pos_2
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    channel('pos_1', 'B', 'http://provider.invalid/b.ts', 'sB', source.id);
+    channel('pos_2', 'A', 'http://provider.invalid/a.ts', 'sA', source.id);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 200);
+    assert.deepEqual(sqlite.getDb().prepare('SELECT stable_id, item_id FROM favorites ORDER BY stable_id').all(),
+        [{ stable_id: 'sA', item_id: 'pos_2' }, { stable_id: 'sB', item_id: 'pos_1' }], 'both are favourites');
+});
+
+test('starring by position never erases another star whose channel is missing for now', async () => {
+    const list = (...rows) => { sqlite.getDb().prepare('DELETE FROM playlist_items').run(); for (const [pos, n] of rows) channel(pos, n, `http://provider.invalid/${n}.ts`, `s${n}`, source.id); };
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    list(['pos_1', 'A']);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 200);
+    list(['pos_1', 'B']); // A is missing from this update
+    const refused = await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' });
+    assert.deepEqual([refused.status, refused.body.code], [409, 'favourite-not-saved']);
+    assert.deepEqual(stars(), ['sA'], 'kept');
+    sqlite.getDb().prepare('UPDATE playlist_items SET stable_id = NULL').run(); // B with no identity: nothing is saved either
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 409);
+    list(['pos_1', 'B'], ['pos_2', 'A']); // and back
+    assert.deepEqual((await get('/api/library/favourites')).map(c => c.name), ['A']);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 200);
+    assert.deepEqual(stars(), ['sA', 'sB']);
+});
+
+test('a favourite listed twice at the same place in the order is always the same copy', async () => {
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    for (const pos of ['pos_9', 'pos_3']) channel(pos, 'Twice', `http://provider.invalid/t.ts`, 'sT', source.id);
+    sqlite.getDb().prepare('UPDATE playlist_items SET sort_order = 5').run();
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_9', itemType: 'channel' })).status, 200);
+    assert.deepEqual((await get('/api/library/favourites')).map(c => c.id), ['pos_3']);
+    // an old star with no identity at the other copy: still that one, once
+    sqlite.getDb().prepare("INSERT INTO favorites (user_id, source_id, item_id, item_type) SELECT user_id, source_id, 'pos_9', 'channel' FROM favorites WHERE item_id <> 'pos_9' LIMIT 1").run();
+    assert.deepEqual((await get('/api/library/favourites')).map(c => c.id), ['pos_3']);
+    sqlite.getDb().prepare('UPDATE favorites SET id = -id WHERE stable_id IS NULL').run(); // whichever is read first
+    assert.deepEqual((await get('/api/library/favourites')).map(c => c.id), ['pos_3']);
+});

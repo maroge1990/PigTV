@@ -24,8 +24,8 @@ const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
 const sportsEvents = load('services/sportsEvents.mts');
-const rules = load('services/recordingRules');
-const { scheduled, initSchema } = load('db/recordingsDb');
+const rules = load('services/recordingRules.mts');
+const { scheduled, initSchema } = load('db/recordingsDb.mts');
 const { programmeData } = load('services/syncService.mts').default;
 
 const H = 60 * 60 * 1000;
@@ -62,7 +62,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     app.use('/api/info', load('routes/info'));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -139,7 +139,7 @@ test('"record my team": the live game on its best channel, never the replay; aga
 test('a schedule the viewer cancels is never made again, even after the guide moves its time', async () => {
     const team = (await call('GET', '/api/recordings/rules')).body.find(r => r.match === 'Collingwood');
     const [s] = byRule(team.id);
-    await load('services/recordingEngine').cancelScheduled(s.id);
+    await load('services/recordingEngine.mts').cancelScheduled(s.id);
     assert.deepEqual(await rules.evaluate(), []);
     // The guide nudges the game 10 minutes later: a new Sport event id.
     sqlite.getDb().prepare(`UPDATE epg_programs SET start_time = start_time + ? WHERE title = 'AFL: Collingwood v Carlton' AND start_time = ?`).run(10 * M, NOW + 2 * H);

@@ -744,11 +744,15 @@ function linkedSiblingsKey(): string {
 function guardMembership<T>(fn: () => T): T {
     const before = linkedSiblingsKey();
     const result = fn();
-    if (linkedSiblingsKey() !== before) {
-        libraryRev.bumpLibraryRev();
-        try { assignChannelNumbers(); } catch (e) { /* numbers catch up at the next sync */ }
-    }
+    membershipChanged(before);
     return result;
+}
+
+/** After a write to the links: when it changed what is listed, a new revision, and a number for what became visible. */
+function membershipChanged(before: string): void {
+    if (linkedSiblingsKey() === before) return;
+    libraryRev.bumpLibraryRev();
+    try { assignChannelNumbers(); } catch (e) { /* numbers catch up at the next sync */ }
 }
 
 async function relink(onlyBackupId: number | string | null): Promise<RelinkResult> {
@@ -760,9 +764,10 @@ async function relink(onlyBackupId: number | string | null): Promise<RelinkResul
     const targets = backups.filter(b => b.enabled && (onlyBackupId == null || b.id === Number(onlyBackupId)));
     if (!backups.some(b => b.enabled) || (onlyBackupId != null && !targets.length)) return { skipped: true };
     const now = Date.now();
-    const channels = allVisible(primaries.filter(p => p.enabled));
+    // A disabled primary's channels too: they are only out of the lists, and what is booked on them still needs its backups.
+    const channels = allVisible(primaries);
     const result: Exclude<RelinkResult, { skipped: true }> = { channels: channels.length, siblings: {}, backups: {} };
-    for (const p of primaries.filter(x => x.enabled)) result.siblings[p.id] = linkSiblings(p, channels, now);
+    for (const p of primaries) result.siblings[p.id] = linkSiblings(p, channels, now);
     for (const b of targets) {
         await tick();
         result.backups[b.id] = await linkBackup(b, channels, now);
@@ -772,7 +777,7 @@ async function relink(onlyBackupId: number | string | null): Promise<RelinkResul
     console.log(`[Links] Relinked ${channels.length} channels (${summary || 'siblings only'}) in ${result.ms} ms`);
     // A sibling linked or unlinked shows or hides a channel in the guide (channelNumbers'
     // VISIBLE_SQL): only then a new revision, so the clients and the sport build look again.
-    if (linkedSiblingsKey() !== siblingsBefore) libraryRev.bumpLibraryRev();
+    membershipChanged(siblingsBefore);
     return result;
 }
 

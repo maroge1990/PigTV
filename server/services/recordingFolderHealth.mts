@@ -1,9 +1,14 @@
 /**
- * The recordings folder's health (0157), split out of recordingEngine.js (audit, Dec 2026); the engine starts and
+ * The recordings folder's health (0157), split out of recordingEngine.mts (audit, Dec 2026); the engine starts and
  * stops it and re-exports check/get as checkFolderHealthNow/getFolderHealth.
  */
-const { checkRecordingsFolderAsync, refusalMessage } = require('./recordingsFolder');
-const owners = require('./recordingOwners');
+import { checkRecordingsFolderAsync, refusalMessage } from './recordingsFolder.mts';
+import * as owners from './recordingOwners.mts';
+import type { FolderCheck } from './recordingsFolder.mts';
+import type { Settings } from '../db.mts';
+
+export interface FolderHealth extends FolderCheck { root: string | null; checkedAt: number | null }
+type GetSettings = () => Promise<Settings>;
 
 // ---------------------------------------------------------------------------
 // Recordings folder health (0157)
@@ -16,12 +21,12 @@ const owners = require('./recordingOwners');
 // ---------------------------------------------------------------------------
 
 const FOLDER_HEALTH_INTERVAL_MS = 15 * 60 * 1000;
-let folderHealthTimer = null;
-let folderHealthState = null; // 'ok' | 'problem:<type>' | null (never checked yet)
-let folderHealth = { ok: true, problem: null, freeBytes: null, totalBytes: null, root: null, checkedAt: null };
+let folderHealthTimer: NodeJS.Timeout | null = null;
+let folderHealthState: string | null = null; // 'ok' | 'problem:<type>' | null (never checked yet)
+let folderHealth: FolderHealth = { ok: true, problem: null, freeBytes: null, totalBytes: null, root: null, checkedAt: null };
 
 /** `getSettings` is the engine's own read (it also keeps the last settings for the engine). */
-async function checkFolderHealthNow(getSettings) {
+async function checkFolderHealthNow(getSettings: GetSettings): Promise<FolderHealth> {
     const settings = await getSettings();
     const root = settings.recordingsPath || '/app/recordings';
     const minFreeGB = Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10;
@@ -38,25 +43,27 @@ async function checkFolderHealthNow(getSettings) {
     folderHealthState = state;
     folderHealth = { ...result, root, checkedAt: Date.now() };
     // #141: the share answers: files of deleted recordings it had not answered for go now.
-    if (result.ok) owners.retryDeleted().catch(err => console.warn('[Recordings] Could not remove files of deleted recordings:', err.message));
+    if (result.ok) owners.retryDeleted().catch((err: Error) => console.warn('[Recordings] Could not remove files of deleted recordings:', err.message));
     return folderHealth;
 }
 
 /** The last recordings-folder health check, for GET /api/status (0157). */
-function getFolderHealth() {
+function getFolderHealth(): FolderHealth {
     return folderHealth;
 }
 
-function start(getSettings) {
-    const run = () => checkFolderHealthNow(getSettings).catch(err => console.warn('[Recordings] Folder health check failed:', err.message));
+function start(getSettings: GetSettings): void {
+    const run = () => checkFolderHealthNow(getSettings).catch((err: Error) => console.warn('[Recordings] Folder health check failed:', err.message));
     run();
     if (folderHealthTimer) clearInterval(folderHealthTimer);
     folderHealthTimer = setInterval(run, FOLDER_HEALTH_INTERVAL_MS);
 }
 
-function stop() {
+function stop(): void {
     if (folderHealthTimer) clearInterval(folderHealthTimer);
     folderHealthTimer = null;
 }
 
-module.exports = { check: checkFolderHealthNow, get: getFolderHealth, start, stop };
+export {
+    checkFolderHealthNow as check, getFolderHealth as get, start, stop
+};

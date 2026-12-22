@@ -13,7 +13,6 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-upcoming-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
-delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 const H = 3600000, DAY = 24 * H;
 const NOW = Date.UTC(2026, 11, 19, 12, 0, 0);
@@ -24,7 +23,7 @@ before(async () => {
     const auth = load('auth'), db = load('db');
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     const app = express(); app.use(express.json());
     app.use('/api/info', load('routes/info'));
     app.use('/api/sports', load('routes/sports.mts').default);
@@ -148,6 +147,35 @@ test('merge: the near window\'s scheduled cards first, then the season past the 
     // the schedule is read by the follow's ESPN team id, the calendar from the scoreboards
     assert.ok(asked.includes('https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/20/schedule'), asked.join(' '));
     assert.ok(asked.every(u => u.startsWith('https://site.api.espn.com/')), asked.join(' '));
+});
+
+// #458: ESPN's plain team schedule in December is the AFL season played, with nothing ahead; the 2027 fixture is under ?season=2027
+test('between seasons: a team with nothing ahead gets the next season\'s fixture; an unpublished one is a whole answer, a failed read is not', async () => {
+    const PLAYED = { events: [nflEvent(601, NOW - 120 * DAY, { state: 'post' })] };
+    const NEXT = { events: [nflEvent(701, NOW + 88 * DAY), nflEvent(702, NOW + 93 * DAY)] };
+    const prefs = { spoilerFree: false, sports: [PREFS().sports[0]] };
+    const run = async (next) => {
+        const asked = espnSeam({ schedule: (url) => (url.endsWith('?season=2027') ? next : { ok: true, json: PLAYED }) });
+        load('services/sportUpcoming.mts').reset();
+        return { out: await upcoming({ prefs, games: [], matches: {}, query: { limit: '100' } }), asked };
+    };
+    const listed = await run({ ok: true, json: NEXT });
+    assert.deepEqual(ids(listed.out), ['espn:football/nfl:701', 'espn:football/nfl:702']);
+    assert.equal(listed.out.complete, true);
+    const unpublished = await run({ ok: false, error: 'HTTP 404', status: 404 });
+    assert.deepEqual(ids(unpublished.out), []);
+    assert.equal(unpublished.out.complete, true, 'no next season yet: nothing is missing');
+    const failed = await run({ ok: false, error: 'HTTP 503', status: 503 });
+    assert.deepEqual(ids(failed.out), []);
+    assert.equal(failed.out.complete, false, 'the games ahead are not known');
+    const refused = await run({ ok: false, error: 'HTTP 403', status: 403 });
+    assert.equal(refused.out.complete, false, 'an error is not "not published yet"');
+    PLAYED.events.push(nflEvent(602, NOW + 3 * DAY, { name: 'STATUS_POSTPONED' }));
+    assert.deepEqual(ids((await run({ ok: true, json: NEXT })).out), ['espn:football/nfl:701', 'espn:football/nfl:702'], 'a postponed game is nothing ahead');
+    const during = espnSeam();
+    load('services/sportUpcoming.mts').reset();
+    await upcoming({ prefs, games: [], matches: {}, query: { limit: '100' } });
+    assert.ok(!during.some(u => u.includes('season=')), 'a season with games ahead is one request');
 });
 
 test('calendars: F1 (event ids from $ref, the sponsor dropped, a fallback id without one) and golf (the entry\'s own id, majors only under Majors)', async () => {

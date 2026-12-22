@@ -223,7 +223,7 @@ test('a provider looping a clip with fresh timestamps is found on its payloads, 
 });
 
 test('a recording whose feed repeated the same clip is held against the channel only, like a stall on its only provider', () => {
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const entry = (extra = {}) => ({ route: { multi: true, oneProvider: false }, stalled: false, feedLost: null, ...extra });
     const repeating = { reason: 'repeating', providerReason: true, periodSec: 36.2 };
     assert.equal(engine._heldAgainst(entry({ feedLost: repeating }), { failover: true, ranLong: true }), 'channel');
@@ -351,7 +351,7 @@ test('a reader that would not use the other provider keeps the looping feed for 
 });
 
 test('a recording would move only to a candidate of its own multi-provider route with a connection for it', { skip }, () => {
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const settings = { maxProviderStreams: 1, sharedIngestEnabled: true };
     const route = { multi: true, candidates: [{ ...candA }, { ...candB }] };
     assert.equal(engine._recordingWouldUse(route, candB, settings), true, 'its backup, free');

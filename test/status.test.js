@@ -54,7 +54,7 @@ before(async () => {
     d.prepare(`INSERT INTO sync_status (source_id, type, last_sync, status, error) VALUES (?, 'live', ?, 'error', ?)`)
         .run(source.id, Date.now() - 60000, `fetch failed: ${STREAM_URL}`);
 
-    load('db/recordingsDb').initSchema(); // creates the recording tables
+    load('db/recordingsDb.mts').initSchema(); // creates the recording tables
     const sched = d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_name, channel_logo, program_start, program_end, status, created_at)
                              VALUES (?, ?, 'pos_7', 'Fox Sports 505', ?, ?, ?, 'scheduled', ?)`);
     for (let i = 7; i >= 1; i--) {
@@ -202,11 +202,11 @@ test('bug 9: a viewer and a recording reading one shared ingest count as one con
     // 18 Oct, 0225 with the shared connection on: the TV and a recording of the same channel joined one ingest,
     // and Status showed Strong8K at 2/1. Grouped by ingestKey as the coordinator's pools count them.
     const coordinator = load('services/streamCoordinator.mts');
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const realStreams = coordinator.activeStreams, realRecordings = engine.listActive;
     const key = `pool-${source.id}|abc123`;
     replaceExport(coordinator, 'activeStreams', () => [{ id: session.id, providerId: source.id, startTime: Date.now() - 5000, ingestKey: key }]);
-    engine.listActive = () => [{ id: 1, providerId: source.id, channel_name: 'Fox Sports 505', ingestKey: key }];
+    replaceExport(engine, 'listActive', () => [{ id: 1, providerId: source.id, channel_name: 'Fox Sports 505', ingestKey: key }]);
     try {
         let p = (await get('/api/status', adminToken)).body.providers.find(x => x.id === source.id);
         assert.equal(p.connections.used, 1, 'one provider connection, not two');
@@ -215,19 +215,19 @@ test('bug 9: a viewer and a recording reading one shared ingest count as one con
         // A second channel opens its own connection; a recording without an ingest holds one too.
         replaceExport(coordinator, 'activeStreams', () => [{ id: session.id, providerId: source.id, startTime: Date.now(), ingestKey: key },
                                            { id: 'other', providerId: source.id, startTime: Date.now() }]);
-        engine.listActive = () => [{ id: 1, providerId: source.id, ingestKey: key }, { id: 2, source_id: source.id }];
+        replaceExport(engine, 'listActive', () => [{ id: 1, providerId: source.id, ingestKey: key }, { id: 2, source_id: source.id }]);
         p = (await get('/api/status', adminToken)).body.providers.find(x => x.id === source.id);
         assert.equal(p.connections.used, 3, 'the shared ingest, the second session and the unshared recording');
         assert.equal(p.uses.filter(u => u.shared).length, 2);
         assert.ok(p.uses.filter(u => !u.shared).every(u => !('shared' in u)), 'unshared uses keep the old fields');
     } finally {
         replaceExport(coordinator, 'activeStreams', realStreams);
-        engine.listActive = realRecordings;
+        replaceExport(engine, 'listActive', realRecordings);
     }
 });
 
 test('R16: the preparation summary counts by native_status and reports the last failure', () => {
-    const rdb = load('db/recordingsDb').recordings;
+    const rdb = load('db/recordingsDb.mts').recordings;
     const d = sqlite.getDb();
     const ins = d.prepare(`INSERT INTO recordings (title, status, file_path, native_status, native_error, ended_at) VALUES (?, 'completed', ?, ?, ?, ?)`);
     ins.run('A', '/x/a.mp4', 'pending', null, 1);

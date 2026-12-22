@@ -19,7 +19,7 @@ const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
     sources.create({ name: 'Test M3U', type: 'm3u', url: 'http://provider.invalid/list.m3u' }); // id 2
     sources.delete(1);
 }
-const recordingsDb = require(path.join(sandbox, 'server/db/recordingsDb'));
+const recordingsDb = require(path.join(sandbox, 'server/db/recordingsDb.mts'));
 
 after(() => {
     process.chdir(os.tmpdir());
@@ -61,7 +61,7 @@ test('after a reorder the schedule still resolves to the right stream', async ()
     channel('pos_1185', 'Fox Sports 505', URL_505, 's441360', 1185);
     channel('pos_1187', 'Shopping Channel', URL_SHOP, 's999999', 1187);
 
-    const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
     const bySchedule = await engine.resolveStreamUrl(2, 'pos_1187', 's441360');
     assert.equal(bySchedule, URL_505, 'the identity wins over the stale position');
 
@@ -72,7 +72,7 @@ test('after a reorder the schedule still resolves to the right stream', async ()
 
 test('a channel listed in several categories resolves to the same row every time', async () => {
     channel('pos_28282', 'Fox Sports 505', URL_505, 's441360', 28282);
-    const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
     const first = await engine.resolveStreamUrl(2, 'pos_1185', 's441360');
     const again = await engine.resolveStreamUrl(2, 'pos_28282', 's441360');
     assert.equal(first, URL_505);
@@ -82,7 +82,7 @@ test('a channel listed in several categories resolves to the same row every time
 test('DVR-2: a channel whose identity has gone is never recorded from whatever now sits at its old position', async () => {
     // The schedule was for s777777 at pos_2000; the provider dropped it and pos_2000 now carries another channel.
     channel('pos_2000', 'Shopping Channel', URL_SHOP, 's999999', 2000);
-    const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
     await assert.rejects(engine.resolveStreamUrl(2, 'pos_2000', 's777777'), /not found/);
     await assert.rejects(engine.resolveStreamUrl(2, 'm3u_2_pos_2000', 's777777'), /not found/, 'in the composite spelling too');
 });
@@ -95,7 +95,7 @@ test('a schedule made before identities existed still resolves, the old way', as
         VALUES ('Old One', 2, 'pos_1185', ?, ?, 0, 0, 'scheduled', ?)
     `).run(Date.now() + 3600000, Date.now() + 7200000, Date.now());
 
-    const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
     const row = db.prepare("SELECT * FROM scheduled_recordings WHERE title = 'Old One'").get();
     assert.equal(await engine.resolveStreamUrl(2, row.channel_item_id, row.channel_stable_id || null), URL_505);
 });
@@ -121,7 +121,7 @@ test('pending schedules are backfilled at startup; finished ones are left alone'
 // #377: "already booked" went by list position alone, so once the provider reordered its list a request for the channel
 // now at A's old position was answered with A's booking (nothing made), and A, asked for again, was booked twice.
 test('#377: after a reorder a booking is found by its channel, never by the position it was booked at', async () => {
-    const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
     const start = Math.ceil(Date.now() / 3600000) * 3600000 + 24 * 3600000;
     const book = (channelItemId, channelName) => engine.scheduleFromProgram({ sourceId: 2, channelItemId, channelName,
         title: `News on ${channelName}`, programStart: start, programEnd: start + 3600000 });
@@ -146,7 +146,7 @@ test('#377: after a reorder a booking is found by its channel, never by the posi
 });
 
 test('#377: a booking made before identities existed is still found at its position', async () => {
-    const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
     channel('pos_3010', 'Delta', URL_505, 'sDelta', 3010);
     const old = schedule('pos_3010', null);
     const found = await engine.scheduleFromProgram({ sourceId: 2, channelItemId: 'pos_3010', channelName: 'Delta', title: 'The Match',
@@ -155,7 +155,7 @@ test('#377: a booking made before identities existed is still found at its posit
 });
 
 test('Record from a page older than the last reorder records the channel it showed, or nothing', async () => {
-    const engine = require(path.join(sandbox, 'server/services/recordingEngine')), rules = require(path.join(sandbox, 'server/services/recordingRules'));
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts')), rules = require(path.join(sandbox, 'server/services/recordingRules.mts'));
     channel('pos_2001', 'Now Something Else', URL_SHOP, 's880002', 2001); // where the page still lists Fox Sports 880
     channel('pos_2002', 'Fox Sports 880', URL_505, 's880001', 2002);
     const start = Date.now() + 50 * 3600000;
@@ -174,7 +174,7 @@ test('Record from a page older than the last reorder records the channel it show
 });
 
 test('#480: one stream listed under two guide ids: a booking keeps the listing it was made on', async () => {
-    const engine = require(path.join(sandbox, 'server/services/recordingEngine')), guideEnd = require(path.join(sandbox, 'server/services/recordingGuideEnd'));
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts')), guideEnd = require(path.join(sandbox, 'server/services/recordingGuideEnd.mts'));
     const db = sqlite.getDb();
     const list = (pos, tvg, order) => { channel(pos, 'Twice', URL_505, 'sTwice', order); db.prepare('UPDATE playlist_items SET tvg_id = ? WHERE id = ?').run(tvg, `2:${pos}`); };
     list('pos_4001', 'twice.one', 4001); list('pos_4002', 'twice.two', 4002);

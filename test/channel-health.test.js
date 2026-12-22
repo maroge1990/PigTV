@@ -25,8 +25,8 @@ const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
 const strategy = load('services/playbackStrategy.mts');
-const recordingEngine = load('services/recordingEngine');
-recordingEngine.listActive = () => [];
+const recordingEngine = load('services/recordingEngine.mts');
+replaceExport(recordingEngine, 'listActive', () => []);
 load('services/streamCoordinator.mts').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -70,7 +70,7 @@ before(async () => {
     channels.forEach(([item, name, stable], i) =>
         insert.run(`${source.id}:${item}`, source.id, item, name, i + 1, stable, `http://provider.invalid/live/u/p/${1001 + i}.ts`));
     health = load('services/channelHealth.mts');
-    load('db/recordingsDb').initSchema(); // the status route reads the recording tables
+    load('db/recordingsDb.mts').initSchema(); // the status route reads the recording tables
 
     const app = express();
     app.use(express.json());

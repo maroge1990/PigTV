@@ -1881,44 +1881,6 @@ paths:
           $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"
-  /api/recordings/{id}/compress:
-    post:
-      operationId: postRecordingsCompress
-      summary: Queue compression of a finished recording
-      tags:
-        - Recordings
-      x-pigtv-clients:
-        - web
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  queued:
-                    type: boolean
-                required:
-                  - success
-        "400":
-          $ref: "#/components/responses/Error"
-        "401":
-          $ref: "#/components/responses/EitherUnauthorized"
-        "404":
-          $ref: "#/components/responses/Error"
-        "409":
-          $ref: "#/components/responses/Error"
-        "500":
-          $ref: "#/components/responses/Error"
   /api/recordings/{id}/detect-ads:
     post:
       operationId: postRecordingsDetectAds
@@ -1984,6 +1946,8 @@ paths:
         "401":
           $ref: "#/components/responses/StreamUnauthorized"
         "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"
@@ -3234,6 +3198,11 @@ paths:
           required: true
           schema:
             type: string
+        - name: abandon
+          in: query
+          description: '`1` gives up a deleted provider''s lineup that is still waiting to move to this one (409 `lineup-moving`).'
+          schema:
+            type: string
       responses:
         "200":
           description: OK
@@ -3245,6 +3214,8 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"
@@ -3436,6 +3407,40 @@ paths:
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
+  /api/sources/{id}/disable-preview:
+    get:
+      operationId: getSourcesDisablePreview
+      tags:
+        - Admin
+      x-pigtv-clients:
+        - web
+      x-pigtv-admin: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - bookings
+                properties:
+                  bookings:
+                    type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
   /api/sources/{id}/promotion-preview:
     get:
       operationId: getSourcesPromotionPreview
@@ -3600,6 +3605,8 @@ paths:
               type: object
               properties:
                 ids: {}
+                abandon:
+                  type: boolean
       responses:
         "200":
           description: OK
@@ -7965,6 +7972,11 @@ components:
           type:
             - string
             - "null"
+        pairing:
+          type:
+            - integer
+            - "null"
+          description: Which app builds this server goes with (CLIENT-CONTRACT §1); missing on a server before 4.1.0, read as 0
         playback:
           type:
             - object

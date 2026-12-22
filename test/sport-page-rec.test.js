@@ -322,7 +322,7 @@ test('spoilers: a linked schedule past its stopsAt, still waiting, hides no scor
 // withheld), even when the recordings read fine and are empty.
 test('spoilers: the schedules unreadable, the recordings read and empty: unknown, every score hidden', () => {
     const rec = require('../server/services/sportPageRec.mts');
-    const rdb = require('../server/db/recordingsDb'), prefs = require('../server/services/sportPagePrefs.mts'), rules = require('../server/services/recordingRules');
+    const rdb = require('../server/db/recordingsDb.mts'), prefs = require('../server/services/sportPagePrefs.mts'), rules = require('../server/services/recordingRules.mts');
     const real = [rdb.recordings.watchRows, rdb.scheduled.listUpcoming, prefs.stubs.follows, rules.list];
     rdb.recordings.watchRows = () => [];
     rdb.scheduled.listUpcoming = () => { throw new Error('database is locked'); };

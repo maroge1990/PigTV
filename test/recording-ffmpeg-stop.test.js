@@ -10,7 +10,7 @@ const path = require('node:path');
 // and never stops by itself.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-ffmpeg-stop-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
-const media = require('../server/services/recordingMedia');
+const media = require('../server/services/recordingMedia.mts');
 
 const fake = path.join(dir, 'ffmpeg-fake');
 fs.writeFileSync(fake, `#!${process.execPath}
@@ -82,3 +82,44 @@ for (const [label, run] of [
         assert.equal(alive(pid), false, 'its process has exited');
     });
 }
+
+// 2-RECORDING F2: with no deadline of their own, one probe or check on a share that hangs held the preparation queue for good.
+const stuck = path.join(dir, 'tool-stuck');
+fs.writeFileSync(stuck, `#!${process.execPath}
+require('fs').writeFileSync(${JSON.stringify(path.join(dir, 'pid-'))} + process.pid, '');
+setInterval(() => process.stdout.write('out_time_us=5000000\\nprogress=continue\\n'), 20); // reports, never gets further
+`);
+fs.chmodSync(stuck, 0o755);
+
+for (const [label, tool, run] of [
+    ['the audio decode check', stuck, () => media.nativeTools.audioErrors('in.ts')],
+    ['the length probe', hang, () => media.nativeTools.duration('in.ts')]
+]) {
+    test(`F2: ${label} that hangs is given up on, and its process killed`, async () => {
+        media.setToolPaths({ ffmpegPath: tool, ffprobePath: tool });
+        const before = { ...media.limits };
+        if (media.limits) Object.assign(media.limits, { probeMs: 1500, decodeStallMs: 1500 });
+        for (const f of fs.readdirSync(dir).filter(n => n.startsWith('pid-'))) fs.unlinkSync(path.join(dir, f));
+        try {
+            const outcome = await Promise.race([run().then(v => ({ v })), new Promise(r => setTimeout(() => r('still running'), 10000))]);
+            for (const f of fs.readdirSync(dir).filter(n => n.startsWith('pid-'))) started.push(Number(f.slice(4)));
+            assert.deepEqual(outcome, { v: null });
+            for (let i = 0; i < 200 && started.some(alive); i++) await new Promise(r => setTimeout(r, 25));
+            assert.equal(started.some(alive), false, 'its process has exited');
+        } finally { if (media.limits) Object.assign(media.limits, before); }
+    });
+}
+
+test('F2: a decode check that keeps getting further is left to finish, however long it takes', async () => {
+    const slow = path.join(dir, 'tool-slow');
+    fs.writeFileSync(slow, `#!${process.execPath}
+let n = 0;
+console.error('one decode error');
+const t = setInterval(() => { process.stdout.write('out_time_us=' + (++n * 1000000) + '\\nprogress=continue\\n'); if (n === 30) { clearInterval(t); } }, 100);
+`);
+    fs.chmodSync(slow, 0o755);
+    media.setToolPaths({ ffmpegPath: slow });
+    const before = { ...media.limits };
+    Object.assign(media.limits, { decodeStallMs: 1500 }); // half of the run
+    try { assert.equal(await media.nativeTools.audioErrors('in.ts'), 1); } finally { Object.assign(media.limits, before); }
+});

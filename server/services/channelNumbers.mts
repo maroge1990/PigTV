@@ -59,8 +59,20 @@ export const LISTED_SQL = `p.type = 'live' AND p.is_hidden = 0 AND NOT EXISTS (
       AND c.category_id = p.category_id AND c.is_hidden = 1
 )`;
 
-// A visible live channel (guide, channel list, numbers, sport): listed, and not a linked sibling.
-export const VISIBLE_SQL = `${LISTED_SQL} AND NOT ${LINKED_SIBLING_SQL}`;
+// The provider is switched on. A disabled one's channels are out of every list until it is enabled again (Mark, 21 Dec);
+// their favourites, numbers, hidden choices and links stay, so all of it is back at once.
+export const PROVIDER_ON_SQL = `p.source_id NOT IN (SELECT id FROM app_sources WHERE json_extract(data, '$.enabled') = 0)`;
+
+/** The ids of the providers switched off now, ascending. */
+export function disabledProviders(db: Db = getDb()): number[] {
+    return db.prepare<[], { id: number }>("SELECT id FROM app_sources WHERE json_extract(data, '$.enabled') = 0 ORDER BY id").all().map(r => r.id);
+}
+
+// A channel that keeps its number: listed, and not a linked sibling, whether or not its provider is on.
+export const NUMBERED_SQL = `${LISTED_SQL} AND NOT ${LINKED_SIBLING_SQL}`;
+
+// A visible live channel (guide, channel list, search, sport): one of those whose provider is on.
+export const VISIBLE_SQL = `${NUMBERED_SQL} AND ${PROVIDER_ON_SQL}`;
 
 // The guide's order before numbers (library.js GUIDE_ORDER_BY).
 const GUIDE_ORDER_SQL = 'ORDER BY COALESCE(p.sort_order, 999999999) ASC, p.name ASC, p.id ASC';
@@ -71,7 +83,7 @@ export interface Assignment { visible: number; assigned: number; released: numbe
 interface KeyRow { source_id: number; channel_key: string }
 
 /**
- * Bring the table up to date with what is visible now. Returns counts; bumps
+ * Bring the table up to date with what is visible now (a disabled provider's channels count: they keep their numbers). Returns counts; bumps
  * library_rev when a number was given out or released.
  */
 export function assignChannelNumbers({ now = Date.now() }: { now?: number } = {}): Assignment {
@@ -80,7 +92,7 @@ export function assignChannelNumbers({ now = Date.now() }: { now?: number } = {}
         const visible = db.prepare<[], KeyRow & { item_id: string }>(`
             SELECT p.source_id, p.item_id, ${CHANNEL_KEY_SQL} AS channel_key
             FROM playlist_items p
-            WHERE ${VISIBLE_SQL}
+            WHERE ${NUMBERED_SQL}
             ${GUIDE_ORDER_SQL}
         `).all();
         const existing = new Set(db.prepare<[], KeyRow>('SELECT source_id, channel_key FROM channel_numbers').all()

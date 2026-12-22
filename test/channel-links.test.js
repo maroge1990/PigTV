@@ -368,6 +368,21 @@ test('S7: rejecting or approving a sibling link through the API moves the guide 
     await call('PUT', `/api/links/${other.id}`, { body: { status: other.status === 'auto' ? 'approved' : other.status } });
 });
 
+test('a relink that lists a sibling again gives it a number at once', async () => {
+    const d = sqlite.getDb();
+    const hide = (on) => d.prepare("UPDATE playlist_items SET is_hidden = ? WHERE source_id = ? AND stable_id = 's604331'").run(on, primary.id);
+    const number = () => d.prepare("SELECT number FROM channel_numbers WHERE channel_key = 's1568686'").get()?.number ?? null;
+    d.prepare("DELETE FROM channel_numbers WHERE channel_key = 's1568686'").run();
+    const saved = d.prepare("SELECT * FROM channel_links WHERE primary_source_id = ? AND method = 'sibling'").all(primary.id);
+    d.prepare("UPDATE channel_links SET status = 'auto' WHERE primary_source_id = ? AND method = 'sibling'").run(primary.id);
+    hide(1); // its main channel is hidden: the "(Backup)" feed stands on its own again
+    await quiet(() => links.relinkAll());
+    assert.notEqual(number(), null);
+    hide(0);
+    await quiet(() => links.relinkAll());
+    for (const r of saved) d.prepare('UPDATE channel_links SET status = ? WHERE primary_key = ? AND backup_stream_id = ?').run(r.status, r.primary_key, r.backup_stream_id);
+});
+
 test('decisions are kept across relinks; a vanished stream breaks a kept link and comes back', async () => {
     const footy = rowsFor('s441304', dream.id)[0];
     let r = await call('PUT', `/api/links/${footy.id}`, { body: { status: 'approved' } });

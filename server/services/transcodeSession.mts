@@ -1975,7 +1975,7 @@ function providerFailureIn(lines: unknown): boolean {
  * today. BANDWIDTH is required by the spec and only an estimate here: with one
  * variant there is nothing for the player to choose between.
  */
-function buildMasterPlaylist({ videoRange, width, height, fps }: Pick<SessionOptions, 'videoRange' | 'width' | 'height' | 'fps'>): string {
+function buildMasterPlaylist({ videoRange, width, height, fps }: Pick<SessionOptions, 'videoRange' | 'fps'> & { width?: number | null | undefined; height?: number | null | undefined }): string {
     const attrs = [`BANDWIDTH=${height! >= 2000 ? 25000000 : 8000000}`];
     if (width! > 0 && height! > 0) attrs.push(`RESOLUTION=${width}x${height}`);
     const rate = parseFrameRate(fps);

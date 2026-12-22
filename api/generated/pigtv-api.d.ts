@@ -927,23 +927,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/recordings/{id}/compress": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Queue compression of a finished recording */
-        post: operations["postRecordingsCompress"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/recordings/{id}/detect-ads": {
         parameters: {
             query?: never;
@@ -1505,6 +1488,22 @@ export interface paths {
         };
         get: operations["getSourcesImportExclusions"];
         put: operations["putSourcesImportExclusions"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{id}/disable-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getSourcesDisablePreview"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2998,6 +2997,8 @@ export interface components {
                 warming?: boolean | null;
             } | null;
             name?: string | null;
+            /** @description Which app builds this server goes with (CLIENT-CONTRACT §1); missing on a server before 4.1.0, read as 0 */
+            pairing?: number | null;
             playback?: {
                 hlsSegmentDuration?: number | null;
                 segmentTypes?: string[] | null;
@@ -5186,36 +5187,6 @@ export interface operations {
             500: components["responses"]["Error"];
         };
     };
-    postRecordingsCompress: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        success: boolean;
-                        queued?: boolean;
-                    };
-                };
-            };
-            400: components["responses"]["Error"];
-            401: components["responses"]["EitherUnauthorized"];
-            404: components["responses"]["Error"];
-            409: components["responses"]["Error"];
-            500: components["responses"]["Error"];
-        };
-    };
     postRecordingsDetectAds: {
         parameters: {
             query?: never;
@@ -5268,6 +5239,7 @@ export interface operations {
             };
             401: components["responses"]["StreamUnauthorized"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
@@ -6397,7 +6369,10 @@ export interface operations {
     };
     deleteSources: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `1` gives up a deleted provider's lineup that is still waiting to move to this one (409 `lineup-moving`). */
+                abandon?: string;
+            };
             header?: never;
             path: {
                 id: string;
@@ -6418,6 +6393,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };
@@ -6589,6 +6565,34 @@ export interface operations {
             409: components["responses"]["Error"];
         };
     };
+    getSourcesDisablePreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        bookings: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+        };
+    };
     getSourcesPromotionPreview: {
         parameters: {
             query?: never;
@@ -6741,6 +6745,7 @@ export interface operations {
             content: {
                 "application/json": {
                     ids?: unknown;
+                    abandon?: boolean;
                 };
             };
         };

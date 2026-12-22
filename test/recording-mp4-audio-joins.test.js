@@ -14,8 +14,8 @@ const { spawnSync } = require('node:child_process');
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-mp4-joins-'));
-const segments = require('../server/services/recordingSegments');
-const media = require('../server/services/recordingMedia');
+const segments = require('../server/services/recordingSegments.mts');
+const media = require('../server/services/recordingMedia.mts');
 segments._setWorkRoot(path.join(sandbox, 'work'));
 
 const ff = (args, input) => {

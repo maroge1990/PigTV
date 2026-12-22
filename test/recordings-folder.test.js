@@ -19,7 +19,7 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const { checkRecordingsFolder, refusalMessage, validateRecordingsPathSetting, formatBytes } = load('services/recordingsFolder');
+const { checkRecordingsFolder, refusalMessage, validateRecordingsPathSetting, formatBytes } = load('services/recordingsFolder.mts');
 
 after(() => {
     process.chdir(os.tmpdir());
@@ -112,7 +112,7 @@ function withTinyFilesystem(fn) {
         ? { ...real(scratch), blocks: 256, bsize: 4096, bavail: 256 }
         : real(dir, ...rest));
     // #8: the server's share calls run in a helper process, which cannot see this patch; run them here meanwhile.
-    const share = load('services/shareFs');
+    const share = load('services/shareFs.mts');
     share._inProcess(true);
     return Promise.resolve().then(fn).finally(() => { fs.statfsSync = real; share._inProcess(false); });
 }
@@ -131,7 +131,7 @@ test('validateRecordingsPathSetting: refused on a tiny filesystem, existing or n
 // ---- getRecordingsRoot / recordingEngine integration -----------------------
 
 test('getRecordingsRoot only creates the final segment, never a whole missing tree (0157)', async () => {
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const db = load('db');
 
     const parentMissing = path.join(scratch, 'unmounted-share', 'recordings');
@@ -148,7 +148,7 @@ test('getRecordingsRoot only creates the final segment, never a whole missing tr
 });
 
 test('getRecordingsRoot never creates the folder inside a disconnected share, and a minimum of 0 still refuses it (0160)', () => withTinyFilesystem(async () => {
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const db = load('db');
     const target = path.join(tinyRoot, 'SERVER01_Video', 'Recordings');
     await db.settings.update({ recordingsPath: target });
@@ -164,7 +164,7 @@ test('getRecordingsRoot never creates the folder inside a disconnected share, an
 }));
 
 test('the recordings-folder health check logs a warning only when the state changes, and once on recovery', async () => {
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const db = load('db');
     const lines = [];
     const realWarn = console.warn;

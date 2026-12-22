@@ -86,7 +86,7 @@ const API = {
         getById: (id) => API.request('GET', `/sources/${id}`),
         create: (data) => API.request('POST', '/sources', data),
         update: (id, data) => API.request('PUT', `/sources/${id}`, data),
-        delete: (id) => API.request('DELETE', `/sources/${id}`),
+        delete: (id, abandon) => API.request('DELETE', `/sources/${id}?abandon=${abandon ? 1 : 0}`),
         toggle: (id) => API.request('POST', `/sources/${id}/toggle`),
         test: (id) => API.request('POST', `/sources/${id}/test`),
         testDetails: (details) => API.request('POST', '/sources/test', details), // #330: before a provider is saved
@@ -99,7 +99,8 @@ const API = {
         // R8 (pilot): live groups never imported
         importExclusions: (id) => API.request('GET', `/sources/${id}/import-exclusions`),
         setImportExclusions: (id, categoryIds) => API.request('PUT', `/sources/${id}/import-exclusions`, { categoryIds }),
-        setOrder: (ids) => API.request('PUT', '/sources/order', { ids }), // 0182: the card order is the roles
+        setOrder: (ids, abandon) => API.request('PUT', '/sources/order', { ids, ...(abandon ? { abandon: true } : {}) }), // 0182: the card order is the roles
+        disablePreview: (id) => API.request('GET', `/sources/${encodeURIComponent(id)}/disable-preview`),
         promotionPreview: (id) => API.request('GET', `/sources/${encodeURIComponent(id)}/promotion-preview`), // #15
         account: (id) => API.request('GET', `/sources/${id}/account`),
         checkAccount: (id) => API.request('POST', `/sources/${id}/account/check`),
@@ -251,7 +252,6 @@ const API = {
         getScheduledWithRecent: () => API.request('GET', '/recordings/scheduled?include=recent'),
         getActive: () => API.request('GET', '/recordings/active'),
         detectAds: (id) => API.request('POST', `/recordings/${id}/detect-ads`), // #62: find (or find again) commercial breaks
-        compress: (id) => API.request('POST', `/recordings/${id}/compress`),
         getMarkers: (id) => API.request('GET', `/recordings/${id}/markers`),
         // #417 (C-M "Cancel only"): cancels or stops an upcoming/running schedule and never deletes. One that failed or
         // was missed meanwhile (an Undo's 10 s) answers 409 `ended`, unknown 410 `gone`: nothing to cancel

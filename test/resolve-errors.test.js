@@ -28,9 +28,9 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const transcodeSession = load('services/transcodeSession.mts');
 const strategy = load('services/playbackStrategy.mts');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const db = load('db');
-recordingEngine.listActive = () => [];
+replaceExport(recordingEngine, 'listActive', () => []);
 load('services/streamCoordinator.mts').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
 
 const ALLOWED = ['The provider refused this channel', 'The provider did not respond', 'This channel is not available'];

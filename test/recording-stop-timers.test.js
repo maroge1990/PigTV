@@ -15,8 +15,8 @@ fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { rec
 fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
-const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
-const shareFs = require(path.join(sandbox, 'server/services/shareFs'));
+const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
+const shareFs = require(path.join(sandbox, 'server/services/shareFs.mts'));
 const { killAfterMs, giveUpAfterMs } = engine._stopTuning;
 
 /** A capture: `deaf` ignores "q"; `unkillable` ignores SIGKILL too. Closes (emits 'close') when it ends. */

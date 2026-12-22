@@ -13,8 +13,8 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const engine = load('services/recordingEngine');
-const { recordings } = load('db/recordingsDb');
+const engine = load('services/recordingEngine.mts');
+const { recordings } = load('db/recordingsDb.mts');
 
 const dir = path.join(sandbox, 'recordings');
 fs.mkdirSync(dir, { recursive: true });
@@ -92,13 +92,6 @@ test('the remux is written to the given path in mp4 format, with the index up fr
     const args = engine.buildNativeRemuxArgs('in.mkv', 'x.native.mp4.partial', {});
     assert.equal(args[args.length - 1], 'x.native.mp4.partial');
     assert.deepEqual(args.slice(-5, -1), ['-movflags', '+faststart', '-f', 'mp4'], '-f is needed because the temporary name has no .mp4 extension');
-});
-
-test('HEVC compression output is tagged hvc1 as well', () => {
-    const hevc = engine.buildCompressArgs('in.mkv', 'out.mp4', { postRecordCodec: 'hevc', postRecordBitrateKbps: 3000, hwEncoder: 'software' });
-    assert.ok(hevc.join(' ').includes('-tag:v hvc1'));
-    const h264 = engine.buildCompressArgs('in.mkv', 'out.mp4', { postRecordCodec: 'h264', postRecordBitrateKbps: 3000, hwEncoder: 'software' });
-    assert.ok(!h264.includes('-tag:v'));
 });
 
 test('two requests for the same recording share one remux', async () => {

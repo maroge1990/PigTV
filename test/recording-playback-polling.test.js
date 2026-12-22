@@ -17,11 +17,11 @@ process.chdir(sandbox);
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 
 const load = p => require(path.join(sandbox, 'server', p));
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 const auth = load('auth');
 const db = load('db');
 const sqlite = load('db/sqlite');
-const { recordings, initSchema } = load('db/recordingsDb');
+const { recordings, initSchema } = load('db/recordingsDb.mts');
 initSchema();
 
 const dir = path.join(sandbox, 'recordings');
@@ -63,7 +63,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth')); // loading it is what registers the JWT strategy
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     app.use('/api/info', load('routes/info'));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

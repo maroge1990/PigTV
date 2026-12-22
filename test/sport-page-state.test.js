@@ -12,7 +12,6 @@ fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { rec
 fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
-delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -55,7 +54,6 @@ beforeEach(() => {
         try { db.prepare(`DELETE FROM ${t}`).run(); } catch { /* not in this build */ }
     }
     dashboard.store().updatePreferences(2, { revision: 0, scoreDelaySeconds: 0 }); // account 1 keeps the default 90 s
-    delete process.env.PIGTV_SPORTS_DASHBOARD;
 });
 
 test('two accounts with different delays on the same cached page: each sees its own delayed state; the cache is built once and stays neutral', async () => {
@@ -86,13 +84,13 @@ test('where the collector has nothing usable the page answers exactly as before'
     pageSees(K + 3 * MIN);
     const own = brief(the(await lp.page('EPL', now, { zone: 'UTC' })));
     assert.equal(own, "live 1st Half 4' 1-0");
-    // the collector off (PIGTV_SPORTS_DASHBOARD=0): no state at all
+    // the collector off (PIGTV_SPORT_FIXTURES=0): no state at all
     collected(K + 4 * MIN + 30000);
-    process.env.PIGTV_SPORTS_DASHBOARD = '0';
+    process.env.PIGTV_SPORT_FIXTURES = '0';
     // 0999 (Codex round 2, M3): no state, but the account's saved delay still (the Events page uses it)
     assert.deepEqual(pageState.deps(2, now), { delay: pageState.delayOf(2) });
     assert.equal(brief(the(await lp.page('EPL', now, { zone: 'UTC', ...pageState.deps(2, now) }))), own, 'collector off');
-    delete process.env.PIGTV_SPORTS_DASHBOARD;
+    delete process.env.PIGTV_SPORT_FIXTURES;
     // a game (or league) the collector does not hold
     dashboard.store().forget(['espn:soccer/eng.1:9917001']);
     assert.equal(brief(the(await lp.page('EPL', now, { zone: 'UTC', ...pageState.deps(2, now) }))), own, 'not held');
@@ -155,9 +153,9 @@ test('the NFL page: two accounts on one cached page, the collector\'s state and 
     assert.deepEqual(instant.situation, { downDistance: '3rd & 4 at KC 35', possession: 'FUL', redZone: false }, 'the collector\'s situation, its side by abbreviation');
     assert.deepEqual([own.status, own.home.score, own.away.score, own.detail], ['scheduled', 0, 0, null], 'the page\'s own read, untouched');
     for (const g of [delayed, instant, own]) assert.equal(g.card, 'espn:football/nfl:9917001', '#347: the collector\'s id is sent as the C-R card id, with or without the collector');
-    process.env.PIGTV_SPORTS_DASHBOARD = '0';
+    process.env.PIGTV_SPORT_FIXTURES = '0';
     assert.deepEqual(game(await nfl.page(now, pageState.deps(2, now))), own, 'collector off: the page\'s own');
-    delete process.env.PIGTV_SPORTS_DASHBOARD;
+    delete process.env.PIGTV_SPORT_FIXTURES;
 });
 
 test('#297: an Events card\'s state for the page, fresh by the front\'s rule: a break polled every 5 minutes stays fresh that much longer', () => {
@@ -172,12 +170,12 @@ test('#297: an Events card\'s state for the page, fresh by the front\'s rule: a 
     assert.equal(at(K + 3 * MIN)('espn:golf/pga:2'), null, 'play is fresh 2 minutes only: then the page\'s own');
     assert.equal(at(K + 60 * MIN)('espn:golf/pga:3')?.snapshot.state, 'finished', 'a final does not go stale');
     assert.equal(at(K)('espn:golf/pga:9'), null, 'not held');
-    process.env.PIGTV_SPORTS_DASHBOARD = '0';
+    process.env.PIGTV_SPORT_FIXTURES = '0';
     assert.equal(pageState.deps(2, K).event, undefined, 'collector off');
-    delete process.env.PIGTV_SPORTS_DASHBOARD;
+    delete process.env.PIGTV_SPORT_FIXTURES;
 });
 
-// 0999 (Codex round 2 on 0998, M3): with the collector off (PIGTV_SPORTS_DASHBOARD=0) deps() returned before reading the
+// 0999 (Codex round 2 on 0998, M3): with the collector off (PIGTV_SPORT_FIXTURES=0) deps() returned before reading the
 // account's saved delay, so the Events page showed its newest read: a delayed account saw who had won through.
 test('0999: with the collector off the account\'s saved delay still reaches the Events page, which shows its read the delay old', async () => {
     const ev = load('services/sportPageEvents.mts');
@@ -189,7 +187,7 @@ test('0999: with the collector off the account\'s saved delay still reaches the 
     ev.fetcher.get = async url => (url.includes('tennis/atp/scoreboard') ? { ok: true, json: { events: [{ id: '995', name: 'Scripted Indoors', date: iso(now - 86400000),
         endDate: iso(now + 86400000), major: false, groupings: [{ grouping: { displayName: "Men's Singles" }, competitions: [{ id: '9951', date: iso(now - 3600000),
             round: { id: '5', displayName: 'Quarterfinal' }, status: on, competitors: [side('Ann Ash', 1), side('Eva Eve', 2)] }] }] }] } } : { ok: false, error: 'HTTP 404' });
-    process.env.PIGTV_SPORTS_DASHBOARD = '0';
+    process.env.PIGTV_SPORT_FIXTURES = '0';
     try {
         const deps = pageState.deps(1, now);
         assert.equal(deps.delay, 90, 'account 1: the default 90 s');
@@ -197,5 +195,5 @@ test('0999: with the collector off the account\'s saved delay still reaches the 
         assert.equal(e.resultsWithheld, true, 'no read 90 s old yet: withheld');
         assert.deepEqual(e.matches[0].players.map(p => p.name), [null, null], 'the quarter-finalists not named');
         assert.equal(pageState.deps(2, now).delay, 0, 'account 2: no delay');
-    } finally { delete process.env.PIGTV_SPORTS_DASHBOARD; ev.reset(); }
+    } finally { delete process.env.PIGTV_SPORT_FIXTURES; ev.reset(); }
 });

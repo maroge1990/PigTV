@@ -20,11 +20,11 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const ingest = load('services/ingest.mts');
 const coordinator = load('services/streamCoordinator.mts');
-const { scheduled, recordings } = load('db/recordingsDb');
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 const perf = require(path.join(__dirname, 'helpers', 'perf'));
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -150,6 +150,93 @@ test('another channel at the cap waits, naming the recording it clashes with', a
     await until(() => recordings.listBySchedule(other.id)[0]?.status === 'recording', 'starts once the slot is free');
 });
 
+// 2-RECORDING F6: a saved 0 or blank counted as two, though one is the default everywhere else.
+test('a recording limit saved as 0 or blank is the default of one', async () => {
+    const a = schedule('pos_1', 'ff', { startIn: 3600000, lengthMs: 3600000 });
+    const b = schedule('pos_2', 'fl', { startIn: 3600000, lengthMs: 3600000 });
+    for (const maxConcurrentRecordings of [1, 0, null, '0', ' ', '', '1', -2, 'two', 'Infinity', '1e309']) {
+        const settings = { ...await db.settings.get(), maxConcurrentRecordings, maxProviderStreams: 3 };
+        assert.deepEqual(engine.listScheduled({ settings }).find(r => r.id === a.id).conflictsWith, [b.id], JSON.stringify(maxConcurrentRecordings));
+    }
+});
+
+test('a recording limit saved as the text 0 or a blank still records one at a time', async () => {
+    for (const maxConcurrentRecordings of ['0', ' ']) {
+        await db.settings.update({ maxConcurrentRecordings });
+        const one = schedule();
+        await until(() => recordings.listBySchedule(one.id)[0]?.status === 'recording', JSON.stringify(maxConcurrentRecordings), 5000);
+        await engine.cancelScheduled(one.id);
+    }
+});
+
+// Codex round 2 (mediums): a first part whose folder could not be made was tried again as a resume is: at once, and past the limit.
+async function whileNoEpochFolder(run) {
+    const real = fs.mkdirSync;
+    let refused = 0;
+    fs.mkdirSync = (p, ...a) => { if (/[\\/]rec-\d+[\\/]e\d+$/.test(p)) { refused++; throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); } return real(p, ...a); };
+    try { await run(() => refused); } finally { fs.mkdirSync = real; }
+}
+
+// Codex round 3 (medium): a first start still opened the feed before it knew that its folder could be made.
+test('a recording whose folders cannot be made waits without opening the provider, and starts once they can', async () => {
+    const s = schedule();
+    const real = fs.mkdirSync;
+    fs.mkdirSync = (p, ...a) => { if (/[\\/]e1$/.test(p)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return real(p, ...a); };
+    try { await engine.tick(); await engine.tick(); } finally { fs.mkdirSync = real; }
+    assert.equal(connections['/ff.ts'] || 0, 0, 'the provider is not opened');
+    assert.equal(scheduled.getById(s.id).error, 'Appdata is full.');
+    await until(() => engine._activeEntry(s.id), 'it starts');
+});
+
+test('a first part that could not start is tried again in a later tick, its folder made before its feed is opened', async () => {
+    const one = schedule();
+    await whileNoEpochFolder(async (refused) => {
+        await engine.tick();
+        assert.equal(refused(), 1, 'one try in a tick');
+        assert.equal(connections['/ff.ts'], 1);
+        ingest.closeAll('gone');
+        await sleep(5);
+        await engine.tick();
+        assert.equal(refused(), 2, 'tried again in the next');
+        assert.equal(connections['/ff.ts'], 1, 'without opening the provider first');
+    });
+    await until(() => engine._activeEntry(one.id), 'recording once it can');
+});
+
+test('a first part that could not start waits for a slot at the limit, or joins the recording of its channel', async () => {
+    await db.settings.update({ maxConcurrentRecordings: 2, maxProviderStreams: 2 });
+    const one = schedule();
+    await until(() => engine._activeEntry(one.id), 'first');
+    const other = schedule('pos_2', 'fl'), same = schedule();
+    await whileNoEpochFolder(() => engine.tick());
+    for (const s of [other, same]) assert.ok(engine._continuations.has(s.id), 'queued');
+    await db.settings.update({ maxConcurrentRecordings: 1 });
+    await sleep(5);
+    await engine.tick();
+    assert.ok(engine._activeEntry(same.id), 'the same channel joins');
+    assert.ok(!engine._activeEntry(other.id), 'another channel waits');
+    await engine.cancelScheduled(one.id);
+    await engine.cancelScheduled(same.id);
+    await until(() => engine._activeEntry(other.id), 'and records once the slot is free');
+});
+
+// Codex round 3 (medium): the folder is made before the feed is awaited; a crash in that wait left an empty one, taken for a start.
+test('after a restart, a recording with only an empty part folder still waits for a slot', async () => {
+    const segments = load('services/recordingSegments.mts');
+    const s = schedule('pos_2', 'fl');
+    const rec = recordings.create({ scheduled_id: s.id, title: s.title, channel_name: s.channel_name, channel_logo: null, source_id: A.id,
+        channel_item_id: 'pos_2', file_path: '', started_at: Date.now(), part: 1 });
+    const workDir = segments.workDirFor(rec.id);
+    fs.mkdirSync(path.join(workDir, 'e1'), { recursive: true });
+    recordings.setSegmentFields(rec.id, { work_dir: workDir, file_path: path.join(workDir, 'recording.m3u8'), segment_state: 'capturing' });
+    scheduled.setStatus(s.id, 'recording', { recording_id: rec.id });
+    engine._reconcileOnStartup();
+    assert.equal(engine._continuations.get(s.id).notStarted, true);
+    fs.writeFileSync(path.join(workDir, 'e1', 'a000000.ts.tmp'), 'x');
+    engine._reconcileOnStartup();
+    assert.equal(engine._continuations.get(s.id).notStarted, false, 'one that wrote something had started');
+});
+
 test('a recording held for the slot all programme is missed with that reason', async () => {
     const one = schedule('pos_1', 'ff', { lengthMs: 120000 });
     await until(() => recordings.listBySchedule(one.id)[0]?.status === 'recording', 'first');
@@ -185,7 +272,7 @@ test('scheduling answers with the clash (POST /api/recordings/schedule)', async 
     const express = require(path.join(sandbox, 'node_modules', 'express'));
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     const token = load('auth').generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     const web = app.listen(0, '127.0.0.1');
     await once(web, 'listening');
@@ -368,7 +455,7 @@ test('1.18.0: POST choose/checked { beatenBy } chooses only over the winners nam
     const express = require(path.join(sandbox, 'node_modules', 'express'));
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     const token = load('auth').generateToken(await db.users.create({ username: `checker${n}`, role: 'admin' }));
     const web = app.listen(0, '127.0.0.1');
     await once(web, 'listening');
@@ -427,11 +514,11 @@ test('0411: a winner that finishes before the loser\'s window ends does not rele
 test('0411: choosing the other schedule while one is starting stops that start; the chosen one records', async () => {
     const first = schedule('pos_1', 'ff', { startIn: -1000 });
     const later = schedule('pos_2', 'fl', { startIn: 1000 });
-    // choose `later` at the moment `first`'s start reads the settings inside startPartLeased (after the tick decided)
+    // choose `later` at the moment `first`'s start reads the settings inside startLeased (after the tick decided)
     const real = db.settings.get;
     let chose = false;
     db.settings.get = async function (...a) {
-        if (!chose && /startPartLeased/.test(new Error().stack)) { chose = true; engine.chooseScheduled(later.id); }
+        if (!chose && /startLeased/.test(new Error().stack)) { chose = true; engine.chooseScheduled(later.id); }
         return real.apply(this, a);
     };
     try {
@@ -453,7 +540,7 @@ test('0412: both due, the other chosen during a start: the chosen one records; t
     const real = db.settings.get;
     let chose = false;
     db.settings.get = async function (...a) {
-        if (!chose && /startPartLeased/.test(new Error().stack)) { chose = true; engine.chooseScheduled(later.id); }
+        if (!chose && /startLeased/.test(new Error().stack)) { chose = true; engine.chooseScheduled(later.id); }
         return real.apply(this, a);
     };
     try { await engine.tick(); } finally { db.settings.get = real; }

@@ -58,6 +58,7 @@
     "warming": true
   },
   "name": "PigTV",
+  "pairing": 1,
   "playback": {
     "hlsSegmentDuration": 4,
     "segmentTypes": [

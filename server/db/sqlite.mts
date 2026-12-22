@@ -145,6 +145,10 @@ export function initSchema(): void {
         -- Lookups by item id: resolving a channel to its URL, the favourites join,
         -- recording resolution. Without it each one scans the source's rows.
         CREATE INDEX IF NOT EXISTS idx_items_source_item ON playlist_items(source_id, item_id);
+        -- A lookup that names the type too needs an index with all three columns: SQLite may otherwise take
+        -- (source_id, type, stable_id) and read every live channel (test/lookup-plans.test.js).
+        CREATE INDEX IF NOT EXISTS idx_items_type_category ON playlist_items(source_id, type, category_id);
+        CREATE INDEX IF NOT EXISTS idx_items_type_item ON playlist_items(source_id, type, item_id);
     `);
 
     // Migration: add sort_order column to existing databases.
@@ -898,9 +902,23 @@ export const favorites = {
         return result.changes > 0;
     },
 
+    /** What a write by position answers when it would have taken another favourite's place. */
+    HELD: 'Another favourite, missing from the channel list right now, still holds this place. Try again after the next channel update.',
+
+    /** Whether the position itself is a favourite: a row there with no identity (one with an identity is another channel's). */
+    savedAt(userId: Id, sourceId: Id, itemId: string): boolean {
+        return !!getDb().prepare("SELECT 1 FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = 'channel' AND item_id = ? AND stable_id IS NULL")
+            .get(userId, sourceId, bareChannelId(itemId));
+    },
+
+    /** The identity of the channel at a (bare or composite) position now, or null when it has none or nothing is there. */
+    identityAt(sourceId: Id, itemId: string): string | null {
+        return identityOf(sourceId, bareChannelId(itemId), 'channel');
+    },
+
     /** Codex r7/r8 (#377): where the channel with this identity sits in the lineup now (its bare id), or null. */
     currentItemId(sourceId: Id, stableId: string | number): string | null {
-        const row = getDb().prepare<[Id, string], { item_id: string }>('SELECT item_id FROM playlist_items WHERE source_id = ? AND stable_id = ? LIMIT 1').get(sourceId, String(stableId));
+        const row = getDb().prepare<[Id, string], { item_id: string }>("SELECT item_id FROM playlist_items WHERE source_id = ? AND type = 'live' AND stable_id = ? LIMIT 1").get(sourceId, String(stableId));
         return row ? row.item_id : null;
     },
 
@@ -910,8 +928,10 @@ export const favorites = {
      * that position: it is re-pointed to its own identity's current position first (deleted when that identity has
      * gone). A legacy row at the position with no identity is the same favourite and takes the identity. Existing
      * columns only: no schema change. Returns whether the favourite exists afterwards.
+     * `keepUnlisted` (a client that sent the position only): a favourite in the way whose channel is not listed now is
+     * kept, and the write refused, since the channel may only be missing for a while.
      */
-    addIdentified(userId: Id, sourceId: Id, identity: string | number, itemId: string, itemType = 'channel'): { ok: boolean; error?: string } {
+    addIdentified(userId: Id, sourceId: Id, identity: string | number, itemId: string, itemType = 'channel', { keepUnlisted = false } = {}): { ok: boolean; error?: string } {
         const db = getDb();
         const stableId = String(identity);
         const rowAt = (pos: string) => db.prepare<[Id, Id, string, string], { id: number; stable_id: string | null }>('SELECT id, stable_id FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND item_id = ?')
@@ -937,6 +957,7 @@ export const favorites = {
                     }
                     if (has(row.stable_id, row.id)) { drop(row.id); break; } // a duplicate of a favourite already kept
                     const moved = favorites.currentItemId(sourceId, row.stable_id);
+                    if (!moved && keepUnlisted) throw Object.assign(new Error(favorites.HELD), { favouriteConflict: true });
                     if (!moved) { drop(row.id); break; } // its channel is no longer listed: the library cannot show it here
                     if (visited.has(moved)) throw Object.assign(new Error('Your favourites could not be rearranged. Refresh the list and try again.'), { favouriteConflict: true });
                     visited.add(moved);
@@ -969,7 +990,7 @@ export const favorites = {
         db.transaction(() => {
             changes += db.prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id = ?')
                 .run(userId, sourceId, itemType, String(stableId)).changes;
-            const positions = db.prepare<[Id, string], { item_id: string }>('SELECT DISTINCT item_id FROM playlist_items WHERE source_id = ? AND stable_id = ?').all(sourceId, String(stableId));
+            const positions = db.prepare<[Id, string], { item_id: string }>("SELECT DISTINCT item_id FROM playlist_items WHERE source_id = ? AND type = 'live' AND stable_id = ?").all(sourceId, String(stableId));
             const legacy = db.prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id IS NULL AND item_id = ?');
             for (const p of positions) changes += legacy.run(userId, sourceId, itemType, p.item_id).changes;
         })();
@@ -980,20 +1001,5 @@ export const favorites = {
     removeByIdentity(userId: Id, sourceId: Id, stableId: string, itemType = 'channel'): boolean {
         return getDb().prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id = ?')
             .run(userId, sourceId, itemType, stableId).changes > 0;
-    },
-
-    // Get all favorites for a user, grouped by type (for bulk checks)
-    getAllAsSet(userId: Id): Set<string> {
-        const db = getDb();
-        const rows = db.prepare<[Id], { source_id: number; item_id: string; item_type: string; stable_id: string | null }>('SELECT source_id, item_id, item_type, stable_id FROM favorites WHERE user_id = ?').all(userId);
-        const set = new Set<string>();
-        for (const row of rows) {
-            // Identity when there is one; the stored item_id only for rows without,
-            // because a row that has an identity carries a position that may since
-            // have come to mean a different channel.
-            if (row.stable_id) set.add(`${row.source_id}:${row.stable_id}:${row.item_type}`);
-            else set.add(`${row.source_id}:${row.item_id}:${row.item_type}`);
-        }
-        return set;
     }
 };

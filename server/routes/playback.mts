@@ -350,7 +350,7 @@ router.post('/resolve', requireToken, async (req, res) => {
                     // recording is marked partial so the list explains itself.
                     for (const scheduleId of verdict.sacrificed) {
                         try {
-                            await recordingEngine.stopForViewer(scheduleId);
+                            await recordingEngine.stopForViewer(scheduleId!);
                         } catch (err: any) {
                             console.error('[Playback] Could not stop recording for viewer:', err.message);
                         }

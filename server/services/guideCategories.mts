@@ -14,7 +14,7 @@
  *   ignore it.
  */
 import * as sqlite from '../db/sqlite.mts';
-import { LINKED_SIBLING_SQL } from './channelNumbers.mts';
+import { LINKED_SIBLING_SQL, PROVIDER_ON_SQL } from './channelNumbers.mts';
 import type { Db, Flag } from '../db/types.mts';
 
 const { getDb } = sqlite;
@@ -37,7 +37,7 @@ function adminCategories(db: Db): CategoryRow[] {
                (SELECT COUNT(*) FROM playlist_items p
                  WHERE p.source_id = c.source_id AND p.type = 'live'
                    AND p.category_id = c.category_id AND p.is_hidden = 0
-                   AND NOT ${LINKED_SIBLING_SQL}) AS channel_count
+                   AND NOT ${LINKED_SIBLING_SQL} AND ${PROVIDER_ON_SQL}) AS channel_count
         FROM categories c
         WHERE c.type = 'live' AND c.is_hidden = 0
         ORDER BY CASE WHEN c.sort_order IS NULL THEN 1 ELSE 0 END, c.sort_order ASC, c.name ASC

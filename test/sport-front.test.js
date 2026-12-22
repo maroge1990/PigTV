@@ -10,10 +10,10 @@ const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sport-front-'));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
 fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-front-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
-delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 // A zone where it is mid-morning now, so every game below (from 5 h before to 3 h after now) is on today's date.
 const H = 3600000, MIN = 60000;
@@ -32,7 +32,7 @@ before(async () => {
         const span = (opts.reach ? 8 * 24 : Math.min(72, Number(opts.hours) || 6)) * H, at = opts.now ?? Date.now();
         return { body: Buffer.from(JSON.stringify({ events: guideEvents.filter(e => e.start < at + span) })) };
     };
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     const app = express(); app.use(express.json());
     app.use('/api/info', load('routes/info'));
     app.use('/api/sports', load('routes/sports.mts').default);
@@ -296,7 +296,7 @@ test('front: #234: a game waiting for its listing to be recorded carries recordW
     const now = Date.now(), id = 'espn:football/nfl:433';
     await legacyFollows({ sports: ['NFL'], teams: { NFL: ['Green Bay Packers'] } });
     dashboard.store().ingest([game(id, 'NFL', now + 100 * H, [packers, team('8', 'Lions')], scheduled)], now - 100000);
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const made = rules.create({ kind: 'game', gameId: id }, null);
     assert.ok(made.rule, JSON.stringify(made));
     const card = (await front()).games.find(c => c.id === id);
@@ -659,16 +659,16 @@ test('#213: a followed cricket nation and AFL club with no card in range carry t
     clearGames();
 });
 
-test('features: sportFront on by default, the legacy dashboard off; PIGTV_SPORTS_DASHBOARD=0 turns sportFront off (the page is still served, 0503)', async () => {
+test('features: sportFront on by default, the legacy dashboard off; PIGTV_SPORT_FIXTURES=0 turns sportFront off (the page is still served, 0503)', async () => {
     let features = (await call('/api/info')).body.features;
     assert.equal(features.sportFront, true);
     assert.equal(features.sportsDashboard, false);
-    process.env.PIGTV_SPORTS_DASHBOARD = '0';
+    process.env.PIGTV_SPORT_FIXTURES = '0';
     try {
         features = (await call('/api/info')).body.features;
         assert.equal(features.sportFront, false);
         assert.equal((await call('/api/sports/front')).status, 200, 'D-54: served without cards (sport-front-scores-off.test.js)');
-    } finally { delete process.env.PIGTV_SPORTS_DASHBOARD; }
+    } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
 });
 
 // #198 (D-42 point 4): a game's recording rides on its card, flagged when it loses a clash and waits.
@@ -731,19 +731,19 @@ test('front: the recording schedules unreadable: no game carries scores or a sit
     const now = Date.now();
     dashboard.store().ingest([game('espn:football/nfl:501', 'NFL', now - H, [team('9', 'Packers'), team('3', 'Bears')], live(['21', '14']))], now - 100000);
     assert.equal((await legacyFollows({ sports: ['NFL'], teams: {} })).status, 200);
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const real = engine.listScheduled;
     try {
         const shown = (await front()).games.find(g => g.id === 'espn:football/nfl:501');
         assert.deepEqual(shown.scores, ['21', '14'], 'schedules readable: the score shows');
-        engine.listScheduled = () => { throw new Error('database is locked'); };
+        replaceExport(engine, 'listScheduled', () => { throw new Error('database is locked'); });
         const f = await front();
         const g = f.games.find(x => x.id === 'espn:football/nfl:501');
         assert.ok(g, 'the game is still listed');
         assert.equal(g.scores, undefined);
         assert.equal(g.situation, undefined);
         assert.ok(f.games.every(x => x.scores === undefined && x.situation === undefined));
-    } finally { engine.listScheduled = real; }
+    } finally { replaceExport(engine, 'listScheduled', real); }
 });
 
 // O4 (C-R additive): a card's venue and each side's ESPN record; the record never with spoilers avoided (the account's
@@ -755,7 +755,7 @@ test('front: O4 venue and records on a card; no record when spoiler-free or when
     dashboard.store().ingest([game(gid, 'NFL', now + 2 * H, sides, { state: 'scheduled', progress: {}, scores: null, situation: null },
         { venue: { name: 'Lambeau Field', city: 'Green Bay' } })], now - 100000);
     assert.equal((await legacyFollows({ sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const real = engine.listScheduled;
     try {
         const shown = (await front()).games.find(g => g.id === gid);
@@ -766,10 +766,10 @@ test('front: O4 venue and records on a card; no record when spoiler-free or when
         assert.deepEqual(avoided.competitors.map(c => 'record' in c), [false, false], 'spoiler-free: no record');
         assert.deepEqual(avoided.venue, { name: 'Lambeau Field', city: 'Green Bay' });
         assert.equal((await legacyFollows({ spoilerFree: false })).status, 200);
-        engine.listScheduled = () => { throw new Error('database is locked'); };
+        replaceExport(engine, 'listScheduled', () => { throw new Error('database is locked'); });
         const held = (await front()).games.find(g => g.id === gid);
         assert.deepEqual(held.competitors.map(c => 'record' in c), [false, false], 'withheld: no record');
-    } finally { engine.listScheduled = real; }
+    } finally { replaceExport(engine, 'listScheduled', real); }
 });
 
 // O4, Codex round 2 on 1.4.3 (high): a record is the team's latest, counting every game, so a final held for an unwatched
@@ -783,7 +783,7 @@ test('front: O4 a team whose final is held for an unwatched recording has no rec
     dashboard.store().ingest([game(next, 'NFL', now + 3 * H, [{ ...packers, record: '9-4' }, { ...team('3', 'Bears'), record: '6-7' }],
         { state: 'scheduled', progress: {}, scores: null, situation: null })], now - H);
     const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     const sched = rdb.scheduled.create({ title: 'NFL: Lions at Packers', description: null, source_id: 78, channel_item_id: 'a', channel_name: 'A',
         channel_logo: null, program_start: now - 4 * H, program_end: now - H, pre_buffer_min: 0, post_buffer_min: 0, created_by: null, created_at: now - 5 * H });
     sql().prepare("UPDATE scheduled_recordings SET sport_game_id = ?, status = 'completed' WHERE id = ?").run(done, sched.id);
@@ -814,7 +814,7 @@ test('front: O4 a final from before local midnight, off the page, with an unwatc
     dashboard.store().ingest([game(next, 'NFL', now + 3 * H, [{ ...packers, record: '9-4' }, { ...team('3', 'Bears'), record: '6-7' }],
         { state: 'scheduled', progress: {}, scores: null, situation: null })], now - H);
     const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     const r = rdb.recordings.create({ scheduled_id: null, title: 'NFL: Lions at Packers', channel_name: 'A', channel_logo: null, source_id: 78,
         channel_item_id: 'a', file_path: '/tmp/a.ts', started_at: now - 30 * H });
     sql().prepare("UPDATE recordings SET status = 'completed', ended_at = ?, sport_game_id = ? WHERE id = ?").run(now - 27 * H, done, r.id);
@@ -839,7 +839,7 @@ test('front: O4 an untagged unwatched sport recording hides every record; a prun
     const now = Date.now(), done = 'espn:football/nfl:651', next = 'espn:football/nfl:652';
     assert.equal((await legacyFollows({ sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
     const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     const records = async () => (await front()).games.find(c => c.id === next).competitors.map(c => c.record);
     const watch = (id) => sql().prepare('INSERT INTO recording_positions (recording_id, user_id, position_sec, watched, updated_at) VALUES (?, ?, ?, 1, ?)').run(id, ownerId, 10000, now);
     dashboard.store().ingest([game(next, 'NFL', now + 3 * H, [{ ...packers, record: '9-4' }, { ...team('3', 'Bears'), record: '6-7' }],
@@ -858,7 +858,7 @@ test('front: O4 an untagged unwatched sport recording hides every record; a prun
         dashboard.store().ingest([game(done, 'NFL', now - 30 * H, [packers, team('8', 'Lions')], { state: 'finished', progress: { clock: '0:00', period: 4 }, scores: ['24', '17'], situation: null })], now - 26 * H);
         const sched = rdb.scheduled.create({ title: 'NFL: Lions at Packers', description: null, source_id: 78, channel_item_id: 'a', channel_name: 'A',
             channel_logo: null, program_start: now - 30 * H, program_end: now - 27 * H, pre_buffer_min: 0, post_buffer_min: 0, created_by: null, created_at: now - 31 * H });
-        load('services/recordingEngine').linkGame(rdb.scheduled.getById(sched.id), done);
+        load('services/recordingEngine.mts').linkGame(rdb.scheduled.getById(sched.id), done);
         sql().prepare("UPDATE scheduled_recordings SET status = 'completed' WHERE id = ?").run(sched.id);
         sql().prepare('DELETE FROM sports_dashboard_catalog WHERE id = ?').run(done);
         sql().prepare('DELETE FROM sports_score_history WHERE game_id = ?').run(done);
@@ -888,7 +888,7 @@ test('front: O4 an unwatched untagged recording made by a team rule hides every 
     const now = Date.now(), next = 'espn:football/nfl:653';
     assert.equal((await legacyFollows({ sports: ['NFL'], teams: {}, spoilerFree: false })).status, 200);
     const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     const records = async () => (await front()).games.find(c => c.id === next).competitors.map(c => c.record);
     dashboard.store().ingest([game(next, 'NFL', now + 3 * H, [{ ...packers, record: '9-4' }, { ...team('3', 'Bears'), record: '6-7' }],
         { state: 'scheduled', progress: {}, scores: null, situation: null })], now - H);
@@ -921,7 +921,7 @@ test('front: a due linked replay on another channel, no recording: the final car
     dashboard.store().ingest([game(gid, 'NFL', now - 5 * H, [packers, team('8', 'Lions')], live(['14', '10']))], now - 4 * H);
     dashboard.store().ingest([game(gid, 'NFL', now - 5 * H, [packers, team('8', 'Lions')], { state: 'finished', progress: { clock: '0:00', period: 4 }, scores: ['24', '17'], situation: null })], now - 3 * H);
     assert.deepEqual((await front()).games.find(c => c.id === gid).scores, ['24', '17'], 'no schedule: the score shows');
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     const made = rdb.scheduled.create({ title: 'NFL Replay: Lions at Packers', description: null, source_id: 77, channel_item_id: 'replay', channel_name: 'Replay',
         channel_logo: null, program_start: now + 5 * MIN, program_end: now + 3 * H, pre_buffer_min: 10, post_buffer_min: 0, created_by: null, created_at: now });
     sql().prepare("UPDATE scheduled_recordings SET sport_game_id = ?, status = 'waiting' WHERE id = ?").run(gid, made.id);
@@ -946,7 +946,7 @@ test('front: a linked recording past its guide end, before its effective stop, o
     const now = Date.now(), gid = 'espn:football/nfl:612';
     assert.equal((await legacyFollows({ sports: ['NFL'], teams: {} })).status, 200);
     dashboard.store().ingest([game(gid, 'NFL', now - 4 * H, [packers, team('8', 'Lions')], live(['21', '20']))], now - 100000);
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     const made = rdb.scheduled.create({ title: 'NFL: Lions at Packers', description: null, source_id: 78, channel_item_id: 'other', channel_name: 'Other',
         channel_logo: null, program_start: now - 4 * H, program_end: now - 30 * MIN, pre_buffer_min: 0, post_buffer_min: 0, created_by: null, created_at: now - 5 * H });
     sql().prepare("UPDATE scheduled_recordings SET sport_game_id = ?, status = 'recording', event_stop = ? WHERE id = ?").run(gid, now + 30 * MIN, made.id);
@@ -967,7 +967,7 @@ test('front: an untagged guide recording on the card\'s channel, spoilers on: th
     dashboard.store().ingest([game(gid, 'NFL', now - 30 * MIN, [packers, team('3', 'Bears')], live(['7', '3']))], now - 100000);
     guideEvents = [{ id: 'ev-613', league: 'NFL', title: 'Packers v Bears', kind: 'event', start: now - 30 * MIN, end: now + 3 * H, live: true,
         channels: [{ sourceId: 1, id: 'pos_3', stableId: 's3', name: 'Fox HD', quality: 'HD', start: now - 35 * MIN, end: now + 3 * H }] }];
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     const made = rdb.scheduled.create({ title: 'Packers v Bears', description: null, source_id: 1, channel_item_id: 'pos_3', channel_name: 'Fox HD',
         channel_logo: null, program_start: now - 35 * MIN, program_end: now + 3 * H, pre_buffer_min: 0, post_buffer_min: 0, created_by: null, created_at: now - H,
         channel_stable_id: 's3' });
@@ -990,7 +990,7 @@ test('front: a watched linked recording beside an unwatched guide recording nami
     dashboard.store().ingest([game(gid, 'NFL', now - 4 * H, [packers, team('8', 'Lions')], live(['14', '10']))], now - 3.5 * H);
     dashboard.store().ingest([game(gid, 'NFL', now - 4 * H, [packers, team('8', 'Lions')], { state: 'finished', progress: { clock: '0:00', period: 4 }, scores: ['24', '17'], situation: null })], now - H);
     const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     const sched = rdb.scheduled.create({ title: 'NFL: Lions at Packers', description: null, source_id: 78, channel_item_id: 'a', channel_name: 'A',
         channel_logo: null, program_start: now - 4 * H, program_end: now + H, pre_buffer_min: 0, post_buffer_min: 0, created_by: null, created_at: now - 5 * H });
     sql().prepare("UPDATE scheduled_recordings SET sport_game_id = ?, status = 'recording' WHERE id = ?").run(gid, sched.id);
@@ -1019,16 +1019,16 @@ test('front: a watched linked recording beside an unwatched guide recording nami
 // recordingCancelling), though it counts for no spoiler.
 test('front: withRecordings keeps recordingCancelling for a cancelling schedule on the card\'s channel', async () => {
     const now = Date.now();
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const real = engine.listScheduled;
     const c = { id: 'espn:football/nfl:615', status: 'live', start: now - H, end: now + 2 * H, competitors: [], events: [{ start: now - H, end: now + 2 * H }],
         channels: [{ sourceId: 1, id: 'pos_3', stableId: null, name: 'Fox HD', start: now - H, end: now + 2 * H }] };
-    engine.listScheduled = () => [{ id: 91, status: 'cancelling', title: 'Packers v Bears', source_id: 1, channel_item_id: 'pos_3', channel_stable_id: null,
-        program_start: now - H, program_end: now + 2 * H, stopsAt: now + 2 * H, gameId: null }];
+    replaceExport(engine, 'listScheduled', () => [{ id: 91, status: 'cancelling', title: 'Packers v Bears', source_id: 1, channel_item_id: 'pos_3', channel_stable_id: null,
+        program_start: now - H, program_end: now + 2 * H, stopsAt: now + 2 * H, gameId: null }]);
     try {
         await load('services/sportFront.mts').withRecordings([c], { userId: null, now });
         assert.deepEqual(c.recordingCancelling, [{ scheduleId: 91, start: now - H, end: now + 2 * H }]);
-    } finally { engine.listScheduled = real; }
+    } finally { replaceExport(engine, 'listScheduled', real); }
 });
 
 // Codex round 2 on r50-mainfix (medium): the catalogue counts play only by an explicit live or result state.
@@ -1058,7 +1058,7 @@ test('front: a guide recording naming a side by a catalogue alias only ("Spurs")
     dashboard.store().ingest([game(gid, 'EPL', now - 3 * H, [spurs, team('359', 'Arsenal')], live(['1', '1']))], now - 2.5 * H);
     dashboard.store().ingest([game(gid, 'EPL', now - 3 * H, [spurs, team('359', 'Arsenal')], fin)], now - H);
     const ownerId = String(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).id);
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     const r = rdb.recordings.create({ scheduled_id: null, title: 'Spurs Replay', channel_name: 'B', channel_logo: null, source_id: 79,
         channel_item_id: 'b', file_path: '/tmp/s.ts', started_at: now - 3 * H });
     sql().prepare("UPDATE recordings SET status = 'completed', ended_at = ? WHERE id = ?").run(now - H, r.id);
@@ -1082,20 +1082,20 @@ test('front: a DVR-protected shoot-out, spoilers on, drops its period as hidden 
     const pens = { state: 'live', progress: { clock: '', period: 5 }, scores: ['1', '1'], situation: null };
     dashboard.store().ingest([game(gid, 'EPL', now - 2.5 * H, [team('367', 'Tottenham Hotspur'), team('359', 'Arsenal')], pens)], now - 100000);
     assert.equal((await front()).games.find(c => c.id === gid).progress.period, 5, 'unprotected: as before');
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     const made = rdb.scheduled.create({ title: 'Tottenham v Arsenal', description: null, source_id: 78, channel_item_id: 'a', channel_name: 'A',
         channel_logo: null, program_start: now - 2.5 * H, program_end: now + H, pre_buffer_min: 0, post_buffer_min: 0, created_by: null, created_at: now - 3 * H });
     sql().prepare("UPDATE scheduled_recordings SET sport_game_id = ?, status = 'recording' WHERE id = ?").run(gid, made.id);
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const real = engine.listScheduled;
     try {
         const card = (await front()).games.find(c => c.id === gid);
         assert.equal(card.scores, undefined);
         assert.equal(card.progress.period, undefined);
-        engine.listScheduled = () => { throw new Error('database is locked'); };
+        replaceExport(engine, 'listScheduled', () => { throw new Error('database is locked'); });
         assert.equal((await front()).games.find(c => c.id === gid).progress.period, undefined, 'fail closed');
     } finally {
-        engine.listScheduled = real;
+        replaceExport(engine, 'listScheduled', real);
         sql().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(made.id);
         clearGames();
     }
@@ -1162,7 +1162,7 @@ test('front: 0999: a tennis card withheld by an unwatched recording (spoilers sh
         { title: 'Scripted Masters', end: now + 48 * H, players: ['Ann Ash', 'Zoe Zed'], safePlayers: ['Ann Ash'] })], now - 60000);
     const zoe = (f) => [f.games.find(g => g.id === gid)?.followed, f.follows.find(x => x.name === 'Zoe Zed')?.gameId ?? null];
     assert.deepEqual(zoe(await front()), [true, gid], 'nothing recorded: results shown, every name in the draw');
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     const made = rdb.scheduled.create({ title: 'ATP Tennis: Scripted Masters', description: null, source_id: 77, channel_item_id: 'replay', channel_name: 'Replay',
         channel_logo: null, program_start: now + 5 * MIN, program_end: now + 3 * H, pre_buffer_min: 10, post_buffer_min: 0, created_by: null, created_at: now });
     sql().prepare("UPDATE scheduled_recordings SET sport_game_id = ?, status = 'waiting' WHERE id = ?").run(gid, made.id);

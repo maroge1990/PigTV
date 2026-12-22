@@ -15,7 +15,7 @@ process.chdir(sandbox);
 const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
 const { sources } = require(path.join(sandbox, 'server/db'));
 const routing = require(path.join(sandbox, 'server/services/providerRouting.mts'));
-const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
+const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
 const { bareChannelId } = require(path.join(sandbox, 'server/services/channelIds'));
 const { MESSAGES: FAILURE_TEXT } = require(path.join(sandbox, 'server/services/playbackErrors.mts'));
 

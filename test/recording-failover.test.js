@@ -24,12 +24,12 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 // 0193: background preparation of earlier tests' recordings would run ffmpeg too (recording-prepare.test.js).
 engine._setPrepareQueue(false);
 const routing = load('services/providerRouting.mts');
-const segments = load('services/recordingSegments');
-const { scheduled, recordings } = load('db/recordingsDb');
+const segments = load('services/recordingSegments.mts');
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const tuning = engine._failoverTuning;
@@ -449,11 +449,11 @@ test('stop, a viewer taking the stream, and low disk space never start a continu
     await until(() => scheduled.getById(c.id).status === 'recording' && captures().length === 3, 'c records');
     await sleep(100);
     await db.settings.update({ minFreeSpaceGB: 1e9 });
-    const notify = load('services/notify');
+    const notify = load('services/notify.mts');
     const realNotice = notify.recordingsStoppedLowDisk;
     const notices = [];
-    notify.recordingsStoppedLowDisk = (...args) => { notices.push(args); };
-    try { await engine.tick(); } finally { notify.recordingsStoppedLowDisk = realNotice; }
+    replaceExport(notify, 'recordingsStoppedLowDisk', (...args) => { notices.push(args); });
+    try { await engine.tick(); } finally { replaceExport(notify, 'recordingsStoppedLowDisk', realNotice); }
     assert.equal(notices.length, 1, 'one notice for the pass');
     assert.equal(notices[0][0], 1, 'with the number of recordings stopped');
     assert.ok(Number.isFinite(notices[0][1]), 'and the free space');
@@ -467,6 +467,94 @@ test('stop, a viewer taking the stream, and low disk space never start a continu
     assert.notEqual(rowsOf(c.id)[0].status, 'failed', 'what it recorded is kept');
     assert.equal(captures().length, 3, 'nothing restarted');
     assert.ok(!routing.isQuarantined(A.id, 's101'), 'and nothing was held against the provider');
+});
+
+// Failure tests, d1_low_at_start (high): a recording due while appdata was low failed at its first check, for good.
+test('a recording due while appdata has too little room waits, asks no viewer, and starts once there is room', async () => {
+    const notify = load('services/notify.mts');
+    const realWait = notify.recordingWaitsForDisk;
+    const told = [];
+    replaceExport(notify, 'recordingWaitsForDisk', (...a) => { told.push(a); });
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    for (const src of [A, B, C]) await viewerOn(src.id);
+    const s = due();
+    try {
+        for (let i = 0; i < 3; i++) await engine.tick();
+        assert.equal(scheduled.getById(s.id).status, 'waiting');
+        assert.equal(scheduled.getById(s.id).error, 'Appdata has less than 1000000000 GB free.');
+        assert.equal(told.length, 1, 'told once, not every tick');
+        assert.equal(rowsOf(s.id).length, 0);
+        assert.equal(coordinator._prompts.has(s.id), false, 'no viewer is asked to stop');
+        assert.equal(coordinator.activeStreams().length, 3);
+        for (const v of transcodeSession.getAllSessions()) await transcodeSession.removeSession(v.id);
+        await db.settings.update({ minFreeSpaceGB: 0 });
+        await until(() => activeFor(s.id), 'it starts');
+        assert.equal(scheduled.getById(s.id).error, null);
+    } finally { replaceExport(notify, 'recordingWaitsForDisk', realWait); }
+});
+
+test('a recording that never had room in appdata has failed when its time is over, and says why', async () => {
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    const s = due({ windowMs: 600 });
+    await engine.tick();
+    assert.equal(scheduled.getById(s.id).status, 'waiting');
+    await until(() => scheduled.getById(s.id).status === 'failed', 'failed', 5000);
+    assert.equal(scheduled.getById(s.id).error, 'Not recorded. Appdata has less than 1000000000 GB free.');
+});
+
+// Codex round 3 (medium): a viewer asked before the disk ran low stayed asked, and a restart after the window said "missed".
+test('a viewer already asked is asked no more once a recording waits for appdata, and a restart after its time says why it failed', async () => {
+    for (const src of [A, B, C]) await viewerOn(src.id);
+    const s = due({ windowMs: 1200 });
+    await engine.tick();
+    assert.equal(coordinator.pendingPrompt({})?.scheduleId, s.id, 'a viewer is asked');
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    await engine.tick();
+    assert.match(scheduled.getById(s.id).error, /^Appdata has less than/);
+    assert.equal(coordinator.pendingPrompt({}), null, 'and no more');
+    await sleep(1300);
+    engine._reconcileOnStartup();
+    assert.equal(scheduled.getById(s.id).status, 'failed');
+    assert.match(scheduled.getById(s.id).error, /^Not recorded\. Appdata has less than/);
+});
+
+// Codex round 4 (high): withdrawing the prompt forgot that the viewer had chosen Keep watching.
+test('a viewer who chose Keep watching is not asked again after the recording waited for appdata', async () => {
+    for (const src of [A, B, C]) await viewerOn(src.id);
+    const s = due();
+    await engine.tick();
+    coordinator.declinePrompt(s.id);
+    assert.ok(coordinator._prompts.get(s.id).declinedAt);
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    await engine.tick();
+    assert.match(scheduled.getById(s.id).error, /^Appdata has less than/);
+    await db.settings.update({ minFreeSpaceGB: 0 });
+    await engine.tick();
+    assert.ok(coordinator._prompts.get(s.id)?.declinedAt, 'the choice stands');
+    assert.equal(coordinator.activeStreams().length, 3, 'and every viewer keeps watching');
+});
+
+// Codex (high): the question could be on a screen when the wait withdrew it, and its Keep watching was then not taken.
+test('Keep watching chosen while the recording waits for appdata counts, and without an answer the whole time to answer runs again', async () => {
+    for (const src of [A, B, C]) await viewerOn(src.id);
+    const s = due();
+    await engine.tick();
+    coordinator._prompts.get(s.id).dueSince -= 3600000; // asked long ago: its time to answer is all but over
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    await engine.tick();
+    assert.equal(coordinator.pendingPrompt({}), null, 'not asked during the wait');
+    await db.settings.update({ minFreeSpaceGB: 0 });
+    await engine.tick();
+    assert.equal(coordinator.pendingPrompt({})?.scheduleId, s.id, 'asked again once there is room');
+    assert.equal(coordinator.activeStreams().length, 3, 'with its whole time to answer');
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    await engine.tick();
+    assert.equal(coordinator.declinePrompt(s.id), true, 'an answer during the wait is taken');
+    await db.settings.update({ minFreeSpaceGB: 0 });
+    await engine.tick();
+    assert.equal(coordinator.pendingPrompt({}), null, 'not asked again');
+    assert.ok(coordinator._prompts.get(s.id)?.declinedAt);
+    assert.equal(coordinator.activeStreams().length, 3, 'and every viewer keeps watching');
 });
 
 // #286 (Opus L6, L7): the low-disk pass looked only at running captures, so a recording waiting between parts (for hours
@@ -486,11 +574,11 @@ test('#286: low disk space also ends a recording waiting between parts, and the 
     await engine.tick();
     assert.ok(!activeFor(waits.id) && scheduled.getById(waits.id).status === 'recording', 'waiting for a free provider');
     await db.settings.update({ minFreeSpaceGB: 1e9 });
-    const notify = load('services/notify');
+    const notify = load('services/notify.mts');
     const realNotice = notify.recordingsStoppedLowDisk;
     const notices = [];
-    notify.recordingsStoppedLowDisk = (...args) => { notices.push(args); };
-    try { await engine.tick(); } finally { notify.recordingsStoppedLowDisk = realNotice; }
+    replaceExport(notify, 'recordingsStoppedLowDisk', (...args) => { notices.push(args); });
+    try { await engine.tick(); } finally { replaceExport(notify, 'recordingsStoppedLowDisk', realNotice); }
     assert.equal(scheduled.getById(waits.id).status, 'completed', 'the waiting one is ended, with what it has');
     assert.match(scheduled.getById(waits.id).error, /^Stopped early: free space in appdata ran low \(\d+\.\d GB free\)$/);
     assert.notEqual(recordings.getById(rec.id).segment_state, 'capturing');
@@ -832,11 +920,11 @@ test('D2: the recording is deleted while its move reads its settings - it starts
 // even with segments recorded. It now ends as deleting it while it captures does (endSegmentCapture).
 /** Count the failure notices sent for schedule `id` while `run` runs. */
 async function failureNotices(id, run) {
-    const notify = load('services/notify');
+    const notify = load('services/notify.mts');
     const real = notify.recordingFailed;
     let sent = 0;
-    notify.recordingFailed = (schedule, ...rest) => { if (schedule?.id === id) sent++; return real(schedule, ...rest); };
-    try { await run(); } finally { notify.recordingFailed = real; }
+    replaceExport(notify, 'recordingFailed', (schedule, ...rest) => { if (schedule?.id === id) sent++; return real(schedule, ...rest); });
+    try { await run(); } finally { replaceExport(notify, 'recordingFailed', real); }
     return sent;
 }
 /** A recording on Strong8K that ended early (as `kind`) and now waits for Trex or Dream4K, both busy. */
@@ -921,6 +1009,32 @@ test('#217: a recording waiting for a provider past the guide end keeps waiting 
     assert.equal(rowsOf(s.id).length, 1);
     void onB;
     await settingsDb.update({ defaultPostBufferMin: 5 });
+});
+
+// 2-RECORDING F8: whatever it first waited for stayed as its reason, also in "Not recorded. ..." when it was missed.
+test('a waiting recording gives the reason it waits for now, not its first', async () => {
+    const viewers = [await viewerOn(A.id), await viewerOn(B.id), await viewerOn(C.id)];
+    const s = due();
+    const winner = scheduled.setStatus(due().id, 'cancelled');
+    scheduled.setStatus(s.id, 'waiting', { error: 'Clashes with “Another”, which is recording.', clash_winner: winner.id });
+    const keepWatching = () => { for (const v of viewers) v.lastAccess = Date.now(); };
+    keepWatching();
+    await engine.tick();
+    assert.equal(scheduled.getById(s.id).status, 'waiting');
+    assert.match(scheduled.getById(s.id).error, /a viewer is using/);
+    assert.equal(scheduled.getById(s.id).clash_winner, null, 'it no longer waits for that recording');
+});
+
+// 2-RECORDING F7: the stop for a viewer noted "nothing missed at the start" over what had been.
+test('a recording that started late and is then stopped for a viewer still says how much of the start it missed', async () => {
+    const s = due();
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_start = ? WHERE id = ?').run(Date.now() - 12 * 60000, s.id);
+    await until(() => rowsOf(s.id).length === 1 && captures().length === 1, 'recording');
+    const late = rowsOf(s.id)[0].missed_start_ms;
+    assert.ok(late >= 12 * 60000, `noted at the start (${late})`);
+    assert.equal(await engine.stopForViewer(s.id), true);
+    assert.equal(rowsOf(s.id)[0].missed_start_ms, late);
+    assert.equal(rowsOf(s.id)[0].is_partial, 1);
 });
 
 test('nothing this feature logged or stored carries a URL', () => {

@@ -26,9 +26,9 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const playbackStrategy = load('services/playbackStrategy.mts');
-const { scheduled } = load('db/recordingsDb');
+const { scheduled } = load('db/recordingsDb.mts');
 
 const S = { maxProviderStreams: 1, viewerIdleTimeoutSec: 60 };
 let A, B, C; // primary, backup 1, backup 2
@@ -74,7 +74,7 @@ before(async () => {
 
     realListActive = recordingEngine.listActive; // the real one, for the listActive test below
     coordinator.setRecordingsSource(() => running); // C-2: what the coordinator counts as recording
-    recordingEngine.stopForViewer = async () => {};
+    replaceExport(recordingEngine, 'stopForViewer', async () => {});
     replaceExport(playbackStrategy, 'resolve', async (opts) => {
         resolveCalls.push(opts);
         const s = await transcodeSession.createSession(opts.url, { owner: opts.owner, live: opts.live, providerId: opts.providerId });

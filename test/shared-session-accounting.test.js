@@ -18,9 +18,9 @@ process.chdir(tmp); process.env.JWT_SECRET = 'offline-accounting-test-secret-'.r
 const load = p => require(path.join(tmp, 'server', p));
 const db = load('db'), sql = load('db/sqlite');
 const sessions = load('services/transcodeSession.mts'), ingest = load('services/ingest.mts'), c = load('services/streamCoordinator.mts');
-const engine = load('services/recordingEngine'); engine._setPrepareQueue(false);
-const { scheduled, recordings } = load('db/recordingsDb');
-const segments = load('services/recordingSegments');
+const engine = load('services/recordingEngine.mts'); engine._setPrepareQueue(false);
+const { scheduled, recordings } = load('db/recordingsDb.mts');
+const segments = load('services/recordingSegments.mts');
 const { drainSegmentQueue } = require('./helpers/fakeSegmentFfmpeg');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn) { const end = Date.now() + 8000; while (Date.now() < end) { if (fn()) return; await sleep(50); } assert.fail('accounting timeout'); }

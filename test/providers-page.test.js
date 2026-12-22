@@ -327,6 +327,53 @@ test('Providers: making a backup the primary first shows what of the lineup carr
 
     assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', { ...report, visibility: 'own' }), /Dream4K shows the channels you chose when it was the primary before/);
     assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', null), /belong to the current primary's channels/, 'no report: the general wording');
+    assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', { ...report, shown: { total: 5, carried: 0 } }), /No channel on Dream4K is matched yet, so all of its channels are shown/);
+});
+
+// Deleting the primary said its favourites went with it and nothing of what moves to the next provider.
+test('Providers: deleting the primary first shows what moves to the next provider', async () => {
+    const asked = [];
+    const report = { visibility: 'carried', shown: { total: 1140, carried: 543 }, missing: { count: 597, withPendingMatch: 0, names: [] },
+        numbers: { total: 1140, carried: 543 }, favourites: { total: 7, carried: 6 } };
+    const { context, requests } = harness({ 'GET /api/sources/4/promotion-preview': report });
+    context.confirm = (m) => { asked.push(m); return false; };
+    const panel = new context.ProvidersSettings();
+    panel.providers = [{ id: 1, role: 'primary', name: 'Strong8K' }, { id: 4, role: 'backup', priority: 1, name: 'Dream4K' }];
+    await panel.remove(panel.providers[0], {});
+    assert.match(asked[0], /Dream4K becomes the primary provider\.\n\nCarried over: 543 of 1,140 channel numbers, 6 of 7 favourites\.\nAnything without a match on Dream4K is not kept\.\nThey move when Dream4K has synced[^\n]*A recording due before then can fail\./);
+    await panel.remove(panel.providers[1], {});
+    assert.match(asked[1], /Delete Dream4K\?/);
+    assert.ok(!/becomes the primary/.test(asked[1]));
+    assert.equal(requests.length, 1, 'only the primary needs the dry run, and declined: nothing is sent');
+    const text = context.ProvidersSettings.deleteText;
+    assert.match(text('A', 'B', { ...report, shown: { total: 5, carried: 0 } }), /No channel on B is matched yet[\s\S]*wait until it has synced/);
+    assert.match(text('A', 'B', null), /move to B only where its channels are matched/);
+    assert.match(text('A', 'B', report, true), /B is disabled: no channels show, nothing moves and nothing records until you enable it/);
+});
+
+test('Providers: the provider named to take over is the first one that is on', async () => {
+    const asked = [];
+    const { context, requests } = harness({ 'GET /api/sources/5/promotion-preview': {} });
+    context.confirm = (m) => { asked.push(m); return false; };
+    const panel = new context.ProvidersSettings();
+    panel.providers = [{ id: 1, role: 'primary', name: 'Strong8K', enabled: true }, { id: 4, role: 'backup', priority: 1, name: 'Off', enabled: false },
+        { id: 5, role: 'backup', priority: 2, name: 'On', enabled: true }];
+    await panel.remove(panel.providers[0], {});
+    assert.match(asked[0], /On becomes the primary provider/);
+    assert.equal(requests.length, 1);
+});
+
+test('Providers: a lineup still moving is given up only when the person says so', async () => {
+    const { context } = harness({});
+    const panel = new context.ProvidersSettings();
+    const sent = [];
+    const send = async (abandon) => { sent.push(abandon); if (!abandon) throw Object.assign(new Error('Still waiting to move.'), { status: 409, code: 'lineup-moving' }); return { success: true }; };
+    context.confirm = () => false;
+    assert.equal(await panel.unlessMoving(send), null);
+    assert.deepEqual(sent, [false], 'kept waiting: nothing more is sent');
+    context.confirm = (m) => /Still waiting to move\.[\s\S]*lose them\?/.test(m);
+    assert.deepEqual(plain(await panel.unlessMoving(send)), { success: true });
+    assert.deepEqual(sent, [false, false, true]);
 });
 
 test('link helpers: status badges, decision buttons, paging, filters', () => {
@@ -542,4 +589,33 @@ test('#330: Save anyway is on the new provider\'s form only, hidden until a test
     await context.API.sources.testDetails({ type: 'm3u', url: 'http://s.invalid/a.m3u' });
     assert.deepEqual(requests.map(r => [r.key, plain(r.body)]), [['POST /api/sources/test', { type: 'm3u', url: 'http://s.invalid/a.m3u' }]]);
     assert.ok(Number((html.match(/ProvidersSettings\.js\?v=(\d+)/) || [])[1]) >= 7, 'the script version was bumped');
+});
+
+// Mark, 22 Dec: disabling the main provider hides its channels everywhere, so the page says so, and what still records, first.
+test('Providers: disabling the main provider asks first, with the recordings still to come; a backup does not', async () => {
+    const asked = [];
+    const { context, requests } = harness({
+        'GET /api/sources/1/disable-preview': { bookings: 3 },
+        'POST /api/sources/1/toggle': { success: true }, 'POST /api/sources/4/toggle': { success: true },
+        'GET /api/sources/providers': [], 'GET /api/sources/status': [], 'GET /api/sources': []
+    });
+    context.confirm = (m) => { asked.push(m); return false; };
+    const panel = new context.ProvidersSettings();
+    const button = { disabled: false };
+    const posts = () => requests.filter(r => r.key.startsWith('POST')).map(r => r.key);
+    await panel.toggle({ id: 1, role: 'primary', name: 'Strong8K', enabled: true }, button);
+    assert.match(asked[0], /Disable Strong8K\?[\s\S]*disappear from the Guide, channel lists, search and Sport[\s\S]*3 recordings are booked on its channels and will still record/);
+    assert.deepEqual([posts(), button.disabled], [[], false], 'declined: nothing is sent');
+
+    context.confirm = (m) => { asked.push(m); return true; };
+    await panel.toggle({ id: 1, role: 'primary', name: 'Strong8K', enabled: true }, button);
+    assert.deepEqual(posts(), ['POST /api/sources/1/toggle']);
+    await panel.toggle({ id: 1, role: 'primary', name: 'Strong8K', enabled: false }, button);
+    await panel.toggle({ id: 4, role: 'backup', name: 'Dream4K', enabled: true }, button);
+    assert.equal(asked.length, 2, 'enabling, or disabling a backup, asks nothing');
+
+    const text = context.ProvidersSettings.disableText;
+    assert.match(text('A', 1), /1 recording is booked on its channels and will still record/);
+    assert.match(text('A', 0), /No recordings are booked/);
+    assert.match(text('A', null), /Recordings already booked on its channels will still record/);
 });

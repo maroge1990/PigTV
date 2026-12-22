@@ -9,15 +9,16 @@
  * Kept in its own module, with no dependencies, so it can be exercised under
  * different TZ values in a child process.
  */
-function formatLocalStamp(date) {
+import path from 'node:path';
+function formatLocalStamp(date: Date | number | string): string {
     const d = date instanceof Date ? date : new Date(date);
-    const pad = (n) => String(n).padStart(2, '0');
+    const pad = (n: number) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
         `${pad(d.getHours())}-${pad(d.getMinutes())}`;
 }
 
 /** A title or channel name made safe as one path segment. */
-function sanitizeForFs(str) {
+function sanitizeForFs(str: unknown): string {
     return String(str || 'Untitled')
         .replace(/[\\/:*?"<>|]/g, '_')
         .replace(/\s+/g, ' ')
@@ -26,11 +27,12 @@ function sanitizeForFs(str) {
 }
 
 /** `dir/baseName.ext`, or `dir/baseName (2).ext` and so on when that is taken, through `exists` (an async check, e.g. shareFs.exists: bounded, off the event loop). */
-async function uniqueFilePathAsync(dir, baseName, ext, exists) {
-    const path = require('path');
+async function uniqueFilePathAsync(dir: string, baseName: string, ext: string, exists: (file: string) => Promise<boolean>): Promise<string> {
     let candidate = path.join(dir, `${baseName}${ext}`);
     for (let n = 2; await exists(candidate); n++) candidate = path.join(dir, `${baseName} (${n})${ext}`);
     return candidate;
 }
 
-module.exports = { formatLocalStamp, sanitizeForFs, uniqueFilePathAsync };
+export {
+    formatLocalStamp, sanitizeForFs, uniqueFilePathAsync
+};
