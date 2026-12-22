@@ -1400,3 +1400,23 @@ test('a running recording can go on with the provider it ran on when the new one
     routing.noteFailure(here, 's9100', later);
     assert.deepEqual(await files(), ['9100.ts', '100.ts'], 'both failed: the one longest ago first');
 });
+
+test('the guide matches an older version reads change with the guide, not after it', async () => {
+    const { primary, backup } = await lineup([['s101', '9101']]);
+    await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` });
+    await sync.syncSource(primary.id);
+    spare = withOwnId; // the new one's own guide id, with programmes only in its own guide
+    await stopped(() => putFirst(backup));
+    guideIds = ['Second.uk'];
+    const slow = holding('/b.xml'), real = sync.mirrorGuideMatches;
+    const inOldTable = () => q('SELECT tvg_id AS t FROM epg_mappings WHERE source_id = ?', backup.id).map(r => r.t);
+    sync.mirrorGuideMatches = () => {}; // stopped right after the guide is in
+    try {
+        const running = stopped(() => sync.syncSource(backup.id));
+        await slow.reached;
+        assert.deepEqual([promotion.currentPrimary(), inOldTable()], [backup.id, ['B.uk']], 'the old guide is on screen');
+        slow.release();
+        await running;
+        assert.deepEqual([guideOf(backup.id, 's9101'), inOldTable()], ['Second.uk', []]);
+    } finally { sync.mirrorGuideMatches = real; }
+});

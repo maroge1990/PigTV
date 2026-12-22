@@ -848,14 +848,20 @@ class SyncService {
     guideGoesLive(sourceId: number, gen: number): number[] {
         const db: Db = getDb();
         const show = db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, ?)');
-        return db.transaction(() => {
-            show.run(sourceId, gen);
-            if (!sources.listParsed().some(s => s.id === sourceId && s.type !== 'epg' && s.role !== 'backup')) return [];
-            const old = sources.listParsed().filter(s => s.role === 'backup' && s.type !== 'epg').map(s => s.id)
-                .filter(id => db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(id));
-            for (const id of old) show.run(id, -1);
-            return old;
-        })();
+        try {
+            return db.transaction(() => {
+                show.run(sourceId, gen);
+                let old: number[] = [];
+                if (sources.listParsed().some(s => s.id === sourceId && s.type !== 'epg' && s.role !== 'backup')) {
+                    old = sources.listParsed().filter(s => s.role === 'backup' && s.type !== 'epg').map(s => s.id)
+                        .filter(id => db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(id));
+                    for (const id of old) show.run(id, -1);
+                }
+                epgMapping.reset(); // which guide ids have programmes
+                epgMapping.mirror(); // with the guide, or a version put back right after it looks in the old one
+                return old;
+            })();
+        } finally { epgMapping.reset(); }
     }
 
     /** Whether the last primary's guide has been replaced: the primary's own is on screen, or it has none and a guide source's is. */
