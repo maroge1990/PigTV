@@ -1630,6 +1630,7 @@ test('the old primary after a move: nothing is on it alone, also when a favourit
     await takesOver(primary, backup);
     sqlite.getDb().prepare('DELETE FROM channel_links').run();
     assert.equal((await preview(primary.id)).favourites.count, 1, 'the primary has it');
+    assert.equal(promotion.starsMoved(sqlite.getDb(), primary.id), null, 'an older version that moves on from here leaves no wrong note');
     link(primary.id, 's102', backup.id, '9200');
     await stopped(() => putFirst(backup));
     await takesOver(backup, primary);

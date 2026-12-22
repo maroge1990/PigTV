@@ -186,6 +186,10 @@ test('a favourite that moved to a provider deleted since is only on the first on
     note(old.id, { [`${admin.id}|s100`]: [third.id, 't1'], [`${admin.id}|s102`]: [third.id, 't2'] });
     note(third.id, { [`${admin.id}|t1`]: [main.id, 's1'] });
     assert.equal((await preview(old.id)).favourites.count, 0);
+    run('DELETE FROM app_sources WHERE id = ?', third.id); // by a version that knows no notes
+    db.sources.delete(999); // the list is read again
+    assert.equal((await preview(old.id)).favourites.count, 2);
+    run('INSERT INTO app_sources (id, data) VALUES (?, ?)', third.id, JSON.stringify(third)); db.sources.delete(999);
     assert.equal((await api('DELETE', `${third.id}?losing=${(await preview(third.id)).token}`)).status, 200);
     assert.deepEqual((await preview(old.id)).favourites, { count: 1, names: ['xDarts'] });
     // The primary they are on is deleted: Old has the only copies, and is not the primary.

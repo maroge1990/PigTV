@@ -311,7 +311,9 @@ const starsMovedKey = (sourceId: number) => `stars_moved:${sourceId}`;
  */
 function starsMoved(db: Db, sourceId: number): Map<string, MovedTo> | null {
     const row = db.prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(starsMovedKey(sourceId));
-    return row ? new Map(Object.entries(JSON.parse(row.value) as Record<string, MovedTo>)) : null;
+    if (!row) return null;
+    const known = new Set(sources.listParsed().map(s => s.id)); // one that an older version deleted has nothing any more
+    return new Map(Object.entries(JSON.parse(row.value) as Record<string, MovedTo>).filter(([, [to]]) => known.has(to)));
 }
 
 /** `sourceId` is being deleted: a favourite that moved to it is where it went on to from there, or its first copy may be the last. */
@@ -651,7 +653,10 @@ function arrived(db: Db, sourceId: number | string) {
         db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(wasPrimaryKey(toId), String(Date.now()));
         const carries = pairs.length > 0 && !own;
         if (carries) showOnly(db, listed, new Set(pairs.filter(isListed).map(([, to]) => to)));
-        if (change) noteStarsMoved(db, change.fromId, []); // a new move from it
+        if (change) { // a new move from the one; what moved from the other in an earlier time is over
+            noteStarsMoved(db, change.fromId, []);
+            db.prepare('DELETE FROM meta WHERE key = ?').run(starsMovedKey(toId));
+        }
         if (change) passOn(db, change.fromId, toId, pairs);
         const left = moveLeft(db, listed, moved); // before this one's: what this import leaves is for the next
         if (pairs.length) {
