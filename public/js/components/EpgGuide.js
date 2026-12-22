@@ -172,7 +172,7 @@ class EpgGuide {
      * minutes, only when the browser tab is visible and the page on screen shows guide data
      * (Guide, or Live TV's now/next): ask /api/library/guide/version first, and download the
      * guide again only when that changed or the hour (the window) moved. Elsewhere nothing
-     * runs; coming back to the tab or the page catches up at once if a check is due.
+     * runs; coming back to the tab catches up at once if a check is due, and opening the page always asks.
      */
     startBackgroundRefresh() {
         if (this._backgroundRefreshTimer) return;
@@ -188,10 +188,13 @@ class EpgGuide {
         return page === 'guide' || page === 'live';
     }
 
-    /** One refresh check, if one is due and the guide is on screen. Resolves true when new data was drawn. */
-    async refreshTick({ now = Date.now() } = {}) {
+    /**
+     * One refresh check, if one is due and the guide is on screen. Resolves true when new data was drawn.
+     * `arriving`: the page was just opened. Always due: a provider may have been disabled or a channel hidden a moment ago.
+     */
+    async refreshTick({ now = Date.now(), arriving = false } = {}) {
         if (!this.loaded || !this.guideOnScreen()) return false;
-        if (this._lastCheck && now - this._lastCheck < EpgGuide.REFRESH_MS - 1000) return false;
+        if (!arriving && this._lastCheck && now - this._lastCheck < EpgGuide.REFRESH_MS - 1000) return false;
         // #62: the record marks follow the recordings (only the Guide draws them).
         if (window.app?.currentPage === 'guide') this.loadSchedules().then((ok) => { if (ok) this.syncRecordingMarks(); });
         try {

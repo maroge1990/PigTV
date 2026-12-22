@@ -223,6 +223,24 @@ test('F7: an unchanged guide is not downloaded again; a changed one is, and the 
     assert.deepEqual(calls, ['version', 'guide', 'render']);
 });
 
+test('Opening the Guide or Live TV asks at once whether the guide changed, however recent the last check', async () => {
+    const { epg, calls, server, c } = guideWithServer();
+    vm.runInContext(js('pages/Guide.js') + '\n' + js('pages/LivePage.js'), c);
+    Object.assign(epg, { setNowIndicatorActive() {}, startBackgroundRefresh() {}, loadSchedules: async () => false });
+    await epg.refreshIfChanged({ force: true });
+    epg.loaded = true;
+    const channelList = { channels: [1], setEpgRefreshActive() {}, clearProgramInfoCache() {} };
+    const app = { epgGuide: epg, channelList };
+    for (const [page, name, version] of [['guide', 'GuidePage', 'v2'], ['live', 'LivePage', 'v3']]) {
+        calls.length = 0;
+        c.window.app.currentPage = page;
+        server.version = version; // the main provider disabled in Settings a moment after the last check
+        await new c.window[name](app).show();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(calls.filter(x => x !== 'render'), ['version', 'guide'], name);
+    }
+});
+
 test('F7: nothing runs while another page is showing or the browser tab is hidden', async () => {
     for (const setup of [{ page: 'recordings' }, { page: 'settings' }, { page: 'guide', visibility: 'hidden' }]) {
         const { epg, calls, c } = guideWithServer(setup);

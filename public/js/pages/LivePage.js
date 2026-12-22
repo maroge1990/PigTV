@@ -85,12 +85,12 @@ class LivePage {
         }
         // The channel last watched, selected and one click from playing (never played unasked).
         if (this.app.player && this.app.player.offerResume) this.app.player.offerResume();
-        // Now/next in the list (F7: loaded here, not at start-up), then a refresh check if one is due.
+        // Now/next in the list (F7: loaded here, not at start-up), then the version check.
         try {
             const first = !this.app.epgGuide.loaded;
             await this.app.epgGuide.ensureLoaded();
             if (first) { this.app.channelList.clearProgramInfoCache(); this.updateProgramInfo(); }
-            else this.app.epgGuide.refreshTick();
+            else this.app.epgGuide.refreshTick({ arriving: true });
         } catch (err) {
             console.warn('EPG load failed:', err);
         }
