@@ -327,5 +327,8 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   numbers moved, favourites, guide matches, series rules and pending recordings re-pointed. A provider that was the
   primary before (its own `hidden_channels` record, judged when the plan is stored) keeps its own choice instead, so
   moving back restores it. Links cover shown channels only; sport groups are marked again by hand. **Deleting** the
-  primary carries the lineup to the first backup the same way, planned before its rows go; with no channel matched yet
-  nothing moves, and the web's question says so.
+  primary carries the lineup to the first enabled backup the same way, planned before its rows go; with no channel matched
+  yet nothing moves, and the web's question says so. Until that move is done, deleting the new primary or putting another
+  first is 409 `lineup-moving`, unless sent with `abandon`. An import with none of the planned channels hides nothing and
+  keeps the plan. Guide matches follow once the new guide is in, only where their guide id has programmes and the
+  channel's own has none (`settleGuideMatches`).

@@ -32,11 +32,16 @@ const playlists = {
     '/b.m3u': () => ['#EXTM3U', entry(9200, 'Random channel', 'Other'), entry(9100, 'AU| FOX FOOTY HD', 'AU Sport'),
         entry(9101, 'ESPN HD', 'US Sport'), entry(9102, 'SKY SPORTS F1', 'UK Sport'), entry(9103, 'beIN 1', 'Intl')].join('\n')
 };
+/** A guide with one programme on now, on each of these guide channel ids. */
+const stamp = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
+const xmltv = (...ids) => `<?xml version="1.0"?><tv>${ids.map(id => `<channel id="${id}"><display-name>${id}</display-name></channel>`
+    + `<programme start="${stamp(Date.now() - 600e3)}" stop="${stamp(Date.now() + 3600e3)}" channel="${id}"><title>On now</title></programme>`).join('')}</tv>`;
 const realLog = console.log, realWarn = console.warn;
 
 before(async () => {
     console.log = () => {}; console.warn = () => {};
     provider = http.createServer((req, res) => {
+        if (req.url === '/b.xml') return res.end(xmltv('SkySportsF1.uk'));
         const body = playlists[req.url.split('?')[0]];
         if (!body) { res.statusCode = 404; return res.end(); }
         res.setHeader('content-type', 'audio/x-mpegurl');
@@ -57,7 +62,7 @@ before(async () => {
     hiddenChannels.capture(d, primary.id);
     load('services/channelNumbers.mts').refreshChannelNumbers();
 
-    backup = await db.sources.create({ type: 'm3u', name: 'Dream 4K', url: `${providerBase}/b.m3u`, role: 'backup', priority: 1 });
+    backup = await db.sources.create({ type: 'm3u', name: 'Dream 4K', url: `${providerBase}/b.m3u`, epgUrl: `${providerBase}/b.xml`, role: 'backup', priority: 1 });
     await sync.syncSource(backup.id);
     // Links the admin approved (kept by every relink): Fox Footy, ESPN and Sky Sports F1. beIN has none.
     const link = d.prepare(`DELETE FROM channel_links WHERE primary_source_id = ? AND backup_source_id = ?`);
@@ -92,12 +97,20 @@ after(async () => {
 const order = (ids) => fetch(`${base}/api/sources/order`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ ids })
 }).then(r => r.json());
+/** The admin's approved links, as in before() (a switch relinks). */
+function approvedLinks() {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM channel_links WHERE primary_source_id = ? AND backup_source_id = ?').run(primary.id, backup.id);
+    const add = d.prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
+        VALUES (?, ?, ?, ?, 'manual', 'approved', 1, 0, 0)`);
+    add.run(primary.id, 's100', backup.id, '9100'); add.run(primary.id, 's101', backup.id, '9101'); add.run(primary.id, 's102', backup.id, '9102');
+}
 const live = (id) => sqlite.getDb().prepare(`SELECT p.stable_id AS k, p.is_hidden AS h, p.name FROM playlist_items p WHERE source_id = ? AND type = 'live' ORDER BY stable_id`).all(id);
 const shownKeys = (id) => live(id).filter(r => !r.h).map(r => r.k);
 async function settled(id) {
     for (let i = 0; i < 200; i++) {
         const s = sqlite.getDb().prepare(`SELECT status FROM sync_status WHERE source_id = ? AND type = 'all'`).get(id)?.status;
-        if (s === 'success' && live(id).length && !sqlite.getDb().prepare('SELECT 1 FROM provider_promotions LIMIT 1').get()) return;
+        if (s === 'success' && !sync.isSyncing(id) && live(id).length && !sqlite.getDb().prepare('SELECT 1 FROM provider_promotions LIMIT 1').get()) return;
         await new Promise(r => setTimeout(r, 50));
     }
     throw new Error('the new primary did not finish syncing');
@@ -146,6 +159,7 @@ test('#15: moving the old primary back restores its own choice of channels', asy
 test('#181: a playlist import that fails part-way keeps the plan; the next complete one uses it', async () => {
     const d = sqlite.getDb();
     const promotion = load('services/providerPromotion.mts');
+    approvedLinks();
     // The switch as the order route makes it, without its background syncs (so nothing races the failed import).
     promotion.store(primary.id, backup.id);
     await db.sources.setOrder([{ id: backup.id, role: 'primary', priority: null }, { id: primary.id, role: 'backup', priority: 1 }]);
@@ -174,11 +188,7 @@ test('#182: a partial first import and a retry show exactly the carried channels
     const promotion = load('services/providerPromotion.mts');
     d.prepare('DELETE FROM hidden_channels WHERE source_id = ?').run(backup.id); // as a backup that was never the primary
     d.prepare(`DELETE FROM meta WHERE key = ?`).run(`hidden_channels_captured:${backup.id}`);
-    // The admin's approved links, as in before() (the switches above relinked).
-    d.prepare('DELETE FROM channel_links WHERE primary_source_id = ? AND backup_source_id = ?').run(primary.id, backup.id);
-    const add = d.prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
-        VALUES (?, ?, ?, ?, 'manual', 'approved', 1, 0, 0)`);
-    add.run(primary.id, 's100', backup.id, '9100'); add.run(primary.id, 's101', backup.id, '9101'); add.run(primary.id, 's102', backup.id, '9102');
+    approvedLinks();
     assert.equal(promotion.store(primary.id, backup.id).shown.carried, 3);
     await db.sources.setOrder([{ id: backup.id, role: 'primary', priority: null }, { id: primary.id, role: 'backup', priority: 1 }]);
     await sync.syncSource(primary.id);
