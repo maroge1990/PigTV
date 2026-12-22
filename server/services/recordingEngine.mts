@@ -18,7 +18,7 @@ import { getDb } from '../db/sqlite.mts';
 import streamCoordinator from './streamCoordinator.js';
 import { formatLocalStamp, sanitizeForFs } from './recordingNames.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
-import { checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, appdataWait, APPDATA_WAIT, TINY_FS_BYTES } from './recordingsFolder.mts';
+import { checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, appdataWait, TINY_FS_BYTES } from './recordingsFolder.mts';
 import * as shareFs from './shareFs.mts'; // #8: file calls on the recordings share, off the event loop
 import routing from './providerRouting.js';
 import { bareChannelId } from './channelIds.mts';
@@ -861,6 +861,7 @@ function appdataReady(schedule: ScheduledRow, settings: Settings): boolean {
     const now = stillPending(schedule.id);
     if (!now) return false;
     waitForSlot(now, why, now.clash_winner ?? null);
+    coordinator.clearPrompt(now.id); // a viewer already asked to stop would stop for nothing
     if (now.error !== why) {
         console.error(`[Recordings] Schedule #${schedule.id} is due but waits: ${refusalMessage(check, segments.workRoot(), minFreeGB)}`);
         try { notify.recordingWaitsForDisk(now.title, why); } catch (e) { /* best-effort (R11) */ }
@@ -1620,20 +1621,17 @@ async function tick(): Promise<void> {
 
         const missed = scheduledDb.findMissed(now);
         for (const schedule of missed) {
+            coordinator.clearPrompt(schedule.id);
+            if (startup.failedForAppdata(schedule)) continue;
             // Say why it was missed. "The viewer kept watching" is actionable;
             // "the window passed" is not.
             const wasWaiting = schedule.status === 'waiting';
-            if (wasWaiting && String(schedule.error || '').startsWith(APPDATA_WAIT)) { // a failure, so it is notified as one
-                setScheduleStatus(schedule.id, 'failed', { error: `Not recorded. ${schedule.error}` });
-                continue;
-            }
             setScheduleStatus(schedule.id, 'missed', {
                 error: wasWaiting && schedule.error === SLOT_REASON ? SLOT_MISSED
                     : wasWaiting && String(schedule.error || '').startsWith(CLASH_PREFIX) ? `Not recorded. ${schedule.error}`
                     : wasWaiting ? 'Playback continued for the whole programme, so the provider stream was never free.'
                         : 'Recording window passed without starting.'
             });
-            coordinator.clearPrompt(schedule.id);
         }
 
         await enforceFreeSpaceDuringRecording();

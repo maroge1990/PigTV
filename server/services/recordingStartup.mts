@@ -12,6 +12,7 @@ import { getDb } from '../db/sqlite.mts';
 import * as shareFs from './shareFs.mts';
 import { compressionTargetPath, nativePlaybackTargetPath, verifiedNativeFiles } from './recordingMedia.mts';
 import * as media from './recordingMedia.mts';
+import { APPDATA_WAIT } from './recordingsFolder.mts';
 import * as segments from './recordingSegments.mts';
 import * as owners from './recordingOwners.mts';
 import { failoverTuning } from './recordingCapture.mts';
@@ -35,6 +36,13 @@ const setScheduleStatus = (...a: Parameters<EngineSteps['setScheduleStatus']>) =
 const endSegmentCapture = (...a: Parameters<EngineSteps['endSegmentCapture']>) => engine!.endSegmentCapture(...a);
 const followEvent = (...a: Parameters<EngineSteps['followEvent']>) => engine!.followEvent(...a);
 const stopTimeOf = (...a: Parameters<EngineSteps['stopTimeOf']>) => engine!.stopTimeOf(...a);
+
+/** Its window passed while appdata could not take it: failed (and notified as such), not missed. True when that was so. */
+function failedForAppdata(schedule: ScheduledRow): boolean {
+    if (schedule.status !== 'waiting' || !String(schedule.error || '').startsWith(APPDATA_WAIT)) return false;
+    setScheduleStatus(schedule.id, 'failed', { error: `Not recorded. ${schedule.error}` });
+    return true;
+}
 
 /**
  * Called once at startup. Any schedule left in status 'recording' means the
@@ -85,6 +93,7 @@ function reconcileOnStartup(): Promise<void[]> {
 
     const missed = scheduledDb.findMissed(Date.now());
     for (const schedule of missed) {
+        if (failedForAppdata(schedule)) continue;
         setScheduleStatus(schedule.id, 'missed', { error: 'Server was not running when this recording was due.' });
     }
 
@@ -214,5 +223,5 @@ function reconcileJobsOnStartup(): Promise<void> {
 }
 
 export {
-    wire, reconcileOnStartup, reconcileJobsOnStartup
+    wire, failedForAppdata, reconcileOnStartup, reconcileJobsOnStartup
 };
