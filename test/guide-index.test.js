@@ -189,6 +189,47 @@ test('only the first page of a guide version scans the visible set: the next pag
     assert.deepEqual(pages, [0, 0, 0, 0], 'no COUNT and no ORDER BY over the visible set on later pages');
 });
 
+// #481: the web asks for every page of the channel list at once; each one used to count and sort the whole playlist, so
+// the last of them waited seconds. The list pages from the same index as the guide.
+test('the channel list answers exactly as its SQL does for every limit, offset, category, hidden set and search', async () => {
+    const d = sqlite.getDb();
+    d.prepare('DELETE FROM account_guide_categories').run();
+    // now/next carries the clock (progress): left out of the comparison.
+    const rows = text => { const j = JSON.parse(text); for (const c of j.channels || []) for (const p of [c.now, c.next]) if (p) delete p.progress; return JSON.stringify(j); };
+    let compared = 0;
+    const check = async () => {
+        for (const query of ['', '&category=A', '&category=B', '&category=X', '&category=missing', '&hidden=omit', '&category=A&hidden=omit', '&search=same', '&search=same&hidden=omit']) {
+            for (const limit of [1, 50, 200]) {
+                for (const offset of [0, 3, 200, 1000]) {
+                    const route = `/api/library/channels?limit=${limit}&offset=${offset}${query}`;
+                    const { old, now } = await both(route);
+                    assert.equal(now.status, 200, route);
+                    assert.equal(rows(now.text), rows(old.text), route);
+                    compared++;
+                }
+            }
+        }
+    };
+    await check();
+    const all = JSON.parse((await getRaw('/api/library/channels?hidden=omit')).text).total;
+    d.prepare('INSERT INTO account_guide_categories (user_id, source_id, category_id, hidden, position) VALUES (1, ?, ?, 1, 0)').run(source.id, 'A');
+    try {
+        assert.ok(JSON.parse((await getRaw('/api/library/channels?hidden=omit')).text).total < all, 'the account hides a category');
+        await check();
+    } finally { d.prepare('DELETE FROM account_guide_categories').run(); }
+    assert.equal(compared, 216);
+});
+
+test('only the first page of the channel list scans the visible set: the next pages read none', async () => {
+    library._setGuideIndexEnabled(true);
+    bumpLibraryRev();
+    const scans = [];
+    for (const query of ['offset=0', 'offset=50', 'offset=100', 'offset=0&category=A', 'offset=0&hidden=omit']) {
+        scans.push(await countVisibleScans(async () => assert.equal((await getRaw(`/api/library/channels?limit=50&${query}`)).status, 200)));
+    }
+    assert.deepEqual(scans, [1, 0, 0, 0, 0], 'one scan builds the index; no COUNT and no ORDER BY over the visible set after it');
+});
+
 test('a guide version change rebuilds the index; a row gone before the version moved is answered by SQL', async () => {
     const before = JSON.parse((await getRaw('/api/library/guide?limit=500')).text);
     const victim = before.channels[3];
