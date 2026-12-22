@@ -632,6 +632,19 @@ function ioFor(p: string): FileIo {
     return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? shareFs.local : shareFs;
 }
 const unresponsive = (err: unknown): boolean => Boolean(err && (err as ShareError).code === 'SHARE_UNRESPONSIVE');
+// A full disk is waited out, never counted as a failed attempt: the pieces are whole, and room can be made.
+const FULL = /No space left on device|Disk quota exceeded/i;
+/** `checked`: found before anything was written, so looking again at every tick costs nothing. */
+const noRoom = (message: string, checked = false): Error => Object.assign(new Error(message), { code: 'ENOSPC', checked });
+const isFull = (err: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes((err as ShareError)?.code || '') || FULL.test(String((err as Error)?.message || ''));
+/** Recordings waiting to be finished: when each was last put off, and until when. The queue takes the others first. */
+const finishHeld: Map<number, { at: number; until: number; why: string }> = new Map();
+const FULL_RETRY_MS = 5 * 60 * 1000; // after a remux or copy that ran into the end of the disk
+const fullWait = (err: unknown): number => ((err as { checked?: boolean }).checked ? 0 : FULL_RETRY_MS);
+function holdFinish(id: number, why: string, waitMs = 0): void {
+    if (finishHeld.get(id)?.why !== why) console.warn(`[Recordings] #${id} waits to be finished: ${why}; its pieces are kept, and it is tried again`);
+    finishHeld.set(id, { at: Date.now(), until: Date.now() + waitMs, why });
+}
 const notResponding = () => Object.assign(new Error('the recordings folder is not responding'), { code: 'SHARE_UNRESPONSIVE' });
 /** The size of `file`, or null when it cannot be read (reported as unknown). */
 async function sizeOn(file: string): Promise<number | null> {
@@ -643,22 +656,27 @@ async function removeMade(file: string): Promise<void> {
     try { await ioFor(file).unlink(file); owners.forget(file); } catch (e) { /* stays listed */ }
 }
 
-/** The share's channel folder for this recording ({ dir }), or { dir: null, problem } when the share cannot take it now. */
-async function shareFolderCheck(rec: RecordingRow): Promise<{ dir: string; problem: null } | { dir: null; problem: string | null }> {
+/** The size of the recording's pieces: what its finished file needs, at most. */
+function piecesSize(rec: RecordingRow): number {
+    return segmentFiles(rec).reduce((t, f) => { try { return t + fs.statSync(f).size; } catch (e) { return t; } }, 0);
+}
+/** The share's channel folder for this recording ({ dir }), or { dir: null, problem } when the share cannot take it (a file of `need` bytes) now. */
+async function shareFolderCheck(rec: RecordingRow, need = 0): Promise<{ dir: string; problem: null } | { dir: null; problem: string | null }> {
     let root;
     try { root = await deps.recordingsRoot(); } catch (e) { return { dir: null, problem: shareFs.unresponsive() ? 'unresponsive' : 'missing' }; }
     const check = await checkRecordingsFolderAsync(root, await deps.minFreeGB()); // #8: never blocks on a hung share
     if (!check.ok) return { dir: null, problem: check.problem };
+    if (check.freeBytes !== null && check.freeBytes < need) return { dir: null, problem: 'no-room' };
     const dir = path.join(root, rec.segment_folder || 'Unknown Channel');
     try { if (!(await shareFs.exists(dir))) await shareFs.mkdir(dir); } catch (e) { return { dir: null, problem: unresponsive(e) ? 'unresponsive' : 'missing' }; }
     return { dir, problem: null };
 }
-const shareFolder = async (rec: RecordingRow): Promise<string | null> => (await shareFolderCheck(rec)).dir;
 
 async function removeWork(rec: RecordingRow): Promise<void> {
     stopFollowers(rec.id);
     videoInfo.delete(rec.id);
     lastMoveTry.delete(rec.id);
+    finishHeld.delete(rec.id);
     if (!isWorkDir(rec.work_dir)) return;
     try { await fsp.rm(rec.work_dir, { recursive: true, force: true }); } catch (err) {
         console.warn(`[Recordings] Could not delete the work folder of #${rec.id}: ${(err as Error).message}`);
@@ -789,9 +807,10 @@ const keptOriginalPath = (mp4: string): string => path.join(path.dirname(mp4), `
  * recording has always been before preparation, and preparation then takes it from there.
  */
 async function deliverTs(rec: RecordingRow, stitched: Stitched): Promise<void> {
-    const { dir, problem } = await shareFolderCheck(rec);
+    const { dir, problem } = await shareFolderCheck(rec, piecesSize(rec));
     if (!dir) {
         if (problem === 'unresponsive') throw notResponding(); // #287: a stall, not a failure
+        if (problem === 'no-room' || problem === 'low-space') throw noRoom('the recordings folder has too little free space for it', true);
         throw new Error('the recordings folder is not usable');
     }
     const name = rec.segment_name || `Recording ${rec.id}`;
@@ -832,7 +851,7 @@ async function finishNow(rec: RecordingRow): Promise<void> {
     await owners.whenSwept(); // 0279
     sealAll(rec.work_dir!);
     // Pieces no list names (appdata still full, say): made now, the MP4 would lack them and they would go with the folder.
-    if (pieces.footageLeft(rec.work_dir!)) throw new Error('its pieces are not all listed yet; they are kept, and it is tried again');
+    if (pieces.footageLeft(rec.work_dir!)) throw new Error('its pieces are not all listed yet');
     const stitched = stitchArchive(rec.work_dir!);
     if (stitched.segments === 0) {
         recordingsDb.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed', error: rec.error || 'Nothing was recorded.' });
@@ -857,6 +876,11 @@ async function finishNow(rec: RecordingRow): Promise<void> {
     try {
         await finishAttempt(rec, stitched, before + 1);
     } catch (err) {
+        if (isFull(err)) {
+            if (owned(rec.id)) recordingsDb.setSegmentFields(rec.id, { segment_attempts: before });
+            holdFinish(rec.id, (err as Error).message, fullWait(err));
+            return;
+        }
         if (!unresponsive(err)) throw err;
         // #287: a share that stopped answering is not a failed attempt: it stays 'finishing' for the next tick.
         if (owned(rec.id)) recordingsDb.setSegmentFields(rec.id, { segment_attempts: before });
@@ -871,6 +895,7 @@ async function deliverLastResort(rec: RecordingRow, stitched: Stitched): Promise
         await deliverTs(recordingsDb.getById(rec.id)!, stitched);
     } catch (err) {
         if (!owned(rec.id)) return; // 0264: stopped by its deletion
+        if (isFull(err)) return holdFinish(rec.id, (err as Error).message, fullWait(err)); // the .ts only, as below
         if (unresponsive(err)) { // #287: tried again (the .ts only), not failed
             console.warn(`[Recordings] #${rec.id}: its MP4 could not be made; its .ts waits for the recordings folder to respond`);
             return;
@@ -880,8 +905,18 @@ async function deliverLastResort(rec: RecordingRow, stitched: Stitched): Promise
     }
 }
 
+/** Room for `need` more bytes in a folder in appdata (true when that cannot be told). */
+function hasRoom(dir: string, need: number): boolean {
+    try { const st = fs.statfsSync(dir); return st.bavail * st.bsize >= need; } catch (e) { return true; }
+}
+
 async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: number): Promise<void> {
-    const dir = await shareFolder(rec);
+    const need = piecesSize(rec);
+    const { dir, problem: shareProblem } = await shareFolderCheck(rec, need);
+    // Checked first, so a remux of hours is not begun for nothing: the share has no room for it (it can still be watched
+    // from its pieces, so no second copy goes into appdata), or the share is away and appdata has none.
+    if (shareProblem === 'no-room') throw noRoom('the recordings folder has too little free space for it', true);
+    if (!dir && !hasRoom(rec.work_dir!, need)) throw noRoom('the recordings folder is not usable, and appdata has no room for the MP4', true);
     const name = rec.segment_name || `Recording ${rec.id}`;
     let target = dir ? await uniqueFilePathAsync(dir, name, '.mp4', async (p) => owners.removalPending(p) || shareFs.exists(p)) : path.join(rec.work_dir!, 'final.mp4');
     const io = ioFor(target);
@@ -900,6 +935,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
             let problem: string | null = null;
             let keep: string | null = null;
             if (result.code !== 0 || !(await io.exists(partial))) {
+                if (result.tail.some(line => FULL.test(line))) throw noRoom(`no space left ${dir ? 'in the recordings folder' : 'in appdata'}`);
                 problem = result.tail.slice(-3).join(' | ') || `ffmpeg exited with code ${result.code}`;
             } else {
                 const check = await media.checkPrepared(stitched.file, partial, { signal });
@@ -1020,9 +1056,10 @@ async function moveNow(rec: RecordingRow): Promise<void> {
         console.warn(`[Recordings] #${rec.id} could not move to the recordings folder yet: it is not responding`);
         return;
     }
-    const dir = await shareFolder(rec);
+    const inAppdata = inWork(rec);
+    const { dir } = await shareFolderCheck(rec, inAppdata ? (await sizeOn(rec.file_path)) ?? 0 : 0);
     if (!dir) return;
-    if (inWork(rec)) {
+    if (inAppdata) {
         const source = rec.file_path;
         const name = rec.segment_name || `Recording ${rec.id}`;
         const partial = owners.partialFor(path.join(dir, `${name}.mp4`));
@@ -1157,13 +1194,17 @@ async function processQueue(now = Date.now()): Promise<void> {
             await removeOrphanWork(now);
         }
         const pending = recordingsDb.findSegmentWork();
-        next = (pending.find(r => r.segment_state === 'finishing')
-            || pending.find(r => r.segment_state === 'moving' && now - (lastMoveTry.get(r.id) || 0) >= MOVE_RETRY_MS))!;
+        // One that was put off never holds back another: those never put off, then a move that is due, then the one put off longest ago.
+        const ready = pending.filter(r => r.segment_state === 'finishing');
+        next = (ready.find(r => !finishHeld.has(r.id))
+            || pending.find(r => r.segment_state === 'moving' && now - (lastMoveTry.get(r.id) || 0) >= MOVE_RETRY_MS)
+            || ready.filter(r => finishHeld.get(r.id)!.until <= now).sort((a, b) => finishHeld.get(a.id)!.at - finishHeld.get(b.id)!.at)[0])!;
         if (!next) return;
         if (next.segment_state === 'finishing') await finishOne(next);
         else await moveOne(next);
     } catch (err) {
-        console.error(`[Recordings] Finishing #${next ? next.id : '?'} failed:`, (err as Error).message);
+        if (next?.segment_state === 'finishing' && owned(next.id)) holdFinish(next.id, (err as Error).message);
+        else console.error(`[Recordings] Finishing #${next ? next.id : '?'} failed:`, (err as Error).message);
     } finally {
         finishing = false;
     }

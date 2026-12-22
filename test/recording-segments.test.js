@@ -1441,6 +1441,61 @@ test('pieces taken out on purpose (the placeholder) are not listed again, and no
     recordings.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed' });
 });
 
+// Failure tests, d6_share_fills_while_finishing: a share with room above the minimum but not for the file used up the three
+// tries in 40 s, and the recording was failed for good, its pieces left in appdata.
+const shareHasRoom = (freeBytes) => {
+    const shareFs = load('services/shareFs.mts'), real = shareFs.statfs;
+    replaceExport(shareFs, 'statfs', async () => ({ freeBytes: freeBytes(), totalBytes: 1e12 }));
+    return () => replaceExport(shareFs, 'statfs', real);
+};
+
+test('a share without room for the finished file: it waits, others are finished meanwhile, and it goes there once there is room', async () => {
+    let free = 4999; // the pieces are 5000 bytes
+    const restore = shareHasRoom(() => free);
+    let remuxes = 0;
+    await engine._owners.whenSwept(); // the queue's own first run, begun at init, is over
+    await sleep(100);
+    try {
+        await withTools({ ffmpeg: async (args) => { remuxes++; fs.writeFileSync(args[args.length - 1], Buffer.alloc(5000)); return { code: 0, tail: [] }; } }, async () => {
+            const { rec, workDir, mp4 } = finishingRow();
+            for (let i = 0; i < 6; i++) await segments.processQueue();
+            let row = recordings.getById(rec.id);
+            assert.equal(row.segment_state, 'finishing', row.error);
+            assert.equal(remuxes, 0, 'no remux is begun for nothing');
+            assert.equal(row.segment_attempts || 0, 0, 'and none is counted');
+            assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000001.ts')));
+            const small = finishingRow();
+            fs.writeFileSync(path.join(small.workDir, 'e1', 'a000000.ts'), Buffer.alloc(100, 1));
+            await segments.processQueue();
+            assert.equal(recordings.getById(small.rec.id).status, 'completed', 'a smaller one behind it is finished');
+            free = 1e9;
+            await segments.processQueue();
+            row = recordings.getById(rec.id);
+            assert.equal(row.status, 'completed');
+            assert.equal(row.file_path, mp4);
+        });
+    } finally { restore(); }
+});
+
+test('a share that fills up during the remux, or during the last-resort copy, does not use up the tries', async () => {
+    const full = { code: 1, tail: ['av_interleaved_write_frame(): No space left on device', 'Conversion failed!', 'x', 'y', 'z'] };
+    const { rec, workDir, mp4 } = finishingRow();
+    await withTools({ ffmpeg: async () => full }, async () => {
+        for (let i = 0; i < 5; i++) await segments.finishOne(recordings.getById(rec.id));
+    });
+    assert.equal(recordings.getById(rec.id).segment_state, 'finishing');
+    assert.equal(recordings.getById(rec.id).segment_attempts, 0);
+    recordings.setSegmentFields(rec.id, { segment_attempts: 3 }); // its MP4 could not be made: the .ts is next
+    const shareFs = load('services/shareFs.mts'), real = shareFs.copyInto;
+    replaceExport(shareFs, 'copyInto', async () => { throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); });
+    try { for (let i = 0; i < 2; i++) await segments.finishOne(recordings.getById(rec.id)); } finally { replaceExport(shareFs, 'copyInto', real); }
+    assert.equal(recordings.getById(rec.id).segment_state, 'finishing', recordings.getById(rec.id).error);
+    assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000001.ts')));
+    await segments.finishOne(recordings.getById(rec.id));
+    assert.equal(recordings.getById(rec.id).status, 'completed');
+    assert.equal(recordings.getById(rec.id).file_path, mp4.replace(/mp4$/, 'ts'));
+});
+
 // Codex round 2 (high): an end that could not be saved was kept in memory only, so a restart lost it.
 for (const status of ['cancelled', 'completed', 'failed', null]) {
     test(`a recording still capturing at start-up whose schedule is ${status || 'gone'} is finished with what it has`, async () => {

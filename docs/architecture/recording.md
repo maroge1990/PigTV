@@ -157,7 +157,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   (~850,000 one-tick AAC packets in the 16 Nov NFL recording; its sound stopped on the iPad). `-bsf:a setts` moves an
   audio packet that would start before the previous one ends (the rebuilt filter's first, up to a frame early) to that
   end: one packet per AAC frame, at most a frame's shift per such join. Share down: the MP4 waits in the work folder (`segment_state` `moving`, playable) and moves every
-  15 min; three failed remuxes deliver the joined `.ts` instead. Appdata gets the health and free-space checks; the share is
+  15 min; three failed remuxes deliver the joined `.ts` instead. A disk without room for the file is no failed remux: the recording
+  stays `finishing` (watchable), others go first, and it is tried again until there is room. Appdata gets the health and free-space checks; the share is
   not needed to start. A schedule due while appdata fails that check waits (`appdataReady`, before any connection is asked
   for), is tried every tick and has `failed` once its window ends. Appdata below half the minimum free space ends every segmented recording, running or waiting
   between parts, with what it has (schedule error "Stopped early: free space in appdata ran low (N GB free)"), and one
