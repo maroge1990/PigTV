@@ -26,12 +26,12 @@
  * which stays the floor. Unlinked, or with no fresh answer: exactly as before.
  */
 import { getDb } from '../db/sqlite.mts';
-import epgMapping from './epgMapping.js';
-import overrun from './sportOverrun.js';
+import * as epgMapping from './epgMapping.mts';
+import * as overrun from './sportOverrun.mts';
 import { floorOf, stopOf, recordingWindow } from './recordingWindow.mts';
-import sportsClassify from './sportsClassify.js';
-import individual from './sportIndividual.js';
-import sportsDashboard from './sportsDashboard.js';
+import * as sportsClassify from './sportsClassify.mts';
+import * as individual from './sportIndividual.mts';
+import * as sportsDashboard from './sportsDashboard.mts';
 import type { Db } from '../db/types.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 import type { Competitor, ReadStore, SourceGame } from './sportsDashboardStore.mts';

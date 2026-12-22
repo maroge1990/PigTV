@@ -23,17 +23,17 @@
  * Dispatcharr's series rules (AGPL, read, not copied).
  */
 import { getDb } from '../db/sqlite.mts';
-import channelIds from './channelIds.js';
+import { bareChannelId } from './channelIds.mts';
 import { scheduled as scheduledDb, initSchema } from '../db/recordingsDb.mts';
 import { gameRuleSpent } from './gameRuleLife.mts'; // #234: a game rule is spent 36 h after its game's start
-import sportsDashboard from './sportsDashboard.js';
+import * as sportsDashboard from './sportsDashboard.mts';
 import * as engine from './recordingEngine.mts';
-import sportsFixtures from './sportsFixtures.js';
-import pagePrefs from './sportPagePrefs.js';
-import sportsCatalogue from './sportCatalog.js';
-import sportsClassify from './sportsClassify.js';
-import sportDemand from './sportDemand.js';
-import eventList from './sportsEvents.js';
+import * as sportsFixtures from './sportsFixtures.mts';
+import * as pagePrefs from './sportPagePrefs.mts';
+import * as sportsCatalogue from './sportCatalog.mts';
+import * as sportsClassify from './sportsClassify.mts';
+import * as sportDemand from './sportDemand.mts';
+import * as eventList from './sportsEvents.mts';
 import * as textFold from './textFold.mts';
 import * as recordingRows from './recordingRows.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
@@ -88,7 +88,6 @@ interface Events {
 interface Catalogue { sport(name: unknown): { sport: string; leagues: string[] } | null | undefined; sportOf(league: unknown): string | null }
 interface PagePrefs { follows(userId: number): { sports: { sport: string; leagues?: string[] }[] }; onStopped(heard: (userId: number) => unknown): void }
 
-const { bareChannelId } = channelIds;
 const dashboard = sportsDashboard as unknown as Dashboard;
 const sportPagePrefs = pagePrefs as unknown as PagePrefs;
 const sportCatalog = sportsCatalogue as unknown as Catalogue;

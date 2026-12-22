@@ -10,16 +10,16 @@ import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as segments from '../services/recordingSegments.mts';
 import * as shareFs from '../services/shareFs.mts';
 import * as recordingReader from '../services/recordingReader.mts';
-import logoCache from '../services/logoCache.js';
+import { listedLogo } from '../services/logoCache.mts';
 import transcodeSession from '../services/transcodeSession.js';
 import transcode from './transcode.js';
 import { sameVersion } from '../services/shareFsWorker.mts';
-import syncService from '../services/syncService.js';
+import syncService from '../services/syncService.mts';
 import * as db from '../db.mts';
 import * as rules from '../services/recordingRules.mts';
 import { minutes } from '../services/recordingRules.mts';
-import sportsDashboard from '../services/sportsDashboard.js';
-import sportFrontBanners from '../services/sportFrontBanners.js';
+import * as sportsDashboard from '../services/sportsDashboard.mts';
+import * as sportFrontBanners from '../services/sportFrontBanners.mts';
 import type { Request, Response } from 'express';
 import type { Readable } from 'node:stream';
 import type { RecordingRow, ScheduledRow } from '../db/recordingsDb.mts';
@@ -30,7 +30,6 @@ type RouteError = Error & { code?: string; status?: number; scheduleId?: number;
 /** An HTTP-date's fields in one order: weekday, year, month, day, hour, minute, second. */
 type DateParts = [string, string, string, string, string, string, string];
 
-const { listedLogo } = logoCache;
 const { buildMasterPlaylist } = transcodeSession;
 const { withStreamToken } = transcode as unknown as { withStreamToken(playlist: string, token: unknown): string };
 const router = express.Router();

@@ -21,7 +21,7 @@ import { stripUrls } from '../redact.mts'; // #315: logged and stored error text
 import { checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, TINY_FS_BYTES } from './recordingsFolder.mts';
 import * as shareFs from './shareFs.mts'; // #8: file calls on the recordings share, off the event loop
 import routing from './providerRouting.js';
-import channelIds from './channelIds.js';
+import { bareChannelId } from './channelIds.mts';
 import transcodeSession from './transcodeSession.js';
 // Split out in the simplification build: making recordings playable (media) and what runs
 // after one (post); jobs is what each is busy with. Everything is re-exported below.
@@ -45,13 +45,13 @@ import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, ask
     checkFastRead, closeCapture, exitHandled } from './recordingCapture.mts';
 import * as startup from './recordingStartup.mts';
 import { reconcileOnStartup, reconcileJobsOnStartup } from './recordingStartup.mts';
-import epgMapping from './epgMapping.js';
+import * as epgMapping from './epgMapping.mts';
 import * as notify from './notify.mts';
 import * as recordingThumbs from './recordingThumbs.mts';
 import * as recordingRules from './recordingRules.mts';
 import feedPlaceholder from './feedPlaceholder.js';
 import * as recordingGuideEnd from './recordingGuideEnd.mts';
-import sportsDashboard from './sportsDashboard.js';
+import * as sportsDashboard from './sportsDashboard.mts';
 import type { ShareError } from './shareFs.mts';
 import type { Settings } from '../db.mts';
 import type { RecordingRow, ScheduledRow, ScheduleStatus, StatusExtra } from '../db/recordingsDb.mts';
@@ -79,7 +79,6 @@ export type Edited = { row: Row; status?: never; error?: never } | { status: num
 const coordinator = streamCoordinator as unknown as Coordinator;
 const providerRouting = routing as unknown as Router;
 const ingest = sharedIngest as unknown as Ingest;
-const { bareChannelId } = channelIds;
 const { providerFailureIn } = transcodeSession;
 
 const TICK_INTERVAL_MS = 15 * 1000;

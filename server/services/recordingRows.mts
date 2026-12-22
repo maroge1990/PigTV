@@ -4,13 +4,14 @@
  * (the score catalog) is here, not in the engine.
  */
 import { getDb } from '../db/sqlite.mts';
-import channelIds from './channelIds.js';
-import logoCache from './logoCache.js';
-import epgMapping from './epgMapping.js';
-import sportsDashboard from './sportsDashboard.js';
+import { bareChannelId } from './channelIds.mts';
+import * as logoCache from './logoCache.mts';
+import { listedLogo } from './logoCache.mts';
+import * as epgMapping from './epgMapping.mts';
+import * as sportsDashboard from './sportsDashboard.mts';
 import * as guideEnd from './recordingGuideEnd.mts';
-import sportsFixtures from './sportsFixtures.js';
-import sportCatalog from './sportCatalog.js';
+import * as sportsFixtures from './sportsFixtures.mts';
+import * as sportCatalog from './sportCatalog.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 
 interface Colours { color?: string; alternateColor?: string }
@@ -25,8 +26,6 @@ interface Side extends Colours { id?: string; name: string; logo?: string | null
 /** #448: what sport_game_meta keeps of a game. */
 interface Kept { league: string | null; sides: Side[] }
 
-const { bareChannelId } = channelIds;
-const { listedLogo } = logoCache;
 
 /**
  * R6: the programme's image as the guide gives it (epg_programs.data.img, kept since 0220's

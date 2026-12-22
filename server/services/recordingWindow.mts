@@ -4,12 +4,11 @@
  * schedules to fixture games through the score collector, and the window itself needs only the overrun cap.
  * recordingGuideEnd.mts re-exports these, so its callers are unchanged.
  */
-import sportOverrun from './sportOverrun.js';
+import { OVERRUN_MAX } from './sportOverrun.mts';
 
 /** The columns of a schedule its window is worked out from. */
 export interface WindowRow { program_start: number; program_end: number; pre_buffer_min?: number | null | undefined; post_buffer_min?: number | null | undefined; event_stop?: number | null | undefined }
 
-const { OVERRUN_MAX } = sportOverrun;
 
 /** Where a schedule's window ends without its event: the guide end + post-padding. */
 const floorOf = (s: WindowRow): number => s.program_end + (s.post_buffer_min || 0) * 60000;
