@@ -771,6 +771,47 @@ test('#377: a booking cancelled to change channel holds no other rule back from 
     rules.remove(team.id);
 });
 
+// #547: the other rules still held the cancelled booking, which reads as a viewer's no, and never booked the game again.
+test('#547: deleting a rule leaves the games another rule wants, cancels the rest, and holds no rule back from those later', async () => {
+    const rules = load('services/recordingRules.mts'), engine = load('services/recordingEngine.mts'), d = sqlite.getDb();
+    for (const r of rules.list()) rules.remove(r.id);
+    const call = async (method, route, body) => (await fetch(`${base}/api/recordings/rules${route}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: body && JSON.stringify(body) })).json();
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Sturt'] }] });
+    const games = [['espn:australian-football/afl:5471', 'Sturt', 'Woodville'], ['espn:australian-football/afl:5472', 'Port Lincoln', 'Tanunda'], ['espn:australian-football/afl:5473', 'Sturt', 'Barossa']]
+        .map(([id, a, b], i) => ({ id, a, b, start: Date.now() + (4 + i * 5) * H }));
+    dashboard.store().ingest(games.map(g => game(g.id, 'AFL', g.start, g.a, g.b)), Date.now() - 1000);
+    d.prepare('DELETE FROM epg_programs').run();
+    for (const g of games) d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES ('ff', ?, ?, ?, ?, '["Sport"]', 8, NULL)`)
+        .run(source.id, g.start, g.start + 2 * H, `AFL: ${g.a} v ${g.b}`);
+    sportsEvents.reset();
+    const league = await call('POST', '', { kind: 'sport', match: 'AFL', preBufferMin: 7 });
+    const team = await call('POST', '', { kind: 'team', match: 'Sturt', sport: 'Australian football' });
+    const one = await call('POST', '', { kind: 'game', gameId: games[1].id });
+    const booked = games.map(g => scheduled.findActiveByGame(g.id));
+    assert.deepEqual(booked.map(s => s?.rule_id), [league.id, league.id, league.id], 'the first rule made them all');
+    await call('PUT', `/${one.id}`, { enabled: false });
+    await engine.cancelScheduled(booked[2].id); // a viewer's no
+
+    await call('PUT', `/${league.id}`, { enabled: false });
+    await call('PUT', `/${league.id}`, { enabled: true, postBufferMin: 3 });
+    assert.deepEqual(booked.map(s => scheduled.getById(s.id).status), ['scheduled', 'scheduled', 'cancelled'], 'a rule switched off, on or changed cancels nothing');
+
+    assert.deepEqual(await call('DELETE', `/${league.id}`), { success: true, cancelled: 1 });
+    await rules.evaluate({ fresh: true });
+    const kept = scheduled.getById(booked[0].id);
+    assert.deepEqual([kept.status, kept.rule_id, kept.pre_buffer_min], ['scheduled', team.id, 7], 'the team\'s game stays as it was, now that rule\'s');
+    assert.equal(d.prepare('SELECT rule_id FROM schedule_rule_made WHERE schedule_id = ?').get(kept.id).rule_id, team.id);
+    assert.equal(scheduled.getById(booked[1].id).status, 'cancelled');
+    assert.deepEqual(games.map(g => scheduled.findActiveByGame(g.id)?.id), [kept.id, undefined, undefined], 'what the viewer cancelled stays cancelled');
+    await call('PUT', `/${one.id}`, { enabled: true });
+    assert.equal(scheduled.findActiveByGame(games[1].id)?.rule_id, one.id, 'a rule that was off books its game once it is on');
+    assert.deepEqual(await call('DELETE', `/${one.id}`), { success: true, cancelled: 1 });
+    assert.deepEqual(await call('DELETE', `/${team.id}`), { success: true, cancelled: 1 }, 'and one nobody else wants goes');
+    await rules.evaluate({ fresh: true });
+    assert.deepEqual(games.map(g => scheduled.findActiveByGame(g.id)), [null, null, null]);
+});
+
 // Codex round 2 on 1.4.3 (medium): a team schedule check the deadline cut short refused the rule as unknown (400). Now a
 // retryable 503, and no rule is saved.
 test('Codex round 2 (medium): a schedule check cut short by its deadline answers 503 (retry), and saves no rule', async () => {
