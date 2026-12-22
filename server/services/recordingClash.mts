@@ -4,6 +4,7 @@
  * (streamCoordinator) and whether recordings share an ingest. recordingEngine.mts uses it for its list, its holds and its starts.
  */
 import coordinator from './streamCoordinator.js';
+import type { Pool } from './streamCoordinator.mts';
 import ingest from './ingest.js';
 import { recordingWindow } from './recordingWindow.mts';
 import type { Settings } from '../db.mts';
@@ -59,7 +60,7 @@ function clashOutcome(rows: ScheduledRow[], settings: ClashSettings, { hard = fa
     const poolOfKey: Map<string, unknown> = new Map();
     const limitOf: Map<unknown, number> = new Map();
     for (const r of rows) {
-        let pool = 'primary';
+        let pool: Pool = 'primary';
         try { pool = coordinator.poolOf(r.source_id); } catch (e) { /* one pool */ }
         poolOfKey.set(keyOf.get(r.id)!, pool);
         if (!limitOf.has(pool)) {

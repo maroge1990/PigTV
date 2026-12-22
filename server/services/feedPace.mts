@@ -20,7 +20,6 @@
  * step (a provider reset, a resend, a clock wrap) adds nothing, so it cannot fake a head start.
  * Before any PCR the deficit counts wall time since the last byte, the old rule.
  */
-'use strict';
 
 const TS_PACKET = 188;
 const SYNC = 0x47;
@@ -34,6 +33,18 @@ const QUIET_MS = 1000;           // a gap in bytes longer than this is a pause
 const PCR_PID_SWITCH = 20;
 
 class FeedPace {
+    declare totalMedia: number;
+    declare connectedAt: number;
+    declare media: number;
+    declare pcrPid: number | null;
+    declare lastPcr: number | null;
+    declare otherPcrs: number;
+    declare peak: number;
+    declare peakAt: number;
+    declare lastByteAt: number;
+    declare maxDeficit: number;
+    declare carry: Buffer | null;
+
     constructor(now = Date.now()) {
         // 0283: media delivered over the ingest's whole life, across reconnects: a reader is judged by
         // how much it has been given since it last wrote anything (Codex review of 0282).
@@ -42,7 +53,7 @@ class FeedPace {
     }
 
     /** A new connection: a new baseline (it may burst again). */
-    reset(now = Date.now()) {
+    reset(now = Date.now()): void {
         this.connectedAt = now;
         this.media = 0;
         this.pcrPid = null;
@@ -56,7 +67,7 @@ class FeedPace {
     }
 
     /** Bytes as they arrive (any split; packets may straddle chunks). */
-    onChunk(chunk, now = Date.now()) {
+    onChunk(chunk: Buffer, now = Date.now()): void {
         this.observe(now); // the end of a pause is where its deficit peaked
         this.lastByteAt = now;
         let buf = this.carry ? Buffer.concat([this.carry, chunk]) : chunk;
@@ -71,7 +82,7 @@ class FeedPace {
             }
             const pcr = pcrOf(buf, i);
             if (pcr === null) continue;
-            const pid = ((buf[i + 1] & 0x1f) << 8) | buf[i + 2];
+            const pid = ((buf[i + 1]! & 0x1f) << 8) | buf[i + 2]!;
             if (this.pcrPid === null) this.pcrPid = pid;
             if (pid !== this.pcrPid) {
                 if (++this.otherPcrs < PCR_PID_SWITCH) continue;
@@ -91,7 +102,7 @@ class FeedPace {
         this.track(now);
     }
 
-    track(now) {
+    track(now: number): void {
         const ahead = this.media - (now - this.connectedAt) / 1000;
         const decayed = this.peak - PEAK_DECAY * (now - this.peakAt) / 1000;
         if (ahead >= decayed) { this.peak = ahead; this.peakAt = now; }
@@ -100,17 +111,17 @@ class FeedPace {
     }
 
     /** The deficit now, kept as the worst seen when it is (call it on a clock, too). */
-    observe(now = Date.now()) {
+    observe(now = Date.now()): number {
         const d = this.deficit(now);
         if (d > this.maxDeficit) this.maxDeficit = d;
         return d;
     }
 
     /** Has the feed's own clock been seen (else deficit is wall time since the last byte)? */
-    get measured() { return this.lastPcr !== null; }
+    get measured(): boolean { return this.lastPcr !== null; }
 
     /** Seconds of a viewer's buffer this feed has used up (0 while it is at its best). */
-    deficit(now = Date.now()) {
+    deficit(now = Date.now()): number {
         if (!this.measured) return Math.max(0, (now - this.lastByteAt) / 1000);
         const ahead = this.media - (now - this.connectedAt) / 1000;
         const peak = this.peak - PEAK_DECAY * (now - this.peakAt) / 1000;
@@ -118,15 +129,15 @@ class FeedPace {
     }
 
     /** Seconds of media received ahead of real time since connecting (negative: behind). */
-    ahead(now = Date.now()) { return this.media - (now - this.connectedAt) / 1000; }
+    ahead(now = Date.now()): number { return this.media - (now - this.connectedAt) / 1000; }
 
 }
 
 /** The PCR base (90 kHz) of the packet at `i`, or null when it carries none. */
-function pcrOf(buf, i) {
-    if (!(buf[i + 3] & 0x20)) return null;            // no adaptation field
-    if (buf[i + 4] < 7 || !(buf[i + 5] & 0x10)) return null; // too short, or no PCR flag
-    return buf[i + 6] * 33554432 + buf[i + 7] * 131072 + buf[i + 8] * 512 + buf[i + 9] * 2 + (buf[i + 10] >> 7);
+function pcrOf(buf: Buffer, i: number): number | null {
+    if (!(buf[i + 3]! & 0x20)) return null;            // no adaptation field
+    if (buf[i + 4]! < 7 || !(buf[i + 5]! & 0x10)) return null; // too short, or no PCR flag
+    return buf[i + 6]! * 33554432 + buf[i + 7]! * 131072 + buf[i + 8]! * 512 + buf[i + 9]! * 2 + (buf[i + 10]! >> 7);
 }
 
-module.exports = { FeedPace, pcrOf, PEAK_DECAY };
+export { FeedPace, pcrOf, PEAK_DECAY };

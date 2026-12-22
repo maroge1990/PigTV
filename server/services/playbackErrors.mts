@@ -17,11 +17,23 @@ const ALLOWED_PREFIXES = [
     'This channel is not available'
 ];
 
+/** A resolve's error: what it was, and what the caller may do about it. */
+export interface PlaybackError extends Error {
+    /** the HTTP status to answer with */
+    status?: number;
+    /** the provider's doing: the next candidate may be tried */
+    providerReason?: boolean;
+    /** #332: the provider sent its placeholder */
+    placeholder?: boolean;
+    /** the viewer asked for something else meanwhile */
+    superseded?: boolean;
+}
+
 const MESSAGES = {
     // ffmpeg/ffprobe: "Server returned 4xx" other than 404 (0113 wording, unchanged).
-    refused: status => `The provider refused this channel (HTTP ${status}). It may be offline, or still releasing the previous stream; try again in a few seconds.`,
+    refused: (status: number | string) => `The provider refused this channel (HTTP ${status}). It may be offline, or still releasing the previous stream; try again in a few seconds.`,
     // ... 5xx
-    serverError: status => `The provider refused this channel (HTTP ${status}): its server had a problem. Try again in a few seconds.`,
+    serverError: (status: number | string) => `The provider refused this channel (HTTP ${status}): its server had a problem. Try again in a few seconds.`,
     // ... 404
     notFound: () => 'This channel is not available from the provider (HTTP 404). It may be offline or have moved; a playlist sync may help.',
     // TCP "Connection refused".
@@ -41,7 +53,7 @@ const MESSAGES = {
 };
 
 /** #332: the resolve's error when the provider sends its placeholder (a provider reason: the next candidate is tried). */
-function placeholderError() {
+function placeholderError(): PlaybackError {
     return Object.assign(new Error(MESSAGES.placeholder()), { status: 503, providerReason: true, placeholder: true });
 }
 
@@ -49,8 +61,8 @@ function placeholderError() {
 const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"]*/gi;
 
 /** A message with every URL replaced; the last line of defence for the resolve route. */
-function clientSafe(message) {
+function clientSafe(message: unknown): string {
     return String(message == null ? '' : message).replace(URL_RE, '(address hidden)');
 }
 
-module.exports = { ALLOWED_PREFIXES, MESSAGES, clientSafe, placeholderError };
+export { ALLOWED_PREFIXES, MESSAGES, clientSafe, placeholderError };

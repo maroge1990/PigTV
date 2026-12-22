@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-// services/hlsPlaylist.js parses ffmpeg's playlist and renders the relay's own (0126, used by
-// streamRelay.js since 0189).
-const hls = require('../server/services/hlsPlaylist');
+// services/hlsPlaylist.mts parses ffmpeg's playlist and renders the relay's own (0126, used by
+// streamRelay.mts since 0189).
+const hls = require('../server/services/hlsPlaylist.mts');
 
 const FFMPEG_FMP4 = [
     '#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-TARGETDURATION:4', '#EXT-X-MEDIA-SEQUENCE:41',

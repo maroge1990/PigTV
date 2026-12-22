@@ -20,32 +20,33 @@
  * (R01): the proxy has no `?url=` form, so it cannot be pointed at an
  * address a caller chose.
  */
-const crypto = require('crypto');
+import crypto from 'node:crypto';
 
 const TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_HANDLES = 10000;
 const HANDLE_RE = /^[0-9a-f]{32}$/;
 
 // handle -> { url, expiresAt }, in least-recently-used order (a Map keeps insertion order).
-const byHandle = new Map();
+interface Entry { url: string; expiresAt: number }
+const byHandle = new Map<string, Entry>();
 // url -> handle, to hand out the same handle for the same URL.
-const byUrl = new Map();
+const byUrl = new Map<string, string>();
 
-function drop(handle) {
+function drop(handle: string): void {
     const entry = byHandle.get(handle);
     if (!entry) return;
     byHandle.delete(handle);
     if (byUrl.get(entry.url) === handle) byUrl.delete(entry.url);
 }
 
-function touch(handle, entry, now) {
+function touch(handle: string, entry: Entry, now: number): void {
     entry.expiresAt = now + TTL_MS;
     byHandle.delete(handle);
     byHandle.set(handle, entry);
 }
 
 /** A handle for `url`: the existing one if still live, else a new one. */
-function createHandle(url, now = Date.now()) {
+function createHandle(url: string, now = Date.now()): string {
     const existing = byUrl.get(url);
     if (existing) {
         const entry = byHandle.get(existing);
@@ -55,7 +56,7 @@ function createHandle(url, now = Date.now()) {
         }
         drop(existing);
     }
-    while (byHandle.size >= MAX_HANDLES) drop(byHandle.keys().next().value);
+    while (byHandle.size >= MAX_HANDLES) drop(byHandle.keys().next().value!);
     const handle = crypto.randomBytes(16).toString('hex');
     byHandle.set(handle, { url, expiresAt: now + TTL_MS });
     byUrl.set(url, handle);
@@ -63,7 +64,7 @@ function createHandle(url, now = Date.now()) {
 }
 
 /** The URL behind a handle, or null if it is malformed, unknown or expired. */
-function resolveHandle(handle, now = Date.now()) {
+function resolveHandle(handle: unknown, now = Date.now()): string | null {
     if (typeof handle !== 'string' || !HANDLE_RE.test(handle)) return null;
     const entry = byHandle.get(handle);
     if (!entry) return null;
@@ -75,16 +76,16 @@ function resolveHandle(handle, now = Date.now()) {
     return entry.url;
 }
 
-function handleCount() {
+function handleCount(): number {
     return byHandle.size;
 }
 
-function clearHandles() {
+function clearHandles(): void {
     byHandle.clear();
     byUrl.clear();
 }
 
-module.exports = {
+export {
     TTL_MS,
     MAX_HANDLES,
     createHandle,

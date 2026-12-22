@@ -8,7 +8,7 @@ ingest that sessions read through is [`ingest.md`](ingest.md); the Apple player'
 
 ## HLS sessions
 
-**HLS sessions** (`transcodeSession.js`, `playbackStrategy.js`)
+**HLS sessions** (`transcodeSession.mts`, `playbackStrategy.mts`)
 - 4 s segments; the playlist keeps 90 plus 12 spare (`hls_delete_threshold`), with
   `independent_segments+delete_segments+temp_file` and no `append_list`. The directory is on a **2 GB tmpfs** (verified).
 - fMP4 when copying HEVC or when the codecs are fine (hls.js can't demux HEVC from TS). HEVC gets `-tag:v hvc1`; copied AAC gets
@@ -19,7 +19,7 @@ ingest that sessions read through is [`ingest.md`](ingest.md); the Apple player'
   copied init segment signals **AAC-LC 24 kHz with implicit SBR** (ASC `13 10`: ADTS carries no more); ffmpeg decodes it as HE-AAC
   48 kHz, Chrome doesn't. Measured on `pos_1164`/`pos_1165` with ffmpeg 9.0: no warnings, A/V offset kept exactly (the re-encode shifts
   audio ~21 ms).
-- **Channel profiles** (0114, `channelProfiles.js`, table `channel_profiles`, key = sha256 of the probe-cache key). Written only after a
+- **Channel profiles** (0114, `channelProfiles.mts`, table `channel_profiles`, key = sha256 of the probe-cache key). Written only after a
   session produced its playlist from a fresh probe; a failed start from a profile deletes it (and its in-memory copy); re-probed after
   `PIGTV_PROFILE_MAX_AGE_DAYS` (7). **`dtsUneven` and `videoRange` ride in the profile**, so a feed whose timing or range changes is
   re-classified within 7 days or on its first failed start. Always on (the off switch went in 0204).
@@ -58,7 +58,7 @@ ingest that sessions read through is [`ingest.md`](ingest.md); the Apple player'
   **encode** that really decoded on the GPU and died within 10 s **before any playlist**.
 - **A start stopped on request is not a failure** (0180). `stop()` sets `stopRequested`; `playbackStrategy.resolve` then throws `superseded` (route: HTTP 499, `{error: "Playback was replaced by a newer request", superseded: true}`) instead of failing over. Nothing is noted: no breaker, quarantine, channel-health row or failure event. The route also keeps a per-owner generation and starts no further candidate once the owner's newer resolve exists.
 - **One walk through the providers** (D-7): starting a viewer on the first candidate that can be admitted without disturbing
-  anybody (admit, start on the lease, give back a lease the start did not bind) is `playbackStart.js`, used by the route's first
+  anybody (admit, start on the lease, give back a lease the start did not bind) is `playbackStart.mts`, used by the route's first
   pass and the relay's cold switch. Its header names the starts that are deliberately not this walk (forced pass, warm adopt,
   standby, warming, recording).
 - **A failed start fails fast** (0113). `waitForPlaylist` returns as soon as ffmpeg has ended without a playlist (it used to poll out the
@@ -68,16 +68,16 @@ ingest that sessions read through is [`ingest.md`](ingest.md); the Apple player'
   a wait, same shape as the software-decode retry. Since 0143 **two**, after 1.5 s then 3 s (a re-resolve after a player failure
   was still refused after 1.5 s), and `waitForPlaylist`'s deadline moves by exactly what the retries cost (worst case +10.5 s
   on the resolve's 15 s; the Apple client's request timeout is 35 s).
-- **Stall watchdog** (`stallWatchdog.js`): ffmpeg is killed after 20 s without writing a file in the session directory
+- **Stall watchdog** (`stallWatchdog.mts`): ffmpeg is killed after 20 s without writing a file in the session directory
   (`PIGTV_STALL_TIMEOUT_MS`), with 30 s grace before the first output. Stderr doesn't count, because it gets louder during
   reconnects. Recordings aren't covered (they have a hard-stop timer). On the shared ingest (R7, 0282) a pause in the feed is
   excused: the ingest calls a feed lost by its PCR at a per-channel/provider limit (0292: default 24 s, up 2 s on a lag reconnect, ceiling 28 s; `PIGTV_INGEST_BEHIND_SEC` sets the default), and the watchdog and
   the relay excuse ffmpeg only while it has been handed less than their limit's worth of media since its last output (0283), then the limit again in time, once (0284); no PCR, no excuse. Bursty providers pause 3-16 s while healthy (FINDINGS FR-8). Each ingest that read a minute or more
-  leaves a `feed_lag` row on close (0287, `feedLag.js`, 30 days): channel and provider by name, worst lag over every connection,
+  leaves a `feed_lag` row on close (0287, `feedLag.mts`, 30 days): channel and provider by name, worst lag over every connection,
   reconnects and how many were for lag; Status shows it per channel and provider. The current limit is shown beside the worst lag. Limits use the provider source + stable channel key (item id only when no stable id), persist across restarts, and fall 2 s after 3 measured reading hours whose worst lag stays ≥4 s below the level. Lag or marginal headroom resets that clean window; no-PCR feeds keep the default silence rule. Since 0298,
   different URLs of one provider/channel share one retained learning state; overlapping reading intervals count once.
   The last ingest releases the state, and Status reads do not retain it.
-- **Only network URLs are opened** (0104, `streamUrl.js`: http(s), rtmp(s), rtsp(s), udp, rtp, srt). Resolve, the session route,
+- **Only network URLs are opened** (0104, `streamUrl.mts`: http(s), rtmp(s), rtsp(s), udp, rtp, srt). Resolve, the session route,
   `/api/probe` and `/api/subtitle` answer 400, and the check is repeated at spawn. It isn't done with `-protocol_whitelist`
   because stream-doctor and the tests run the real arguments against local files.
 - Start-up ≈ resolve probe + ffmpeg's own 5 MB/5 s probe (2 s from a profile, #240) + one segment: **7.1–10.1 s** cold, **4.4–5.2 s** with the probe cached
@@ -162,15 +162,15 @@ toolchain; rollback is in [`../OPERATIONS.md`](../OPERATIONS.md).
   (quality from the name, then health ok, then favourite, then guide order) and is played by source + id like any other; nothing in
   this section changes for it. Since 0150 a replay item (`kind: "replay"`) plays the same way.
 - `/api/proxy/stream` **streams** binary content and drops the upstream when the client leaves (0104). Playlists are read whole
-  (they're rewritten, and `?token=` is carried onto every URI). It takes `?h=` (a handle from `playbackHandles.js`: 32 hex,
+  (they're rewritten, and `?token=` is carried onto every URI). It takes `?h=` (a handle from `playbackHandles.mts`: 32 hex,
   in memory, 12 h, LRU-bounded at 10,000; a restart forgets them, unknown → 404; a manifest fetched by handle hands out
   handles for its URIs); since 0196 a `?url=` is refused (400) and there is no rollback. It is the only route left in
-  `routes/proxy.js` (0122).
+  `routes/proxy.mts` (0122).
 - **Resolve errors** (0118, contract C-B): every provider/channel failure starts "The provider refused this channel",
-  "The provider did not respond" or "This channel is not available" (texts in `playbackErrors.js`); a failed ffprobe is
+  "The provider did not respond" or "This channel is not available" (texts in `playbackErrors.mts`); a failed ffprobe is
   classified like ffmpeg's stderr and never returned raw; the route strips any `scheme://` from whatever else it returns.
 
-- `routes/proxy.js` has not been split (one route, not needed so far).
+- `routes/proxy.mts` has not been split (one route, not needed so far).
 
 ## Diagnosing playback
 
@@ -232,7 +232,7 @@ rebased the step first (a reconnect showed up only as repeated content, and ever
 ## In-stream recovery (relay) and hot standby
 
 **In-stream recovery and the hot standby** (0189, switches since 0197: Settings → Playback, both off by default;
-`streamRelay.js`; the brief is `docs/archive/STANDBY-BRIEF-2026-10-02.md`)
+`streamRelay.mts`; the brief is `docs/archive/STANDBY-BRIEF-2026-10-02.md`)
 - A **relay** follows a channel play's HLS session. Its id is the first session's, so the client's URL never changes. Each
   **leg** is an ordinary session (own ffmpeg, folder and connection, counted by the pools). Until the first switch the
   playlist is ffmpeg's own file; from then the relay renders it (`hlsPlaylist.renderMediaPlaylist`), later legs' segments
@@ -258,7 +258,8 @@ rebased the step first (a reconnect showed up only as repeated content, and ever
 - **The placeholder file** (#348): a live channel's candidate that answers with a file (the probe says its media ends;
   the ingest's Content-Length alone never counts, an HLS manifest has one) of the placeholder's shape (1920x1080 at 30 fps) or at most 15 min long is the provider's placeholder: no
   session starts, its probe, profile and measurement are dropped, it is held back 3 min, and the walk tries the next
-  candidate (`playbackStrategy.isPlaceholderFile`). A long real-rate file plays as before.
+  candidate (`playbackStrategy.isPlaceholderFile`). A long real-rate file plays as before. Warming, a relay's takeover
+  and its standby refuse the file and pass over a held-back provider too; a planned renewal does not ask (it joins the feed it holds).
 - **Mid-play, without a shared feed** (#348): the 20 s blank verdict on a play that reads the provider itself (a file, or
   the shared connection off) is the placeholder when the source has its shape or a length; the play ends as lost with
   reason `placeholder` (held back 3 min) and the player's re-resolve moves on. A dark channel of another shape is noted only.

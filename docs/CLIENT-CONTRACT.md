@@ -28,7 +28,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
   card's and an F1 session's `onAir` (absent or not `true`: not on air). From Apple 193 it never calls `GET /api/sports/dashboard`, `GET /api/library/recent`,
   `GET /api/sources` or `proxy/epg/<id>`; 1161 retired the first two. On servers 0476 to 0502 with scores off its Sport tab shows the front page's error state.
 - Every change is **additive** unless both sides change together. Anything in §2 changes only with a matching client change.
-- A change the client can see (including anything in `transcodeSession.js` / `playbackStrategy.js`) is written into this
+- A change the client can see (including anything in `transcodeSession.mts` / `playbackStrategy.mts`) is written into this
   file in the same commit.
 - Shapes (paths, parameters, bodies, answers) are in [`api/openapi.yaml`](../api/openapi.yaml), the source the clients are
   generated from; this file keeps the meaning, rules and error texts. A change to either updates both in the same commit.
@@ -267,7 +267,7 @@ The resolve `error` is shown **only** if it starts with one of:
 - `The provider did not respond`
 - `This channel is not available`
 
-Texts live in `playbackErrors.js` and never contain a URL. Any other text maps to the client's generic message.
+Texts live in `playbackErrors.mts` and never contain a URL. Any other text maps to the client's generic message.
 #332 adds one, with HTTP 503: "This channel is not available right now: nothing is on this stream at the moment." (the
 provider sends its placeholder, a still slate, and no other feed of the channel plays). It says "right now", so the Apple
 client takes it as passing, not lasting.
@@ -1521,7 +1521,7 @@ Mark's decision (30 Oct): a paused live play keeps its provider connection up to
 ### C-X. Channel quality. Flag: `channelQuality`
 
 Since #265, `library/guide`, `/channels`, `/favourites` and `/recent` rows carry `quality`: `"UHD"` | `"FHD"` | `"HD"` |
-`"SD"` | null, read from the channel's name (`services/channelQuality.js`: superscript tags fold, the highest tag wins;
+`"SD"` | null, read from the channel's name (`services/channelQuality.mts`: superscript tags fold, the highest tag wins;
 untagged is null, not a guess). C-I's sport channels use the same rule. It is a label from the name, not a measurement.
 Apple: a badge on every channel picker; in the guide's channel column only UHD (accent) and SD (faint).
 
@@ -1531,7 +1531,7 @@ Apple: a badge on every channel picker; in the guide's channel column only UHD (
 `label`: `"4K"` (height ≥ 2000) | `"1080"` (≥ 1000) | `"720"` (≥ 700) | `"SD"`; `fps`: the frame rate rounded to a whole
 number (25, 30, 50, 60), or null when unknown. A measurement comes from the channel audit (admin import,
 `scripts/import-channel-audit.js <results.jsonl>`; blank and failed rows ignored) or from a play on the channel's own
-provider (`services/channelMeasurements.js`); the newest wins. Keyed on source + `stableId` (else `id`). `quality` stays
+provider (`services/channelMeasurements.mts`); the newest wins. Keyed on source + `stableId` (else `id`). `quality` stays
 the name's label, unchanged, for an older client and for a channel never measured (D-65's dashed badge). Clients: the
 D-65 picker groups copies by `nameKey` with one chip per `label` + `fps`; the D-67 player badge shows it.
 The same objects always carry `nameKey`: the name with its quality words (UHD, FHD, HD, SD, HDR, 4K, 1080p50, 720p, 50fps,

@@ -63,7 +63,7 @@ const sqlite = load('db/sqlite');
 const sync = load('services/syncService.mts').default;
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
-const transcodeSession = load('services/transcodeSession');
+const transcodeSession = load('services/transcodeSession.mts');
 const engine = load('services/recordingEngine.mts');
 const segments = load('services/recordingSegments.mts');
 const { recordings: recordingsDb } = load('db/recordingsDb.mts');
@@ -106,7 +106,7 @@ before(async () => {
     app.locals.ffprobePath = 'ffprobe';
     app.use(express.json({ limit: '2mb' }));
     app.use((req, res, next) => { if (req.body === undefined) req.body = {}; next(); });
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
     app.use('/api/info', load('routes/info'));
@@ -118,7 +118,7 @@ before(async () => {
 
 after(async () => {
     for (const s of transcodeSession.getAllSessions()) { try { await transcodeSession.removeSession(s.id); } catch { /* gone */ } }
-    try { load('services/ingest').closeAll('test over'); } catch { /* none */ }
+    try { load('services/ingest.mts').closeAll('test over'); } catch { /* none */ }
     server?.closeAllConnections?.();
     server?.close();
     await fake?.close();

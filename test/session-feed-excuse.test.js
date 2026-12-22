@@ -2,9 +2,9 @@ const { test, before, after, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { once } = require('node:events');
-const { TranscodeSession } = require('../server/services/transcodeSession');
-const { createStallWatchdog } = require('../server/services/stallWatchdog');
-const ingest = require('../server/services/ingest');
+const { TranscodeSession } = require('../server/services/transcodeSession.mts');
+const { createStallWatchdog } = require('../server/services/stallWatchdog.mts');
+const ingest = require('../server/services/ingest.mts');
 
 // R7 (FINDINGS FR-8): the session's stall watchdog does not blame ffmpeg for a silence its shared
 // feed caused - but (0283, Codex review of 0282) only while it has been handed less than the stall

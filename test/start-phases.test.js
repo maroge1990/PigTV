@@ -1,26 +1,23 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #36 (0487): a play-start may carry where the start went (`phases`, ms since the press: resolve, ready, mode, frame;
 // all optional). The server logs and keeps them, Status shows the median and p90 of each step, and playback-report.js
 // reads them from the log. The 6 Nov audit could not split 0.6-11 s of the device's share of a start.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-startphases-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('startphases');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.env.PIGTV_DB_BACKUPS = '0';
 const cwd = process.cwd();
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const auth = load('auth');
-const router = load('routes/playback');
-const playbackEvents = load('services/playbackEvents');
-const startPhases = load('services/startPhases');
+const router = load('routes/playback.mts').default;
+const playbackEvents = load('services/playbackEvents.mts');
+const startPhases = load('services/startPhases.mts');
 
 let server, base, token;
 const logged = [];
@@ -37,7 +34,7 @@ after(() => {
     server?.closeAllConnections?.(); server?.close();
     process.chdir(cwd);
     try { load('db/sqlite').getDb().close(); } catch { /* closed */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 const post = (body) => fetch(`${base}/api/playback/client-event`, { method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });

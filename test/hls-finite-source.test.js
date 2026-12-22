@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -6,6 +7,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const { spawnSync, spawn } = require('node:child_process');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // A source that ends (a file served from the start) is read by ffmpeg at full speed. An HLS
 // session keeps only a few minutes of segments, so ffmpeg races half an hour ahead of the player
@@ -14,22 +16,18 @@ const { spawnSync, spawn } = require('node:child_process');
 //
 // Copy the server so its relative data paths never touch real data (same approach as
 // resolve-timing.test.js; a junction so it works on Windows without admin rights).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-finite-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('finite');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult, probeStream } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult, probeStream } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const db = load('db');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-finite-run-'));
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
     try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
 });
 
@@ -97,12 +95,12 @@ async function resolveWith(format, url) {
     seedProbe(url, format);
     const real = transcodeSession.createSession;
     const seen = {};
-    transcodeSession.createSession = async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     const lines = [];
     const realLog = console.log;
     console.log = (...a) => { lines.push(a.join(' ')); };
     try { await strategy.resolve({ url, capabilities: { segmentedDelivery: true }, settings: SETTINGS }); }
-    finally { console.log = realLog; transcodeSession.createSession = real; }
+    finally { console.log = realLog; replaceExport(transcodeSession, 'createSession', real); }
     return { paceInput: seen.options.paceInput, line: lines.find(l => l.includes('resolve timing')) };
 }
 
@@ -128,12 +126,16 @@ const skip = !haveFfmpeg && 'ffmpeg is not installed here';
 function makeSource() {
     const file = path.join(work, 'finite.ts');
     if (fs.existsSync(file)) return file;
+    // 20 s encoded, then repeated without encoding it again: only its length matters here.
+    const once20 = path.join(work, 'once.ts');
     const made = spawnSync('ffmpeg', ['-v', 'error', '-y',
         '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=25',
         '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
-        '-t', '600', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p',
-        '-c:a', 'aac', '-b:a', '48k', '-f', 'mpegts', file], { encoding: 'utf8' });
+        '-t', '20', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-b:a', '48k', '-f', 'mpegts', once20], { encoding: 'utf8' });
     assert.equal(made.status, 0, made.stderr);
+    const repeated = spawnSync('ffmpeg', ['-v', 'error', '-y', '-stream_loop', '29', '-i', once20, '-c', 'copy', '-f', 'mpegts', file], { encoding: 'utf8' });
+    assert.equal(repeated.status, 0, repeated.stderr);
     return file;
 }
 
@@ -167,7 +169,8 @@ test('unpaced, ffmpeg outruns the playlist window and the first segments are gon
         const dir = path.join(work, 'unpaced'); fs.mkdirSync(dir);
         const args = sessionOn(await sessionArgs({ segmentType: 'fmp4', audioMode: 'copy', audioCodec: 'aac', videoCodec: 'h264' }), input, dir);
         const ms = await run(args, dir);
-        assert.ok(ms < 20000, `the whole 7 minutes were read in ${ms} ms`);
+        assert.ok(ms < 20000, `the whole 10 minutes were read in ${ms} ms`);
+        assert.ok(segments(dir).includes('seg0140.m4s'), `all of it: up to ${segments(dir).at(-1)}`);
         assert.ok(!segments(dir).includes('seg0006.m4s'), 'the segment a player joining at the start needs is already deleted');
     });
 
@@ -176,13 +179,13 @@ test('paced, ffmpeg keeps to real time and the start of the stream stays availab
         const input = makeSource();
         const dir = path.join(work, 'paced'); fs.mkdirSync(dir);
         const args = sessionOn(await sessionArgs({ segmentType: 'fmp4', audioMode: 'copy', audioCodec: 'aac', videoCodec: 'h264', paceInput: true }), input, dir);
-        // An output option: stop after 15 s of media. With the 8 s burst (0144), that is ~7 s of real time.
-        args.splice(args.length - 1, 0, '-t', '15');
+        // An output option: stop after 12 s of media. With the 8 s burst (0144), that is ~4 s of real time.
+        args.splice(args.length - 1, 0, '-t', '12');
         const ms = await run(args, dir);
-        assert.ok(ms > 5000, `15 s of media took ${ms} ms: after the burst, read at real time, not all at once`);
+        assert.ok(ms > 3000, `12 s of media took ${ms} ms: after the burst, read at real time, not all at once`);
         const have = segments(dir);
         assert.ok(have.includes('seg0000.m4s'), 'the first segment is still there');
-        assert.ok(have.length <= 5, `about 15 s of media, not minutes of it (${have.length} segments)`);
+        assert.ok(have.length <= 5, `about 12 s of media, not minutes of it (${have.length} segments)`);
     });
 
 // What makes the probe able to tell: a file server sends a Content-Length, which ffprobe reports as

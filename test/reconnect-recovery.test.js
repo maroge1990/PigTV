@@ -3,30 +3,26 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0191, from the 3 Oct channel diagnosis (Fox Footy and 7mate on Strong8K):
 //  - a live session whose timestamps loop after ffmpeg reconnected in place is ended as
 //    lost ('timestamps'), so the relay restarts it cleanly or the player re-resolves;
 //  - a live session whose picture carries almost no data is marked blank (logged, the
 //    channel quarantined on that provider, its health row failed with reason 'blank').
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-reconnect-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('reconnect');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
-const ts = load('services/transcodeSession');
+const ts = load('services/transcodeSession.mts');
 const { TranscodeSession } = ts;
 const sqlite = load('db/sqlite');
-const health = load('services/channelHealth');
-const routing = load('services/providerRouting');
+const health = load('services/channelHealth.mts');
+const routing = load('services/providerRouting.mts');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-reconnect-run-'));
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
     try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* left to the OS */ }
 });
 
@@ -142,7 +138,7 @@ test('#38: a session that ran out of local disk is never the provider\'s fault',
 });
 
 test('the routing log and Status page name the new loss', () => {
-    const relay = fs.readFileSync(path.join(sandbox, 'server/services/streamRelay.js'), 'utf8');
+    const relay = fs.readFileSync(path.join(sandbox, 'server/services/streamRelay.mts'), 'utf8');
     assert.match(relay, /broke its timestamps after a reconnect/);
     const status = fs.readFileSync(path.join(__dirname, '../public/js/pages/StatusPage.js'), 'utf8');
     assert.match(status, /Timestamps broke after a reconnect/);
@@ -257,6 +253,6 @@ test('a blank play fails its health row with reason "blank", and Status flags it
 });
 
 test('the resolve route listens for a blank picture', () => {
-    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.js'), 'utf8');
+    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8');
     assert.match(route, /played\.once\('blank', \(\) => channelHealth\.sessionBlank\(owner\)\)/);
 });

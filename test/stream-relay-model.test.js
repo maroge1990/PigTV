@@ -1,11 +1,12 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
-// #41: a model-based test of the relay (services/streamRelay.js). Seeded random sequences of the events a relay meets
+// #41: a model-based test of the relay (services/streamRelay.mts). Seeded random sequences of the events a relay meets
 // (a leg writes, is lost, goes quiet; a start succeeds, fails or never yields a playlist; the standby is due, ready,
 // lost or taken; the shared ingest reconnects (a planned renewal, setting ON here only) or is ended; the viewer pauses,
 // leaves or plays something else) are run against the real relay, the real coordinator (admission, leases, pools) and
@@ -20,31 +21,26 @@ const { EventEmitter } = require('node:events');
 //   I5  no relay timer is left once the play has ended, and nothing is started after it
 // A failure prints the seed and the event sequence. Fixed seeds always; a few random ones too unless CI is set
 // (PIGTV_MODEL_SEED=<n> runs one seed alone).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-relay-model-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('relay-model');
 process.chdir(sandbox);
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
-const sessions = load('services/transcodeSession');
-const coordinator = load('services/streamCoordinator');
-const routing = load('services/providerRouting');
-const strategy = load('services/playbackStrategy');
-const interruptions = load('services/playbackInterruptions');
-const ingestModule = load('services/ingest');
-const relay = load('services/streamRelay');
-const { parseMediaPlaylist } = load('services/hlsPlaylist');
+const sessions = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
+const routing = load('services/providerRouting.mts');
+const strategy = load('services/playbackStrategy.mts');
+const interruptions = load('services/playbackInterruptions.mts');
+const ingestModule = load('services/ingest.mts');
+const relay = load('services/streamRelay.mts');
+const { parseMediaPlaylist } = load('services/hlsPlaylist.mts');
 
 const realTimers = { setInterval: global.setInterval, clearInterval: global.clearInterval };
 after(async () => {
     Object.assign(global, realTimers);
     try { await relay.closeAll(); } catch { /* model over */ }
     try { load('db/sqlite').getDb().close(); } catch { /* never opened */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 // ---- a seeded PRNG ------------------------------------------------------------------------------------------------
@@ -210,20 +206,20 @@ async function fakeResolve(opts) {
 }
 
 function installStubs() {
-    sessions.getAllSessions = () => [...registry.values()].map(s => ({ id: s.id, url: s.url, status: s.status, startTime: s.startTime, lastAccess: s.lastAccess,
+    replaceExport(sessions, 'getAllSessions', () => [...registry.values()].map(s => ({ id: s.id, url: s.url, status: s.status, startTime: s.startTime, lastAccess: s.lastAccess,
         idleMs: Date.now() - s.lastAccess, paused: s.pausedUntil > Date.now(), owner: s.options.owner || null, providerId: s.options.providerId ?? null,
-        standby: s.options.standby === true, warm: false, ...(s.ingestKey ? { ingestKey: s.ingestKey } : {}) }));
-    sessions.removeSession = async (id) => { const s = registry.get(id); if (s) { registry.delete(id); await s.cleanup(); } };
-    sessions.getSession = (id) => registry.get(id) || null;
-    sessions.peekSession = (id) => registry.get(id) || null;
-    strategy.resolve = fakeResolve;
-    routing.noteFailure = (candidate) => { routing.quarantine(candidate.providerId, candidate.channelKey); };
-    routing.noteStartFailure = () => {};
-    routing.watchSession = (session, candidate) => {
+        standby: s.options.standby === true, warm: false, ...(s.ingestKey ? { ingestKey: s.ingestKey } : {}) })));
+    replaceExport(sessions, 'removeSession', async (id) => { const s = registry.get(id); if (s) { registry.delete(id); await s.cleanup(); } });
+    replaceExport(sessions, 'getSession', (id) => registry.get(id) || null);
+    replaceExport(sessions, 'peekSession', (id) => registry.get(id) || null);
+    replaceExport(strategy, 'resolve', fakeResolve);
+    replaceExport(routing, 'noteFailure', (candidate) => { routing.quarantine(candidate.providerId, candidate.channelKey); });
+    replaceExport(routing, 'noteStartFailure', () => {});
+    replaceExport(routing, 'watchSession', (session, candidate) => {
         // As the real one: a leg lost for the provider's reason is quarantined for this channel.
         session.once('lost', (info) => { if (info && info.providerReason) routing.quarantine(candidate.providerId, candidate.channelKey); });
-    };
-    routing.plan = async () => ({ candidates: CANDIDATES.filter(c => !routing.isQuarantined(c.providerId, c.channelKey)), primaryKey: 'a1', channelName: 'Model' });
+    });
+    replaceExport(routing, 'plan', async () => ({ candidates: CANDIDATES.filter(c => !routing.isQuarantined(c.providerId, c.channelKey)), primaryKey: 'a1', channelName: 'Model' }));
     coordinator.setRecordingsSource(() => []);
 }
 

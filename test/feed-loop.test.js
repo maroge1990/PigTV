@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { haveFfmpeg, makeFeeds } = require('./helpers/loopFeeds');
-const { LoopDetector, audioFrameLength, MAX_AUDIO_UNIT } = require('../server/services/feedLoop');
+const { LoopDetector, audioFrameLength, MAX_AUDIO_UNIT } = require('../server/services/feedLoop.mts');
 
 // #324: the looping-feed detector on feeds made by the real ffmpeg (helpers/loopFeeds.js): a 24 s clip looped
 // with fresh timestamps is found within one period plus 10 s of media; a moving feed, still slates (short and
@@ -189,7 +189,7 @@ test('the sound is the one the PMT declares: a subtitle PES first does not hide 
 // Codex sign-off of #324: the PMT was read from its first TS packet only, then taken as complete. With a large PMT whose
 // audio entry is in the continuation packet, the sound was "none" for good, and a looping picture over live sound was a
 // loop. The PMT is now assembled across packets by its section_length, and used only when intact (CRC-32, lengths).
-const { crc32 } = require('../server/services/feedLoop');
+const { crc32 } = require('../server/services/feedLoop.mts');
 const withCrc = (body) => { const c = Buffer.alloc(4); c.writeUInt32BE(crc32(body)); return Buffer.concat([body, c]); };
 
 /**

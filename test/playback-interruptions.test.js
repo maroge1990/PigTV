@@ -1,25 +1,20 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0188: streams lost mid-play are counted, with how long they took to come back: the baseline
 // any change to recovery is judged against (Status -> Interruptions).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-interruptions-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('interruptions');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
-const ix = load('services/playbackInterruptions');
+const ix = load('services/playbackInterruptions.mts');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 const MIN = 60000;
@@ -68,7 +63,7 @@ test('nothing stored is a URL, and a bad call never throws', () => {
 });
 
 test('0190: looking at a stream on the Status page does not make it look watched, and it is named by its resolve', async () => {
-    const sessions = load('services/transcodeSession');
+    const sessions = load('services/transcodeSession.mts');
     const s = await sessions.createSession('http://p.invalid/live/u/p/1.ts', { live: true });
     s.lastAccess = Date.now() - 90000;
     assert.equal(sessions.peekSession(s.id), s);
@@ -81,11 +76,11 @@ test('0190: looking at a stream on the Status page does not make it look watched
     assert.match(status, /const session = transcodeSession\.peekSession\(summary\.id\);/);
     assert.doesNotMatch(status, /transcodeSession\.getSession\(/, 'nothing on the Status route touches a session');
     assert.match(status, /channel: options\.channelName \|\| channelNameForUrl\(summary\.url\) \|\| 'unknown',/);
-    assert.match(fs.readFileSync(path.join(sandbox, 'server/routes/playback.js'), 'utf8'), /played\.options\.channelName = channelLabel;/);
+    assert.match(fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8'), /played\.options\.channelName = channelLabel;/);
 });
 
 test('the resolve route records both ends, and Status shows it', () => {
-    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.js'), 'utf8');
+    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8');
     assert.match(route, /interruptions\.noteResolved\(\{ owner, channel: channelLabel, provider: providerLabel \}\)/);
     assert.match(route, /played\.once\('lost',[\s\S]{0,200}interruptions\.noteLost\(/);
     assert.match(fs.readFileSync(path.join(sandbox, 'server/routes/status.mts'), 'utf8'), /interruptionsSummary = memo\(\(\) => lazyRequire\('\.\.\/services\/playbackInterruptions'\)\.summary\(\)[\s\S]*interruptions: interruptionsSummary\(\)/);

@@ -4,19 +4,16 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Copy the server so its relative data paths never touch real data (same
 // approach as access.test.js; a junction so it works on Windows without admin).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-skew-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('skew');
 process.chdir(sandbox);
-const transcodeSession = require(path.join(sandbox, 'server/services/transcodeSession'));
+const transcodeSession = require(path.join(sandbox, 'server/services/transcodeSession.mts'));
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const URL_ = 'http://provider.invalid/live/u/p/1.ts';
@@ -42,7 +39,7 @@ test('it is set for a re-encoding session too, not only for copy-video', async (
 });
 
 test('the value can be tuned with PIGTV_DTS_DELTA_THRESHOLD_SEC, and nonsense falls back to 60', () => {
-    const modulePath = path.join(sandbox, 'server/services/transcodeSession');
+    const modulePath = path.join(sandbox, 'server/services/transcodeSession.mts');
     const valueWith = (env) => execFileSync(process.execPath, ['-e',
         `console.log(require(${JSON.stringify(modulePath)}).DTS_DELTA_THRESHOLD_SEC)`],
         { cwd: sandbox, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();

@@ -14,8 +14,8 @@ const path = require('node:path');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-prompt-timeout-'));
 process.chdir(scratch);
 
-const transcodeSession = require('../server/services/transcodeSession');
-const coordinator = require('../server/services/streamCoordinator');
+const transcodeSession = require('../server/services/transcodeSession.mts');
+const coordinator = require('../server/services/streamCoordinator.mts');
 
 const SETTINGS = { maxProviderStreams: 1, viewerIdleTimeoutSec: 60, recordingPromptTimeoutMin: 3 };
 let counter = 0;

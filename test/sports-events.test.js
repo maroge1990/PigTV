@@ -451,7 +451,7 @@ test('channels are ordered by quality, then health ok, then favourite, then guid
     const d = sqlite.getDb();
     const espn2 = d.prepare(`SELECT stable_id FROM playlist_items WHERE name = 'ESPN 2 HD'`).get().stable_id;
     d.prepare('INSERT INTO channel_health (source_id, channel_key, name, at, ok, watched_sec) VALUES (?, ?, ?, ?, 1, 60)').run(source.id, espn2, 'ESPN 2 HD', Date.now());
-    load('services/channelHealth').reset();
+    load('services/channelHealth.mts').reset();
     assert.deepEqual(await rugby(), ['ESPN 2 HD', 'Kayo 2 HD', 'Seven', 'ESPN']);
 
     // The viewer's favourite ESPN goes ahead of Seven for the viewer only.
@@ -919,7 +919,7 @@ test('a measured channel carries measured { label, fps }; an unmeasured one has 
 // their old order); a name never moves ahead of another, so channels[0] is the preferred name's best measured copy.
 // The old order was the name's quality tag only, and channels carried no nameKey.
 test('within a name, copies go best measured first; names keep their order; unmeasured last', () => {
-    const { bestWithinName, nameKey } = load('services/channelMeasurements');
+    const { bestWithinName, nameKey } = load('services/channelMeasurements.mts');
     assert.equal(nameKey('UK| SKY SPORTS F1 ᵁᴴᴰ'), 'uk| sky sports f1');
     assert.equal(nameKey('Sky Sports Main Event 1080p50'), 'sky sports main event');
     assert.equal(nameKey('HDTV Classics'), 'hdtv classics');
@@ -971,7 +971,7 @@ test('#348: measured quality, not the name, decides the order; quality stays the
     const d = sqlite.getDb();
     d.prepare('DELETE FROM channel_health').run();
     d.prepare('DELETE FROM favorites').run();
-    load('services/channelHealth').reset();
+    load('services/channelHealth.mts').reset();
     const keyOf = (name) => d.prepare(`SELECT source_id, COALESCE(stable_id, item_id) AS k FROM playlist_items WHERE name = ?`).get(name);
     const ins = d.prepare(`INSERT INTO channel_measurements (source_id, channel_key, height, fps, kbps, measured_at, source) VALUES (?, ?, ?, ?, 1, 1, 'audit')`);
     const measure = (name, height) => { const c = keyOf(name); ins.run(c.source_id, c.k, height, 30); };
@@ -997,7 +997,7 @@ test('#348: measured quality, not the name, decides the order; quality stays the
 // flaky, after untried ones. The old code read one such failure as health "ok", so the placeholder stayed first.
 test('#348: a blank or placeholder picture in the last 6 h sinks the channel below an untried one; an older one does not', async () => {
     const d = sqlite.getDb();
-    const health = load('services/channelHealth');
+    const health = load('services/channelHealth.mts');
     const kayo = d.prepare(`SELECT source_id, COALESCE(stable_id, item_id) AS k FROM playlist_items WHERE name = 'Kayo 2 HD'`).get();
     const blankAgo = (ms, reason = 'blank') => {
         d.prepare('DELETE FROM channel_health').run();

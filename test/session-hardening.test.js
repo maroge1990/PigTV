@@ -1,28 +1,24 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0104: how an HLS session ends, when it retries, and what it will open.
 // Sandbox copy of the server, as in hls-finite-source.test.js; ffmpeg is played by
 // node running a one-line script, as in stall-watchdog.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-hardening-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('hardening');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const transcodeSession = load('services/transcodeSession');
-const { isStreamUrl } = load('services/streamUrl');
-const { probeStream } = load('services/streamProbe');
+const transcodeSession = load('services/transcodeSession.mts');
+const { isStreamUrl } = load('services/streamUrl.mts');
+const { probeStream } = load('services/streamProbe.mts');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const URL_ = 'http://provider.invalid/live/u/p/1.ts';
@@ -139,7 +135,7 @@ test('the routes that took a URL from the caller are gone (0122): only resolve s
     // is now the one way in.
     const app = express();
     app.use(express.json());
-    app.use('/api/transcode', load('routes/transcode'));
+    app.use('/api/transcode', load('routes/transcode.mts').default);
     const server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const base = `http://127.0.0.1:${server.address().port}`;

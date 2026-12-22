@@ -15,7 +15,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const engine = load('services/recordingEngine.mts');
 const { scheduled, initSchema } = load('db/recordingsDb.mts');
 initSchema(); // the engine does this in init(), which a test has no reason to run
-const coordinator = load('services/streamCoordinator');
+const coordinator = load('services/streamCoordinator.mts');
 
 after(() => {
     process.chdir(os.tmpdir());

@@ -2,9 +2,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 // D-7 (#274): the walk a viewer's start takes through a channel's providers has one owner,
-// services/playbackStart.js, used by the play route's first pass and the relay's cold start.
+// services/playbackStart.mts, used by the play route's first pass and the relay's cold start.
 // A fake coordinator records every call, so the order of the walk is pinned here.
-const { startOnFirstFree, SKIP, STOP } = require('../server/services/playbackStart');
+const { startOnFirstFree, SKIP, STOP } = require('../server/services/playbackStart.mts');
 
 function fakeCoordinator({ busy = [], refused = [], admitThrows = null, canAdmitThrows = null } = {}) {
     const calls = [];

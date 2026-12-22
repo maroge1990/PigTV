@@ -1,3 +1,5 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
+const replaceExports = (mod, fakes) => { for (const [name, value] of Object.entries(fakes)) replaceExport(mod, name, value); };
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -17,16 +19,15 @@ fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.j
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
 
-const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const transcodeSession = load('services/transcodeSession');
-const coordinator = load('services/streamCoordinator');
+const transcodeSession = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
 const engine = load('services/recordingEngine.mts');
 // 0193: background preparation of earlier tests' recordings would run ffmpeg too (recording-prepare.test.js).
 engine._setPrepareQueue(false);
-const routing = load('services/providerRouting');
+const routing = load('services/providerRouting.mts');
 const segments = load('services/recordingSegments.mts');
 const { scheduled, recordings } = load('db/recordingsDb.mts');
 
@@ -364,15 +365,15 @@ test('#302: the time spent waiting for a shared feed before the next part is cou
     tuning.stallMs = 1500;
     tuning.stallCheckMs = 100;
     setBehaviour(url.A(101), 'stall');
-    const ingest = load('services/ingest');
+    const ingest = load('services/ingest.mts');
     const real = { enabled: ingest.enabled, subscribe: ingest.subscribe };
     try {
         const s = due();
         await until(() => captures().length === 1 && activeFor(s.id), 'recording on Strong8K');
         // From here the shared ingest is on, and its subscribe waits 3 s and then fails (a timed-out connection): the
         // part goes on without it, on its own connection, as feedFor's refusal path does.
-        ingest.enabled = () => true;
-        ingest.subscribe = async () => { await sleep(3000); throw new Error('timed out waiting for the stream'); };
+        replaceExport(ingest, 'enabled', () => true);
+        replaceExport(ingest, 'subscribe', async () => { await sleep(3000); throw new Error('timed out waiting for the stream'); });
         await until(() => captures().length === 2 && activeFor(s.id), 'continued on Trex', 15000);
         const [rec] = rowsOf(s.id);
         await until(() => fs.existsSync(path.join(rec.work_dir, 'e2', 'a000000.ts')), 'the backup writes');
@@ -382,7 +383,7 @@ test('#302: the time spent waiting for a shared feed before the next part is cou
         assert.ok(missingS >= 4.5, `the stall and the wait took their time (${missingS} s)`);
         assert.ok(Math.abs(gap.total - missingS) <= 1.5, `the note says ${gap.total} s; ${missingS.toFixed(1)} s were missing`);
     } finally {
-        Object.assign(ingest, real);
+        replaceExports(ingest, real);
     }
 });
 
@@ -624,15 +625,15 @@ test('#303: one schedule that throws while starting does not stop the others due
     const a = due();
     const b = due();
     const real = coordinator.requestForRecording;
-    coordinator.requestForRecording = (schedule, ...rest) => {
+    replaceExport(coordinator, 'requestForRecording', (schedule, ...rest) => {
         if (schedule.id === a.id) throw new Error('boom for a');
         return real.call(coordinator, schedule, ...rest);
-    };
+    });
     try {
         await engine.tick();
         await until(() => scheduled.getById(b.id).status === 'recording', 'b records in spite of a');
     } finally {
-        coordinator.requestForRecording = real;
+        replaceExport(coordinator, 'requestForRecording', real);
     }
     assert.equal(scheduled.getById(a.id).status, 'scheduled', 'a is left as it was, to be tried again');
     assert.ok(logLines.some(l => l.includes(`Schedule #${a.id}: boom for a; tried again next tick`)));
@@ -798,15 +799,15 @@ test('a restart mid-part finishes that part and keeps the earlier ones', async (
 
 /** The backup's shared feed held until the test settles it; the primary is not shared (its 502 fails as ever). */
 async function holdBackupFeed() {
-    const ingest = load('services/ingest');
+    const ingest = load('services/ingest.mts');
     const real = ingest.subscribe;
     const held = {};
-    ingest.subscribe = async ({ url: target }) => {
+    replaceExport(ingest, 'subscribe', async ({ url: target }) => {
         if (target === url.B(5001)) return new Promise(resolve => Object.assign(held, { resolve, asked: true }));
         throw Object.assign(new Error('fixture: not shared'), { ingestRefused: true });
-    };
+    });
     await db.settings.update({ sharedIngestEnabled: true });
-    held.restore = async () => { ingest.subscribe = real; await db.settings.update({ sharedIngestEnabled: false }); };
+    held.restore = async () => { replaceExport(ingest, 'subscribe', real); await db.settings.update({ sharedIngestEnabled: false }); };
     return held;
 }
 function lateFeed() {

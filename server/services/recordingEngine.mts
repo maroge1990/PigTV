@@ -763,6 +763,7 @@ async function startRecording(schedule: ScheduledRow, choice: StartChoice | null
     return start(schedule, route, choice ? choice.index : 0, {
         lease,
         mustJoin: choice ? choice.mustJoin || null : null,
+        joinId: choice ? choice.joinId ?? null : null,
         epoch: choice ? choice.epoch : undefined
     });
 }
@@ -925,7 +926,7 @@ function abandonStart(schedule: ScheduledRow, feed: Feed | null): false {
  * Check the folder, create the recording's one row and start its first epoch; false when it was not started. Segments go to appdata, so it is the appdata folder that must
  * be usable and have room; the share is only needed at the end (a share that is down now is logged, and the MP4 waits).
  */
-async function startLeased(schedule: ScheduledRow, route: Route, index: number, { lease = null, mustJoin = null, epoch }: StartOptions): Promise<boolean> {
+async function startLeased(schedule: ScheduledRow, route: Route, index: number, { lease = null, mustJoin = null, joinId = null, epoch }: StartOptions): Promise<boolean> {
     const owner: StartOwner = { lease, generation: stopAllGeneration, mustJoin, epoch };
     const settings = await getSettings();
     // A viewer that forced the stream while this start was getting ready took the lease with it:
@@ -943,8 +944,13 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
 
     const candidate = route.candidates[index]!;
     if (!startStillWanted(schedule, owner)) return false;
-    const feed = await feedFor(settings, candidate, route); // Wave 5
+    const feed = await feedFor(settings, candidate, route, schedule, joinId); // Wave 5
     if (!startStillWanted(schedule, owner)) return abandonStart(schedule, feed);
+    // Let in to join a feed that has gone since: it has no connection of its own, so the next tick asks for one.
+    if (joinId !== null && !feed) {
+        waitForSlot(schedule, 'Waiting: the connection it was going to share has closed', schedule.clash_winner ?? null);
+        return false;
+    }
     if (!joinedAsPromised(schedule, owner, feed, candidate)) return false;
     // Its row and its schedule in one write: a failure leaves neither, and the next tick starts it again.
     const create = getDb().transaction(() => {
@@ -1334,7 +1340,7 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
             console.error(`[Recordings] #${rec.id} could not continue (${why}); tried again next tick`);
         };
         try { folder = segments.nextEpoch(rec.work_dir!); } catch (err) { return notNow((err as Error).message); }
-        feed = await feedFor(settings, route!.candidates[index]!, route); // Wave 5
+        feed = await feedFor(settings, route!.candidates[index]!, route, schedule); // Wave 5
         if (!ours()) { removeEmpty(folder.dir); return abandonStart(schedule, feed); }
         if (mustJoin && !(feed && ingestKeyOf(route!.candidates[index]!) === mustJoin)) { removeEmpty(folder.dir); return notNow('the recording it joins has ended'); }
         // #302 (Codex round 1): the gap ends when the next part is spawned, after the feed is awaited (a shared

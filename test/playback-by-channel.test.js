@@ -18,12 +18,12 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
+const strategy = load('services/playbackStrategy.mts');
 const auth = load('auth');
 const db = load('db');
 const sqlite = load('db/sqlite');
 load('services/recordingEngine.mts').listActive = () => [];
-load('services/streamCoordinator').setRecordingsSource(() => []);
+load('services/streamCoordinator.mts').setRecordingsSource(() => []);
 
 const CAPS = { segmentedDelivery: true };
 const SEGMENT = Buffer.alloc(4096, 7);
@@ -52,8 +52,8 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/playback', load('routes/playback'));
-    app.use('/api/proxy', auth.streamAuth, load('routes/proxy'));
+    app.use('/api/playback', load('routes/playback.mts').default);
+    app.use('/api/proxy', auth.streamAuth, load('routes/proxy.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -78,7 +78,7 @@ async function resolve(role, body) {
 
 /** The probe's answer for an address: H.264 + AAC in HLS, which the client plays directly. */
 async function primeProbe(url) {
-    const { probeCache, analyzeProbeResult } = load('services/streamProbe');
+    const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
     const caps = { ...strategy.DEFAULT_CAPABILITIES, ...CAPS };
     const raw = { streams: [{ codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080 },
                             { codec_type: 'audio', codec_name: 'aac', profile: 'LC', channels: 2 }],
