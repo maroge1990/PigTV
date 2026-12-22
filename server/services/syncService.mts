@@ -1307,13 +1307,16 @@ class SyncService {
             // other things), which just moved - rebuild it now in the background
             // rather than leaving the first request after this sync to pay for a
             // synchronous build inline.
-            try { lazyRequire('./sportsEvents').scheduleRebuild(); } catch (e) { /* best-effort */ }
+            let listed = Promise.resolve();
+            try { listed = lazyRequire('./sportsEvents').scheduleRebuild(); } catch (e) { /* best-effort */ }
             // #57: the programme search index follows the guide that just landed (built in the background, swapped whole).
             try { programmeSearch.scheduleRebuild(); } catch (e) { /* best-effort */ }
             // R4: a recording's end follows the guide that just landed.
             try { lazyRequire('./recordingEngine').followGuide(); } catch (e) { /* best-effort */ }
-            // R5: recording rules act on the guide that just landed.
-            try { lazyRequire('./recordingRules').evaluate().catch(() => {}); } catch (e) { /* best-effort */ }
+            // R5: recording rules act on the guide that just landed: once the event list above is made from it (until then a
+            // pass reads the list before it), and in a pass of their own, never one already under way. A game first
+            // listed minutes before it starts has no later chance.
+            listed.then(() => lazyRequire('./recordingRules').evaluate({ fresh: true })).catch(() => {});
             // 0161: an EPG sync landing is also one of the three fixture-refresh triggers
             // (services/sportsFixtures.js) - a newly-synced guide may sport-recognise a league
             // for the first time, and its fixtures should not wait up to 30 minutes for it.
