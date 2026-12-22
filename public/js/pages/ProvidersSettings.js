@@ -652,7 +652,8 @@ class ProvidersSettings {
         const ordered = ProviderFormat.order(this.providers);
         const next = ordered[0].id === p.id ? ordered[1] : null;
         if (!confirm(`Delete ${p.name}? Its channels, guide and backup links are removed, with the favourites, channel numbers and scheduled recordings on its channels.`
-            + (next ? `\n\n${next.name} becomes the primary provider.` : ''))) return;
+            + (next ? `\n\n${next.name} becomes the primary provider, but nothing moves to it. To keep what has a match on ${next.name}, cancel, `
+                + `move ${next.name} to the top, and delete ${p.name} once ${next.name} has synced.` : ''))) return;
         button.disabled = true;
         try {
             await API.sources.delete(p.id);

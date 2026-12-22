@@ -329,6 +329,21 @@ test('Providers: making a backup the primary first shows what of the lineup carr
     assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', null), /belong to the current primary's channels/, 'no report: the general wording');
 });
 
+// Deleting the primary makes the next provider the primary, and nothing on the old one's channels moves to it: only a
+// change of the order carries the lineup (#15). The question said the next one takes over, and no more.
+test('Providers: deleting the primary says to put another provider first to keep what is on its channels', async () => {
+    const asked = [];
+    const { context, requests } = harness({});
+    context.confirm = (m) => { asked.push(m); return false; };
+    const panel = new context.ProvidersSettings();
+    panel.providers = [{ id: 1, role: 'primary', name: 'Strong8K' }, { id: 4, role: 'backup', priority: 1, name: 'Dream4K' }];
+    await panel.remove(panel.providers[0], {});
+    assert.match(asked[0], /nothing moves to it\. To keep what has a match on Dream4K, cancel, move Dream4K to the top, and delete Strong8K once Dream4K has synced\./);
+    await panel.remove(panel.providers[1], {});
+    assert.doesNotMatch(asked[1], /primary/, 'a backup is deleted without it');
+    assert.equal(requests.length, 0, 'declined: nothing is sent');
+});
+
 test('link helpers: status badges, decision buttons, paging, filters', () => {
     const { L } = harness();
     assert.deepEqual(plain(['auto', 'approved', 'manual', 'pending', 'rejected', 'broken', 'x'].map(L.badgeClass)), ['ok', 'ok', 'ok', 'warn', 'bad', 'bad', 'none']);
