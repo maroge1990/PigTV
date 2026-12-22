@@ -104,3 +104,21 @@ test('a real overlap inside the guide window (floor) is still held hard', async 
     assert.deepEqual((await listed({ maxConcurrentRecordings: 2, maxProviderStreams: 2 })).get(stored.id).beatenBy, [winner.id], 'the stored hold');
     for (const r of [winner, clash, stored]) scheduled.setStatus(r.id, 'cancelled');
 });
+
+// Codex on the one window (S4): Settings can hold a default as text, and the schedule then was never due.
+test('padding is a number once it is saved, and an older row kept as text is made one at the next start', () => {
+    const recordingsDb = load('db/recordingsDb.mts'), d = sqlite.getDb(), at = Date.now() + 4 * MIN;
+    const make = (pre, post) => scheduled.create({ title: 'Text', description: null, source_id: A.id, channel_item_id: 'pos_2', channel_stable_id: 'fl', channel_name: 'Fox League', channel_logo: null,
+        program_start: at, program_end: at + HOUR, pre_buffer_min: pre, post_buffer_min: post, created_by: null, created_at: Date.now() });
+    const windowed = (s) => guideEnd.recordingWindow(s), right = { startsAt: at - 5 * MIN, floor: at + HOUR + 7 * MIN, stopsAt: at + HOUR + 7 * MIN };
+    const s = make('5 minutes', '7');
+    assert.deepEqual([s.pre_buffer_min, s.post_buffer_min], [5, 7]);
+    assert.deepEqual(windowed(s), right);
+    const old = make(0, 0);
+    d.prepare("UPDATE scheduled_recordings SET pre_buffer_min = '5 minutes', post_buffer_min = '7 min' WHERE id = ?").run(old.id);
+    assert.equal(typeof scheduled.getById(old.id).pre_buffer_min, 'string');
+    recordingsDb.__resetInitForTests();
+    recordingsDb.initSchema();
+    assert.deepEqual(windowed(scheduled.getById(old.id)), right);
+    for (const x of [s, old]) d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(x.id);
+});

@@ -86,7 +86,7 @@ const { recordingWindow } = recordingWindowModule;
 /** An opaque owner key (ownerKey): `user:<id>` or `device:<id>`; null when the caller is not identified. */
 export type Owner = string | null | undefined;
 export type ProviderId = number | string | null | undefined;
-/** 'primary', or a backup's source id. */
+/** 'primary', or the source id of a backup (or of another main provider). */
 export type Pool = 'primary' | number;
 type Purpose = 'viewer' | 'recording' | 'standby' | 'warm';
 type SomeSettings = Partial<Settings>;
@@ -105,6 +105,8 @@ export interface Lease {
     reclaimed: boolean;
     /** What reads the provider on this lease now, before a session exists (beginReading), else null. */
     reading: { abort: AbortController; ended: Promise<void>; feedKey: string | null } | null;
+    /** A starting recording's, while a viewer who may take it is being let in (admitViewer): over once that is decided. */
+    contested?: Promise<void> | null;
 }
 /** A read under way on a lease: stop when `signal` aborts, and say `done` once nothing is open any more. */
 export interface LeaseReading { signal: AbortSignal; done: () => void }
@@ -130,7 +132,7 @@ export interface Conflict {
 }
 export interface Verdict {
     allowed: boolean; release: Release[]; joining?: boolean;
-    /** Not let in, because whoever asked left (ViewerRequest.cancelled). */
+    /** Not let in, because whoever asked left (ViewerRequest.cancelled) or its connection was given to someone else meanwhile. */
     cancelled?: boolean;
     /** The feed a joining viewer was let in for (ingest id; null: a recording names it but it is not open now, so there is nothing to join yet). It holds no lease, so it reads that feed or asks again. */
     joinId?: number | null; conflict?: Conflict; sacrificed?: (number | string | null)[]; closeIngests?: string[]; lease?: Lease;
@@ -147,6 +149,7 @@ interface Prompt { issuedAt: number; dueSince: number | null; declinedAt: number
 interface Directory {
     multi: boolean; primary: Source | null; backups: Map<Pool, Source>; poolOf?: Map<number, Pool>; merged?: Map<Pool, Source[]>;
 }
+/** `ordered`: every provider but the primary, in the order they claim an account. */
 interface DirectoryRows { list: Source[]; multi: boolean; primary: Source | null; backups: Map<Pool, Source>; ordered: readonly Source[] }
 
 // A session that has not asked for a segment in this long is assumed dead.
@@ -584,7 +587,7 @@ const LEGACY_DIRECTORY: Directory = Object.freeze({ multi: false, primary: null,
  * Anything unreadable is today's single pool: a coordinator failure must not be what
  * stops playback. The legacy fallback is never cached.
  */
-let builtRows: DirectoryRows | null = null;   // { list, multi, primary, backups, ordered }: what the rows alone decide
+let builtRows: DirectoryRows | null = null;   // what the rows alone decide
 let builtDir: { list: Source[]; keys: string; dir: Directory } | null = null;    // { list, keys, dir }: the directory, for that list and those account keys
 
 function directoryRows(list: Source[]): DirectoryRows {
@@ -594,7 +597,9 @@ function directoryRows(list: Source[]): DirectoryRows {
     const multi = [...backups.values()].some(src => src.enabled !== false);
     const primaries = all.filter(src => src.role !== 'backup');
     const primary = primaries.find(src => src.enabled !== false) || primaries[0] || null;
-    const ordered = Object.freeze([...backups.values()].sort((x, y) => Number(x.id) - Number(y.id)));
+    // #484: another main provider (disabled, its bookings still record) is an account of its own, before the backups in order.
+    const byId = (x: Source, y: Source) => Number(x.id) - Number(y.id);
+    const ordered = Object.freeze([...primaries.filter(src => src !== primary).sort(byId), ...[...backups.values()].sort(byId)]);
     builtRows = { list, multi, primary, backups, ordered };
     return builtRows;
 }
@@ -605,17 +610,17 @@ function providerDirectory(): Directory {
         const list = db.sources.listParsed();
         const { multi, primary, backups, ordered } = directoryRows(list);
         if (!multi) return LEGACY_DIRECTORY;
-        // 0181: a backup that is the primary's account (or an earlier backup's) counts in that pool.
+        // 0181: a provider that is the primary's account (or an earlier one's) counts in that pool.
         const primaryKey = primary ? accountKeyFor(primary) : null;
-        const backupKeys = ordered.map(b => accountKeyFor(b));
-        const keys = [primaryKey, ...backupKeys].join('\n');
+        const otherKeys = ordered.map(src => accountKeyFor(src));
+        const keys = [primaryKey, ...otherKeys].join('\n');
         if (builtDir && builtDir.list === list && builtDir.keys === keys) return builtDir.dir;
-        const poolOf = new Map<number, Pool>();       // backup id -> the pool it counts in
-        const merged = new Map<Pool, Source[]>();       // pool -> the backups folded into it
+        const poolOf = new Map<number, Pool>();       // provider id (not the primary's) -> the pool it counts in
+        const merged = new Map<Pool, Source[]>();       // pool -> the providers folded into it
         const firstOfKey = new Map<string, Pool>();   // account key -> the pool that owns it
         if (primaryKey) firstOfKey.set(primaryKey, PRIMARY_POOL);
         ordered.forEach((b, i) => {
-            const key = backupKeys[i];
+            const key = otherKeys[i];
             const owner = key && firstOfKey.has(key) ? firstOfKey.get(key)! : Number(b.id);
             if (key && !firstOfKey.has(key)) firstOfKey.set(key, owner);
             poolOf.set(Number(b.id), owner);
@@ -634,17 +639,16 @@ function providerDirectory(): Directory {
     }
 }
 
-/** The pool a providerId counts in: a backup's own id, else the primary's pool. */
 /** Wave 5: the pool (provider account) a provider's connections count in, as the ingest keys them. */
 function poolOf(providerId: ProviderId): Pool {
     return poolKey(providerId, providerDirectory());
 }
 
+/** The pool a providerId counts in: its own id, or that of the provider whose account it shares; the primary's (and an unknown one's) is 'primary'. */
 function poolKey(providerId: ProviderId, dir: Directory): Pool {
     if (!dir.multi || providerId === null || providerId === undefined) return PRIMARY_POOL;
     const id = Number(providerId);
-    if (!dir.backups.has(id)) return PRIMARY_POOL;
-    return dir.poolOf && dir.poolOf.has(id) ? dir.poolOf.get(id)! : id;
+    return dir.poolOf?.get(id) ?? PRIMARY_POOL;
 }
 
 /** A recording's provider: the one it was started on, else its schedule's source. */
@@ -748,7 +752,7 @@ function poolProviderId(pool: Pool, dir: Directory): number | null {
  *   No backup configured (today's setup): `settings.maxProviderStreams`, default 1,
  *     exactly as before - the account's max_connections and a manual override are
  *     not consulted, so nothing changes until a backup is added.
- *   A backup: its account's max_connections, else 1 (providerAccounts.effectiveLimit).
+ *   A backup, or another main provider (#484): its account's max_connections, else 1 (providerAccounts.effectiveLimit).
  *   The primary, with backups configured: the larger of its account's max_connections
  *     (or 1) and `settings.maxProviderStreams`, so an admin who had raised the legacy
  *     setting above 1 does not lose connections by adding a backup.
@@ -759,14 +763,18 @@ function providerLimit(providerId: ProviderId, settings: SomeSettings = {}, dir:
     const account = (id: number) => { try { return accounts.getAccount(id); } catch (e) { return null; } };
     const pool = poolKey(providerId, dir);
     // 0181: sources that are one account are one pool, limited by the lowest of them
-    // (enabled ones; a disabled duplicate only when nothing else is left).
+    // (enabled ones; a disabled duplicate, the pool's owner too, only when nothing else is left).
     const sharers = (dir.merged && dir.merged.get(pool)) || [];
     const lowestShared = (own: number) => {
         const live = sharers.filter(src => src.enabled !== false);
         return Math.min(own, ...(live.length ? live : sharers).map(src => accounts.effectiveLimit(src, account(src.id))));
     };
-    if (pool !== PRIMARY_POOL) return lowestShared(accounts.effectiveLimit(dir.backups.get(pool), account(pool)));
     const primary = dir.primary;
+    if (sharers.some(src => src.enabled !== false)) {
+        const owner = pool === PRIMARY_POOL ? primary : db.sources.listParsed().find(src => Number(src.id) === pool);
+        if (owner?.enabled === false) return lowestShared(Infinity);
+    }
+    if (pool !== PRIMARY_POOL) return lowestShared(accounts.effectiveLimit(dir.backups.get(pool), account(pool)));
     if (!primary) return legacy;
     return lowestShared(Math.max(accounts.effectiveLimit(primary, account(primary.id)), legacy));
 }
@@ -1303,6 +1311,38 @@ function canAdmitWithoutDisturbing({ providerId = undefined, owner = null, setti
 const ADMIT_TRIES = 3;
 
 /**
+ * The recordings a viewer takes the place of that had not started when that was decided. #519: called once the viewers in
+ * the way are gone, so a recording keeps its place when the viewer it is for leaves meanwhile. Its engine waits for that
+ * (takeoverDecided) before it opens or captures anything, then finds its lease gone and waits its turn; a feed it had
+ * opened by then is closed with the rest (`closeIngests`).
+ */
+function giveUpStarting(verdict: Verdict): void {
+    const ids = new Set((verdict.sacrificed || []).map(Number));
+    if (!ids.size) return;
+    const feeds = recordingsNow().filter(r => ids.has(Number(r.id)) && r.ingestKey).map(r => r.ingestKey!);
+    if (feeds.length) verdict.closeIngests = [...new Set([...(verdict.closeIngests || []), ...feeds])];
+    for (const l of leases.values()) if (l.purpose === 'recording' && ids.has(l.scheduleId!) && !isBound(l)) releaseLease(l);
+}
+
+/** Once no viewer is being let in who may take this starting recording's connection: whether it still has it is then settled. */
+async function takeoverDecided(lease: Lease | null | undefined): Promise<void> {
+    while (lease?.contested) await lease.contested;
+}
+
+/** The starting recordings a viewer may take the place of are held (takeoverDecided) until the returned function is called. */
+function contest(verdict: Verdict): () => void {
+    const ids = new Set((verdict.sacrificed || []).map(Number));
+    let decided = () => {};
+    const over = new Promise<void>(resolve => { decided = resolve; });
+    for (const l of ids.size ? leases.values() : []) {
+        if (l.purpose !== 'recording' || !ids.has(l.scheduleId!) || isBound(l)) continue;
+        const mine: Promise<void> = Promise.all([l.contested, over]).then(() => { if (l.contested === mine) l.contested = null; });
+        l.contested = mine;
+    }
+    return decided;
+}
+
+/**
  * requestForViewer, plus actually stopping whatever it says must go. Streams
  * are released before the caller starts its own, so the provider never sees
  * two connections from us at once.
@@ -1324,38 +1364,47 @@ async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
         const adoptsWarmLease = opts.adopt && activeStreams().some(s => s.id === opts.adopt && s.warm
             && samePool(s.providerId, opts.providerId));
         if (!adoptsWarmLease && !verdict.joining) verdict.lease = takeLease(opts.providerId, 'viewer', { owner: opts.owner, relay: opts.relay || null });
-        // A recording that was admitted but has not started yet, and is forced out: it must not
-        // start after all (its engine checks the lease), and its count goes with it.
-        for (const id of verdict.sacrificed || []) {
-            for (const l of leases.values()) if (l.purpose === 'recording' && l.scheduleId === Number(id) && !isBound(l)) releaseLease(l);
-        }
+        // #520: this viewer's own connection may be given to someone else while the ones before it are ended: nothing more
+        // goes for it then, as when it left.
+        let lost = false;
+        const gone = (): boolean => {
+            if (verdict.lease && !leaseAlive(verdict.lease)) lost = true;
+            return lost || opts.cancelled?.() === true;
+        };
         const causes = new Map(verdict.release.map(r => [r.stream, r.cause]));
-        const freed = await releasedFor(verdict.lease, [...causes.keys()], {
-            giveUpRecordings: (verdict.sacrificed || []).length > 0,
-            cancelled: opts.cancelled,
-            before: (stream) => {
-                console.log(`[Coordinator] Releasing ${stream.id} (${causes.get(stream)}, ${idleText(stream)}) to admit a new viewer`);
-                // Before the release, while the owner is still known. Everything
-                // admitViewer releases is released to admit somebody else - including
-                // a stream picked for being idle, because a client paused longer than
-                // the idle timeout is exactly the one that would otherwise resume,
-                // fail, recover, and take the connection straight back.
-                //
-                // The releases that must NOT leave a note do not come through here:
-                // an explicit DELETE goes to transcodeSession.removeSession, the idle
-                // sweep and the stall watchdog end sessions on their own, and a
-                // recording reclaims streams via requestForRecording.
-                // A warm session or a lease is not a stream anybody could be told was taken over.
-                if (stream.type !== 'ingest' && !stream.warm && !stream.lease) noteReplaced(stream);
-            },
-            // A shared feed's viewers one by one: one who is spared after all was not taken over.
-            member: (viewer) => { if (!viewer.warm) noteReplaced(viewer); }
-        });
-        verdict.release = [...released, ...verdict.release];
-        if (freed) return verdict;
-        if (opts.cancelled?.()) return left();
-        released.push(...verdict.release.slice(released.length));
-        console.log('[Coordinator] No connection came free (a recording keeps the feed); the viewer is asked about again');
+        const decided = contest(verdict);
+        try {
+            const freed = await releasedFor(verdict.lease, [...causes.keys()], {
+                giveUpRecordings: (verdict.sacrificed || []).length > 0,
+                cancelled: gone,
+                before: (stream) => {
+                    console.log(`[Coordinator] Releasing ${stream.id} (${causes.get(stream)}, ${idleText(stream)}) to admit a new viewer`);
+                    // Before the release, while the owner is still known. Everything
+                    // admitViewer releases is released to admit somebody else - including
+                    // a stream picked for being idle, because a client paused longer than
+                    // the idle timeout is exactly the one that would otherwise resume,
+                    // fail, recover, and take the connection straight back.
+                    //
+                    // The releases that must NOT leave a note do not come through here:
+                    // an explicit DELETE goes to transcodeSession.removeSession, the idle
+                    // sweep and the stall watchdog end sessions on their own, and a
+                    // recording reclaims streams via requestForRecording.
+                    // A warm session or a lease is not a stream anybody could be told was taken over.
+                    if (stream.type !== 'ingest' && !stream.warm && !stream.lease) noteReplaced(stream);
+                },
+                // A shared feed's viewers one by one: one who is spared after all was not taken over.
+                member: (viewer) => { if (!viewer.warm) noteReplaced(viewer); }
+            });
+            verdict.release = [...released, ...verdict.release];
+            if (freed && !gone()) {
+                try { giveUpStarting(verdict); } catch (err) { if (verdict.lease) releaseLease(verdict.lease); throw err; }
+                return verdict;
+            }
+            if (freed && verdict.lease) releaseLease(verdict.lease);
+            if (lost || opts.cancelled?.()) return left();
+            released.push(...verdict.release.slice(released.length));
+            console.log('[Coordinator] No connection came free (a recording keeps the feed); the viewer is asked about again');
+        } finally { decided(); }
     }
     const last = released.at(-1)!.stream;
     return { allowed: false, release: [], conflict: { type: 'viewer-in-progress', streamId: last.id, lastActiveSec: 0,
@@ -1380,6 +1429,7 @@ export {
     releaseUnbound,
     convertLease,
     leaseAlive,
+    takeoverDecided,
     beginReading,
     listLeases,
     LEASE_TTL_MS,

@@ -40,7 +40,7 @@ import crypto from 'crypto';
 import path from 'path';
 import { Worker } from 'worker_threads';
 import { monitorEventLoopDelay } from 'perf_hooks';
-import { NUMBER_JOIN, VISIBLE_SQL, CHANNEL_KEY_SQL, disabledProviders } from './channelNumbers.mts';
+import { NUMBER_JOIN, VISIBLE_SQL, CHANNEL_KEY_SQL, unlistedProviders } from './channelNumbers.mts';
 import * as channelHealth from './channelHealth.mts';
 import * as epgMapping from './epgMapping.mts';
 import * as sportCategories from './sportCategories.mts';
@@ -266,9 +266,18 @@ function compileFollow(keywords: readonly string[], rosters: ReadonlyMap<string,
 
 // Inferring a league needs stronger evidence than matching a known fixture. A city is shared
 // across sports, and a subset match (Sydney inside Sydney FC) is not a team identity.
-// #82 (FR-18): nicknames football codes share (NRL and NFL; AFL and NFL): a title of two of them names no league.
-const SHARED_NICKNAMES = new Set(['panthers', 'broncos', 'cowboys', 'titans', 'raiders', 'dolphins', 'lions', 'eagles', 'giants', 'saints']);
-const sharedNickname: (side: Pair[number]) => boolean = side => side.tokens.length === 1 && SHARED_NICKNAMES.has(side.tokens[0]!);
+// #82 (FR-18), #524: the nicknames two sports share. A title of two that the same two sports share names no league, whether
+// or not the other sport's roster is stored ("Panthers v Broncos": NRL or NFL). With one of them, the other side tells.
+const SHARED_NICKNAMES = [
+    ['panthers', 'broncos', 'cowboys', 'titans', 'raiders', 'dolphins', 'eagles', 'bears'], // NFL and NRL
+    ['lions', 'eagles', 'giants', 'saints'], // NFL and AFL
+    ['cardinals', 'giants'], // NFL and MLB
+    ['panthers', 'jets'], // NFL and NHL
+    ['panthers', 'sharks'], // NRL and NHL
+    ['tigers', 'giants'], // AFL and MLB
+    ['bulldogs', 'eagles', 'tigers'] // AFL and NRL
+].map(names => new Set(names));
+const sharedPairing = (pair: Pair): boolean => SHARED_NICKNAMES.some(names => pair.every(side => side.tokens.length === 1 && names.has(side.tokens[0]!)));
 // #24: a title that names a competition says which one it is, even one PigTV does not know.
 const OTHER_COMPETITION_RE = /\b(?:eredivisie|la ?liga|serie a|bundesliga|ligue 1|mls|a-?league|scottish premiership|carabao cup|league cup|copa|constellation cup)\b/i;
 // #24, #154: a round number with two bare codes ("Round 21 CAR v BRI": AFL's Carlton v Brisbane) is too weak to infer a
@@ -436,7 +445,7 @@ function classify({ title, categories = [], sportChannel = false, channelName = 
     // checked against every stored roster, followed or not; the one league it infers must be followed.
     if (!titleLeague && !OTHER_COMPETITION_RE.test(text) && follow.rosters?.size) {
         const pair = sportsClassify.parseMatchup(text);
-        if (pair && !pair.some(sharedNickname) && !(ROUND_RE.test(text) && pair.every(bareCode))) {
+        if (pair && !sharedPairing(pair) && !(ROUND_RE.test(text) && pair.every(bareCode))) {
             const matches: string[] = [];
             const possible = new Set<string>();
             const keys = pair.map(rosterSideKey);
@@ -809,8 +818,8 @@ function buildKeyFor(now: number) {
     return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}|${providersOff()}|${officialGames.revision()}` };
 }
 
-/** Which providers are switched off, as one string: a list built with another set shows channels it must not, or lacks some. */
-const providersOff = (): string => disabledProviders(getDb()).join(',');
+/** Which providers' channels are in no list (switched off, or a backup), as one string: a list built with another set shows channels it must not, or lacks some. */
+const providersOff = (): string => unlistedProviders(getDb()).join(',');
 
 /** The numbers for the Status page: stats, plus how long the served result has been out of date. */
 function status() {
@@ -1022,10 +1031,10 @@ function cachedEvents(now: number, decorateChannels?: Decorate): Promise<Built> 
     return currentBuild(now);
 }
 
-/** Whether every provider that is off now was off in this build: it may lack a provider's channels, but shows none it must not. */
+/** Whether no channel of this build is on a provider that is in no list now: it may lack a provider's channels, but shows none it must not. */
 function hidesAllOff(built: Built): boolean {
-    const then = new Set((built.off ?? '').split(','));
-    return disabledProviders(getDb()).every(id => then.has(String(id)));
+    const off = new Set(unlistedProviders(getDb()));
+    return !built.events.some(ev => (ev.channels || []).some(ch => off.has(Number(ch.sourceId))));
 }
 
 /** A build made with the providers that are on when it is answered: one switched while it ran means building again. */

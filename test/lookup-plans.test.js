@@ -67,3 +67,13 @@ test('where a starred channel sits now is an exact match too', () => {
     assert.equal(seen.length, 1);
     assert.deepEqual(wholeList(seen[0]), [], seen[0]);
 });
+
+test('#518: whether a channel\'s category is hidden is an exact match, with or without statistics, in every channel list', () => {
+    const { VISIBLE_SQL } = load('services/channelNumbers.mts');
+    const d = sqlite.getDb();
+    const category = () => d.prepare(`EXPLAIN QUERY PLAN SELECT p.id FROM playlist_items p WHERE ${VISIBLE_SQL}`).all().map(r => r.detail).filter(s => /^(SCAN|SEARCH) c\b/.test(s));
+    const exact = (steps, when) => { assert.equal(steps.length, 1, when); assert.match(steps[0], /source_id=\? AND type=\? AND category_id=\?/, when); };
+    exact(category(), 'no statistics');
+    d.exec('ANALYZE');
+    try { exact(category(), 'with statistics'); } finally { d.exec('DROP TABLE IF EXISTS sqlite_stat4'); d.exec('DELETE FROM sqlite_stat1'); d.exec('ANALYZE sqlite_schema'); }
+});

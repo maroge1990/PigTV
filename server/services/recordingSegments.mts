@@ -84,7 +84,11 @@ const isFull = (err: unknown): boolean => isDiskFull(err) || FULL.test(String((e
 const finishHeld: Map<number, { at: number; until: number; why: string }> = new Map();
 const FULL_RETRY_MS = 5 * 60 * 1000; // after a remux or copy that ran into the end of the disk
 const fullWait = (err: unknown): number => ((err as { checked?: boolean }).checked ? 0 : FULL_RETRY_MS);
+/** Files on the share a call that never answered may still write, and whose recording each is (goesOnceSettled): they take room until it has ended. */
+const unsettled: Map<string, number> = new Map();
 function holdFinish(id: number, why: string, waitMs = 0): void {
+    // #522: said plainly, or it looks like a share that only needs clearing.
+    if ([...unsettled.values()].includes(id)) why += ', and an earlier copy of it stays there until a call the recordings folder never answered has ended';
     if (finishHeld.get(id)?.why !== why) console.warn(`[Recordings] #${id} waits to be finished: ${why}; its pieces are kept, and it is tried again`);
     finishHeld.set(id, { at: Date.now(), until: Date.now() + waitMs, why });
 }
@@ -203,7 +207,7 @@ async function joinSegments(rec: RecordingRow, dir: string, first: string, alt: 
     const partial = owners.partialFor(path.join(dir, first));
     made(partial); // 0270: named to its writer before it exists
     try {
-        await copyToShare(partial, segmentFiles(rec), signal, until);
+        await copyToShare(rec.id, partial, segmentFiles(rec), signal, until);
         return await publishNoReplace(partial, dir, first, alt, rec.id);
     } catch (err) {
         if (!(err as ShareError).keepPartial && !unresponsive(err)) await removeMade(partial);
@@ -212,11 +216,12 @@ async function joinSegments(rec: RecordingRow, dir: string, first: string, alt: 
 }
 
 /** A call the share did not answer may still write `partial`: it is held until that can no longer happen, then removed. One never sent stays journalled. */
-function goesOnceSettled(partial: string, err: ShareError, until: Until): void {
+function goesOnceSettled(id: number, partial: string, err: ShareError, until: Until): void {
     if (err.sent === false) return;
     owners.hold(partial);
+    unsettled.set(partial, id);
     until((err.settled || new Promise(() => {})).then(async () => {
-        try { await removeMade(partial); } finally { owners.release(partial); }
+        try { await removeMade(partial); } finally { owners.release(partial); unsettled.delete(partial); }
     }));
 }
 
@@ -226,11 +231,11 @@ function goesOnceSettled(partial: string, err: ShareError, until: Until): void {
  * (`until`), with the partial held so no take-back removes it meanwhile (a deletion waits for it). Then the partial goes:
  * its name is this attempt's alone, never used by a later one; one the share does not let go of stays journalled.
  */
-async function copyToShare(partial: string, sources: string[], signal: AbortSignal | null, until: Until): Promise<{ size: number }> {
+async function copyToShare(id: number, partial: string, sources: string[], signal: AbortSignal | null, until: Until): Promise<{ size: number }> {
     try {
         return await shareFs.copyInto(partial, sources, { signal });
     } catch (err) {
-        if (unresponsive(err)) goesOnceSettled(partial, err as ShareError, until);
+        if (unresponsive(err)) goesOnceSettled(id, partial, err as ShareError, until);
         throw err;
     }
 }
@@ -417,7 +422,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
             return { target: published, size, keep };
         } catch (err) {
             // A stall keeps it (taken back by the next attempt); any other failure removes it before the writer ends.
-            if ((err as ShareError).hidingStereo) goesOnceSettled(partial, err as ShareError, until);
+            if ((err as ShareError).hidingStereo) goesOnceSettled(rec.id, partial, err as ShareError, until);
             else if (!(err as ShareError).keepPartial && !unresponsive(err)) await removeMade(partial);
             throw err;
         }
@@ -535,7 +540,7 @@ async function moveNow(rec: RecordingRow): Promise<void> {
                 made(partial);
                 let t: string;
                 try {
-                    await copyToShare(partial, [source], signal, until);
+                    await copyToShare(rec.id, partial, [source], signal, until);
                     const copied = await ioFor(partial).stat(partial); // #287
                     if (!copied || copied.size !== fs.statSync(source).size) throw new Error('the copy is not the same size');
                     t = await publishNoReplace(partial, dir, `${name}.mp4`, n => `${name} (${n}).mp4`, rec.id); // F1

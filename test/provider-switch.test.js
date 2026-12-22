@@ -905,6 +905,28 @@ test('an airing set to record on both providers is one booking after the move, a
     assert.deepEqual(q('SELECT schedule_id AS id FROM recording_rule_hits WHERE rule_id = 41'), [{ id: twin }]);
 });
 
+test('two bookings of one airing made one by the move: what a viewer chose or changed on either is still kept from the rules', async () => {
+    const { scheduled } = load('db/recordingsDb.mts');
+    for (const kept of ['chosen', 'changed', 'neither']) {
+        const { primary, backup } = await lineup([['s100', '9100']]);
+        const d = sqlite.getDb();
+        const [{ start, end, id }] = q('SELECT id, program_start AS start, program_end AS end FROM scheduled_recordings');
+        d.prepare('UPDATE scheduled_recordings SET rule_id = 41').run();
+        const twin = d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, status, created_at, rule_id)
+            VALUES ('A booking', ?, 'pos_1', 's9100', 'First', ?, ?, 'scheduled', 1, 42)`).run(backup.id, start, end).lastInsertRowid;
+        const made = d.prepare('INSERT OR REPLACE INTO schedule_rule_made (schedule_id, rule_id, changed) VALUES (?, ?, ?)');
+        made.run(id, 41, kept === 'changed' ? 1 : 0);
+        made.run(twin, 42, 0);
+        if (kept === 'chosen') { d.prepare('UPDATE scheduled_recordings SET chosen_at = 7 WHERE id = ?').run(id); d.prepare('UPDATE scheduled_recordings SET chosen_at = 5 WHERE id = ?').run(twin); }
+        await putFirst(backup);
+        await replaced(primary.id);
+        assert.deepEqual(q('SELECT id FROM scheduled_recordings'), [{ id: twin }]);
+        assert.equal(scheduled.isKept(twin), kept !== 'neither', kept);
+        assert.equal(scheduled.getById(twin).chosen_at, kept === 'chosen' ? 7 : null, 'the later choice');
+        await clean();
+    }
+});
+
 test('what a series rule booked is not booked again after the move: cancelled by hand, or recording already', async () => {
     for (const status of ['cancelled', 'recording']) {
         const { primary, backup } = await lineup([['s101', '9101']]);
