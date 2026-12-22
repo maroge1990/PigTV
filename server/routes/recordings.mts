@@ -8,6 +8,7 @@ import * as thumbs from '../services/recordingThumbs.mts'; // #378: scrubbing pr
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as segments from '../services/recordingSegments.mts';
 import { isUnresponsive, answerMoved, serveWithRangeSupport, serveDownload, httpDate, entityTags, sendChecked } from '../services/recordingFileServe.mts';
+import { recordingSendLog } from '../services/recordingSendLog.mts';
 import { listedLogo } from '../services/logoCache.mts';
 import * as transcodeSession from '../services/transcodeSession.mts';
 import transcode from './transcode.mts';
@@ -49,7 +50,7 @@ const moved = (rec: RecordingRow): boolean => { const now = recordingsDb.getById
 async function fileThere(p: string): Promise<boolean> { return Boolean(await segments.ioFor(p).stat(p)); }
 
 // Stream a recording for playback, with HTTP Range support for seeking
-router.get('/:id/stream', async (req, res) => {
+router.get('/:id/stream', recordingSendLog, async (req, res) => {
     thumbs.foreground(); // #378: a completion preview run gives way at once (never waited for)
     try {
         const rec = recordingsDb.getById(parseInt(req.params.id));
@@ -82,8 +83,8 @@ router.get('/:id/stream', async (req, res) => {
 // has the URL cached doesn't need a resolve round-trip on every play.
 // #514: stereo.mp4 is the same file for a browser, which cannot play Dolby: its hidden stereo copy in the Dolby track's
 // place. An address of its own, so no cache or range ever joins the two. /:id/playback?audio=1 says when there is one.
-router.get('/:id/media.mp4', (req, res) => sendMp4(req, res));
-router.get('/:id/stereo.mp4', (req, res) => sendMp4(req, res, { stereo: true }));
+router.get('/:id/media.mp4', recordingSendLog, (req, res) => sendMp4(req, res));
+router.get('/:id/stereo.mp4', recordingSendLog, (req, res) => sendMp4(req, res, { stereo: true }));
 
 async function sendMp4(req: Request, res: Response, { stereo = false } = {}): Promise<unknown> {
     thumbs.foreground(); // #378: a completion preview run gives way at once (never waited for)
@@ -157,7 +158,7 @@ router.get('/:id/live/:epoch/:file', async (req, res) => {
 });
 
 // Download a recording
-router.get('/:id/download', async (req, res) => {
+router.get('/:id/download', recordingSendLog, async (req, res) => {
     try {
         const rec = recordingsDb.getById(parseInt(req.params.id));
         if (!rec || !rec.file_path) {
@@ -448,6 +449,7 @@ router.get('/:id/playback', async (req, res) => {
             res.set('Retry-After', '3');
             return res.status(202).json({ status: 'preparing', retryAfterSec: 3 });
         }
+        console.log(`[Recordings] #${rec.id} is ready to play`); // #542: one line a play (a client polls until this answer), before any request for its file
         res.json({
             url: `/api/recordings/${rec.id}/media.mp4`,
             container: 'mp4',

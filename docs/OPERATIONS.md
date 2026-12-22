@@ -142,6 +142,11 @@ The log carries one `slow request: <METHOD> <route pattern> <status> <ms> ms <by
 at least `PIGTV_SLOW_REQUEST_MS` (default 1000; `0` turns it off). It names the route pattern, never the URL, query or ids;
 streams, HLS and recording media (`EXCLUDED_ROUTES` in `server/services/slowRequestLog.mts`) are slow by design and never logged.
 
+A recording has lines of its own (`services/recordingSendLog.mts`, #542): `[Recordings] #216 is ready to play` for each play, then
+nothing while its file is sent normally. `media.mp4 of #216: …` names a first byte that took 3 s or more, a player that left with
+nothing sent, a 503, or an answer the server cut, with the reason. No such line after a play that never started: the server began
+sending the file in time, so look at the player or the network first (a pause in the read shorter than 20 s is not logged).
+
 ## Backup
 
 ```
