@@ -196,6 +196,29 @@ test('MLB: only the days ahead, and a time it marks as not set is not followed',
     assert.equal(start(1), old + DAY);
 });
 
+// Found on the real lists, 22 Dec 2026
+test('a time a whole round shares in a list that marks none unset is no time, where ESPN has none', async () => {
+    const at = NOW + 5 * DAY, round = n => Array.from({ length: n }, (_, i) => nba(i + 1, at, i ? `Home ${i}` : 'Boston Celtics', i ? `Away ${i}` : 'Utah Jazz'));
+    for (const [n, moved] of [[5, false], [4, true]]) {
+        sqlite.getDb().exec('DELETE FROM sport_games; DELETE FROM sport_backup_games; DELETE FROM sport_backup_reads');
+        espn(1, 'NBA', at + 12 * H, 'Boston Celtics', 'Utah Jazz', { settled: false });
+        await look(25, { nba: round(n) }, { silent: ['NBA'], listed: [listing(at + 75 * MIN)] });
+        assert.deepEqual([start(1), official.game('espn:x:1').startKnown], moved ? [at, true] : [at + 12 * H, false], `${n} games`);
+    }
+});
+
+test('MLB: a series with no times at ESPN is paired by the day in the United States; a doubleheader is not', async () => {
+    const midnight = Math.floor(NOW / DAY) * DAY + 5 * DAY + 5 * H; // midnight or 1 am in New York
+    const mlb = (...games) => ({ dates: [{ games: games.map(([gamePk, when]) => ({ gamePk, gameDate: iso(when), status: { startTimeTBD: false }, teams: { home: { team: { name: 'Boston Celtics' } }, away: { team: { name: 'Utah Jazz' } } } })) }] });
+    const pairs = () => sqlite.getDb().prepare('SELECT espn_id FROM sport_backup_games ORDER BY start').all().map(r => r.espn_id && r.espn_id.slice(-1));
+    for (const d of [0, 1, 2]) espn(d, 'MLB', midnight + d * DAY, 'Boston Celtics', 'Utah Jazz', { settled: false });
+    await look(0, { mlb: mlb(...[0, 1, 2].map(d => [d + 1, midnight + d * DAY + 18 * H])) }, { leagues: ['MLB'] });
+    assert.deepEqual(pairs(), ['0', '1', '2']);
+    sqlite.getDb().exec('DELETE FROM sport_backup_games; DELETE FROM sport_backup_reads');
+    await look(0, { mlb: mlb([1, midnight + 13 * H], [2, midnight + 18 * H]) }, { leagues: ['MLB'] });
+    assert.deepEqual(pairs(), [null, null]);
+});
+
 test('a club the list calls by its short name is ESPN\'s', async () => {
     espn(1, 'EPL', NOW + 5 * DAY, 'Nottingham Forest', 'Arsenal');
     await look(0, { epl: [nba(1, NOW + 5 * DAY, "Nott'm Forest", 'Arsenal')] }, { leagues: ['EPL'] });

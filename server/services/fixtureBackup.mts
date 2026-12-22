@@ -37,6 +37,11 @@ const KEEP_MS = 8 * DAY;
 /** MLB's terms allow individual, non-bulk use: only the days a rule can record are read. */
 const MLB_DAYS = 10;
 
+/** These lists mark a time that is not set. In another, so many games at one time are taken for that where ESPN has none either (the NFL's last week: all at midnight UTC). */
+const MARKS_UNSET = new Set(['AFL', 'MLB']), STAND_IN_GAMES = 5;
+/** The day in the United States: a baseball series is the same sides day after day, often with no times yet. */
+const usDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+
 /** One game of a list. `settled` false: the list itself says the time is not set. */
 interface Listed { key: string; home: string; away: string; start: number; settled: boolean }
 interface Row extends Omit<Listed, 'settled'> { league: string; settled: number; seen_asked: number; agreed: number | null; espn_id: string | null; read_at: number }
@@ -121,7 +126,7 @@ function isOf(game: officialGames.OfficialGame, row: Pick<Row, 'home' | 'away' |
 }
 
 /**
- * Pair a list's games with ESPN's, for good: first those at the same time, then the only one left of its sides on either
+ * Pair a list's games with ESPN's, for good: first those at the same time (baseball: then on the same day), then the only one left of its sides on either
  * side within PAIR_MS. Anything else (a doubleheader the lists time differently) is left alone. Then note which agree.
  */
 function pair(db: Db, league: string, now: number): void {
@@ -136,10 +141,15 @@ function pair(db: Db, league: string, now: number): void {
     }
     const fits = open.map(row => ({ row, games: held.filter(h => !taken.has(h.game.id) && Math.abs(h.game.start - row.start) <= PAIR_MS && isOf(h.game, row)) }));
     const take = (row: Row, id: string): void => { row.espn_id = id; taken.add(id); };
-    for (const { row, games } of fits) {
-        const at = games.filter(h => !taken.has(h.game.id) && same(h.game.start, row.start));
-        if (at.length === 1) take(row, at[0]!.game.id);
-    }
+    const matching = (is: (a: number, b: number) => boolean): void => {
+        for (const { row, games } of fits) {
+            if (row.espn_id) continue;
+            const at = games.filter(h => !taken.has(h.game.id) && is(h.game.start, row.start));
+            if (at.length === 1 && !fits.some(o => o.row !== row && !o.row.espn_id && o.games.includes(at[0]!) && is(at[0]!.game.start, o.row.start))) take(row, at[0]!.game.id);
+        }
+    };
+    matching(same);
+    if (league === 'MLB') matching((a, b) => usDay.format(a) === usDay.format(b));
     for (const { row, games } of fits) {
         const left = row.espn_id ? [] : games.filter(h => !taken.has(h.game.id));
         if (left.length === 1 && !fits.some(o => o.row !== row && !o.row.espn_id && o.games.includes(left[0]!))) take(row, left[0]!.game.id);
@@ -166,11 +176,13 @@ function keep(db: Db, league: string, games: Listed[], asked: number, now: numbe
 function movedIn(db: Db, leagues: string[], now: number): { row: Row; held: officialGames.Held }[] {
     return leagues.flatMap(league => {
         const byId = new Map(officialGames.held(db, league).map(h => [h.game.id, h]));
+        const at = db.prepare<[string, number], { n: number }>('SELECT COUNT(*) AS n FROM sport_backup_games WHERE league = ? AND start = ?');
+        const isSet = (row: Row): boolean => MARKS_UNSET.has(league) || at.get(league, row.start)!.n < STAND_IN_GAMES;
         return db.prepare<[string, number], Row>('SELECT * FROM sport_backup_games WHERE league = ? AND settled = 1 AND espn_id IS NOT NULL AND start > ?').all(league, now)
             .flatMap(row => { const held = byId.get(row.espn_id!); return held ? [{ row, held }] : []; })
             .filter(({ row, held: { game, asked, seenAt } }) => row.seen_asked > asked && now - seenAt >= SILENT_MS
                 && (game.state === 'scheduled' || game.state === 'unknown') && game.start > now && Math.abs(row.start - game.start) <= MOVE_MS
-                && (game.startKnown ? row.agreed !== null && same(row.agreed, game.start) && !same(row.start, game.start) : true));
+                && (game.startKnown ? row.agreed !== null && same(row.agreed, game.start) && !same(row.start, game.start) : isSet(row)));
     });
 }
 
