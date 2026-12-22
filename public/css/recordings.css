@@ -51,7 +51,7 @@
 
 /* Buttons in a card; "⋯" opens UI.menu */
 .rec-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-sm); }
-.rec-actions .btn, .rec-form .btn { min-height: 40px; font-size: var(--text-sm); white-space: nowrap; justify-content: center; }
+.rec-actions .btn { min-height: 40px; font-size: var(--text-sm); white-space: nowrap; justify-content: center; }
 .rec-actions .btn-more { width: 40px; padding: 0; font-size: var(--text-lg); line-height: 1; }
 
 /* Recorded: search, sort and select above the cards (#62) */
@@ -114,17 +114,12 @@
   padding: var(--space-md) 0; border-top: 1px solid var(--color-border); }
 .rec-row:first-child { padding-top: 0; border-top: 0; }
 .rec-row:last-child { padding-bottom: 0; }
-#recording-rules-list:not(:empty) { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: 1px solid var(--color-border); }
 
-/* The add-rule form */
-.rec-form label { display: block; margin-bottom: var(--space-sm); font-weight: 600; }
-.rec-form-row { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+/* A field (search, sort), and a line of help */
 .rec-input { flex: 1 1 240px; min-width: 0; min-height: 44px; padding: var(--space-sm) var(--space-md); font: inherit; font-size: var(--text-md);
   color: var(--color-text-primary); background: var(--color-bg-primary); border: 1px solid var(--color-control-border); border-radius: var(--radius-md); }
 .rec-input::placeholder { color: var(--color-text-secondary); }
-.rec-form .btn { min-height: 44px; }
-.rec-hint { margin: var(--space-sm) 0 0; font-size: var(--text-sm); color: var(--color-text-secondary); }
-.rec-hint:empty { display: none; }
+.rec-hint { margin: 0; font-size: var(--text-sm); color: var(--color-text-secondary); }
 
 /* Nothing recorded, or nothing could be loaded: the small pig mark, the words, one button */
 .state-block.rec-empty { padding: var(--space-xl) var(--space-lg); gap: var(--space-sm); background: none; border: 0; }
@@ -157,14 +152,13 @@
   .rec-two { gap: var(--space-md); margin-bottom: var(--space-md); }
   .rec-grid, .rec-strip { grid-template-columns: minmax(0, 1fr); }
   .rec-tile .rec-art { aspect-ratio: 21 / 9; }
-  .rec-actions .btn, .rec-form .btn, .rec-chip-foot .rec-actions .btn { min-height: 44px; }
+  .rec-actions .btn, .rec-chip-foot .rec-actions .btn { min-height: 44px; }
   .rec-actions .btn-more { flex: 0 0 44px; width: 44px; }
   .rec-row { grid-template-columns: minmax(0, 1fr); align-items: start; }
   .rec-row > .rec-actions, .rec-chip-foot .rec-actions { justify-content: stretch; flex-wrap: nowrap; }
   .rec-row > .rec-actions .btn, .rec-chip-foot .rec-actions .btn { flex: 1; }
   .rec-chip-foot { flex-direction: column; align-items: stretch; }
   .rec-chip-foot > .rec-tag { align-self: flex-start; }
-  .rec-form .btn { flex: 1 1 100%; }
   .state-block.rec-empty { padding: var(--space-lg) var(--space-sm); }
   .state-block.rec-empty .state-block-action { width: 100%; }
 }
