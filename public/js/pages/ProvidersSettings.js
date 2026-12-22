@@ -765,6 +765,9 @@ ProvidersSettings.promotionText = (next, first, r) => {
     }
     const carried = ProvidersSettings.carriedText(r);
     if (carried) lines.push(carried);
+    const waiting = [['favourite', r.waiting?.favourites], ['series rule', r.waiting?.seriesRules], ['scheduled recording', r.waiting?.schedules]]
+        .filter(([, count]) => count).map(([what, count]) => `${n(count)} ${what}${count === 1 ? '' : 's'}`);
+    if (waiting.length) lines.push(`Still waiting on an earlier provider to move to ${first}, and not matched on ${next}: ${waiting.join(', ')}. They stay where they are.`);
     if (r.listingUnknown) lines.push(`${next} has not synced since this update, so a few of these may turn out not to be in its channel list.`);
     return lines.join('\n');
 };

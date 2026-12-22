@@ -330,6 +330,7 @@ test('Providers: making a backup the primary first shows what of the lineup carr
     assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', { ...report, visibility: 'own', seriesRules: { total: 1, carried: 1 } }), /A series rule on a channel you hid there waits until you show it/);
     assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', null), /belong to the current primary's channels/, 'no report: the general wording');
     assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', { ...report, shown: { total: 5, carried: 0 } }), /No channel on Dream4K is matched yet, so all of its channels are shown/);
+    assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', { ...report, waiting: { favourites: 1, seriesRules: 2, schedules: 0 } }), /to move to Strong8K, and not matched on Dream4K: 1 favourite, 2 series rules\. They stay where they are/);
 });
 
 // Deleting the primary makes the next provider the primary, and nothing on the old one's channels moves to it: only a

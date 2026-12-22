@@ -65,5 +65,5 @@ test('a provider that became a backup keeps no guide', async () => {
     assert.equal(liveGuide(73), 1, 'another provider\'s guide is untouched');
     await syncService.dropGuide(72); // nothing left: a no-op
     const source = fs.readFileSync(path.join(sandbox, 'server/services/syncService.mts'), 'utf8');
-    assert.match(source, /async syncBackup\([^)]*\) \{[^}]*?if \(others\) await this\.dropGuide\(source\.id\);/);
+    assert.match(source, /async syncBackup\([^)]*\) \{[^}]*?if \(this\.primaryGuideIsIn\(\)\) await this\.dropGuide\(source\.id\);/);
 });

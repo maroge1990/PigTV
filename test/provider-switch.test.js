@@ -610,6 +610,29 @@ test('an older version that changed the primary itself: coming forward asks for 
     assert.equal(waiting(), null);
 });
 
+test('an edit on an older version drops the change asked for before the roll back; one made here does not', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const later = () => new Promise(r => setTimeout(r, 5)); // another millisecond for updated_at
+    const asked = [primary.id, backup.id], real = sync.syncSource;
+    sync.syncSource = async () => {}; // each edit starts one
+    try { await stopped(async () => {
+        await putFirst(backup); await later();
+        assert.equal((await api('PUT', `/api/sources/${backup.id}`, { name: 'Renamed' })).status, 200); await later();
+        assert.deepEqual(waiting(), asked, 'renamed');
+        for (const id of [primary.id, primary.id]) { assert.equal((await api('POST', `/api/sources/${id}/toggle`)).status, 200); await later(); }
+        assert.deepEqual(waiting(), asked, 'disabled and enabled');
+        const c = await third(); await later();
+        await api('PUT', '/api/sources/order', { ids: [backup.id, c.id, primary.id] }); await later();
+        assert.deepEqual(waiting(), asked, 'reordered');
+        await api('DELETE', `/api/sources/${c.id}`); await later();
+        assert.deepEqual(waiting(), asked, 'another one deleted');
+    }); } finally { sync.syncSource = real; }
+    await db.sources.update(backup.id, { username: 'changed there' }); // as an older version writes it
+    assert.equal(waiting(), null);
+    await sync.syncSource(backup.id);
+    assert.equal(promotion.currentPrimary(), primary.id);
+});
+
 test('a star whose channel is missing from the first import stays on the old provider, also when another is put first', async () => {
     const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
     const c = await third();
@@ -1118,4 +1141,131 @@ test('a series rule whose channel is hidden on the new primary waits until it is
     flag(0);
     await sync.syncSource(backup.id);
     assert.deepEqual([ruleOn(), q('SELECT * FROM lineup_left')], [[{ s: backup.id, k: 's9101' }], []]);
+});
+
+// ---- the independent review: a change of primary is made alone, and the guides change in one write
+
+test('while a sync of every source runs, the change waits its turn, and the links are made after it', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    const slow = holding('/p.m3u'), real = sync._links;
+    let relinks = 0;
+    sync._links = () => ({ ...real.call(sync), relinkAll: async () => { relinks++; } });
+    try {
+        const batch = sync.syncAll();
+        await slow.reached; // the old primary is being read
+        const put = putFirst(backup);
+        await put;
+        await new Promise(r => setTimeout(r, 300));
+        assert.equal(promotion.currentPrimary(), primary.id, 'not while the old one is being read');
+        slow.release();
+        await batch;
+        await replaced(primary.id);
+        assert.ok(!sync._relinkDeferred, 'nothing waits for a sync that has ended');
+        const before = relinks;
+        await sync.syncSource(backup.id);
+        assert.ok(relinks > before, 'a later relink runs');
+    } finally { sync._links = real; }
+    assert.deepEqual([stars(backup.id), q('SELECT source_id AS s FROM scheduled_recordings')], [['s9100'], [{ s: backup.id }]]);
+});
+
+test('no other source syncs from the reading of the new primary to the change', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    await stopped(() => putFirst(backup));
+    const slow = holding('/b.m3u');
+    const coming = stopped(() => sync.syncSource(backup.id));
+    await slow.reached;
+    const real = sync._fetchFeed, asked = [];
+    sync._fetchFeed = (o) => { asked.push([o.sourceId, promotion.currentPrimary()]); return real.call(sync, o); };
+    try {
+        const old = sync.syncSource(primary.id);
+        await new Promise(r => setTimeout(r, 200));
+        assert.deepEqual(asked, [], 'the old one waits');
+        slow.release();
+        await Promise.all([coming, old]);
+        assert.ok(asked.filter(([id]) => id === primary.id).every(([, main]) => main === backup.id));
+    } finally { sync._fetchFeed = real; }
+    assert.deepEqual([promotion.currentPrimary(), stars(backup.id)], [backup.id, ['s9100']]);
+});
+
+test('the old guide leaves in the write that puts the new one on screen, also when that one is read only at a later try', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    const guide = await db.sources.create({ type: 'epg', name: 'Guide', url: `${providerBase}/b.xml` });
+    await sync.syncSource(guide.id); // a guide of its own, which says nothing of the primary's
+    await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` });
+    await sync.syncSource(primary.id);
+    await db.sources.update(backup.id, { epgUrl: `${providerBase}/none.xml` });
+    const shows = () => q(`SELECT DISTINCT source_id AS s FROM epg_live WHERE source_id <> ? ORDER BY s`, guide.id).map(r => r.s);
+    await putFirst(backup);
+    await replaced(primary.id);
+    assert.deepEqual(shows(), [primary.id], 'the new one cannot be read: the old one stays');
+    await db.sources.update(backup.id, { epgUrl: `${providerBase}/b.xml` });
+    // The guides on screen at each step of the import.
+    const seen = [], purge = sync.purgeEpgRows;
+    sync.purgeEpgRows = function (id, ...rest) { seen.push(shows()); return purge.call(this, id, ...rest); };
+    try { await stopped(() => sync.syncSource(backup.id)); } finally { sync.purgeEpgRows = purge; }
+    assert.ok(seen.every(s => s.length === 1), `never both, never none: ${JSON.stringify(seen)}`);
+    assert.deepEqual([shows(), q('SELECT COUNT(*) AS n FROM epg_programs WHERE source_id = ?', primary.id)[0].n], [[backup.id], 0]);
+});
+
+test('a matching step that fails holds the change: it is not the same as nothing matched', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const real = sync._links, fails = async () => { throw new Error('disk full'); };
+    await stopped(() => putFirst(backup));
+    sync._links = () => ({ ...real.call(sync), relinkAll: fails, relinkSource: fails });
+    sqlite.getDb().prepare('DELETE FROM channel_links').run();
+    sqlite.getDb().prepare(`UPDATE provider_switch SET promised = '{}'`).run(); // never read before it was put first
+    try { await sync.syncSource(backup.id); } finally { sync._links = real; }
+    assert.deepEqual([promotion.currentPrimary(), stars(primary.id), waiting()], [primary.id, ['s100'], [primary.id, backup.id]]);
+    assert.match(q(`SELECT error FROM sync_status WHERE source_id = ? AND type = 'all'`, backup.id)[0].error, /could not be matched/);
+    link(primary.id, 's100', backup.id, '9100');
+    await sync.syncSource(backup.id);
+    assert.deepEqual([promotion.currentPrimary(), stars(backup.id)], [backup.id, ['s9100']]);
+});
+
+test('what still waits for one primary goes on to the next where its channel is matched, and is counted in the question where not', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101'], ['s102', '9102']]);
+    const d = sqlite.getDb(), c = await third();
+    await sync.syncSource(c.id);
+    // The star's place is taken on the first one; the rule's channel is not in its list.
+    spare = list(entry(9100, 'First', 'Intl'), entry(9200, 'Something else', 'Other'));
+    for (const pos of ['pos_0', 'pos_1', 'pos_2', 'pos_3']) d.prepare(`INSERT INTO favorites (user_id, source_id, item_id, item_type, stable_id) VALUES (?, ?, ?, 'channel', ?)`).run(admin.id, backup.id, pos, `s77${pos.at(-1)}`);
+    await stopped(() => putFirst(backup));
+    await takesOver(backup, primary);
+    assert.deepEqual([stars(backup.id).includes('s9100'), q('SELECT source_id AS s FROM recording_rules')], [false, [{ s: primary.id }]]);
+    spare = null;
+    const { body } = await api('GET', `/api/sources/${c.id}/promotion-preview`);
+    assert.deepEqual(body.waiting, { favourites: 1, seriesRules: 1, schedules: 0 }, 'nothing of it is matched on the third');
+    d.prepare('DELETE FROM channel_links WHERE primary_source_id = ?').run(backup.id);
+    link(backup.id, 's9100', c.id, '9100');
+    assert.deepEqual((await api('GET', `/api/sources/${c.id}/promotion-preview`)).body.waiting, { favourites: 0, seriesRules: 1, schedules: 0 });
+    await stopped(() => putFirst(c));
+    await takesOver(c, backup);
+    assert.deepEqual([stars(c.id), q('SELECT source_id AS s FROM recording_rules')], [['s9100'], [{ s: primary.id }]]);
+});
+
+test('the change is made in one short step with 20,000 channels', { skip: process.env.PIGTV_SKIP_PERF === '1' && 'speed budgets are off' }, async () => {
+    const { primary, backup } = await lineup([]);
+    const d = sqlite.getDb(), CHANNELS = 20000, MATCHED = 3000;
+    d.transaction(() => {
+        const item = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id) VALUES (?, ?, ?, 'live', ?, ?, 0, ?, ?)`);
+        const listedThere = d.prepare(`INSERT INTO backup_channels (source_id, stream_id, name, listed) VALUES (?, ?, ?, 1)`);
+        const match = d.prepare('INSERT INTO epg_mappings (source_id, channel_key, tvg_id, updated_at) VALUES (?, ?, ?, 1)');
+        for (let i = 0; i < CHANNELS; i++) {
+            item.run(`${primary.id}:x${i}`, primary.id, `x${i}`, `Old ${i}`, `g${i % 200}`, i, `s${50000 + i}`);
+            item.run(`${backup.id}:x${i}`, backup.id, `x${i}`, `New ${i}`, `g${i % 200}`, i, `s${90000 + i}`);
+            if (i >= MATCHED) continue;
+            listedThere.run(backup.id, String(90000 + i), `New ${i}`);
+            link(primary.id, `s${50000 + i}`, backup.id, String(90000 + i));
+            if (i < 1000) match.run(primary.id, `s${50000 + i}`, 'B.uk');
+            if (i < 300) d.prepare(`INSERT INTO recording_rules (kind, match, source_id, channel_item_id, channel_stable_id, channel_name, created_at) VALUES ('series', 'x', ?, 'x', ?, 'x', 1)`).run(primary.id, `s${50000 + i}`);
+        }
+    })();
+    load('services/channelNumbers.mts').refreshChannelNumbers();
+    promotion.request([backup.id, primary.id]);
+    const took = (work) => { const t = performance.now(); work(); return performance.now() - t; };
+    const change = took(() => assert.equal(promotion.arrived(d, backup.id).switched, true));
+    const mirror = Math.min(...[1, 2, 3].map(() => took(() => epgMapping.mirror())));
+    const list = took(() => assert.ok(epgMapping.listMappings().length >= 1000));
+    if (process.env.SHOW) process.stderr.write(`change ${change} mirror ${mirror} list ${list}\n`);
+    assert.ok(change < 1000 && mirror < 100 && list < 500, `change ${Math.round(change)} ms, guide matches ${Math.round(mirror)} ms, their list ${Math.round(list)} ms`);
 });

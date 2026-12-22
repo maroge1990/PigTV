@@ -264,7 +264,7 @@ function applyOrder(ids: number[]): ReturnType<typeof providerPromotion.request>
 function saveOrder(ids: number[]) {
     const places = ids.map((id, i) => ({ id, role: i === 0 ? 'primary' : 'backup', priority: i === 0 ? null : i }));
     const now = new Map(sources.listParsed().map(s => [s.id, s]));
-    if (places.some(p => now.get(p.id)!.role !== p.role || (now.get(p.id)!.priority ?? null) !== p.priority)) sources.setOrder(places);
+    if (places.some(p => now.get(p.id)!.role !== p.role || (now.get(p.id)!.priority ?? null) !== p.priority)) providerPromotion.keeping(() => sources.setOrder(places));
 }
 
 /** Primary first, then the backups by priority (empty last), then id. */
@@ -347,13 +347,13 @@ router.put('/:id', async (req, res) => {
             others: (await sources.getAll()).filter(o => o.id !== existing.id), hasStreams
         });
         if (checked.error) return res.status(400).json({ error: checked.error });
-        const updated = await sources.update(req.params.id, {
+        const updated = await providerPromotion.keeping(() => sources.update(req.params.id, {
             name: name || existing.name,
             url: url || existing.url,
             username: username !== undefined ? username : existing.username,
             password: password !== undefined ? password : existing.password,
             ...checked.fields
-        });
+        }));
         // Trigger Sync (if critical fields changed? safely just trigger it). 0172: except when the
         // request only touched the failover order; that changes nothing a sync reads, and a
         // backup's sync is a big one.
@@ -426,7 +426,7 @@ router.delete('/:id', async (req, res) => {
 // Toggle source enabled/disabled
 router.post('/:id/toggle', async (req, res) => {
     try {
-        const updated = await sources.toggleEnabled(req.params.id);
+        const updated = await providerPromotion.keeping(() => sources.toggleEnabled(req.params.id));
         if (!updated) {
             return res.status(404).json({ error: 'Source not found' });
         }
