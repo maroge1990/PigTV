@@ -361,6 +361,10 @@ function initSchema() {
             WHERE sport_game_id IS NULL AND scheduled_id IS NOT NULL`);
     } catch (e) { /* not there yet: the next open fills it */ }
 
+    // Padding is a number everywhere: SQLite keeps a text it cannot read whole ("5 minutes", from an older Settings value), which
+    // its own sums took as 5 and the server's as not a number, so that recording never started.
+    for (const col of ['pre_buffer_min', 'post_buffer_min']) db.exec(`UPDATE scheduled_recordings SET ${col} = CAST(${col} AS NUMERIC) WHERE typeof(${col}) = 'text'`);
+
     // Pending schedules only: a completed or cancelled one never resolves again,
     // and rewriting history would be dishonest about what was recorded.
     try {
@@ -397,7 +401,7 @@ const scheduled = {
                  program_start, program_end, pre_buffer_min, post_buffer_min, status, created_by, created_at,
                  channel_stable_id, guide_id, rule_id)
             VALUES (@title, @description, @source_id, @channel_item_id, @channel_name, @channel_logo,
-                    @program_start, @program_end, @pre_buffer_min, @post_buffer_min, 'scheduled', @created_by, @created_at,
+                    @program_start, @program_end, CAST(@pre_buffer_min AS NUMERIC), CAST(@post_buffer_min AS NUMERIC), 'scheduled', @created_by, @created_at,
                     @channel_stable_id, @guide_id, @rule_id)
         `);
         // Resolved by the caller, which knows how to read the composite id the web
