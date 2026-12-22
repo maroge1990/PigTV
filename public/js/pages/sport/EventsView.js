@@ -2,7 +2,7 @@
  * Golf, tennis, UFC, IndyCar and NASCAR (C-V).
  * One part of SportView (pages/SportView.js), added to it; index.html loads it after that file.
  */
-Object.assign(SportView, (() => {
+const SportViewEventsView = (() => {
     const {
         evHiddenNote, e, star, when, surname, sameDay, game, railHtml, ICON, dayClock, label, sportLeagues, hero, banner, leagueItems, heroButtons,
         card, lower, shapeOf, serverChips, rowTime, hiddenCard, tableHtml, dot, NO_SCORES, recOf, weekday, strongestRec, windowOf, pickRows, xrow,
@@ -322,4 +322,5 @@ Object.assign(SportView, (() => {
     return {
         evFollowed, evFocus, golfHtml, tennisHtml, fightHtml, raceHtml, eventsPage, eventsModel
     };
-})());
+})();
+Object.assign(SportView, SportViewEventsView);

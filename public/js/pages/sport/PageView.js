@@ -2,7 +2,7 @@
  * Round 50: which page a league gets, the page of a league without its own, and the page in its state.
  * One part of SportView (pages/SportView.js), added to it; index.html loads it after that file.
  */
-Object.assign(SportView, (() => {
+const SportViewPageView = (() => {
     const {
         shapeOf, leagueGames, cardItem, windowOf, roundChip, sameDay, pickRows, SLOTS, xrow, allRow, label, countsLine, countOf, rowCols, emptyLine,
         NO_SCORES, f1Model, cricketModel, eventsModel, nflFixture, leagueFixture, fixtureModel, skeletonLoading, cantReach, staleNote, fullList,
@@ -55,4 +55,5 @@ Object.assign(SportView, (() => {
     return {
         gamesModel, pageModel, sportSkeleton
     };
-})());
+})();
+Object.assign(SportView, SportViewPageView);

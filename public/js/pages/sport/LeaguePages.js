@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(SportsPage.prototype, {
+/** @satisfies {ThisType<SportsPage>} */
+const SportsPageLeaguePages = {
     /**
      * The league whose own page is shown: the route's; on a wide window a sport page's chosen (or opening) league too,
      * embedded under the banner as on iPad (#326). A phone's sport page links the league page instead.
@@ -118,9 +119,11 @@ Object.assign(SportsPage.prototype, {
         this.render();
         this.loadLeague();
     }
-});
+};
+Object.assign(SportsPage.prototype, SportsPageLeaguePages);
 
-Object.assign(SportsPage, {
+/** @satisfies {ThisType<typeof SportsPage>} */
+const SportsPageLeaguePagesStatics = {
     /** The period a league or NFL page asks for: the chosen one its answer does not hold, when the answer has periods. */
     periodToAsk(key, lp, choice) {
         const a = lp && lp.answer, round = choice && choice.round;
@@ -128,7 +131,8 @@ Object.assign(SportsPage, {
         const held = [...(a.rounds || []).map(r => String(r.key)), ...(a.weeks || []).flatMap(w => [String(w.number), ...(w.key != null ? [String(w.key)] : [])])];
         return held.includes(String(round)) ? null : String(round);
     }
-});
+};
+Object.assign(SportsPage, SportsPageLeaguePagesStatics);
 
 /** The league pages built so far (#323 steps 3-5); a league whose page is not here shows no "Rounds and standings ›". */
 SportsPage.PAGES = ['league', 'nfl', 'f1', 'cricket', 'events'];

@@ -2,7 +2,7 @@
  * #323: Sport's front page, on a computer and on a phone: sections, following, rows and More sports.
  * One part of SportView (pages/SportView.js), added to it; index.html loads it after that file.
  */
-Object.assign(SportView, (() => {
+const SportViewHomeView = (() => {
     const {
         followKey, followTrailing, badge, e, ICON, headerLine, label, railGames, card, alsoInYourSports, alsoLine, game, hero, NO_HERO, sportOf,
         banner, backdrop, heroButtons, sections, showsLive, unique, terminal, dot, sportTitle, xrow, cardItem, nextStart, emptyLine,
@@ -235,4 +235,5 @@ Object.assign(SportView, (() => {
         followItems, railHtml, frontDesktop, prioritySections, moreSports, NOTHING_ON, nothingOn, frontSection, moreTiles, row, rowHtml, phoneCard,
         gameCard, position, dots, frontPhone, front, isEmpty
     };
-})());
+})();
+Object.assign(SportView, SportViewHomeView);

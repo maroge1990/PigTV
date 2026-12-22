@@ -2,7 +2,7 @@
  * A league's page (C-T, C-Q): rounds, fixtures and standings; football, NFL and every fixture league.
  * One part of SportView (pages/SportView.js), added to it; index.html loads it after that file.
  */
-Object.assign(SportView, (() => {
+const SportViewFixtureView = (() => {
     const {
         lower, logo, twoSided, badge, e, star, dot, when, moreButton, ICON, leagueGames, nothingSoon, label, card, leagueContent, placeholder,
         staleNote, terminal, recOf, loserOf, rowTime, weekday, strongestRec, REC_RANK, hiddenCard, sideTable, shapeOf, windowOf, countOf,
@@ -395,4 +395,5 @@ Object.assign(SportView, (() => {
         standingsHtml, fixturePage, leagueWords, gamesGrid, leagueGamesHtml, embeddedLeague, leaguePage, fixtureItem, roundChip, chipLabel,
         serverChips, fixtureModel
     };
-})());
+})();
+Object.assign(SportView, SportViewFixtureView);

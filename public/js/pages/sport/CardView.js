@@ -2,7 +2,7 @@
  * #323: the game card, the banner and its hero, and the placeholders shaped like them.
  * One part of SportView (pages/SportView.js), added to it; index.html loads it after that file.
  */
-Object.assign(SportView, (() => {
+const SportViewCardView = (() => {
     const {
         underWay, game, terminal, e, showsLive, twoSided, scores, cardStars, badge, star, startLine, isNextRound, kickerWord, dot, cardClock,
         statusWord, channelHtml, channelLine, actionLabel, logo, ICON, action, event, sportTitle
@@ -172,4 +172,5 @@ Object.assign(SportView, (() => {
         followKey, followsGoneLive, holdsHero, resolveHero, heroFollowIndex, fastRefresh, bar, placeholder, recordMark, moreButton, card, banner,
         heroButtons, backdrop
     };
-})());
+})();
+Object.assign(SportView, SportViewCardView);

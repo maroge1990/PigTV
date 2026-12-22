@@ -2,7 +2,7 @@
  * Round 50: the one skeleton every sport page is drawn in: title row, period strip, rows, tables, full lists and page states.
  * One part of SportView (pages/SportView.js), added to it; index.html loads it after that file.
  */
-Object.assign(SportView, (() => {
+const SportViewSkeletonView = (() => {
     const {
         ICON, e, sameDay, lowClock, weekday, star, dot, channelHtml, moreButton, sportLeagues, label, sportTitle, staleNote, bar, showsLive, terminal,
         twoSided, scores, followedSides, splitScore, badge, leagueBadge, cardClock, capitalized, statusWord, channelLine
@@ -250,4 +250,5 @@ Object.assign(SportView, (() => {
         hiddenCard, emptyLine, tableHtml, sideTable, stripHtml, windowOf, titleRow, skeleton, fullList, skeletonLoading, cantReach, NO_SCORES,
         offSeasonLine, cardItem
     };
-})());
+})();
+Object.assign(SportView, SportViewSkeletonView);

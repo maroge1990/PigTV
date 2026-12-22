@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(SportsPage.prototype, {
+/** @satisfies {ThisType<SportsPage>} */
+const SportsPageGameMenu = {
     // ---------- the game's menu: Apple's record menu (SportRecordMenu / ProgrammeMenu) ----------
 
     /**
@@ -191,6 +192,7 @@ Object.assign(SportsPage.prototype, {
             if (Date.now() - heldAt < SportsPage.HOLD_MS && e.target?.closest?.('[data-hold]') && !e.target?.closest?.('.qchip')) { e.stopImmediatePropagation?.(); e.preventDefault?.(); }
         }, true);
     }
-});
+};
+Object.assign(SportsPage.prototype, SportsPageGameMenu);
 
 SportsPage.HOLD_MS = 500; // D-65: touch and hold, as iOS's long press

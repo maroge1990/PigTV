@@ -2,7 +2,7 @@
  * #323: a sport's page: its leagues and their games.
  * One part of SportView (pages/SportView.js), added to it; index.html loads it after that file.
  */
-Object.assign(SportView, (() => {
+const SportViewSportPageView = (() => {
     const {
         unique, sportOf, railGames, game, showsLive, sportLeagues, when, label, leagueBadge, terminal, isNextRound, sameDay, e, rowHtml, staleNote,
         scoresNote, hero, banner, backdrop, heroButtons, gameCard, dots
@@ -140,4 +140,5 @@ Object.assign(SportView, (() => {
         sportGames, leagueGames, sportHero, openingLeague, leagueItems, leagueGroups, leagueCards, EVENT_LEAGUES, leagueContent, moreTitle,
         nothingSoon, groupsHtml, sportPage
     };
-})());
+})();
+Object.assign(SportView, SportViewSportPageView);

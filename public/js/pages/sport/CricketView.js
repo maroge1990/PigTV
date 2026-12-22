@@ -2,7 +2,7 @@
  * Cricket's page (C-S).
  * One part of SportView (pages/SportView.js), added to it; index.html loads it after that file.
  */
-Object.assign(SportView, (() => {
+const SportViewCricketView = (() => {
     const {
         lower, label, countdown, when, cardOf, e, action, event, followsTeam, badge, star, ICON, surname, leagueGames, gamesGrid, shapeOf,
         serverChips, REC_RANK, dot, rowTime, recDot, recOf, game, pickRows, xrow, allRow, rowCols, emptyLine, NO_SCORES
@@ -228,4 +228,5 @@ Object.assign(SportView, (() => {
     return {
         cricketLeagueOf, innings, scoreboard, cricketPill, seriesResult, cricketGame, cricketPage, cricketModel
     };
-})());
+})();
+Object.assign(SportView, SportViewCricketView);

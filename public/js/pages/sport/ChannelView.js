@@ -2,7 +2,7 @@
  * #323, D-65: the channel pickers' words and markup: one row per channel name, one chip per quality.
  * One part of SportView (pages/SportView.js), added to it; index.html loads it after that file.
  */
-Object.assign(SportView, (() => {
+const SportViewChannelView = (() => {
     const {
         e
     } = SportView;
@@ -64,4 +64,5 @@ Object.assign(SportView, (() => {
     return {
         qualityOf, baseName, channelGroups, qualityBadge, copyBadge
     };
-})());
+})();
+Object.assign(SportView, SportViewChannelView);

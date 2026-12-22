@@ -49,7 +49,7 @@ const SportFollowModel = {
      * list has and no other chosen league's does (D-41: removed with it, after a warning). A league whose names are not
      * known yet (`namesOf` null) is never taken to lack a team.
      */
-    removeLeague(state, sport, league, namesOf = () => null) {
+    removeLeague(state, sport, league, namesOf = /** @type {(league: any) => any} */ (() => null)) {
         const s = state.sports.find(x => x.sport === sport);
         if (!s || !s.leagues.includes(league)) return { state, orphans: [] };
         if (s.leagues.length === 1) return { state, orphans: [], error: 'A sport needs at least one league: remove the sport instead.' };

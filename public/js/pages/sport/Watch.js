@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(SportsPage.prototype, {
+/** @satisfies {ThisType<SportsPage>} */
+const SportsPageWatch = {
     /**
      * A card pressed (#345): Watch while its channel airs it (checked now, not when drawn); a game not started, or not
      * listed yet, its record options (its menu: Record when it's listed); a finished game its recording, when PigTV has
@@ -131,9 +132,11 @@ Object.assign(SportsPage.prototype, {
         if (!this._chipSizes && typeof ResizeObserver !== 'undefined') this._chipSizes = new ResizeObserver(list => list.forEach(x => SportsPage.fadeEdges(x.target)));
         for (const el of root.querySelectorAll('.qchips')) { SportsPage.fadeEdges(el); this._chipSizes?.observe(el); }
     }
-});
+};
+Object.assign(SportsPage.prototype, SportsPageWatch);
 
-Object.assign(SportsPage, {
+/** @satisfies {ThisType<typeof SportsPage>} */
+const SportsPageWatchStatics = {
     /**
      * The game's id as a recording carries it (`gameId`): a card's own id; a sport page's game without a card (a fixture,
      * an F1 session, a cricket match) its `card`, the C-R card id of the same game (#347); null when it has none.
@@ -175,4 +178,5 @@ Object.assign(SportsPage, {
         el.classList.toggle('fade-l', max > 1 && at > 1);
         el.classList.toggle('fade-r', max > 1 && at < max - 1);
     }
-});
+};
+Object.assign(SportsPage, SportsPageWatchStatics);

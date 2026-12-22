@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(SportsPage.prototype, {
+/** @satisfies {ThisType<SportsPage>} */
+const SportsPageRecordState = {
     /** Record this game: its best channel's airing, padded as usual, stopping when the game ends (gameId). */
     async record(id) {
         this.closeMenu();
@@ -95,9 +96,11 @@ Object.assign(SportsPage.prototype, {
 
     /** A team choice's sport: the follow's, else its league's; null when it cannot be told (the choice is then off). */
     teamSport(w, g) { return w.sport || this.sportOfLeague(g.league); }
-});
+};
+Object.assign(SportsPage.prototype, SportsPageRecordState);
 
-Object.assign(SportsPage, {
+/** @satisfies {ThisType<typeof SportsPage>} */
+const SportsPageRecordStateStatics = {
     /**
      * #345: this game's recording (recordings[].gameId = the card's id), in this order: a whole completed one (not partial:
      * the longest, then the earliest start); else one still recording that can be watched from its start (watch_live);
@@ -186,7 +189,8 @@ Object.assign(SportsPage, {
         if (!r || r.scheduleId == null || !r.status) return null;
         return { id: r.scheduleId, status: r.status, word: SportsPage.statusWord(r.status) };
     }
-});
+};
+Object.assign(SportsPage, SportsPageRecordStateStatics);
 
 /** #357: an airing of a record window by its place and its channel and start, as a `cancelling` refusal names it. */
 SportsPage.airingId = (st, index) => { const a = st.airings[index]; return { index, key: a ? a.key : null, start: a ? a.start : null }; };

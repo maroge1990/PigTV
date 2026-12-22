@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(SportsPage.prototype, {
+/** @satisfies {ThisType<SportsPage>} */
+const SportsPageRecordWindow = {
     /** The element a window gives focus back to: the menu's card when it came from the menu, else the pressed control. */
     openerFor(el) {
         const a = this.menu ? this.anchorFor(this.menu) : null;
@@ -487,7 +488,7 @@ Object.assign(SportsPage.prototype, {
         entry.notice = UI.undoable(`Recording of ${g.title} ${recording.status === 'recording' ? 'stopped' : 'cancelled'}.`, {
             undo: () => { if (!entry.sending) restore(); },
             failText: 'The recording could not be cancelled.',
-            commit: ({ keepalive } = {}) => entry.send(keepalive) });
+            commit: (/** @type {{ keepalive?: boolean }} */ { keepalive } = {}) => entry.send(keepalive) });
     },
 
     /**
@@ -553,7 +554,7 @@ Object.assign(SportsPage.prototype, {
         await this.settleCancels(st.g);
         const g = st.g, pad = { ...(st.pre != null ? { preBufferMin: st.pre } : {}), ...(st.post != null ? { postBufferMin: st.post } : {}) };
         const plain = (message) => Object.assign(new Error(message), { plain: true });
-        const failing = (failText, run) => Promise.resolve().then(run).catch((err) => { if (err && !err.plain && !err.failText) err.failText = failText; throw err; });
+        const failing = (failText, run) => /** @type {Promise<any>} */ (Promise.resolve()).then(run).catch((err) => { if (err && !err.plain && !err.failText) err.failText = failText; throw err; });
         const rows = async (unreadText) => {
             try { const r = await API.recordings.getScheduled(); return Array.isArray(r) ? r : []; }
             catch { throw plain(unreadText); }
@@ -609,9 +610,11 @@ Object.assign(SportsPage.prototype, {
         const clash = Array.isArray(made?.conflictsWith) && made.conflictsWith.length;
         return clash ? `Set to record on ${c.name}. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : `Set to record on ${c.name}: ${g.title}.`;
     }
-});
+};
+Object.assign(SportsPage.prototype, SportsPageRecordWindow);
 
-Object.assign(SportsPage, {
+/** @satisfies {ThisType<typeof SportsPage>} */
+const SportsPageRecordWindowStatics = {
     /** #358: what may change: Start early not once it records (C-M since 0444), neither for a schedule gone or not read. */
     padLocks(st) {
         if (!st.rec) return { pre: false, post: false };
@@ -637,7 +640,8 @@ Object.assign(SportsPage, {
         if (st.post != null && st.post !== row.post_buffer_min) body.postBufferMin = st.post;
         return Object.keys(body).length ? body : null;
     }
-});
+};
+Object.assign(SportsPage, SportsPageRecordWindowStatics);
 
  // D-65: touch and hold, as iOS's long press
 /** #358: Extra time's steppers: the server's ranges (C-M: 0-60 and 0-180 whole minutes), and a held press's pace. */

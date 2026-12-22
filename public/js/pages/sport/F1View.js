@@ -2,7 +2,7 @@
  * Formula 1's page (C-P).
  * One part of SportView (pages/SportView.js), added to it; index.html loads it after that file.
  */
-Object.assign(SportView, (() => {
+const SportViewF1View = (() => {
     const {
         lowClock, cardOf, when, e, lower, evHiddenNote, star, banner, heroButtons, shapeOf, serverChips, windowOf, recOf, game, leagueBadge, rowTime,
         weekday, rowCols, xrow, hiddenCard, tableHtml, NO_SCORES
@@ -156,4 +156,5 @@ Object.assign(SportView, (() => {
     return {
         mapPath, surname, dayClock, countdown, focusSession, sessionPill, sessionGame, f1Hero, f1Page, f1Model
     };
-})());
+})();
+Object.assign(SportView, SportViewF1View);
