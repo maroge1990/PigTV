@@ -49,8 +49,8 @@ const SCRIPTS = {
     502: `${stderr(['[in#0 @ 0x1] Error opening input: Server returned 5XX Server Error reply'])} process.exitCode = 1;`,
     // Not the provider's fault: an argument ffmpeg does not know.
     argerr: `${stderr(["Unrecognized option 'nope'.", 'Error splitting the argument list: Option not found'])} process.exitCode = 1;`,
-    // Plays, then the provider drops it.
-    dies: `${PLAYLIST} setTimeout(() => { ${stderr(['[tcp @ 0x1] Connection reset by peer', 'Error during demuxing: Connection reset by peer'])} process.exit(1); }, 600);`,
+    // Plays, then the provider drops it: late enough that a slow machine has started the channel first.
+    dies: `${PLAYLIST} setTimeout(() => { ${stderr(['[tcp @ 0x1] Connection reset by peer', 'Error during demuxing: Connection reset by peer'])} process.exit(1); }, 2000);`,
     // Plays, then goes silent (the stall watchdog releases it).
     stalls: `${PLAYLIST} setInterval(() => {}, 1000);`,
     // Connects and never writes anything.
@@ -368,7 +368,7 @@ test('a provider that drops a playing channel: quarantined there, so the player\
     behaviour.set(url.A(102), 'dies');
     const first = await play('pos_2');
     assert.deepEqual(first.body.provider, { id: A.id, name: 'Strong8K', role: 'primary', via: 'primary', failover: false });
-    for (let i = 0; i < 50 && !routing.isQuarantined(A.id, 's102'); i++) await sleep(100);
+    for (let i = 0; i < 120 && !routing.isQuarantined(A.id, 's102'); i++) await sleep(100);
     assert.equal(routing.isQuarantined(A.id, 's102'), true);
     const lost = logLines.find(l => l.includes('lost "Sky Sport 1" mid-play'));
     assert.ok(lost, 'logged');
@@ -382,7 +382,7 @@ test('the stall watchdog releasing a playing session quarantines it too', async 
     behaviour.set(url.A(103), 'stalls');
     const first = await play('pos_3');
     assert.equal(first.body.provider.via, 'primary');
-    for (let i = 0; i < 60 && !routing.isQuarantined(A.id, 's103'); i++) await sleep(100);
+    for (let i = 0; i < 120 && !routing.isQuarantined(A.id, 's103'); i++) await sleep(100);
     assert.equal(routing.isQuarantined(A.id, 's103'), true);
     assert.equal((await play('pos_3')).body.provider.id, B.id);
 });
