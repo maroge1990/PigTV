@@ -236,6 +236,26 @@ test('a side\'s nickname names it: both nicknames are both teams; one alone, or 
     assert.equal(got.get('wbbl'), undefined);
 });
 
+// Codex, 22 Dec (medium), and the guide's own titles: the Sport front reads a nickname as the Cricket page does.
+test('nickname-only listings join on the Sport front as on the Cricket page; a recording rule\'s join is as before', () => {
+    const dashboard = require('../server/services/sportsDashboard.mts');
+    const card = (id, league, teams, format = 't20') => ({ id, league, start: DAY5.start, format, competitors: teams.map(name => ({ name, aliases: [name, name.replace(/ Women$/, '')] })) });
+    const cards = [card('bbl', 'BBL', ['Sydney Sixers', 'Melbourne Renegades']), card('tour', 'Cricket', ['Australia', 'New Zealand'], 'test'),
+        card('ferns', 'Women\'s Cricket', ['New Zealand Women', 'Bangladesh Women'], 'odi'), card('shield', 'Sheffield Shield', ['Western Australia', 'South Australia'])];
+    const prog = (id, league, title) => ({ id, league, kind: 'event', title, aliases: [], ...DAY5, channels: [] });
+    const events = [prog('nick', 'BBL', 'BBL: Sixers v Renegades'), prog('one', 'BBL', 'BBL: Sixers Live'),
+        prog('caps', 'Cricket', 'Australia v BLACKCAPS: 2nd Test'), prog('ferns', 'Women\'s Cricket', 'White Ferns v Bangladesh: 2nd ODI'),
+        prog('zealand', 'Cricket', 'Australia v Zealand')];
+    const front = dashboard.matchBroadcasts(dashboard.withNicknames(cards), events);
+    assert.deepEqual([...front].map(([id, on]) => [id, on.map(e => e.id)]), [['bbl', ['nick']], ['tour', ['caps']], ['ferns', ['ferns']], ['shield', []]]);
+    assert.deepEqual(dashboard.matchBroadcasts(cards, events).get('bbl'), [], 'the join a recording rule uses is unchanged');
+    assert.deepEqual(cards[0].competitors[0].aliases, ['Sydney Sixers', 'Sydney Sixers'], 'the cards are not changed');
+    // the same titles on the Cricket page
+    const airing = (g) => ({ id: g.id, league: g.league, teams: g.competitors.map(c => c.name), aliases: g.competitors.map(c => c.aliases), format: g.format, matchStart: g.start, ...DAY5, inPlay: false });
+    const page = cricket.channelsForMatches(cards.map(airing), events.map(e => ({ ...e, channels: [{ sourceId: 8, id: e.id }] })));
+    assert.deepEqual([...page].map(([id, on]) => [id, on.map(c => c.id)]).sort(), [['bbl', ['nick']], ['ferns', ['ferns']], ['tour', ['caps']]]);
+});
+
 // The route, its flag and its auth, in a sandbox (the database opens in it).
 test('GET /api/sports/pages/cricket: 401 signed out, the page signed in, /api/info advertises it', async (t) => {
     const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-cricket-'));

@@ -452,6 +452,9 @@ const CRICKET_NICKNAMES = new Map<string, string[]>([
     ['new zealand women', ['White Ferns']], ['south africa women', ['Proteas Women']], ['west indies women', ['Windies Women']]
 ]);
 
+/** A national cricket side's nicknames by ESPN's display name, [] for none. */
+function cricketNicknames(displayName: string): string[] { return CRICKET_NICKNAMES.get(sportsClassify.normText(displayName)) || []; }
+
 /** parseSide of every non-empty, deduplicated name field a fixture's team carries -> [side, ...], or null. */
 function teamAliasSides(team: Partial<TeamFields> | null | undefined, league: string) {
     if (!team) return null;
@@ -692,6 +695,7 @@ const enabledExport = (...args: Parameters<typeof enabled>) => stubs.enabled(...
 const teamsOfExport = (...args: Parameters<typeof teamsOf>) => stubs.teamsOf(...args);
 const rosterForExport = (...args: Parameters<typeof rosterFor>) => stubs.rosterFor(...args);
 export {
+    cricketNicknames,
     enabledExport as enabled, neededLeagues, categoryLeagues, refreshAll, scheduleRefresh,
     refreshPass, startBackgroundRefresh, stopBackgroundRefresh, snapshot, statusSummary, reset, ESPN_LEAGUE_PATHS,
     INTERNATIONAL_PATHS, teamsOfExport as teamsOf, soundTeams, misnamed, rosterForExport as rosterFor, recordFeed, refreshRoster, scheduleGames,

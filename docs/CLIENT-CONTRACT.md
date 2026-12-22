@@ -946,8 +946,8 @@ on a race weekend, 1 h otherwise; nothing is fetched unless the page is asked fo
   Watch/Record uses the chosen channel's `start`/`end` (#20). Since #278 the app only reads this route (`GET`): its
   Hide scores chip saves through `PUT /api/sports/follows` (C-U) and the app keeps no device copy.
 - Which programmes count as a session's `channels` (no shape change): an F1 event naming the
-  session, on an airing covering its start; one naming another Grand Prix's place is not offered, one naming no place
-  ("Formula 1: Qualifying") is.
+  session, on an airing covering its start; one naming another Grand Prix's place (a known place, or
+  another race of the season's calendar) is not offered, one naming no place ("Formula 1: Qualifying") is.
 - Since #347 (additive, no flag): each `sessions[]` entry carries `card`, its C-R card id (`espn:racing/f1:<ESPN competition
   id>`), or null when ESPN gives the session none. Record sends it as `gameId`; a finished session's recording is found by
   it (C-R › #347).
@@ -1136,7 +1136,8 @@ on demand (kept 2 min while the lead is in play, 10 min on a match day, 1 h othe
   which carries the match situation) are hidden; `day`, `status`, `breakLabel`, `days`, `nextStart` and the teams stay. Watch/Record use a
   channel's own times (C-I, #20).
 - Which programmes count as a match's `channels` (no shape change): the front page's rule (C-R), so a programme of the
-  match's own league whose title names both teams (by name, code or nickname, "Sixers v Renegades"); one naming a single team, or the other sex's match of the same two
+  match's own league whose title names both teams (by name, code or nickname, "Sixers v Renegades", "Australia v Blackcaps"; the front page (C-R) reads cricket
+  nicknames the same way); one naming a single team, or the other sex's match of the same two
   nations, is not offered.
 - Since 0386 (#191): a match whose day is in play (`live`, or a `break` other than stumps) keeps an airing that ended up
   to 4 h ago in its `channels`, `overrun: true`, as C-O.

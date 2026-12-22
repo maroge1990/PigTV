@@ -98,7 +98,7 @@ interface Unavailable { available: false }
 type RegisterImage = (url: string) => string | null;
 export interface F1Deps {
     state?: StateDeps['state'] | undefined;
-    channelsFor?: ((sessions: PageSession[], updatedAt: number, grandPrix: string | null) => Promise<Map<string, Raw[]>>) | undefined;
+    channelsFor?: ((sessions: PageSession[], updatedAt: number, grandPrix: string | null, calendar: string[]) => Promise<Map<string, Raw[]>>) | undefined;
     registerImage?: RegisterImage | undefined;
     coldWaitMs?: number | undefined;
 }
@@ -297,8 +297,8 @@ const SESSION_GRACE_MS = 30 * 60 * 1000;
  * once each. A title naming another Grand Prix's place than `grandPrix` (the weekend's name) never counts; one naming no
  * place does (Mark, 22 Dec: an event without two sides is matched by event, and only one F1 session is on at its time).
  */
-function channelsForSessions(sessions: { id: string; name: string; start: number; status: string }[], events: Raw[] | null | undefined, { now, observedAt, grandPrix }: { now?: number | undefined; observedAt?: number | undefined; grandPrix?: string | null | undefined } = {}) {
-    const f1 = (events || []).filter(e => e.league === 'F1' && e.kind === 'event' && !f1OtherPlace(grandPrix, e.title));
+function channelsForSessions(sessions: { id: string; name: string; start: number; status: string }[], events: Raw[] | null | undefined, { now, observedAt, grandPrix, calendar }: { now?: number | undefined; observedAt?: number | undefined; grandPrix?: string | null | undefined; calendar?: string[] | undefined } = {}) {
+    const f1 = (events || []).filter(e => e.league === 'F1' && e.kind === 'event' && !f1OtherPlace(grandPrix, e.title, calendar));
     const out = new Map<string, Raw[]>();
     for (const s of sessions) {
         const named = new RegExp(`\\b${s.name.replace(/\s+/g, '\\s+')}\\b`, 'i');
@@ -425,7 +425,7 @@ async function pageOf(now = Date.now(), deps: F1Deps = {}): Promise<F1Page | Una
     if (value.available && deps.state) value = await withState(value, now, deps);
     if (!value.available || !deps.channelsFor) return value;
     let channels = new Map<string, Raw[]>();
-    try { channels = await deps.channelsFor(value.weekend.sessions, value.updatedAt, value.weekend.name); } catch (err) { console.warn('[Sport] F1 page channels:', (err as Error).message); }
+    try { channels = await deps.channelsFor(value.weekend.sessions, value.updatedAt, value.weekend.name, (facts(value)?.calendar || []).map(c => c.title || c.name)); } catch (err) { console.warn('[Sport] F1 page channels:', (err as Error).message); }
     // #203 (D-42 point 5): a scheduled session whose coverage is on air, starting within 30 min, is `onAir` (sportOnAir.mts).
     const out = { ...value, weekend: { ...value.weekend, sessions: value.weekend.sessions.map(s => {
         const list = channels.get(s.id) || [];

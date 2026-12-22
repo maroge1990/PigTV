@@ -120,8 +120,11 @@ test('a session never gets another Grand Prix\'s airing: the page passes its wee
     const airing = (title, id) => ({ id, league: 'F1', kind: 'event', title, start: at, end: at + 3600e3,
         channels: [{ sourceId: 1, id, name: id, start: at, end: at + 3600e3 }] });
     const events = [airing('Formula 1: Qatar Grand Prix - Qualifying', 'qatar'), airing('Formula 1: Mexico City Grand Prix - Qualifying', 'mexico')];
-    const page = await f1.page(NOW, { registerImage, channelsFor: async (sessions, observedAt, grandPrix) =>
-        f1.channelsForSessions(sessions, events, { now: NOW, observedAt, grandPrix }) });
+    events.push(airing('Miami GP · Qualifying', 'miami'));
+    const page = await f1.page(NOW, { registerImage, channelsFor: async (sessions, observedAt, grandPrix, calendar) => {
+        assert.equal(calendar.length, 25, 'the season\'s races, by ESPN\'s titles');
+        return f1.channelsForSessions(sessions, events, { now: NOW, observedAt, grandPrix, calendar });
+    } });
     assert.deepEqual(page.weekend.sessions.map(s => [s.id, s.channels.map(c => c.id)]),
         [['practice 1', []], ['practice 2', []], ['practice 3', []], ['qualifying', ['mexico']], ['race', []]]);
 });
@@ -134,6 +137,23 @@ test('a session gets an airing naming no place, or only a sponsor, and never one
         [airing('Formula 1: Qualifying', 'bare'), airing('F1 Live: Qualifying - MSC Cruises GP', 'sponsor'), airing('F1: Qualifying - Sao Paulo', 'brazil')],
         { grandPrix: 'Mexico City Grand Prix' });
     assert.deepEqual(got.get('qualifying').map(c => c.id), ['bare', 'sponsor']);
+});
+
+// Codex, 22 Dec (high): the place list holds one name per weekend and not Miami or Spain, so those were offered anywhere.
+test('a place outside the one-weekend list is still another race: Miami, Spain, Barcelona, or one only the season calendar names', () => {
+    const at = Date.parse('2026-10-31T21:00:00Z');
+    const airing = (title, id) => ({ league: 'F1', kind: 'event', title, start: at, end: at + 3600e3, channels: [{ sourceId: 1, id, name: id, start: at, end: at + 3600e3 }] });
+    const session = [{ id: 'qualifying', name: 'Qualifying', start: at, status: 'scheduled' }];
+    const got = (titles, grandPrix, calendar) => f1.channelsForSessions(session, titles.map(t => airing(t, t)), { grandPrix, calendar }).get('qualifying')?.map(c => c.id) || [];
+    assert.deepEqual(got(['Miami GP · Qualifying', 'Formula 1: Qualifying'], 'Mexico City Grand Prix'), ['Formula 1: Qualifying']);
+    assert.deepEqual(got(['Formula 1 : Spain Race - Qualifying', 'F1: Miami Grand Prix', 'F1: Barcelona GP Qualifying', 'F1: Australian GP Qualifying'],
+        'Australian Grand Prix'), ['F1: Australian GP Qualifying']);
+    // a weekend keeps its own name, listed or not
+    assert.deepEqual(got(['F1: Miami GP Qualifying'], 'Miami Grand Prix'), ['F1: Miami GP Qualifying']);
+    assert.deepEqual(got(['Formula 1 : Spain Race - Qualifying'], 'Spanish Grand Prix'), ['Formula 1 : Spain Race - Qualifying']);
+    // a venue no list has: the season's own calendar names it
+    const calendar = ['Qatar Airways Australian Grand Prix', 'Singha Thai Grand Prix'];
+    assert.deepEqual(got(['F1: Thai Grand Prix Qualifying', 'F1 : GP Australia: Rennen - Qualifying'], 'Australian Grand Prix', calendar), ['F1 : GP Australia: Rennen - Qualifying']);
 });
 
 // #156: team lookups are optional; a stalled ESPN core endpoint must not hold a cold request for minutes.

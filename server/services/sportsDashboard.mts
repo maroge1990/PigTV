@@ -375,6 +375,29 @@ function namedByNickname(prepared: Prepared, parsed: ParsedEvent): boolean {
         return !names.all.some(o => !ids.includes(o.id) && says(rest, o.k));
     });
 }
+// Last words that are a country's, not a nickname ("New Zealand", "Western Australia")
+const PLACE_WORDS = new Set(['africa', 'australia', 'emirates', 'england', 'guinea', 'indies', 'islands', 'lanka', 'states', 'zealand']);
+/**
+ * Cricket guides name a side by its nickname, which ESPN's names lack: "Sixers" of "Sydney Sixers" (the last word of its
+ * name without "Women", four letters or more, no other side of its league here ending in it or called it), and the national
+ * sides' own (sportsFixtures: "Blackcaps", "White Ferns"). The games with those as aliases, for the pages' guide joins
+ * only (never a recording rule's); the join still needs both sides named, in the game's own league.
+ */
+function withNicknames<G extends { league: string | null; competitors: { name?: string | undefined; aliases: string[] }[] }>(games: G[]): G[] {
+    const words = (s: string) => s.toLowerCase().replace(/\s+women$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    const last = (team: string) => { const w = words(team).split(' '), end = w[w.length - 1]!; return w.length > 1 && end.length >= 4 && !PLACE_WORDS.has(end) ? end : null; };
+    const sides = new Map<string, string[]>();
+    for (const g of games) {
+        if (!sides.has(String(g.league))) sides.set(String(g.league), []);
+        for (const c of g.competitors || []) if (c.name) sides.get(String(g.league))!.push(c.name);
+    }
+    const nicknames = (league: string, team: string) => {
+        const nick = last(team), others = sides.get(league)!.filter(t => words(t) !== words(team));
+        return [...fixtures.cricketNicknames(team), ...(nick && !others.some(t => last(t) === nick || words(t) === nick) ? [nick] : [])];
+    };
+    return games.map(g => !g.league || !isCricket(g.league) ? g : { ...g,
+        competitors: (g.competitors || []).map(c => c.name ? { ...c, aliases: [...(c.aliases || []), ...nicknames(g.league!, c.name)] } : c) });
+}
 // `known` (Codex review of #296, high): more games whose teams the nickname join must see, the league's whole catalogue
 // where `games` is a part of it (a team rule's own games, a recording's nearby ones): a name another team shares, or a
 // title that also names another game's teams, must not join just because that game was left out.
@@ -622,10 +645,10 @@ function buildDashboard(store: DashboardSource,{now=Date.now(),userId,league=nul
     const view=store.view(now,prefs.scoreDelaySeconds);
     const endedAt=new Map([...view.selected].filter(([,s])=>s.data.state==='finished')
         .map(([id,s]): [string, number | null]=>[id,s.finishedAt===null ? null : s.finishedAt+prefs.scoreDelaySeconds*1000]));
-    const catalog=view.catalog,listedBy=driversListed(catalog),represented=new Set<string>(),unresolved=new Set<string>(),matches=matchBroadcasts(catalog,events,represented,unresolved,endedAt),games: DashboardCard[]=[];
+    const catalog=view.catalog,named=withNicknames(catalog),listedBy=driversListed(catalog),represented=new Set<string>(),unresolved=new Set<string>(),matches=matchBroadcasts(named,events,represented,unresolved,endedAt),games: DashboardCard[]=[];
     // #191: airings that have already ended (sportsEvents.endedEvents), joined exactly as the current ones but on their own,
     // so they never change a card's `events`, nor which guide listings count as represented or unresolved.
-    const endedMatches=matchBroadcasts(catalog,endedEvents.filter(e=>e.end<=now),new Set<string>(),new Set<string>(),endedAt);
+    const endedMatches=matchBroadcasts(named,endedEvents.filter(e=>e.end<=now),new Set<string>(),new Set<string>(),endedAt);
     const rounds=upcomingHours>0 && !league ? new Set([...nextRounds(catalog,view.selected,now,upcomingHours),...followNext(catalog,view.selected,now,upcomingHours,teams)]) : new Set<string>();
     const fixedSeries=fixedCricketSeries();
     // O4 (Codex round 2 on 1.4.3, high): a side's record is ESPN's latest, cumulative over its games, so it is left out
@@ -1168,5 +1191,5 @@ const buildDashboardExport = (...args: Parameters<typeof buildDashboard>) => stu
 const collectorEnabledExport = (...args: Parameters<typeof collectorEnabled>) => stubs.collectorEnabled(...args);
 export {
     teamKey, progressFor, playersFor, followMatchesFor, BREAK_POLL, collectorEnabledExport as collectorEnabled, localDay, timezone,
-    matchBroadcasts, placeJoinTitles, buildDashboardExport as buildDashboard, createCollector, store, onOff, start, stop, noteLook, cadence
+    matchBroadcasts, withNicknames, placeJoinTitles, buildDashboardExport as buildDashboard, createCollector, store, onOff, start, stop, noteLook, cadence
 };

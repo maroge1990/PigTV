@@ -23,6 +23,7 @@
 import { createPageCache } from './sportPageCache.mts';
 import * as espn from './sportsFixturesEspn.mts';
 import * as sportPageLeague from './sportPageLeague.mts';
+import * as sportsDashboard from './sportsDashboard.mts';
 import { espnState, edgeKey } from './espnState.mts';
 import { OTHER_CRICKET } from './sportCatalog.mts'; // #230
 import * as sportCatalog from './sportCatalog.mts';
@@ -480,22 +481,6 @@ function ttlOf(value: { lead?: Lead | null; others?: OtherMatch[] } | null | und
 }
 
 /**
- * A side's nickname ("Sixers" of "Sydney Sixers"): the last word of its name, without "Women", where it is four letters or
- * more, no other side of its league on the page ends in it and none is called it ("Australia" is not South Australia).
- * The join still needs both sides named, in the match's own league.
- */
-function nicknamesOf(airings: Airing[]) {
-    const words = (s: string) => s.toLowerCase().replace(/\s+women$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
-    const last = (team: string) => { const w = words(team).split(' '); return w.length > 1 && w[w.length - 1]!.length >= 4 ? w[w.length - 1]! : null; };
-    return (league: string | null, team: string | undefined): string[] => {
-        const nick = team === undefined ? null : last(team);
-        if (!nick) return [];
-        const others = airings.filter(a => a.league === league).flatMap(a => a.teams).filter(t => words(t) !== words(team!));
-        return others.some(t => last(t) === nick || words(t) === nick) ? [] : [nick];
-    };
-}
-
-/**
  * C-I channels for each airing, by the join every surface uses (sportPageLeague.channelsForGames): an event of the match's
  * own league naming both its teams. That join takes a Test's every day; only the events overlapping this day's window stay.
  * A day label closing a title ("South Africa v Australia, Day 5") would be read as part of the second team's name.
@@ -503,9 +488,9 @@ function nicknamesOf(airings: Airing[]) {
 const DAY_LABEL_RE = /,?\s+day\s+\d+(?:,?\s+session\s+\d+)?\s*$/i;
 function channelsForMatches(airings: Airing[], events: Raw[] | null | undefined, { now, observedAt }: { now?: number; observedAt?: number } = {}) {
     const bare = (title: unknown) => String(title || '').replace(DAY_LABEL_RE, '');
-    const nickname = nicknamesOf(airings);
-    return sportPageLeague.channelsForGames(airings.map(a => ({ id: a.id, league: a.league, start: a.matchStart, format: a.format, status: a.inPlay ? 'live' : 'scheduled',
-        competitors: a.aliases.map((aliases, i) => ({ aliases: [...aliases, ...nickname(a.league, a.teams[i])] })), day: a })),
+    const games = airings.map(a => ({ id: a.id, league: a.league, start: a.matchStart, format: a.format, status: a.inPlay ? 'live' : 'scheduled',
+        competitors: a.aliases.map((aliases, i) => ({ name: a.teams[i], aliases })), day: a }));
+    return sportPageLeague.channelsForGames(sportsDashboard.withNicknames(games),
         (events || []).map(e => ({ ...e, title: bare(e.title), aliases: (e.aliases || []).map(bare) })), { now, observedAt, airs: ({ day }, e) => e.start < day.end && e.end > day.start });
 }
 
