@@ -71,6 +71,11 @@ export function disabledProviders(db: Db = getDb()): number[] {
     return db.prepare<[], { id: number }>("SELECT id FROM app_sources WHERE json_extract(data, '$.enabled') = 0 ORDER BY id").all().map(r => r.id);
 }
 
+/** The ids of the providers whose channels are in no list now: switched off, or a backup (PROVIDER_ON_SQL), ascending. */
+export function unlistedProviders(db: Db = getDb()): number[] {
+    return db.prepare<[], { id: number }>("SELECT id FROM app_sources WHERE json_extract(data, '$.enabled') = 0 OR json_extract(data, '$.role') = 'backup' ORDER BY id").all().map(r => r.id);
+}
+
 // A channel that keeps its number: listed, and not a linked sibling, whether or not its provider is on.
 export const NUMBERED_SQL = `${LISTED_SQL} AND NOT ${LINKED_SIBLING_SQL} AND ${PRIMARY_SQL}`;
 
