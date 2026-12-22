@@ -40,7 +40,7 @@ import crypto from 'crypto';
 import path from 'path';
 import { Worker } from 'worker_threads';
 import { monitorEventLoopDelay } from 'perf_hooks';
-import { NUMBER_JOIN, VISIBLE_SQL, CHANNEL_KEY_SQL, disabledProviders } from './channelNumbers.mts';
+import { NUMBER_JOIN, VISIBLE_SQL, CHANNEL_KEY_SQL, unlistedProviders } from './channelNumbers.mts';
 import * as channelHealth from './channelHealth.mts';
 import * as epgMapping from './epgMapping.mts';
 import * as sportCategories from './sportCategories.mts';
@@ -815,8 +815,8 @@ function buildKeyFor(now: number) {
     return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}|${providersOff()}|${officialGames.revision()}` };
 }
 
-/** Which providers are switched off, as one string: a list built with another set shows channels it must not, or lacks some. */
-const providersOff = (): string => disabledProviders(getDb()).join(',');
+/** Which providers' channels are in no list (switched off, or a backup), as one string: a list built with another set shows channels it must not, or lacks some. */
+const providersOff = (): string => unlistedProviders(getDb()).join(',');
 
 /** The numbers for the Status page: stats, plus how long the served result has been out of date. */
 function status() {
@@ -1031,7 +1031,7 @@ function cachedEvents(now: number, decorateChannels?: Decorate): Promise<Built> 
 /** Whether every provider that is off now was off in this build: it may lack a provider's channels, but shows none it must not. */
 function hidesAllOff(built: Built): boolean {
     const then = new Set((built.off ?? '').split(','));
-    return disabledProviders(getDb()).every(id => then.has(String(id)));
+    return unlistedProviders(getDb()).every(id => then.has(String(id)));
 }
 
 /** A build made with the providers that are on when it is answered: one switched while it ran means building again. */
