@@ -18,8 +18,8 @@ import type { Growth } from './recordingSegments.mts';
 type StallWatchdog = ReturnType<typeof createStallWatchdog>;
 /** What a fast read measured (#333): media seconds read in how many seconds of wall time. */
 export interface FastRead { mediaSec: number; wallSec: number; finiteAnswer: boolean }
-/** Why, when and with what a start goes on: `mustJoin` (#133) the shared feed it must get, `epoch` (0411) the clash choices it was admitted under. */
-export interface StartOptions { lease?: Lease | null; mustJoin?: string | null; epoch?: number | undefined }
+/** Why, when and with what a start goes on: `mustJoin` (#133) the shared feed it must get, `joinId` the open feed it was let in to join without a lease, `epoch` (0411) the clash choices it was admitted under. */
+export interface StartOptions { lease?: Lease | null; mustJoin?: string | null; joinId?: number | null; epoch?: number | undefined }
 export interface StartOwner { lease: Lease | null; generation: number; mustJoin?: string | null; epoch?: number | undefined }
 export type StartChoice = Choice & { mustJoin?: string; epoch?: number };
 export interface EpochStart { recordingId: number; workDir: string; route: Route; index: number; lease?: Lease | null | undefined; resumes?: number; shortRun?: ShortRun | null | undefined; feed?: Feed | null; outageSince?: number | null; folder?: ReturnType<typeof segments.nextEpoch> }
