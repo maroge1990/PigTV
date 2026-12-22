@@ -1,18 +1,15 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { until } = require('./helpers/wait');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0168 (multi-provider P1): a source gains provider fields (role, priority, and since 0182
 // epgUrl and idOverlayUrl on any role; the hand-typed limit and dates are gone). They are validated on POST/PUT, an old source reads as a
 // primary, and nothing sensitive reaches a non-admin.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-provider-fields-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('provider-fields');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -62,9 +59,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('an existing source with no role reads as primary, an EPG source has none, and nothing is rewritten', async () => {
@@ -198,14 +193,14 @@ test('0182: PUT /api/sources/order makes the first the primary and numbers the b
     assert.deepEqual(rest, { success: true, primaryChanged: true });
     assert.equal(promotion?.toSourceId, c, '#15 (0374): a backup made the primary answers with what of the lineup carries over');
     assert.deepEqual(await roles(), { [c]: ['primary', null], [a]: ['backup', 1], [b]: ['backup', 2] });
-    await new Promise(r2 => setTimeout(r2, 20));
+    await until(() => syncs >= 2, 'both syncs');
     assert.equal(syncs, 2, 'the old and the new primary are synced');
 
     // Deleting the primary closes the cards up: the first backup takes its place.
     syncs = 0;
     assert.equal((await call('DELETE', `/api/sources/${c}`)).status, 200);
     assert.deepEqual(await roles(), { [a]: ['primary', null], [b]: ['backup', 1] });
-    await new Promise(r2 => setTimeout(r2, 20));
+    await until(() => syncs >= 1, 'the sync');
     assert.equal(syncs, 1, 'the promoted provider is synced');
     assert.equal((await call('DELETE', `/api/sources/${b}`)).status, 200);
     assert.deepEqual(await roles(), { [a]: ['primary', null] });

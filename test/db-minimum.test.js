@@ -7,22 +7,19 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const Database = require('better-sqlite3');
 const helper = require('./helpers/server');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // D-57 (#270): the oldest database PigTV opens is one last opened by build 0476 or later. An older one, data with no
 // build recorded (before 0213) or a db.json never moved into the database (before 0135) is refused at start, before
 // anything touches the data folder: one plain message naming the way through (v0502 once), a non-zero exit, and the
 // files exactly as they were. On the old code each of these databases was opened and migrated.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-dbminimum-'));
-for (const d of ['server', 'public']) fs.cpSync(path.join(__dirname, '..', d), path.join(sandbox, d), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('dbminimum', { web: true });
 const dataDir = path.join(sandbox, 'data');
 const dbPath = path.join(dataDir, 'content.db');
 const JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 
 after(() => {
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 /** A data folder as a server left it: a WAL database with a source row, stamped with `build` (null: no stamp); `db: false`, none. */

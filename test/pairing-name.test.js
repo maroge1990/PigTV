@@ -1,19 +1,15 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // A pairing request's device name and platform are stored as a tidy label:
 // trimmed, without control characters, and of bounded length. What the Apple
 // client sends ("PigTV tvOS" / "PigTV iOS", platform "tvOS" / "iOS") is kept
 // exactly as sent.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-pairing-name-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'),
-    process.platform === 'win32' ? 'junction' : 'dir');
+const sandbox = serverSandbox('pairing-name');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const db = require(path.join(sandbox, 'server/db'));
 const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
@@ -37,7 +33,7 @@ after(async () => {
         await new Promise(resolve => server.close(resolve));
     }
     sqlite.getDb().close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 async function pairOverHttp(body) {

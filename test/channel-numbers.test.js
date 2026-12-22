@@ -1,10 +1,9 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0117 (roadmap X2.1, contract C-A): every visible live channel has a persisted
 // number keyed by its identity, assigned when a sync completes, kept across a
@@ -12,10 +11,7 @@ const express = require('express');
 // by the admin, and the guide is ordered by it with exact cursor paging.
 // The old code had no numbers at all: every assertion on `number`, the lineup
 // routes and the flag fails against it.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-channel-numbers-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('channel-numbers');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -77,9 +73,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('/api/info advertises channelNumbers', async () => {

@@ -4,16 +4,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0135 (roadmap S4.3a): sources, settings and users live in SQLite (they were in
 // data/db.json); the db.sources/settings/users API is unchanged; and
 // settings.get() - read on every media request - hands out one frozen object
 // instead of a structuredClone of the whole database per call. (The one-time
 // import of a db.json went with D-57; the data here is saved through the API.)
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-dbstore-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('dbstore');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
 
 const dbFile = path.join(sandbox, 'data', 'db.json');
@@ -32,8 +30,7 @@ const saved = (async () => {
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // The child's own log lines (the SQLite "Opening database" line) come first.

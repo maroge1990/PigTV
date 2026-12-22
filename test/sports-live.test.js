@@ -1,9 +1,9 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const Database = require('better-sqlite3');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0152 (contract C-I): live or replay needs more than the title. Mark: "it is currently reporting
 // MLB games being played, despite being 7am in the US" - a match-up airing at an implausible
@@ -13,10 +13,7 @@ const Database = require('better-sqlite3');
 //   (b) the first airing of the same game within 36 h is live, later ones (> 30 min after) replays;
 //   (c) a league's live hours in its home time zone (MLB: 11:00-23:30 New York): outside -> replay.
 // The old code has no flags column, no resolveLive, and reads no programme that ended before now.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sports-live-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sports-live');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -60,9 +57,7 @@ const YANKEES = 'MLB: New York Yankees v Boston Red Sox';
 after(() => {
     try { load('services/sportsEvents.mts').shutdown(); } catch { /* never loaded */ }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // ---- the classifier on its own ------------------------------------------------------------

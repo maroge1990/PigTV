@@ -2,15 +2,18 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const express = require('express');
+const { until } = require('./helpers/wait');
 const { slowRequestLog, thresholdFrom, EXCLUDED_ROUTES } = require('../server/services/slowRequestLog');
 
 // #362: one `slow request: <METHOD> <route pattern> <status> <ms> ms <bytes> bytes` line per slow request; the pattern,
 // never the URL (a query string can hold a token and a path parameter a session id). The clock is injected: a handler
 // advances it, so nothing here depends on real timing.
+let answered = 0; // responses the server has closed; their 'finish', where the line is logged, is before that
 async function run(opts, mount) {
     const lines = [];
     let clock = 0;
     const app = express();
+    app.use((req, res, next) => { res.on('close', () => { answered++; }); next(); });
     app.use(slowRequestLog({ now: () => clock, log: l => lines.push(l), ...opts }));
     mount(app, ms => { clock += ms; });
     const server = app.listen(0, '127.0.0.1');
@@ -31,9 +34,10 @@ function routes(app, tick) {
 }
 
 async function hit(base, p) {
+    const before = answered;
     const r = await fetch(base + p, { headers: { 'Accept-Encoding': 'identity' } });
     await r.text();
-    await new Promise(resolve => setTimeout(resolve, 50)); // the 'finish' event follows the last byte
+    await until(() => answered > before, 'the server to finish the response'); // which follows the last byte
 }
 
 test('a slow request logs one line in the exact format, with the pattern and never the URL', async () => {

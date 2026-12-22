@@ -1,11 +1,11 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const bcrypt = require('bcryptjs');
 const { createLimiter } = require('../server/services/rateLimit');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // --- the limiter itself, on a clock the test controls ---
 
@@ -53,15 +53,12 @@ test('a flood of distinct keys cannot grow memory without bound', () => {
 
 // --- through the real routes ---
 
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-ratelimit-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('ratelimit');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
-const auth = load('auth');
 const authRouter = load('routes/auth');
 const devicesRouter = load('routes/devices');
 
@@ -73,9 +70,12 @@ const login = async (username, password) => {
     return { status: response.status, retryAfter: response.headers.get('retry-after'), body: await response.json() };
 };
 
+// The cheapest bcrypt, not auth.hashPassword's: these tests count guesses, and a check costs what its hash says.
+const quickHash = (password) => bcrypt.hash(password, 4);
+
 before(async () => {
-    await db.users.create({ username: 'owner', role: 'admin', passwordHash: await auth.hashPassword('right-password') });
-    await db.users.create({ username: 'guest', role: 'viewer', passwordHash: await auth.hashPassword('guest-password') });
+    await db.users.create({ username: 'owner', role: 'admin', passwordHash: await quickHash('right-password') });
+    await db.users.create({ username: 'guest', role: 'viewer', passwordHash: await quickHash('guest-password') });
     const app = express();
     app.use(express.json());
     app.use('/api/auth', authRouter);
@@ -88,9 +88,7 @@ before(async () => {
 after(() => {
     server?.closeAllConnections?.();
     server?.close();
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('ten wrong passwords lock that user out of this client, with a Retry-After', async () => {

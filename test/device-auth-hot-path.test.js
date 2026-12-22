@@ -1,12 +1,11 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { sqlCount } = require('./helpers/sqlCount');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // I-1 (#273): every media request from a paired device (an HLS playlist and a segment every few
 // seconds) looked its user up, checked the device's revocation and wrote last_seen_at: three
@@ -15,10 +14,7 @@ const { sqlCount } = require('./helpers/sqlCount');
 // the user and revocation stay live reads, so nothing about the auth answer is cached.
 // On the old code: 50 requests are 50 UPDATEs and 147 re-prepares after the first; a client-less or
 // same-client request inside the minute writes; a late touch after revocation writes the row.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-device-hot-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('device-hot');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const SECRET = process.env.JWT_SECRET;
 process.chdir(sandbox);
@@ -58,9 +54,7 @@ after(() => {
     app?.server.close();
     c.restore();
     try { handle.close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));

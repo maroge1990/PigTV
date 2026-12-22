@@ -1,7 +1,5 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
@@ -14,6 +12,7 @@ const compression = require('compression');
 // guards at about 2x the times and 1.15x the sizes measured on the WSL machine on 22 Nov 2026 (build 0886).
 // Fixture build time is printed, not budgeted. A speed budget: see helpers/perf.js.
 const perf = require('./helpers/perf');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // tighten in batch 3 (#361): first page under 300 KB
 const BUDGET_PAGE_MS = 100;          // each page, uncompressed fetch (median of 5); measured 72 ms, 36-44 ms since 0888: wider than 2x for a slow machine
@@ -32,10 +31,7 @@ const PLAYLIST_ROWS = 19000, VISIBLE = 1250, EPG_CHANNELS = 2500, PROGRAMMES_PER
 const PAGE_LIMIT = 500, FETCHES = 5;
 const MIN = 60000, HOUR = 3600000;
 
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-guide-perf-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('guide-perf');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -52,9 +48,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // A repeatable pseudo-random sequence, so every run builds the same database.

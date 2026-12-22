@@ -103,9 +103,9 @@ test('the real server starts with a corrupt crash file, and a crash in it is rec
     fs.mkdirSync(path.join(sandbox, 'data'));
     const file = path.join(sandbox, 'data', 'crashes.jsonl');
     fs.writeFileSync(file, '{"at":1,"kind":"uncaughtException","name":"Old"}\n{{{corrupt\n');
-    // A preload that throws once the server has started: what a bug in a timer callback does.
+    // A preload that throws from a timer callback, as a bug there does, once the test has seen the server up.
     const preload = path.join(sandbox, 'throw-later.js');
-    fs.writeFileSync(preload, `setTimeout(() => { throw new Error(${JSON.stringify(LEAKY)}); }, 2500).unref?.();\n`);
+    fs.writeFileSync(preload, `process.once('SIGUSR2', () => setTimeout(() => { throw new Error(${JSON.stringify(LEAKY)}); }, 0));\n`);
     const server = await startServer({ cwd: sandbox, env: {
         JWT_SECRET: 'test-only-signing-key-not-used-outside-fixtures-12345', NODE_OPTIONS: `--require ${preload}`, PIGTV_DB_BACKUPS: '0'
     } });
@@ -113,7 +113,8 @@ test('the real server starts with a corrupt crash file, and a crash in it is rec
         const code = await new Promise((resolve) => {
             if (server.child.exitCode !== null) return resolve(server.child.exitCode);
             server.child.once('exit', resolve);
-            setTimeout(() => resolve('still running'), 20000);
+            setTimeout(() => resolve('still running'), 20000).unref();
+            server.child.kill('SIGUSR2');
         });
         assert.notEqual(code, 0);
         assert.notEqual(code, 'still running');

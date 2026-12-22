@@ -225,3 +225,6 @@ media/device acceptance and reviewing the image change. Do not replace them with
 - The suite's timing tests and speed budgets fail when the machine is busy with other work: rerun the failures alone.
   The MacBook gate runs with the budgets on; `PIGTV_SKIP_PERF=1` (GitHub's gate) is for a busy machine only.
 - CI runs every test file at once on 2 vCPUs: keep timing margins ≥ 1 s, or poll.
+- Wait for the condition, not for a length of time: `until`, `closedGate` (hold a fake's answer until the test lets go) in
+  `test/helpers/wait.js`; `t.mock.timers` or an injected clock for our own timeouts. A test that needs its own copy of the
+  server gets it from `test/helpers/sandbox.js`.

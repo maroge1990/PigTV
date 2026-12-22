@@ -7,6 +7,7 @@
 // Done (a PUT of what changed). While it records Start early is "Started", with no − or +.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { until } = require('./helpers/wait');
 const { FakeEvent } = require('./helpers/fakeDom');
 const { browser, answer, NOW, page, pressIn, stepTo } = require('./helpers/sportWeb');
 
@@ -145,11 +146,10 @@ test('#358 Extra time: a held − or + repeats until let go; the click that ends
     plus.setAttribute('data-act', 'r-step'); plus.setAttribute('data-field', 'post'); plus.setAttribute('data-delta', '1');
     h.b.document.body.querySelector('dialog .ui-dialog-body').appendChild(plus);
     plus.dispatchEvent(new FakeEvent('pointerdown'));
-    await new Promise(r => setTimeout(r, 120));
+    await until(() => h.p.window.st.post >= 3, 'the held button to repeat');
     // let go: the pressed button has been redrawn meanwhile, so the release reaches the document, not it
     h.b.document.dispatchEvent(new FakeEvent('pointerup'));
     const held = h.p.window.st.post;
-    assert.ok(held >= 3, `repeated while held (${held})`);
     h.b.document.body.querySelector('dialog .ui-dialog-body').appendChild(plus);
     plus.click();
     assert.equal(h.p.window.st.post, held, 'the click ending the hold adds nothing');

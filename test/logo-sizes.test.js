@@ -9,15 +9,15 @@ const crypto = require('node:crypto');
 const { once } = require('node:events');
 const { spawnSync } = require('node:child_process');
 const express = require('express');
+const { until } = require('./helpers/wait');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0154: full-resolution logos for the Apple TV Top Shelf. The logo cache (0112/0141) serves
 // logos downscaled to <=320 px wide; GET /api/logo/:key?size=full answers the ORIGINAL fetched
 // bytes (kept beside the resized copy), ?size=640 a copy at most 640 px wide. The default is
 // unchanged. Same allow-list (a registered key, else 404), cache lifetime and cache-version
 // handling; each size has its own ETag. The old code ignores `size` and always sends the 320 px copy.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-logo-sizes-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('logo-sizes');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -81,9 +81,7 @@ after(() => {
     server?.closeAllConnections?.(); server?.close();
     imageServer?.closeAllConnections?.(); imageServer?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
     try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
 });
 
@@ -296,7 +294,10 @@ test('0425: two requests at once for the same key draw once; too many waiting is
     raster.limits.maxQueue = 1;
     try {
         const q = logo('queued.svg', TRACK, 'image/svg+xml'), r = logo('refused.svg', TRACK, 'image/svg+xml');
-        const [first, second] = await Promise.all([get(`${q}?size=3840`), (async () => { await new Promise(res => setTimeout(res, 50)); return get(`${r}?size=3840`); })()]);
+        const drawn = raster.stats.workers;
+        const drawing = get(`${q}?size=3840`);
+        await until(() => raster.stats.workers > drawn, 'the first draw to start');
+        const [first, second] = await Promise.all([drawing, get(`${r}?size=3840`)]);
         assert.equal(first.status, 200);
         assert.equal(second.status, 503);
         assert.equal(fs.existsSync(path.join(logosDir, `${keyForUrl(`${imageBase}/refused.svg`)}.3840.fail`)), false);

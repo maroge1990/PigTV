@@ -1,18 +1,14 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #106 (0349): playlist, guide and Xtream API downloads have an overall deadline and send the configured User-Agent.
 // On 0348 a provider trickling its playlist held the sync for as long as it kept trickling (only undici's 300 s idle
 // timeout applied), and every download carried Node's own agent. Deadlines are shortened here; the real ones are minutes.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-provider-fetch-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('provider-fetch');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.PIGTV_DB_BACKUPS = '0';
 const db = load('db');
@@ -59,11 +55,11 @@ after(async () => {
     for (const t of trickles) clearInterval(t);
     server.closeAllConnections(); await new Promise(r => server.close(r));
     try { load('db/sqlite').getDb().close(); } catch { /* closed */ }
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 test('a playlist that never finishes downloading gives up at its deadline', async () => {
-    if (timeouts) timeouts.playlist = 800;
+    if (timeouts) timeouts.playlist = 300;
     const started = Date.now();
     const outcome = await Promise.race([
         (async () => { for await (const batch of m3u.fetchAndParseStreaming(`${base}/slow.m3u`)) { void batch; } return 'finished'; })()
@@ -84,7 +80,7 @@ test('playlist, guide and Xtream API downloads send the configured User-Agent', 
 });
 
 test('#166: a guide stalled after its headers fails the download cleanly, plain and gzip, with nothing uncaught', async () => {
-    if (timeouts) timeouts.guide = 600;
+    if (timeouts) timeouts.guide = 300;
     const uncaught = [];
     const onUncaught = (err) => uncaught.push(err && err.name);
     process.on('uncaughtException', onUncaught);

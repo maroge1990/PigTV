@@ -1,20 +1,17 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #19 (0363): the Apple app names itself on every request (`X-PigTV-Client: PigTV/<build> (<OS> <version>; <model>)`).
 // The server keeps it on the device row, from the pairing request onwards and on every authenticated request (API and
 // stream URLs alike); a request without the header keeps what was recorded. Settings → Devices shows it. The old code
 // has no app_client column and GET /api/devices has no `app`.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-device-client-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'),
-    process.platform === 'win32' ? 'junction' : 'dir');
+const sandbox = serverSandbox('device-client');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const db = require(path.join(sandbox, 'server/db'));
 const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
@@ -43,7 +40,7 @@ after(async () => {
         await new Promise(resolve => server.close(resolve));
     }
     sqlite.getDb().close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 async function pair(client) {

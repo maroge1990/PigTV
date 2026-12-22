@@ -1,19 +1,16 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0171 (multi-provider P3): the channel linker. The primary is the real Strong8K EPGenius list
 // (30 Sept), synced as an M3U; the backups are the real Dream4K EPGenius list and Trex's raw Xtream
 // list with its EPGenius overlay. The old code had no channelLinks.mts, no channel_links table
 // and no /api/links: every test here fails against it.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-channel-links-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('channel-links');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -104,9 +101,7 @@ before(async () => {
 after(() => {
     server?.closeAllConnections?.(); server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // ---- the pure normalisation ----------------------------------------------------

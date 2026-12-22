@@ -1,8 +1,7 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0159 (D): sportsEvents' event list is built off the request path. buildEvents()
 // is measured at ~0.3-1.1 s on 1,000 channels and is synchronous, so a request whose
@@ -13,10 +12,7 @@ const path = require('node:path');
 // R09: that background build used setImmediate, which is the same event loop; it now
 // runs on a worker thread, and the very first request (nothing cached at all) awaits
 // a build instead of running one inline. eventsFor() is therefore async.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sports-bg-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sports-bg');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -26,9 +22,7 @@ const sync = load('services/syncService.mts').default;
 
 after(() => {
     sportsEvents.shutdown();
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // A background rebuild runs on the worker thread: idle() resolves once none is running or

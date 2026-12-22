@@ -1,17 +1,11 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const { startServer, stopServer } = require('./helpers/server');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // The real server in a sandbox copy with its own data/ folder (as api-404.test.js does):
 // the container HEALTHCHECK (R17) depends on this endpoint, so test the real thing.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-health-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../public'), path.join(sandbox, 'public'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('health', { web: true });
 
 let server, base;
 
@@ -22,8 +16,7 @@ before(async () => {
 
 after(async () => {
     await stopServer(server);
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('GET /api/health answers 200 with no token, in a fixed small shape', async () => {

@@ -1,17 +1,13 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { startServer, stopServer } = require('./helpers/server');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // The real server (server/index.js), started as a child process in a copy with its own data/
 // folder, so what is tested is exactly what the fallback ordering in index.js does.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-api404-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../public'), path.join(sandbox, 'public'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('api404', { web: true });
 
 let server, base;
 
@@ -22,8 +18,7 @@ before(async () => {
 
 after(async () => {
     await stopServer(server);
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const call = async (method, route, token) => {

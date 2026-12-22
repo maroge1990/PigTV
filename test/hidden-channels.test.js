@@ -1,19 +1,16 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { until, closedGate } = require('./helpers/wait');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #10 (0347): hidden channels follow the channel, not its line in the playlist. The real M3U sync in a sandbox
 // against a local playlist, and the real hide/show routes. On 0346 the flag stayed with the position, so a line the
 // provider inserted moved every later flag onto its neighbour.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-hidden-ch-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('hidden-ch');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-hidden-channels-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
@@ -48,7 +45,7 @@ after(async () => {
     provider.closeAllConnections(); await new Promise(r => provider.close(r));
     if (server?.listening) await new Promise(r => server.close(r));
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 const post = async (url, body) => {
@@ -133,17 +130,18 @@ test('a channel listed twice in one group: hiding one copy keeps the other shown
 });
 
 test('#167: a hide or show while the source is syncing is refused, so nothing is recorded against moving rows', async () => {
-    let release;
-    const gate = new Promise(r => { release = r; });
+    const gate = closedGate();
+    let asked = false;
     const slow = http.createServer(async (req, res) => {
-        await gate;
+        asked = true;
+        await gate.opened;
         res.setHeader('content-type', 'audio/x-mpegurl'); res.end(playlistOf(BASE));
     });
     slow.listen(0, '127.0.0.1'); await once(slow, 'listening');
     const busy = await db.sources.create({ type: 'm3u', name: 'Busy', url: `http://127.0.0.1:${slow.address().port}/busy.m3u` });
     try {
         const running = sync.syncSource(busy.id);
-        await new Promise(r => setTimeout(r, 100));
+        await until(() => asked, 'the sync to ask for the playlist');
         for (const [url, body] of [['/api/channels/hide', { sourceId: busy.id, itemType: 'channel', itemId: 'pos_0' }],
             ['/api/channels/show', { sourceId: busy.id, itemType: 'group', itemId: 'News' }],
             ['/api/channels/hide/bulk', { items: [{ sourceId: busy.id, itemType: 'channel', itemId: 'pos_1' }] }]]) {
@@ -151,11 +149,11 @@ test('#167: a hide or show while the source is syncing is refused, so nothing is
             assert.equal(r.status, 409, url);
             assert.match(r.body.error, /being updated from the provider/);
         }
-        release();
+        gate.open();
         await running;
         assert.equal((await post('/api/channels/hide', { sourceId: busy.id, itemType: 'group', itemId: 'Adult' })).status, 200, 'after the sync it works');
     } finally {
-        release();
+        gate.open();
         slow.closeAllConnections(); await new Promise(r => slow.close(r));
     }
 });

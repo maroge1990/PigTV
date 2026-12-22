@@ -1,12 +1,12 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { once } = require('node:events');
 const express = require('express');
 const Database = require('better-sqlite3');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0147 (contract C-I): EPG programme categories are stored at ingest. The parser always
 // collected XMLTV <category> into `category: []`, but the sync's INSERT dropped it. Now
@@ -14,10 +14,7 @@ const Database = require('better-sqlite3');
 // (an older database's view is dropped and made again), both the XMLTV-source and the
 // Xtream (xmltv.php) paths fill it, and GET /api/sports/categories (admin) counts them for
 // the Status page's "EPG categories" panel. The old code has no column and no route.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-epgcat-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('epgcat');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -101,9 +98,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('an older database gains the column, and its epg_live view is made again with it', () => {

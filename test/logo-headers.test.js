@@ -1,21 +1,17 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Logo responses are images only: every answer from /api/logo carries
 // X-Content-Type-Options: nosniff and a Content-Security-Policy that allows no
 // scripts, frames or connections, so a logo (an SVG especially) opened on its
 // own is shown as an image and nothing more. The bytes are unchanged.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-logo-headers-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'),
-    process.platform === 'win32' ? 'junction' : 'dir');
-const cwd = process.cwd();
+const sandbox = serverSandbox('logo-headers');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -52,8 +48,7 @@ after(() => {
     imageServer?.closeAllConnections?.();
     imageServer?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(cwd);
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 function assertImageOnly(res, label) {
