@@ -104,10 +104,10 @@ const nextRead = (db: Db): number => count(db, 'asked');
 
 /** All an answer says of a game it lists in full. */
 function factOf(game: FeedGame, asked: number, settled?: boolean): Fact {
-    const { end, title, session, circuit, venue, format, stage, players, safePlayers } = game;
+    const { end, title, session, circuit, venue, format, stage, players, safePlayers, competition } = game;
     return { id: game.id, league: game.league, asked, start: game.start, settled, state: game.snapshot.state,
         data: JSON.stringify({ title, end: end ?? null, competitors: game.competitors.map(({ id, name, aliases, abbreviation, shortName }) => ({ id, name, aliases, abbreviation, shortName })),
-            session, circuit, venue, format, stage, players, safePlayers }) };
+            session, circuit, venue, format, stage, players, safePlayers, competition }) };
 }
 /** The collector's: a start its answer does not flag (`open`: not set), and that is not only a day (noHour), is settled once inside the days it reads often. */
 const cardFact = (game: FeedGame, asked: number, open: boolean, now: number): Fact => factOf(game, asked, open || noHour(game.league, game.start) ? false : game.start <= now + OFTEN_MS || undefined);
@@ -228,6 +228,17 @@ function settledGames(db: Db, league: string, from: number, to: number, ids: str
     } catch { return []; }
 }
 
+/**
+ * #544: the games still to be played of `leagues` that start from `from` up to `to` (null: as far as they are stored), in
+ * start order, one whose time is not settled among them (`startKnown` false): what the coming list shows past the score
+ * collector's days.
+ */
+function coming(leagues: string[], from: number, to: number | null): OfficialGame[] {
+    return getDb().prepare<[string, number, number], Row>(`SELECT * FROM sport_games WHERE league IN (SELECT value FROM json_each(?))
+        AND start >= ? AND start < ? AND state = 'scheduled' AND data IS NOT NULL ORDER BY start, id`)
+        .all(JSON.stringify(leagues), from, to ?? Number.MAX_SAFE_INTEGER).map(gameOf);
+}
+
 /** What the fixtures last said of a game's state, though nothing else may be known of it; null when they do not have it (or cannot be read). */
 function stateOf(id: string | null | undefined): string | null {
     if (!id) return null;
@@ -253,4 +264,4 @@ function revision(): number {
     try { return getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; }
 }
 
-export { WAS_MS, getDb, game, stateOf, games, settledGames, isOff, undecided, revision, onChange, tell, take, held, correct, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };
+export { WAS_MS, getDb, game, stateOf, games, settledGames, coming, isOff, undecided, revision, onChange, tell, take, held, correct, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };

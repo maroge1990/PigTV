@@ -70,6 +70,7 @@ test('a cricket tour is stored weeks before its first match, each match under it
         block('23079', { leagueId: '23079', isTopEvent: false })) }); // ESPN lists some with nothing in them
     assert.deepEqual(stored().sort(), [['Cricket', 'espn:cricket/24281:1', true], ['Cricket', 'espn:cricket/24628:3', true], ['Other cricket', 'espn:cricket/24628:2', true]]);
     assert.equal(official.game('espn:cricket/24281:1').format, 'test');
+    assert.equal(official.game('espn:cricket/24281:1').competition, 'Series 24281', '#544: the series, which says whether it is an ICC event');
     assert.equal(asked.filter(a => a === `cricket/scorepanel|${ym(at)}`).length, 1, 'one answer for both, once a day');
 });
 
