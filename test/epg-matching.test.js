@@ -1,11 +1,11 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0134 (roadmap S4.2): channels whose tvg-id has no programmes get EPG
 // candidates by name (GET /api/epg/unmatched), and an admin mapping
@@ -13,10 +13,7 @@ const express = require('express');
 // now/next and the logo fallback - and survives a playlist sync, which rewrites
 // playlist_items.tvg_id every time. The old code has no /api/epg routes (404)
 // and no override, so every assertion below fails on it.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-epg-matching-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('epg-matching');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -106,9 +103,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('names are normalised before matching: case, country prefix, quality tags, brackets, punctuation', () => {

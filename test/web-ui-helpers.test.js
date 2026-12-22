@@ -25,19 +25,20 @@ test('UI.time: hours and minutes in the viewer\'s locale, from a Date, a number 
     assert.doesNotMatch(UI.time(d), /42/, 'no seconds');
 });
 
-test('UI.debounce: one trailing call with the last arguments, after the quiet period', async () => {
+test('UI.debounce: one trailing call with the last arguments, after the quiet period', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const calls = [];
     const f = UI.debounce((...a) => calls.push(a), 1000);
     f(1); f(2); f(3);
     assert.deepEqual(calls, []);
-    await new Promise((r) => setTimeout(r, 600));
+    t.mock.timers.tick(999);
     f(4);
-    await new Promise((r) => setTimeout(r, 600));
+    t.mock.timers.tick(999);
     assert.deepEqual(calls, [], 'a call inside the window restarts it');
-    await new Promise((r) => setTimeout(r, 1000));
+    t.mock.timers.tick(1);
     assert.deepEqual(calls, [[4]]);
     f(5);
-    await new Promise((r) => setTimeout(r, 1500));
+    t.mock.timers.tick(1000);
     assert.deepEqual(calls, [[4], [5]], 'it works again after firing');
 });
 

@@ -1,10 +1,9 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // C-AB: each account orders its Guide categories and hides some from its Guide (Settings › TV Guide › Categories on the
 // Apple TV). /api/info advertises `guideCategories`; GET /api/library/categories answers in the account's order without
@@ -12,10 +11,7 @@ const express = require('express');
 // asked with hidden=omit, the Guide's All (/api/library/guide and /channels with no category) leaves out the hidden
 // categories' channels, a channel listed in a shown category too staying; without it the feed is whole, because apps filter
 // Favourites from it (1026, Codex); the account's guide version moves. The old code has none of it.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-guidecats-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('guidecats');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -89,9 +85,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('/api/info advertises guideCategories', async () => {

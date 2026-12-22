@@ -1,11 +1,11 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0136 (roadmap S4.3b): passport, passport-jwt and passport-local are gone; server/auth.mts
 // verifies bearer tokens with jsonwebtoken itself and routes/auth.mts checks passwords with
@@ -15,10 +15,7 @@ const jwt = require('jsonwebtoken');
 // On the old code the packages are still dependencies, auth exports `passport`, and
 // requireAuth on an app that never mounted routes/auth.mts throws "Unknown authentication
 // strategy" (a 500) instead of authenticating.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-auth-direct-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('auth-direct');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -56,9 +53,7 @@ before(async () => {
 after(() => {
     for (const s of [bare, full]) { s?.server.closeAllConnections?.(); s?.server.close(); }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const getWith = (url, header) => fetch(url, { headers: header ? { Authorization: header } : {} });

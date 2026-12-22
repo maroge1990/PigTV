@@ -1,8 +1,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // R09: the sport event build (0.3-1.1 s on 1,000 channels, synchronous) used to run on the event
 // loop that also serves live HLS segments - first inline in a request, then (0159) on
@@ -11,10 +10,7 @@ const path = require('node:path');
 // assert the serving loop is never blocked for long meanwhile, that the worker's result is the
 // one an inline build gives, that a stale cache is served at once while the rebuild runs, and
 // that decorateChannels (which writes the logo cache, so stays on the main thread) still runs.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sports-worker-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sports-worker');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -50,9 +46,7 @@ before(() => {
 after(() => {
     svc.shutdown();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 /** The longest gap between two ticks of a 5 ms timer while `fn` runs: how long the loop was blocked. */

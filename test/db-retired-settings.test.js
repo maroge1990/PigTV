@@ -1,16 +1,14 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0285: settings left behind by removed features (12 on the live server, 27 Oct) are never saved
 // again. (The start-up delete of stored ones went with D-57: every database still opened has had it.)
 // A copy of the server with its own data/ folder.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-retired-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('retired');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
 const sqlite = require(path.join(sandbox, 'server', 'db', 'sqlite'));
 const db = require(path.join(sandbox, 'server', 'db'));
@@ -18,8 +16,7 @@ const quiet = async (fn) => { const log = console.log; console.log = () => {}; t
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 const storedKeys = () => sqlite.getDb().prepare('SELECT key FROM app_settings').all().map(r => r.key);

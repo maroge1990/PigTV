@@ -1,18 +1,14 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #237: a scheduled sync rewrote the whole guide (495,000 programmes on production) and relinked once per source every
 // run, though the feeds rarely change, and logged ~1,050 lines a day. The real sync in a sandbox against a local
 // provider that serves the same playlist and guide twice, with and without an ETag.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-unchanged-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('unchanged');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.PIGTV_DB_BACKUPS = '0';
 delete process.env.PIGTV_DEBUG_SYNC;
@@ -66,7 +62,7 @@ after(async () => {
     console.log = realLog; console.warn = realWarn;
     provider.closeAllConnections(); await new Promise(r => provider.close(r));
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 const d = () => sqlite.getDb();

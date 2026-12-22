@@ -1,20 +1,17 @@
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0178 (multi-provider P9): the raw-list bridge. Every provider is Xtream underneath, so a
 // provider's own raw list (name, epg_channel_id, category per stream id) is stored for every
 // source whatever its role, and the linker compares raw with raw: raw-name and raw-epg rank above
 // the name rules. Fixtures are the real lists of 30 Sept / 1 Oct; the "providers" are fake servers.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-raw-bridge-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('raw-bridge');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -267,9 +264,7 @@ after(() => {
     server?.closeAllConnections?.(); server?.close();
     fake?.closeAllConnections?.(); fake?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 beforeEach(() => { hits = []; mode = {}; });

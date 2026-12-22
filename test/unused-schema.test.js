@@ -4,11 +4,9 @@ const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const Database = require('better-sqlite3');
+const { serverSandbox } = require('./helpers/sandbox');
 
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-unused-schema-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('unused-schema');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
 delete process.env.PIGTV_DB_BACKUPS; // the drop needs the copy the start takes
 

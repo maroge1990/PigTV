@@ -1,19 +1,16 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #361 (0888): the guide pages from an in-memory index of the visible order instead of filtering and sorting every
 // visible playlist row twice per page (COUNT, then ORDER BY ... LIMIT). The answers must be the same, byte for byte,
 // for every limit, offset, cursor and category, including sort_order ties, name ties, NULL sort_order and names whose
 // UTF-16 order differs from SQLite's UTF-8 byte order.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-guide-index-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('guide-index');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -76,9 +73,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 /** The same route answered with the index and without it (the SQL of before 0888). */

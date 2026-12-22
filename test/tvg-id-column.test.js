@@ -1,16 +1,14 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0111 (roadmap S1.3): the guide used to JSON.parse `data` for every row on
 // every page just to find its tvg-id. tvg_id is now its own indexed column,
 // filled at ingest. (The start-up backfill for rows older than the column went
 // with D-57: every database still opened has had it.)
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-tvgid-col-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('tvgid-col');
 process.chdir(sandbox);
 const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
 const sync = require(path.join(sandbox, 'server/services/syncService.mts')).default;
@@ -18,8 +16,7 @@ const sync = require(path.join(sandbox, 'server/services/syncService.mts')).defa
 after(() => {
     process.chdir(os.tmpdir());
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('an M3U sync fills tvg_id at ingest', async () => {

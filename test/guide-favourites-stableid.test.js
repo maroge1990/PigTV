@@ -1,10 +1,9 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0106: /library/channels has always returned stableId (via decorate()), but
 // /library/favourites' SQL never selected p.stable_id (so decorate() produced
@@ -12,9 +11,7 @@ const express = require('express');
 // even though the hand-off already claimed all three routes had it (0097).
 // Same sandboxed-server approach as guide-bounds.test.js and
 // library-logos.test.js: a real sync against a real sqlite db, not mocks.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-guide-fav-stableid-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('guide-fav-stableid');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -62,9 +59,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { load('db/sqlite').getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('the channel actually has a stableId (sanity check on the fixture)', async () => {

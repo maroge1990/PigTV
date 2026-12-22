@@ -3,14 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #270: films and series are no longer downloaded. A database written by an older build still holds their rows, their
 // category rows and the unused watch_history table; the first start of this build removes them, once, and leaves live
 // rows and favourites alone. A fresh database has nothing to remove and is marked done.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-films-cleanup-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('films-cleanup');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 
@@ -59,9 +57,7 @@ const hasIndex = (name) => !!d().prepare(`SELECT 1 FROM sqlite_master WHERE type
 
 after(() => {
     try { d().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('the first start removes film and series rows and their categories, and the watch_history table', () => {

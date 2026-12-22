@@ -1,10 +1,10 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const helper = require('./helpers/server');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0137 (roadmap S4.3c): Express 5. The real server (server/index.js) in a sandbox, checked
 // where Express 5 differs from 4 and the server was adjusted to keep answering as before:
@@ -12,10 +12,7 @@ const helper = require('./helpers/server');
 // body (Express 5 leaves req.body undefined), and a port
 // already in use (Express 5 hands the error to the listen callback instead of crashing).
 // On the old code express is 4.x.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-express5-'));
-for (const d of ['server', 'public']) fs.cpSync(path.join(__dirname, '..', d), path.join(sandbox, d), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('express5', { web: true });
 
 let child, base, port;
 
@@ -38,8 +35,7 @@ before(async () => {
 
 after(() => {
     child?.kill('SIGKILL');
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('express is 5.x', () => {

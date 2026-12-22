@@ -1,16 +1,13 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Plan B1 (0216): whether a provider offers catch-up is kept from the raw list the sync already
 // fetches (Xtream tv_archive / tv_archive_duration), and summarised for the Status page. On 0215
 // the flag was dropped: provider_raw_channels had no column for it.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-catchup-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('catchup');
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const raw = load('services/rawChannels.mts');
@@ -18,7 +15,7 @@ const raw = load('services/rawChannels.mts');
 after(() => {
     try { sqlite.getDb().close(); } catch { /* closed */ }
     try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 test('tv_archive becomes archive days (1 when no duration, 0 when off) and is stored', () => {

@@ -1,10 +1,9 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0110: Mark's live test showed the Apple TV starring "Fox Footy 504" while the
 // web app starred "Fox Footy 502" for the very same favourite. Cause: the
@@ -13,9 +12,7 @@ const express = require('express');
 // reordered - that position now names a different channel. This test reads
 // favourites through /api/library, which joins on stable_id, the way
 // favourites-stable.test.js exercises the db layer.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-fav-currentid-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('fav-currentid');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -58,9 +55,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('the library favourites follow the channel after a provider reorder, not the stored position', async () => {

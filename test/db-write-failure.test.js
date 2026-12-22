@@ -1,8 +1,8 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // A copy of the server with its own data/ folder, so the real database is never touched
 // (same approach as access.test.js; a junction so it works on Windows without admin).
@@ -12,9 +12,7 @@ const path = require('node:path');
 // fails is reported in a plain sentence, leaves nothing half-done (on disk or in memory), and
 // does not stop the next write. A failure is simulated with a trigger that aborts the write,
 // the way a full disk or a read-only volume aborts SQLite's.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-dbfail-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('dbfail');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
 
 const db = require(path.join(sandbox, 'server', 'db'));
@@ -22,8 +20,7 @@ const sqlite = require(path.join(sandbox, 'server', 'db', 'sqlite'));
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const TABLES = ['app_settings', 'app_sources', 'app_users', 'meta'];

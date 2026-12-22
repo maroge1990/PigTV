@@ -58,7 +58,7 @@ async function startOnce({ cwd, env, timeoutMs, port }) {
         if (ours()) {
             try { if ((await fetch(`${base}/api/version`)).ok) return { server: { base, child, output: () => out } }; } catch { /* not up yet */ }
         }
-        await new Promise(r => setTimeout(r, 100));
+        await new Promise(r => setTimeout(r, 25));
     }
     if (child.exitCode === null) { child.kill(); }
     else { await Promise.race([closed, new Promise(r => setTimeout(r, 500))]); } // let the last output arrive

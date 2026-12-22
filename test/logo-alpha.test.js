@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const { once } = require('node:events');
 const { spawnSync } = require('node:child_process');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0141: logos gained a solid background on the Apple TV and the web (Mark's test: ABC 546,
 // 7 Mate Melbourne 550, 7two Sydney 551). 0112's downscale piped every logo through
@@ -17,9 +18,7 @@ const express = require('express');
 // clear background became solid black (reproduced with ffmpeg 9.0; rgba, grey+alpha and
 // 16-bit PNGs kept their alpha). The fix converts through rgba, stores small, SVG and
 // unconvertible logos as they came, and a cache version makes every stored logo stale.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-logo-alpha-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('logo-alpha');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -104,9 +103,7 @@ after(() => {
     server?.closeAllConnections?.(); server?.close();
     imageServer?.closeAllConnections?.(); imageServer?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
     try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
 });
 

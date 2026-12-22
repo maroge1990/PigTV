@@ -1,10 +1,11 @@
-const { test, before, after } = require('node:test');
+const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { spawnSync } = require('node:child_process');
+const { until } = require('./helpers/wait');
 
 // scripts/fake-provider.js (docs/FAKE-PROVIDER.md): a local Xtream look-alike for end-to-end testing.
 // (a) What it serves goes through the server's OWN ingest: a real syncSource() of an Xtream primary
@@ -39,20 +40,11 @@ sportsEvents._buildInline(true);
 const { createFakeProvider } = require('../scripts/fake-provider');
 
 const HOUR = 3600 * 1000;
-const STALL_S = 5;
-const CLOSE_S = 5;
+const STALL_S = 2;
+const CLOSE_S = 2;
 let fakeA, fakeB, baseA, baseB, sourceA, sourceB;
 const LOGIN = { user: 'tester', pass: 'secret' };
 
-const until = async (fn, ms = 15000, every = 100) => {
-    const end = Date.now() + ms;
-    for (;;) {
-        const v = await fn();
-        if (v) return v;
-        if (Date.now() > end) return v;
-        await new Promise(r => setTimeout(r, every));
-    }
-};
 const getJson = async (url) => (await fetch(url)).json();
 
 /** Open a stream and keep reading; returns { status, chunks(), bytes(), ended(), close() }. */
@@ -69,6 +61,21 @@ function openStream(url) {
         });
         req.on('error', reject);
     });
+}
+
+/**
+ * openStream of a channel whose failure clock starts with the connection, once its generator is running: the first reader
+ * starts the generator and is let go, so how long ffmpeg takes to start is not part of the reader's time.
+ */
+async function openRunning(url) {
+    for (let attempt = 1; ; attempt++) {
+        const s = await openStream(url);
+        s.opened = Date.now();
+        await until(() => s.bytes() > 0 || s.ended() || Date.now() - s.opened > 3000, 'the stream to send or end');
+        if (s.bytes() > 0 && attempt > 1) return s;
+        s.close();
+        assert.ok(attempt < 10, 'the generator never sent anything');
+    }
 }
 
 before(async () => {
@@ -202,6 +209,9 @@ test('a second instance (profile b) syncs as a backup and is linked to the prima
 
 const live = (fake, base, name, ext = 'ts') => `${base}/live/${LOGIN.user}/${LOGIN.pass}/${fake.lineup.find(c => c.name === name).id}.${ext}`;
 
+// Side by side: each uses its own channels, and nearly all of their time is ffmpeg sending in real time.
+describe('streams', { concurrency: 4 }, () => {
+
 test('a live stream is MPEG-TS the server\'s probe reads as H.264 + AAC', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
     const raw = await probeStream(live(fakeA, baseA, 'UK| SKY SPORTS F1 HD'), 'ffprobe', null, 20000);
     const info = analyzeProbeResult(raw, 'x', {});
@@ -214,9 +224,9 @@ test('readers share one generator, a late joiner starts on a packet boundary, id
     const url = live(fakeA, baseA, 'AU| FOX FOOTY HD');
     const first = await openStream(url);
     assert.equal(first.status, 200);
-    assert.ok(await until(() => first.bytes() > 50000), 'the first reader gets data');
+    await until(() => first.bytes() > 50000, 'the first reader to get data');
     const second = await openStream(url);
-    assert.ok(await until(() => second.bytes() > 20000), 'the second reader gets data');
+    await until(() => second.bytes() > 20000, 'the second reader to get data');
     const id = fakeA.lineup.find(c => c.name === 'AU| FOX FOOTY HD').id;
     const gens = fakeA.status().generators.filter(g => g.id === id);
     assert.equal(gens.length, 1);
@@ -225,23 +235,26 @@ test('readers share one generator, a late joiner starts on a packet boundary, id
     const data = second.data();
     for (let i = 0; i + 188 <= data.length; i += 188) assert.equal(data[i], 0x47, `sync byte at ${i}`);
     first.close(); second.close();
-    assert.ok(await until(() => !fakeA.status().generators.some(g => g.id === id), 8000), 'stopped after the linger');
+    await until(() => !fakeA.status().generators.some(g => g.id === id), 'the generator to stop after the linger');
 });
 
 test('the failure channels: stall keeps the connection silent, close drops it, offline is a 404', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
-    const stall = await openStream(live(fakeA, baseA, `UK| TEST STALLS AFTER ${STALL_S}S`));
-    const close = await openStream(live(fakeA, baseA, `UK| TEST CLOSES AFTER ${CLOSE_S}S`));
-    const opened = Date.now();
+    const stallUrl = live(fakeA, baseA, `UK| TEST STALLS AFTER ${STALL_S}S`);
+    const [stall, close] = await Promise.all([openRunning(stallUrl), openRunning(live(fakeA, baseA, `UK| TEST CLOSES AFTER ${CLOSE_S}S`))]);
     assert.equal((await fetch(live(fakeA, baseA, 'UK| TEST OFFLINE 404'))).status, 404);
-    assert.ok(await until(() => close.ended(), (CLOSE_S + 10) * 1000), 'the closing channel closed');
+    await until(() => close.ended(), 'the closing channel to close');
     assert.ok(close.bytes() > 0, 'after sending something');
-    assert.ok(Date.now() - opened >= (CLOSE_S - 1) * 1000, 'not before its time');
-    await until(() => Date.now() - opened > (STALL_S + 1.5) * 1000, 20000);
+    assert.ok(Date.now() - close.opened >= (CLOSE_S - 1) * 1000, 'not before its time');
+    await until(() => Date.now() - stall.opened > (STALL_S + 0.5) * 1000, 'the stall to be due');
+    // Each reader has its own clock: one that joins now is sent the same generator's output, the stalled one is not.
+    const joiner = await openStream(stallUrl);
+    await until(() => joiner.bytes() > 0, 'a new reader to get data');
     const n = stall.bytes();
     assert.ok(n > 0, 'the stalling channel sent first');
-    await new Promise(r => setTimeout(r, 2000));
+    await until(() => joiner.bytes() > 40000, 'the generator to have sent more');
     assert.equal(stall.bytes(), n, 'then nothing');
     assert.equal(stall.ended(), false, 'with the connection still open');
+    joiner.close();
     stall.close();
     // B's channel of the same name plays: something for A to fail over to
     const b = await openStream(live(fakeB, baseB, `UK: TEST STALLS AFTER ${STALL_S}S`));
@@ -272,7 +285,7 @@ test('#267: the A/V sync stream is H.264 + AAC stereo like the others, and stall
     const info = analyzeProbeResult(await probeStream(url, 'ffprobe', null, 20000), 'x', {});
     assert.deepEqual([info.video, info.audio, info.height, info.audioChannels ?? 2], ['h264', 'aac', 360, 2], JSON.stringify(info));
     const s = await openStream(url);
-    assert.ok(await until(() => s.bytes() > 20000), 'it plays');
+    await until(() => s.bytes() > 20000, 'it to play');
     const id = fakeA.lineup.find(c => c.name === 'UK| TEST A/V SYNC HD').id;
     const r = await fetch(`${baseA}/fake/fail?stream=${id}&mode=stall`, { method: 'POST' });
     assert.equal(r.status, 200);
@@ -289,7 +302,7 @@ test('HE-AAC channels: one labelled AAC-LC, one labelled AAC Main (the Strong8K 
     for (const [name, objectType] of [['UK| TEST HE-AAC AUDIO HD', 2], ['UK| TEST HE-AAC LABELLED MAIN HD', 1]]) {
         const s = await openStream(live(fakeA, baseA, name));
         let type = null;
-        await until(() => { type = s.bytes() > 30000 ? adtsObjectType(s.data()) : null; return type !== null; });
+        await until(() => { type = s.bytes() > 30000 ? adtsObjectType(s.data()) : null; return type !== null; }, `an audio header on ${name}`);
         s.close();
         assert.equal(type, objectType, name);
     }
@@ -320,4 +333,6 @@ test('the .m3u8 variant is an HLS playlist of segments from the same generator',
     assert.equal(s.status, 200);
     const buf = Buffer.from(await s.arrayBuffer());
     assert.equal(buf[0], 0x47);
+});
+
 });

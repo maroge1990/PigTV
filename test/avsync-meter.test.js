@@ -230,6 +230,14 @@ function generate(file, seconds = 60) {
     assert.equal(r.status, 0, r.stderr);
 }
 
+// 60 s of the channel, made once: the source truth, and what goes through the session.
+let source = null;
+const longSource = () => { if (!source) { const f = path.join(work, 'sync-source.ts'); generate(f); source = f; } return source; };
+// 24 s of it, for the tests of what the tool prints and of a known offset: decoding is what they spend their time on, and
+// two long marks (10 s and 20 s) are all the pairing needs.
+let clip = null;
+const shortSource = () => { if (!clip) { const f = path.join(work, 'sync-short.ts'); generate(f, 24); clip = f; } return clip; };
+
 const within = (m, ms) => {
     const s = m.summary;
     assert.ok(s.pairs >= 55, `pairs ${s.pairs} (${m.flashes.length} flashes, ${m.beeps.length} beeps)`);
@@ -241,11 +249,8 @@ const within = (m, ms) => {
     assert.ok(Math.abs(s.minMs) <= ms && Math.abs(s.maxMs) <= ms, `offsets ${s.minMs}..${s.maxMs} ms, limit ±${ms}`);
 };
 
-let source = null;
 test('T2: the generator\'s own output is in step within ±20 ms (the source truth)', { skip: !hasFfmpeg && 'no ffmpeg' }, () => {
-    source = path.join(work, 'sync-source.ts');
-    generate(source);
-    const m = meter.measure(source);
+    const m = meter.measure(longSource());
     console.log(`AVSYNC-T2 source ${JSON.stringify(m.summary)}`);
     within(m, 20);
     assert.deepEqual(m.flashes.filter(f => f.long).map(f => Math.round(f.t) % 10), Array(m.flashes.filter(f => f.long).length).fill(0), 'long marks every 10th second');
@@ -283,28 +288,27 @@ for (const [label, segExt, opts] of [
     ['MPEG-TS, copy V, encode A', 'ts', { segmentType: 'mpegts', videoMode: 'copy', videoCodec: 'h264', audioCodec: 'aac', audioChannels: 2 }]
 ]) {
     test(`T2: through the session's own ffmpeg arguments (${label}) still within ±40 ms`, { skip: !hasFfmpeg && 'no ffmpeg' }, () => {
-        if (!source) { source = path.join(work, 'sync-source.ts'); generate(source); }
-        const m = meter.measure(throughSession(source, opts, segExt));
+        const m = meter.measure(throughSession(longSource(), opts, segExt));
         console.log(`AVSYNC-T2 session ${label} ${JSON.stringify(m.summary)}`);
         within(m, 40);
     });
 }
 
 test('T2: a real offset is read back: the sound moved 250 ms late, then 1.3 s late (a whole-second slip)', { skip: !hasFfmpeg && 'no ffmpeg' }, () => {
-    if (!source) { source = path.join(work, 'sync-source.ts'); generate(source); }
+    const source = shortSource();
     for (const [shift, expect] of [[0.25, 250], [1.3, 1300]]) {
         const moved = path.join(work, `moved-${expect}.mkv`);
         const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', source, '-itsoffset', String(shift), '-i', source,
             '-map', '0:v', '-map', '1:a', '-c', 'copy', moved], { encoding: 'utf8' });
         assert.equal(r.status, 0, r.stderr);
         const s = meter.measure(moved).summary;
-        assert.ok(s.pairs >= 50 && Math.abs(s.medianMs - expect) <= 20 && Math.abs(s.minMs - expect) <= 20 && Math.abs(s.maxMs - expect) <= 20,
+        assert.ok(s.pairs >= 19 && Math.abs(s.medianMs - expect) <= 20 && Math.abs(s.minMs - expect) <= 20 && Math.abs(s.maxMs - expect) <= 20,
             `${expect} ms: ${JSON.stringify(s)}`);
     }
 });
 
 test('0905: a label with an address never reaches the output, in text or JSON, quiet or not', { skip: !hasFfmpeg && 'no ffmpeg' }, () => {
-    if (!source) { source = path.join(work, 'sync-source.ts'); generate(source); }
+    const source = shortSource();
     const ev = path.join(work, 'events.txt');
     fs.writeFileSync(ev, '20.5 switch on http://user:secret@p.invalid/live/u/p/1.ts\n');
     for (const quiet of [false, true]) {
@@ -317,7 +321,7 @@ test('0905: a label with an address never reaches the output, in text or JSON, q
 });
 
 test('0906: a file or tool failure prints a fixed reason, never the path or the tool\'s own words', { skip: !hasFfmpeg && 'no ffmpeg' }, () => {
-    if (!source) { source = path.join(work, 'sync-source.ts'); generate(source); }
+    const source = shortSource();
     const odd = path.join(work, 'user:secret@x.invalid');
     fs.mkdirSync(odd, { recursive: true });
     const cases = [
@@ -346,7 +350,7 @@ test('a label with a relative Xtream path or a token parameter keeps no credenti
     const text = JSON.stringify(labels);
     assert.ok(!/xuser1|xpass9|tk-abc999/.test(text), text);
     assert.deepEqual(labels.map(l => l.label), ['switch on 123', 'token there', '77', '5']);
-    if (!source) { source = path.join(work, 'sync-source.ts'); generate(source); }
+    const source = shortSource();
     const ev = path.join(work, 'events-xtream.txt');
     fs.writeFileSync(ev, '20.5 switch on /live/xuser1/xpass9/123.ts?token=tk-abc999\n');
     for (const quiet of [false, true]) {
@@ -359,7 +363,7 @@ test('a label with a relative Xtream path or a token parameter keeps no credenti
 });
 
 test('a file with no sound: picture onsets only, and it says so', { skip: !hasFfmpeg && 'no ffmpeg' }, () => {
-    if (!source) { source = path.join(work, 'sync-source.ts'); generate(source); }
+    const source = shortSource();
     const silent = path.join(work, 'silent.mp4');
     assert.equal(spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', source, '-t', '12', '-an', '-c', 'copy', silent]).status, 0);
     const lines = [];

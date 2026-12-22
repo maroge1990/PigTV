@@ -1,19 +1,18 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
+const { until } = require('./helpers/wait');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0112 (roadmap S1.4): a logo cache so clients fetch a channel logo from us,
 // once, instead of a slow (or dead) provider URL on every guide load. Not an
 // open image proxy: only a key registered via services/logoCache.js (because
 // it actually appeared as a channel/EPG logo) resolves to anything.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-logo-cache-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('logo-cache');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -52,9 +51,7 @@ after(() => {
     imageServer?.closeAllConnections?.();
     imageServer?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('an unregistered key is a 404, not a fetch of anything', async () => {
@@ -143,8 +140,7 @@ for (const [label, write] of [['headers, then nothing', () => {}], ['headers and
             const res = await fetch(`${base}${p}`);
             assert.equal(res.status, 502);
             assert.ok(Date.now() - started < 3000, `bounded (${Date.now() - started} ms)`);
-            for (let i = 0; i < 50 && !upstreamClosed; i++) await new Promise(r => setTimeout(r, 20));
-            assert.ok(upstreamClosed, 'nothing is left reading the body');
+            await until(() => upstreamClosed, 'the upstream connection to close: nothing is left reading the body');
         } finally {
             Object.assign(timeouts, saved);
             stall.closeAllConnections?.(); stall.close();
@@ -156,10 +152,11 @@ test('S6: a conversion whose ffmpeg never exits is killed at its deadline and th
     const { storableLogo } = logoRoute();
     const timeouts = logoRoute().timeouts || {};
     const saved = { ...timeouts };
-    timeouts.convertMs = 1500; // long enough for the script to start and say who it is
+    timeouts.convertMs = 500;
     const pidFile = path.join(sandbox, 'hung-ffmpeg.pid');
     const hung = path.join(sandbox, 'hung-ffmpeg');
-    fs.writeFileSync(hung, `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nprocess.stdin.resume();\nsetInterval(() => {}, 1000);\n`);
+    // A shell script, not Node: it has to have said who it is before the deadline, and it starts in a few ms.
+    fs.writeFileSync(hung, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`);
     fs.chmodSync(hung, 0o755);
     // Wider than 320 px (a PNG header saying 1000 px), so a conversion is attempted.
     const wide = Buffer.alloc(64);
@@ -173,8 +170,8 @@ test('S6: a conversion whose ffmpeg never exits is killed at its deadline and th
         assert.ok(Date.now() - started < 4000, `bounded (${Date.now() - started} ms)`);
         assert.equal(out.buffer, wide, 'the original is kept');
         const pid = Number(fs.readFileSync(pidFile, 'utf8'));
-        await new Promise(r => setTimeout(r, 100));
-        assert.throws(() => process.kill(pid, 0), /ESRCH/, 'the ffmpeg is gone');
+        assert.ok(pid > 0, 'it ran');
+        await until(() => { try { process.kill(pid, 0); return false; } catch (err) { return err.code === 'ESRCH'; } }, 'the ffmpeg to be gone', 5000);
     } finally {
         Object.assign(timeouts, saved);
     }

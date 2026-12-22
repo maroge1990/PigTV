@@ -1,15 +1,13 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const Database = require('better-sqlite3');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // A sandbox copy of the server, so its relative data paths never touch real
 // data (same approach as access.test.js; a junction so it works on Windows).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-epg-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('epg');
 
 // A database as an older PigTV would have left it: programmes with no
 // generation column. Opening it must make them live, not lose them.
@@ -54,8 +52,7 @@ before(() => { /* modules above have already opened and migrated the legacy data
 
 after(() => {
     try { getDb().close(); } catch { /* already closed */ }
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* still open on Windows; leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('programmes that predate generations survive the upgrade and are live', () => {

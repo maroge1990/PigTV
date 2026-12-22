@@ -1,15 +1,12 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { sqlCount } = require('./helpers/sqlCount');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #273 I-2: a library/guide read must not re-register logos it already knows:
 // a known URL costs a Map lookup, not a hash, an INSERT or a write transaction.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-logo-mem-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('logo-mem');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -24,7 +21,7 @@ before(() => {
 after(() => {
     c.restore();
     try { sqlite.getDb().close(); } catch {}
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 const items = (n, tag) => Array.from({ length: n }, (_, i) => ({ id: i, logo: `https://logos.example/${tag}/${i}.png` }));

@@ -1,19 +1,16 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
+const { until, sleep } = require('./helpers/wait');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #11 (0350): the scheduled sync runs at fixed local times, a failed feed is retried, a failed guide is not masked by
 // the playlist's success at start-up, and a guide running out is raised. On 0349 the timer restarted with every
 // redeploy, a failure waited a whole interval, the start-up check read MAX(last_sync) over both feeds (and a
 // `source.syncInterval` nothing sets), and nothing warned about a short guide.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sync-schedule-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sync-schedule');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.PIGTV_DB_BACKUPS = '0';
 const db = load('db');
@@ -54,10 +51,9 @@ after(async () => {
     sync.stopSyncTimer();
     provider.closeAllConnections(); await new Promise(r => provider.close(r));
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 const feed = (type) => sqlite.getDb().prepare('SELECT status FROM sync_status WHERE source_id = ? AND type = ?').get(source.id, type)?.status;
-const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
 test('the scheduled sync runs at 04:30 local and every interval after it, whenever the server started', () => {
     assert.equal(typeof sync.nextRunAt, 'function', 'a fixed schedule exists');
@@ -86,8 +82,8 @@ test('a failed sync is retried after the first delay, and the series ends on suc
     state.requests.length = 0;
     await sync.syncWithRetry(source.id);
     assert.equal(feed('all'), 'error');
-    await wait(900);
-    assert.equal(feed('all'), 'success', 'two retries later the provider answers');
+    await until(() => feed('all') === 'success', 'the retry the provider answers');
+    await sleep(240 + 100); // past the third delay: no third retry
     assert.equal(state.requests.filter(u => u === '/get.php').length, 3, JSON.stringify(state.requests));
 });
 
@@ -97,12 +93,13 @@ test('a guide reaching less than 36 h ahead is raised once by webhook and shows 
     await sync.syncSource(source.id, { acceptSmaller: true });
     await sync.checkGuide();
     await sync.checkGuide();
-    await wait(200);
+    await until(() => state.hooks.length > 0, 'the webhook');
+    await sleep(100); // time for a second one
     assert.equal(state.hooks.length, 1, 'once per episode');
     assert.equal(state.hooks[0].event, 'guide-stale');
     assert.match(state.hooks[0].message, /^Strong8K's guide covers only 1\d hours ahead/);
-    const until = sync.guideAhead().get(source.id);
-    assert.ok(until - Date.now() < 36 * 3600e3);
+    const ahead = sync.guideAhead().get(source.id);
+    assert.ok(ahead - Date.now() < 36 * 3600e3);
     // A full guide again ends the episode; the next shortage alerts again.
     state.guideHours = 96;
     await sync.syncSource(source.id, { acceptSmaller: true });
@@ -110,7 +107,7 @@ test('a guide reaching less than 36 h ahead is raised once by webhook and shows 
     state.guideHours = 10;
     await sync.syncSource(source.id, { acceptSmaller: true });
     await sync.checkGuide();
-    await wait(200);
+    await sleep(100);
     assert.equal(state.hooks.length, 1, 'the webhook itself dedupes the same key for an hour');
 });
 

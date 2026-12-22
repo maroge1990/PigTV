@@ -2,13 +2,11 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #68, #67 (0346, C-P): the sport pages' spoiler-free switch and followed names, kept apart from the web's settings object
 // (#9 rewrites that whole). #193 (0391, D-41): each account's own (they were the household's), grouped by sport (C-U).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sport-prefs-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sport-prefs');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-page-prefs-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
@@ -26,7 +24,7 @@ after(async () => {
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
     load('db/sqlite').getDb().close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 async function call(url, token = viewer, body) {
     const r = await fetch(base + url, { method: body ? 'PUT' : 'GET',

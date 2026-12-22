@@ -1,20 +1,16 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
 const { createFakeProvider } = require('../scripts/fake-provider');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #330: POST /api/sources/test checks a provider's details before they are saved. Admin only, writes nothing, the same
 // rules as creating a source and the same reply as POST /api/sources/:id/test (one helper, sourceTest.js), every error
 // without the login, the address or its host. The provider is scripts/fake-provider.js and local stand-ins.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-source-test-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('source-test');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
@@ -72,9 +68,7 @@ after(async () => {
     await new Promise(r => server ? server.close(r) : r());
     await fake?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('#330: only an admin can test details, and a refused call reaches no provider', async () => {
