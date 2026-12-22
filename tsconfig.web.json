@@ -1,0 +1,17 @@
+// The web app's type check (docs/architecture/typescript.md, "The web app"). The page stays plain scripts with no
+// build step: tsc only reads them, with their JSDoc types and the generated API types. npm run typecheck.
+{
+    "compilerOptions": {
+        "noEmit": true,
+        "allowJs": true,
+        "checkJs": true,
+        "target": "es2024",
+        "lib": ["es2024", "dom", "dom.iterable"],
+        "module": "preserve",
+        "types": [],
+        "strict": false,
+        "skipLibCheck": true
+    },
+    "include": ["public/js/**/*.js", "types/web/**/*.d.ts"],
+    "exclude": ["public/js/vendor"]
+}
