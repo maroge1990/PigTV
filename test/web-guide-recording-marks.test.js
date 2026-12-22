@@ -199,5 +199,15 @@ test('Live TV records the programme of the listing being watched, with its guide
         return [sent.at(-1).title, sent.at(-1).guideId]; };
     const tuned = { id: 'pos_4', sourceId: 1, stableId: 's1', name: 'One', tvgId: 'one.sport' };
     assert.deepEqual(await record(tuned), ['Football', 'one.sport']);
+    const football = guide.rows[1].programmes;
+    guide.rows[1].programmes = []; // nothing in the guide for it: what the channel itself says is on
+    assert.deepEqual(await record({ ...tuned, now: { title: 'Cup Final', startTime: now - 60000, endTime: now + HOUR } }), ['Cup Final', 'one.sport']);
+    assert.deepEqual(await record(tuned), ['News', 'one.news'], 'nor there: the stream\'s only schedule, as that listing\'s');
+    guide.rows.push(listing('pos_9', 'one.film', 'Film'));
+    const asked = sent.length;
+    await record(tuned);
+    assert.equal(sent.length, asked, 'two others: its old position does not choose between them');
+    guide.rows.pop();
+    guide.rows[1].programmes = football;
     assert.deepEqual(await record({ ...tuned, tvgId: 'one.old' }), ['News', 'one.news'], 'its guide id is no longer listed: the row the programme came from');
 });
