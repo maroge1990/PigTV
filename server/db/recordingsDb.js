@@ -261,6 +261,10 @@ function initSchema() {
     // #377 (Codex round 2): a copy of each postponed game's rule, which a build before 1147 deletes 36 h after the old
     // date: put back once this build runs again (recordingRules.restorePostponed). Older builds ignore the table.
     db.exec('CREATE TABLE IF NOT EXISTS postponed_rules (game_id TEXT PRIMARY KEY, data TEXT NOT NULL)');
+    // #480: the guide id of the listing a schedule was made on (one stream can be listed under several); null: not known.
+    try {
+        db.exec('ALTER TABLE scheduled_recordings ADD COLUMN guide_id TEXT');
+    } catch (e) { /* already present */ }
     // #12 (D-42): when someone chose this schedule over the ones it clashes with (null: never chosen).
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN chosen_at INTEGER');
@@ -329,17 +333,17 @@ const scheduled = {
             INSERT INTO scheduled_recordings
                 (title, description, source_id, channel_item_id, channel_name, channel_logo,
                  program_start, program_end, pre_buffer_min, post_buffer_min, status, created_by, created_at,
-                 channel_stable_id, rule_id)
+                 channel_stable_id, guide_id, rule_id)
             VALUES (@title, @description, @source_id, @channel_item_id, @channel_name, @channel_logo,
                     @program_start, @program_end, @pre_buffer_min, @post_buffer_min, 'scheduled', @created_by, @created_at,
-                    @channel_stable_id, @rule_id)
+                    @channel_stable_id, @guide_id, @rule_id)
         `);
         // Resolved by the caller, which knows how to read the composite id the web
         // app sends; defaulted here so better-sqlite3 never sees a missing parameter.
         // #409: a rule's pass passes its rule_id: the row is the rule's, and made by it (schedule_rule_made), in one go.
         const ruleId = Number.isInteger(data.rule_id) ? data.rule_id : null;
         const info = db.transaction(() => {
-            const made = stmt.run({ channel_stable_id: null, ...data, rule_id: ruleId });
+            const made = stmt.run({ channel_stable_id: null, guide_id: null, ...data, rule_id: ruleId });
             if (ruleId !== null) {
                 db.prepare('INSERT OR REPLACE INTO schedule_rule_made (schedule_id, rule_id) VALUES (?, ?)').run(made.lastInsertRowid, ruleId);
             }

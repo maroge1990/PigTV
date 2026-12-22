@@ -15,7 +15,7 @@
  *          ("keyword" | "category" | "sportChannel"), `match` (what matched) and
  *          `kindRule` (why it is that kind, e.g. "placeholder: ends in a bare \":\"")
  *   GET /api/sports/pages/preferences (any user; 0346) -> { spoilerFree, sports, teams, following: { F1, NFL } }, the
- *       account's own since 0391 (#193; the household's before); saved through /follows (1136: its PUT is retired)
+ *       account's own since 0391 (#193; the household's before); saved through /follows (1161: its PUT is retired)
  *   GET/PUT /api/sports/follows      (any user; 0391, C-U) -> { spoilerFree, sports: [{ sport, leagues, teams }] }, the account's
  *   GET /api/sports/catalog          (any user; 0391, C-U) -> { sports: [{ sport, leagues: [{ league, label, heading }] }] } what can be followed
  *   GET /api/sports/names/search?q=  (any user; 1.16.0, C-U) -> { query, results: [{ name, espnId, league, sport, logo, kind }] }
@@ -43,7 +43,7 @@ router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }
 const dashboard = require('../services/sportsDashboard');
 // 0446 (#49, Codex Apple batch 6): the front page applies each account's score delay, and it runs by default, so its
 // preferences are open whenever the collector is, and as before with PIGTV_SPORTS_DASHBOARD=1 even without fixtures: the
-// name searches still apply the saved delay then (Codex round 1). (1136: the legacy GET /dashboard, opt-in with PIGTV_SPORTS_DASHBOARD=1,
+// name searches still apply the saved delay then (Codex round 1). (1161: the legacy GET /dashboard, opt-in with PIGTV_SPORTS_DASHBOARD=1,
 // is retired with the Apple builds that called it.)
 // #238: the pages that show live scores keep the score collector at its 30 s pace for 5 minutes (sportsDashboard.noteLook).
 const SCORE_PAGE = /^\/(front(\/banners)?|pages\/(?!preferences$)[^/]+(\/[^/]+)?)$/;

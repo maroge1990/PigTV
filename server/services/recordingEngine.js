@@ -115,10 +115,30 @@ function hasFreeSpace(dir, minGB, factor = 1) {
     return { ok: freeGB >= (minGB * factor), freeGB };
 }
 
+/**
+ * Where a channel is listed now: { itemId, guideId } or null. One stream (`stableId`) can be listed under several guide ids:
+ * the listing is the one with the guide id the client saw (`guideId`), else the one at the position it named. Otherwise the
+ * first, with no guide id: nothing says which listing was meant.
+ */
+function listingOf(sourceId, itemId, stableId = null, guideId = null) {
+    const { rowTvgId } = require('./epgMapping');
+    const rows = getDb().prepare(`SELECT item_id, stable_id, tvg_id, data FROM playlist_items
+        WHERE source_id = ? AND type = 'live' AND ${stableId ? 'stable_id' : 'item_id'} = ?
+        ORDER BY CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END, sort_order ASC`).all(sourceId, stableId || String(itemId))
+        .map(r => ({ itemId: String(r.item_id), guideId: rowTvgId(sourceId, r) }));
+    const at = rows.find(r => r.itemId === String(itemId));
+    if (guideId) {
+        const named = at && at.guideId === guideId ? at : rows.find(r => r.guideId === guideId);
+        if (named) return named;
+        return rows.length ? { itemId: (at || rows[0]).itemId, guideId } : null;
+    }
+    return at || (rows.length ? { itemId: rows[0].itemId, guideId: null } : null);
+}
+
 async function scheduleFromProgram({
     sourceId, channelItemId, channelName, channelLogo: channelLogoUrl,
     title, description, programStart, programEnd,
-    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null
+    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null, guideId = null
 }) {
     if (!sourceId || !channelItemId) throw new Error('sourceId and channelItemId are required');
     // Store the bare item_id, not the client's composite m3u_<source>_<item>
@@ -144,6 +164,14 @@ async function scheduleFromProgram({
         const sameGame = validGameId(gameId) ? scheduledDb.findActiveByGame(gameId, programStart, programEnd) : null;
         if (sameGame) return { ...sameGame, alreadyScheduled: true };
 
+        // `listedAs`: the channel's stable id as the client listed it: a sync since may have put it at another position
+        // and another channel at its old one, so the identity decides (as moveScheduled); gone, nothing is made.
+        const listed = listingOf(sourceId, channelItemId, listedAs, guideId);
+        if (listedAs) {
+            if (!listed) throw Object.assign(new Error(`${channelName || 'That channel'} is no longer in the channel list, so it can't be recorded.`), { status: 409, code: 'channel_gone' });
+            channelItemId = listed.itemId;
+        }
+
         // One schedule per programme - unless the caller says that one is not this programme's
         // (`exclude`: recordingRules, another episode's schedule in the same slot; 0269).
         // By the channel's identity: its list position may hold another channel's booking since a reorder (#377).
@@ -165,6 +193,7 @@ async function scheduleFromProgram({
             // What the schedule is FOR. Resolved now, while the playlist still says
             // where this channel is; by the time it records, the position may not.
             channel_stable_id: stableId,
+            guide_id: listed ? listed.guideId : null,
             channel_name: channelName || null,
             channel_logo: channelLogo(channelLogoUrl),
             program_start: programStart,
@@ -348,10 +377,10 @@ function moveScheduled(id, target = {}, { settings = null } = {}) {
         // 1080: a lineup sync since the client loaded may have listed that channel at another position (and given its old one
         // to another channel): the identity decides where it is now; gone from the lineup, nothing changes.
         let channelItemId = String(bareChannelId(target.channelItemId));
+        const listed = listingOf(sourceId, channelItemId, stableId);
         if (stableId) {
-            const listed = require('./providerRouting').channelRow(sourceId, null, stableId);
             if (!listed) return { status: 409, error: `${target.channelName || 'That channel'} is no longer in the channel list, so it cannot be moved there. It still records on ${where}.` };
-            channelItemId = String(listed.item_id);
+            channelItemId = listed.itemId;
         }
         // 1083 (Apple Codex round 2, medium): already there (a retry whose answer was lost, or a stale page): nothing is
         // written, so the rule link, the clash choice and the waiting state stay.
@@ -369,10 +398,10 @@ function moveScheduled(id, target = {}, { settings = null } = {}) {
         const same = validGameId(row.sport_game_id) ? scheduledDb.findActiveByGame(row.sport_game_id, programStart, programEnd, id) : null;
         if (same) return { status: 409, error: `This game is already set to record on ${same.channel_name || 'another channel'} at that time.` };
         // the new programme's own guide slot: an end the guide moved for the old one (program_end_original) goes with it
-        getDb().prepare(`UPDATE scheduled_recordings SET source_id = ?, channel_item_id = ?, channel_stable_id = ?, channel_name = ?,
+        getDb().prepare(`UPDATE scheduled_recordings SET source_id = ?, channel_item_id = ?, channel_stable_id = ?, guide_id = ?, channel_name = ?,
             channel_logo = ?, program_start = ?, program_end = ?, program_end_original = NULL, image_url = ?, rule_id = NULL, status = 'scheduled', error = NULL,
             chosen_at = NULL, clash_winner = NULL WHERE id = ?`)
-            .run(sourceId, channelItemId, stableId || channelIdentity(sourceId, channelItemId), target.channelName || null,
+            .run(sourceId, channelItemId, stableId || channelIdentity(sourceId, channelItemId), listed ? listed.guideId : null, target.channelName || null,
                 channelLogo(target.channelLogo), programStart, programEnd, programmeImage(sourceId, channelItemId, programStart), id);
         // #409: no longer the rule's, so no longer the rule's own making either (an unfollow leaves it)
         getDb().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(id);
@@ -513,11 +542,12 @@ async function cancelScheduled(id, { cancelOnly = false } = {}) {
 }
 
 /**
- * #377: a rule's booking, not started, whose game is off (recordingRules): cancelled, no longer the rule's, and every rule's
- * hit on it cleared (no viewer cancelled it), so the new date is booked afresh. One transaction (Codex round 1): a
+ * #377: a rule's booking, not started, whose game is off, or that is to be made again on another channel (`why`;
+ * recordingRules): cancelled, no longer the rule's, and every rule's hit on it cleared (no viewer cancelled it), so the
+ * game is booked afresh. One transaction (Codex round 1): a
  * restart between a cancel and its clean-up would leave it looking like a viewer's no to the game. -> whether it was
  */
-function cancelOffBooking(id, ruleId) {
+function cancelOffBooking(id, ruleId, why = 'game is off') {
     const row = getDb().transaction(() => {
         const live = stillPending(id);
         if (!live || live.rule_id !== ruleId) return null;
@@ -528,7 +558,7 @@ function cancelOffBooking(id, ruleId) {
     })();
     if (!row) return false;
     coordinator.clearPrompt(id);
-    console.log(`[Recordings] Schedule #${id} "${row.title}" (${row.channel_name || '?'}): ${row.status} -> cancelled: rule #${ruleId}'s game is off`);
+    console.log(`[Recordings] Schedule #${id} "${row.title}" (${row.channel_name || '?'}): ${row.status} -> cancelled: rule #${ruleId}'s ${why}`);
     return true;
 }
 

@@ -49,7 +49,7 @@ test('the defaults: spoilers shown, nobody followed; signed out is refused', asy
 });
 
 test('each account its own: what one saves, another does not see, and it survives a restart of the cache', async () => {
-    // 1136: saved through C-U (the C-P PUT is retired); the older view still reads it.
+    // 1161: saved through C-U (the C-P PUT is retired); the older view still reads it.
     const saved = await call('/api/sports/follows', viewer, { spoilerFree: true, sports: [{ sport: 'Motorsport', leagues: ['F1'], teams: ['  Oscar Piastri '] }] });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     assert.deepEqual((await call('/api/sports/pages/preferences', viewer)).body,
@@ -92,7 +92,7 @@ test('C-U: sports hold their leagues and one list of teams, shown under every le
     assert.deepEqual((await call('/api/sports/pages/preferences', other)).body, { spoilerFree: false, sports: ['Champions League', 'Europa League', 'EPL', 'NFL'],
         teams: { 'Champions League': ['Arsenal'], 'Europa League': ['Arsenal'], EPL: ['Arsenal'], NFL: ['Green Bay Packers'] },
         following: { F1: null, NFL: 'Green Bay Packers' } });
-    // 1136: the older apps' write through the view is retired; a C-U save replaces the list.
+    // 1161: the older apps' write through the view is retired; a C-U save replaces the list.
     await call('/api/sports/follows', other, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] },
         { sport: 'American football', teams: ['Green Bay Packers'] }, { sport: 'Basketball', leagues: ['NBA'] }] });
     assert.deepEqual((await call('/api/sports/pages/preferences', other)).body.teams, { EPL: ['Arsenal'], NFL: ['Green Bay Packers'] });

@@ -188,6 +188,7 @@ function createStore(db, { readOnly = false, onOff = null } = {}) {
     const OFF = ['postponed', 'cancelled'];
     const ingestAll = db.transaction(entries => {
         let resumed = false; // a game that was off is on again
+        const appeared = []; // games on, with no score kept: new here, or back after their old date was pruned
         for (const { game, observedAt: at } of entries) {
             if (!Number.isSafeInteger(at) || at < 0) throw new Error('Invalid score observation');
             const previous = previousStmt.get(game.id);
@@ -196,6 +197,8 @@ function createStore(db, { readOnly = false, onOff = null } = {}) {
             // Unknown/partial status cannot revive a completed or cancelled event.
             if (game.snapshot.state === 'unknown' && old && old.data.state !== 'unknown') continue;
             if (old && OFF.includes(old.data.state) && !OFF.includes(game.snapshot.state)) resumed = true;
+            // (or known only as `unknown` until now: that look may have been too early to book it)
+            if (!OFF.includes(game.snapshot.state) && (!old || (old.data.state === 'unknown' && game.snapshot.state !== 'unknown'))) appeared.push(game.id);
             const finishedAt = game.snapshot.state === 'finished'
                 ? previous?.finished_at ?? (old && old.data.state !== 'finished' ? at : null) : null;
             const { snapshot, ...metadata } = keptLogo(game, previous);
@@ -210,7 +213,7 @@ function createStore(db, { readOnly = false, onOff = null } = {}) {
             putCatalog.run(game.id, game.league, game.start, JSON.stringify(metadata), at, finishedAt);
             for (const [prefix, alias] of aliasesOf(game.id, game.competitors)) putAlias.run(prefix, alias, at);
         }
-        return resumed;
+        return { resumed, appeared };
     });
     // #272 (D-1): a league's last complete scoreboard window (every day of it answered): the span it covers, its oldest
     // answer's time and the games it listed. What the guide's classifier reads as "ESPN checked and found..." (sportsFixtures
@@ -221,11 +224,12 @@ function createStore(db, { readOnly = false, onOff = null } = {}) {
     // `teams`: every team those answers name (sportsFixturesEspn.teamsFromScoreboard), a league's roster where ESPN's /teams
     // has none (cricket) or does not answer, as the fixture refresh used its own scoreboards' (sportsFixtures.refreshRoster).
     result.putCoverage = (league, { from, to, at, listed, teams = [] }) => putCoverage.run(league, from, to, at, JSON.stringify(listed), JSON.stringify(teams));
-    // `onOff({ resumed })`: called once a batch that says a game is postponed or cancelled, or on again, is written
+    // `onOff({ resumed, appeared })`: called once a batch that says a game is postponed or cancelled, on again, or holds one
+    // not known before, is written
     result.ingestBatch = entries => {
-        const resumed = ingestAll(entries);
-        if (!onOff || !(resumed || entries.some(e => OFF.includes(e.game.snapshot.state)))) return;
-        try { onOff({ resumed }); } catch (err) { console.warn('[Sports] called-off games not passed to the recorder:', err.message); }
+        const { resumed, appeared } = ingestAll(entries);
+        if (!onOff || !(resumed || appeared.length || entries.some(e => OFF.includes(e.game.snapshot.state)))) return;
+        try { onOff({ resumed, appeared }); } catch (err) { console.warn('[Sports] called-off games not passed to the recorder:', err.message); }
     };
     result.ingest = (games, at) => result.ingestBatch(games.map(game => ({ game, observedAt: at })));
     // #212: cards that turned out not to be their league's (sportsDashboard's collector), with their history.

@@ -124,6 +124,8 @@ function notePostponed(rule, now) {
     // nothing else may ask for the league the new date will appear in (sportsFixtures.ruleLeagues)
     let league = rule.game_league ?? null;
     if (at !== null && !league) { try { league = require('./sportsDashboard').store().game(rule.game_id)?.league ?? null; } catch (e) { league = null; } }
+    // its row already pruned: the league its id's ESPN path belongs to, when that is one league only
+    if (at !== null && !league) league = leagueOfId(rule.game_id);
     if (at === (rule.postponed_at ?? null) && league === (rule.game_league ?? null) && kept) return;
     db().transaction(() => {
         db().prepare('UPDATE recording_rules SET postponed_at = ?, game_league = ? WHERE id = ?').run(at, league, rule.id);
@@ -132,6 +134,15 @@ function notePostponed(rule, now) {
     })();
     rule.postponed_at = at;
     rule.game_league = league;
+}
+
+/** The league of a collector id ("espn:soccer/eng.1:123"), or null when its path is no league's, or several's. */
+function leagueOfId(gameId) {
+    const path = /^espn:([^:]+):/.exec(gameId || '')?.[1];
+    if (!path) return null;
+    const paths = require('./sportsFixtures').ESPN_LEAGUE_PATHS;
+    const of = Object.keys(paths).filter(l => [].concat(paths[l]).includes(path));
+    return of.length === 1 ? of[0] : null;
 }
 
 const forgetPostponed = (gameId) => { if (gameId) db().prepare('DELETE FROM postponed_rules WHERE game_id = ?').run(gameId); };
@@ -413,8 +424,14 @@ function validate(body = {}, { scheduled = null, now = Date.now() } = {}) {
         const sourceId = Number(body.sourceId);
         const channelId = body.channelId === undefined || body.channelId === null ? '' : bareChannelId(body.channelId);
         if (!Number.isInteger(sourceId) || sourceId <= 0 || !channelId) return { error: 'a series rule needs sourceId and channelId' };
-        const row = db().prepare(`SELECT item_id, stable_id, name FROM playlist_items WHERE source_id = ? AND type = 'live' AND (item_id = ? OR stable_id = ?) LIMIT 1`)
-            .get(sourceId, channelId, channelId);
+        // `stableId` (optional): the channel's identity as the client listed it: it alone decides, never the position, which
+        // may be another channel's since a sync
+        if (body.stableId !== undefined && body.stableId !== null && !(typeof body.stableId === 'string' && body.stableId.trim())) return { error: 'stableId must be a channel id' };
+        const row = body.stableId
+            ? db().prepare(`SELECT item_id, stable_id, name FROM playlist_items WHERE source_id = ? AND type = 'live' AND stable_id = ?
+                ORDER BY sort_order IS NULL, sort_order LIMIT 1`).get(sourceId, body.stableId.trim())
+            : db().prepare(`SELECT item_id, stable_id, name FROM playlist_items WHERE source_id = ? AND type = 'live' AND (item_id = ? OR stable_id = ?) LIMIT 1`)
+                .get(sourceId, channelId, channelId);
         if (!row) return { error: 'that channel is not in the playlist' };
         Object.assign(rule, { source_id: sourceId, channel_item_id: row.item_id, channel_stable_id: row.stable_id || null,
             channel_name: typeof body.channelName === 'string' && body.channelName.trim() ? body.channelName.trim().slice(0, 200) : row.name });
@@ -691,12 +708,13 @@ async function pairGames(rule, candidates, priorHit) {
         const s = prior && scheduledDb.getById(prior.schedule_id);
         if (!s) continue;
         if (['scheduled', 'waiting'].includes(s.status) && s.rule_id === rule.id && !sameChannel(c, s)) {
-            await require('./recordingEngine').cancelScheduled(s.id).catch(() => {});
-            db().prepare('UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ?').run(s.id);
-            db().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(s.id);
-            // #377: made again below, or by a later pass should the game be called off before that
-            db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?').run(rule.id, s.id);
-            declined.set(c, new Set([s.id]));
+            // #377: made again below, or by a later pass should the game be called off before that: no viewer cancelled it, so
+            // every rule's hit on it goes with it, in one transaction (a team rule may share a one-game rule's booking)
+            if (require('./recordingEngine').cancelOffBooking(s.id, rule.id, 'game moved to another channel')) {
+                declined.set(c, new Set([s.id]));
+                continue;
+            }
+            pairs.set(c, scheduledDb.getById(s.id) || s); // started or being cancelled since it was read: left as it is
             continue;
         }
         pairs.set(c, s);
@@ -1091,7 +1109,13 @@ try { require('./sportPagePrefs').onStopped(followsStopped); } catch (e) { /* no
 // #377: a game the collector says is postponed or cancelled is acted on then, not only at the recorder's next tick
 // (its booking cancelled then), and one on again is booked at once: its airing may start before the next 15-minute pass
 try {
-    require('./sportsDashboard').onOff(({ resumed } = {}) => {
+    require('./sportsDashboard').onOff(({ resumed, appeared = [] } = {}) => {
+        // a postponed game whose old date was pruned comes back as a new one: the rule's own mark says it is on again
+        if (appeared.length) {
+            const waiting = db().prepare("SELECT game_id FROM recording_rules WHERE enabled = 1 AND kind = 'game' AND postponed_at IS NOT NULL").all();
+            const ids = new Set(appeared);
+            if (waiting.some(r => ids.has(r.game_id))) resumed = true;
+        }
         checkOffGames();
         if (resumed) evaluate({ fresh: true }).catch(err => console.warn('[Rules] a game on again was not looked at:', err.message));
     });

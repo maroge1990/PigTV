@@ -82,7 +82,7 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
             // 0148 (C-I): GET /api/sports/events lists sport events recognised per
             // programme, each with its channels best first.
             sportsEvents: true,
-            // 1136: GET /api/sports/dashboard (C-O, opt-in) is retired, so this is false for the older builds that read it.
+            // 1161: GET /api/sports/dashboard (C-O, opt-in) is retired, so this is false for the older builds that read it.
             sportsDashboard: false,
             // 0381 (D-39): GET /api/sports/front, whenever the score collector runs (on by default).
             sportFront: lazyRequire('../services/sportsDashboard').collectorEnabled(),

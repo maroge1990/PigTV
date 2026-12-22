@@ -1,4 +1,4 @@
-// 1137: the columns and tables nothing uses are dropped from an existing database at start-up, once a copy of it is
+// 1162: the columns and tables nothing uses are dropped from an existing database at start-up, once a copy of it is
 // made, its rows kept; a failure leaves the database as it was and never stops it opening.
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -14,7 +14,7 @@ delete process.env.PIGTV_DB_BACKUPS; // the drop needs the copy the start takes
 
 const GONE = { playlist_items: ['parent_id', 'container_extension', 'rating', 'year', 'added_at', 'is_favorite'], categories: ['parent_id'] };
 
-// The tables as releases before 1137 created them (comments included: SQLite rewrites this text to drop a column).
+// The tables as releases before 1162 created them (comments included: SQLite rewrites this text to drop a column).
 const old = new Database(path.join(sandbox, 'data', 'content.db'));
 old.exec(`
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -142,7 +142,7 @@ test('all or nothing: a column that cannot go leaves the others, nothing is thro
     assert.deepEqual(copies(), before, 'Codex fix check: retries would push the copy made before the update out');
     sqlite.getDb().exec('DROP INDEX idx_year');
     assert.deepEqual(sqlite.dropUnused(), [], 'a start that made no copy drops nothing');
-    restart('1136');
+    restart('1161');
     assert.equal(copies().length, before.length + 1);
     assert.deepEqual(columns('playlist_items').filter(c => ['rating', 'year'].includes(c)), [], 'a later update does it');
 });

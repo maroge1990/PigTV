@@ -462,10 +462,13 @@ router.use(requireAuth);
 // --- Scheduling -------------------------------------------------------
 
 // Schedule a recording from an EPG program
+const SYNCING = 'The channel list is being updated. Try again in a moment.';
+const syncing = (body) => require('../services/syncService').isSyncing(body && body.sourceId);
+
 router.post('/schedule', async (req, res) => {
     try {
         const {
-            sourceId, channelItemId, channelName, channelLogo,
+            sourceId, channelItemId, stableId, guideId, channelName, channelLogo,
             title, description, programStart, programEnd,
             preBufferMin, postBufferMin, gameId
         } = req.body;
@@ -473,10 +476,21 @@ router.post('/schedule', async (req, res) => {
         if (!sourceId || !channelItemId || !programStart || !programEnd) {
             return res.status(400).json({ error: 'sourceId, channelItemId, programStart and programEnd are required' });
         }
+        // Optional, as POST /scheduled/:id/move takes it: the channel's identity, wherever a sync has listed it since
+        if (stableId !== undefined && stableId !== null && !(typeof stableId === 'string' && stableId.trim())) {
+            return res.status(400).json({ error: 'stableId must be a channel id' });
+        }
+
+        // Optional: the guide id of the listing it was asked on (one stream can be listed under several)
+        if (guideId !== undefined && guideId !== null && typeof guideId !== 'string') {
+            return res.status(400).json({ error: 'guideId must be a guide id' });
+        }
 
         const schedule = await recordingEngine.scheduleFromProgram({
             sourceId: parseInt(sourceId),
             channelItemId,
+            listedAs: stableId ? stableId.trim() : null,
+            guideId: guideId || null,
             channelName,
             channelLogo: listedLogo(channelLogo),
             title,
@@ -497,7 +511,9 @@ router.post('/schedule', async (req, res) => {
         // #329: a game already set to record answers 200 with that schedule and `alreadyScheduled: true` (nothing made).
         res.status(schedule.alreadyScheduled ? 200 : 201).json(listed && listed.conflictsWith ? { ...answer, conflictsWith: listed.conflictsWith } : answer);
     } catch (err) {
-        // #347 (C-M): refused, nothing made: `cancelling` (this airing's recording is still stopping)
+        // A sync writes its list in batches, so a channel can be missing for a moment: that is "try again", not "gone"
+        if (err.code === 'channel_gone' && syncing(req.body)) return res.status(503).set('Retry-After', '10').json({ error: SYNCING });
+        // #347 (C-M): refused, nothing made: `cancelling` (this airing's recording is still stopping) or `channel_gone`
         if (err.status === 409 && err.code) return res.status(409).json({ error: err.message, code: err.code, scheduleId: err.scheduleId });
         console.error('[Recordings] Schedule error:', err);
         res.status(500).json({ error: err.message });
@@ -929,6 +945,7 @@ router.post('/rules', async (req, res) => {
             }
         }
         const result = rules.create(body, req.user?.id ?? null, { scheduled });
+        if (result.error && body.stableId && syncing(body)) return res.status(503).set('Retry-After', '10').json({ error: SYNCING });
         if (result.error) return res.status(400).json({ error: result.error });
         // Acted on at once, so the answer can say what it scheduled.
         const made = await rules.evaluate({ fresh: true }); // 1.6.1 A7: one that reads this rule

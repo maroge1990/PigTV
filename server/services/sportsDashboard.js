@@ -38,7 +38,7 @@ function weekendWords(game) {
 const H = 3600000;
 const BREAK_POLL = 5 * 60000; // 0407: how often a tournament between matches or rounds is asked again
 // 0381 (D-39): the score collector runs by default (PIGTV_SPORTS_DASHBOARD=0 turns it off) whenever ESPN fixtures are on,
-// for the Sport front page and its score preferences. (1136: the legacy opt-in /dashboard route, =1, is retired.)
+// for the Sport front page and its score preferences. (1161: the legacy opt-in /dashboard route, =1, is retired.)
 const collectorEnabled = () => process.env.PIGTV_SPORTS_DASHBOARD !== '0' && fixtures.enabled();
 const dateFormats = new Map();
 function localDay(ms, timezone) {
@@ -1054,7 +1054,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
 }
 let runtime=null;
 const stores=new WeakMap();
-// #377 (Codex round 2): called when the collector says a game is postponed or cancelled, or on again (`resumed`). recordingRules asks for it: by the
+// #377 (Codex round 2): called when the collector says a game is postponed or cancelled, or on again (`resumed`), and the ids of games new to it (`appeared`). recordingRules asks for it: by the
 // recorder's own next look the new date may have replaced the postponement.
 let offListener=null;
 function onOff(listener) {offListener=listener;}

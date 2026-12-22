@@ -148,12 +148,16 @@ function categoryLeagues(db = getDb()) {
 function ruleLeagues(db, now = Date.now()) {
     const out = new Set();
     try {
-        const rows = db.prepare(`SELECT * FROM recording_rules WHERE kind = 'game' AND enabled = 1 AND game_league IS NOT NULL`).all();
+        const rows = db.prepare(`SELECT * FROM recording_rules WHERE kind = 'game' AND enabled = 1
+            AND (game_league IS NOT NULL OR (postponed_at IS NOT NULL AND game_id LIKE 'espn:cricket/%'))`).all();
         if (!rows.length) return out;
         const rules = require('./gameRuleLife');
         let store = null;
         try { store = require('./sportsDashboard').store(); } catch { store = null; }
-        for (const r of rows) if (!rules.gameRuleSpent(r, store && r.game_id ? store.game(r.game_id) : null, now)) out.add(r.game_league);
+        for (const r of rows) if (!rules.gameRuleSpent(r, store && r.game_id ? store.game(r.game_id) : null, now)) {
+            // #377: a postponed international whose league is not known (its series is found, not fixed): any cricket group's
+            for (const l of r.game_league ? [r.game_league] : CRICKET_GROUPS) out.add(l);
+        }
     } catch { /* no rules table (yet) or no such columns: none */ }
     return out;
 }

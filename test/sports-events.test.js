@@ -571,7 +571,7 @@ test('#270: only the leagues accounts follow count; an owner with no follows sta
     const ev = load('services/sportsEvents');
     const prefs = load('services/sportPagePrefs');
     try {
-        // 1137: the old keyword table (sports_follow) is dropped at start-up (unused-schema.test.js).
+        // 1162: the old keyword table (sports_follow) is dropped at start-up (unused-schema.test.js).
         d.prepare('DELETE FROM sport_follows WHERE user_id = ?').run(adminUser.id);
         d.prepare(`DELETE FROM meta WHERE key = 'sport_page_prefs'`).run();
         assert.deepEqual(prefs.follows(adminUser.id).sports, []);

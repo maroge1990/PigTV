@@ -55,7 +55,7 @@ async function call(url, body, as = token) {
     return { status: r.status, cache: r.headers.get('cache-control'), body: parsed };
 }
 const sql = () => load('db/sqlite').getDb();
-// 1136: what the account follows is set in the retired C-P shape, saved through C-U (helpers/legacyFollows.js)
+// 1161: what the account follows is set in the retired C-P shape, saved through C-U (helpers/legacyFollows.js)
 const legacyFollows = (patch) => setLegacyFollows(call, league => load('services/sportCatalog').sportOf(league), patch);
 function clearGames() { dashboard.store(); sql().prepare('DELETE FROM sports_score_history').run(); sql().prepare('DELETE FROM sports_dashboard_catalog').run(); }
 function removeGame(id) { sql().prepare('DELETE FROM sports_score_history WHERE game_id = ?').run(id); sql().prepare('DELETE FROM sports_dashboard_catalog WHERE id = ?').run(id); }

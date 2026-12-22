@@ -156,7 +156,7 @@ Writes an application-consistent, compact copy (`VACUUM INTO`, safe while the se
 (`quick_check`) before it counts, and a gzipped one is read back against the copy's checksum first. The pre-migration
 copy is written as a plain `.db` (it runs before the server listens) and stays so: a copy is never rewritten once written,
 only removed by the retention below. `PIGTV_DB_BACKUPS=0`
-turns both off. A pre-migration copy that failed is tried again at the next start (1137); unused columns and tables are
+turns both off. A pre-migration copy that failed is tried again at the next start (1162); unused columns and tables are
 dropped only by a start that made one. The copies are only `content.db`: keep `data/auth-secret` and the container settings too. A backup holds
 the providers' logins: its files are readable by their owner only.
 

@@ -2664,6 +2664,9 @@ paths:
                   type: string
                 stableId:
                   type: string
+                guideId:
+                  type: string
+                  description: The guide id (tvgId) of the listing it was asked on
                 channelName:
                   type: string
                 channelLogo:
@@ -2707,6 +2710,8 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
         "500":
+          $ref: "#/components/responses/Error"
+        "503":
           $ref: "#/components/responses/Error"
   /api/recordings/scheduled:
     get:
@@ -7446,6 +7451,10 @@ components:
             - "null"
         error: {}
         gameId:
+          type:
+            - string
+            - "null"
+        guide_id:
           type:
             - string
             - "null"

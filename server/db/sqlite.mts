@@ -62,7 +62,7 @@ export function getDb(): Db {
         db.pragma('synchronous = NORMAL');
         initSchema();
         relistLogos();
-        // 1137: not after a copy that failed: the next start then still sees a build change, and tries that copy again. A
+        // 1162: not after a copy that failed: the next start then still sees a build change, and tries that copy again. A
         // database no build ever marked (a first start cut short) is always marked: dbMinimum refuses one with data in it.
         const marked = !!db.prepare(`SELECT 1 FROM meta WHERE key = 'schema_build' AND value IS NOT NULL`).get();
         if (build && !(failed && marked)) { try { dbBackup.recordBuild(db, build); } catch (err) { console.warn('[Backup] Could not record the build:', (err as Error).message); } }
@@ -711,13 +711,13 @@ export function dropFilmsAndSeries(): number {
     return removed;
 }
 
-// 1137: what no code reads or writes (films and series left them behind); Mark, 21 Dec: "drop anything that's not used".
+// 1162: what no code reads or writes (films and series left them behind); Mark, 21 Dec: "drop anything that's not used".
 const UNUSED_COLUMNS: Record<string, string[]> = {
     playlist_items: ['parent_id', 'container_extension', 'rating', 'year', 'added_at', 'is_favorite'],
     categories: ['parent_id']
 };
-// The admin keyword list D-57 retired, and the plays noted for "recently watched" (its last reader went in 1136; Mark
-// chose "Drop it", 21 Dec). A release before 1137 makes channel_history again, empty, and works.
+// The admin keyword list D-57 retired, and the plays noted for "recently watched" (its last reader went in 1161; Mark
+// chose "Drop it", 21 Dec). A release before 1162 makes channel_history again, empty, and works.
 const UNUSED_TABLES = ['sports_follow', 'channel_history'];
 
 /**

@@ -51,6 +51,52 @@ test('a recording in progress says Recording now', async () => {
     assert.match(html, /epg-rec-mark recording-now"[^>]*aria-label="Recording now"/);
 });
 
+test('after a reorder the mark follows the channel, not the list position', () => {
+    const { guide, document } = browser([]);
+    const news = { ...channel, stableId: 's1' }, moved = { id: 'pos_9', sourceId: 1, name: 'Seven', stableId: 's7' };
+    guide.schedules = [row({ channel_stable_id: 's7' })]; // booked on Seven while it was at pos_4, where ABC is now
+    const draw = (c) => guide.renderProgrammes([prog('Derby', at)], new Date(at - HOUR), new Date(at + HOUR), c);
+    assert.doesNotMatch(draw(news), /epg-rec-mark/, 'the channel now at that position is not being recorded');
+    assert.match(draw(moved), /epg-rec-mark/);
+    assert.match(draw(moved), /data-stable-id="s7"/);
+    // The marks put right in place, and the menu's Cancel, go by the same rule.
+    guide.container = document.createElement('div');
+    for (const c of [news, moved]) {
+        const cell = document.createElement('div'), title = document.createElement('div');
+        cell.className = 'epg-program'; title.className = 'epg-program-title'; cell.setAttribute('data-start', new Date(at).toISOString());
+        cell.dataset = { sourceId: '1', channelId: c.id, stableId: c.stableId, title: 'Derby', start: new Date(at).toISOString() };
+        cell.appendChild(title); guide.container.appendChild(cell);
+    }
+    guide.syncRecordingMarks();
+    assert.deepEqual([...guide.container.querySelectorAll('.epg-program-title')].map(t => /epg-rec-mark/.test(t.innerHTML)), [false, true]);
+    // A row from before channels had an identity, and a channel without one: by position, as before.
+    guide.schedules = [row()];
+    assert.match(draw(news), /epg-rec-mark/);
+    guide.schedules = [row({ channel_stable_id: 's7' })];
+    assert.doesNotMatch(draw(channel), /epg-rec-mark/);
+});
+
+test('one stream listed twice under two guide ids: the booking marks the programme it is for, never the other listing\'s', () => {
+    const { guide } = browser([]);
+    const listing = (id, tvgId, title) => ({ id, sourceId: 1, stableId: 's1', name: 'One', tvgId, programmes: [prog(title, at)] });
+    const sport = listing('pos_4', 'one.sport', 'Football'), news = listing('pos_8', 'one.news', 'News');
+    guide.byIdentity = new Map([['1:s1', [sport, news]]]);
+    const marked = (over) => { guide.schedules = [row({ channel_stable_id: 's1', ...over })];
+        return [sport, news].map(c => /epg-rec-mark/.test(guide.renderProgrammes(c.programmes, new Date(at - HOUR), new Date(at + HOUR), c))); };
+    assert.deepEqual(marked({ title: 'Football' }), [true, false]);
+    assert.deepEqual(marked({ title: 'Football', channel_item_id: 'pos_8' }), [true, false], 'its old position is the other listing\'s now');
+    assert.deepEqual(marked({ title: 'Reds v Blues', guide_id: 'one.sport' }), [true, false], 'a name of its own (a sport rule): the listing it was made on');
+    assert.deepEqual(marked({ title: 'Reds v Blues' }), [false, false], 'nothing says which: no mark, no Cancel');
+    news.programmes = [prog('Football', at)]; // another episode under the same name
+    assert.deepEqual(marked({ title: 'Football', guide_id: 'one.news' }), [false, true], 'the same name on both: the listing it was made on, wherever it is listed');
+    assert.deepEqual(marked({ title: 'Football' }), [false, false], 'not known: its position is no proof');
+    assert.deepEqual(marked({ title: 'Football', guide_id: 'gone' }), [false, false], 'a guide id no longer listed says nothing');
+    news.tvgId = 'one.sport';
+    assert.deepEqual(marked({ title: 'Football' }), [true, true], 'one guide id: it is the same airing');
+    guide.byIdentity.set('1:s1', [sport]);
+    assert.equal(marked({ title: 'Reds v Blues', channel_item_id: 'pos_99' })[0], true, 'listed once: it can only be this one');
+});
+
 test('a programme is told apart by channel and start, not by title', () => {
     const { guide } = browser([]);
     guide.schedules = [row({ source_id: 2 }), row({ id: 12, channel_item_id: 'pos_9' })];
@@ -137,4 +183,31 @@ test('Codex 1: the gone part darkens in both appearances', () => {
     assert.equal(tok(dark, 'color-epg-elapsed'), 'color-mix(in srgb, var(--color-bg-primary) 70%, var(--color-bg-tertiary))');
     assert.ok(lum(tok(dark, 'color-bg-primary')) < lum(tok(dark, 'color-bg-tertiary')), 'dark: mixed toward the darker page colour');
     assert.equal(tok(light, 'color-epg-elapsed'), 'color-mix(in srgb, var(--color-bg-tertiary) 88%, #000000)', 'light: mixed toward black, darker, not paler');
+});
+
+test('Live TV records the programme of the listing being watched, with its guide id, after its two listings swap places', async () => {
+    const { guide, context } = browser([]);
+    const now = Date.now(), on = (title) => [prog(title, now - 600000)];
+    const listing = (id, tvgId, title) => ({ id, sourceId: 1, stableId: 's1', name: 'One', tvgId, programmes: on(title) });
+    guide.rows = [listing('pos_4', 'one.news', 'News'), listing('pos_8', 'one.sport', 'Football')]; // swapped since it was tuned
+    guide.byIdentity = new Map([['1:s1', guide.rows]]);
+    const sent = [];
+    context.app = { epgGuide: guide };
+    context.API.recordings.schedule = async (body) => { sent.push(body); return {}; };
+    vm.runInContext(js('components/VideoPlayer.js'), context);
+    const record = async (channel) => { await context.VideoPlayer.prototype.recordThis.call(Object.assign(Object.create(context.VideoPlayer.prototype), { currentChannel: channel, playerNotice() {} }));
+        return [sent.at(-1).title, sent.at(-1).guideId]; };
+    const tuned = { id: 'pos_4', sourceId: 1, stableId: 's1', name: 'One', tvgId: 'one.sport' };
+    assert.deepEqual(await record(tuned), ['Football', 'one.sport']);
+    const football = guide.rows[1].programmes;
+    guide.rows[1].programmes = []; // nothing in the guide for it: what the channel itself says is on
+    assert.deepEqual(await record({ ...tuned, now: { title: 'Cup Final', startTime: now - 60000, endTime: now + HOUR } }), ['Cup Final', 'one.sport']);
+    assert.deepEqual(await record(tuned), ['News', 'one.news'], 'nor there: the stream\'s only schedule, as that listing\'s');
+    guide.rows.push(listing('pos_9', 'one.film', 'Film'));
+    const asked = sent.length;
+    await record(tuned);
+    assert.equal(sent.length, asked, 'two others: its old position does not choose between them');
+    guide.rows.pop();
+    guide.rows[1].programmes = football;
+    assert.deepEqual(await record({ ...tuned, tvgId: 'one.old' }), ['News', 'one.news'], 'its guide id is no longer listed: the row the programme came from');
 });

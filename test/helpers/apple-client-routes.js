@@ -6,7 +6,7 @@
 // #291 (17 Nov 2026): builds in use in the last 30 days are 101, 149 and 246 (production's devices). No build calls
 // `/api/version` or `/api/library/channels` (the web app still does), so they left this list; `/api/sources`,
 // `/api/library/recent` and `/api/sports/dashboard` stayed while 101 or 149 was in use (Apple 193 stopped calling them);
-// 1136 retired them (REMOVED_ROUTES in test/api-404.test.js).
+// 1161 retired them (REMOVED_ROUTES in test/api-404.test.js).
 module.exports = [
     ['GET', '/api/info'], ['GET', '/api/sports/pages/f1'], ['GET', '/api/sports/pages/nfl'], ['GET', '/api/sports/pages/cricket'], ['GET', '/api/sports/pages/league/AFL'], ['GET', '/api/sports/pages/events?league=UFC'], ['GET', '/api/sports/pages/preferences'], ['GET', '/api/sports/follows'], ['PUT', '/api/sports/follows'], ['GET', '/api/sports/catalog'], ['GET', '/api/sports/names/search?q=sydney'],
     ['POST', '/api/auth/login'], ['GET', '/api/auth/me'],

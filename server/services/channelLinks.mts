@@ -50,7 +50,7 @@ type Quality = 'uhd' | 'hd' | 'sd' | 'unknown';
 
 /** A provider's own row for a channel (rawChannels), and what the raw rules compare of it. */
 export interface RawRow { name?: string | null; epg?: string | null; category?: string | null }
-export interface RawFeatures { nameKey: string; looseKey: string; epg: string | null; region: string | null; event: boolean }
+export interface RawFeatures { feed: string | null; nameKey: string; looseKey: string; epg: string | null; region: string | null; event: boolean }
 
 /** A channel of either side as the matcher is given it. */
 export interface ChannelInput { name?: string | null | undefined; group?: string | null | undefined; tvgId?: string | null | undefined; overlayTvgId?: string | null | undefined; raw?: RawRow | null | undefined }
@@ -234,10 +234,54 @@ function looseRawKey(name: unknown): string {
     return nameTokens(s).map(t => (t.length > 3 && t.endsWith('s') ? t.slice(0, -1) : t)).join('');
 }
 
+// Small capital letters have no compatibility form (NFKD leaves them): folded by hand. Superscripts fold through NFKD.
+const SMALL_CAPS: Readonly<Record<string, string>> = { 'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 'ꜰ': 'f', 'ɢ': 'g', 'ʜ': 'h', 'ɪ': 'i', 'ᴊ': 'j',
+    'ᴋ': 'k', 'ʟ': 'l', 'ᴍ': 'm', 'ɴ': 'n', 'ᴏ': 'o', 'ᴘ': 'p', 'ꞯ': 'q', 'ʀ': 'r', 'ꜱ': 's', 'ᴛ': 't', 'ᴜ': 'u', 'ᴠ': 'v',
+    'ᴡ': 'w', 'ʏ': 'y', 'ᴢ': 'z' };
+const SMALL_CAPS_RE = new RegExp(`[${Object.keys(SMALL_CAPS).join('')}]`, 'g');
+
+/** A raw name folded to plain lower case, without its country prefix and provider label ("ESPN+ |" stays: it marks an event). */
+function channelPart(name: unknown): string {
+    let s = fold(String(name || '').replace(SMALL_CAPS_RE, c => SMALL_CAPS[c]!));
+    for (let i = 0; i < 2; i++) {
+        const m = PREFIX.exec(s);
+        if (!m || !country(m[1])) break;
+        s = s.slice(m[0].length);
+    }
+    return s.replace(/^\s*(?!espn\+)[a-z0-9]{1,5}\+\s*[:|]/, ' ');
+}
+
+/**
+ * #401: which feed of its network the provider's own (raw) name says a channel is, as the words that tell two feeds apart:
+ * "CSN CHICAGO PLUS HD" -> "plus", "DISNEY JR WEST HD" -> "west", "CSN CHICAGO HD" -> "". A leading label ("V+:", "US: V+:")
+ * is the provider's own, not the channel's, and MGM+ and "TV+" (Bloomberg TV+) are brands; "east" is a US network's
+ * standard feed, so it tells nothing apart; numbers are left out (slots, frame rates and station numbers differ between
+ * true copies).
+ */
+const FEED_WORDS = new Map([['plus', 'plus'], ['extra', 'extra'], ['xtra', 'extra'], ['west', 'west'], ['alternate', 'alt'], ['alt', 'alt'], ['overflow', 'overflow']]);
+export function rawVariant(name: unknown): string {
+    const s = channelPart(name).replace(/\b(mgm|tv)\s*\+/g, '$1 ').replace(/[()[\]{}]/g, ' ');
+    return [...new Set(nameTokens(s).map(t => FEED_WORDS.get(t)).filter(Boolean))].sort().join(',');
+}
+
+/** rawVariant of a raw row; null when it says nothing: no row, no name, or an event slot (its name is the game's;
+ *  asked without the prefix, whose spaced colon, "US : ESPN", reads as a slot's). */
+const rawFeed = (raw: RawRow | null | undefined): string | null => (raw && raw.name && !isEventSlot({ name: channelPart(raw.name), group: raw.category }) ? rawVariant(raw.name) : null);
+
+/** Two channels the providers' own names put on different feeds. An unknown one (null) never differs. */
+const feedsDiffer = (a: string | null, b: string | null): boolean => a !== null && b !== null && a !== b;
+
+/** rawFeed of a stream as last read from the provider (rawChannels); null when not known. */
+function storedFeed(sourceId: number | string, streamId: string | null): string | null {
+    if (streamId === null) return null;
+    try { return rawFeed(rawChannels.rowOf(sourceId, streamId)); } catch { return null; }
+}
+
 /** What the raw rules compare for one channel's raw row ({ name, epg, category }), or null. */
 export function describeRaw(raw: RawRow | null | undefined): RawFeatures | null {
     if (!raw || !raw.name) return null;
     return {
+        feed: rawFeed(raw),
         nameKey: rawNameKey(raw.name),
         // The loose name (prefixes, quality tags and punctuation gone): what a raw-epg match must
         // also agree on before it is used unreviewed (0179).
@@ -383,9 +427,11 @@ export function candidatesFor(primary: Features | ChannelInput, backup: BackupIn
     const found = new Map<string, Candidate>();
     const add = (row: DescribedRow, method: Method, status: 'auto' | 'pending'): void => {
         const streamId = String(row.streamId ?? row.stream_id);
+        const f = row.f;
+        // #401: a match on ids or playlist names is not used unreviewed when the providers' own names say another feed.
+        if (status === 'auto' && p.raw && f.raw && feedsDiffer(p.raw.feed, f.raw.feed)) status = 'pending';
         const had = found.get(streamId);
         if (had && (had.status === 'auto' || status !== 'auto')) return;
-        const f = row.f;
         const c: Omit<Candidate, 'score'> = {
             streamId, method, status, row,
             sameQuality: p.quality !== 'unknown' && f.quality === p.quality,
@@ -433,6 +479,7 @@ export function siblingCandidatesFor(p: Features & { key: string }, pool: Siblin
     const out: Omit<SiblingCandidate, 'score'>[] = [];
     for (const s of pool) {
         if (s.key === p.key) continue;
+        if (p.raw && s.f.raw && feedsDiffer(p.raw.feed, s.f.raw.feed)) continue; // #401
         const byId = p.tvgKey && s.f.tvgKey === p.tvgKey;
         const byName = !byId && p.nameKey && s.f.nameKey === p.nameKey && (s.f.region || '') === (p.region || '');
         if (byId || byName) out.push({ streamId: s.key, method: 'sibling', status: 'auto', row: s, sameQuality: s.f.quality === p.quality });
@@ -641,10 +688,11 @@ function linkSiblings(primary: Provider, channels: PrimaryChannel[], now: number
     const groups = new Map(db.prepare<[number], { category_id: string | null; name: string }>(`SELECT category_id, name FROM categories WHERE source_id = ? AND type = 'live'`).all(primary.id)
         .map((c): [string | null, string] => [c.category_id, c.name]));
     const seen = new Set<string>();
+    const rawMap: Map<string | null, RawRow> = rawChannels.loadMap(primary.id);
     const pool: SiblingFeed[] = [];
     for (const r of rows) {
         if (!/backup|bk|ᴮᴷ/i.test(r.name || '') || seen.has(r.channel_key)) continue;
-        const f = describe({ name: r.name, group: groups.get(r.category_id), tvgId: r.tvg_id });
+        const f = describe({ name: r.name, group: groups.get(r.category_id), tvgId: r.tvg_id, raw: rawMap.get(streamIdOf(r.channel_key)) });
         if (!f.sibling || f.event) continue;
         seen.add(r.channel_key);
         pool.push({ key: r.channel_key, f });
@@ -750,6 +798,8 @@ export function removeFor(sourceId: number): number {
  * The links P6's failover may use for a primary channel: rank 1 of each provider with status
  * auto/approved/manual, siblings first, then enabled backups by `priority` (then id).
  * [{ backupSourceId, streamId, method }]; streamId is the sibling's identity for a sibling.
+ * #401: an auto link the providers' own names now put on another feed is left out until the next relink settles it; the
+ * admin's own (approved, manual) are kept.
  */
 export function usableLinks(primarySourceId: number | string, primaryKey: string): { backupSourceId: number; streamId: string; method: string }[] {
     const db: Db = getDb();
@@ -758,12 +808,15 @@ export function usableLinks(primarySourceId: number | string, primaryKey: string
         WHERE primary_source_id = ? AND primary_key = ? AND rank = 1
     `).all(Number(primarySourceId), String(primaryKey)).filter(r => USABLE.has(r.status));
     if (!rows.length) return [];
+    const feed = storedFeed(primarySourceId, streamIdOf(primaryKey));
     const { backups } = providers();
     const order = new Map(backups.filter(b => b.enabled)
         .sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999) || a.id - b.id)
         .map((b, i): [number, number] => [b.id, i]));
     const sibling = (r: { backup_source_id: number }): boolean => r.backup_source_id === Number(primarySourceId);
+    const streamOf = (r: { backup_source_id: number; backup_stream_id: string }): string | null => (sibling(r) ? streamIdOf(r.backup_stream_id) : r.backup_stream_id);
     return rows.filter(r => sibling(r) || order.has(r.backup_source_id))
+        .filter(r => r.status !== 'auto' || !feedsDiffer(feed, storedFeed(r.backup_source_id, streamOf(r))))
         .sort((a, b) => (sibling(b) ? 1 : 0) - (sibling(a) ? 1 : 0) || (order.get(a.backup_source_id) ?? -1) - (order.get(b.backup_source_id) ?? -1))
         .map(r => ({ backupSourceId: r.backup_source_id, streamId: r.backup_stream_id, method: r.method }));
 }
@@ -776,14 +829,9 @@ export function usableLinks(primarySourceId: number | string, primaryKey: string
  * A *copy* of a channel is another live item of the same source with a different identity (stable_id, else item_id) and
  * the same normalised name (copyName). When both have a guide id (the admin's mapping in epg_mappings, keyed by source +
  * identity, else the row's own tvg_id) and they differ, it is not a copy (a regional variant); a shared guide id alone
- * never makes one ("Sky Sports 1" and "SKY SPORTS +" sit under one id). Hidden items count. In playlist order.
+ * never makes one ("Sky Sports 1" and "SKY SPORTS +" sit under one id). #401: nor is a channel the provider itself names
+ * another feed (rawVariant): a playlist can give an overflow feed the main channel's name and guide id. Hidden items count. In playlist order.
  */
-
-// Small capital letters have no compatibility form (NFKD leaves them): folded by hand. Superscripts fold through NFKD.
-const SMALL_CAPS: Readonly<Record<string, string>> = { 'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 'ꜰ': 'f', 'ɢ': 'g', 'ʜ': 'h', 'ɪ': 'i', 'ᴊ': 'j',
-    'ᴋ': 'k', 'ʟ': 'l', 'ᴍ': 'm', 'ɴ': 'n', 'ᴏ': 'o', 'ᴘ': 'p', 'ꞯ': 'q', 'ʀ': 'r', 'ꜱ': 's', 'ᴛ': 't', 'ᴜ': 'u', 'ᴠ': 'v',
-    'ᴡ': 'w', 'ʏ': 'y', 'ᴢ': 'z' };
-const SMALL_CAPS_RE = new RegExp(`[${Object.keys(SMALL_CAPS).join('')}]`, 'g');
 
 /**
  * A channel name reduced to what makes it that channel: superscript and small-capital letters folded to plain, lower
@@ -852,8 +900,11 @@ export function copiesOf(sourceId: number | string, identity: string): Pick<Copy
     const self = index.byIdentity.get(String(identity));
     if (!self) return [];
     if (!self.nameKey) return [];
-    return (index.byName.get(self.nameKey) || [])
-        .filter(r => r.identity !== self.identity && !(self.tvg && r.tvg && self.tvg !== r.tvg))
+    const named = (index.byName.get(self.nameKey) || [])
+        .filter(r => r.identity !== self.identity && !(self.tvg && r.tvg && self.tvg !== r.tvg));
+    if (!named.length) return [];
+    const feed = storedFeed(sourceId, streamIdOf(self.identity));
+    return named.filter(r => !feedsDiffer(feed, storedFeed(sourceId, streamIdOf(r.identity))))
         .map(r => ({ identity: r.identity, itemId: r.itemId, name: r.name }));
 }
 

@@ -32,7 +32,7 @@ after(async()=>{dashboard.stop();load('services/sportsEvents').shutdown();if(ser
 async function request(url,token=one,body){const r=await fetch(base+url,{method:body?'PUT':'GET',headers:{...(token?{authorization:`Bearer ${token}`} : {}),'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,cache:r.headers.get('cache-control'),text:await r.text()};}
 
 test('preferences authenticate and are open while the collector runs; with PIGTV_SPORTS_DASHBOARD=0 no collector starts',async()=>{
-    // 0381 (D-39): the collector runs by default (the front page). 1136: the legacy /dashboard route is retired.
+    // 0381 (D-39): the collector runs by default (the front page). 1161: the legacy /dashboard route is retired.
     delete process.env.PIGTV_SPORTS_DASHBOARD;
     assert.equal(dashboard.collectorEnabled(),true);
     // 0446: the front page applies the score delay, so its preferences are open whenever the collector runs.
@@ -69,7 +69,7 @@ test('two devices for one account share preferences; other accounts cannot read/
     assert.ok(secondDevice,'a real paired-device token reads the same user preference');
 });
 test('the front page projects scores for the authenticated preference, on its worker, and never a provider secret',async()=>{
-    // 1136: was the legacy /dashboard's test; the same projection (sportsDashboardResponse) serves the front page.
+    // 1161: was the legacy /dashboard's test; the same projection (sportsDashboardResponse) serves the front page.
     delete process.env.PIGTV_SPORTS_DASHBOARD;
     assert.equal((await request('/api/sports/follows',one,{spoilerFree:true})).status,200); // the front page's Hide scores (C-R)
     const hidden=await request('/api/sports/front');assert.equal(hidden.status,200,hidden.text);assert.match(hidden.cache,/private.*no-store/);

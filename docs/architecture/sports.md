@@ -299,7 +299,7 @@ states; no claim of production readiness. **Mark has now authorized build; 0309 
 
 ## Live now dashboard (C-O)
 
-Retired in 1136: the opt-in route (`GET /api/sports/dashboard`) is gone and `sportsDashboard` is always false. The
+Retired in 1161: the opt-in route (`GET /api/sports/dashboard`) is gone and `sportsDashboard` is always false. The
 collector, the store and the projection below stay: the Sport front page is built from them; decision D-29 in [`../DECISIONS.md`](../DECISIONS.md).
 
 **Sports dashboard foundation (0309):** `sportsScoresEspn.js` is a separate defensive adapter; the old fixture classifier

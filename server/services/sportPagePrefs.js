@@ -9,7 +9,7 @@
  *                     a name without one is matched by name, as before. Additive: older builds ignore the stored field.
  *   get(userId)       the C-P / C-R view the Apple apps up to 90 read: { spoilerFree, sports: [league], teams:
  *                     { [league]: [name] }, following: { F1, NFL } }, the leagues flattened in the account's order and a
- *                     sport's teams listed under each of its leagues. (1136: its write, PUT /api/sports/pages/preferences,
+ *                     sport's teams listed under each of its leagues. (1161: its write, PUT /api/sports/pages/preferences,
  *                     is retired with the builds that sent it; every save goes through setFollows.)
  *
  * A new account starts with nothing followed. Only the server's owner (the first admin account) takes over what the

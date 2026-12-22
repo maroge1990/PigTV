@@ -143,7 +143,7 @@ const REMOVED_ROUTES = [
     ['GET', '/api/transcode/sessions'], ['DELETE', '/api/recordings/1/markers'],
     // the retired admin Sports keyword list and its team picker
     ['PUT', '/api/sports/follow'], ['GET', '/api/sports/teams?league=NFL'],
-    // 1136 (restructure phase 0b, Mark 21 Dec): what only Apple builds before 1.21.0 called (up to 90: the C-P save; 101
+    // 1161 (restructure phase 0b, Mark 21 Dec): what only Apple builds before 1.21.0 called (up to 90: the C-P save; 101
     // and 149: recents and the C-O dashboard; before 1.18.0: the unchecked "Record this one instead")
     ['GET', '/api/library/recent'], ['GET', '/api/sports/dashboard'], ['PUT', '/api/sports/pages/preferences'],
     ['POST', '/api/recordings/scheduled/1/choose']
@@ -174,7 +174,7 @@ test('the routes next to the removed ones are still there (#270)', async () => {
         ['POST', '/api/favorites'], ['DELETE', '/api/favorites'], ['POST', '/api/sources/estimate'], ['GET', '/api/recordings/1/markers'],
         ['GET', '/api/settings'], ['POST', '/api/channels/hide'], ['POST', '/api/channels/show'],
         ['POST', '/api/channels/hide/bulk'], ['POST', '/api/channels/show/bulk'], ['DELETE', '/api/transcode/sessions/all'],
-        // 1136: next to the retired legacy routes
+        // 1161: next to the retired legacy routes
         ['GET', '/api/sports/pages/preferences'], ['POST', '/api/recordings/scheduled/1/choose/checked'], ['GET', '/api/library/favourites'],
         ['GET', '/api/sports/front']]) {
         const r = await fetch(`${base}${route}`, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
