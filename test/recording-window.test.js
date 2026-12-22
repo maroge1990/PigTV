@@ -142,3 +142,18 @@ test('due counts the start-early and skips one being cancelled; missed is judged
     assert.deepEqual(ids(scheduled.findMissed(T + 70 * MIN + 1)), [plain, cancelling, overtime]);
     for (const id of mine) scheduled.delete(id);
 });
+
+// Codex on the one window (S4): the settings take a default saved as text, and SQLite keeps it so. Its queries read the number in
+// front; read as NaN here, the schedule was never due and ended up missed.
+test('padding kept as text counts by its number, as SQLite counted it', () => {
+    const { recordingWindow } = load('services/recordingWindow.mts');
+    const at = Date.now() + 4 * MIN;
+    const s = scheduled.create({ title: 'Text', description: null, source_id: A.id, channel_item_id: 'pos_2', channel_stable_id: 'fl', channel_name: 'Fox League', channel_logo: null,
+        program_start: at, program_end: at + HOUR, pre_buffer_min: '5 minutes', post_buffer_min: '7 min', created_by: null, created_at: Date.now() });
+    assert.equal(typeof s.pre_buffer_min, 'string');
+    assert.deepEqual(recordingWindow(s), { startsAt: at - 5 * MIN, floor: at + HOUR + 7 * MIN, stopsAt: at + HOUR + 7 * MIN });
+    assert.ok(scheduled.findDueToStart(Date.now()).some(r => r.id === s.id), 'due');
+    assert.ok(scheduled.findMissed(at + HOUR + 8 * MIN).some(r => r.id === s.id), 'missed once it is over');
+    for (const [v, n] of [['', 0], ['none', 0], [null, 0], ['Infinity', 0], ['3', 3]]) assert.equal(recordingWindow({ program_start: at, program_end: at, pre_buffer_min: v }).startsAt, at - n * MIN);
+    sqlite.getDb().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(s.id);
+});
