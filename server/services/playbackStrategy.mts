@@ -137,14 +137,15 @@ function storedAnalysis(cacheKey: string): Analysis | null {
  */
 async function probedOnLease(lease: Lease | null, probe: ProbeRequest): Promise<Analysis> {
     if (!lease) return probedAnalysis(probe);
-    const reading = streamCoordinator.beginReading(lease);
+    const feedKey = probe.ingestSource ? ingest.keyOf(probe.ingestSource.pool, probe.ingestSource.url) : null;
+    const reading = streamCoordinator.beginReading(lease, feedKey);
     if (!reading) throw supersededError();
     try {
         return await probedAnalysis({ ...probe, signal: reading.signal });
     } catch (err) {
         throw reading.signal.aborted ? supersededError() : err;
     } finally {
-        if (reading.signal.aborted && probe.ingestSource) ingest.closeIfIdle(ingest.keyOf(probe.ingestSource.pool, probe.ingestSource.url), 'its connection was needed');
+        if (reading.signal.aborted && feedKey) ingest.closeIfIdle(feedKey, 'its connection was needed');
         reading.done();
     }
 }
@@ -196,6 +197,10 @@ async function probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, dea
     try {
         raw = await probeStream(url, ffprobePath, userAgent, timeout, { feed, signal });
     } catch (err: any) {
+        // Let in to join this feed, which was then taken from under its probe: asked again, and no provider is blamed.
+        if (ingestSource?.joinOnly != null && feed?.endReason && !feed.endReason.providerReason && feed.endReason.reason !== 'left') {
+            throw Object.assign(new Error('Shared ingest not used: the feed to join has gone'), { ingestJoinGone: true, providerReason: false });
+        }
         // 0118 (C-B): ffprobe's error carries its stderr, and with it the stream's
         // (redacted) URL. The log keeps it; the client gets a fixed sentence.
         console.warn(`[Playback] resolve probe failed on ${providerLabel(providerId)}: ${probeFailureClass(err)}`);

@@ -81,7 +81,8 @@ fs.writeFileSync(FFPROBE, `#!${process.execPath}
 const fs = require('fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ tool: 'ffprobe', args }) + '\\n');
-const answer = () => { process.stdout.write(JSON.stringify({ streams: [
+const answer = () => {
+  if (fs.existsSync(${JSON.stringify(path.join(sandbox, 'hold-probes'))})) return setTimeout(answer, 20); process.stdout.write(JSON.stringify({ streams: [
   { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '25/1' },
   { codec_type: 'audio', codec_name: 'aac', profile: 'LC', channels: 2 } ], format: { format_name: 'mpegts' } })); process.exit(0); };
 if (args[args.length - 1] === 'pipe:0') { let got = 0; process.stdin.on('data', d => { got += d.length; if (got > 2000) answer(); }); }
@@ -137,6 +138,9 @@ before(async () => {
     item.run(`${A.id}:pos_1`, A.id, 'pos_1', 'Fox Footy', 1, 's1', `${base}/1.ts`);
     item.run(`${A.id}:pos_2`, A.id, 'pos_2', 'Fox League', 2, 's2', `${base}/2.ts`);
     item.run(`${A.id}:pos_3`, A.id, 'pos_3', 'Slow Starter', 3, 's3', `${base}/slow.ts`);
+    // Never played before their one test, so their analysis is not stored and they are probed.
+    item.run(`${A.id}:pos_4`, A.id, 'pos_4', 'New Here', 4, 's4', `${base}/4.ts`);
+    item.run(`${A.id}:pos_5`, A.id, 'pos_5', 'New Too', 5, 's5', `${base}/5.ts`);
     await db.settings.update({ maxProviderStreams: 1, sharedIngestEnabled: true, recordingsPath: path.join(sandbox, 'recordings'),
         minFreeSpaceGB: 0, maxConcurrentRecordings: 3 });
 
@@ -153,6 +157,7 @@ before(async () => {
 });
 
 afterEach(async () => {
+    holdProbes(false);
     await relay.closeAll();
     Object.assign(ingest.tuning, originalTuning);
     Object.assign(relay.tuning, originalRelayTuning);
@@ -179,6 +184,8 @@ after(() => {
     try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
 });
 
+/** While held, a probe has its bytes but does not answer. */
+function holdProbes(on) { const f = path.join(sandbox, 'hold-probes'); if (on) fs.writeFileSync(f, ''); else fs.rmSync(f, { force: true }); }
 const settingsNow = () => db.settings.get();
 const openNow = () => Object.values(open).reduce((a, b) => a + b, 0);
 const viewerLeases = () => [...coordinator._leases.values()].filter(l => l.purpose === 'viewer');
@@ -194,15 +201,15 @@ async function warmingStart() {
 }
 
 /** A standby's start as the relay makes it: its lease taken only when free, the shared feed read by the probe. */
-async function standbyStart() {
+async function standbyStart(at = '/slow.ts') {
     const settings = await settingsNow();
     const lease = coordinator.tryReserveFree(A.id, 'standby', settings, { owner: 'standby:x' });
     assert.ok(lease);
-    const candidate = { providerId: A.id, url: `${base}/slow.ts` };
+    const candidate = { providerId: A.id, url: `${base}${at}` };
     const started = strategy.resolve({ url: candidate.url, capabilities: { segmentedDelivery: true }, settings, ffprobePath: FFPROBE, owner: 'standby:x', live: true,
         providerId: A.id, lease, ingestSource: ingest.sourceFor(candidate, settings), sessionOptions: { standby: true } })
         .then(() => 'started', err => (err.superseded ? 'superseded' : err)).finally(() => coordinator.releaseUnbound(lease));
-    await until(() => open['/slow.ts'] === 1, 'the standby is connected');
+    await until(() => open[at] === 1, 'the standby is connected');
     return { started };
 }
 
@@ -315,4 +322,80 @@ test('B: a relay\'s cold start is held to the feed it was let in to join, and as
         assert.ok(viewerLeases().some(l => l.sessionId === leg.session.id), 'on a connection that counts');
         assert.equal(peak, 1);
     } finally { restore(); }
+});
+
+// ---- a shared feed that is being taken over -----------------------------------------------------
+
+test('a viewer joined a standby\'s feed while both still probe, and a third takes the standby\'s connection: the feed closes, the joiner is asked again', async () => {
+    holdProbes(true);
+    const { started } = await standbyStart('/4.ts');
+    await until(() => ingest.liveFor(coordinator.poolOf(A.id), `${base}/4.ts`), 'the feed is live');
+    const joiner = play('pos_4', 'ipad');
+    await until(() => ingest.list()[0].subscribers.length === 2, 'the viewer joined it');
+    const phone = play('pos_5', 'phone');
+    await until(() => connections['/5.ts'] === 1, 'the third is connected');
+    holdProbes(false);
+    assert.equal((await phone).status, 200);
+    assert.equal((await joiner).status, 409, 'asked again: the connection is the phone\'s');
+    assert.equal(await started, 'superseded');
+    assert.equal(peak, 1, 'never two connections at a limit of 1');
+});
+
+/** The TV watches channel 1 and the phone forces channel 2: `during(source)` runs while the TV's session is being ended. */
+async function takeoverOfChannel1(during) {
+    const tv = await play('pos_1', 'tv');
+    assert.equal(tv.status, 200);
+    const source = ingest.sourceFor({ providerId: A.id, url: `${base}/1.ts` }, await settingsNow());
+    const remove = transcodeSession.removeSession;
+    let result;
+    let ran = false;
+    replaceExport(transcodeSession, 'removeSession', async (id) => {
+        if (id === tv.body.sessionId && !ran) { ran = true; result = await during(source); }
+        return remove(id);
+    });
+    try {
+        const phone = await play('pos_2', 'phone', { force: true });
+        assert.equal(phone.status, 200, JSON.stringify(phone.body));
+        assert.ok(ran);
+    } finally { replaceExport(transcodeSession, 'removeSession', remove); }
+    return result;
+}
+
+test('a recording comes due on a channel whose feed is being taken over: it is not let in to a feed about to close', async () => {
+    const id = await takeoverOfChannel1(async () => {
+        const now = Date.now();
+        const s = scheduled.create({ title: 'Rec', description: null, source_id: A.id, channel_item_id: 'pos_1', channel_stable_id: 's1',
+            channel_name: 'Fox Footy', channel_logo: null, program_start: now - 1000, program_end: now + 60000,
+            pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
+        await engine.tick();
+        return s.id;
+    });
+    assert.equal(recordings.listBySchedule(id).length, 0, 'nothing started on it');
+    assert.ok(coordinator._prompts.has(id), 'it asks for the connection, as any due recording does');
+    assert.equal(peak, 1);
+});
+
+test('a recording already let in to that feed keeps it: it is not closed under it', async () => {
+    const recording = await takeoverOfChannel1((source) => ingest.subscribe({ ...source, purpose: 'recording' }));
+    recording.resume();
+    assert.equal(recording.endReason, null, 'its feed goes on');
+    const had = recording.bytesOut;
+    await until(() => recording.bytesOut > had, 'more of it');
+    recording.leave();
+});
+
+test('a start with its own connection waits for the feed being taken over to close, then opens its own', async () => {
+    const waiting = [];
+    await takeoverOfChannel1(async (source) => {
+        waiting.push(ingest.subscribe({ ...source, purpose: 'viewer' }));
+        await assert.rejects(ingest.subscribe({ ...source, purpose: 'viewer', deadlineAt: Date.now() + 20 }), { resolveDeadline: true });
+        const abort = new AbortController();
+        const cut = ingest.subscribe({ ...source, purpose: 'viewer', signal: abort.signal });
+        abort.abort();
+        await assert.rejects(cut, { ingestCancelled: true });
+    });
+    const feed = await waiting[0];
+    assert.equal(feed.endReason, null);
+    assert.equal(connections['/1.ts'], 2, 'a new one, after the old one closed');
+    feed.leave();
 });

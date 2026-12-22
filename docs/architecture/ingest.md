@@ -61,6 +61,11 @@ candidate is asked about again (`startOnFirstFree`, and the play route's forced 
 ordinary refusal. The third ask no longer offers the join. `joinId` is null only while a recording holds the connection with its
 feed between two; the recording is what counts then.
 
+**A feed being taken over** is marked `retiring` in the tick of the decision, before its readers are ended one after the other: nobody
+is let in to join it, and a start with its own lease waits for it to close before opening one. A recording let in just before stays on
+it and it is left open, unless recordings were given up too. A lease's probe takes its feed with it in the same way, unless a reader
+that counts for itself is on it (`feedGoingWith`); a viewer who joined it and is still probing is asked about again.
+
 **The ingest in detail**
 
 An **ingest** reads one provider stream once and hands the bytes to any number of **subscribers**.
