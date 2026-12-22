@@ -346,3 +346,10 @@ test('a 429 from the second address rests both; with the collector off the secon
     policy.reset(); process.env.PIGTV_SPORT_FIXTURES = '0';
     try { hosts({ [FIRST]: 503 }); assert.equal((await ask()).ok, true); } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
 });
+
+test('the first address resting after a 5xx: the second\'s 404 is not believed, nobody can say yet', async () => {
+    const ask = CALLERS['League page'];
+    hosts({ [FIRST]: 503 }); await ask();
+    const seen = hosts({ [SECOND]: 404 }), r = await ask();
+    assert.deepEqual([r.ok, r.status, r.error, seen], [false, undefined, 'Score host cooling down', [SECOND]]);
+});

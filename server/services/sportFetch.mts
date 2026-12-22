@@ -148,7 +148,7 @@ async function fetchFeed(url: unknown, options: FetchOptions = {}): Promise<Fetc
         at.host = host;
         const { failed, ...result } = await ask(at, shared, { ...options, timeoutMs: Math.min(timeoutMs, Math.max(1, timeoutMs * 1.5 - (performance.now() - started))) });
         // asked before the first, which may have it: not every path was compared (independent review)
-        if (host === requestPolicy.SECOND && hosts[0] === host && (result.status === 404 || result.status === 400)) { missing = result; continue; }
+        if (host === requestPolicy.SECOND && !last.failed && (result.status === 404 || result.status === 400)) { missing = result; continue; }
         if (!failed) {
             if (host === requestPolicy.FIRST && result.ok && requestPolicy.firstAnswered()) console.log("[Sports] ESPN's first address answers again.");
             if (host === requestPolicy.SECOND && result.ok && last.failed && requestPolicy.passOver()) console.warn(`[Sports] ESPN's first address failed (${last.error}); using its second address.`);
@@ -157,7 +157,8 @@ async function fetchFeed(url: unknown, options: FetchOptions = {}): Promise<Fetc
         if (shared && host === requestPolicy.SECOND) requestPolicy.secondFailed();
         if (!last.failed) last = { ...result, failed }; // the failure to tell of when neither answers
     }
-    if (missing) return missing;
+    if (missing && last.failed) return missing;
+    if (missing) return { ok: false, error: COOLING }; // the first rests: nobody can say yet
     const { failed: _, ...result } = last;
     return result;
 }
