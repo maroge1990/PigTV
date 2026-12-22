@@ -39,7 +39,7 @@ import * as recordingRules from './recordingRules.mts';
 import * as sportsFixturesEspn from './sportsFixturesEspn.mts';
 import type { Db } from '../db/types.mts';
 import type { FollowState } from './sportPagePrefs.mts';
-import type { WatchRow } from './sportFrontBanners.mts';
+import type { WatchRow } from './sportWatchState.mts';
 
 /** A side of a card. */
 export interface Competitor {
@@ -576,7 +576,7 @@ function safeFollows(response: DashboardResponse, teams: ReturnType<typeof sport
 
 /**
  * Codex on r50-mainfix (high): each begun card's watch state for this account, as the banners and the sport pages judge
- * it (sportFrontBanners.watchOf over the full card, then sportDue.stateOf over every eligible schedule of it: a due one
+ * it (sportWatchState.watchOf over the full card, then sportDue.stateOf over every eligible schedule of it: a due one
  * linked by game id, each one matched to its card on its own). A due linked schedule its channels did not match marks
  * the card (`recording`). While any part is unwatched or partial (a recording not fully watched, or a schedule with
  * none here: an untagged guide recording included) the card carries no score and no situation, spoilers on or off.

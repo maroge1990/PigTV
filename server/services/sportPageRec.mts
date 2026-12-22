@@ -9,7 +9,8 @@ import * as sportsFixtures from './sportsFixtures.mts';
 import * as sportPageF1 from './sportPageF1.mts';
 import * as sportPeriods from './sportPeriods.mts';
 import type { ScheduleRow } from './sportFront.mts';
-import type { CatalogRow, CatalogNames, CatalogWords, F1Spans, WatchIndex, WatchRow, WatchTarget } from './sportFrontBanners.mts';
+import type { CatalogRow, CatalogNames, CatalogWords } from './sportFrontBanners.mts';
+import type { F1Spans, WatchIndex, WatchRow, WatchTarget } from './sportWatchState.mts';
 
 type Raw = any; // a sport page's answer (built from an untrusted feed), checked where it is read
 
@@ -52,7 +53,7 @@ interface Entry {
  * the route layer, never kept with it.
  *
  *   items    each game, session, match or event with a C-R card id gains `rec`: "unwatched" | "partial" (this login's
- *            recordings of it, matched as the front page's banners match them: sportFrontBanners.watchOf) | "will" (an
+ *            recordings of it, matched as the front page's banners match them: sportWatchState.watchOf) | "will" (an
  *            upcoming schedule or a waiting game rule naming it) | null ("watched" and nothing are null)
  *   periods  each gains `rec`: the strongest of its items' (unwatched > partial > will); a period of one event (a Test
  *            day, a tennis or golf round, a UFC card part) from the event's recordings whose airing falls in the period
@@ -102,7 +103,7 @@ function contextOf({ rows, schedules = [], rules = [], catalog = null, catalogNa
 
 const HOUR_MS = 3600 * 1000;
 /**
- * Codex review of round 50 (high): an item as the banners match it (sportFrontBanners.watchOf's target, as gameEvent
+ * Codex review of round 50 (high): an item as the banners match it (sportWatchState.watchOf's target, as gameEvent
  * builds one): its card id, its channels and, as C-R's annotateRecordings finds it, the schedule recording it on one
  * of them (`card.recording.scheduleId`), its airing (start, end) and its sides' names, so an untagged guide recording of
  * it (no game id) counts, as on the front page's banners.
