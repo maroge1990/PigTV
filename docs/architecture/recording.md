@@ -149,7 +149,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   (`GET /:id/watch`); it never touches the provider. The watch playlist skips an epoch that recorded nothing, also one refused before its first
   segment (no `archive.m3u8`) once a later epoch exists (#288). A full appdata leaves `archive.m3u8` empty or cut off beside whole
   pieces: it is made again from them when the epoch is sealed (`recordingPieces.mts`), and no work folder is deleted, nor
-  its MP4 made, while pieces are unlisted. At the end the joined playlist is remuxed with preparation's own
+  its MP4 made, while pieces are unlisted. The work folder's `running` mark, made before a part starts, is renamed `ended` when the
+  database refuses the end (a full disk takes a rename, not a new file), so a restart finishes it; with neither mark it resumes. At the end the joined playlist is remuxed with preparation's own
   arguments straight onto the share under `.partial`, checked (`checkPrepared`), renamed, `native_status` ready; then the
   work folder goes. Those arguments (`buildNativeRemuxArgs`) copy the video and AC-3/E-AC-3 and re-encode any other
   audio to AAC-LC through `aresample=async=1`, never with `first_pts=0` (#333): audio that changes format at a join (or
