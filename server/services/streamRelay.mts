@@ -870,7 +870,6 @@ class Relay {
         } catch (err) {
             return;
         }
-        const playingOn = this.active.candidate.providerId;
         // R11: the connection is leased in the same step it is found free, so a viewer or recording
         // arriving while the standby probes counts it (and, as it is only a standby, takes it).
         // A free connection anywhere first; failing that, one a warm channel holds (continuity of the
@@ -880,6 +879,7 @@ class Relay {
         // #497: one that turns out to be the placeholder as it starts is given back, and the next is tried at once.
         for (const asked = new Set<Candidate>(); ; asked.add(candidate)) {
             let lease: Lease | null = null;
+            const playingOn = this.active.candidate.providerId; // it may have switched while one was tried
             const usable = candidates.filter(c => c.providerId !== null && c.providerId !== undefined
                 && !asked.has(c) && !this.unusable.has(c.providerId)
                 && !routing.isPlaceholder(c.providerId, c.channelKey) // #332: a still slate is no standby

@@ -1772,6 +1772,17 @@ test('#497: a standby that is the placeholder is given back, and the next provid
         assert.ok(!coordinator.listLeases().some(l => l.providerId === 2), 'the placeholder\'s connection was given back');
         await silently(() => r.close('test over'));
 
+        // The play moves to the third provider while the placeholder is tried: no second connection there.
+        routing.reset(); asked.length = 0;
+        r = await begin();
+        const slated = strategy.resolve;
+        replaceExport(strategy, 'resolve', async (opts) => { r.active.candidate = C3; return slated(opts); });
+        await silently(() => r.startStandby());
+        assert.notEqual(r.standby?.candidate.providerId, 3);
+        assert.ok(!asked.includes(3));
+        await silently(() => r.close('test over'));
+        replaceExport(strategy, 'resolve', slated);
+
         // Any other failure still waits for the next attempt.
         routing.reset(); asked.length = 0; slate = [];
         const works = strategy.resolve;
