@@ -30,7 +30,7 @@
 const { getDb } = sqlite;
 import * as sportsClassify from './sportsClassify.mts';
 import * as espn from './sportsFixturesEspn.mts';
-import { CRICKET_GROUPS, isCricket, MATCH_HOURS } from './sportCatalog.mts';
+import { CRICKET_GROUPS, OTHER_CRICKET, isCricket, MATCH_HOURS } from './sportCatalog.mts';
 import * as requestPolicy from './espnRequestPolicy.mts';
 import * as sportDemand from './sportDemand.mts';
 import sqlite from '../db/sqlite.js';
@@ -192,8 +192,8 @@ function ruleLeagues(db: Db, now = Date.now()) {
     return out;
 }
 
-/** Whether a league has official fixtures to read at all: ESPN's, its own feed's, or a tour's events. */
-const hasFixtures = (l: string | null | undefined): boolean => Boolean(l) && Boolean(ESPN_LEAGUE_PATHS[l!] || CRICKET_GROUPS.includes(l!) || sportFeeds.has(l!) || sportIndividual.has(l!));
+/** Whether a league has official fixtures to read at all: ESPN's (#533: other cricket's from its daily list), its own feed's, or a tour's events. */
+const hasFixtures = (l: string | null | undefined): boolean => Boolean(l) && Boolean(ESPN_LEAGUE_PATHS[l!] || CRICKET_GROUPS.includes(l!) || l === OTHER_CRICKET || sportFeeds.has(l!) || sportIndividual.has(l!));
 
 /**
  * The leagues to actually fetch: named by the follow list, a sport category or (`rules`, the default) a team-schedule

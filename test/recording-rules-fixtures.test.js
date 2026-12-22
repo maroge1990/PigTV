@@ -1085,3 +1085,16 @@ test('the last look never cancels a booking a viewer chose or changed', async ()
         assert.deepEqual(booked(r.id).map(s => s.id), [mine.id], `${what}: ${how}`);
     }
 });
+
+test('#533: other cricket is recorded by its fixtures, though the guide calls its listings only cricket', async () => {
+    const OTHER = 'espn:cricket/8880:1550287', T20 = 'espn:cricket/1:1';
+    for (const league of ['Other cricket', 'Cricket', 'Sport']) {
+        forget();
+        fixture(OTHER, T, 'Auckland', 'Wellington', { league: 'Other cricket', format: 't20' });
+        fixture(T20, T + H, 'Australia', 'India', { league: 'Cricket', format: 't20' });
+        const r = every('Other cricket');
+        events = [listing('Cricket: Auckland v Wellington', T, { league }), listing('Cricket: Australia v India', T + H, { league: 'Cricket', channel: 'two' })];
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(dayBookings(r), [[T, OTHER]], league);
+    }
+});

@@ -101,6 +101,18 @@ test('neededLeagues: only the followed leagues that have a feed (ESPN, or #196 t
     assert.deepEqual([...fixtures.neededLeagues()], []);
 });
 
+// #533: "All other cricket" (#230) could be followed, but was left out of what the collector is asked to read.
+test('#533: other cricket is read when it is followed, or when a rule records it', () => {
+    setFollow({ sport: 'Cricket', leagues: ['Other cricket'] });
+    assert.deepEqual([...fixtures.neededLeagues()], ['Other cricket']);
+    assert.equal(fixtures.hasFixtures('Other cricket'), true);
+    setFollow();
+    load('db/recordingsDb.mts').initSchema();
+    const { lastInsertRowid } = load('db/sqlite').getDb().prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', 'Other cricket', 1, 1)").run();
+    assert.deepEqual([...fixtures.neededLeagues()], ['Other cricket']);
+    load('db/sqlite').getDb().prepare('DELETE FROM recording_rules WHERE id = ?').run(lastInsertRowid);
+});
+
 test('snapshot() turns an older build\'s stored fixtures and teams into what resolveLive needs', () => {
     storeNfl(Date.parse('2026-09-27T12:00Z'));
 
