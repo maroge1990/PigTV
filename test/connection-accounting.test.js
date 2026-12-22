@@ -376,6 +376,50 @@ async function takeoverOfChannel1(during, { status = 200, most = 1, take = () =>
     } finally { replaceExport(transcodeSession, 'removeSession', remove); }
 }
 
+/** A recording of channel 1 holds the only connection; the phone forces channel 2, and `during(leave)` runs once it is let in. */
+async function forcedOverRecording(during) {
+    const now = Date.now();
+    const s = scheduled.create({ title: 'Rec', description: null, source_id: A.id, channel_item_id: 'pos_1', channel_stable_id: 's1',
+        channel_name: 'Fox Footy', channel_logo: null, program_start: now - 1000, program_end: now + 60000,
+        pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
+    await engine.tick();
+    await until(() => engine.listActive().some(r => r.id === s.id), 'the recording runs');
+    const admit = coordinator.admitViewer;
+    let ran = false;
+    const closed = once(server, 'connection').then(([socket]) => once(socket, 'close'));
+    const answer = {};
+    const ask = http.request(`${routeBase}/api/playback/resolve`, { method: 'POST', agent: false,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenFor('phone')}` } }, (res) => { answer.status = res.statusCode; res.resume(); });
+    ask.on('error', () => { /* it left */ });
+    const over = new Promise(resolve => { ask.on('close', resolve); });
+    replaceExport(coordinator, 'admitViewer', async (opts) => {
+        const verdict = await admit(opts);
+        if (opts.force && !ran) { ran = true; assert.deepEqual(verdict.sacrificed, [s.id]); await during(async () => { ask.destroy(); await closed; }); }
+        return verdict;
+    });
+    try {
+        ask.end(JSON.stringify({ sourceId: A.id, channelId: 'pos_2', capabilities: { segmentedDelivery: true }, force: true }));
+        await until(() => ran, 'the forced play was let in');
+        await over;
+        await until(() => viewerLeases().length === 0, 'its place went back');
+        await new Promise(r => setTimeout(r, 300)); // what it would still do
+    } finally { replaceExport(coordinator, 'admitViewer', admit); }
+    assert.ok(engine.listActive().some(r => r.id === s.id), 'the recording goes on');
+    assert.equal(recordings.listBySchedule(s.id)[0].status, 'recording');
+    assert.equal(open['/1.ts'], 1, 'on its own connection');
+    assert.equal(connections['/2.ts'] || 0, 0, 'nothing else was opened');
+    return answer;
+}
+
+test('#517: a viewer who chose to watch over a recording and left before it stopped does not stop it', async () => {
+    await forcedOverRecording((leave) => leave());
+});
+
+test('#517: nor does one who has since asked for another channel', async () => {
+    const answer = await forcedOverRecording(async () => { assert.equal((await play('pos_1', 'phone')).status, 200); });
+    assert.equal(answer.status, 499);
+});
+
 /** A schedule on this channel, not due for the engine: what a recording's start names itself by. */
 function scheduleOn(item, stable, id = 700) {
     const now = Date.now();

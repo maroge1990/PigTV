@@ -312,6 +312,12 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                     return conflictAnswer(verdict, { everyProvider: !!routing && routing.providerCount > 1 });
                 }
 
+                // #517: whoever asked has left, or has since asked for something else: no recording is stopped for them.
+                if (isSuperseded(owner, generation) || clientGone()) {
+                    coordinator.releaseUnbound(verdict.lease);
+                    throw playbackStrategy.supersededError();
+                }
+
                 if (verdict.sacrificed && verdict.sacrificed.length) {
                     // Finalise rather than discard: what was captured is kept, and the
                     // recording is marked partial so the list explains itself.
