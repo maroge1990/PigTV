@@ -1,4 +1,4 @@
-From 9d245cdfb49275b85665706b1d46eef77ff27e04 Mon Sep 17 00:00:00 2001
+From ff145b45e768f6990e54adf0284ce92c03104a3a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 00:04:08 +0000
 Subject: [PATCH] refactor: remove the Apple TV and iPad sport pages and the
@@ -29,7 +29,6 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  PigKit/Sources/PigKit/PigBrandRoles.swift     |    2 -
  PigKit/Sources/PigKit/PigMotion.swift         |    5 -
  PigKit/Sources/PigKit/PigRecordingMark.swift  |    4 -
- PigKit/Sources/PigKit/PlayerTVModel.swift     |    2 -
  .../PigKit/RecordingDownloadsView.swift       |   45 -
  PigKit/Sources/PigKit/RecordingsHome.swift    |   15 -
  PigKit/Sources/PigKit/RecordingsTV.swift      |  511 +-------
@@ -113,7 +112,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  PigTVUITests/StagingSportTVUITests.swift      |  296 -----
  TESTING.md                                    |    8 +-
  docs/ARCHITECTURE.md                          |   77 +-
- 90 files changed, 847 insertions(+), 10286 deletions(-)
+ 89 files changed, 847 insertions(+), 10284 deletions(-)
  delete mode 100644 PigKit/Sources/PigKit/SportBannerPad.swift
  create mode 100644 PigKit/Sources/PigKit/SportEmptyStates.swift
  delete mode 100644 PigKit/Sources/PigKit/SportFrontTVPage.swift
@@ -1183,19 +1182,6 @@ index eaafcd8..d5777a5 100644
  }
  
  /// The rose recording mark. `disc: true` puts it on the 22 pt dark disc for a tile's corner (rule 41); `discSize` and
-diff --git a/PigKit/Sources/PigKit/PlayerTVModel.swift b/PigKit/Sources/PigKit/PlayerTVModel.swift
-index 4cc8cc5..5ecf88c 100644
---- a/PigKit/Sources/PigKit/PlayerTVModel.swift
-+++ b/PigKit/Sources/PigKit/PlayerTVModel.swift
-@@ -559,8 +559,6 @@ nonisolated enum PlayerInfoGrid {
-     static let left: CGFloat = 100
-     /// The centre line: team logos, score digits, button circles.
-     static let centreLine: CGFloat = 820
--    /// Button labels hang from here: under the focused button's ring.
--    static var labelTop: CGFloat { centreLine + buttonCircle / 2 + buttonLabelGap }
-     /// The grey line's centre.
-     static let greyLine: CGFloat = 919
-     /// The progress row's centre.
 diff --git a/PigKit/Sources/PigKit/RecordingDownloadsView.swift b/PigKit/Sources/PigKit/RecordingDownloadsView.swift
 index 191aef6..1b8e49f 100644
 --- a/PigKit/Sources/PigKit/RecordingDownloadsView.swift
