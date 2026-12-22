@@ -20,7 +20,7 @@ import { bareChannelId } from '../services/channelIds.mts';
 import { redact, stripUrls } from '../redact.mts';
 import { MESSAGES as FAILURE_TEXT, clientSafe, placeholderError } from '../services/playbackErrors.mts';
 import * as playbackStrategy from '../services/playbackStrategy.mts';
-import { startOnFirstFree, admittedSource, joinLost, JOIN_TRIES, STOP } from '../services/playbackStart.mts';
+import { startOnFirstFree, admittedSource, joinLost, beforeAskingAgain, JOIN_TRIES, STOP } from '../services/playbackStart.mts';
 import { streamAuth } from '../auth.mts';
 import { createLimiter } from '../services/rateLimit.mts';
 import * as playbackEvents from '../services/playbackEvents.mts';
@@ -385,7 +385,7 @@ router.post('/resolve', requireToken, async (req, res) => {
                         ...(showProvider ? { timingNote: `, provider ${first.providerName} (${first.via})` } : {})
                     });
                 } catch (err: any) {
-                    if (joinLost(err, verdict, attempt)) continue;
+                    if (joinLost(err, verdict, attempt)) { await beforeAskingAgain(verdict); continue; }
                     if (!err.superseded && routing && providerRouting.isProviderFailure(err)) providerRouting.noteStartFailure(first, routing.primaryKey);
                     const placeholder = !err.superseded && routing && (err.placeholder || providerRouting.isPlaceholder(first.providerId, first.channelKey));
                     // Codex (#348): the forced start tries the first copy only: a channel-wide verdict only when it is the only one.

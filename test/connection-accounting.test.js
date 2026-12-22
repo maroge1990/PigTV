@@ -158,6 +158,7 @@ before(async () => {
 
 afterEach(async () => {
     holdProbes(false);
+    coordinator.setRecordingsSource(engine.listActive);
     await relay.closeAll();
     Object.assign(ingest.tuning, originalTuning);
     Object.assign(relay.tuning, originalRelayTuning);
@@ -322,6 +323,24 @@ test('B: a relay\'s cold start is held to the feed it was let in to join, and as
         assert.ok(viewerLeases().some(l => l.sessionId === leg.session.id), 'on a connection that counts');
         assert.equal(peak, 1);
     } finally { restore(); }
+});
+
+test('B: a recording names its feed while that is between two: the joining viewer opens nothing, and joins once it is back', async () => {
+    const source = ingest.sourceFor({ providerId: A.id, url: `${base}/1.ts` }, await settingsNow());
+    coordinator.setRecordingsSource(() => [{ id: 7, providerId: A.id, source_id: A.id, ingestKey: source.key, title: 'Footy', channel_name: 'Fox Footy' }]);
+    const alone = await play('pos_1', 'ipad');
+    assert.equal(alone.status, 409, JSON.stringify(alone.body));
+    assert.equal(connections['/1.ts'] || 0, 0, 'no connection nobody reserved');
+    // Back while the viewer is being asked about again.
+    const asked = play('pos_1', 'ipad');
+    await sleep(100);
+    const recording = await ingest.subscribe({ ...source, purpose: 'recording' });
+    recording.resume();
+    const joined = await asked;
+    assert.equal(joined.status, 200, JSON.stringify(joined.body));
+    assert.equal(connections['/1.ts'], 1, 'the recording\'s own');
+    assert.equal(peak, 1);
+    recording.leave();
 });
 
 // ---- a shared feed that is being taken over -----------------------------------------------------
