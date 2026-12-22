@@ -301,20 +301,36 @@ function become(db: Db, fromId: number, ids: number[], restore: boolean) {
     clear(db);
 }
 
+type MovedTo = [sourceId: number, key: string];
 const starName = (userId: number, key: string) => `${userId}|${key}`;
 const starsMovedKey = (sourceId: number) => `stars_moved:${sourceId}`;
 
 /**
- * The favourites (`<user>|<channel>`) that have moved from this provider since it was last the primary, whatever became of
- * them since: it keeps its own copies, and only this tells those from what never moved. Null when it was not kept (a move by an earlier version).
+ * The favourites (`<user>|<channel>`) that have moved from this provider since it was last the primary, and where to, whatever
+ * became of them there: it keeps its own copies, and only this tells those from what never moved. Null when it was not kept (a move by an earlier version).
  */
-function starsMoved(db: Db, sourceId: number): Set<string> | null {
+function starsMoved(db: Db, sourceId: number): Map<string, MovedTo> | null {
     const row = db.prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(starsMovedKey(sourceId));
-    return row ? new Set(JSON.parse(row.value) as string[]) : null;
+    return row ? new Map(Object.entries(JSON.parse(row.value) as Record<string, MovedTo>)) : null;
 }
 
-function noteStarsMoved(db: Db, sourceId: number, stars: Iterable<string>) {
-    db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(starsMovedKey(sourceId), JSON.stringify([...stars]));
+/** `sourceId` is being deleted: a favourite that moved to it is where it went on to from there, or its first copy may be the last. */
+function followStars(db: Db, sourceId: number) {
+    const onward = currentPrimary(db) === sourceId ? null : starsMoved(db, sourceId); // the primary's own note is of an earlier time
+    for (const { id } of sources.listParsed()) {
+        const known = id === sourceId ? null : starsMoved(db, id);
+        if (!known) continue;
+        for (const [star, [to, key]] of known) {
+            if (to !== sourceId) continue;
+            const next = onward?.get(starName(Number(star.slice(0, star.indexOf('|'))), key));
+            if (next && next[0] !== id) known.set(star, next); else known.delete(star);
+        }
+        noteStarsMoved(db, id, known);
+    }
+}
+
+function noteStarsMoved(db: Db, sourceId: number, stars: Iterable<[string, MovedTo]>) {
+    db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(starsMovedKey(sourceId), JSON.stringify(Object.fromEntries(stars)));
 }
 
 const hasChannels = (db: Db, sourceId: number) => !!db.prepare(`SELECT 1 FROM playlist_items WHERE source_id = ? AND type = 'live' LIMIT 1`).get(sourceId);
@@ -346,6 +362,7 @@ const dropLeft = (db: Db, where: string, ...args: (string | number)[]) => { db.p
 function forget(db: Db, sourceId: number) {
     ensure(db);
     db.transaction(() => {
+        followStars(db, sourceId);
         db.prepare('DELETE FROM provider_switch WHERE ? IN (from_source_id, to_source_id)').run(sourceId);
         db.prepare('DELETE FROM lineup_left WHERE ? IN (from_source_id, to_source_id)').run(sourceId);
         db.prepare('DELETE FROM recording_moves WHERE source_id = ?').run(sourceId);
@@ -389,7 +406,7 @@ function bookingWaits(schedule: { source_id: number; channel_item_id: string; ch
 interface Moved { visibility: 'own' | 'carried'; shown: number; hidden: number; numbers: number; favourites: number; favouritesLeft: number; seriesRules: number; schedules: number }
 
 /** The new primary's live channels as an import left them. `starsMoved`: the favourites that came, by the provider they were on. `used`: the bookings that came to it, or took one in: each is one programme already. */
-interface Listed { used: Set<number>; starsMoved: Map<number, string[]>; names: Map<string, string[]>; toId: number; rows: { id: string; k: string; category_id: string | null; is_hidden: number }[]; itemOf: Map<string, string> }
+interface Listed { used: Set<number>; starsMoved: Map<number, [star: string, to: MovedTo][]>; names: Map<string, string[]>; toId: number; rows: { id: string; k: string; category_id: string | null; is_hidden: number }[]; itemOf: Map<string, string> }
 
 function listedNow(db: Db, toId: number): Listed {
     const rows = db.prepare<[number], { id: string; item_id: string; k: string; name: string; category_id: string | null; is_hidden: number }>(`SELECT id, item_id, COALESCE(stable_id, item_id) AS k, name, category_id, is_hidden FROM playlist_items
@@ -552,7 +569,7 @@ function moveStar(db: Db, fromId: number, listed: Listed, pair: Pairs[number], u
     const { toId, itemOf, names } = listed;
     if (sqlite.favorites.addIdentified(userId, toId, pair[1], itemOf.get(pair[1])!, 'channel', { keepUnlisted: true }).ok) {
         moved.favourites++;
-        listed.starsMoved.set(fromId, [...(listed.starsMoved.get(fromId) || []), starName(userId, pair[0])]);
+        listed.starsMoved.set(fromId, [...(listed.starsMoved.get(fromId) || []), [starName(userId, pair[0]), [toId, pair[1]]]]);
         return;
     }
     moved.favouritesLeft++;
@@ -643,7 +660,7 @@ function arrived(db: Db, sourceId: number | string) {
         }
         for (const [id, stars] of listed.starsMoved) {
             const known = starsMoved(db, id);
-            if (known) noteStarsMoved(db, id, new Set([...known, ...stars]));
+            if (known) noteStarsMoved(db, id, [...known, ...stars]);
         }
         fromId ??= left.fromId;
         for (const r of db.prepare<[number], { is_hidden: number }>(`SELECT is_hidden FROM playlist_items WHERE source_id = ? AND type = 'live'`).all(toId)) {

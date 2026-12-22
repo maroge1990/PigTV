@@ -172,10 +172,37 @@ test('what moved is known by its note, also when no channels are matched any mor
     star(old.id, 's102'); star(old.id, 's101'); star(old.id, 's101', viewer.id);
     let report = await preview(old.id);
     assert.deepEqual([report.favourites.count, report.unsure], [3, true]);
-    run('INSERT INTO meta (key, value) VALUES (?, ?)', `stars_moved:${old.id}`, JSON.stringify([`${admin.id}|s101`]));
+    run('INSERT INTO meta (key, value) VALUES (?, ?)', `stars_moved:${old.id}`, JSON.stringify({ [`${admin.id}|s101`]: [main.id, 's2'] }));
     report = await preview(old.id);
     assert.deepEqual([report.favourites, report.unsure], [{ count: 2, names: ['Darts', 'News HD'] }, false], 'the viewer\'s did not move');
-    assert.equal(main.id, promotion.currentPrimary());
+});
+
+test('a favourite that moved to a provider deleted since is only on the first one again, unless it had moved on', async () => {
+    const { main, old } = await changedOver();
+    const third = await db.sources.create({ type: 'xtream', name: 'Third', url: 'http://third.invalid', username: 'u', password: 'p', role: 'backup', priority: 2 });
+    run('DELETE FROM channel_links'); run('DELETE FROM favorites'); run(`UPDATE backup_channels SET name = 'x' || name`);
+    const note = (id, stars) => run('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', `stars_moved:${id}`, JSON.stringify(stars));
+    star(old.id, 's100'); star(old.id, 's102');
+    note(old.id, { [`${admin.id}|s100`]: [third.id, 't1'], [`${admin.id}|s102`]: [third.id, 't2'] });
+    note(third.id, { [`${admin.id}|t1`]: [main.id, 's1'] });
+    assert.equal((await preview(old.id)).favourites.count, 0);
+    assert.equal((await api('DELETE', `${third.id}?losing=${(await preview(third.id)).token}`)).status, 200);
+    assert.deepEqual((await preview(old.id)).favourites, { count: 1, names: ['xDarts'] });
+    // The primary they are on is deleted: Old has the only copies, and is not the primary.
+    const last = await db.sources.create({ type: 'xtream', name: 'Last', url: 'http://last.invalid', username: 'u', password: 'p', role: 'backup', priority: 0 });
+    assert.equal((await api('DELETE', `${main.id}?losing=${(await preview(main.id)).token}`)).status, 200);
+    assert.equal(promotion.currentPrimary(), last.id);
+    assert.equal((await preview(old.id)).favourites.count, 2);
+    assert.equal((await api('DELETE', `${old.id}`)).status, 409);
+});
+
+test('a viewer\'s booking that a rule had found: the rule may book the game again', async () => {
+    const { main, old } = await changedOver();
+    const team = rule(main.id, 'Every game'), series = rule(old.id, 'A series');
+    for (const b of [book(old.id, 'The derby'), book(old.id, 'A series', 'scheduled', series)]) run(`INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, 1)`, team, `game:${b}`, b);
+    run(`INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, 'game:no', ?, 1)`, team, book(old.id, 'Not wanted', 'cancelled'));
+    assert.equal((await api('DELETE', `${old.id}?losing=${(await preview(old.id)).token}`)).status, 200);
+    assert.deepEqual(q('SELECT identity FROM recording_rule_hits'), [{ identity: 'game:no' }], 'what the viewer turned down stays so');
 });
 
 test('deleting the one that is taking over is asked about', async () => {

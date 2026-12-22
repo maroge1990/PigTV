@@ -350,7 +350,7 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   or to come stands in while the channel's own guide id has none (`epgMapping.effectiveTvgId`); one the admin sets or clears
   ends that. The one in use is also written to `epg_mappings` for a version put back (`epgMapping.mirror`; `epg_own` is without them).
   The old primary always stays, as a backup, until the admin deletes it. **Deleting** a provider moves nothing (`providerRemoval.mts`): it says what is on that one and nowhere else, and does
-  not delete it without the answer to exactly that (`token`), nor while it records. A carried favourite is still on the old one as well, so what moved is noted (`meta` `stars_moved:<id>`, begun anew at each move from it); without
+  not delete it without the answer to exactly that (`token`), nor while it records. A carried favourite is still on the old one as well, so what moved, and where to, is noted (`meta` `stars_moved:<id>`, begun anew at each move from it, followed on or dropped when that provider is deleted); without
   the note (a move by 4.3.9 or 4.4.0) it counts only when its owner has none for the matched, or same-named, channel on the primary. Everything goes in one transaction. What its series rules had booked on another
   provider still records; its own bookings are cancelled, a team, sport or game rule's so that the game can be booked again elsewhere. A sync of it still running then removes what it wrote. With the primary gone, the one taking over, else the first backup, is the primary at once.
   Favourites left by a provider deleted before this version stay as they are: never counted, moved or removed.

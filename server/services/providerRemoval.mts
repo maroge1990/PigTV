@@ -170,16 +170,19 @@ export function remove(sourceId: number, token: string | null, saveOrder: (ids: 
             if (now && !now.clear && token !== now.token) return { removed: false, reason: 'left', report: now };
             if (now) {
                 const engine = lazyRequire('./recordingEngine.mts');
+                const waiting = db.prepare<[number], { id: number; rule_id: number | null }>(`SELECT id, rule_id FROM scheduled_recordings WHERE source_id = ? AND status IN ('scheduled', 'waiting') AND COALESCE(cancelling, 0) = 0`);
+                const due = waiting.all(sourceId);
+                // No viewer turned these down: a rule that had found one of them, whoever's it is, may book its game elsewhere.
+                for (const b of due) db.prepare('DELETE FROM recording_rule_hits WHERE schedule_id = ?').run(b.id);
                 for (const r of db.prepare<[number], { id: number; created_by: number | null }>('SELECT id, created_by FROM recording_rules WHERE source_id = ?').all(sourceId)) {
                     db.prepare(`UPDATE scheduled_recordings SET rule_id = NULL, created_by = COALESCE(created_by, ?) WHERE rule_id = ? AND source_id <> ? AND status IN ('scheduled', 'waiting')`).run(r.created_by, r.id, sourceId);
                     lazyRequire('./recordingRules.mts').remove(r.id);
                 }
-                const pending = db.prepare<[number], { id: number; rule_id: number | null }>(`SELECT id, rule_id FROM scheduled_recordings WHERE source_id = ? AND status IN ('scheduled', 'waiting') AND COALESCE(cancelling, 0) = 0`);
-                for (const b of pending.all(sourceId)) {
+                for (const b of waiting.all(sourceId)) {
                     if (b.rule_id !== null) engine.cancelOffBooking(b.id, b.rule_id, 'provider was deleted');
                     else ending.push(engine.cancelScheduled(b.id)); // one not started is cancelled before this returns
                 }
-                if (pending.all(sourceId).length) throw new Error('A booking on it could not be cancelled');
+                if (due.some(b => ['scheduled', 'waiting'].includes(recordingsDb.scheduled.getById(b.id)?.status ?? ''))) throw new Error('A booking on it could not be cancelled');
                 db.prepare(`DELETE FROM favorites WHERE source_id = ? AND item_type = 'channel'`).run(sourceId);
                 db.prepare('DELETE FROM epg_mappings WHERE source_id = ?').run(sourceId);
             }
