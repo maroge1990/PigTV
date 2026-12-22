@@ -19,6 +19,7 @@ import * as importFilters from './importFilters.mts';
 import * as rawChannels from './rawChannels.mts';
 import * as programmeSearch from './programmeSearch.mts';
 import * as providerPromotion from './providerPromotion.mts';
+import * as epgMapping from './epgMapping.mts';
 import { createRequire } from 'node:module';
 
 const { getDb } = sqlite;
@@ -588,7 +589,6 @@ class SyncService {
                 await holding(() => this.syncEpg(source, options));
             }
 
-            if (!isBackup && source.type !== 'epg') this.settleGuideMatches(source.id);
             if (held) {
                 console.warn(`[Sync] ${source.name}: ${held}`);
                 this.updateSyncStatus(sourceId, 'all', 'held', held);
@@ -752,18 +752,6 @@ class SyncService {
         }
     }
 
-    /** The guide matches a new primary takes over, now that its guide is in (a failed guide leaves the rest waiting). */
-    settleGuideMatches(sourceId: number) {
-        const db: Db = getDb();
-        const guide = db.prepare<[number], { status: string }>(`SELECT status FROM sync_status WHERE source_id = ? AND type = 'epg'`).get(sourceId)?.status;
-        try {
-            const copied = providerPromotion.settleGuideMatches(db, sourceId, { final: !guide || guide === 'success' });
-            if (copied) console.log(`[Sync] ${copied} guide matches carried over to source ${sourceId}`);
-        } catch (e) {
-            console.error(`[Sync] Carrying the guide matches over failed (kept for the next sync): ${(e as Error).message}`);
-        }
-    }
-
     /** 0182: remove a provider's guide (it became a backup, or its guide address was removed). */
     async dropGuide(sourceId: number) {
         const db: Db = getDb();
@@ -773,6 +761,7 @@ class SyncService {
         if (!had) return;
         const removed = await this.purgeEpgRows(sourceId, '<>', -1);
         db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId);
+        epgMapping.reset();
         console.log(`[Sync] Removed ${removed} guide programmes of source ${sourceId}`);
         try { lazyRequire('./sportsEvents').scheduleRebuild(); } catch (e) { /* best-effort */ }
     }
@@ -1316,6 +1305,7 @@ class SyncService {
                 ON CONFLICT(source_id) DO UPDATE SET active_gen = excluded.active_gen
             `).run(sourceId, newGen);
 
+            epgMapping.reset(); // which guide ids have programmes, before anything below reads the new guide
             // 0159: the Sport tab's event list is keyed on the guide version (among
             // other things), which just moved - rebuild it now in the background
             // rather than leaving the first request after this sync to pay for a
@@ -1407,7 +1397,7 @@ class SyncService {
             // #15 (0374): a backup just made the primary takes over the old primary's lineup through its links.
             try {
                 const carried = providerPromotion.applyIfPlanned(db, source.id);
-                if (carried && 'unmatched' in carried) console.warn(`[Sync] ${source.name} is the primary now, but none of the ${carried.unmatched} channels matched for it is in its list: nothing is hidden or carried over, and the next sync tries again`);
+                if (carried && 'unmatched' in carried) console.warn(`[Sync] ${source.name} is the primary now, but none of the ${carried.unmatched} channels matched for it is in its list: nothing is hidden or carried over yet, and the next sync tries again`);
                 else if (carried) console.log(`[Sync] ${source.name} is the primary now: ${carried.shown} channels shown (${carried.visibility === 'own' ? 'its own earlier choice' : 'as on the old primary'}; ${carried.hidden} hidden), ${carried.numbers} numbers, ${carried.favourites} favourites${carried.favouritesLeft ? ` (${carried.favouritesLeft} could not be moved: another favourite holds the place)` : ''}, ${carried.seriesRules} series rules and ${carried.schedules} recordings carried over`);
             } catch (e) {
                 console.error(`[Sync] Carrying the lineup over to ${source.name} failed (kept for the next sync): ${(e as Error).message}`);

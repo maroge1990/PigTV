@@ -128,6 +128,9 @@ function ensure(db: Db) {
     try { db.exec('ALTER TABLE provider_promotions ADD COLUMN own_record INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* present */ }
 }
 
+// own_record of a plan whose new primary has had an import with none of the planned channels (1: it has its own record).
+const LATE = 2;
+
 /**
  * 0374: keep the plan for making `toId` the primary in place of `fromId` (one at a time). Returns the report. With no
  * channel matched there is nothing to keep: applied, an empty plan would hide every channel of the new primary.
@@ -166,7 +169,9 @@ function freeNumbersIfDeleted(db: Db, sourceId: number) {
 /**
  * 0374: once `sourceId`'s live channels are written as the primary, carry the old primary's lineup over (see the top).
  * Kept for the next sync when no live channel was written, or none of those written is in the plan ({ unmatched }: applied,
- * it would hide every channel). Returns what moved, or null when there was no plan.
+ * it would hide every channel). In the second case the channels have been on screen, shown and numbered, and may have been
+ * changed by hand: a later import then only adds (favourites, guide matches, rules, bookings, a number where there is
+ * none) and never hides, shows or renumbers. Returns what moved, or null when there was no plan.
  */
 function applyIfPlanned(db: Db, sourceId: number | string) {
     ensure(db);
@@ -180,11 +185,15 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
     const itemOf = new Map();
     for (const r of rows) if (!itemOf.has(r.k)) itemOf.set(r.k, r.item_id);
     const shown = new Set([...mapping.values()].filter(k => itemOf.has(k)));
-    if (!shown.size) return { fromSourceId: fromId, unmatched: mapping.size };
+    if (!shown.size) {
+        db.prepare('UPDATE provider_promotions SET own_record = ? WHERE to_source_id = ?').run(LATE, toId);
+        return { fromSourceId: fromId, unmatched: mapping.size };
+    }
     // Its own record (already re-applied by hiddenChannels.after) decides what a former primary shows: moving back
     // restores it exactly. Otherwise the carried channels are shown and every other one is hidden. #182: decided when
     // the plan was stored, never now: a failed import's retry can have made a record of its own.
-    const own = row.own === 1;
+    const late = row.own === LATE;
+    const own = late || row.own === 1;
     const moved = { visibility: own ? 'own' : 'carried', shown: 0, hidden: 0, numbers: 0, favourites: 0, favouritesLeft: 0, seriesRules: 0, schedules: 0 };
     const now = Date.now();
     db.transaction(() => {
@@ -211,7 +220,7 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
         const moveNumber = db.prepare(`UPDATE channel_numbers SET source_id = ?, channel_key = ?, item_id = ?, last_seen = ?
             WHERE source_id = ? AND channel_key = ?`);
         for (const [from, to] of [...pairs].sort((a, b) => ((oldNumber.get(fromId, a[0]) as any)?.number ?? 1e9) - ((oldNumber.get(fromId, b[0]) as any)?.number ?? 1e9))) {
-            if (taken.has(to) || !oldNumber.get(fromId, from)) continue;
+            if (taken.has(to) || !oldNumber.get(fromId, from) || (late && oldNumber.get(toId, to))) continue;
             dropStale.run(toId, to);
             moved.numbers += moveNumber.run(toId, to, itemOf.get(to), now, fromId, from).changes;
             taken.add(to);
@@ -225,10 +234,15 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
             if (sqlite.favorites.addIdentified(f.user_id, toId, to, itemOf.get(to), 'channel', { keepUnlisted: true }).ok) moved.favourites++;
             else moved.favouritesLeft++;
         }
-        const matches = (db.prepare('SELECT channel_key, tvg_id, batch FROM epg_mappings WHERE source_id = ?').all(fromId) as any[])
-            .filter(m => mapping.has(m.channel_key) && itemOf.has(mapping.get(m.channel_key)))
-            .map(m => ({ key: mapping.get(m.channel_key), tvgId: m.tvg_id, batch: m.batch ?? null }));
-        db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(GUIDE_MATCHES, JSON.stringify({ toId, matches }));
+        // Its guide matches, and those it had itself inherited: they stand in where the new primary's own guide id has no
+        // programmes (epgMapping.effectiveTvgId), so nothing here waits for its guide.
+        const inherit = db.prepare('INSERT OR REPLACE INTO epg_inherited (source_id, channel_key, tvg_id, updated_at, batch) VALUES (?, ?, ?, ?, ?)');
+        for (const table of ['epg_inherited', 'epg_mappings']) {
+            for (const m of db.prepare(`SELECT channel_key, tvg_id, batch FROM ${table} WHERE source_id = ?`).all(fromId) as any[]) {
+                const to = mapping.get(m.channel_key) as string | undefined;
+                if (to && itemOf.has(to)) inherit.run(toId, to, m.tvg_id, now, m.batch ?? null);
+            }
+        }
         const repoint = (table: string, where: string) => {
             if (!tableExists(db, table)) return 0;
             let n = 0;
@@ -247,41 +261,8 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
     })();
     bumpLineupRev(); // 0894: flags and numbers moved mid-sync
     if (!own) hiddenChannels.capture(db, toId);
+    epgMapping.reset();
     return { fromSourceId: fromId, ...moved };
 }
 
-const GUIDE_MATCHES = 'promotion_guide_matches';
-
-/**
- * The old primary's guide matches, once the new one's guide is in (syncService): its channels are written before its
- * guide, and the old guide goes with the old primary, so only now is it known which guide ids there still are. A match
- * is copied when its guide id has programmes to come and the channel's own (its match, else its playlist's id) has none.
- * `final`: the guide was read, or there is none to read; what does not fit then is dropped, else it waits for the next
- * sync. Returns how many were copied.
- */
-function settleGuideMatches(db: Db, sourceId: number, { final = true, now = Date.now() } = {}) {
-    const row = db.prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(GUIDE_MATCHES);
-    const held: { toId: number; matches: { key: string; tvgId: string; batch: string | null }[] } | null = row ? JSON.parse(row.value) : null;
-    if (!held || held.toId !== Number(sourceId)) return 0;
-    const airs = db.prepare('SELECT 1 FROM epg_live WHERE channel_id = ? AND end_time > ? LIMIT 1');
-    const channel = db.prepare<[number, string], epgMapping.TvgRow>(`SELECT item_id, stable_id, tvg_id, data FROM playlist_items
-        WHERE source_id = ? AND type = 'live' AND COALESCE(stable_id, item_id) = ? ORDER BY COALESCE(sort_order, 999999999), id LIMIT 1`);
-    const copy = db.prepare(`INSERT INTO epg_mappings (source_id, channel_key, tvg_id, updated_at, batch) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(source_id, channel_key) DO UPDATE SET tvg_id = excluded.tvg_id, updated_at = excluded.updated_at, batch = excluded.batch`);
-    let copied = 0;
-    db.transaction(() => {
-        const waiting = held.matches.filter(m => {
-            const own = channel.get(held.toId, m.key);
-            const ownId = own && epgMapping.rowTvgId(held.toId, own);
-            if (!own || !airs.get(m.tvgId, now) || (ownId && airs.get(ownId, now))) return true;
-            copied += copy.run(held.toId, m.key, m.tvgId, now, m.batch).changes;
-            return false;
-        });
-        if (final || !waiting.length) db.prepare('DELETE FROM meta WHERE key = ?').run(GUIDE_MATCHES);
-        else db.prepare('UPDATE meta SET value = ? WHERE key = ?').run(JSON.stringify({ toId: held.toId, matches: waiting }), GUIDE_MATCHES);
-    })();
-    if (copied) epgMapping.reset();
-    return copied;
-}
-
-export { plan, keyOf, currentPrimary, store, clear, pending, applyIfPlanned, settleGuideMatches };
+export { plan, keyOf, currentPrimary, store, clear, pending, applyIfPlanned };

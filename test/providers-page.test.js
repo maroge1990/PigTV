@@ -371,7 +371,7 @@ test('Providers: a lineup still moving is given up only when the person says so'
     context.confirm = () => false;
     assert.equal(await panel.unlessMoving(send), null);
     assert.deepEqual(sent, [false], 'kept waiting: nothing more is sent');
-    context.confirm = (m) => /Still waiting to move\.[\s\S]*lose them\?/.test(m);
+    context.confirm = (m) => /still waiting to move to the new primary[\s\S]*lose them\?/.test(m);
     assert.deepEqual(plain(await panel.unlessMoving(send)), { success: true });
     assert.deepEqual(sent, [false, false, true]);
 });

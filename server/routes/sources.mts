@@ -17,6 +17,7 @@ import * as sourceTest from '../services/sourceTest.mts';
 import * as backupChannels from '../services/backupChannels.mts';
 import * as importFilters from '../services/importFilters.mts';
 import * as providerPromotion from '../services/providerPromotion.mts';
+import * as epgMapping from '../services/epgMapping.mts';
 import * as libraryRev from '../services/libraryRev.mts';
 import * as rawChannels from '../services/rawChannels.mts';
 import * as channelLinks from '../services/channelLinks.mts';
@@ -262,7 +263,7 @@ async function applyOrder(providers: Source[], ids: number[]) {
 const stillMoving = (providers: Source[], toId: number) => ({
     code: 'lineup-moving',
     error: `The deleted provider's favourites, channel numbers and scheduled recordings are still waiting to move to ${providers.find(s => s.id === toId)?.name || 'the new primary'}. `
-        + 'Try again once it has synced.'
+        + 'Try again once it has synced, or reload this page to go ahead without them.'
 });
 
 /** Primary first, then the backups by priority (empty last), then id. */
@@ -429,6 +430,7 @@ router.delete('/:id', async (req, res) => {
         const itemResult = deleteItems.run(sourceId);
         const epgResult = deleteEpg.run(sourceId);
         deleteEpgState.run(sourceId);
+        epgMapping.reset(); // its guide is gone
         deleteSyncStatus.run(sourceId);
         // A plan from it moves its numbers when the new primary's channels are written, and frees the rest then.
         if (providerPromotion.pending()?.fromId !== sourceId) deleteNumbers.run(sourceId);

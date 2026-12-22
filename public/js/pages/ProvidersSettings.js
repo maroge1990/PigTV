@@ -656,7 +656,7 @@ class ProvidersSettings {
     async unlessMoving(send) {
         try { return await send(false); } catch (err) {
             if (err.code !== 'lineup-moving') throw err;
-            if (!confirm(`${UI.errorText(err, 'Favourites, channel numbers and recordings are still waiting to move.')}\n\nGo ahead now and lose them?`)) return null;
+            if (!confirm(`The deleted provider's favourites, channel numbers and recordings are still waiting to move to the new primary, which has not synced yet.\n\nGo ahead now and lose them?`)) return null;
             return send(true);
         }
     }
@@ -782,7 +782,7 @@ ProvidersSettings.carriedText = (r) => {
     const carried = [part('channel numbers', r.numbers), part('favourites', r.favourites), part('guide matches', r.guideMatches),
         part('series rules', r.seriesRules), part('scheduled recordings', r.schedules)].filter(Boolean);
     if (!carried.length) return '';
-    return `Carried over: ${carried.join(', ')}.${r.guideMatches?.total ? ' A guide match moves only if the new guide has its programmes.' : ''}`;
+    return `Carried over: ${carried.join(', ')}.${r.guideMatches?.total ? ' A guide match counts only where the new guide has its programmes.' : ''}`;
 };
 
 /** The question before a provider is deleted. `next`: the backup that becomes the primary, when the primary goes. */

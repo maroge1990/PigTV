@@ -22,6 +22,7 @@ const auth = load('auth');
 const sqlite = load('db/sqlite');
 const sync = load('services/syncService.mts').default;
 const promotion = load('services/providerPromotion.mts');
+const epgMapping = load('services/epgMapping.mts');
 
 let provider, providerBase, server, base, token, admin;
 const entry = (id, name, group) => `#EXTINF:-1 tvg-id="" group-title="${group}",${name}\n${providerBase}/live/u/p/${id}.ts`;
@@ -33,7 +34,8 @@ const playlists = {
 /** A guide with one programme on now, on each of these guide channel ids. */
 const stamp = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
 const xmltv = (...ids) => `<?xml version="1.0"?><tv>${ids.map(id => `<channel id="${id}"><display-name>${id}</display-name></channel>`
-    + `<programme start="${stamp(Date.now() - 600e3)}" stop="${stamp(Date.now() + 3600e3)}" channel="${id}"><title>On now</title></programme>`).join('')}</tv>`;
+    + `<programme start="${stamp(Date.now() - 600e3)}" stop="${stamp(Date.now() + 3600e3)}" channel="${id}"><title>On now</title></programme>`
+    + `<programme start="${stamp(Date.now() + 3600e3)}" stop="${stamp(Date.now() + 7200e3)}" channel="${id}"><title>Up next</title></programme>`).join('')}</tv>`;
 const realLog = console.log, realWarn = console.warn;
 
 before(async () => {
@@ -73,6 +75,8 @@ const api = async (method, url, body) => {
     return { status: res.status, body: await res.json() };
 };
 const q = (sql, ...args) => sqlite.getDb().prepare(sql).all(...args);
+/** The guide id the library uses for a channel. */
+const guideOf = (src, key) => epgMapping.rowTvgId(src, q(`SELECT item_id, stable_id, tvg_id, data FROM playlist_items WHERE source_id = ? AND type = 'live' AND stable_id = ?`, src, key)[0]);
 const number = (src, key) => q('SELECT number FROM channel_numbers WHERE source_id = ? AND channel_key = ?', src, key)[0]?.number;
 
 /** A primary with a favourite, a guide match, a series rule and a booking, and a synced backup with the given links. */
@@ -106,9 +110,10 @@ async function written(id) {
 afterEach(async () => {
     guideIds = ['B.uk']; spare = null;
     for (const s of await db.sources.getAll()) await sync.syncSource(s.id).catch(() => {});
-    for (const t of ['app_sources', 'playlist_items', 'categories', 'channel_numbers', 'favorites', 'epg_mappings', 'recording_rules', 'scheduled_recordings', 'channel_links', 'backup_channels', 'hidden_channels', 'provider_promotions', 'sync_status', 'epg_programs', 'epg_state', 'meta']) {
+    for (const t of ['app_sources', 'playlist_items', 'categories', 'channel_numbers', 'favorites', 'epg_mappings', 'epg_inherited', 'recording_rules', 'scheduled_recordings', 'channel_links', 'backup_channels', 'hidden_channels', 'provider_promotions', 'sync_status', 'epg_programs', 'epg_state', 'meta']) {
         sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
     }
+    epgMapping.reset();
 });
 
 test('deleting the primary moves its favourites, numbers, guide matches, rules and bookings to the backup that takes over', async () => {
@@ -123,7 +128,7 @@ test('deleting the primary moves its favourites, numbers, guide matches, rules a
     const favourites = (await api('GET', '/api/library/favourites')).body;
     assert.deepEqual(favourites.map(f => [f.sourceId, f.stableId, f.name]), [[backup.id, 's9100', 'First']], 'the favourite is listed on the new primary');
     assert.deepEqual([number(backup.id, 's9100'), number(backup.id, 's9101')], [a, b], 'the numbers');
-    assert.equal(q('SELECT tvg_id FROM epg_mappings WHERE source_id = ? AND channel_key = ?', backup.id, 's9101')[0]?.tvg_id, 'B.uk', 'the guide match');
+    assert.equal(guideOf(backup.id, 's9101'), 'B.uk', 'the guide match');
     assert.deepEqual(q('SELECT source_id, channel_stable_id AS k FROM recording_rules'), [{ source_id: backup.id, k: 's9101' }], 'the series rule');
     assert.deepEqual(q('SELECT source_id, channel_stable_id AS k FROM scheduled_recordings'), [{ source_id: backup.id, k: 's9100' }], 'the booking');
     assert.equal(q('SELECT 1 FROM channel_numbers WHERE source_id = ?', primary.id).length, 0, 'the deleted provider holds no number');
@@ -189,24 +194,89 @@ test('a first import with none of the planned channels hides nothing and keeps t
     assert.ok(q(`SELECT 1 FROM favorites WHERE source_id = ? AND stable_id = 's9100'`, backup.id).length, 'the favourite moved after all');
 });
 
-const mapped = (id) => q('SELECT channel_key AS k, tvg_id AS t FROM epg_mappings WHERE source_id = ? ORDER BY channel_key', id);
-
-test('a guide match whose guide went with the deleted provider is not copied', async () => {
-    guideIds = ['Second.uk'];
-    const two = await lineup([['s100', '9100'], ['s101', '9101']]);
-    await api('DELETE', `/api/sources/${two.primary.id}`);
-    await written(two.backup.id);
-    assert.deepEqual(mapped(two.backup.id), []);
+test('an import that matches only later adds what is missing and undoes nothing done by hand meanwhile', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    const [a, b] = [number(primary.id, 's100'), number(primary.id, 's101')];
+    // First without the planned channels, then with all of them, then the admin's own choices, and only then the plan again.
+    spare = () => ['#EXTM3U', entry(9900, 'Placeholder', 'Other'), entry(9200, 'Something else', 'Other')].join('\n');
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await written(backup.id);
+    const d = sqlite.getDb();
+    d.prepare(`UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND stable_id = 's9900'`).run(backup.id);
+    load('services/hiddenChannels.mts').capture(d, backup.id);
+    d.prepare('DELETE FROM channel_numbers WHERE source_id = ? AND channel_key = ?').run(backup.id, 's9100');
+    d.prepare('INSERT INTO channel_numbers (source_id, channel_key, number, last_seen) VALUES (?, ?, 777, ?)').run(backup.id, 's9100', Date.now());
+    spare = () => ['#EXTM3U', entry(9900, 'Placeholder', 'Other'), entry(9200, 'Something else', 'Other'), entry(9100, 'First', 'Other'), entry(9101, 'Second', 'Other')].join('\n');
+    await sync.syncSource(backup.id);
+    assert.equal(promotion.pending(), null);
+    assert.deepEqual(q(`SELECT stable_id AS k, is_hidden AS h FROM playlist_items WHERE source_id = ? AND type = 'live' ORDER BY stable_id`, backup.id),
+        [{ k: 's9100', h: 0 }, { k: 's9101', h: 0 }, { k: 's9200', h: 0 }, { k: 's9900', h: 1 }], 'what was shown stays shown, what was hidden stays hidden');
+    assert.equal(number(backup.id, 's9100'), 777, 'a number it has is kept');
+    assert.equal(number(backup.id, 's9101'), b, 'one it has not is carried');
+    assert.ok(a !== 777 && q(`SELECT 1 FROM favorites WHERE source_id = ? AND stable_id = 's9100'`, backup.id).length, 'the favourite');
 });
 
+test('a guide match whose guide went with the deleted provider does not count', async () => {
+    guideIds = ['Second.uk'];
+    const { primary, backup } = await lineup([['s101', '9101']]);
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await written(backup.id);
+    assert.notEqual(guideOf(backup.id, 's9101'), 'B.uk');
+});
+
+/** The backup's playlist, where "Second" has a guide id of its own. */
+const withOwnId = () => ['#EXTM3U', entry(9100, 'First', 'Intl'), entry(9101, 'Second', 'Intl').replace('tvg-id=""', 'tvg-id="Second.uk"')].join('\n');
+
 test('a guide match never replaces a guide id that works on the new provider', async () => {
-    // Both guide ids have programmes, and the new channel's own playlist id is one of them.
     guideIds = ['B.uk', 'Second.uk'];
-    spare = () => ['#EXTM3U', entry(9100, 'First', 'Intl'), entry(9101, 'Second', 'Intl').replace('tvg-id=""', 'tvg-id="Second.uk"')].join('\n');
-    const two = await lineup([['s100', '9100'], ['s101', '9101']]);
-    await api('DELETE', `/api/sources/${two.primary.id}`);
-    await written(two.backup.id);
-    assert.deepEqual(mapped(two.backup.id), [], 'its own guide id keeps working');
+    spare = withOwnId;
+    const { primary, backup } = await lineup([['s101', '9101']]);
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await written(backup.id);
+    assert.equal(guideOf(backup.id, 's9101'), 'Second.uk');
+});
+
+test('a guide that is empty at first loses no match, and the rules it sets off already use them', async () => {
+    guideIds = [];
+    spare = withOwnId;
+    const { primary, backup } = await lineup([['s101', '9101']]);
+    sqlite.getDb().prepare(`UPDATE recording_rules SET match = 'Up next'`).run();
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await written(backup.id);
+    assert.equal(guideOf(backup.id, 's9101'), 'Second.uk', 'nothing better yet');
+    guideIds = ['B.uk'];
+    await sync.syncSource(backup.id);
+    assert.equal(guideOf(backup.id, 's9101'), 'B.uk');
+    const booked = () => q(`SELECT source_id AS s, channel_stable_id AS k FROM scheduled_recordings WHERE title = 'Up next'`);
+    for (let i = 0; i < 100 && !booked().length; i++) await new Promise(r => setTimeout(r, 50));
+    assert.deepEqual(booked(), [{ s: backup.id, k: 's9101' }], 'the series rule found its airing in the guide that landed');
+});
+
+test('a second change of primary carries on the matches the first one brought', async () => {
+    guideIds = [];
+    const { primary, backup } = await lineup([['s101', '9101']]);
+    const third = await db.sources.create({ type: 'm3u', name: 'Third', url: `${providerBase}/p.m3u?3`, epgUrl: `${providerBase}/b.xml`, role: 'backup', priority: 2 });
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await written(backup.id);
+    await sync.syncSource(third.id);
+    sqlite.getDb().prepare('DELETE FROM channel_links').run();
+    sqlite.getDb().prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
+        VALUES (?, 's9101', ?, '102', 'manual', 'approved', 1, 0, 0)`).run(backup.id, third.id);
+    guideIds = ['B.uk'];
+    await api('DELETE', `/api/sources/${backup.id}`);
+    await written(third.id);
+    assert.equal(guideOf(third.id, 's102'), 'B.uk');
+});
+
+test('an inherited match is listed, and gives way to what the admin sets or clears', async () => {
+    const { primary, backup } = await lineup([['s101', '9101']]);
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await written(backup.id);
+    const listed = epgMapping.listMappings().filter(m => m.sourceId === backup.id);
+    assert.deepEqual(listed.map(m => [m.name, m.tvgId]), [['Second', 'B.uk']]);
+    epgMapping.setMapping(backup.id, listed[0].id, '');
+    assert.notEqual(guideOf(backup.id, 's9101'), 'B.uk');
+    assert.deepEqual(epgMapping.listMappings().filter(m => m.sourceId === backup.id), []);
 });
 
 test('a favourite moves even when another one is still stored at that position', async () => {

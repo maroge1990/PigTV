@@ -537,7 +537,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:1233"
+        "public/js/components/VideoPlayer.js:1234"
       ]
     },
     {
@@ -548,7 +548,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:1948"
+        "public/js/components/VideoPlayer.js:1949"
       ]
     },
     {
@@ -559,7 +559,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:916"
+        "public/js/components/VideoPlayer.js:917"
       ]
     },
     {
@@ -1324,7 +1324,7 @@
       "sites": [
         "public/js/api.js:245",
         "public/js/components/VideoPlayer.js:865",
-        "public/js/components/VideoPlayer.js:1069"
+        "public/js/components/VideoPlayer.js:1070"
       ]
     },
     {

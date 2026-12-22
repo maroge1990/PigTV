@@ -330,5 +330,6 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   primary carries the lineup to the first enabled backup the same way, planned before its rows go; with no channel matched
   yet nothing moves, and the web's question says so. Until that move is done, deleting the new primary or putting another
   first is 409 `lineup-moving`, unless sent with `abandon`. An import with none of the planned channels hides nothing and
-  keeps the plan. Guide matches follow once the new guide is in, only where their guide id has programmes and the
-  channel's own has none (`settleGuideMatches`).
+  keeps the plan; a later one then only adds, never hiding, showing or renumbering a channel. Guide matches go to
+  `epg_inherited` and stand in only while the channel's own guide id has no programmes and theirs has
+  (`epgMapping.effectiveTvgId`, asked at every guide); a match the admin sets or clears ends that.

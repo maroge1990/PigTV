@@ -134,7 +134,8 @@ test('#15: a backup moved to the top takes over the shown channels, numbers, fav
     assert.deepEqual([number(backup.id, 's9100'), number(backup.id, 's9101'), number(backup.id, 's9102')], [before.s100, before.s101, before.s102],
         'each carried channel keeps its number');
     assert.ok(d.prepare(`SELECT 1 FROM favorites WHERE source_id = ? AND stable_id = 's9100' AND item_type = 'channel'`).get(backup.id), 'the favourite');
-    assert.equal(d.prepare('SELECT tvg_id FROM epg_mappings WHERE source_id = ? AND channel_key = ?').get(backup.id, 's9102')?.tvg_id, 'SkySportsF1.uk');
+    const f1 = d.prepare(`SELECT item_id, stable_id, tvg_id, data FROM playlist_items WHERE source_id = ? AND stable_id = 's9102'`).get(backup.id);
+    assert.equal(load('services/epgMapping.mts').rowTvgId(backup.id, f1), 'SkySportsF1.uk', 'the guide match');
     const rule = d.prepare(`SELECT source_id, channel_stable_id, channel_item_id FROM recording_rules WHERE match = 'Formula 1'`).get();
     assert.deepEqual([rule.source_id, rule.channel_stable_id], [backup.id, 's9102']);
     assert.match(rule.channel_item_id, /^pos_\d+$/);
