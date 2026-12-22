@@ -123,10 +123,12 @@ function* sameBytes(file: string, sources: string[]): Generator<number, boolean>
     return true;
 }
 
-/** A sound track in an MP4's index: where its box's type is written, whether it is hidden, its codec (ffprobe's name). */
-interface SoundTrack { at: number; hidden: boolean; codec: string }
+/** A sound track in an MP4's index: where its box's type is written, whether it is hidden, its codec (ffprobe's name), its length. */
+interface SoundTrack { at: number; hidden: boolean; codec: string; seconds: number }
 /** What an MP4 offers as sound: the codecs a player sees, and where the two types to switch are when a stereo copy is hidden. */
 export interface Sound { codecs: string[]; stereo: { dolbyAt: number; stereoAt: number } | null }
+/** How much longer or shorter than its Dolby track a stereo copy may be: more, and part of the sound is missing. */
+const STEREO_OFF_SEC = 2;
 const CODECS: Record<string, string> = { 'ec-3': 'eac3', 'ac-3': 'ac3', mp4a: 'aac' };
 
 /**
@@ -165,7 +167,11 @@ function soundTracksOf(fd: number): SoundTrack[] {
         if (read(inside(boxes(mdia.body, mdia.end), 'hdlr').body + 8, 4).toString('latin1') !== 'soun') continue;
         // stsd: version, flags and the count (8 bytes), then the first entry's size and codec
         const codec = read(inside(boxes(mdia.body, mdia.end), 'minf', 'stbl', 'stsd').body + 12, 4).toString('latin1');
-        tracks.push({ at: box.at + 4, hidden, codec: CODECS[codec] || codec });
+        // mdhd: version and flags (4), two times (4 or 8 bytes each), the ticks a second (4), the length in them (4 or 8)
+        const mdhd = inside(boxes(mdia.body, mdia.end), 'mdhd').body, wide = read(mdhd, 1)[0] === 1;
+        const perSecond = read(mdhd + (wide ? 20 : 12), 4).readUInt32BE(0);
+        const length = wide ? Number(read(mdhd + 24, 8).readBigUInt64BE(0)) : read(mdhd + 16, 4).readUInt32BE(0);
+        tracks.push({ at: box.at + 4, hidden, codec: CODECS[codec] || codec, seconds: length / perSecond });
     }
     return tracks;
 }
@@ -182,6 +188,7 @@ function hideStereo(file: string): true {
         if (!dolby || !stereo || more.length || dolby.hidden || stereo.hidden || !['ac3', 'eac3'].includes(dolby.codec) || stereo.codec !== 'aac') {
             throw new Error('its sound is not one Dolby track and one stereo copy');
         }
+        if (!(Math.abs(dolby.seconds - stereo.seconds) <= STEREO_OFF_SEC)) throw new Error(`the stereo copy is ${stereo.seconds.toFixed(1)} s long, the Dolby track ${dolby.seconds.toFixed(1)} s`);
         const name = Buffer.from('free', 'latin1'), back = Buffer.alloc(4);
         // A write may take fewer bytes than it was given; then what is there is read back before it counts.
         for (let done = 0; done < name.length;) {

@@ -106,10 +106,15 @@ test('#514: ?audio=1 adds the sound of the file that plays; without it, and when
         const ask = async (q) => (await get(`/api/recordings/${r.id}/playback?async=1${q}`)).body;
         assert.deepEqual(await ask('&audio=1'), { ...plain, audioCodecs: ['eac3'], stereoUrl: `/api/recordings/${r.id}/stereo.mp4` });
         assert.deepEqual(await ask(''), plain);
+        fs.utimesSync(r.file.replace(/mkv$/, 'native.mp4'), 1, 1); // another version of the file
         sound = async () => ({ codecs: ['eac3'], stereo: null });
         assert.deepEqual(await ask('&audio=1'), { ...plain, audioCodecs: ['eac3'] });
-        sound = async () => { throw Object.assign(new Error('hung'), { code: 'SHARE_UNRESPONSIVE' }); };
+        fs.utimesSync(r.file.replace(/mkv$/, 'native.mp4'), 2, 2);
+        sound = async () => { throw new Error('the MP4 index is not readable'); };
         assert.deepEqual(await ask('&audio=1'), plain);
+        sound = async () => { throw Object.assign(new Error('hung'), { code: 'SHARE_UNRESPONSIVE' }); };
+        assert.deepEqual(await ask('&audio=1'), { status: 'preparing', retryAfterSec: 3 }, 'not known yet: ask again');
+        assert.deepEqual(await ask(''), plain);
     } finally { replaceExport(shareFs, 'soundOf', real); }
 });
 

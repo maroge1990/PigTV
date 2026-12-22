@@ -104,7 +104,7 @@ async function sendMp4(req: Request, res: Response, { stereo = false } = {}): Pr
         // A file the share does not have is a 404, as for /stream and /download (not a server error).
         if ((err as Error).message === 'Recording file is missing' && !res.headersSent) return res.status(404).json({ error: (err as Error).message });
         console.error('[Recordings] Native media error:', (err as Error).message);
-        if (!res.headersSent) res.status(500).json({ error: (err as Error).message });
+        if (!res.headersSent) res.status(500).json({ error: stereo ? 'The stereo sound of this recording could not be read' : (err as Error).message });
     }
 }
 
@@ -443,7 +443,15 @@ router.get('/:id/playback', async (req, res) => {
         }
 
         // #514: ?audio=1 (the web) adds the file's sound tracks and the address with stereo sound, if it has one. The answer without it, and its speed, are as they were.
-        const sound = req.query.audio === '1' ? await recordingEngine.playableSound(recordingsDb.getById(rec.id) || rec) : null;
+        let sound = null;
+        if (req.query.audio === '1') {
+            try { sound = await recordingEngine.playableSound(recordingsDb.getById(rec.id) || rec); } catch (err) {
+                // Not known yet (a slow share): said as such, or the web would play a Dolby recording silently.
+                if (!isUnresponsive(err)) throw err;
+                res.set('Retry-After', '3');
+                return res.status(202).json({ status: 'preparing', retryAfterSec: 3 });
+            }
+        }
         res.json({
             url: `/api/recordings/${rec.id}/media.mp4`,
             container: 'mp4',

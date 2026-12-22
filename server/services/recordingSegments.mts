@@ -384,7 +384,11 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     // until it has ended - its partial removed (a problem, or deleted meanwhile) or its MP4 published or withdrawn.
     const mp4Name = path.basename(target, '.mp4');
     // #514: the stereo track is an extra: tried once, and never on the captures' own disk, whose space the recordings running now need.
-    const stereo = Boolean(dir) && media.isDolby(codecs.audio) && await apartFromCaptures(dir!, rec.work_dir!) && pieces.firstStereoTry(rec.work_dir!);
+    const apart = Boolean(dir) && media.isDolby(codecs.audio) && await apartFromCaptures(dir!, rec.work_dir!);
+    const stereo = apart && pieces.firstStereoTry(rec.work_dir!);
+    if (media.isDolby(codecs.audio) && !stereo) {
+        console.log(`[Recordings] #${rec.id}: no stereo copy of its Dolby sound for the web (${apart ? 'it was tried before' : 'the recordings folder is not known to be on another disk than the captures'})`);
+    }
     const outcome = await write(rec.id, async (signal, made, until) => {
         made(partial);
         try {

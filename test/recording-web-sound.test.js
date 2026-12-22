@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -142,7 +143,33 @@ test('stereo.mp4 sends the web\'s version by any range, on the share and in appd
         }
         assert.ok(fs.readFileSync(files.share).equals(disk), 'the file itself is never touched');
         assert.equal((await get('plain/stereo.mp4')).status, 404);
+        files.gone = path.join(sandbox, 'gone.mp4');
+        await assert.rejects(media.fileSound(files.gone, 'a version it had'), { code: 'ENOENT' });
+        fs.copyFileSync(files.share, files.gone);
+        const real = shareFs.version;
+        replaceExport(shareFs, 'version', async (f) => { const v = await real(f); fs.unlinkSync(f); return v; });
+        try { assert.match((await get('gone/stereo.mp4')).body.toString(), /changed while it was read/); } finally { replaceExport(shareFs, 'version', real); }
     } finally { server.close(); }
+});
+
+test('a stereo copy that is cut short is not kept', { skip }, async () => {
+    const out = path.join(sandbox, 'cut.mp4'), cut = media.buildNativeRemuxArgs(dolby, out, await media.probeCodecs(dolby), { stereo: true })
+        .map(a => (/^pan=/.test(a) ? `${a},atrim=end=6` : a));
+    ff(cut.filter(a => a !== '-y'));
+    await assert.rejects(io.hideStereo(out), /the stereo copy is 6\.\d s long/);
+});
+
+test('a share too slow for the index is "no answer", and no other call is lost with it', { skip: process.platform === 'win32' && 'no FIFO' }, async () => {
+    const slow = path.join(sandbox, 'slow.mp4'); // opening a FIFO nobody writes to never returns
+    assert.equal(spawnSync('mkfifo', [slow]).status, 0);
+    const { soundMs, timeoutMs } = shareFs.tuning;
+    Object.assign(shareFs.tuning, { soundMs: 1500, timeoutMs: 1500 });
+    try {
+        const reading = assert.rejects(shareFs.soundOf(slow), { code: 'SHARE_UNRESPONSIVE' });
+        assert.equal(await shareFs.exists(sandbox), true, 'a call made meanwhile is answered');
+        await reading;
+        assert.equal(await shareFs.exists(sandbox), true);
+    } finally { Object.assign(shareFs.tuning, { soundMs, timeoutMs }); }
 });
 
 test('the switched names are put in wherever a read is cut', () => {

@@ -525,12 +525,32 @@ async function pollNativePlayback(rec: RecordingRow): Promise<NativeState> {
     return { state: 'idle' };
 }
 
-/** #514: the sound of the MP4 this recording plays from (null when it cannot be read): its tracks, and a hidden stereo copy. */
+// #514: what fileSound read, by file version (a seek asks again); the newest few.
+const sounds: Map<string, Promise<Sound>> = new Map();
+/** The sound of the MP4 `file` whose version (shareFs.version) is `version`. A read that fails is not kept. */
+function fileSound(file: string, version: string): Promise<Sound> {
+    const known = sounds.get(version);
+    if (known) return known;
+    const read = ioFor(file).soundOf(file);
+    sounds.set(version, read);
+    if (sounds.size > 50) sounds.delete(sounds.keys().next().value!);
+    read.catch(() => { if (sounds.get(version) === read) sounds.delete(version); });
+    return read;
+}
+
+/**
+ * #514: the sound of the MP4 this recording plays from: its tracks, and a hidden stereo copy. Null when it has no readable
+ * index; a share that does not answer in time rejects (SHARE_UNRESPONSIVE): that is not an answer about the file.
+ */
 async function playableSound(rec: RecordingRow): Promise<Sound | null> {
     try {
         const file = await readyNativePlaybackPath(rec) || nativePlaybackTargetPath(rec.file_path);
-        return await ioFor(file).soundOf(file);
-    } catch (e) { return null; }
+        const version = await ioFor(file).version(file);
+        return version ? await fileSound(file, version) : null;
+    } catch (err) {
+        if (unresponsive(err)) throw err;
+        return null;
+    }
 }
 
 /**
@@ -867,5 +887,5 @@ export {
     tools, limits, setToolPaths, getFreeSpaceGB, ioFor, compressionTargetPath, nativePlaybackTargetPath, preparedTargetPath, probeCodecs,
     probeDuration, buildNativeRemuxArgs, makeMp4, runFfmpegCollectingTail, nativeTools, verifiedNativeFiles, ensureNativePlayback,
     pollNativePlayback, startNativePlayback, startNativePlaybackAndWait, prepareRecording, processNativeQueue, nativeQueueStatus,
-    isDolby, playableSound, checkPrepared, NATIVE_VERSION, _setPrepareQueue
+    isDolby, fileSound, playableSound, checkPrepared, NATIVE_VERSION, _setPrepareQueue
 };

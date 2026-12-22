@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import * as segments from './recordingSegments.mts';
 import * as shareFs from './shareFs.mts';
 import * as recordingReader from './recordingReader.mts';
+import { fileSound } from './recordingMedia.mts';
 import { sameVersion } from './shareFsWorker.mts';
 import type { Request, Response } from 'express';
 import type { Readable } from 'node:stream';
@@ -232,7 +233,9 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
     const identity = await segments.ioFor(filePath).version(filePath);
     if (!identity) return movedAway() ? answerMoved(res) : res.status(404).json({ error: 'Recording file not found' });
     // Read after the identity: a file replaced since is refused by sendBytes, so these offsets are always that very file's.
-    const sound = stereo ? (await segments.ioFor(filePath).soundOf(filePath)).stereo : null;
+    const sound = stereo ? (await fileSound(filePath, identity).catch((err) => {
+        throw err.code === 'ENOENT' ? Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' }) : err; // gone since the look
+    })).stereo : null;
     if (stereo && !sound) return res.status(404).json({ error: 'This recording has no stereo sound track' });
     const edits: Edit[] = sound ? [{ at: sound.dolbyAt, bytes: Buffer.from('free') }, { at: sound.stereoAt, bytes: Buffer.from('trak') }] : [];
     const [, , size, mtimeNs] = identity.split(':');

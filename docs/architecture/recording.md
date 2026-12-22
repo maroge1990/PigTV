@@ -174,8 +174,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   plays both at once, and grouped it picks Dolby on macOS and stereo on the simulators (`docs/evidence/2026-12-22-dolby-web-sound/`).
   `stereo.mp4` (`recordingFileServe`, `stereo`) sends the file with the two names switched. The copy is tried once
   (`stereo-tried` in the work folder, made first): after any failure or a restart, and when the recordings folder is on the
-  captures' own file system or that cannot be told, the MP4 has its Dolby track alone. Preparation of an older capture adds
-  none: that file is served before its check. The watch copy still has Dolby alone: hls.js cannot play it, and the web player says so.
+  captures' own file system or that cannot be told, the MP4 has its Dolby track alone. It costs about 80 s of CPU for each recorded
+  hour (4 s without it) and 88 MB. Preparation of an older capture adds none: that file is served before its check. The watch copy still has Dolby alone: hls.js cannot play it, and the web player says so.
 - **A finished recording's file is never written in place** (D-83, #374): every writer makes a new file and renames it
   into place. `/stream` and `media.mp4` make a finished file read-only when they serve it, and only a finished one gets a
   strong ETag (a download resumes with `If-Range` on it); a file still being written gets a weak one. An MP4 moved from

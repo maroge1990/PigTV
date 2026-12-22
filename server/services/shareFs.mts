@@ -47,14 +47,15 @@ export interface FileIo {
     rename(file: string, to: string): Promise<true>; readdir(file: string): Promise<string[] | null>; sizeOf(file: string): Promise<number | null>;
     hideStereo(file: string): Promise<true>; soundOf(file: string): Promise<Sound>; device(file: string): Promise<string | null>;
 }
-export interface OwnIo extends Pick<FileIo, 'exists' | 'stat' | 'statfs'> { writeProbe(file: string): Promise<boolean> }
+export interface OwnIo extends Pick<FileIo, 'exists' | 'stat' | 'statfs' | 'soundOf'> { writeProbe(file: string): Promise<boolean> }
 
 const lazyRequire = createRequire(import.meta.url);
 const WORKER = lazyRequire.resolve('./shareFsWorker.mts'); // the share's helper process (resolved like a require: a move that separates them fails at load)
 
 // How long a call may take before the share counts as unresponsive (a test may shorten it).
 // copyStallMs (#289): how long a long call may go without progress.
-const tuning: { timeoutMs: number; copyStallMs: number } = { timeoutMs: 5000, copyStallMs: 30000 };
+// soundMs (#514): an MP4's index is some sixty small reads, slow on a slow share.
+const tuning: { timeoutMs: number; copyStallMs: number; soundMs: number } = { timeoutMs: 5000, copyStallMs: 30000, soundMs: 20000 };
 
 let child: ChildProcess | null = null;
 let nextId = 1;
@@ -266,8 +267,8 @@ const nlink = (file: string, opts?: CallOptions): Promise<number | null> => call
 const rename = (file: string, to: string, opts?: CallOptions): Promise<true> => call('rename', file, opts, { to: String(to) });
 /** #514: a new MP4's stereo copy hidden from every player but the web's (shareFsWorker.hideStereo). */
 const hideStereo = (file: string, opts?: CallOptions): Promise<true> => call('hideStereo', file, opts);
-/** #514: the sound tracks an MP4 has, a hidden stereo copy too. */
-const soundOf = (file: string, opts?: CallOptions): Promise<Sound> => call('soundOf', file, opts);
+/** #514: the sound tracks an MP4 has, a hidden stereo copy too. On a helper of its own: no other call waits behind it or is lost with it. */
+const soundOf = (file: string): Promise<Sound> => withOwnHelper((io) => io.soundOf(file), { timeoutMs: tuning.soundMs, path: file });
 /** #514: which file system a path is on, or null when nothing is there. */
 const device = (file: string, opts?: CallOptions): Promise<string | null> => call('device', file, opts);
 /** #289: the names in a folder, or null when it is not there. */
@@ -294,7 +295,7 @@ const local: FileIo = {
 };
 
 /**
- * M2 (review of 0568): `work(io)` with calls (exists, stat, statfs, writeProbe) on a helper of its own: a fresh one,
+ * M2 (review of 0568): `work(io)` with calls (exists, stat, statfs, writeProbe, soundOf) on a helper of its own: a fresh one,
  * forked for it, each call with its own deadline, killed once `work` has settled. For a path an admin typed (Settings): it
  * never waits behind the shared helper's calls, nor counts toward its stuck set or its unresponsive state, so a local path
  * is answered while the share hangs. A missed deadline rejects with SHARE_UNRESPONSIVE (as `call`), and later calls fail at once.
@@ -362,7 +363,7 @@ async function withOwnHelper<T>(work: (io: OwnIo) => Promise<T>, { timeoutMs = t
             }
         });
     };
-    const io: OwnIo = { exists: (f) => ask('exists', f), stat: (f) => ask('stat', f), statfs: (f) => ask('statfs', f), writeProbe: (f) => ask('writeProbe', f) };
+    const io: OwnIo = { exists: (f) => ask('exists', f), stat: (f) => ask('stat', f), statfs: (f) => ask('statfs', f), writeProbe: (f) => ask('writeProbe', f), soundOf: (f) => ask('soundOf', f) };
     try {
         return await work(io);
     } finally {
