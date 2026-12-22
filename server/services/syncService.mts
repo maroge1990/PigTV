@@ -155,6 +155,13 @@ function heldError(message: string) {
     return Object.assign(new Error(message), { held: true });
 }
 
+/** Whether a provider is on and has the settings it was read with; its name and place in the order do not matter. */
+function asRead(source: Source): boolean {
+    const now = sources.listParsed().find(s => s.id === source.id);
+    const settings = ({ name, role, priority, enabled, updated_at, created_at, ...rest }: Source) => JSON.stringify(Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)));
+    return !!now?.enabled && settings(now) === settings(source);
+}
+
 /** Throws a held error when `count` lines is a shrink against the last good sync's; remembers nothing itself. */
 function checkPlaylistSize(db: Db, sourceId: number, count: number, { acceptSmaller = false }: SyncOptions = {}) {
     const previous = Number((db.prepare('SELECT value FROM meta WHERE key = ?').get(linesKey(sourceId)) as any)?.value) || storedLines(db, sourceId)
@@ -575,6 +582,7 @@ class SyncService {
         activeSyncs.add(sourceId);
         const relinkRunsBefore = this._relinkRuns;
         let outgoing: number | null = null; // the primary this one has taken over from
+        let snapshot: Source | null = null; // the settings a coming primary is read with
         let ran = false; // I-7: the sync got past its checks (a missing or disabled source settles nothing)
         let known: (string | null | undefined)[] = []; // #315: the source's addresses, whose hosts a logged or stored error never shows
 
@@ -613,6 +621,7 @@ class SyncService {
                 await holding(() => this.syncBackup(source, options));
             } else if (arriving) {
                 outgoing = providerPromotion.currentPrimary(db);
+                snapshot = source;
                 try {
                     // Read as a backup first, so its channels are matched as they are now.
                     await holding(() => this.relinkingNow(() => this.syncBackup(source, options)));
@@ -672,6 +681,8 @@ class SyncService {
             }
             activeSyncs.delete(sourceId);
             if (ran) this.mirrorGuideMatches();
+            // Edited while it was read as the coming primary: what was read is not used, and the edit's own sync found this one running.
+            if (snapshot && !asRead(snapshot) && providerPromotion.arriving() === sourceId) this.syncSwitched(sourceId).catch(console.error);
             // The old primary leaves the library last, once the new one and its guide are in.
             if (outgoing !== null) this.syncSwitched(outgoing).catch(console.error);
         }
@@ -1452,6 +1463,7 @@ class SyncService {
             const listed = hiddenChannels.after(db, source.id, state);
             if (listed.length) console.log(`[Sync] ${listed.length} new group(s) on ${source.name} arrive hidden, listed for review: ${listed.map(g => g.name).join(', ')}`);
             if (!complete) return;
+            if (arriving && !asRead(source)) throw heldError('It was disabled or edited while its channels were read: the primary provider stays as it is until they are read again');
             // #15 (0374): the backup that is to be the primary is it from here on, with the old one's lineup through its links.
             try {
                 const carried = providerPromotion.arrived(db, source.id);

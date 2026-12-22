@@ -999,3 +999,32 @@ test('an older version finds the guide match a series rule needs, and a choice m
     await sync.syncSource(id);
     assert.deepEqual([older(id, 's9101'), guideOf(id, 's9101'), q('SELECT * FROM epg_inherited')], ['Mine.uk', 'Mine.uk', []]);
 });
+
+// ---- the second full review: changing the primary on its own
+
+test('a provider disabled or edited while its channels come in does not take over from what was read before', async () => {
+    playlists['/moved.m3u'] = list(entry(9100, 'First', 'Intl'), entry(9500, 'Only at the new address', 'Intl'));
+    /** The backup is put first, and `change` is made while its list is on the way. */
+    const during = async (change) => {
+        const { primary, backup } = await lineup([['s100', '9100']]);
+        await stopped(() => putFirst(backup));
+        const slow = holding('/b.m3u');
+        const running = sync.syncSource(backup.id);
+        await slow.reached;
+        await change(backup);
+        slow.release();
+        await running;
+        return { primary, backup };
+    };
+    try {
+        const off = await during((b) => api('POST', `/api/sources/${b.id}/toggle`));
+        assert.deepEqual([promotion.currentPrimary(), waiting(), stars(off.primary.id), onScreen(off.primary.id).length, onScreen(off.backup.id)],
+            [off.primary.id, [off.primary.id, off.backup.id], ['s100'], 3, []], 'disabled: nothing has moved');
+        await api('POST', `/api/sources/${off.backup.id}/toggle`);
+        await replaced(off.primary.id);
+        await clean();
+        const { primary, backup } = await during((b) => api('PUT', `/api/sources/${b.id}`, { url: `${providerBase}/moved.m3u` }));
+        await replaced(primary.id);
+        assert.deepEqual([listed(backup.id).map(r => r.k), stars(backup.id)], [['s9100', 's9500'], ['s9100']], 'edited: read again with the new address');
+    } finally { delete playlists['/moved.m3u']; }
+});
