@@ -99,6 +99,10 @@ function compressionTargetPath(originalPath: string): string {
     return path.join(dir, `${base}.compressed.mp4`);
 }
 
+/** How long an ffprobe may take, and how long the decode check may go without getting further (tests shorten them). */
+const limits = { probeMs: 30 * 1000, decodeStallMs: 10 * 60 * 1000 };
+
+/** A file's length in seconds, or null when it cannot be read (or not within `limits.probeMs`). */
 function probeDuration(filePath: string, { signal = null }: Signal = {}): Promise<number | null> {
     return new Promise((resolve) => {
         if (signal && signal.aborted) return resolve(null);
@@ -113,9 +117,12 @@ function probeDuration(filePath: string, { signal = null }: Signal = {}): Promis
             return resolve(null);
         }
         const detach = stopWith(signal, proc);
+        // A read the share never answers can leave ffprobe past killing: the answer does not wait for it to exit.
+        const timer = setTimeout(() => { detach(); try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ } resolve(null); }, limits.probeMs);
         proc.stdout.on('data', d => { out += d; });
-        proc.on('error', () => resolve(null));
+        proc.on('error', () => { clearTimeout(timer); resolve(null); });
         proc.on('close', () => {
+            clearTimeout(timer);
             detach();
             if (signal && signal.aborted) return resolve(null);
             const v = parseFloat(out.trim());
@@ -142,7 +149,6 @@ function probeDuration(filePath: string, { signal = null }: Signal = {}): Promis
 // A probe that never returns would stall the native-playback request behind it,
 // and a hostile or corrupt file could make ffprobe emit without bound; both
 // limits end in the same "unknown codecs" answer the caller already handles.
-const PROBE_CODECS_TIMEOUT_MS = 30000;
 const PROBE_CODECS_MAX_OUTPUT = 1024 * 1024;
 
 // JSON, read by field name. The earlier `-of csv=p=0` parse assumed the columns
@@ -173,7 +179,7 @@ function probeCodecs(filePath: string, { signal = null }: Signal = {}): Promise<
         } catch (e) {
             return finish(none);
         }
-        timer = setTimeout(() => { kill(); finish(none); }, PROBE_CODECS_TIMEOUT_MS);
+        timer = setTimeout(() => { kill(); finish(none); }, limits.probeMs);
         const detach = stopWith(signal, proc);
         proc.stdout.on('data', d => {
             if (settled) return;
@@ -353,18 +359,30 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
 /**
  * 0203: how many errors decoding a file's first audio track produces (ffmpeg -v error, one
  * line each), or null when it could not be run. Reads the whole file, so it runs once per
- * preparation; audio only, which is cheap to decode.
+ * preparation; audio only, which is cheap to decode. Stopped, as null, when it gets no further for
+ * `limits.decodeStallMs` (a share that hangs): a queue waiting on it would otherwise never go on.
  */
 function countAudioDecodeErrors(file: string, { signal = null }: Signal = {}): Promise<number | null> {
     return new Promise((resolve) => {
         if (signal && signal.aborted) return resolve(null);
         let proc: ChildProcessWithoutNullStreams;
         try {
-            proc = spawn(tools.ffmpegPath, ['-nostdin', '-v', 'error', '-i', file, '-map', '0:a:0', '-f', 'null', '-']);
+            proc = spawn(tools.ffmpegPath, ['-nostdin', '-v', 'error', '-progress', 'pipe:1', '-i', file, '-map', '0:a:0', '-f', 'null', '-']);
         } catch (e) {
             return resolve(null);
         }
         const detach = stopWith(signal, proc);
+        let reached = '';
+        let stalled: NodeJS.Timeout;
+        const goesOn = (): void => {
+            clearTimeout(stalled);
+            stalled = setTimeout(() => { detach(); try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ } resolve(null); }, limits.decodeStallMs);
+        };
+        goesOn();
+        proc.stdout.on('data', d => { // ffmpeg reports on while it is stuck: only a later time counts
+            const at = /[^]*out_time_us=(\S+)/.exec(String(d))?.[1];
+            if (at && at !== reached) { reached = at; goesOn(); }
+        });
         let lines = 0;
         let rest = '';
         proc.stderr.on('data', d => {
@@ -372,8 +390,9 @@ function countAudioDecodeErrors(file: string, { signal = null }: Signal = {}): P
             rest = parts.pop()!;
             lines += parts.filter(l => l.trim()).length;
         });
-        proc.on('error', () => resolve(null));
+        proc.on('error', () => { clearTimeout(stalled); resolve(null); });
         proc.on('close', (code) => {
+            clearTimeout(stalled);
             detach();
             if (signal && signal.aborted) return resolve(null);
             resolve(code === 0 || lines > 0 ? lines + (rest.trim() ? 1 : 0) : null);
@@ -802,7 +821,7 @@ function nativeQueueStatus() {
 
 export const isPrepareQueueOn = () => prepareQueueOn;
 export {
-    tools, setToolPaths, getFreeSpaceGB, ioFor, compressionTargetPath, nativePlaybackTargetPath, preparedTargetPath, probeCodecs,
+    tools, limits, setToolPaths, getFreeSpaceGB, ioFor, compressionTargetPath, nativePlaybackTargetPath, preparedTargetPath, probeCodecs,
     probeDuration, buildNativeRemuxArgs, runFfmpegCollectingTail, nativeTools, verifiedNativeFiles, ensureNativePlayback,
     pollNativePlayback, startNativePlayback, startNativePlaybackAndWait, prepareRecording, processNativeQueue, nativeQueueStatus,
     checkPrepared, NATIVE_VERSION, _setPrepareQueue
