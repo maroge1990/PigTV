@@ -58,8 +58,13 @@ failure. A lease that expires cancels its probe too; one bound to its session me
 **A viewer let in to join a feed** holds no lease, so it reads that very feed (`Verdict.joinId`, passed on as `joinOnly`) or nothing:
 if the feed has gone, or would not take it, the start fails with `ingestJoinGone`, which is no provider failure, and the same
 candidate is asked about again (`startOnFirstFree`, and the play route's forced start): a connection of its own, on a lease, or the
-ordinary refusal. The third ask no longer offers the join. `joinId` is null only while a recording holds the connection with its
-feed between two; the recording is what counts then.
+ordinary refusal. The third ask no longer offers the join. `joinId` is null while a recording is named on the feed but the feed is
+between two: nothing is opened, and the viewer is asked about again after 250 ms, when it may be back.
+
+**A feed being taken over** is marked `retiring` in the tick of the decision, before its readers are ended one after the other: nobody
+is let in to join it, and a start with its own lease waits for it to close before opening one. A recording let in just before stays on
+it and it is left open, unless recordings were given up too. A lease's probe takes its feed with it in the same way, unless a reader
+that counts for itself is on it (`feedGoingWith`); a viewer who joined it and is still probing is asked about again.
 
 **The ingest in detail**
 

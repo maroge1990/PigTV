@@ -20,7 +20,7 @@ import { bareChannelId } from '../services/channelIds.mts';
 import { redact, stripUrls } from '../redact.mts';
 import { MESSAGES as FAILURE_TEXT, clientSafe, placeholderError } from '../services/playbackErrors.mts';
 import * as playbackStrategy from '../services/playbackStrategy.mts';
-import { startOnFirstFree, admittedSource, joinLost, JOIN_TRIES, STOP } from '../services/playbackStart.mts';
+import { startOnFirstFree, admittedSource, joinLost, beforeAskingAgain, JOIN_TRIES, STOP } from '../services/playbackStart.mts';
 import { streamAuth } from '../auth.mts';
 import { createLimiter } from '../services/rateLimit.mts';
 import * as playbackEvents from '../services/playbackEvents.mts';
@@ -44,7 +44,7 @@ interface Identity { sourceId: number; key: string | null; stableId: string | nu
 /** One channel's walk over its candidates. */
 interface ChannelWalk { routing: Plan; ref: ChannelRef | null; candidates: Candidate[]; deadlineAt: number | null; label: string | null; showProvider: boolean }
 interface Walked {
-    decision: Decided | null; chosen: Candidate | null; failedOver: boolean; lastError: PlaybackError | null; placeholderOnly: boolean; tried: number;
+    decision: Decided | null; chosen: Candidate | null; failedOver: boolean; lastError: PlaybackError | null; placeholderOnly: boolean; placeholders: number;
     placeholderFrom: Candidate | null;
 }
 interface Fallback { walked: Walked; walk: ChannelWalk; channel: ListedChannel; event: LiveEvent; failedOn?: Candidate | null }
@@ -254,11 +254,11 @@ router.post('/resolve', requireToken, async (req, res) => {
         // -> { decision, chosen, failedOver, lastError, placeholderOnly } (placeholderOnly: every start that failed was the
         // provider's placeholder, found now or skipped as one).
         const walkCandidates = async (walk: ChannelWalk): Promise<Walked> => {
-            // `tried`: candidates that reached a start (so none was passed over as busy, nor left when the time ran out);
+            // `placeholders`: candidates really seen sending the placeholder (not one passed over as busy, left when the
+            // time ran out, or whose feed to join had gone before it was read);
             // `placeholderFrom`: the last candidate seen sending the placeholder (Codex #348: health names its provider).
-            const out: Walked = { decision: null, chosen: null, failedOver: false, lastError: null, placeholderOnly: true, tried: 0, placeholderFrom: null };
+            const out: Walked = { decision: null, chosen: null, failedOver: false, lastError: null, placeholderOnly: true, placeholders: 0, placeholderFrom: null };
             const plan = walk.routing;
-            const started = new Set<number>(); // a candidate asked about twice (its feed to join had gone) is one
             await startOnFirstFree(walk.candidates, {
                 before: () => {
                     // 0180: the owner's newer request took over while this one was walking.
@@ -272,7 +272,6 @@ router.post('/resolve', requireToken, async (req, res) => {
                 ask: (candidate) => ({ force: false, settings, owner, providerId: candidate.providerId, joinIngest: ingestFor(candidate, walk.ref)?.key || null }),
                 start: async (candidate, i, lease, verdict) => {
                     if (clientGone()) throw playbackStrategy.supersededError();
-                    out.tried = started.add(i).size;
                     // #332: this feed was sending the provider's placeholder a moment ago (held back 3 min; the plan
                     // gives it only when nothing else can play the channel): no connection for a still slate.
                     if (plan && providerRouting.isPlaceholder(candidate.providerId, candidate.channelKey)) throw placeholderError();
@@ -287,7 +286,7 @@ router.post('/resolve', requireToken, async (req, res) => {
                     // #332: found sending its placeholder during this start: the viewer is told so (C-B).
                     out.lastError = !err.placeholder && providerRouting.isPlaceholder(candidate.providerId, candidate.channelKey) ? placeholderError() : err;
                     if (!out.lastError!.placeholder) out.placeholderOnly = false;
-                    else out.placeholderFrom = candidate;
+                    else { out.placeholderFrom = candidate; out.placeholders++; }
                     out.failedOver = true;
                     providerRouting.noteStartFailure(candidate, plan.primaryKey);
                     const next = walk.candidates.slice(i + 1)[0];
@@ -302,7 +301,7 @@ router.post('/resolve', requireToken, async (req, res) => {
         let fallback: Fallback | null = null;
         if (!decision) {
             const walked = await walkCandidates(requested);
-            requestedVerdict = { complete: walked.placeholderOnly && walked.tried === requested.candidates.length && !!walked.placeholderFrom,
+            requestedVerdict = { complete: walked.placeholderOnly && walked.placeholders === requested.candidates.length && !!walked.placeholderFrom,
                 from: walked.placeholderFrom };
             ({ decision, chosen, failedOver, lastError } = walked);
             // #348: every copy of the channel is the provider's placeholder: another channel showing the same live game.
@@ -385,7 +384,7 @@ router.post('/resolve', requireToken, async (req, res) => {
                         ...(showProvider ? { timingNote: `, provider ${first.providerName} (${first.via})` } : {})
                     });
                 } catch (err: any) {
-                    if (joinLost(err, verdict, attempt)) continue;
+                    if (joinLost(err, verdict, attempt)) { await beforeAskingAgain(verdict); continue; }
                     if (!err.superseded && routing && providerRouting.isProviderFailure(err)) providerRouting.noteStartFailure(first, routing.primaryKey);
                     const placeholder = !err.superseded && routing && (err.placeholder || providerRouting.isPlaceholder(first.providerId, first.channelKey));
                     // Codex (#348): the forced start tries the first copy only: a channel-wide verdict only when it is the only one.
@@ -617,7 +616,7 @@ async function gameFallback({ sourceId, channelId, identity = null, eventId = nu
         // the game's order as the requested one does (a channel that played after a failover of its own is a success).
         // Codex (#348): only when every copy was seen as the placeholder (none passed over as busy or left untried when the
         // time ran out), under the provider that sent it.
-        if (walked.lastError && walked.lastError.placeholder && walked.placeholderOnly && walked.tried === walk.candidates.length && walked.placeholderFrom) {
+        if (walked.lastError && walked.lastError.placeholder && walked.placeholderOnly && walked.placeholders === walk.candidates.length && walked.placeholderFrom) {
             channelHealth.recordResolve({ sourceId: Number(channel.sourceId), channelId: channel.id, ok: false, category: 'placeholder',
                 reason: clientSafe(walked.lastError.message), identity: { sourceId: Number(channel.sourceId), key: plan.primaryKey, name: channel.name || plan.channelName || null },
                 providerId: walked.placeholderFrom.providerId });

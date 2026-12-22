@@ -48,8 +48,16 @@ const joinLost = (err: any, verdict: Verdict, attempt: number): boolean => !!err
 
 /** The candidate's shared feed as this admission allows it: a joining viewer has no lease, so that very feed or nothing. */
 function admittedSource<T extends IngestSource>(source: T | null, verdict: Verdict | null | undefined): T | null {
-    return source && verdict?.joining && verdict.joinId ? { ...source, joinOnly: verdict.joinId } : source;
+    return source && verdict?.joining ? { ...source, joinOnly: verdict.joinId ?? NO_FEED } : source;
 }
+
+/** No ingest has this id: what a viewer let in to join a recording's feed is held to while that feed is between two. */
+const NO_FEED = -1;
+const FEED_BETWEEN_MS = 250;
+/** Before the next ask: a recording whose feed was not open is opening its next one, which can then be joined. */
+const beforeAskingAgain = async (verdict: Verdict): Promise<void> => {
+    if (verdict.joinId == null) await new Promise(resolve => setTimeout(resolve, FEED_BETWEEN_MS));
+};
 
 type Awaitable<T> = T | Promise<T>;
 /** The coordinator's part of the walk; a test passes its own. */
@@ -126,10 +134,10 @@ async function startOnFirstFree<C, R>(candidates: C[], { ask, start, before = nu
         } finally {
             coord.releaseUnbound(lease);
         }
-        if (again) { attempt++; i--; continue; }
+        if (again) { await beforeAskingAgain(verdict); attempt++; i--; continue; }
         if (result) return result;
     }
     return null;
 }
 
-export { startOnFirstFree, admittedSource, joinLost, JOIN_TRIES, SKIP, STOP };
+export { startOnFirstFree, admittedSource, joinLost, beforeAskingAgain, JOIN_TRIES, SKIP, STOP };

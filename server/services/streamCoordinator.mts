@@ -104,7 +104,7 @@ export interface Lease {
     /** Told to give its connection up, which counts until what it is reading has closed. */
     reclaimed: boolean;
     /** What reads the provider on this lease now, before a session exists (beginReading), else null. */
-    reading: { abort: AbortController; ended: Promise<void> } | null;
+    reading: { abort: AbortController; ended: Promise<void>; feedKey: string | null } | null;
 }
 /** A read under way on a lease: stop when `signal` aborts, and say `done` once nothing is open any more. */
 export interface LeaseReading { signal: AbortSignal; done: () => void }
@@ -130,7 +130,7 @@ export interface Conflict {
 }
 export interface Verdict {
     allowed: boolean; release: Release[]; joining?: boolean;
-    /** The feed a joining viewer was let in for (ingest id; null: a recording holds the connection, its feed between two). It holds no lease, so it reads that feed or asks again. */
+    /** The feed a joining viewer was let in for (ingest id; null: a recording names it but it is not open now, so there is nothing to join yet). It holds no lease, so it reads that feed or asks again. */
     joinId?: number | null; conflict?: Conflict; sacrificed?: (number | string | null)[]; closeIngests?: string[]; lease?: Lease;
 }
 export interface RecordingVerdict { allowed: boolean; reason: string; prompted?: boolean; lease?: Lease }
@@ -380,14 +380,14 @@ function leaseAlive(lease: LeaseRef): boolean {
 /**
  * Something is about to read the provider on this unbound lease (a resolve's probe, or its wait for the shared feed).
  * Until it says `done`, giving the lease up aborts `signal` and waits: the connection counts as long as it is open.
- * Null when the lease is already lost: nothing may be opened.
+ * `feedKey`: the shared feed it reads through, if any. Null when the lease is already lost: nothing may be opened.
  */
-function beginReading(lease: LeaseRef): LeaseReading | null {
+function beginReading(lease: LeaseRef, feedKey: string | null = null): LeaseReading | null {
     if (!leaseAlive(lease)) return null;
     const l = leases.get(leaseId(lease))!;
     const abort = new AbortController();
     let done!: () => void;
-    const reading = { abort, ended: new Promise<void>((resolve) => { done = resolve; }) };
+    const reading = { abort, ended: new Promise<void>((resolve) => { done = resolve; }), feedKey };
     l.reading = reading;
     return { signal: abort.signal, done: () => { if (l.reading === reading) l.reading = null; done(); } };
 }
@@ -776,11 +776,42 @@ function ownerProvider(owner: Owner): number | string | null | undefined {
     return mine.length ? mine[0]!.providerId : undefined;
 }
 
-async function releaseStream(stream: ActiveStream): Promise<boolean> {
+/**
+ * These streams are about to be released: called in the tick of the decision, before the first release is awaited, so
+ * nobody joins a shared feed that is going (the releases close it).
+ */
+function retireFeeds(going: ActiveStream[]): void {
+    for (const s of going) {
+        const key = feedGoingWith(s);
+        if (key) ingest.retire(key);
+    }
+}
+
+/**
+ * The shared feed that goes when this stream is released, or null. A lease's probe takes its feed with it unless a reader
+ * that is counted for itself is on it: a session, another lease's probe, a recording. A viewer let in to join it, still
+ * probing, is not counted anywhere yet: it loses the feed and is asked about again.
+ */
+function feedGoingWith(s: ActiveStream): string | null {
+    if (s.type === 'ingest') return s.ingestKey!;
+    const key = s.lease?.reading?.feedKey;
+    if (!key || ingest.readByOthers(key)) return null;
+    for (const l of leases.values()) if (l !== s.lease && !l.reclaimed && l.reading?.feedKey === key) return null;
+    for (const other of activeStreams()) {
+        if (other.ingestKey === key) return null;
+        const source = transcodeSession.peekSession(other.id)?.options?.ingestSource; // registered, its subscription pending
+        if (source && ingest.keyOf(source.pool, source.url) === key) return null;
+    }
+    return key;
+}
+
+/** `giveUpRecordings`: the recordings in this pool are given up too, so one on the feed does not keep it open. */
+async function releaseStream(stream: ActiveStream, { giveUpRecordings = false }: { giveUpRecordings?: boolean } = {}): Promise<boolean> {
     // Wave 5: one connection shared by sessions: end them all, and the ingest at once (no linger).
     if (stream.type === 'ingest') {
+        ingest.retire(stream.ingestKey!);
         for (const m of stream.members || []) await releaseStream(m);
-        try { ingest.closeKey(stream.ingestKey!, 'its connection was needed'); } catch (e) { /* gone */ }
+        try { ingest.closeRetired(stream.ingestKey!, 'its connection was needed', { force: giveUpRecordings }); } catch (e) { /* gone */ }
         return true;
     }
     // R11: an unbound lease has no session to remove: giving the lease up is the release, and its
@@ -800,7 +831,10 @@ async function releaseStream(stream: ActiveStream): Promise<boolean> {
             l.reclaimed = true;
             callReclaim(l, 'reclaimed');
         }
+        const feedKey = feedGoingWith(stream);
+        if (feedKey) ingest.retire(feedKey);
         await stopReading(l);
+        if (feedKey) ingest.closeRetired(feedKey, 'its connection was needed', { force: giveUpRecordings });
         releaseLease(l);
         return true;
     }
@@ -854,6 +888,7 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
         const enough = going.length >= needed;
         // Enough of them: the decision is made now, so the lease is taken before the first release.
         const verdict = enough ? leased({ allowed: true, reason: going.every(s => s.warm) ? 'A warm session gave up its connection' : 'A standby gave up its connection' }) : null;
+        retireFeeds(going);
         for (const s of going) {
             console.log(s.warm ? `[Coordinator] Releasing warm session ${s.id} for recording #${schedule.id}` : `[Coordinator] Releasing standby ${s.id} for recording #${schedule.id}`);
             await releaseStream(s);
@@ -880,6 +915,7 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
     if (stale.length > 0 && stale.length >= needed) {
         const verdict = leased({ allowed: true, reason: 'Reclaimed an abandoned stream' });
         const going = live.length === 0 ? stale : stale.slice().sort((a, b) => recordIdle(b) - recordIdle(a)).slice(0, needed);
+        retireFeeds(going);
         for (const s of going) {
             console.log(`[Coordinator] Reclaiming ${s.paused ? 'paused' : 'idle'} stream ${s.id} (${silentText(s.idleMs)}) for recording #${schedule.id}`);
             await releaseStream(s);
@@ -918,6 +954,7 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
         if (now - existing.dueSince >= timeoutMs) {
             console.log(`[Coordinator] No answer from the viewer in ${Math.round(timeoutMs / 60000)} min; recording #${schedule.id} takes the stream`);
             const verdict = leased({ allowed: true, reason: 'No answer from the viewer; took the stream' });
+            retireFeeds(live);
             for (const s of live) await releaseStream(s);
             prompts.delete(schedule.id);
             return verdict;
@@ -1229,6 +1266,8 @@ async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
         for (const id of verdict.sacrificed || []) {
             for (const l of leases.values()) if (l.purpose === 'recording' && l.scheduleId === Number(id) && !isBound(l)) releaseLease(l);
         }
+        const giveUpRecordings = (verdict.sacrificed || []).length > 0;
+        retireFeeds((verdict.release || []).map(r => r.stream));
         for (const { stream, cause } of verdict.release || []) {
             console.log(`[Coordinator] Releasing ${stream.id} (${cause}, ${idleText(stream)}) to admit a new viewer`);
             // Before the release, while the owner is still known. Everything
@@ -1244,7 +1283,7 @@ async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
             // A warm session or a lease is not a stream anybody could be told was taken over.
             if (stream.type === 'ingest') { for (const m of stream.members || []) if (!m.warm) noteReplaced(m); }
             else if (!stream.warm && !stream.lease) noteReplaced(stream);
-            await releaseStream(stream);
+            await releaseStream(stream, { giveUpRecordings });
         }
     }
     return verdict;

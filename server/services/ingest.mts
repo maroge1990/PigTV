@@ -261,6 +261,8 @@ class Ingest extends EventEmitter {
     declare learningWorst: number;
     declare state: 'connecting' | 'live' | 'reconnecting' | 'closed';
     declare closed?: boolean;
+    /** Being taken over: its readers are being ended and it closes after them, so nobody new joins it (retire). */
+    declare retiring?: boolean;
     declare chunks: { buf: Buffer; at: number }[];
     declare bytes: number;
     declare subs: Set<Subscription>;
@@ -767,6 +769,12 @@ class Ingest extends EventEmitter {
         }
     }
 
+    /** The takeover that was closing it leaves it open. */
+    keep(): void {
+        this.retiring = false;
+        this.emit('kept');
+    }
+
     /** Close the reader; subscribers still on it end with `reason`. */
     close(why: string, { providerReason = false, reason = 'closed', periodSec = null, placeholderSince = null }: EndOptions & { reason?: string } = {}): void {
         if (this.closed) return;
@@ -854,7 +862,13 @@ async function subscribe({ pool, url, userAgent, providerId = null, purpose = nu
     // #371: `joinOnly` (an ingest id: a relay's planned renewal) joins that very ingest, live, or nothing: never one opened
     // in its place, and the caller never reads the URL itself instead.
     const joinGone = () => Object.assign(new Error('Shared ingest not used: the feed to join has gone'), { ingestJoinGone: true, providerReason: false });
-    if (joinOnly !== null && (!ingest || ingest.closed || ingest.id !== joinOnly)) throw joinGone();
+    if (joinOnly !== null && (!ingest || ingest.closed || ingest.retiring || ingest.id !== joinOnly)) throw joinGone();
+    if (ingest && !ingest.closed && ingest.retiring) {
+        // A recording that was let in to join it before the takeover keeps it: closed under it, it would lose its footage.
+        // Anybody else here has a connection of their own coming, and opens it once this one has closed.
+        if (purpose === 'recording') ingest.keep();
+        else { await retired(ingest, deadlineAt, signal); ingest = registry.get(key); }
+    }
     if (!ingest || ingest.closed) {
         closeIdleInPool(pool, key); // a lingering connection in this pool would make this one a second
         ingest = new Ingest({ key, pool, url, userAgent, providerId, channel, providerName, channelKey, channelRef });
@@ -924,7 +938,7 @@ function sourceFor(candidate: SourceCandidate | null | undefined, settings: Pick
 /** A live ingest for (pool, url), or null - joining one needs no new provider connection. */
 function liveFor(pool: Pool, url: Url): Ingest | null {
     const ingest = registry.get(keyOf(pool, url));
-    return ingest && !ingest.closed && ingest.state !== 'connecting' ? ingest : null;
+    return ingest && !ingest.closed && !ingest.retiring && ingest.state !== 'connecting' ? ingest : null;
 }
 
 /** Ingests in `pool` with nobody reading them (lingering): connections nobody needs. */
@@ -940,13 +954,57 @@ function pinnedInPool(pool: Pool): Ingest[] {
 
 /** Does the ingest with this key hold a connection in `pool` now (open, past connecting)? */
 function holdsConnection(key: string, pool: Pool): boolean {
-    return [...registry.values()].some(i => !i.closed && i.key === key && i.pool === pool && i.state !== 'connecting');
+    return [...registry.values()].some(i => !i.closed && !i.retiring && i.key === key && i.pool === pool && i.state !== 'connecting');
 }
 
 /** The id of the open ingest with this key, or null: what a reader admitted to join it is held to (`joinOnly`). */
 function openId(key: string): number | null {
     const i = registry.get(key);
-    return i && !i.closed ? i.id : null;
+    return i && !i.closed && !i.retiring ? i.id : null;
+}
+
+/** A takeover begins on this feed: from this tick nobody joins it, while its readers are ended one after the other. */
+function retire(key: string): void {
+    const i = registry.get(key);
+    if (i && !i.closed) i.retiring = true;
+}
+
+/** Its readers have been ended: close it, unless a recording took it up meanwhile (`force`: that one was given up too). */
+function closeRetired(key: string, why: string, { force = false }: { force?: boolean } = {}): void {
+    const i = registry.get(key);
+    if (!i || i.closed) return;
+    if (!force && (!i.retiring || recordingReads(i))) return i.keep();
+    i.close(why);
+}
+
+const recordingReads = (i: Ingest): boolean => [...i.subs].some(s => s.info && s.info.purpose === 'recording');
+
+/** Does anybody but one probe read or wait for this feed that the coordinator cannot see by its key: a recording's start, a wait to connect? */
+function readByOthers(key: string): boolean {
+    const i = registry.get(key);
+    return !!i && !i.closed && (recordingReads(i) || (i.state === 'connecting' && i.waiters > 1));
+}
+
+/** Settles once a retiring feed has closed (or was kept); cut short as any wait for a feed is. */
+function retired(i: Ingest, deadlineAt: number | null, signal: AbortSignal | null): Promise<void> {
+    return new Promise((resolve, reject) => {
+        let timer: NodeJS.Timeout | undefined;
+        const end = (err?: Error) => {
+            clearTimeout(timer);
+            i.off('closed', onEnd); i.off('kept', onEnd);
+            signal?.removeEventListener('abort', onAbort);
+            if (err) reject(err); else resolve();
+        };
+        const onEnd = () => end();
+        const onAbort = () => end(Object.assign(new Error('Shared ingest not used: its reader stopped'), { ingestCancelled: true, providerReason: false }));
+        i.once('closed', onEnd); i.once('kept', onEnd);
+        if (deadlineAt) {
+            timer = setTimeout(() => end(Object.assign(new Error('Shared ingest not used: the resolve deadline passed'), { resolveDeadline: true, providerReason: true })),
+                Math.max(0, deadlineAt - Date.now()));
+        }
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener('abort', onAbort, { once: true });
+    });
 }
 
 /** Close this feed now if nobody reads it or waits for it (its only reader was cancelled): no linger. */
@@ -971,5 +1029,5 @@ function status() { return { ingests: list(), recent: history.slice(0, 5) }; }
 function closeAll(why = 'shutdown'): void { for (const i of [...registry.values()]) i.close(why); }
 
 export type { Ingest, Subscription };
-export { enabled, sourceFor, subscribe, liveFor, idleInPool, pinnedInPool, holdsConnection, openId, closeIfIdle, closeIdleInPool, closeKey, list, status, closeAll, keyOf, looksLikeTs, firstPatOffset, lastPatOffset, tuning,
+export { enabled, sourceFor, subscribe, liveFor, idleInPool, pinnedInPool, holdsConnection, openId, retire, closeRetired, readByOthers, closeIfIdle, closeIdleInPool, closeKey, list, status, closeAll, keyOf, looksLikeTs, firstPatOffset, lastPatOffset, tuning,
     registry as _registry }; // _registry: a test seam only (tests plant and inspect ingests); no module reads it
