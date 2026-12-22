@@ -19,7 +19,8 @@ function channelKeyOf(schedule: ScheduledRow): string {
 
 /** #12: recordings that can run at once (the cap). */
 function recordingSlots(settings: ClashSettings): number {
-    return settings.maxConcurrentRecordings || 1; // the default (db.mts), also for a saved 0 or blank
+    const slots = Math.floor(Number(settings.maxConcurrentRecordings)); // a saved value can be text
+    return slots >= 1 ? slots : 1; // the default (db.mts) for anything that is not a number of recordings
 }
 
 const CLASH_LIST_MAX = 10; // ids per schedule in conflictsWith

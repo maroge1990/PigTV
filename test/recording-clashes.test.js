@@ -154,9 +154,18 @@ test('another channel at the cap waits, naming the recording it clashes with', a
 test('a recording limit saved as 0 or blank is the default of one', async () => {
     const a = schedule('pos_1', 'ff', { startIn: 3600000, lengthMs: 3600000 });
     const b = schedule('pos_2', 'fl', { startIn: 3600000, lengthMs: 3600000 });
-    for (const maxConcurrentRecordings of [1, 0, null]) {
+    for (const maxConcurrentRecordings of [1, 0, null, '0', ' ', '', '1', -2, 'two']) {
         const settings = { ...await db.settings.get(), maxConcurrentRecordings, maxProviderStreams: 3 };
-        assert.deepEqual(engine.listScheduled({ settings }).find(r => r.id === a.id).conflictsWith, [b.id], String(maxConcurrentRecordings));
+        assert.deepEqual(engine.listScheduled({ settings }).find(r => r.id === a.id).conflictsWith, [b.id], JSON.stringify(maxConcurrentRecordings));
+    }
+});
+
+test('a recording limit saved as the text 0 or a blank still records one at a time', async () => {
+    for (const maxConcurrentRecordings of ['0', ' ']) {
+        await db.settings.update({ maxConcurrentRecordings });
+        const one = schedule();
+        await until(() => recordings.listBySchedule(one.id)[0]?.status === 'recording', JSON.stringify(maxConcurrentRecordings), 5000);
+        await engine.cancelScheduled(one.id);
     }
 });
 
