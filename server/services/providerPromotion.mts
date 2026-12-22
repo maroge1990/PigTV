@@ -397,11 +397,11 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
 function moveRules(db: Db, fromId: number, { toId, itemOf }: Pick<Listed, 'toId' | 'itemOf'>, mapping: Map<string, string>, moved: Moved) {
     if (!tableExists(db, 'recording_rules')) return;
     const update = db.prepare('UPDATE recording_rules SET source_id = ?, channel_stable_id = ?, channel_item_id = ? WHERE id = ?');
-    const visible = db.prepare(`SELECT 1 FROM playlist_items p WHERE ${VISIBLE_SQL} AND p.source_id = ? AND COALESCE(p.stable_id, p.item_id) = ? LIMIT 1`);
+    const visible = db.prepare(`SELECT 1 FROM playlist_items p WHERE ${VISIBLE_SQL} AND p.source_id = ? AND p.item_id = ? LIMIT 1`); // by its indexed column: this runs per rule
     for (const r of db.prepare<[number], { id: number; k: string }>(`SELECT id, COALESCE(channel_stable_id, channel_item_id) AS k FROM recording_rules WHERE source_id = ? AND kind = 'series'`).all(fromId)) {
         const to = mapping.get(r.k);
         if (!to) continue;
-        if (visible.get(toId, to)) moved.seriesRules += update.run(toId, to, itemOf.get(to), r.id).changes;
+        if (visible.get(toId, itemOf.get(to) ?? null)) moved.seriesRules += update.run(toId, to, itemOf.get(to), r.id).changes;
         else leave(db, toId, fromId, [[r.k, to]], false, RULES);
     }
 }

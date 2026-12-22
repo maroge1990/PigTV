@@ -327,16 +327,13 @@ function searchEpgChannels(query: unknown, { now = Date.now(), limit = 20 } = {}
 /** Every mapping, and every inherited one with none over it, with the channel's current name. */
 function listMappings() {
     return getDb().prepare(`
-        SELECT m.source_id, m.channel_key, m.tvg_id, m.updated_at,
-               (SELECT p.name FROM playlist_items p WHERE p.source_id = m.source_id AND p.type = 'live'
-                  AND COALESCE(p.stable_id, p.item_id) = m.channel_key ORDER BY p.sort_order LIMIT 1) AS name,
-               (SELECT p.item_id FROM playlist_items p WHERE p.source_id = m.source_id AND p.type = 'live'
-                  AND COALESCE(p.stable_id, p.item_id) = m.channel_key ORDER BY p.sort_order LIMIT 1) AS item_id
+        SELECT m.source_id, m.channel_key, m.tvg_id, m.updated_at, p.name, p.item_id
         FROM (SELECT source_id, channel_key, tvg_id, updated_at FROM epg_own
               UNION ALL SELECT source_id, channel_key, tvg_id, updated_at FROM epg_inherited i
                 WHERE i.place = (SELECT MIN(f.place) FROM epg_inherited f WHERE f.source_id = i.source_id AND f.channel_key = i.channel_key)
                 AND NOT EXISTS (SELECT 1 FROM epg_own e WHERE e.source_id = i.source_id AND e.channel_key = i.channel_key)) m
-        ORDER BY name
+        LEFT JOIN playlist_items p ON p.rowid = ${rowOf('m')}
+        ORDER BY p.name
     `).all().map((r: any) => ({
         sourceId: r.source_id, id: r.item_id || null, name: r.name || null, tvgId: r.tvg_id, updatedAt: r.updated_at
     }));
@@ -427,6 +424,10 @@ function autoMapBatches() {
         WHERE batch IS NOT NULL GROUP BY batch ORDER BY at DESC`).all();
 }
 
+/** The rowid of the channel a mapping (`m`: its table's alias) is for. By the two indexed columns in turn: COALESCE of them reads the provider's whole list each time. */
+const rowOf = (m: string) => `COALESCE((SELECT rowid FROM playlist_items WHERE source_id = ${m}.source_id AND type = 'live' AND stable_id = ${m}.channel_key ORDER BY sort_order LIMIT 1),
+    (SELECT rowid FROM playlist_items WHERE source_id = ${m}.source_id AND type = 'live' AND item_id = ${m}.channel_key AND stable_id IS NULL LIMIT 1))`;
+
 /**
  * For a server put back to an older version, which knows no inherited matches: write the one in use to epg_mappings, or its
  * series rules on a channel without a guide id of its own find nothing. Run with a move (by the old primary's guide: the new
@@ -438,7 +439,7 @@ function mirror(now = Date.now()): void {
     interface Kept { s: number; k: string; flag: number; tvg: string | null; mine: number | null; item_id: string | null; stable_id: string | null; tvg_id: string | null; data: string | null }
     const rows = db.prepare<[], Kept>(`SELECT i.source_id AS s, i.channel_key AS k, MAX(i.mirrored) AS flag, m.tvg_id AS tvg, m.mirrored = m.updated_at AS mine, p.item_id, p.stable_id, p.tvg_id, p.data
         FROM epg_inherited i LEFT JOIN epg_mappings m ON m.source_id = i.source_id AND m.channel_key = i.channel_key
-        LEFT JOIN playlist_items p ON p.rowid = (SELECT rowid FROM playlist_items WHERE source_id = i.source_id AND type = 'live' AND COALESCE(stable_id, item_id) = i.channel_key LIMIT 1)
+        LEFT JOIN playlist_items p ON p.rowid = ${rowOf('i')}
         GROUP BY i.source_id, i.channel_key`).all();
     // One an older version moved to another provider with the lineup is that lineup's match now.
     const moved = db.prepare(`UPDATE epg_mappings SET mirrored = NULL WHERE mirrored = updated_at AND NOT EXISTS (SELECT 1 FROM epg_inherited i WHERE i.source_id = epg_mappings.source_id AND i.channel_key = epg_mappings.channel_key)`).run().changes;

@@ -1219,3 +1219,30 @@ test('what still waits for one primary goes on to the next where its channel is 
     await takesOver(c, backup);
     assert.deepEqual([stars(c.id), q('SELECT source_id AS s FROM recording_rules')], [['s9100'], [{ s: primary.id }]]);
 });
+
+test('the change is made in one short step with 20,000 channels', { skip: process.env.PIGTV_SKIP_PERF === '1' && 'speed budgets are off' }, async () => {
+    const { primary, backup } = await lineup([]);
+    const d = sqlite.getDb(), CHANNELS = 20000, MATCHED = 3000;
+    d.transaction(() => {
+        const item = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id) VALUES (?, ?, ?, 'live', ?, ?, 0, ?, ?)`);
+        const listedThere = d.prepare(`INSERT INTO backup_channels (source_id, stream_id, name, listed) VALUES (?, ?, ?, 1)`);
+        const match = d.prepare('INSERT INTO epg_mappings (source_id, channel_key, tvg_id, updated_at) VALUES (?, ?, ?, 1)');
+        for (let i = 0; i < CHANNELS; i++) {
+            item.run(`${primary.id}:x${i}`, primary.id, `x${i}`, `Old ${i}`, `g${i % 200}`, i, `s${50000 + i}`);
+            item.run(`${backup.id}:x${i}`, backup.id, `x${i}`, `New ${i}`, `g${i % 200}`, i, `s${90000 + i}`);
+            if (i >= MATCHED) continue;
+            listedThere.run(backup.id, String(90000 + i), `New ${i}`);
+            link(primary.id, `s${50000 + i}`, backup.id, String(90000 + i));
+            if (i < 1000) match.run(primary.id, `s${50000 + i}`, 'B.uk');
+            if (i < 300) d.prepare(`INSERT INTO recording_rules (kind, match, source_id, channel_item_id, channel_stable_id, channel_name, created_at) VALUES ('series', 'x', ?, 'x', ?, 'x', 1)`).run(primary.id, `s${50000 + i}`);
+        }
+    })();
+    load('services/channelNumbers.mts').refreshChannelNumbers();
+    promotion.request([backup.id, primary.id]);
+    const took = (work) => { const t = performance.now(); work(); return performance.now() - t; };
+    const change = took(() => assert.equal(promotion.arrived(d, backup.id).switched, true));
+    const mirror = Math.min(...[1, 2, 3].map(() => took(() => epgMapping.mirror())));
+    const list = took(() => assert.ok(epgMapping.listMappings().length >= 1000));
+    if (process.env.SHOW) process.stderr.write(`change ${change} mirror ${mirror} list ${list}\n`);
+    assert.ok(change < 1000 && mirror < 100 && list < 500, `change ${Math.round(change)} ms, guide matches ${Math.round(mirror)} ms, their list ${Math.round(list)} ms`);
+});
