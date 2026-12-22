@@ -18,7 +18,7 @@ fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
 process.env.PIGTV_DB_BACKUPS = '0';
 const load = (p) => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
-const ingest = load('services/ingest');
+const ingest = load('services/ingest.mts');
 const T = ingest.tuning;
 const TUNING = { ...T };
 
@@ -54,7 +54,7 @@ const media = (from, seconds) => Buffer.concat(Array.from({ length: Math.round(s
 
 let server, base, feedLag;
 before(async () => {
-    feedLag = load('services/feedLag'); // on 0286 there is no such module
+    feedLag = load('services/feedLag.mts'); // on 0286 there is no such module
     server = http.createServer((req, res) => {
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
         let at = 0;

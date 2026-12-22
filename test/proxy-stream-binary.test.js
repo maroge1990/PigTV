@@ -18,7 +18,7 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const CHUNK = Buffer.alloc(64 * 1024, 7);
-const handles = require(path.join(sandbox, 'server/services/playbackHandles'));
+const handles = require(path.join(sandbox, 'server/services/playbackHandles.mts'));
 let upstream, proxy, upstreamBase, proxyBase;
 let release = () => {};
 let upstreamClosed = null;
@@ -36,7 +36,7 @@ before(async () => {
     upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
 
     const app = express();
-    app.use('/api/proxy', require(path.join(sandbox, 'server/routes/proxy')));
+    app.use('/api/proxy', require(path.join(sandbox, 'server/routes/proxy.mts')).default);
     proxy = app.listen(0, '127.0.0.1');
     await once(proxy, 'listening');
     proxyBase = `http://127.0.0.1:${proxy.address().port}`;

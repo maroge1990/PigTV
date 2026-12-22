@@ -16,7 +16,7 @@ fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { rec
 fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
-const transcodeSession = require(path.join(sandbox, 'server', 'services/transcodeSession'));
+const transcodeSession = require(path.join(sandbox, 'server', 'services/transcodeSession.mts'));
 const { createFakeProvider } = require('../scripts/fake-provider');
 
 const LOGIN = { user: 'window-user', pass: 'window-pass' };

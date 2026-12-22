@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -22,8 +23,8 @@ const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
 const deviceAuth = load('services/deviceAuth');
-const transcodeSession = load('services/transcodeSession');
-const relay = load('services/streamRelay');
+const transcodeSession = load('services/transcodeSession.mts');
+const relay = load('services/streamRelay.mts');
 
 let server, base;
 const tokens = {};
@@ -44,8 +45,8 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/transcode', auth.streamAuth, load('routes/transcode'));
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/transcode', auth.streamAuth, load('routes/transcode.mts').default);
+    app.use('/api/playback', load('routes/playback.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -109,9 +110,9 @@ test('a followed stream (relay) is owned by the viewer that started it', async (
     const realGet = relay.get;
     const closed = [];
     const fake = { ctx: { owner: `user:${ids.alice}` } };
-    relay.get = (id) => (id === 'relay-1' ? fake : realGet(id));
+    replaceExport(relay, 'get', (id) => (id === 'relay-1' ? fake : realGet(id)));
     const realClose = relay.close;
-    relay.close = async (id) => { if (id === 'relay-1') { closed.push(id); return true; } return realClose(id); };
+    replaceExport(relay, 'close', async (id) => { if (id === 'relay-1') { closed.push(id); return true; } return realClose(id); });
     try {
         assert.equal((await end('/api/playback', 'relay-1', tokens.bob)).status, 403);
         assert.equal((await end('/api/transcode', 'relay-1', tokens.bob)).status, 403);
@@ -119,7 +120,7 @@ test('a followed stream (relay) is owned by the viewer that started it', async (
         assert.equal((await end('/api/playback', 'relay-1', tokens.alice)).status, 200);
         assert.deepEqual(closed, ['relay-1']);
     } finally {
-        relay.get = realGet;
-        relay.close = realClose;
+        replaceExport(relay, 'get', realGet);
+        replaceExport(relay, 'close', realClose);
     }
 });

@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -19,20 +20,20 @@ process.chdir(sandbox); // transcode-cache lands in the sandbox, not the repo
 
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
-const transcodeSession = load('services/transcodeSession');
+const transcodeSession = load('services/transcodeSession.mts');
 const recordingEngine = load('services/recordingEngine');
-const playbackStrategy = load('services/playbackStrategy');
+const playbackStrategy = load('services/playbackStrategy.mts');
 
 let server, base, source;
 let activeRecordings = [];
 const resolveCalls = [];
 // C-2: the coordinator reads the running recordings from its one source.
-load('services/streamCoordinator').setRecordingsSource(() => activeRecordings);
+load('services/streamCoordinator.mts').setRecordingsSource(() => activeRecordings);
 recordingEngine.stopForViewer = async () => {};
-playbackStrategy.resolve = async (opts) => {
+replaceExport(playbackStrategy, 'resolve', async (opts) => {
     resolveCalls.push(opts);
     return { strategy: 'direct', url: '/api/proxy/stream?h=00000000000000000000000000000000', reason: 'stubbed' };
-};
+});
 
 function deviceToken(deviceId) {
     sqlite.getDb().prepare(
@@ -68,7 +69,7 @@ before(async () => {
         VALUES (?, ?, 'pos_9', 'live', 'Nine', 'Sport', 1, 'sNine', 'http://provider.invalid/live/9.ts')`).run(`${source.id}:pos_9`, source.id);
     const app = express();
     app.use(express.json());
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -301,7 +302,7 @@ test('#37: a paused live play is asked about, never taken silently, and outlives
 test('#37: a recording that needs the connection still takes a paused play\'s stream', async () => {
     const theirs = await holding('device:apple-tv', 0);
     assert.equal((await pause(tvToken(), theirs.id)).status, 200);
-    const coordinator = load('services/streamCoordinator');
+    const coordinator = load('services/streamCoordinator.mts');
     const verdict = await coordinator.requestForRecording({ id: 9901, title: 'Due', program_start: Date.now(), pre_buffer_min: 0 }, { maxProviderStreams: 1 });
     assert.equal(verdict.allowed, true, verdict.reason);
     assert.ok(!stillRegistered(theirs), 'the recording took it, unasked');
@@ -315,7 +316,7 @@ test('#37: in a full pool, a recording takes the paused stream and leaves the wa
     const watched = await holding('device:ipad', 0);
     const pausedOne = await holding('device:apple-tv', 0);
     assert.equal((await pause(tvToken(), pausedOne.id)).status, 200);
-    const coordinator = load('services/streamCoordinator');
+    const coordinator = load('services/streamCoordinator.mts');
     const verdict = await coordinator.requestForRecording({ id: 9902, title: 'Due', program_start: Date.now(), pre_buffer_min: 0 }, { maxProviderStreams: 2 });
     assert.equal(verdict.allowed, true, verdict.reason);
     assert.ok(!stillRegistered(pausedOne), 'the paused stream gave way');

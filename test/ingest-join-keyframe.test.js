@@ -8,7 +8,7 @@ const { once } = require('node:events');
 // together; with nothing to go on, or a backlog that would end it as a slow reader, it starts at the
 // last PAT in the final 2 s, as before. The opener is unchanged. 0577 joined every reader at the newest
 // PAT, mid-GOP; 0578 at the PAT before the key frame, with whatever lay between them.
-const ingest = require('../server/services/ingest');
+const ingest = require('../server/services/ingest.mts');
 const ts = require('./helpers/fakeTs');
 const T = ingest.tuning;
 const TUNING = { ...T };

@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { classifyTimestamps, analyzeProbeResult } = require('../server/services/streamProbe');
+const { classifyTimestamps, analyzeProbeResult } = require('../server/services/streamProbe.mts');
 
 // Shapes taken from real captures off Mark's provider (60 s each, 90 kHz):
 //   pos_463  TSN                 59.94 fps, every step ~1500 ticks      -> even

@@ -14,8 +14,8 @@ fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.j
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
-const ts = load('services/transcodeSession');
-const coordinator = load('services/streamCoordinator');
+const ts = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
 const sqlite = load('db/sqlite');
 
 after(() => {
@@ -37,7 +37,7 @@ async function hlsBase() {
     if (hls) return hls.base;
     const app = express();
     app.use((req, _res, next) => { req.user = { id: 1, role: 'admin', deviceId: 'tv' }; next(); });
-    app.use('/api/transcode', load('routes/transcode'));
+    app.use('/api/transcode', load('routes/transcode.mts').default);
     const server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     hls = { server, base: `http://127.0.0.1:${server.address().port}/api/transcode` };

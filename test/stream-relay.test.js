@@ -1,3 +1,5 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
+const replaceExports = (mod, fakes) => { for (const [name, value] of Object.entries(fakes)) replaceExport(mod, name, value); };
 const { test, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,13 +15,13 @@ fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.j
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
-const sessions = load('services/transcodeSession');
-const coordinator = load('services/streamCoordinator');
-const routing = load('services/providerRouting');
-const strategy = load('services/playbackStrategy');
-const interruptions = load('services/playbackInterruptions');
-const relay = load('services/streamRelay');
-const ingestMod = load('services/ingest');
+const sessions = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
+const routing = load('services/providerRouting.mts');
+const strategy = load('services/playbackStrategy.mts');
+const interruptions = load('services/playbackInterruptions.mts');
+const relay = load('services/streamRelay.mts');
+const ingestMod = load('services/ingest.mts');
 
 const real = { getAll: sessions.getAllSessions, remove: sessions.removeSession, get: sessions.getSession,
     plan: routing.plan, resolve: strategy.resolve, noteFailure: routing.noteFailure, watch: routing.watchSession };
@@ -28,9 +30,9 @@ let quarantined, started;
 
 after(async () => {
     await relay.closeAll();
-    Object.assign(sessions, { getAllSessions: real.getAll, removeSession: real.remove, getSession: real.get });
-    Object.assign(routing, { plan: real.plan, noteFailure: real.noteFailure, watchSession: real.watch });
-    strategy.resolve = real.resolve;
+    replaceExports(sessions, { getAllSessions: real.getAll, removeSession: real.remove, getSession: real.get });
+    replaceExports(routing, { plan: real.plan, noteFailure: real.noteFailure, watchSession: real.watch });
+    replaceExport(strategy, 'resolve', real.resolve);
     try { load('db/sqlite').getDb().close(); } catch { /* never opened */ }
     process.chdir(os.tmpdir());
     try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
@@ -95,20 +97,20 @@ beforeEach(async () => {
     quarantined = []; started = [];
     routing.reset();
     interruptions.reset();
-    sessions.getAllSessions = () => [...registry.values()].filter(s => s.status === 'running').map(s => ({ id: s.id, url: 'x', status: s.status, startTime: s.startTime,
-        lastAccess: s.lastAccess, idleMs: Date.now() - s.lastAccess, owner: s.options.owner, providerId: s.options.providerId, standby: s.options.standby === true }));
-    sessions.removeSession = async (id) => { const s = registry.get(id); if (s) { registry.delete(id); await s.cleanup(); } };
-    sessions.getSession = (id) => registry.get(id) || null;
-    routing.noteFailure = (candidate) => { quarantined.push(candidate.providerName); };
-    routing.watchSession = () => {};
-    routing.plan = async () => ({ candidates: [A, B].filter(c => !quarantined.includes(c.providerName) && !routing.isQuarantined(c.providerId, c.channelKey)), primaryKey: 'k', channelName: 'Fox Footy' });
+    replaceExport(sessions, 'getAllSessions', () => [...registry.values()].filter(s => s.status === 'running').map(s => ({ id: s.id, url: 'x', status: s.status, startTime: s.startTime,
+        lastAccess: s.lastAccess, idleMs: Date.now() - s.lastAccess, owner: s.options.owner, providerId: s.options.providerId, standby: s.options.standby === true })));
+    replaceExport(sessions, 'removeSession', async (id) => { const s = registry.get(id); if (s) { registry.delete(id); await s.cleanup(); } });
+    replaceExport(sessions, 'getSession', (id) => registry.get(id) || null);
+    replaceExport(routing, 'noteFailure', (candidate) => { quarantined.push(candidate.providerName); });
+    replaceExport(routing, 'watchSession', () => {});
+    replaceExport(routing, 'plan', async () => ({ candidates: [A, B].filter(c => !quarantined.includes(c.providerName) && !routing.isQuarantined(c.providerId, c.channelKey)), primaryKey: 'k', channelName: 'Fox Footy' }));
     // A leg "starts": a new stand-in session on that candidate's provider, with two segments.
-    strategy.resolve = async (opts) => {
+    replaceExport(strategy, 'resolve', async (opts) => {
         started.push({ provider: opts.providerId, owner: opts.owner, standby: !!(opts.sessionOptions && opts.sessionOptions.standby) });
         const s = fakeSession({ owner: opts.owner, providerId: opts.providerId, standby: !!(opts.sessionOptions && opts.sessionOptions.standby) });
         write(s, 0, 1);
         return { strategy: 'transcode', sessionId: s.id };
-    };
+    });
 });
 
 test('off by default: nothing is adopted, and the session routes see no relay', () => {
@@ -185,15 +187,15 @@ test('joinable: another codec, size, frame rate, audio codec or channel count is
 
 test('a standby that cannot join is refused as standby-incompatible, its provider marked unusable, and Status says so', async () => {
     const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
-    coordinator.samePool = (a, b) => a === b;
-    coordinator.hasFreeConnection = () => true;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', () => true);
     const resolve = strategy.resolve;
     try {
         const s = fakeSession();
         write(s, 0, 2);
         const r = await silently(() => relay.adopt(s, ctx({ settings: withStandby })));
-        strategy.resolve = async (opts) => { const x = fakeSession({ providerId: opts.providerId, owner: opts.owner, standby: true });
-            x.options.height = 1080; x.options.width = 1920; write(x, 0, 1); return { strategy: 'transcode', sessionId: x.id }; };
+        replaceExport(strategy, 'resolve', async (opts) => { const x = fakeSession({ providerId: opts.providerId, owner: opts.owner, standby: true });
+            x.options.height = 1080; x.options.width = 1920; write(x, 0, 1); return { strategy: 'transcode', sessionId: x.id }; });
         r.standbyAt = 0;
         await silently(() => r.tick());
         await new Promise(res => setTimeout(res, 30));
@@ -205,11 +207,11 @@ test('a standby that cannot join is refused as standby-incompatible, its provide
         const shown = relay.list().find(x => x.id === s.id);
         assert.equal(shown.lastReason.code, 'standby-incompatible');
         assert.equal(shown.standbyMode, true);
-        const ev = load('services/playbackEvents').recent().find(e => e.type === 'relay');
+        const ev = load('services/playbackEvents.mts').recent().find(e => e.type === 'relay');
         assert.match(ev.reason, /^standby-incompatible:/);
     } finally {
-        strategy.resolve = resolve;
-        coordinator.samePool = samePool; coordinator.hasFreeConnection = free;
+        replaceExport(strategy, 'resolve', resolve);
+        replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free);
     }
 });
 
@@ -228,7 +230,7 @@ test('status shows each stream\'s state and the reason code, in Status and in In
     assert.deepEqual([shown.state, shown.switches, shown.provider, shown.lastReason.code], ['playing', 1, 'Dream4K', 'stalled']);
     assert.ok(shown.lastReason.at > 0);
     // Nothing left to take over: the stream ends and stays on the page as failed.
-    strategy.resolve = async () => { throw new Error('nope'); };
+    replaceExport(strategy, 'resolve', async () => { throw new Error('nope'); });
     r.active.session.emit('lost', { how: 'exit', providerReason: true });
     await silently(() => r.tick());
     assert.equal(r.closed, true);
@@ -357,7 +359,7 @@ test('a feed that cannot join (another segment type or video range) is not used;
     const s = fakeSession();
     write(s, 0, 1);
     const r = await silently(() => relay.adopt(s, ctx()));
-    strategy.resolve = async (opts) => { const x = fakeSession({ providerId: opts.providerId, segmentType: 'mpegts' }); write(x, 0, 1); return { strategy: 'transcode', sessionId: x.id }; };
+    replaceExport(strategy, 'resolve', async (opts) => { const x = fakeSession({ providerId: opts.providerId, segmentType: 'mpegts' }); write(x, 0, 1); return { strategy: 'transcode', sessionId: x.id }; });
     quarantined.push('Strong8K');
     s.emit('lost', { how: 'exit', providerReason: true });
     await silently(() => r.tick());
@@ -399,8 +401,8 @@ test('the play ends with its stream: stopped on request, DELETE, or the viewer w
 test('standby: started on another provider with a free connection, joined on at once when the playing leg goes quiet', async () => {
     process.env.PIGTV_RELAY_SWITCH_MS = '3000';
     const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
-    coordinator.samePool = (a, b) => a === b;
-    coordinator.hasFreeConnection = (id) => ![...registry.values()].some(x => x.status === 'running' && x.options.providerId === id);
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', (id) => ![...registry.values()].some(x => x.status === 'running' && x.options.providerId === id));
     try {
         const s = fakeSession();
         write(s, 0, 5);
@@ -433,15 +435,15 @@ test('standby: started on another provider with a free connection, joined on at 
         const row = interruptions.summary().recent[0];
         assert.deepEqual([row.provider, row.how, row.recoveredProvider], ['Strong8K', 'stall', 'Dream4K']);
     } finally {
-        coordinator.samePool = samePool; coordinator.hasFreeConnection = free;
+        replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free);
         delete process.env.PIGTV_RELAY_SWITCH_MS;
     }
 });
 
 test('standby: when its connection is taken the relay carries on without it', async () => {
     const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
-    coordinator.samePool = (a, b) => a === b;
-    coordinator.hasFreeConnection = () => true;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', () => true);
     try {
         const s = fakeSession();
         write(s, 0, 2);
@@ -458,7 +460,7 @@ test('standby: when its connection is taken the relay carries on without it', as
         assert.equal(fs.existsSync(sb.dir), false);
         assert.ok(r.standbyAt > Date.now() + 30000, 'tried again in a minute, not at once');
     } finally {
-        coordinator.samePool = samePool; coordinator.hasFreeConnection = free;
+        replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free);
     }
 });
 
@@ -492,15 +494,15 @@ test('#306: the reclaim log says "a shared feed with no viewer", never "Infinity
     assert.equal(coordinator.silentText(12400), '12s silent');
     assert.equal(coordinator.silentText(Infinity), 'a shared feed with no viewer');
     // A lingering shared ingest (nobody reads it) holds a connection and reports idleMs Infinity.
-    const ingest = load('services/ingest');
+    const ingest = load('services/ingest.mts');
     const realIdle = ingest.idleInPool, realClose = ingest.closeKey;
-    ingest.idleInPool = () => [{ id: 'x1', key: 'k-61', startedAt: Date.now(), providerId: null }];
-    ingest.closeKey = () => {};
+    replaceExport(ingest, 'idleInPool', () => [{ id: 'x1', key: 'k-61', startedAt: Date.now(), providerId: null }]);
+    replaceExport(ingest, 'closeKey', () => {});
     const lines = [];
     const log = console.log;
     console.log = (...a) => { lines.push(a.join(' ')); };
     try { await coordinator.requestForRecording({ id: 61, title: 'Feed' }, { maxProviderStreams: 1 }); }
-    finally { console.log = log; ingest.idleInPool = realIdle; ingest.closeKey = realClose; }
+    finally { console.log = log; replaceExport(ingest, 'idleInPool', realIdle); replaceExport(ingest, 'closeKey', realClose); }
     const line = lines.find(l => l.includes('Reclaiming'));
     assert.ok(line, 'the reclaim is logged');
     assert.ok(!/Infinity|NaN/.test(line), line);
@@ -508,15 +510,15 @@ test('#306: the reclaim log says "a shared feed with no viewer", never "Infinity
 });
 
 test('the session routes: a relay answers for its id, later legs\' names are allowed, DELETE ends it', () => {
-    const route = fs.readFileSync(path.join(sandbox, 'server/routes/transcode.js'), 'utf8');
+    const route = fs.readFileSync(path.join(sandbox, 'server/routes/transcode.mts'), 'utf8');
     assert.match(route, /return relay\.get\(sessionId\) \|\| servable\(transcodeSession\.getSession\(sessionId\)\);/);
     const allow = /^(L\d{1,3}-)?(seg\d{4,}\.(ts|m4s)|init\.mp4)$/;
     assert.ok(route.includes(String(allow).slice(1, -1)));
     for (const ok of ['seg0001.m4s', 'init.mp4', 'L1-seg0042.ts', 'L12-init.mp4']) assert.ok(allow.test(ok), ok);
     for (const bad of ['L1-../x.m4s', 'L-seg0001.ts', 'L1-stream.m3u8', '../seg0001.ts', 'L1234-seg0001.ts']) assert.ok(!allow.test(bad), bad);
     assert.match(route, /if \(!\(await relay\.close\(sessionId\)\)\) await transcodeSession\.removeSession\(sessionId\);/);
-    const playback = fs.readFileSync(path.join(sandbox, 'server/routes/playback.js'), 'utf8');
-    assert.match(playback, /require\('\.\.\/services\/streamRelay'\)\.adopt\(played, \{/);
+    const playback = fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8');
+    assert.match(playback, /streamRelay\.adopt\(played, \{/);
     assert.match(playback, /playingSessionId\(req\.params\.sessionId\)/);
 });
 
@@ -525,8 +527,8 @@ test('the session routes: a relay answers for its id, later legs\' names are all
 test('R7: a leg whose shared feed is only pausing is not switched away from; once it is reconnecting, it is', async () => {
     process.env.PIGTV_RELAY_SWITCH_MS = '3000';
     const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
-    coordinator.samePool = (a, b) => a === b;
-    coordinator.hasFreeConnection = (id) => ![...registry.values()].some(x => x.status === 'running' && x.options.providerId === id);
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', (id) => ![...registry.values()].some(x => x.status === 'running' && x.options.providerId === id));
     try {
         const s = fakeSession();
         let excused = () => Date.now(); // the feed is quiet right now: a provider's pause
@@ -554,18 +556,18 @@ test('R7: a leg whose shared feed is only pausing is not switched away from; onc
         await silently(() => r.tick());
         assert.equal(r.active.session, sb, 'a leg that has had bytes and wrote nothing is switched away from');
     } finally {
-        coordinator.samePool = samePool; coordinator.hasFreeConnection = free;
+        replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free);
         delete process.env.PIGTV_RELAY_SWITCH_MS;
     }
 });
 
 test('R7: with the shared connection on, a takeover leg and the standby read through it', async () => {
     const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
-    coordinator.samePool = (a, b) => a === b;
-    coordinator.hasFreeConnection = () => true;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', () => true);
     const seen = [];
     const resolve = strategy.resolve;
-    strategy.resolve = async (opts) => { seen.push(opts.ingestSource || null); return resolve(opts); };
+    replaceExport(strategy, 'resolve', async (opts) => { seen.push(opts.ingestSource || null); return resolve(opts); });
     try {
         const s = fakeSession();
         write(s, 0, 5);
@@ -579,10 +581,10 @@ test('R7: with the shared connection on, a takeover leg and the standby read thr
         assert.ok(seen[0].key && seen[0].pool !== undefined);
 
         // Off: no ingest source, so the leg opens its own connection, as before.
-        assert.equal(load('services/ingest').sourceFor(B, withStandby), null);
+        assert.equal(load('services/ingest.mts').sourceFor(B, withStandby), null);
     } finally {
-        strategy.resolve = resolve;
-        coordinator.samePool = samePool; coordinator.hasFreeConnection = free;
+        replaceExport(strategy, 'resolve', resolve);
+        replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free);
     }
 });
 
@@ -592,8 +594,8 @@ test('R7: with the shared connection on, a takeover leg and the standby read thr
 test('R7: a catch-up burst after a long pause does not switch at once; a leg that still writes nothing then does', async () => {
     process.env.PIGTV_RELAY_SWITCH_MS = '3000';
     const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
-    coordinator.samePool = (a, b) => a === b;
-    coordinator.hasFreeConnection = (id) => ![...registry.values()].some(x => x.status === 'running' && x.options.providerId === id);
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', (id) => ![...registry.values()].some(x => x.status === 'running' && x.options.providerId === id));
     try {
         const s = fakeSession();
         // The real session methods, on a stubbed feed and output record.
@@ -627,7 +629,7 @@ test('R7: a catch-up burst after a long pause does not switch at once; a leg tha
         await silently(() => r.tick());
         assert.equal(r.active.session, sb, 'switched once the leg had the switch time to write and did not');
     } finally {
-        coordinator.samePool = samePool; coordinator.hasFreeConnection = free;
+        replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free);
         delete process.env.PIGTV_RELAY_SWITCH_MS;
     }
 });
@@ -645,9 +647,9 @@ test('FR-22: planned restart never promotes a ready standby or re-plans provider
     let left = false;
     const pin = { endReason: null, ingest: heldFeed(), leave() { left = true; } };
     const peek = sessions.peekSession;
-    sessions.peekSession = id => registry.get(id);
+    replaceExport(sessions, 'peekSession', id => registry.get(id));
     const plan = routing.plan;
-    routing.plan = () => { throw new Error('planned restart must never re-plan'); };
+    replaceExport(routing, 'plan', () => { throw new Error('planned restart must never re-plan'); });
     try {
         await r.switchOver('reconnected', 'reconnected', pin);
         await r.ingest();
@@ -658,7 +660,7 @@ test('FR-22: planned restart never promotes a ready standby or re-plans provider
         assert.equal(interruptions.summary().count, 0);
         assert.match(r.render(), /#EXT-X-DISCONTINUITY\n/);
         assert.equal(left, true);
-    } finally { sessions.peekSession = peek; routing.plan = plan; }
+    } finally { replaceExport(sessions, 'peekSession', peek); replaceExport(routing, 'plan', plan); }
 });
 
 
@@ -672,7 +674,7 @@ test('R1-H2: sustained reconnects cannot extend settlement past the first renewa
     relay.tuning.reconnectTotalMaxMs = 1500;
     const source = heldFeed({ reconnectedAt: Date.now() });
     const pulse = setInterval(() => { source.reconnectedAt = Date.now(); }, 20);
-    const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+    const peek = sessions.peekSession; replaceExport(sessions, 'peekSession', id => registry.get(id));
     const pin = { ingest: source, endReason: null, leave() {} };
     let timeout;
     try {
@@ -681,18 +683,18 @@ test('R1-H2: sustained reconnects cannot extend settlement past the first renewa
         assert.equal(r.switches, 1);
         assert.match(r.render(), /#EXT-X-DISCONTINUITY\n/);
         assert.match(r.render(), /L1-seg0000/);
-    } finally { clearTimeout(timeout); clearInterval(pulse); Object.assign(relay.tuning, t); sessions.peekSession = peek; await r.close('test over'); }
+    } finally { clearTimeout(timeout); clearInterval(pulse); Object.assign(relay.tuning, t); replaceExport(sessions, 'peekSession', peek); await r.close('test over'); }
 });
 
 test('review M3: a reconnect during cold failover cannot publish an exited startup epoch', async () => {
     const front = fakeSession(); write(front, 0, 2);
     const r = relay.adopt(front, ctx()); clearInterval(r.timer); await r.ingest();
-    strategy.resolve = async opts => {
+    replaceExport(strategy, 'resolve', async opts => {
         const s = fakeSession({ providerId: opts.providerId });
         if (opts.sessionOptions.relayTimeline) { s.plannedRestart = {}; s.status = 'stopped'; }
         write(s, 0, 1, { ended: !!s.plannedRestart });
         return { sessionId: s.id };
-    };
+    });
     front.emit('lost', { how: 'exit', providerReason: true });
     await silently(() => r.switchOver('lost', 'lost'));
     assert.equal(r.active.session.status, 'running', 'cold resolve must not use the pre-ready planned-EOF branch');
@@ -713,18 +715,18 @@ test('review L2: rejected switch calls release a transferred follow-on pin exact
 test('review M4: repeated pre-ready epochs exhaust one relay budget and fall back without another renewal', async () => {
     const front = fakeSession(); write(front, 0, 2); front.stop = async () => {};
     const r = relay.adopt(front, ctx({ settings: shared() })); clearInterval(r.timer); await r.ingest();
-    const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+    const peek = sessions.peekSession; replaceExport(sessions, 'peekSession', id => registry.get(id));
     let calls = 0; const notes = [];
     const note = r.note.bind(r); r.note = (...a) => { notes.push(a[0]); note(...a); };
     const source = heldFeed({ subscribe() { return pin(); } });
     const pin = () => ({ ingest: source, endReason: null, resume() {}, leave() {} });
-    strategy.resolve = async opts => {
+    replaceExport(strategy, 'resolve', async opts => {
         const s = fakeSession(); s.stop = async () => {};
         if (opts.sessionOptions.relayTimeline) s.plannedRestart = {};
         write(s, 0, 1, { ended: !!s.plannedRestart });
         if (++calls >= 7) await r.close('test safety stop');
         return { sessionId: s.id };
-    };
+    });
     try {
         await silently(async () => {
             await r.switchOver('pulse fixture', 'reconnected', pin());
@@ -736,7 +738,7 @@ test('review M4: repeated pre-ready epochs exhaust one relay budget and fall bac
         assert.equal(r.active.session.options.relayTimeline, false);
         assert.equal(r.active.candidate, B, 'normal failover leaves the flapping provider');
         assert.ok(notes.includes('renewal-budget'), 'record why renewal was disabled');
-    } finally { sessions.peekSession = peek; await r.close('test over'); }
+    } finally { replaceExport(sessions, 'peekSession', peek); await r.close('test over'); }
 });
 
 for (const unavailable of ['admission', 'start']) test(`N1: an exhausted budget retains the primary if backup ${unavailable} is unavailable`, async () => {
@@ -747,8 +749,8 @@ for (const unavailable of ['admission', 'start']) test(`N1: an exhausted budget 
     const details = new Map(); const note = r.note.bind(r); r.note = (code, detail, ...rest) => { details.set(code, detail); return note(code, detail, ...rest); };
     const admit = coordinator.canAdmitWithoutDisturbing;
     const resolve = strategy.resolve;
-    if (unavailable === 'admission') coordinator.canAdmitWithoutDisturbing = ask => ask.providerId !== B.providerId && admit(ask);
-    else strategy.resolve = async opts => { if (opts.providerId === B.providerId) throw Error('backup start refused'); return resolve(opts); };
+    if (unavailable === 'admission') replaceExport(coordinator, 'canAdmitWithoutDisturbing', ask => ask.providerId !== B.providerId && admit(ask));
+    else replaceExport(strategy, 'resolve', async opts => { if (opts.providerId === B.providerId) throw Error('backup start refused'); return resolve(opts); });
     try {
         await silently(() => r.switchOver('another reconnect', 'reconnected', pin));
         assert.equal(r.closed, false, 'still-delivering primary must remain usable without renewal');
@@ -757,7 +759,7 @@ for (const unavailable of ['admission', 'start']) test(`N1: an exhausted budget 
         assert.equal(leaves, 1);
         assert.match(await r.getPlaylist(), /L1-/);
         assert.match(details.get('renewal-primary-fallback'), /continuing on Strong8K/, 'names the provider it continues on, which need not be the primary');
-    } finally { coordinator.canAdmitWithoutDisturbing = admit; strategy.resolve = resolve; }
+    } finally { replaceExport(coordinator, 'canAdmitWithoutDisturbing', admit); replaceExport(strategy, 'resolve', resolve); }
 });
 
 test('Codex R1 of 0318: a same-pool backup that reclaims the pinned primary and then fails still falls back to the primary', async () => {
@@ -768,7 +770,7 @@ test('Codex R1 of 0318: a same-pool backup that reclaims the pinned primary and 
     const r = relay.adopt(front, ctx({ settings: { maxProviderStreams: 1, ingestReconnectRenewal: true, relayEnabled: true } }));
     clearInterval(r.timer); await r.ingest();
     r.renewalTimes = [Date.now(), Date.now(), Date.now()];
-    const ingestModule = load('services/ingest');
+    const ingestModule = load('services/ingest.mts');
     const S = { ...A, channelKey: 'sibling', url: 'http://a.invalid/sibling.ts' };
     const live = { id: 99, key: 'pinned-a', pool: coordinator.poolOf(1), state: 'live', providerId: 1, startedAt: Date.now(), lastByteAt: Date.now(), waiters: 0, closed: false };
     const pin = { ingest: live, endReason: null, info: { purpose: 'renewal-pin', owner: 'device:tv' }, leave() { live.subs.delete(pin); } };
@@ -777,15 +779,15 @@ test('Codex R1 of 0318: a same-pool backup that reclaims the pinned primary and 
     ingestModule._registry.set(live.key, live);
     const plan = routing.plan; const resolve = strategy.resolve; const notes = [];
     const note = r.note.bind(r); r.note = (code, ...rest) => { notes.push(code); return note(code, ...rest); };
-    routing.plan = async () => ({ candidates: [S], primaryKey: 'k', channelName: 'Fox Footy' });
-    strategy.resolve = async (opts) => { if (opts.url === S.url) throw Error('sibling start refused'); return resolve(opts); };
+    replaceExport(routing, 'plan', async () => ({ candidates: [S], primaryKey: 'k', channelName: 'Fox Footy' }));
+    replaceExport(strategy, 'resolve', async (opts) => { if (opts.url === S.url) throw Error('sibling start refused'); return resolve(opts); });
     try {
         await silently(() => r.switchOver('another reconnect', 'reconnected', pin));
         assert.equal(live.closed, true, 'admitting the sibling reclaimed the pinned connection');
         assert.equal(r.closed, false, 'the primary must be tried again, not the play ended');
         assert.equal(r.active.candidate, A);
         assert.ok(notes.includes('renewal-primary-fallback'));
-    } finally { routing.plan = plan; strategy.resolve = resolve; ingestModule._registry.delete(live.key); await r.close('test over'); }
+    } finally { replaceExport(routing, 'plan', plan); replaceExport(strategy, 'resolve', resolve); ingestModule._registry.delete(live.key); await r.close('test over'); }
 });
 
 test('Codex R2 of 0320: a newer request from the same device during the backup start ends the relay, never restarts the primary', async () => {
@@ -794,7 +796,7 @@ test('Codex R2 of 0320: a newer request from the same device during the backup s
     const r = relay.adopt(front, ctx({ settings: { maxProviderStreams: 1, ingestReconnectRenewal: true, relayEnabled: true } }));
     clearInterval(r.timer); await r.ingest();
     r.renewalTimes = [Date.now(), Date.now(), Date.now()];
-    const ingestModule = load('services/ingest');
+    const ingestModule = load('services/ingest.mts');
     const S = { ...A, channelKey: 'sibling', url: 'http://a.invalid/sibling.ts' };
     const live = { id: 98, key: 'pinned-b', pool: coordinator.poolOf(1), state: 'live', providerId: 1, startedAt: Date.now(), lastByteAt: Date.now(), waiters: 0, closed: false };
     const pin = { ingest: live, endReason: null, info: { purpose: 'renewal-pin', owner: 'device:tv' }, leave() { live.subs.delete(pin); } };
@@ -802,19 +804,19 @@ test('Codex R2 of 0320: a newer request from the same device during the backup s
     live.close = () => { live.closed = true; pin.endReason = { reason: 'closed', providerReason: false }; ingestModule._registry.delete(live.key); };
     ingestModule._registry.set(live.key, live);
     const plan = routing.plan; const resolve = strategy.resolve; const tried = []; let newer = null;
-    routing.plan = async () => ({ candidates: [S], primaryKey: 'k', channelName: 'Fox Footy' });
-    strategy.resolve = async (opts) => {
+    replaceExport(routing, 'plan', async () => ({ candidates: [S], primaryKey: 'k', channelName: 'Fox Footy' }));
+    replaceExport(strategy, 'resolve', async (opts) => {
         tried.push(opts.url);
         // While the backup probes, the same device asks for another channel: its admission reserves the connection.
         newer = coordinator.takeLease(1, 'viewer', { owner: 'device:tv' });
         throw Error('superseded');
-    };
+    });
     try {
         await silently(() => r.switchOver('another reconnect', 'reconnected', pin));
         assert.deepEqual(tried, [S.url], 'the primary must not be started again');
         assert.equal(r.closed, true, 'a superseded relay ends');
         assert.ok(coordinator.listLeases().some(l => l.id === newer.id), 'the newer request keeps its reserved connection');
-    } finally { routing.plan = plan; strategy.resolve = resolve; ingestModule._registry.delete(live.key); if (newer) coordinator.releaseUnbound(newer); await r.close('test over'); }
+    } finally { replaceExport(routing, 'plan', plan); replaceExport(strategy, 'resolve', resolve); ingestModule._registry.delete(live.key); if (newer) coordinator.releaseUnbound(newer); await r.close('test over'); }
 });
 
 test('Codex R1 of 0318: a pinned primary ended by something else (not this relay\'s own admission) is not restarted', async () => {
@@ -822,16 +824,16 @@ test('Codex R1 of 0318: a pinned primary ended by something else (not this relay
     const r = relay.adopt(front, ctx()); clearInterval(r.timer); await r.ingest();
     r.renewalTimes = [Date.now(), Date.now(), Date.now()];
     const pin = { ingest: { key: 'pinned-elsewhere', state: 'live' }, endReason: { reason: 'closed', providerReason: false }, leave() {} };
-    const plan = routing.plan; routing.plan = async () => ({ candidates: [], primaryKey: 'k', channelName: 'Fox Footy' });
+    const plan = routing.plan; replaceExport(routing, 'plan', async () => ({ candidates: [], primaryKey: 'k', channelName: 'Fox Footy' }));
     try {
         await silently(() => r.switchOver('another reconnect', 'reconnected', pin));
         assert.equal(r.closed, true, 'a viewer replacement or shutdown that ended the pin still ends the play');
-    } finally { routing.plan = plan; await r.close('test over'); }
+    } finally { replaceExport(routing, 'plan', plan); await r.close('test over'); }
 });
 
 test('N2: budget exhaustion on two channels quarantines channels without tripping the provider breaker', async () => {
     routing.reset();
-    const failure = routing.noteFailure; routing.noteFailure = real.noteFailure;
+    const failure = routing.noteFailure; replaceExport(routing, 'noteFailure', real.noteFailure);
     try {
         for (let i = 0; i < 2; i++) {
             const candidate = { ...A, channelKey: `budget-${i}` };
@@ -845,7 +847,7 @@ test('N2: budget exhaustion on two channels quarantines channels without trippin
         }
         assert.equal(routing.providerState(1), 'up', 'budget alone must not block the whole provider');
         assert.ok(interruptions.summary().recent.every(item => item.providerReason === false));
-    } finally { routing.noteFailure = failure; routing.reset(); }
+    } finally { replaceExport(routing, 'noteFailure', failure); routing.reset(); }
 });
 
 // C-2 (#274 item 5): the running recordings cannot be read (a database error). The relay used to swallow that into
@@ -874,7 +876,7 @@ test('C-2: a cold start with recordings that cannot be read starts nothing; the 
 
 test('C-2: a standby with recordings that cannot be read is not started; the next attempt starts it', async () => {
     const samePool = coordinator.samePool;
-    coordinator.samePool = (a, b) => a === b;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
     const until = async (cond) => { const end = Date.now() + 5000; while (!cond() && Date.now() < end) await new Promise(res => setTimeout(res, 10)); };
     try {
         const s = fakeSession(); write(s, 0, 2);
@@ -899,11 +901,11 @@ test('C-2: a standby with recordings that cannot be read is not started; the nex
         assert.ok(r.standby, 'a readable list: the next attempt starts it');
         assert.deepEqual(started.filter(x => x.standby).map(x => x.provider), [B.providerId]);
         await silently(() => r.close('test over'));
-    } finally { coordinator.samePool = samePool; }
+    } finally { replaceExport(coordinator, 'samePool', samePool); }
 });
 
 // ---- D-7 (#274 item 4): the cold start's steps that no test above pinned on their own, characterised before the
-// walk moved into services/playbackStart.js (each fails if its step is removed from startCold) ----
+// walk moved into services/playbackStart.mts (each fails if its step is removed from startCold) ----
 
 test('D-7: a closed relay starts nothing on a cold start', async () => {
     const front = fakeSession(); write(front, 0, 2);
@@ -947,13 +949,13 @@ test('D-7: a candidate whose leg cannot start is given up and the next one is st
     clearInterval(r.timer);
     const C3 = { ...B, providerId: 3, providerName: 'Third', url: 'http://c.invalid/3.ts', channelKey: '3' };
     const resolve = strategy.resolve;
-    strategy.resolve = async (opts) => { if (opts.url === B.url) throw Error('Server returned 5XX Server Error reply'); return resolve(opts); };
+    replaceExport(strategy, 'resolve', async (opts) => { if (opts.url === B.url) throw Error('Server returned 5XX Server Error reply'); return resolve(opts); });
     try {
         const leg = await silently(() => r.startCold([B, C3], front.id));
         assert.ok(leg, 'the second candidate became the leg');
         assert.deepEqual(started.map(s => s.provider), [3]);
         assert.equal(coordinator.listLeases().filter(l => l.purpose === 'viewer' && l.providerId === B.providerId).length, 0, 'the failed start\'s lease was given back');
-    } finally { strategy.resolve = resolve; await silently(() => r.close('test over')); }
+    } finally { replaceExport(strategy, 'resolve', resolve); await silently(() => r.close('test over')); }
 });
 
 // #4 (FOX Kansas City, 29 Oct): a planned renewal whose new leg never produces a playlist ended the play (0903: closed,
@@ -972,15 +974,15 @@ async function renewalThatNeverPlays({ settings = { ...withStandby, sharedIngest
     const pin = { endReason: null, ingest: ingest || heldFeed(), left: 0, leave() { this.left++; } };
     const resolve = strategy.resolve;
     const peek = sessions.peekSession;
-    sessions.peekSession = id => registry.get(id);
+    replaceExport(sessions, 'peekSession', id => registry.get(id));
     // The renewal leg connects to the same ingest but has no first segment by its deadline: the resolve gives it up.
-    strategy.resolve = async (opts) => {
+    replaceExport(strategy, 'resolve', async (opts) => {
         if (opts.sessionOptions?.relayTimeline) { started.push({ provider: opts.providerId, renewal: true }); throw renewalError(); }
         return resolveAfter(opts, resolve);
-    };
+    });
     const notes = [];
     const note = r.note.bind(r); r.note = (code, ...rest) => { notes.push(code); return note(code, ...rest); };
-    try { await silently(() => r.switchOver('reconnected; renewing its timeline', 'reconnected', pin)); } finally { strategy.resolve = resolve; sessions.peekSession = peek; }
+    try { await silently(() => r.switchOver('reconnected; renewing its timeline', 'reconnected', pin)); } finally { replaceExport(strategy, 'resolve', resolve); replaceExport(sessions, 'peekSession', peek); }
     return { r, s, pin, notes };
 }
 
@@ -1014,7 +1016,7 @@ test('#4: a renewal whose new leg never produces a playlist falls back to the or
 
 test('#4: with no backup, a failed renewal continues on the same provider without renewal', async () => {
     const plan = routing.plan;
-    routing.plan = async () => ({ candidates: [], primaryKey: 'k', channelName: 'Fox Footy' });
+    replaceExport(routing, 'plan', async () => ({ candidates: [], primaryKey: 'k', channelName: 'Fox Footy' }));
     try {
         const { r, notes } = await renewalThatNeverPlays({ resolveAfter: (opts, resolve) => resolve(opts) });
         assert.equal(r.closed, false);
@@ -1022,13 +1024,13 @@ test('#4: with no backup, a failed renewal continues on the same provider withou
         assert.equal(r.active.session.options.relayTimeline, false, 'the same feed, without renewal');
         assert.ok(notes.includes('renewal-primary-fallback'), notes.join());
         await silently(() => r.close('test over'));
-    } finally { routing.plan = plan; }
+    } finally { replaceExport(routing, 'plan', plan); }
 });
 
 test('#4: a ready standby takes over from a failed renewal', async () => {
     const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
-    coordinator.samePool = (a, b) => a === b;
-    coordinator.hasFreeConnection = () => true;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', () => true);
     const s = fakeSession(); write(s, 0, 2);
     s.stop = async () => { s.stopRequested = true; s.status = 'stopped'; };
     const r = relay.adopt(s, ctx({ settings: { ...withStandby, sharedIngestEnabled: true } }));
@@ -1037,14 +1039,14 @@ test('#4: a ready standby takes over from a failed renewal', async () => {
     const backup = fakeSession({ providerId: 2, standby: true, owner: 'standby:test' }); write(backup, 0, 2);
     r.standby = r.addLeg(backup, B); r.standby.tail = [{ seq: 1 }, { seq: 2 }]; r.standby.lastSegAt = Date.now();
     const resolve = strategy.resolve; const peek = sessions.peekSession;
-    sessions.peekSession = id => registry.get(id);
-    strategy.resolve = async () => { throw new Error('FFmpeg ended before producing a playlist'); };
+    replaceExport(sessions, 'peekSession', id => registry.get(id));
+    replaceExport(strategy, 'resolve', async () => { throw new Error('FFmpeg ended before producing a playlist'); });
     try {
         await silently(() => r.switchOver('reconnected', 'reconnected', { endReason: null, ingest: { key: 'k-a', state: 'live', reconnectedAt: Date.now() - 10000 }, leave() {} }));
         assert.equal(r.closed, false);
         assert.equal(r.active.session, backup, 'the standby is promoted');
         assert.equal(r.renewalBlocked, true);
-    } finally { strategy.resolve = resolve; sessions.peekSession = peek; coordinator.samePool = samePool; coordinator.hasFreeConnection = free; await silently(() => r.close('test over')); }
+    } finally { replaceExport(strategy, 'resolve', resolve); replaceExport(sessions, 'peekSession', peek); replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free); await silently(() => r.close('test over')); }
 });
 
 test('#4: a renewal whose feed never settles (the renewal deadline) falls back too', async () => {
@@ -1102,10 +1104,10 @@ function atLimitPlay({ register, extraSetup = null }) {
     const r = relay.adopt(front, ctx({ settings }));
     clearInterval(r.timer);
     const verdicts = []; const admit = coordinator.admitViewer;
-    coordinator.admitViewer = async (opts) => { const v = await admit(opts); verdicts.push({ joining: v.joining === true, lease: !!v.lease, release: (v.release || []).map(x => x.stream.id), sacrificed: v.sacrificed || [] }); return v; };
-    const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+    replaceExport(coordinator, 'admitViewer', async (opts) => { const v = await admit(opts); verdicts.push({ joining: v.joining === true, lease: !!v.lease, release: (v.release || []).map(x => x.stream.id), sacrificed: v.sacrificed || [] }); return v; });
+    const peek = sessions.peekSession; replaceExport(sessions, 'peekSession', id => registry.get(id));
     const notes = []; const note = r.note.bind(r); r.note = (code, ...rest) => { notes.push(code); return note(code, ...rest); };
-    const restore = () => { coordinator.admitViewer = admit; sessions.peekSession = peek; };
+    const restore = () => { replaceExport(coordinator, 'admitViewer', admit); replaceExport(sessions, 'peekSession', peek); };
     return { r, front, live, verdicts, notes, restore, async renew() {
         await r.ingest();
         front.emit('timeline-restart', { feed: front.feed });
@@ -1129,11 +1131,11 @@ test('0924: at the limit (1) a renewal joins the pinned connection: no lease, no
 
 test('0924: at the limit (1) a renewal that would need its own connection is not started; the other viewer keeps it, the play recovers as usual', async () => {
     const plan = routing.plan;
-    routing.plan = async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' });
+    replaceExport(routing, 'plan', async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' }));
     let kitchen;
     const play = atLimitPlay({ register: false, extraSetup: () => { kitchen = fakeSession({ owner: 'device:kitchen' }); write(kitchen, 0, 2); } });
     const renewalStarts = []; const resolve = strategy.resolve;
-    strategy.resolve = async (opts) => { if (opts.sessionOptions?.relayTimeline) renewalStarts.push(opts.providerId); return resolve(opts); };
+    replaceExport(strategy, 'resolve', async (opts) => { if (opts.sessionOptions?.relayTimeline) renewalStarts.push(opts.providerId); return resolve(opts); });
     try {
         await silently(() => play.renew());
         assert.deepEqual(renewalStarts, [], 'no renewal leg was started');
@@ -1144,13 +1146,13 @@ test('0924: at the limit (1) a renewal that would need its own connection is not
         assert.equal(play.r.closed, true, 'with nothing free, the ordinary path ends the play, as a stall would');
         assert.equal(play.r.lastReason.code, 'no-candidate');
         assert.equal(coordinator.listLeases().filter(l => l.purpose === 'viewer').length, 0);
-    } finally { play.restore(); strategy.resolve = resolve; routing.plan = plan; registry.delete(kitchen.id); }
+    } finally { play.restore(); replaceExport(strategy, 'resolve', resolve); replaceExport(routing, 'plan', plan); registry.delete(kitchen.id); }
 });
 
 // ---- 0905: Codex review of 0904 ---------------------------------------------------------------------------------------
 
 test('0905: a renewal that times out for the provider\'s reason quarantines its channel only; the provider-wide breaker never hears of it', async () => {
-    routing.noteFailure = real.noteFailure; // the real accounting: quarantine plus the breaker
+    replaceExport(routing, 'noteFailure', real.noteFailure); // the real accounting: quarantine plus the breaker
     try {
         for (const key of ['ch-1', 'ch-2']) {
             const candidate = { ...A, channelKey: key, url: `http://a.invalid/${key}.ts` };
@@ -1161,20 +1163,20 @@ test('0905: a renewal that times out for the provider\'s reason quarantines its 
         }
         assert.equal(routing.providerState(1), 'up', 'two failed renewals on two channels do not mark the provider down');
         assert.equal(routing.isQuarantined(1, 'k'), false, 'an unrelated channel still uses the provider');
-    } finally { routing.noteFailure = (candidate) => { quarantined.push(candidate.providerName); }; routing.reset(); }
+    } finally { replaceExport(routing, 'noteFailure', (candidate) => { quarantined.push(candidate.providerName); }); routing.reset(); }
 });
 
 test('0905: the failed feed is tried once, last, even when the plan puts the quarantined primary back', async () => {
     const plan = routing.plan;
     // Production-shaped: with nothing else left, plan() returns the primary although it is quarantined.
-    routing.plan = async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' });
+    replaceExport(routing, 'plan', async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' }));
     try {
         // The feed still cannot start (a full start deadline each time on a real provider).
         const { r } = await renewalThatNeverPlays({ resolveAfter: (opts) => { started.push({ provider: opts.providerId }); throw new Error('no playlist'); } });
         assert.equal(started.filter(x => x.provider === 1 && !x.renewal).length, 1, 'one start on the failed feed, not two');
         assert.equal(r.closed, true);
         assert.equal(r.lastReason.code, 'no-candidate');
-    } finally { routing.plan = plan; }
+    } finally { replaceExport(routing, 'plan', plan); }
 });
 
 
@@ -1183,8 +1185,8 @@ test('0905: the failed feed is tried once, last, even when the plan puts the qua
 
 test('0907: renewal off, two tabs of one login in one pool, a stall with a ready standby: the standby is promoted (as at 0903)', async () => {
     const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
-    coordinator.samePool = (a, b) => a === b;
-    coordinator.hasFreeConnection = () => true;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', () => true);
     coordinator._leases.clear();
     try {
         const settings = { maxProviderStreams: 5, relayEnabled: true, standbyEnabled: true }; // renewal off (the default)
@@ -1202,7 +1204,7 @@ test('0907: renewal off, two tabs of one login in one pool, a stall with a ready
         assert.equal(r.active.session, backup, 'the standby is promoted');
         assert.equal(registry.has(otherTab.id), true, 'the other tab is untouched');
         await silently(() => r.close('test over'));
-    } finally { coordinator.samePool = samePool; coordinator.hasFreeConnection = free; }
+    } finally { replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free); }
 });
 
 // The known limitation (docs/architecture/playback.md): a failed renewal's fallback has only the cold start's own
@@ -1230,9 +1232,9 @@ async function renewal({ owner = 'device:tv', settings = shared(ctx().settings),
     await r.ingest();
     const pin = { endReason: null, ingest: feed, left: 0, leave() { this.left++; } };
     const peek = sessions.peekSession;
-    sessions.peekSession = id => registry.get(id);
+    replaceExport(sessions, 'peekSession', id => registry.get(id));
     const resolve = strategy.resolve;
-    strategy.resolve = async (opts) => { if (opts.sessionOptions?.relayTimeline) started.push({ provider: opts.providerId, renewal: true, joinOnly: opts.ingestSource?.joinOnly ?? null }); return resolve(opts); };
+    replaceExport(strategy, 'resolve', async (opts) => { if (opts.sessionOptions?.relayTimeline) started.push({ provider: opts.providerId, renewal: true, joinOnly: opts.ingestSource?.joinOnly ?? null }); return resolve(opts); });
     if (spy) { const cold = r.startCold.bind(r); r.startCold = async (...a) => { const out = await cold(...a); if (a[3]) spy(out); return out; }; }
     const notes = [];
     const note = r.note.bind(r); r.note = (code, ...rest) => { notes.push(code); return note(code, ...rest); };
@@ -1242,7 +1244,7 @@ async function renewal({ owner = 'device:tv', settings = shared(ctx().settings),
             if (during) { await new Promise(res => setTimeout(res, 20)); await during(r); feed.reconnectedAt = Date.now() - 10000; }
             await going;
         });
-    } finally { strategy.resolve = resolve; sessions.peekSession = peek; }
+    } finally { replaceExport(strategy, 'resolve', resolve); replaceExport(sessions, 'peekSession', peek); }
     return { r, s, pin, notes };
 }
 
@@ -1333,8 +1335,8 @@ test('0909 (#371): a newer play of the same login while the renewal settles stil
 /** A renewal on A with a ready standby on B; `onStart(pin, opts)` runs inside the renewal's start (its first playlist pending). */
 async function renewalWithStandby({ owner = 'device:tv', onStart }) {
     const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
-    coordinator.samePool = (a, b) => a === b;
-    coordinator.hasFreeConnection = () => true;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', () => true);
     const s = fakeSession({ owner }); write(s, 0, 2);
     s.stop = async () => { s.stopRequested = true; s.status = 'stopped'; };
     const r = relay.adopt(s, ctx({ settings: shared(withStandby), owner }));
@@ -1344,18 +1346,18 @@ async function renewalWithStandby({ owner = 'device:tv', onStart }) {
     r.standby = r.addLeg(backup, B); r.standby.tail = [{ seq: 1 }, { seq: 2 }]; r.standby.lastSegAt = Date.now();
     const feed = heldFeed();
     const pin = { endReason: null, ingest: feed, left: 0, leave() { this.left++; } };
-    const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+    const peek = sessions.peekSession; replaceExport(sessions, 'peekSession', id => registry.get(id));
     const resolve = strategy.resolve;
     const renewalLegs = [];
-    strategy.resolve = async (opts) => {
+    replaceExport(strategy, 'resolve', async (opts) => {
         const out = await resolve(opts);
         if (opts.sessionOptions?.relayTimeline) { renewalLegs.push(out.sessionId); await onStart(pin, feed); }
         return out;
-    };
+    });
     const notes = [];
     const note = r.note.bind(r); r.note = (code, ...rest) => { notes.push(code); return note(code, ...rest); };
     try { await silently(() => r.switchOver('reconnected; renewing its timeline', 'reconnected', pin)); } finally {
-        strategy.resolve = resolve; sessions.peekSession = peek; coordinator.samePool = samePool; coordinator.hasFreeConnection = free;
+        replaceExport(strategy, 'resolve', resolve); replaceExport(sessions, 'peekSession', peek); replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free);
     }
     return { r, backup, notes, renewalLegs };
 }
@@ -1406,7 +1408,7 @@ test('0909 (#371, Codex): a newer play arriving while the renewal\'s first playl
 
 test('#371: the pin\'s feed lost for the provider\'s reason during a renewal, no standby and no backup: one fresh try at the same provider', async () => {
     const plan = routing.plan;
-    routing.plan = async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' }); // no backup at all
+    replaceExport(routing, 'plan', async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' })); // no backup at all
     const feed = heldFeed();
     const s = fakeSession(); write(s, 0, 2);
     s.stop = async () => { s.stopRequested = true; s.status = 'stopped'; };
@@ -1414,10 +1416,10 @@ test('#371: the pin\'s feed lost for the provider\'s reason during a renewal, no
     clearInterval(r.timer);
     await r.ingest();
     const pin = { endReason: null, ingest: feed, left: 0, leave() { this.left++; } };
-    const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+    const peek = sessions.peekSession; replaceExport(sessions, 'peekSession', id => registry.get(id));
     const resolve = strategy.resolve;
     const renewalLegs = [], fresh = [];
-    strategy.resolve = async (opts) => {
+    replaceExport(strategy, 'resolve', async (opts) => {
         const out = await resolve(opts);
         if (opts.sessionOptions?.relayTimeline) {
             renewalLegs.push(out.sessionId);
@@ -1426,7 +1428,7 @@ test('#371: the pin\'s feed lost for the provider\'s reason during a renewal, no
             pin.endReason = { reason: 'upstream-lost', providerReason: true };
         } else fresh.push({ provider: opts.providerId, joinOnly: opts.ingestSource?.joinOnly ?? null });
         return out;
-    };
+    });
     const notes = [];
     const note = r.note.bind(r); r.note = (code, ...rest) => { notes.push(code); return note(code, ...rest); };
     try {
@@ -1439,14 +1441,14 @@ test('#371: the pin\'s feed lost for the provider\'s reason during a renewal, no
         assert.equal(registry.has(renewalLegs[0]), false, 'the renewal\'s own leg is retired');
         assert.equal(interruptions.summary().recent[0].reason, 'renewal-failed', 'the loss is counted');
     } finally {
-        strategy.resolve = resolve; sessions.peekSession = peek; routing.plan = plan;
+        replaceExport(strategy, 'resolve', resolve); replaceExport(sessions, 'peekSession', peek); replaceExport(routing, 'plan', plan);
         await silently(() => r.close('test over'));
     }
 });
 
 test('#371: the pin released (not the provider) during a renewal with no backup still ends the play, with no fresh try', async () => {
     const plan = routing.plan;
-    routing.plan = async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' });
+    replaceExport(routing, 'plan', async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' }));
     const feed = heldFeed();
     const s = fakeSession(); write(s, 0, 2);
     s.stop = async () => { s.stopRequested = true; s.status = 'stopped'; };
@@ -1454,23 +1456,23 @@ test('#371: the pin released (not the provider) during a renewal with no backup 
     clearInterval(r.timer);
     await r.ingest();
     const pin = { endReason: null, ingest: feed, left: 0, leave() { this.left++; } };
-    const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+    const peek = sessions.peekSession; replaceExport(sessions, 'peekSession', id => registry.get(id));
     const resolve = strategy.resolve;
     const fresh = [];
-    strategy.resolve = async (opts) => {
+    replaceExport(strategy, 'resolve', async (opts) => {
         const out = await resolve(opts);
         if (opts.sessionOptions?.relayTimeline) {
             feed.closed = true; ingestMod._registry.delete(feed.key);
             pin.endReason = { reason: 'closed', providerReason: false };
         } else fresh.push(opts.providerId);
         return out;
-    };
+    });
     try {
         await silently(() => r.switchOver('reconnected; renewing its timeline', 'reconnected', pin));
         assert.equal(r.closed, true);
         assert.equal(r.failed, false, 'quietly');
         assert.deepEqual(fresh, [], 'nothing started');
-    } finally { strategy.resolve = resolve; sessions.peekSession = peek; routing.plan = plan; }
+    } finally { replaceExport(strategy, 'resolve', resolve); replaceExport(sessions, 'peekSession', peek); replaceExport(routing, 'plan', plan); }
 });
 
 test('#371: two tabs of one login renewing together on their shared feed both keep playing', async () => {
@@ -1485,18 +1487,18 @@ test('#371: two tabs of one login renewing together on their shared feed both ke
         await r.ingest();
         tabs.push({ r, pin: { endReason: null, ingest: feed, left: 0, leave() { this.left++; } } });
     }
-    const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+    const peek = sessions.peekSession; replaceExport(sessions, 'peekSession', id => registry.get(id));
     const resolve = strategy.resolve;
     // Each renewal's session exists (registered, its first playlist pending) before either's start returns.
     let made = 0, release;
     const both = new Promise(res => { release = res; });
-    strategy.resolve = async (opts) => {
+    replaceExport(strategy, 'resolve', async (opts) => {
         const s = fakeSession({ owner: opts.owner, providerId: opts.providerId }); write(s, 0, 1);
         Object.assign(s.options, opts.sessionOptions || {});
         if (++made === 2) release();
         await both;
         return { strategy: 'transcode', sessionId: s.id };
-    };
+    });
     try {
         const fallback = setTimeout(() => release(), 500); // on 0909 the second tab never gets that far
         await silently(() => Promise.all(tabs.map(({ r, pin }) => r.switchOver('reconnected; renewing its timeline', 'reconnected', pin))));
@@ -1506,7 +1508,7 @@ test('#371: two tabs of one login renewing together on their shared feed both ke
             assert.equal(r.switches, 1, `tab ${i + 1} renewed`);
         }
     } finally {
-        strategy.resolve = resolve; sessions.peekSession = peek;
+        replaceExport(strategy, 'resolve', resolve); replaceExport(sessions, 'peekSession', peek);
         for (const { r } of tabs) await silently(() => r.close('test over'));
     }
 });
@@ -1516,7 +1518,7 @@ test('#371 (Codex, 0911): an older tab of the same login does not stop the fresh
         coordinator._leases.clear();
         registry.clear(); started = [];
         const plan = routing.plan;
-        routing.plan = async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' });
+        replaceExport(routing, 'plan', async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' }));
         const olderTab = fakeSession({ owner: 'user:1', providerId: 1 }); write(olderTab, 0, 1);
         const feed = heldFeed();
         const s = fakeSession({ owner: 'user:1' }); write(s, 0, 2);
@@ -1525,11 +1527,11 @@ test('#371 (Codex, 0911): an older tab of the same login does not stop the fresh
         clearInterval(r.timer);
         await r.ingest();
         const pin = { endReason: null, ingest: feed, left: 0, leave() { this.left++; } };
-        const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id);
+        const peek = sessions.peekSession; replaceExport(sessions, 'peekSession', id => registry.get(id));
         const resolve = strategy.resolve;
         const fresh = [];
         let made = null;
-        strategy.resolve = async (opts) => {
+        replaceExport(strategy, 'resolve', async (opts) => {
             const out = await resolve(opts);
             registry.get(out.sessionId).options.relay = opts.sessionOptions?.relay;
             if (opts.sessionOptions?.relayTimeline) {
@@ -1538,7 +1540,7 @@ test('#371 (Codex, 0911): an older tab of the same login does not stop the fresh
                 if (newer) { made = fakeSession({ owner: 'user:1', providerId: 2 }); write(made, 0, 1); }
             } else fresh.push(opts.providerId);
             return out;
-        };
+        });
         try {
             await silently(() => r.switchOver('reconnected; renewing its timeline', 'reconnected', pin));
             if (!newer) {
@@ -1553,7 +1555,7 @@ test('#371 (Codex, 0911): an older tab of the same login does not stop the fresh
             }
             assert.equal(registry.has(olderTab.id), true, 'the older tab is untouched');
         } finally {
-            strategy.resolve = resolve; sessions.peekSession = peek; routing.plan = plan;
+            replaceExport(strategy, 'resolve', resolve); replaceExport(sessions, 'peekSession', peek); replaceExport(routing, 'plan', plan);
             await silently(() => r.close('test over'));
         }
     }
@@ -1583,20 +1585,20 @@ test('#371 (Codex, 0912): a failed renewal\'s fresh try does not replace an olde
         const ids = db.sources.listParsed().map(x => Number(x.id));
         const primaryId = ids[0], backupId = ids[1];
         const P = { ...A, providerId: primaryId };
-        routing.plan = async () => ({ candidates: [P], primaryKey: 'k', channelName: 'Fox Footy' });
+        replaceExport(routing, 'plan', async () => ({ candidates: [P], primaryKey: 'k', channelName: 'Fox Footy' }));
         assert.notEqual(coordinator.poolOf(backupId), coordinator.poolOf(primaryId), 'two pools');
         // The older tab plays on the backup's pool; the primary has spare capacity (limit 5).
         const olderTab = fakeSession({ owner: 'user:1', providerId: backupId }); write(olderTab, 0, 1);
         const { r, pin, feed, go } = await failedRenewal({});
-        sessions.peekSession = id => registry.get(id);
-        strategy.resolve = async (opts) => {
+        replaceExport(sessions, 'peekSession', id => registry.get(id));
+        replaceExport(strategy, 'resolve', async (opts) => {
             const out = await resolve(opts);
             if (opts.sessionOptions?.relayTimeline) {
                 feed.closed = true; ingestMod._registry.delete(feed.key);
                 pin.endReason = { reason: 'upstream-lost', providerReason: true };
             }
             return out;
-        };
+        });
         try {
             await silently(go);
             assert.equal(r.closed, false, 'the play goes on');
@@ -1604,7 +1606,7 @@ test('#371 (Codex, 0912): a failed renewal\'s fresh try does not replace an olde
             assert.equal(olderTab.stopRequested, undefined);
         } finally { await silently(() => r.close('test over')); }
     } finally {
-        routing.plan = plan; sessions.peekSession = peek; strategy.resolve = resolve;
+        replaceExport(routing, 'plan', plan); replaceExport(sessions, 'peekSession', peek); replaceExport(strategy, 'resolve', resolve);
         for (const m of made) await db.sources.delete(m.id);
     }
 });
@@ -1614,17 +1616,17 @@ test('#371 (Codex, 0912): two tabs\' overlapping recoveries: one still probing i
         coordinator._leases.clear();
         registry.clear(); started = [];
         const plan = routing.plan, peek = sessions.peekSession, resolve = strategy.resolve;
-        routing.plan = async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' });
+        replaceExport(routing, 'plan', async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' }));
         const one = await failedRenewal({});
         const two = await failedRenewal({});
         // Both pins on the one feed: the same feed both tabs' renewals hold.
         two.pin.ingest = one.feed; ingestMod._registry.set(one.feed.key, one.feed);
-        sessions.peekSession = id => registry.get(id);
+        replaceExport(sessions, 'peekSession', id => registry.get(id));
         let renewals = 0, freshOne = null, release;
         const held = new Promise(res => { release = res; });
         let extra = null, releaseRenewal;
         const renewing = new Promise(res => { releaseRenewal = res; });
-        strategy.resolve = async (opts) => {
+        replaceExport(strategy, 'resolve', async (opts) => {
             const relayed = async () => { const out = await resolve(opts); registry.get(out.sessionId).options.relay = opts.sessionOptions?.relay; return out; };
             if (opts.sessionOptions?.relayTimeline) {
                 const out = await relayed();
@@ -1643,7 +1645,7 @@ test('#371 (Codex, 0912): two tabs\' overlapping recoveries: one still probing i
                 await held;
             } else release();
             return relayed();
-        };
+        });
         const fallback = setTimeout(() => { release(); releaseRenewal(); }, 1500);
         try {
             // Both renewals in flight before either fails, so both snapshots hold both tabs.
@@ -1658,7 +1660,7 @@ test('#371 (Codex, 0912): two tabs\' overlapping recoveries: one still probing i
             }
         } finally {
             clearTimeout(fallback);
-            strategy.resolve = resolve; sessions.peekSession = peek; routing.plan = plan;
+            replaceExport(strategy, 'resolve', resolve); replaceExport(sessions, 'peekSession', peek); replaceExport(routing, 'plan', plan);
             if (extra) coordinator.releaseUnbound(extra);
             await silently(() => Promise.all([one.r.close('test over'), two.r.close('test over')]));
         }
@@ -1697,7 +1699,7 @@ test('#371 (Codex, 0913): a tab probing when the renewal began, bound since on a
     try {
         const [primaryId, backupId] = db.sources.listParsed().map(x => Number(x.id));
         const P = { ...A, providerId: primaryId };
-        const peek = sessions.peekSession; sessions.peekSession = id => registry.get(id) || null;
+        const peek = sessions.peekSession; replaceExport(sessions, 'peekSession', id => registry.get(id) || null);
         const r = recovering();
         const lease = coordinator.takeLease(backupId, 'viewer', { owner: 'user:1' });
         const known = { plays: new Set([r.id]), leases: new Set([lease.id]) }; // probing at the snapshot
@@ -1707,7 +1709,7 @@ test('#371 (Codex, 0913): a tab probing when the renewal began, bound since on a
             const next = await silently(() => r.startCold([P], null, null, false, { known }));
             assert.ok(next, 'the recovery is admitted (spare capacity)');
             assert.equal(registry.has(tab.id), true, 'the tab on the other provider is not replaced (22394bf: released)');
-        } finally { sessions.peekSession = peek; await silently(() => r.close('test over')); }
+        } finally { replaceExport(sessions, 'peekSession', peek); await silently(() => r.close('test over')); }
     } finally { for (const m of made) await db.sources.delete(m.id); }
 });
 
@@ -1722,4 +1724,49 @@ test('#371 (Codex, 0914): another tab\'s recovery already probing when the snaps
         assert.equal(coordinator.leaseAlive(other), true, 'its reservation is kept (1de540a: reclaimed as a replacement)');
         assert.equal(next, null, 'no free slot: this recovery is not admitted');
     } finally { coordinator.releaseUnbound(other); await silently(() => r.close('test over')); }
+});
+
+// ---- the provider's placeholder is never joined on (#332, #348) ----
+
+/** Every start's request, kept beside what the stand-in does with it. */
+function keepRequests() {
+    const asked = [], start = strategy.resolve;
+    replaceExport(strategy, 'resolve', async (opts) => { asked.push(opts); return start(opts); });
+    return asked;
+}
+
+test('a takeover passes over a provider found sending its placeholder a moment ago', async () => {
+    const C3 = { providerId: 3, providerName: 'Third', role: 'backup', via: 'backup', url: 'http://c.invalid/3.ts', channelKey: '3' };
+    const asked = keepRequests();
+    const s = fakeSession(); write(s, 0, 2);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    clearInterval(r.timer);
+    routing.notePlaceholder(B.providerId, B.channelKey);
+    const leg = await silently(() => r.startCold([B, C3], s.id));
+    assert.deepEqual(asked.map(x => x.providerId), [3], 'the placeholder\'s provider was not asked');
+    assert.equal(leg.candidate.providerId, 3);
+    assert.equal(asked[0].liveChannel, C3, 'a placeholder file there would be refused too');
+    await silently(() => r.close('test over'));
+});
+
+test('a standby is never started on a provider found sending its placeholder, nor on its placeholder file', async () => {
+    const samePool = coordinator.samePool;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    const asked = keepRequests();
+    try {
+        const s = fakeSession(); write(s, 0, 2);
+        const r = await silently(() => relay.adopt(s, ctx({ settings: withStandby })));
+        clearInterval(r.timer);
+        // The plan gives a held-back provider when nothing else is left.
+        replaceExport(routing, 'plan', async () => ({ candidates: [B], primaryKey: 'k', channelName: 'Fox Footy' }));
+        routing.notePlaceholder(B.providerId, B.channelKey);
+        await silently(() => r.startStandby());
+        assert.equal(asked.length, 0);
+        assert.equal(r.standby, null);
+        routing.reset();
+        await silently(() => r.startStandby());
+        assert.equal(asked.length, 1, 'no longer the placeholder: it starts');
+        assert.equal(asked[0].liveChannel, B);
+        await silently(() => r.close('test over'));
+    } finally { replaceExport(coordinator, 'samePool', samePool); }
 });

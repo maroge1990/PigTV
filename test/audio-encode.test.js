@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,9 +13,9 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const { TranscodeSession } = transcodeSession;
 const db = load('db');
 
@@ -42,7 +43,7 @@ async function resolveSession(url, extra = {}) {
     seedProbe(url);
     const real = transcodeSession.createSession;
     const seen = {};
-    transcodeSession.createSession = async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     const realLog = console.log;
     console.log = () => {};
     try {
@@ -50,7 +51,7 @@ async function resolveSession(url, extra = {}) {
         return { decision, options: seen.options };
     } finally {
         console.log = realLog;
-        transcodeSession.createSession = real;
+        replaceExport(transcodeSession, 'createSession', real);
     }
 }
 

@@ -42,7 +42,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/info', load('routes/info'));
-    app.use('/api/transcode', auth.streamAuth, load('routes/transcode'));
+    app.use('/api/transcode', auth.streamAuth, load('routes/transcode.mts').default);
     app.use('/api/recordings', load('routes/recordings'));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -50,7 +50,7 @@ before(async () => {
 });
 
 after(async () => {
-    const transcodeSession = load('services/transcodeSession');
+    const transcodeSession = load('services/transcodeSession.mts');
     for (const s of transcodeSession.getAllSessions()) await transcodeSession.removeSession(s.id).catch(() => {});
     server?.closeAllConnections?.();
     server?.close();
@@ -112,7 +112,7 @@ test('(c) the EPG parser loses nothing under bursty input: split chunks, a slow 
 });
 
 test('(c) an ffmpeg-written fMP4 playlist carries the token onto init.mp4 and every .m4s, and they play with it', async () => {
-    const transcodeSession = load('services/transcodeSession');
+    const transcodeSession = load('services/transcodeSession.mts');
     const session = await transcodeSession.createSession('http://provider.invalid/live/u/p/1.ts', {
         ffmpegPath: process.execPath, owner: 'user:1', live: true, videoMode: 'copy', segmentType: 'fmp4',
         stallMs: 60000, startupMs: 60000

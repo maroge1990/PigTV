@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createStallWatchdog } = require('../server/services/stallWatchdog');
+const { createStallWatchdog } = require('../server/services/stallWatchdog.mts');
 
 // Mocked clock (node:test mock.timers: setInterval and Date). The behaviour under test is "decides
 // after N ms of silence", which the virtual clock states exactly; no wall time passes. The decision is
@@ -110,7 +110,7 @@ test('stop() cancels a pending decision, and onStall fires only once', async () 
 // The session writes into <cwd>/transcode-cache; keep that out of the repo.
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-stall-'));
 process.chdir(scratch);
-const transcodeSession = require('../server/services/transcodeSession');
+const transcodeSession = require('../server/services/transcodeSession.mts');
 
 const SILENT = 'setInterval(() => {}, 1000)';
 const PRODUCING = "const fs = require('fs'); setInterval(() => fs.writeFileSync('seg0000.ts', String(Date.now())), 40)";

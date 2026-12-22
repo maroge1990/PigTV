@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -17,9 +18,9 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult, classifyVideoRange } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult, classifyVideoRange } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const db = load('db');
 
 after(() => {
@@ -67,13 +68,13 @@ async function resolveWith(video, url, capabilities = APPLE) {
 
     const real = transcodeSession.createSession;
     const seen = {};
-    transcodeSession.createSession = async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     const lines = [];
     const realLog = console.log;
     console.log = (...a) => { lines.push(a.join(' ')); };
     let decision;
     try { decision = await strategy.resolve({ url, capabilities, settings: SETTINGS }); }
-    finally { console.log = realLog; transcodeSession.createSession = real; }
+    finally { console.log = realLog; replaceExport(transcodeSession, 'createSession', real); }
     return { decision, options: seen.options, line: lines.find(l => l.includes('resolve timing')) };
 }
 
@@ -110,7 +111,7 @@ test('only an HDR session has a master playlist, and it carries the stream token
         assert.equal(sdr.getMasterPlaylist(), null);
 
         // The route: served before the segment route's allow-list could 404 it, with ?token= on the variant.
-        const router = load('routes/transcode');
+        const router = load('routes/transcode.mts').default;
         const layer = router.stack.find(l => l.route && l.route.path === '/:sessionId/master.m3u8');
         assert.ok(layer, 'GET /:sessionId/master.m3u8 exists');
         const segIdx = router.stack.findIndex(l => l.route && l.route.path === '/:sessionId/:segment');

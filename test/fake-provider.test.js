@@ -30,11 +30,11 @@ const xtreamApi = load('services/xtreamApi.mts');
 const m3uParser = load('services/m3uParser.mts');
 const epgParser = load('services/epgParser.mts');
 const providerAccounts = load('services/providerAccounts');
-const providerRouting = load('services/providerRouting');
+const providerRouting = load('services/providerRouting.mts');
 const sportsEvents = load('services/sportsEvents.mts');
 const { providerStreamId } = load('services/stableIds.mts');
-const { probeStream, analyzeProbeResult } = load('services/streamProbe');
-const { adtsObjectType } = load('services/adtsProfile');
+const { probeStream, analyzeProbeResult } = load('services/streamProbe.mts');
+const { adtsObjectType } = load('services/adtsProfile.mts');
 sportsEvents._buildInline(true);
 
 const { createFakeProvider } = require('../scripts/fake-provider');

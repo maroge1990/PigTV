@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -15,7 +16,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const engine = load('services/recordingEngine');
 const { scheduled, initSchema } = load('db/recordingsDb');
 initSchema(); // the engine does this in init(), which a test has no reason to run
-const coordinator = load('services/streamCoordinator');
+const coordinator = load('services/streamCoordinator.mts');
 
 after(() => {
     process.chdir(os.tmpdir());
@@ -68,7 +69,7 @@ test('cancelling withdraws the prompt that asks the viewer to stop watching', as
     // no longer exists (the client polls for exactly this prompt).
     const cleared = [];
     const realClear = coordinator.clearPrompt;
-    coordinator.clearPrompt = (id) => { cleared.push(Number(id)); return realClear(id); };
+    replaceExport(coordinator, 'clearPrompt', (id) => { cleared.push(Number(id)); return realClear(id); });
     try {
         const waiting = await schedule();
         scheduled.setStatus(waiting.id, 'waiting');
@@ -79,7 +80,7 @@ test('cancelling withdraws the prompt that asks the viewer to stop watching', as
         scheduled.setStatus(finished.id, 'completed');
         await engine.cancelScheduled(finished.id);
         assert.deepEqual(cleared, [waiting.id], 'nothing to withdraw for one that was already over');
-    } finally { coordinator.clearPrompt = realClear; }
+    } finally { replaceExport(coordinator, 'clearPrompt', realClear); }
 });
 
 test('scheduling the same programme again returns the one that is waiting, not a duplicate', async () => {

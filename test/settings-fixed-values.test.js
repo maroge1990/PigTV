@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,9 +13,9 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const { TranscodeSession } = transcodeSession;
 const db = load('db');
 
@@ -61,10 +62,10 @@ test('the playback strategy hands the session none of the retired transcode sett
     probeCache.set(key, { result: analyzeProbeResult(raw, url, caps), timestamp: Date.now() });
     const real = transcodeSession.createSession;
     let seen = null;
-    transcodeSession.createSession = async (u, options) => { seen = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     try {
         await quietly(() => strategy.resolve({ url, capabilities: {}, settings: SETTINGS }));
-    } finally { transcodeSession.createSession = real; }
+    } finally { replaceExport(transcodeSession, 'createSession', real); }
     assert.ok(seen, 'an HLS session was asked for');
     for (const k of Object.keys(OLD_STORED)) assert.equal(k in seen, false, k);
 });
@@ -92,10 +93,10 @@ test('neither a stored upscaling switch nor an upscale request forces a re-encod
     probeCache.set(key, { result: analyzeProbeResult(raw, url, caps), timestamp: Date.now() });
     const real = transcodeSession.createSession;
     let seen = null;
-    transcodeSession.createSession = async (u, options) => { seen = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     try {
         const decision = await quietly(() => strategy.resolve({ url, capabilities: {}, settings: SETTINGS, upscale: true }));
         assert.equal(decision.videoMode, 'copy', 'the video is copied, not re-encoded');
-    } finally { transcodeSession.createSession = real; }
+    } finally { replaceExport(transcodeSession, 'createSession', real); }
     for (const k of ['upscaleEnabled', 'upscaleMethod', 'upscaleTarget']) assert.equal(k in seen, false, k);
 });

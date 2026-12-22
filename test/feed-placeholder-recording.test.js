@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -22,8 +23,8 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const engine = load('services/recordingEngine');
 engine._setPrepareQueue(false);
-const ingest = load('services/ingest');
-const routing = load('services/providerRouting');
+const ingest = load('services/ingest.mts');
+const routing = load('services/providerRouting.mts');
 const segments = load('services/recordingSegments');
 const { scheduled, recordings } = load('db/recordingsDb');
 const { stubNativeTools, drainSegmentQueue } = require('./helpers/fakeSegmentFfmpeg');
@@ -129,7 +130,7 @@ before(async () => {
     // Another listing of Sky Sports Main Event by the same provider (#332: a copy), which plays.
     item.run(`${A.id}:pos_3`, A.id, 'pos_3', 'Sky Sports Main Event FHD', 3, 'sme2', `${base}/live.ts`);
     item.run(`${A.id}:pos_4`, A.id, 'pos_4', 'Racing 400p', 4, 'low', `${base}/drops.ts`);
-    routing.plan = async () => plan();
+    replaceExport(routing, 'plan', async () => plan());
     await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5,
         maxProviderStreams: 1, sharedIngestEnabled: true });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: 'ffprobe' });
@@ -149,7 +150,7 @@ afterEach(async () => {
 });
 
 after(() => {
-    routing.plan = realPlan;
+    replaceExport(routing, 'plan', realPlan);
     server?.closeAllConnections?.(); server?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
     process.chdir(os.tmpdir());

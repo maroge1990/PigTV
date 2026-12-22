@@ -15,8 +15,8 @@ const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-joinsync-'));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
-const transcodeSession = require(path.join(sandbox, 'server/services/transcodeSession'));
-const ingest = require(path.join(sandbox, 'server/services/ingest'));
+const transcodeSession = require(path.join(sandbox, 'server/services/transcodeSession.mts'));
+const ingest = require(path.join(sandbox, 'server/services/ingest.mts'));
 const { pacedServer, copySessionArgs, runFed, firstSegmentStarts } = require('./helpers/ingestJoin');
 
 after(() => {

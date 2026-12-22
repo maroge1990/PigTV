@@ -28,17 +28,18 @@
  * "no profile".
  */
 
-const crypto = require('crypto');
-const { getDb } = require('../db/sqlite');
+import crypto from 'node:crypto';
+import { getDb } from '../db/sqlite.mts';
+import type { StreamInfo } from './streamProbe.mts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function maxAgeMs() {
-    const days = Number.parseFloat(process.env.PIGTV_PROFILE_MAX_AGE_DAYS);
+function maxAgeMs(): number {
+    const days = Number.parseFloat(process.env.PIGTV_PROFILE_MAX_AGE_DAYS!);
     return (Number.isFinite(days) && days > 0 ? days : 7) * DAY_MS;
 }
 
-function hashKey(key) {
+function hashKey(key: unknown): string {
     return crypto.createHash('sha256').update(String(key)).digest('hex');
 }
 
@@ -47,46 +48,46 @@ function hashKey(key) {
  * older than the limit, or profiles are off.
  * @returns {{info: object, probedAt: number, ageDays: number}|null}
  */
-function get(key, now = Date.now()) {
+function get(key: string, now = Date.now()): { info: StreamInfo; probedAt: number; ageDays: number } | null {
     try {
-        const row = getDb().prepare('SELECT info, probed_at FROM channel_profiles WHERE key = ?').get(hashKey(key));
+        const row = getDb().prepare<[string], { info: string; probed_at: number }>('SELECT info, probed_at FROM channel_profiles WHERE key = ?').get(hashKey(key));
         if (!row) return null;
         if (now - row.probed_at >= maxAgeMs()) return null;
         return { info: JSON.parse(row.info), probedAt: row.probed_at, ageDays: Math.floor((now - row.probed_at) / DAY_MS) };
-    } catch (err) {
+    } catch (err: any) {
         console.warn('[Profiles] Could not read a channel profile:', err.message);
         return null;
     }
 }
 
 /** A session played from this freshly probed analysis: keep it. */
-function save(key, info, probedAt, now = Date.now()) {
+function save(key: string, info: StreamInfo, probedAt: number, now = Date.now()): void {
     try {
         getDb().prepare(`
             INSERT INTO channel_profiles (key, info, probed_at, last_ok_at) VALUES (?, ?, ?, ?)
             ON CONFLICT(key) DO UPDATE SET info = excluded.info, probed_at = excluded.probed_at, last_ok_at = excluded.last_ok_at
         `).run(hashKey(key), JSON.stringify(info), probedAt, now);
-    } catch (err) {
+    } catch (err: any) {
         console.warn('[Profiles] Could not save a channel profile:', err.message);
     }
 }
 
 /** A session played from this profile again. */
-function markOk(key, now = Date.now()) {
+function markOk(key: string, now = Date.now()): void {
     try {
         getDb().prepare('UPDATE channel_profiles SET last_ok_at = ? WHERE key = ?').run(now, hashKey(key));
-    } catch (err) {
+    } catch (err: any) {
         console.warn('[Profiles] Could not update a channel profile:', err.message);
     }
 }
 
 /** A session started from this profile failed: probe afresh next time. */
-function remove(key) {
+function remove(key: string): void {
     try {
         getDb().prepare('DELETE FROM channel_profiles WHERE key = ?').run(hashKey(key));
-    } catch (err) {
+    } catch (err: any) {
         console.warn('[Profiles] Could not delete a channel profile:', err.message);
     }
 }
 
-module.exports = { maxAgeMs, get, save, markOk, remove, hashKey };
+export { maxAgeMs, get, save, markOk, remove, hashKey };

@@ -2,7 +2,7 @@
  * #324: a provider feed that sends the same clip again and again with fresh timestamps. FOX Footy on
  * Strong8K, 14 Nov 2026: every video packet's payload equalled the one exactly 1811 packets (36.22 s)
  * earlier, audio likewise every 1129 frames, while the timestamps rose smoothly - so the stall,
- * lag and timestamp checks all took it as healthy. Read on the provider's own bytes (ingest.js),
+ * lag and timestamp checks all took it as healthy. Read on the provider's own bytes (ingest.mts),
  * payload only: the timestamps a looping provider rewrites are never hashed.
  *
  *   - Each video access unit (PES) and each audio frame (ADTS, AC-3, E-AC-3; else the PES) is hashed
@@ -29,7 +29,6 @@
  * A new connection starts it afresh (`reset`): the 7 channels' reconnect resends ~19 s of old
  * content (playback.md), which must never be compared with what came before the cut.
  */
-'use strict';
 
 const TS_PACKET = 188;
 const SYNC = 0x47;
@@ -57,13 +56,14 @@ const CRC_TABLE = (() => {
     }
     return t;
 })();
-function crc32(buf) {
+function crc32(buf: Buffer): number {
     let c = 0xffffffff;
-    for (let i = 0; i < buf.length; i++) c = ((c << 8) ^ CRC_TABLE[((c >>> 24) ^ buf[i]) & 0xff]) >>> 0;
+    for (let i = 0; i < buf.length; i++) c = ((c << 8) ^ CRC_TABLE[((c >>> 24) ^ buf[i]!) & 0xff]!) >>> 0;
     return c >>> 0;
 }
-const VIDEO_TYPES = { 0x01: 'mpeg2', 0x02: 'mpeg2', 0x1b: 'h264', 0x24: 'hevc' };
-const { isKeyFrame } = require('./tsKeyframes');
+const VIDEO_TYPES: Record<number, VideoCodec> = { 0x01: 'mpeg2', 0x02: 'mpeg2', 0x1b: 'h264', 0x24: 'hevc' };
+import { isKeyFrame } from './tsKeyframes.mts';
+import type { VideoCodec } from './tsKeyframes.mts';
 
 const tuning = {
     minRunSec: 10,       // consecutive repeated media before a run is looked at
@@ -89,25 +89,25 @@ const AC3_WORDS = [
 ];
 
 /** The length of the audio frame starting at `at` in `b`, or 0 if none is recognised there. */
-function audioFrameLength(b, at, len = b.length) {
+function audioFrameLength(b: Buffer, at: number, len = b.length): number {
     if (at + 7 > len) return 0;
-    if (b[at] === 0xff && (b[at + 1] & 0xf6) === 0xf0) {                 // ADTS (AAC)
-        return ((b[at + 3] & 0x03) << 11) | (b[at + 4] << 3) | (b[at + 5] >> 5);
+    if (b[at] === 0xff && (b[at + 1]! & 0xf6) === 0xf0) {                 // ADTS (AAC)
+        return ((b[at + 3]! & 0x03) << 11) | (b[at + 4]! << 3) | (b[at + 5]! >> 5);
     }
     if (b[at] === 0x0b && b[at + 1] === 0x77) {
-        const bsid = b[at + 5] >> 3;
-        if (bsid > 10) return ((((b[at + 2] & 0x07) << 8) | b[at + 3]) + 1) * 2; // E-AC-3
-        const fscod = b[at + 4] >> 6;
-        const code = b[at + 4] & 0x3f;
+        const bsid = b[at + 5]! >> 3;
+        if (bsid > 10) return ((((b[at + 2]! & 0x07) << 8) | b[at + 3]!) + 1) * 2; // E-AC-3
+        const fscod = b[at + 4]! >> 6;
+        const code = b[at + 4]! & 0x3f;
         if (fscod > 2 || code > 37) return 0;
-        const words = AC3_WORDS[code >> 1][fscod];
+        const words = AC3_WORDS[code >> 1]![fscod]!;
         return 2 * (fscod === 1 ? words + (code & 1) : words);              // 44.1 kHz pads odd codes
     }
     return 0;
 }
 
 /** Seconds a run of this period must last before it is a loop: one period, and max(minRunSec, a quarter) more. */
-function requiredRun(period) {
+function requiredRun(period: number): number {
     return period + Math.max(tuning.minRunSec, tuning.beyondPeriod * period);
 }
 
@@ -115,16 +115,51 @@ function requiredRun(period) {
 // descriptor (DVB). Private data without one (subtitles, teletext) is not sound.
 const AUDIO_TYPES = new Set([0x03, 0x04, 0x0f, 0x11, 0x81, 0x87]);
 const AUDIO_DESCRIPTORS = new Set([0x6a, 0x7a, 0x7c]);
-function isAudioEntry(b, e, stop) {
-    if (AUDIO_TYPES.has(b[e])) return true;
+function isAudioEntry(b: Buffer, e: number, stop: number): boolean {
+    if (AUDIO_TYPES.has(b[e]!)) return true;
     if (b[e] !== 0x06) return false;
-    const end = Math.min(stop, e + 5 + (((b[e + 3] & 0x0f) << 8) | b[e + 4]));
-    for (let d = e + 5; d + 2 <= end; d += 2 + b[d + 1]) if (AUDIO_DESCRIPTORS.has(b[d])) return true;
+    const end = Math.min(stop, e + 5 + (((b[e + 3]! & 0x0f) << 8) | b[e + 4]!));
+    for (let d = e + 5; d + 2 <= end; d += 2 + b[d + 1]!) if (AUDIO_DESCRIPTORS.has(b[d]!)) return true;
     return false;
 }
 
+/** A run looked at once: what repeats, and whether it is a clip. */
+interface Judged {
+    period: number; distinct: number; keyframes: number; even: boolean; ok: boolean;
+    settled?: boolean; askAt?: number; lastLook?: number;
+}
+/** A loop, once found. */
+export interface LoopVerdict { periodSec: number; periodUnits: number; runSec: number; distinct: number; keyframes: number; audio: 'repeats' | 'silent' }
+
 class Track {
-    constructor(kind) {
+    declare kind: 'video' | 'audio';
+    declare cap: number;
+    declare keys: Float64Array;
+    declare times: Float64Array;
+    declare keyframe: Uint8Array;
+    declare last: Map<number, number>;
+    declare count: number;
+    declare period: number;
+    declare runStart: number;
+    declare runStartTime: number;
+    declare runStartSpan: number;
+    declare lastRaw: number | null;
+    declare wraps: number;
+    declare time: number;
+    declare pid: number | null;
+    declare open: boolean;
+    declare h1: number;
+    declare h2: number;
+    declare unitTime: number;
+    declare unitKey: boolean;
+    declare unitBytes: number;
+    declare unitLimit: number;
+    declare audio: Buffer | null;
+    declare audioLen: number;
+    declare dropped?: number;
+    declare judged?: Judged | null;
+
+    constructor(kind: 'video' | 'audio') {
         this.kind = kind;
         const n = tuning.capacity;
         this.cap = n;
@@ -152,7 +187,7 @@ class Track {
         this.audioLen = 0;
     }
 
-    timeOf(raw) {
+    timeOf(raw: number): number {
         if (this.lastRaw !== null) {
             const step = raw - this.lastRaw;
             if (step < -PTS_WRAP / 2) this.wraps++;
@@ -163,7 +198,7 @@ class Track {
     }
 
     /** A new unit; `limit` is the elementary-stream bytes its PES header declares (Infinity when unbounded). */
-    begin(time, key, limit = Infinity) {
+    begin(time: number, key: boolean, limit = Infinity): void {
         this.open = true;
         this.fresh();
         this.unitTime = time;
@@ -173,17 +208,17 @@ class Track {
         this.audioLen = 0;
     }
 
-    fresh() {
+    fresh(): void {
         this.h1 = 0x811c9dc5;
         this.h2 = 0x9747b28c;
     }
 
     /** Every STRIDE-th byte of b[from, to), where b[from] is the unit's byte number `off`. */
-    sample(b, from, to, off) {
+    sample(b: Buffer, from: number, to: number, off: number): void {
         let h1 = this.h1;
         let h2 = this.h2;
         for (let j = from + ((STRIDE - (off % STRIDE)) % STRIDE); j < to; j += STRIDE) {
-            const x = b[j];
+            const x = b[j]!;
             h1 = Math.imul(h1 ^ x, 0x01000193);
             h2 = Math.imul(h2 ^ x, 0x5bd1e995);
             h2 ^= h2 >>> 15;
@@ -192,11 +227,11 @@ class Track {
         this.h2 = h2;
     }
 
-    hash(b, from, to) {
+    hash(b: Buffer, from: number, to: number): void {
         let h1 = this.h1;
         let h2 = this.h2;
         for (let j = from; j < to; j++) {
-            const x = b[j];
+            const x = b[j]!;
             h1 = Math.imul(h1 ^ x, 0x01000193);
             h2 = Math.imul(h2 ^ x, 0x5bd1e995);
             h2 ^= h2 >>> 15;
@@ -210,7 +245,7 @@ class Track {
      * then every STRIDE-th byte, counted from the unit's start so the packet boundaries (which move
      * with the muxer's PCRs) do not matter; and its length.
      */
-    take(b, from, to) {
+    take(b: Buffer, from: number, to: number): void {
         if (!this.open || to <= from) return;
         if (this.kind === 'video') {
             const off = this.unitBytes;
@@ -243,11 +278,11 @@ class Track {
     }
 
     /** The unit read so far is complete: add it (audio: each frame in it, else the whole PES). */
-    end() {
+    end(): void {
         if (!this.open) return;
         this.open = false;
         if (this.kind === 'video') return this.add(this.h1, Math.imul(this.h2 ^ this.unitBytes, 0x5bd1e995), this.unitTime, this.unitKey);
-        const b = this.audio;
+        const b = this.audio!; // unread while audioLen is 0
         const len = this.audioLen;
         let at = 0;
         let frames = 0;
@@ -267,14 +302,14 @@ class Track {
         }
     }
 
-    at(i) { return i % this.cap; }
+    at(i: number): number { return i % this.cap; }
 
-    add(h1, h2, time, key) {
+    add(h1: number, h2: number, time: number, key: boolean): void {
         const hash = (h1 >>> 0) * 2097152 + (h2 >>> 11);
         const i = this.count++;
         const slot = i % this.cap;
         if (i >= this.cap) {
-            const old = this.keys[slot];
+            const old = this.keys[slot]!;
             if (this.last.get(old) === i - this.cap) this.last.delete(old);
         }
         this.keys[slot] = hash;
@@ -292,7 +327,7 @@ class Track {
             this.judged = null;
             const prev = this.last.get(hash);
             if (prev !== undefined) {
-                const span = time - this.times[prev % this.cap];
+                const span = time - this.times[prev % this.cap]!;
                 if (span >= tuning.minPeriodSec && span <= tuning.maxPeriodSec) { this.period = i - prev; this.runStartSpan = span; }
             }
         }
@@ -300,53 +335,71 @@ class Track {
     }
 
     /** Seconds of the current run, 0 when there is none. */
-    runSec() {
+    runSec(): number {
         if (!this.period) return 0;
         return this.time - this.runStartTime;
     }
 
     /** Seconds of one period, measured at the newest unit. */
-    periodSec() {
+    periodSec(): number {
         const i = this.count - 1;
-        return this.period ? this.time - this.times[(i - this.period) % this.cap] : 0;
+        return this.period ? this.time - this.times[(i - this.period) % this.cap]! : 0;
     }
 
     /** Share of distinct units among the newest `n`. */
-    distinct(n) {
+    distinct(n: number): number {
         const end = this.count;
         const from = Math.max(0, end - Math.min(n, this.cap));
         if (end <= from) return 1;
-        const seen = new Set();
+        const seen = new Set<number | undefined>();
         for (let i = from; i < end; i++) seen.add(this.keys[i % this.cap]);
         return seen.size / (end - from);
     }
 
-    keyframesIn(n) {
+    keyframesIn(n: number): number {
         let k = 0;
-        for (let i = Math.max(0, this.count - n); i < this.count; i++) k += this.keyframe[i % this.cap];
+        for (let i = Math.max(0, this.count - n); i < this.count; i++) k += this.keyframe[i % this.cap]!;
         return k;
     }
 
     /** Units within the newest `sec` seconds. */
-    unitsWithin(sec) {
+    unitsWithin(sec: number): number {
         let n = 0;
         for (let i = this.count - 1; i >= 0 && i >= this.count - this.cap; i--) {
-            if (this.time - this.times[i % this.cap] > sec) break;
+            if (this.time - this.times[i % this.cap]! > sec) break;
             n++;
         }
         return n;
     }
 
-    memoryBytes() {
+    memoryBytes(): number {
         return this.keys.byteLength + this.times.byteLength + this.keyframe.byteLength + this.last.size * 40 + (this.audio ? this.audio.length : 0);
     }
 }
 
+/** A PMT part-way: its bytes so far and the last continuity counter. */
+interface PmtPart { bytes: Buffer[]; have: number; cc: number }
+
 class LoopDetector {
+    declare carry: Buffer;
+    declare carryLen: number;
+    declare pmtPid: number | null;
+    declare codec: VideoCodec | null;
+    declare sawPmt: boolean;
+    declare pmtPart: PmtPart | null;
+    declare acceptedPmt: Buffer | null;
+    declare pmtChanging: boolean;
+    declare pmtAudioPid: number | null;
+    declare video: Track;
+    declare sound: Track;
+    declare verdict: LoopVerdict | null;
+    declare notes: string[];
+    declare armedRun?: number | null;
+
     constructor() { this.reset(); }
 
     /** A new connection: nothing before it is compared with what follows. */
-    reset() {
+    reset(): void {
         this.carry = Buffer.alloc(TS_PACKET);
         this.carryLen = 0;
         this.pmtPid = null;
@@ -363,7 +416,7 @@ class LoopDetector {
     }
 
     /** Bytes as they arrive (any split). Returns the verdict once a loop is found, else null. */
-    push(chunk) {
+    push(chunk: Buffer): LoopVerdict | null {
         // Read on after a verdict: while the caller decides, the run goes on (rearm looks at it again).
         let i = 0;
         if (this.carryLen) {
@@ -392,12 +445,12 @@ class LoopDetector {
         return this.verdict;
     }
 
-    packet(b, i) {
-        const pid = ((b[i + 1] & 0x1f) << 8) | b[i + 2];
-        const unitStart = (b[i + 1] & 0x40) !== 0;
-        const afc = (b[i + 3] >> 4) & 3;
+    packet(b: Buffer, i: number): void {
+        const pid = ((b[i + 1]! & 0x1f) << 8) | b[i + 2]!;
+        const unitStart = (b[i + 1]! & 0x40) !== 0;
+        const afc = (b[i + 3]! >> 4) & 3;
         if (!(afc & 1)) return;
-        const p = afc & 2 ? i + 5 + b[i + 4] : i + 4;
+        const p = afc & 2 ? i + 5 + b[i + 4]! : i + 4;
         const end = i + TS_PACKET;
         if (p >= end) return;
         if (pid === 0) { if (unitStart) this.readPat(b, p, end); return; }
@@ -405,7 +458,7 @@ class LoopDetector {
         let track = pid === this.video.pid ? this.video : pid === this.sound.pid ? this.sound : null;
         if (unitStart) {
             if (p + 9 > end || b[p] !== 0 || b[p + 1] !== 0 || b[p + 2] !== 1) return;
-            const sid = b[p + 3];
+            const sid = b[p + 3]!;
             if (!track) {
                 // The first video PES stream by stream id. The sound is the PMT's (readPmt): 0xbd is also DVB
                 // subtitles and teletext. Before any PMT, only an MPEG audio stream id (0xc0-0xdf) is taken as sound.
@@ -415,32 +468,32 @@ class LoopDetector {
             }
             track.end();
             if (track.kind === 'video') this.judge();
-            const flags = b[p + 7];
-            const es = p + 9 + b[p + 8];
-            let raw = null;
+            const flags = b[p + 7]!;
+            const es = p + 9 + b[p + 8]!;
+            let raw: number | null = null;
             const ts = (flags & 0xc0) === 0xc0 ? p + 14 : (flags & 0x80) ? p + 9 : -1;
             if (ts >= 0 && ts + 5 <= end) {
-                raw = (b[ts] & 0x0e) * 536870912 + b[ts + 1] * 4194304 + (b[ts + 2] >> 1) * 32768 + b[ts + 3] * 128 + (b[ts + 4] >> 1);
+                raw = (b[ts]! & 0x0e) * 536870912 + b[ts + 1]! * 4194304 + (b[ts + 2]! >> 1) * 32768 + b[ts + 3]! * 128 + (b[ts + 4]! >> 1);
             }
             const time = raw === null ? track.time : track.timeOf(raw);
             const key = track.kind === 'video' && (
-                (afc & 2 && b[i + 4] > 0 && (b[i + 5] & 0x40) !== 0) || (!!this.codec && isKeyFrame(b, i, this.codec)));
-            const declared = (b[p + 4] << 8) | b[p + 5]; // PES_packet_length: 0 is unbounded (video)
-            track.begin(time, key, declared ? Math.max(0, declared - 3 - b[p + 8]) : Infinity);
+                (afc & 2 && b[i + 4]! > 0 && (b[i + 5]! & 0x40) !== 0) || (!!this.codec && isKeyFrame(b, i, this.codec)));
+            const declared = (b[p + 4]! << 8) | b[p + 5]!; // PES_packet_length: 0 is unbounded (video)
+            track.begin(time, key, declared ? Math.max(0, declared - 3 - b[p + 8]!) : Infinity);
             if (es < end) track.take(b, es, end);
             return;
         }
         if (track) track.take(b, p, end);
     }
 
-    readPat(b, p, end) {
-        const at = p + 1 + b[p];
+    readPat(b: Buffer, p: number, end: number): void {
+        const at = p + 1 + b[p]!;
         if (at + 8 > end || b[at] !== 0x00) return;
-        const length = ((b[at + 1] & 0x0f) << 8) | b[at + 2];
+        const length = ((b[at + 1]! & 0x0f) << 8) | b[at + 2]!;
         const stop = Math.min(at + 3 + length - 4, end);
         for (let e = at + 8; e + 4 <= stop; e += 4) {
-            if (((b[e] << 8) | b[e + 1]) !== 0) {
-                const pid = ((b[e + 2] & 0x1f) << 8) | b[e + 3];
+            if (((b[e]! << 8) | b[e + 1]!) !== 0) {
+                const pid = ((b[e + 2]! & 0x1f) << 8) | b[e + 3]!;
                 // Another PMT PID: what was read from the old one no longer says anything (sound unknown until it is read).
                 if (pid !== this.pmtPid) {
                     this.pmtPid = pid;
@@ -462,10 +515,10 @@ class LoopDetector {
      * too long drops the part collected. Only a whole section changes what is followed: an incomplete one leaves the
      * sound unknown (waited for), never "none".
      */
-    collectPmt(b, i, p, end, unitStart) {
-        const cc = b[i + 3] & 0x0f;
+    collectPmt(b: Buffer, i: number, p: number, end: number, unitStart: boolean): void {
+        const cc = b[i + 3]! & 0x0f;
         if (unitStart) {
-            const at = p + 1 + b[p];
+            const at = p + 1 + b[p]!;
             // The bytes before the pointer_field's target finish the section in progress (Codex check of 0cce183).
             if (this.pmtPart && at > p + 1 && this.continues(cc)) this.addPmtBytes(b.subarray(p + 1, Math.min(at, end)));
             if (at >= end) { this.pmtPart = null; return; }
@@ -480,20 +533,20 @@ class LoopDetector {
     }
 
     /** The next continuity counter of the PMT in progress (it moves on); false (and the part dropped) on a gap. */
-    continues(cc) {
-        if (cc !== ((this.pmtPart.cc + 1) & 0x0f)) { this.pmtPart = null; return false; }
-        this.pmtPart.cc = cc;
+    continues(cc: number): boolean {
+        if (cc !== ((this.pmtPart!.cc + 1) & 0x0f)) { this.pmtPart = null; return false; }
+        this.pmtPart!.cc = cc;
         return true;
     }
 
     /** Add bytes to the PMT in progress; read it once whole (MAX_SECTION at most). */
-    addPmtBytes(bytes) {
+    addPmtBytes(bytes: Buffer): void {
         const part = this.pmtPart;
         if (!part || !bytes.length) return;
         part.bytes.push(Buffer.from(bytes));
         part.have += bytes.length;
         const head = Buffer.concat(part.bytes);
-        const need = head.length >= 3 ? 3 + (((head[1] & 0x0f) << 8) | head[2]) : null;
+        const need = head.length >= 3 ? 3 + (((head[1]! & 0x0f) << 8) | head[2]!) : null;
         // A section unlike the PMT in force (a new version, other bytes) makes the sound ineligible from its first bytes
         // until a whole valid PMT is accepted (Codex sign-off of #324): a damaged or unfinished replacement never lets
         // the old selection confirm a loop.
@@ -509,28 +562,28 @@ class LoopDetector {
     }
 
     /** A whole PMT section (from its table_id): the video codec and the programme's sound. Anything else is ignored. */
-    readPmt(sec) {
-        if (sec.length < 16 || sec[0] !== 0x02 || !(sec[5] & 0x01)) return; // not a PMT in force
+    readPmt(sec: Buffer): void {
+        if (sec.length < 16 || sec[0] !== 0x02 || !(sec[5]! & 0x01)) return; // not a PMT in force
         // Intact only (Codex sign-off of #324): its CRC-32 holds and every length inside it lands within it. A damaged
         // or truncated section changes nothing: the sound stays unknown, never "none".
         if (crc32(sec) !== 0) return;
         const stop = sec.length - 4; // less the CRC
-        const first = 12 + (((sec[10] & 0x0f) << 8) | sec[11]);
+        const first = 12 + (((sec[10]! & 0x0f) << 8) | sec[11]!);
         if (first > stop) return;
-        const entries = [];
+        const entries: number[] = [];
         let e = first;
         while (e < stop) {
             if (e + 5 > stop) return;
-            const next = e + 5 + (((sec[e + 3] & 0x0f) << 8) | sec[e + 4]);
+            const next = e + 5 + (((sec[e + 3]! & 0x0f) << 8) | sec[e + 4]!);
             if (next > stop) return;
             entries.push(e);
             e = next;
         }
-        let video = null;
-        let audio = null;
+        let video: VideoCodec | null = null;
+        let audio: number | null = null;
         for (const at of entries) {
-            const pid = ((sec[at + 1] & 0x1f) << 8) | sec[at + 2];
-            if (!video && VIDEO_TYPES[sec[at]]) video = VIDEO_TYPES[sec[at]];
+            const pid = ((sec[at + 1]! & 0x1f) << 8) | sec[at + 2]!;
+            if (!video && VIDEO_TYPES[sec[at]!]) video = VIDEO_TYPES[sec[at]!]!;
             else if (audio === null && isAudioEntry(sec, at, stop)) audio = pid;
         }
         this.sawPmt = true;
@@ -545,10 +598,10 @@ class LoopDetector {
         }
     }
 
-    note(text) { if (this.notes.length < 20) this.notes.push(text); }
+    note(text: string): void { if (this.notes.length < 20) this.notes.push(text); }
 
     /** After each video unit: has the current run become a loop? */
-    judge() {
+    judge(): void {
         if (this.verdict) return;
         const v = this.video;
         const run = v.runSec();
@@ -578,10 +631,10 @@ class LoopDetector {
     }
 
     /** 'repeats' | 'silent' to confirm, false when the sound is live or never known, null to wait. */
-    soundVerdict(period, run, need) {
+    soundVerdict(period: number, run: number, need: number): 'repeats' | 'silent' | false | null {
         const a = this.sound;
         const v = this.video;
-        const settle = (value) => { v.judged.settled = true; return value; };
+        const settle = <T,>(value: T): T => { v.judged!.settled = true; return value; };
         // Mark's decision (#324, after Codex's PMT findings): a loop needs its sound KNOWN - a PMT read whole and intact
         // that declares it, and its frames arriving. No sound in the programme, a PMT unread, damaged or changing, or a
         // declared sound that sends nothing: never a verdict. A looping feed without sound is not detected.
@@ -595,8 +648,8 @@ class LoopDetector {
             return null;
         }
         if (a.period && Math.abs(a.periodSec() - period) <= tuning.audioSlackSec && a.runSec() >= tuning.minRunSec / 2) return 'repeats';
-        if (Math.floor(run) === v.judged.lastLook) return null; // at most once per second of media
-        v.judged.lastLook = Math.floor(run);
+        if (Math.floor(run) === v.judged!.lastLook) return null; // at most once per second of media
+        v.judged!.lastLook = Math.floor(run);
         if (a.distinct(a.unitsWithin(10)) < tuning.silentDistinct) return 'silent';
         if (run >= need + tuning.confirmWithinSec) {
             this.note(`video repeats every ${period.toFixed(1)} s but the sound does not: not a loop`);
@@ -609,7 +662,7 @@ class LoopDetector {
      * The verdict was not acted on (#324: no other provider for the channel): look again once the same run has
      * gone on for one more period, without starting the run afresh.
      */
-    rearm() {
+    rearm(): void {
         if (!this.verdict) return;
         const v = this.video;
         if (v.judged) v.judged.askAt = v.runSec() + Math.max(v.judged.period, tuning.minRunSec);
@@ -618,13 +671,13 @@ class LoopDetector {
     }
 
     /** After rearm: is the run that was found still going on (the feed still repeating the same clip)? */
-    stillRepeating() {
+    stillRepeating(): boolean {
         return this.armedRun !== undefined && this.armedRun !== null && this.video.period > 0 && this.video.runStart === this.armedRun;
     }
 
-    describe() {
+    describe(): { verdict: LoopVerdict | null; notes: string[]; memoryBytes: number } {
         return { verdict: this.verdict, notes: this.notes.slice(), memoryBytes: this.video.memoryBytes() + this.sound.memoryBytes() };
     }
 }
 
-module.exports = { LoopDetector, tuning, audioFrameLength, requiredRun, MAX_AUDIO_UNIT, crc32 };
+export { LoopDetector, tuning, audioFrameLength, requiredRun, MAX_AUDIO_UNIT, crc32 };

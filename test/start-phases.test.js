@@ -18,9 +18,9 @@ const cwd = process.cwd();
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const auth = load('auth');
-const router = load('routes/playback');
-const playbackEvents = load('services/playbackEvents');
-const startPhases = load('services/startPhases');
+const router = load('routes/playback.mts').default;
+const playbackEvents = load('services/playbackEvents.mts');
+const startPhases = load('services/startPhases.mts');
 
 let server, base, token;
 const logged = [];

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * #324 (T2): run the looping-feed detector (server/services/feedLoop.js) over a saved MPEG-TS sample,
+ * #324 (T2): run the looping-feed detector (server/services/feedLoop.mts) over a saved MPEG-TS sample,
  * as the shared ingest would see it, and say whether and where it calls the feed a loop.
  *
  *   node scripts/feed-loop-check.js <sample.ts> [--chunk <bytes>]
@@ -10,7 +10,7 @@
  */
 'use strict';
 const fs = require('fs');
-const { LoopDetector } = require('../server/services/feedLoop');
+const { LoopDetector } = require('../server/services/feedLoop.mts');
 
 function check(file, { chunk = 64 * 1024 } = {}) {
     const detector = new LoopDetector();

@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,9 +13,9 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const db = load('db');
 
 after(() => {
@@ -54,12 +55,12 @@ function stubSession(readyAfterMs) {
     const real = transcodeSession.createSession;
     const removed = [];
     const realRemove = transcodeSession.removeSession;
-    transcodeSession.createSession = async () => ({
+    replaceExport(transcodeSession, 'createSession', async () => ({
         id: 'stub', start: async () => {},
         waitForPlaylist: async () => { await new Promise(r => setTimeout(r, Math.abs(readyAfterMs))); return readyAfterMs >= 0; }
-    });
-    transcodeSession.removeSession = async (id) => { removed.push(id); };
-    return { removed, restore() { transcodeSession.createSession = real; transcodeSession.removeSession = realRemove; } };
+    }));
+    replaceExport(transcodeSession, 'removeSession', async (id) => { removed.push(id); });
+    return { removed, restore() { replaceExport(transcodeSession, 'createSession', real); replaceExport(transcodeSession, 'removeSession', realRemove); } };
 }
 
 test('an HLS session resolve says how long the first segment took', async () => {

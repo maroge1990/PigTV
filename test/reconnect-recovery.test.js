@@ -15,11 +15,11 @@ fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.j
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
-const ts = load('services/transcodeSession');
+const ts = load('services/transcodeSession.mts');
 const { TranscodeSession } = ts;
 const sqlite = load('db/sqlite');
-const health = load('services/channelHealth');
-const routing = load('services/providerRouting');
+const health = load('services/channelHealth.mts');
+const routing = load('services/providerRouting.mts');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-reconnect-run-'));
 after(() => {
@@ -142,7 +142,7 @@ test('#38: a session that ran out of local disk is never the provider\'s fault',
 });
 
 test('the routing log and Status page name the new loss', () => {
-    const relay = fs.readFileSync(path.join(sandbox, 'server/services/streamRelay.js'), 'utf8');
+    const relay = fs.readFileSync(path.join(sandbox, 'server/services/streamRelay.mts'), 'utf8');
     assert.match(relay, /broke its timestamps after a reconnect/);
     const status = fs.readFileSync(path.join(__dirname, '../public/js/pages/StatusPage.js'), 'utf8');
     assert.match(status, /Timestamps broke after a reconnect/);
@@ -257,6 +257,6 @@ test('a blank play fails its health row with reason "blank", and Status flags it
 });
 
 test('the resolve route listens for a blank picture', () => {
-    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.js'), 'utf8');
+    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8');
     assert.match(route, /played\.once\('blank', \(\) => channelHealth\.sessionBlank\(owner\)\)/);
 });

@@ -11,7 +11,7 @@ const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-copydts-'));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
-const transcodeSession = require(path.join(sandbox, 'server/services/transcodeSession'));
+const transcodeSession = require(path.join(sandbox, 'server/services/transcodeSession.mts'));
 
 after(() => {
     process.chdir(os.tmpdir());

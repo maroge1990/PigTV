@@ -65,7 +65,7 @@ after(() => {
 });
 
 test('the label from a name: UHD, FHD, HD, SD or null; superscripts fold; the highest tag wins', () => {
-    const { qualityLabel } = load('services/channelQuality');
+    const { qualityLabel } = load('services/channelQuality.mts');
     for (const [name, want] of Object.entries(channels)) assert.equal(qualityLabel(name), want, name);
     assert.equal(qualityLabel('Sky Sports F1 UHD/HD'), 'UHD');
     assert.equal(qualityLabel(''), null);
@@ -73,7 +73,7 @@ test('the label from a name: UHD, FHD, HD, SD or null; superscripts fold; the hi
 });
 
 test('best first: UHD, FHD, HD, untagged, SD', () => {
-    const { qualityRank } = load('services/channelQuality');
+    const { qualityRank } = load('services/channelQuality.mts');
     const order = ['SD', null, 'HD', 'UHD', 'FHD'].sort((a, b) => qualityRank(a) - qualityRank(b));
     assert.deepEqual(order, ['UHD', 'FHD', 'HD', null, 'SD']);
 });

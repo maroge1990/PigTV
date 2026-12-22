@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -22,13 +23,13 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const db = load('db');
-const transcodeSession = load('services/transcodeSession');
+const transcodeSession = load('services/transcodeSession.mts');
 const recordingEngine = load('services/recordingEngine');
-const playbackStrategy = load('services/playbackStrategy');
-const coordinator = load('services/streamCoordinator');
-const warming = load('services/channelWarming');
-const providerRouting = load('services/providerRouting');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
+const playbackStrategy = load('services/playbackStrategy.mts');
+const coordinator = load('services/streamCoordinator.mts');
+const warming = load('services/channelWarming.mts');
+const providerRouting = load('services/providerRouting.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
 
 let server, base;
 let activeRecordings = [];
@@ -36,21 +37,21 @@ coordinator.setRecordingsSource(() => activeRecordings); // C-2: the coordinator
 recordingEngine.stopForViewer = async () => {};
 
 // One provider, one channel per id.
-providerRouting.plan = async (sourceId, channelId) => ({
+replaceExport(providerRouting, 'plan', async (sourceId, channelId) => ({
     candidates: [{ providerId: 1, providerName: 'Strong8K', role: 'primary', via: 'primary', channelKey: String(channelId),
         url: `http://provider.invalid/live/u/p/${channelId}.ts` }],
     primaryKey: String(channelId), backupsConfigured: false, providerCount: 1, primarySkipped: false, channelName: `Channel ${channelId}`
-});
+}));
 
 let starts = 0;
 const realCreate = transcodeSession.createSession;
-transcodeSession.createSession = async (url, opts) => {
+replaceExport(transcodeSession, 'createSession', async (url, opts) => {
     const s = await realCreate(url, opts);
     starts++;
     s.start = async () => {};
     s.waitForPlaylist = async () => true;
     return s;
-};
+});
 
 const CAPS = { segmentedDelivery: true };
 async function seedAll() {
@@ -98,7 +99,7 @@ before(async () => {
     await seedAll();
     const app = express();
     app.use(express.json());
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     app.use('/api/info', load('routes/info'));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -299,4 +300,50 @@ test('C-2: recordings that cannot be read warm nothing, and the next request war
     const next = await warm(tv(), 11);
     assert.equal(next.status, 200, 'the next request warms');
     assert.equal(starts, 1);
+});
+
+// ---- the provider's placeholder is never warmed (#332, #348) ----
+
+const feedOf = (providerId, channelId) => ({ providerId, providerName: `P${providerId}`, role: 'primary', via: 'primary',
+    channelKey: String(channelId), url: `http://provider.invalid/live/u/p/${channelId}.ts` });
+async function withPlan(candidates, fn) {
+    const usual = providerRouting.plan;
+    replaceExport(providerRouting, 'plan', async () => ({ candidates, primaryKey: '11', backupsConfigured: true, providerCount: 2, primarySkipped: false, channelName: 'Channel 11' }));
+    try { return await fn(); } finally { replaceExport(providerRouting, 'plan', usual); providerRouting.reset(); }
+}
+
+test('a feed found sending the placeholder a moment ago is not warmed; the next provider is', async () => {
+    await setWarming(true);
+    await withPlan([feedOf(1, 11), feedOf(2, 12)], async () => {
+        providerRouting.notePlaceholder(1, '11');
+        assert.equal((await warm(tv(), 11)).status, 200);
+        assert.deepEqual(sessions().map(s => s.providerId), [2]);
+    });
+});
+
+test('only the placeholder left: nothing is warmed and no connection is held', async () => {
+    await setWarming(true);
+    await withPlan([feedOf(1, 11)], async () => {
+        providerRouting.notePlaceholder(1, '11');
+        assert.equal((await warm(tv(), 11)).status, 204);
+        assert.equal(starts, 0);
+        assert.equal(coordinator.listLeases().length, 0);
+    });
+});
+
+test('a provider answering with its placeholder file is noted, not warmed', async () => {
+    await setWarming(true);
+    const url = 'http://provider.invalid/live/u/p/slate.ts';
+    const merged = { ...playbackStrategy.DEFAULT_CAPABILITIES, ...CAPS };
+    const raw = { streams: [{ codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '30/1' },
+                            { codec_type: 'audio', codec_name: 'aac', profile: 'LC', channels: 2 }],
+                  format: { format_name: 'mpegts', duration: '600.0' } };
+    const key = `${url}|${db.getUserAgent(await db.settings.get()) || ''}|${Object.keys(merged).filter(k => merged[k]).sort().join(',')}`;
+    probeCache.set(key, { result: analyzeProbeResult(raw, url, merged), timestamp: Date.now() });
+    await withPlan([{ ...feedOf(1, 11), url }], async () => {
+        assert.equal((await warm(tv(), 11)).status, 204);
+        assert.equal(starts, 0);
+        assert.equal(providerRouting.isPlaceholder(1, '11'), true);
+        assert.equal(coordinator.listLeases().length, 0);
+    });
 });

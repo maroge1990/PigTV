@@ -15,8 +15,8 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const transcodeSession = load('services/transcodeSession');
-const playbackStrategy = load('services/playbackStrategy');
+const transcodeSession = load('services/transcodeSession.mts');
+const playbackStrategy = load('services/playbackStrategy.mts');
 const syncService = load('services/syncService.mts').default;
 
 const HOST = 'hidden-host.invalid';

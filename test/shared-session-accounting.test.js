@@ -17,7 +17,7 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(tmp, 'node_
 process.chdir(tmp); process.env.JWT_SECRET = 'offline-accounting-test-secret-'.repeat(3);
 const load = p => require(path.join(tmp, 'server', p));
 const db = load('db'), sql = load('db/sqlite');
-const sessions = load('services/transcodeSession'), ingest = load('services/ingest'), c = load('services/streamCoordinator');
+const sessions = load('services/transcodeSession.mts'), ingest = load('services/ingest.mts'), c = load('services/streamCoordinator.mts');
 const engine = load('services/recordingEngine'); engine._setPrepareQueue(false);
 const { scheduled, recordings } = load('db/recordingsDb');
 const segments = load('services/recordingSegments');
@@ -46,7 +46,7 @@ before(async () => {
     token = jwt.sign({ id: user.id, username: 'admin', role: 'admin' }, process.env.JWT_SECRET);
     sql.getDb().prepare(`INSERT INTO playlist_items (id,source_id,item_id,stable_id,type,name,stream_url) VALUES (?,?,? ,?,'live','Other',?)`).run(`${A.id}:pos_2`, A.id, 'pos_2', 's2', base.replace('/a.ts', '/b.ts'));
     const app = express(); app.use(express.json()); app.locals.ffmpegPath = 'ffmpeg'; app.locals.ffprobePath = 'ffprobe';
-    app.use('/api/playback', load('routes/playback')); app.use('/api/status', load('routes/status')); api = app.listen(0, '127.0.0.1'); await once(api, 'listening'); apiBase = `http://127.0.0.1:${api.address().port}`;
+    app.use('/api/playback', load('routes/playback.mts').default); app.use('/api/status', load('routes/status')); api = app.listen(0, '127.0.0.1'); await once(api, 'listening'); apiBase = `http://127.0.0.1:${api.address().port}`;
     engine.init({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' }); engine.shutdown();
 });
 afterEach(async () => {
