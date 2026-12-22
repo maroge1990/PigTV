@@ -1031,10 +1031,10 @@ function cachedEvents(now: number, decorateChannels?: Decorate): Promise<Built> 
     return currentBuild(now);
 }
 
-/** Whether every provider that is off now was off in this build: it may lack a provider's channels, but shows none it must not. */
+/** Whether no channel of this build is on a provider that is in no list now: it may lack a provider's channels, but shows none it must not. */
 function hidesAllOff(built: Built): boolean {
-    const then = new Set((built.off ?? '').split(','));
-    return unlistedProviders(getDb()).every(id => then.has(String(id)));
+    const off = new Set(unlistedProviders(getDb()));
+    return !built.events.some(ev => (ev.channels || []).some(ch => off.has(Number(ch.sourceId))));
 }
 
 /** A build made with the providers that are on when it is answered: one switched while it ran means building again. */
