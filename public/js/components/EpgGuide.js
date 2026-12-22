@@ -376,9 +376,11 @@ class EpgGuide {
             // rows with the channel's tvg-id share its schedule (the guide supplies programmes by tvg-id): any of them
             const byTvg = channel.tvgId ? filled.find(r => r.tvgId === channel.tvgId) : null;
             if (byTvg) return byTvg.programmes;
-            // that listing is there, with nothing in it: never the other listing's programmes
-            if (channel.tvgId && rows.some(r => r.tvgId === channel.tvgId)) return [];
-            const exact = filled.find(r => String(r.id) === String(channel.id));
+            // that listing is there, with nothing in it: the channel's own `now` says what is on (the caller reads it), and
+            // no other row is taken by position (below: the stream's only populated one, wherever it is listed)
+            const own = Boolean(channel.tvgId) && rows.some(r => r.tvgId === channel.tvgId), n = channel.now;
+            if (own && n && n.title && n.startTime <= Date.now() && n.endTime > Date.now()) return [];
+            const exact = !own && filled.find(r => String(r.id) === String(channel.id));
             if (exact) return exact.programmes;
             // a single populated row is its schedule
             if (filled.length === 1) return filled[0].programmes;
