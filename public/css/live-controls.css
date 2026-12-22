@@ -1,0 +1,444 @@
+/* The controls and badges over the picture. One piece of the shared stylesheet: main.css and its pieces are one cascade, in the order index.html links them. */
+/* =====================================================
+   Live player overlay (the watch-* classes)
+   ===================================================== */
+
+/* Player Overlay */
+.watch-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: linear-gradient(to bottom,
+      rgba(0, 0, 0, 0.7) 0%,
+      transparent 20%,
+      transparent 75%,
+      rgba(0, 0, 0, 0.8) 100%);
+  opacity: 1;
+  transition: opacity var(--transition-move);
+  pointer-events: auto;
+  z-index: 10;
+}
+
+.watch-overlay.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* iOS safe area support for landscape mode (notched devices) */
+@supports (padding: env(safe-area-inset-left)) {
+  .watch-overlay {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+}
+
+/* Top Bar */
+.watch-top-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-lg);
+  padding-top: calc(var(--space-lg) + var(--safe-area-inset-top));
+  pointer-events: none;
+  z-index: 20;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.watch-top-bar>* {
+  pointer-events: auto;
+}
+
+/* Live TV Header: Left Title & Right Status */
+.watch-top-bar.live-header {
+  justify-content: space-between;
+}
+
+/* Center Play Button */
+.watch-center-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 80px;
+  height: 80px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  border: none;
+  border-radius: var(--radius-full);
+  color: var(--media-white);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), transform var(--transition-fast);
+}
+
+/* D-85 (rule 35): hover changes the fill, never a ring. */
+.watch-center-play:hover {
+  background: rgba(0, 0, 0, 0.8);
+  transform: translate(-50%, -50%) scale(1.1);
+}
+
+.watch-center-play.show {
+  display: flex;
+}
+
+.watch-center-play .icon {
+  width: 40px;
+  height: 40px;
+}
+
+/* Loading Spinner */
+.watch-loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: none;
+  z-index: 15;
+}
+
+.watch-loading.show {
+  display: block;
+}
+
+.watch-loading .loading-spinner {
+  width: 48px;
+  height: 48px;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+/* Bottom Bar */
+.watch-bottom-bar {
+  padding: var(--space-md) var(--space-lg);
+  padding-bottom: calc(var(--space-lg) + var(--safe-area-inset-bottom));
+}
+
+/* Progress Container */
+
+/* Control Buttons */
+.watch-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+}
+
+.watch-btn {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--media-white);
+  cursor: pointer;
+  border-radius: var(--radius-md);
+  transition: background var(--transition-fast);
+}
+
+.watch-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.watch-btn .icon {
+  width: 24px;
+  height: 24px;
+}
+
+/* Captions Menu */
+.watch-captions-wrapper {
+  position: relative;
+}
+
+.watch-captions-menu {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  margin-bottom: var(--space-sm);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  min-width: 160px;
+  overflow: hidden;
+  box-shadow: var(--shadow-lg);
+  z-index: 30;
+}
+
+.watch-captions-menu.hidden {
+  display: none;
+}
+
+.captions-menu-title {
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.captions-menu-list {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.captions-option:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.watch-btn-lg {
+  width: 64px;
+  height: 64px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-full);
+}
+
+.watch-btn-lg:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.watch-btn-lg .icon {
+  width: 32px;
+  height: 32px;
+}
+
+.watch-spacer {
+  flex: 1;
+}
+
+/* Volume Slider */
+.watch-volume {
+  width: 80px;
+  height: 4px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(255, 255, 255, 0.3);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.watch-volume::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  background: var(--media-white);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+/* Scroll Hint */
+
+/* Mobile Responsive */
+@media (max-width: 768px) {
+
+  .watch-volume {
+    display: none;
+  }
+
+  .watch-bottom-bar {
+    padding-bottom: calc(var(--space-lg) + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Player Overflow Menu */
+.player-overflow-wrapper {
+  position: relative;
+}
+
+.player-overflow-menu {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  margin-bottom: var(--space-sm);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  min-width: 180px;
+  width: max-content; /* #276 review: an absolute box at the right edge of a small wrapper shrank, so labels wrapped */
+  overflow: hidden;
+  z-index: 100;
+}
+
+.overflow-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  white-space: nowrap;
+  text-align: start;
+  padding: var(--space-sm) var(--space-md);
+  background: transparent;
+  border: none;
+  color: var(--color-text-primary);
+  font-size: var(--text-md);
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.overflow-menu-item:hover {
+  background: var(--color-bg-tertiary);
+}
+
+.overflow-menu-item .icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+/* Hardware Info Grid (Transcoding Tab) */
+.hw-info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-sm);
+}
+
+.hw-info-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+}
+
+.hw-info-item.hw-available {
+  border-color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 10%, transparent);
+}
+
+.hw-badge {
+  font-weight: 600;
+  font-size: var(--text-sm);
+}
+
+.hw-info-item.hw-available .hw-badge {
+  color: var(--color-success-text);
+}
+
+.hw-name {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Transcode Status Indicator */
+.transcode-status {
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: 4px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  background: var(--media-panel);
+  border: 1px solid var(--media-boundary);
+  color: var(--media-white);
+  display: inline-flex;
+  align-items: center;
+  transition: opacity var(--transition-move);
+}
+
+/* #276 (B2): Transcoding and Upscaling are normal states: the neutral panel and their word, no danger red, purple or glow. */
+.transcode-status.direct {
+  background: color-mix(in srgb, var(--color-success) 80%, transparent);
+  /* Green for Direct */
+}
+
+.transcode-status.error {
+  background: color-mix(in srgb, var(--color-error) 90%, transparent);
+  /* Dark red for a playback error */
+}
+
+.transcode-status.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Badge Container for right alignment */
+.player-badges {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-left: auto;
+  /* Fallback for cases without flex-grow middle element */
+}
+
+/* Quality Badge */
+.quality-badge {
+  display: inline-block;
+  background: var(--media-panel);
+  border: 1px solid var(--media-boundary);
+  color: var(--media-white);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: 4px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.quality-badge.hidden {
+  display: none;
+}
+
+/* Watch Header Bar (Title + Transcode Status) */
+/* Moved to original definition around line 3311 */
+
+.watch-title-overlay {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--media-white);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 60%;
+}
+
+/* =====================================================
+   User Management Badges
+   ===================================================== */
+.user-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-2xs) var(--space-sm);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  border-radius: 12px;
+  white-space: nowrap;
+}
+
+.user-badge-local {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+}
+
+.user-badge-admin {
+  /* #241: the kit's warning as a status pill (was a Tailwind amber-to-orange gradient) */
+  background: color-mix(in srgb, var(--color-warning) 18%, transparent);
+  color: var(--color-warning-text);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
+}
+
+.user-badge-viewer {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--color-text-muted);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* =====================================================
+   Now Playing Indicator (Header)
+   ===================================================== */
+
+/* Mobile responsive - show in dropdown menu */
+
+#page-recordings {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}

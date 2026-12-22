@@ -1,15 +1,15 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
+const { nameCalls } = require('./helpers/webApi');
 
 // #63: first run. With no channels, Live TV said only "Add a provider in Settings to get started" (to everyone), and
 // nothing led on to testing the provider, its first sync, guide matching or pairing. An admin now gets a checklist
 // there (components/FirstRun.js), each step ticking off from what the server says; someone who is not an admin is told
 // to ask their admin. The real ChannelList, FirstRun and ProvidersSettings (for ProviderFormat); API and timers stubbed.
-const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+const read = (f) => webSource(f);
 
 function setup({ role = 'admin', replies = {}, stored = null, username = 'mark' } = {}) {
     const timers = [];
@@ -44,6 +44,7 @@ function setup({ role = 'admin', replies = {}, stored = null, username = 'mark' 
         setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
         clearTimeout: () => {}
     });
+    nameCalls(context);
     loadUi(context);
     for (const f of ['js/pages/ProvidersSettings.js', 'js/components/FirstRun.js', 'js/components/ChannelList.js']) vm.runInContext(read(f), context);
     const ChannelList = vm.runInContext('ChannelList', context);

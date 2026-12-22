@@ -140,7 +140,7 @@ toolchain; rollback is in [`../OPERATIONS.md`](../OPERATIONS.md).
 
 ## Web player
 
-**Web player** (`VideoPlayer.js`, 0102)
+**Web player** (`VideoPlayer.js` and its parts in `components/player/`, 0102)
 - `play()` always resolves with `segmentedDelivery:true` and plays what comes back. **Recovery = ask the server again**
   (`recoverPlayback`): a failed resolve, or a fatal hls.js error including a segment 404, gets a fresh session (never the
   dead one, which is given back first). Before the first picture, once per selection. **After it (#321, the Apple model):**

@@ -1,14 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { createDocument } = require('./helpers/fakeDom');
+const { webSource } = require('./helpers/webSource');
 
 // #62: a programme that is scheduled to record (or recording now) carries a record mark on its guide cell, with a text
 // alternative, from GET /api/recordings/scheduled. The marks follow the schedules without redrawing the grid.
-const js = (f) => fs.readFileSync(path.join(__dirname, '../public/js', f), 'utf8');
+const js = (f) => webSource(`js/${f}`);
 
 function browser(scheduledRows) {
     const document = createDocument();
@@ -20,7 +19,7 @@ function browser(scheduledRows) {
     });
     context.window = context;
     loadUi(context);
-    vm.runInContext(js('components/EpgGuide.js'), context);
+    vm.runInContext(webSource('js/components/EpgGuide.js'), context);
     const guide = Object.create(context.EpgGuide.prototype);
     Object.assign(guide, { schedules: [], pixelsPerMinute: 1 });
     return { context, document, guide };
@@ -141,7 +140,7 @@ test('D-85 (Q5 C): the programme on now carries how much of it has gone (--elaps
     const pct = Number((on.match(/--elapsed: ([\d.]+)%/) || [])[1]);
     assert.ok(pct >= 24 && pct <= 26, `about 25 % gone: ${pct}`);
     assert.doesNotMatch(next, /--elapsed/, 'a later programme has none');
-    const css = fs.readFileSync(path.join(__dirname, '../public/css/main.css'), 'utf8');
+    const css = webSource('css/main.css');
     const rule = (css.match(/\n\.epg-program\.current \{([^}]*)\}/) || [])[1] || '';
     assert.match(rule, /background: linear-gradient\(to right, var\(--color-epg-elapsed\) var\(--elapsed, 0%\), var\(--color-bg-tertiary\) var\(--elapsed, 0%\)\);/, 'darker up to --elapsed, the usual cell after');
     assert.doesNotMatch(rule, /--color-accent/);
@@ -175,7 +174,7 @@ test('Codex 1: on the minute clock the cells follow now across a programme bound
 });
 
 test('Codex 1: the gone part darkens in both appearances', () => {
-    const css = fs.readFileSync(path.join(__dirname, '../public/css/main.css'), 'utf8');
+    const css = webSource('css/main.css');
     const block = (sel) => { const i = css.indexOf(`\n${sel} {`); return i < 0 ? '' : css.slice(i, css.indexOf('}', i)); };
     const tok = (b, n) => ((b.match(new RegExp(`--${n}: ([^;]+);`)) || [])[1] || '').trim();
     const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) & 255) + ((n >> 8) & 255) + (n & 255); };
@@ -194,7 +193,7 @@ test('Live TV records the programme of the listing being watched, with its guide
     const sent = [];
     context.app = { epgGuide: guide };
     context.API.recordings.schedule = async (body) => { sent.push(body); return {}; };
-    vm.runInContext(js('components/VideoPlayer.js'), context);
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
     const record = async (channel) => { await context.VideoPlayer.prototype.recordThis.call(Object.assign(Object.create(context.VideoPlayer.prototype), { currentChannel: channel, playerNotice() {} }));
         return [sent.at(-1).title, sent.at(-1).guideId]; };
     const tuned = { id: 'pos_4', sourceId: 1, stableId: 's1', name: 'One', tvgId: 'one.sport' };

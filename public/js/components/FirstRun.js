@@ -52,8 +52,8 @@ class FirstRun {
         const synced = Boolean(row && row.status === 'success');
         const [mappings, unmatched, devices] = await Promise.all([
             synced ? API.epg.mappings().catch(() => null) : null,
-            synced ? API.request('GET', '/epg/unmatched?limit=1').catch(() => null) : null,
-            API.request('GET', '/devices').catch(() => null)
+            synced ? API.epg.anyUnmatched().catch(() => null) : null,
+            API.devices.getAll().catch(() => null)
         ]);
         return {
             primary, row,

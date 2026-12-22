@@ -1,8 +1,12 @@
 /**
  * Settings › Playback › Player: the keyboard switch and the guide refresh (Providers), saved through the player, and when each provider last synced.
- * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
+ * A panel of its own, made by SettingsPage (pages/Settings.js) as `player`; `page` is that page (#64).
  */
-Object.assign(SettingsPage.prototype, {
+class PlayerSettings {
+    constructor(page) {
+        this.page = page;
+    }
+
     /**
      * #9 (0358): one setting at a time, and the result shown: "Saved" next to the page's status. #64: saved like every
      * other single control (saveOnChange): one save of a key at a time; if the latest is refused, the control and the
@@ -10,12 +14,12 @@ Object.assign(SettingsPage.prototype, {
      * it is back (a field that depends on it).
      */
     async savePlayerSetting(key, control, { shown = (v) => v ?? '', after = null } = {}) {
-        const player = this.app.player;
+        const player = this.page.app.player;
         const settings = player.settings;
         const value = control.type === 'checkbox' ? control.checked : control.value;
         const saved = settings[key]; // what the server holds, while nothing for this key is on its way
         settings[key] = value;
-        return this.saveOnChange({
+        return this.page.saveOnChange({
             key: `player:${key}`, value, saved,
             status: document.getElementById('playback-settings-status'),
             save: async (v, latest) => {
@@ -34,14 +38,14 @@ Object.assign(SettingsPage.prototype, {
                 if (after) after();
             }
         });
-    },
+    }
 
     initPlayerSettings() {
         const arrowKeysToggle = document.getElementById('setting-arrow-keys');
 
         // Load current settings
-        if (this.app.player?.settings) {
-            arrowKeysToggle.checked = this.app.player.settings.arrowKeysChangeChannel;
+        if (this.page.app.player?.settings) {
+            arrowKeysToggle.checked = this.page.app.player.settings.arrowKeysChangeChannel;
         }
 
         // Arrow keys toggle
@@ -51,9 +55,9 @@ Object.assign(SettingsPage.prototype, {
 
         // EPG refresh interval
         const epgRefreshSelect = document.getElementById('epg-refresh-interval');
-        if (epgRefreshSelect && this.app.player?.settings) {
+        if (epgRefreshSelect && this.page.app.player?.settings) {
             // Load saved value from player settings
-            epgRefreshSelect.value = this.app.player.settings.epgRefreshInterval || '24';
+            epgRefreshSelect.value = this.page.app.player.settings.epgRefreshInterval || '24';
 
             // Save on change - server will restart its sync timer via PUT /api/settings
             epgRefreshSelect.addEventListener('change', () => {
@@ -63,7 +67,7 @@ Object.assign(SettingsPage.prototype, {
 
         // Update last refreshed display
         this.updateEpgLastRefreshed();
-    },
+    }
 
     /**
      * Update the EPG last refreshed display
@@ -80,7 +84,7 @@ Object.assign(SettingsPage.prototype, {
             return hours < 24 ? `${hours} hour${hours === 1 ? '' : 's'} ago` : UI.dateTime(ms);
         };
         try {
-            const data = await API.request('GET', '/settings/sync-status');
+            const data = await API.settings.syncStatus();
             // #61 (0368): per source, from what the server keeps (a restart no longer reads as "Just now"). A source
             // is as current as its oldest feed; a failed or held feed is named.
             if (Array.isArray(data.sources)) {
@@ -107,5 +111,5 @@ Object.assign(SettingsPage.prototype, {
             display.title = '';
             UI.setState(display, 'error', 'The last sync time could not be loaded.', { run: () => this.updateEpgLastRefreshed() });
         }
-    },
-});
+    }
+}

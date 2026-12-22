@@ -1,13 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
-const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { SETTINGS_FILES, settingsSource, newSettingsPage } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // #61: facts the server already had that the web never showed. The real Settings.js with a recorded fetch.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 
 function settingsPage(elements, routes, calls) {
     const ctx = vm.createContext({
@@ -26,7 +25,7 @@ function settingsPage(elements, routes, calls) {
     vm.runInContext(js('api.js'), ctx);
     loadUi(ctx);
     vm.runInContext(settingsSource(), ctx);
-    return Object.create(ctx.SettingsPage.prototype);
+    return newSettingsPage(ctx);
 }
 
 /** An element whose querySelector('[data-hw-redetect]') finds the button drawn into it. */
@@ -49,7 +48,7 @@ test('#61: Settings → Playback has a Re-detect GPU button that probes again an
         'GET /api/settings/hw-info': { nvidia: { available: false }, amf: { available: false }, qsv: { available: false }, vaapi: { available: false }, recommended: 'software' },
         'POST /api/settings/hw-info/refresh': () => { probes++; return { nvidia: { available: false }, amf: { available: false }, qsv: { available: false }, vaapi: { available: true, device: '/dev/dri/renderD128' }, recommended: 'vaapi' }; }
     }, calls);
-    await page.loadHardwareInfo();
+    await page.hardware.loadHardwareInfo();
     assert.match(container.innerHTML, /No GPU acceleration detected/);
     const button = container.button;
     assert.ok(button, 'the button is drawn');
@@ -74,7 +73,7 @@ test('#61: Settings → Providers shows when each source last synced, and a fail
             { id: 6, name: 'Strong8K', feeds: [{ type: 'all', status: 'held', at: now - 5 * 60e3 }] },
             { id: 5, name: 'New one', feeds: [] }] }
     }, []);
-    await page.updateEpgLastRefreshed();
+    await page.player.updateEpgLastRefreshed();
     assert.equal(display.textContent, 'Dream 4K 3 hours ago · Trex: guide failed 2 minutes ago · Strong8K: channels held 5 minutes ago · New one: never');
     assert.match(display.title, /Dream 4K guide: success/);
 });

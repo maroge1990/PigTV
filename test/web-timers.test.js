@@ -1,13 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // #275: the web app's minute timers run only while what they redraw can be seen: Live TV's now/next text while Live TV
 // is the page shown, the Guide's now-line while the Guide is, and neither while the tab is hidden.
-const js = (f) => fs.readFileSync(path.join(__dirname, '../public/js', f), 'utf8');
+const js = (f) => webSource(`js/${f}`);
 
 function browser(files) {
     const timers = new Map();

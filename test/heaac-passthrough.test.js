@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
+const { webSource } = require('./helpers/webSource');
 
 // 0116: HE-AAC is copied, not re-encoded, for a client that says it can decode it
 // (capability `heaac`). Chrome cannot (see streamProbe's HE-AAC note), so it stays
@@ -113,6 +114,6 @@ test('the capability key keeps heaac and non-heaac clients apart (a separate pro
 });
 
 test('the web player never sends heaac', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8');
+    const src = webSource('js/components/VideoPlayer.js');
     assert.ok(!/heaac/i.test(src.replace(/HE-AAC/g, '')));
 });

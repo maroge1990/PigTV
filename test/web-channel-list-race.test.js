@@ -1,13 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // #292 (1): ChannelList.loadChannels ignored a selection made while a load was in flight and drew the earlier load's
 // rows. The real loader, with API calls that are answered when the test says so.
-const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+const read = (f) => webSource(f);
 
 function setup() {
     const pending = [];
@@ -25,7 +24,7 @@ function setup() {
         Icons: { favorite: '', favoriteOutline: '' }, localStorage: { getItem: () => null, setItem() {} }
     });
     loadUi(context);
-    vm.runInContext(read('js/components/ChannelList.js'), context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), context);
     const ChannelList = vm.runInContext('ChannelList', context);
     const list = Object.create(ChannelList.prototype);
     const drawn = [];
@@ -86,7 +85,7 @@ test('Codex r6: a load asked for before a hide (or its Undo) never puts the old 
     loadUi(context);
     let undo = null;
     vm.runInContext('UI', context).toast = (m, o) => { if (o && o.action) undo = o.action.run; };
-    vm.runInContext(read('js/components/ChannelList.js'), context);
+    vm.runInContext(webSource('js/components/ChannelList.js'), context);
     const list = Object.create(vm.runInContext('ChannelList', context).prototype);
     Object.assign(list, { sources: [{ id: 1, enabled: true, type: 'm3u' }], sourceSelect: { value: '' }, container: {}, favoriteKeys: new Set(), favoriteRows: [], render() {} });
     const names = () => list.channels.map(c => c.id).join();

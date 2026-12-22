@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { webSource } = require('./helpers/webSource');
 
 const pub = path.join(__dirname, '..', 'public');
 const read = (f) => fs.readFileSync(path.join(pub, f), 'utf8');
@@ -32,7 +33,7 @@ test('the navbar is glass with one accessible PigTV lockup; the player is not gl
     assert.match(html, /<nav class="navbar pig-glass"/);
     assert.equal((html.match(/aria-label="PigTV"/g) || []).length, 1);
     assert.match(html, /class="pig-splash page-splash"/);
-    const css = read('css/main.css');
+    const css = webSource('css/main.css');
     assert.match(css, /\.brand-lockup[\s\S]*lockup-horizontal-dark\.svg/);
     assert.match(css, /\[data-theme="light"\] \.brand-lockup[^}]*lockup-horizontal-light\.svg/);
     for (const cls of ['watch-captions-menu', 'player-overflow-menu']) assert.ok(!html.includes(`${cls} pig-glass`));

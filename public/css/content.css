@@ -1,0 +1,162 @@
+/* The right-click menu, and Settings › Channels › Manage content. One piece of the shared stylesheet: main.css and its pieces are one cascade, in the order index.html links them. */
+/* =====================================================
+   Context Menu
+   ===================================================== */
+.context-menu {
+  display: none;
+  position: fixed;
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  z-index: 1000;
+  min-width: 150px;
+  overflow: hidden;
+  transform-origin: top left;
+}
+
+.context-menu.active {
+  display: block;
+}
+
+.context-item {
+  display: block;
+  width: 100%;
+  padding: var(--space-sm) var(--space-md);
+  background: none;
+  border: none;
+  color: var(--color-text-primary);
+  font-size: var(--text-md);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.context-item:hover {
+  background: var(--color-bg-tertiary);
+}
+
+/* =====================================================
+   Content Browser (Manage Content Tab)
+   ===================================================== */
+.content-browser {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--navbar-height) - 200px);
+}
+
+.content-browser-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-md);
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-md);
+  flex-wrap: wrap;
+}
+
+.content-browser-header .source-select {
+  flex: 1;
+  max-width: 300px;
+}
+
+.content-actions {
+  display: flex;
+  gap: var(--space-sm);
+  margin-left: auto;
+}
+
+.content-tree {
+  flex: 1;
+  overflow-y: auto;
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.content-group {
+  margin-bottom: var(--space-xs);
+}
+
+.content-group-header {
+  display: flex;
+  align-items: center;
+  padding: var(--space-xs);
+  background: var(--color-surface-hover);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  user-select: none;
+}
+
+.content-group-header:hover {
+  background: var(--color-hover-raised);
+}
+
+/* 0146: a category's Sport toggle, at the right of its header */
+.content-group-header .sport-toggle {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.content-group-header .sport-toggle.active {
+  position: relative;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.group-expander {
+  margin-right: var(--space-sm);
+  font-size: var(--text-xs);
+  width: 20px;
+  text-align: center;
+  transition: transform var(--transition-fast);
+}
+
+.content-group.collapsed .group-expander {
+  transform: rotate(-90deg);
+}
+
+.content-channels {
+  margin-left: var(--space-xl);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+
+.content-group.collapsed .content-channels {
+  display: none;
+}
+
+.checkbox-label.channel-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  background: var(--color-bg-primary);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: var(--text-md);
+  transition: background var(--transition-fast);
+}
+
+.checkbox-label.channel-item:hover {
+  background: var(--color-bg-tertiary);
+}
+
+.checkbox-label.channel-item .channel-name {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Checkbox styling */
+.content-tree input[type="checkbox"] {
+  accent-color: var(--color-accent);
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}

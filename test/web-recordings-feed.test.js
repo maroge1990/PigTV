@@ -3,11 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { webSource } = require('./helpers/webSource');
 
 // #239 (0485): /api/recordings/active was polled by the recording banner (every 30 s) and by the Sport page (every
 // 20-60 s), each on its own timer. One feed now: every subscriber shares one request per interval, none while the tab
 // is hidden, one at once when it is shown again.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 
 function feed({ hidden = false } = {}) {
     const doc = { hidden, listeners: [], addEventListener(t, fn) { this.listeners.push([t, fn]); } };
@@ -67,10 +68,10 @@ test('the last subscriber leaving stops the poll; a late subscriber gets the lat
 
 test('the Sport page and the banner ask through the feed, never on a timer of their own', () => {
     // #323: the Sport page's record marks come with its answer (C-R `recording`); it asks for no recordings itself.
-    const sports = js('pages/SportsPage.js');
+    const sports = webSource('js/pages/SportsPage.js');
     assert.doesNotMatch(sports, /API\.recordings\.getActive|recordings\/active/);
     // the player's conflict check asks nothing while paused or in a hidden tab
-    assert.match(js('components/VideoPlayer.js'), /async checkConflict\(\) \{[\s\S]{0,200}if \(this\.video\.paused \|\| document\.hidden/);
+    assert.match(webSource('js/components/VideoPlayer.js'), /async checkConflict\(\) \{[\s\S]{0,200}if \(this\.video\.paused \|\| document\.hidden/);
     const app = js('app.js');
     assert.doesNotMatch(app, /API\.recordings\.getActive/);
     assert.match(fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8'), /<script src="\/js\/recordingsFeed\.js[^"]*"><\/script>\s*<script src="\/js\/app\.js/);

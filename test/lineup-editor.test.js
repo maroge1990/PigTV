@@ -1,10 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
-const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { SETTINGS_FILES, settingsSource, newSettingsPage } = require('./helpers/settingsPage');
+const { webSource } = require('./helpers/webSource');
 
 // 0123: Settings -> "Channel numbers". The real Settings.js and api.js against a
 // recorded fetch: GET /api/lineup fills the list, a search narrows it, an edited
@@ -12,7 +11,7 @@ const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
 // server's own validation message is what the admin sees. The old code has no
 // such panel (SettingsPage.prototype.loadLineup is undefined).
 
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const LINEUP = [
@@ -48,15 +47,15 @@ function page(putReplies) {
     vm.runInContext(js('api.js'), context);
     loadUi(context);
     vm.runInContext(settingsSource(), context);
-    const settings = Object.create(context.SettingsPage.prototype);
-    Object.assign(settings, { lineup: [], lineupEdits: new Map(), lineupQuery: '', lineupCategoryNames: new Map() });
+    const settings = newSettingsPage(context);
+    Object.assign(settings.lineup, { lineup: [], lineupEdits: new Map(), lineupQuery: '', lineupCategoryNames: new Map() });
     return { settings, requests, elements };
 }
 
 test('the Channel numbers panel lists GET /api/lineup with numbers, names and category names', async () => {
     const { settings, requests, elements } = page([]);
-    assert.equal(typeof settings.loadLineup, 'function', 'the panel exists');
-    await settings.loadLineup();
+    assert.equal(typeof settings.lineup.loadLineup, 'function', 'the panel exists');
+    await settings.lineup.loadLineup();
 
     assert.deepEqual(plain(requests.map(r => `${r.method} ${r.url}`)), ['GET /api/lineup', 'GET /api/library/categories?all=1']);
     const html = elements['lineup-list'].innerHTML;
@@ -70,8 +69,8 @@ test('the Channel numbers panel lists GET /api/lineup with numbers, names and ca
 
 test('the search matches a number, a name or a category', async () => {
     const { settings } = page([]);
-    await settings.loadLineup();
-    const names = (q) => { settings.lineupQuery = q; return plain(settings.filteredLineup().map(r => r.id)); };
+    await settings.lineup.loadLineup();
+    const names = (q) => { settings.lineup.lineupQuery = q; return plain(settings.lineup.filteredLineup().map(r => r.id)); };
     assert.deepEqual(names('50'), ['pos_9'], 'leading digits of a number');
     assert.deepEqual(names('bbc'), ['pos_1']);
     assert.deepEqual(names('sport'), ['pos_9'], 'by category name');
@@ -83,32 +82,32 @@ test('save sends only the edited rows, and shows the server\'s validation error 
         { status: 400, body: { error: 'Duplicate number 3' } },
         { status: 200, body: { success: true } }
     ]);
-    await settings.loadLineup();
+    await settings.lineup.loadLineup();
 
-    settings.editLineupNumber('1:pos_9', ' 3 ');
-    settings.editLineupNumber('1:pos_1', '1'); // unchanged: not sent
-    settings.updateLineupSaveState();
+    settings.lineup.editLineupNumber('1:pos_9', ' 3 ');
+    settings.lineup.editLineupNumber('1:pos_1', '1'); // unchanged: not sent
+    settings.lineup.updateLineupSaveState();
     assert.equal(elements['lineup-save'].disabled, false);
 
-    await settings.saveLineup();
+    await settings.lineup.saveLineup();
     const put = requests.filter(r => r.method === 'PUT');
     assert.deepEqual(plain(put), [{ url: '/api/lineup/numbers', method: 'PUT', body: { numbers: [{ sourceId: 1, id: 'pos_9', number: 3 }] } }]);
     assert.equal(elements['lineup-status'].textContent, 'The channel numbers were not saved. Duplicate number 3.', "what failed, then the server's words");
     assert.equal(elements['lineup-status'].classList.error, true);
-    assert.equal(settings.lineupEdits.size, 1, 'the edit is kept so it can be corrected');
+    assert.equal(settings.lineup.lineupEdits.size, 1, 'the edit is kept so it can be corrected');
 
-    settings.editLineupNumber('1:pos_9', '7');
-    await settings.saveLineup();
+    settings.lineup.editLineupNumber('1:pos_9', '7');
+    await settings.lineup.saveLineup();
     assert.deepEqual(plain(requests.filter(r => r.method === 'PUT')[1].body), { numbers: [{ sourceId: 1, id: 'pos_9', number: 7 }] });
     assert.equal(elements['lineup-status'].textContent, 'Saved 1 channel number');
-    assert.equal(settings.lineupEdits.size, 0, 'the list is reloaded from the server');
+    assert.equal(settings.lineup.lineupEdits.size, 0, 'the list is reloaded from the server');
 });
 
 test('something that is not a whole number goes to the server as typed, for it to refuse', async () => {
     const { settings, requests, elements } = page([{ status: 400, body: { error: 'Channel numbers must be whole numbers from 1 to 999999' } }]);
-    await settings.loadLineup();
-    settings.editLineupNumber('1:pos_2', '2.5');
-    await settings.saveLineup();
+    await settings.lineup.loadLineup();
+    settings.lineup.editLineupNumber('1:pos_2', '2.5');
+    await settings.lineup.saveLineup();
     assert.deepEqual(plain(requests.filter(r => r.method === 'PUT')[0].body.numbers), [{ sourceId: 1, id: 'pos_2', number: '2.5' }]);
     assert.match(elements['lineup-status'].textContent, /whole numbers/);
 });

@@ -2279,11 +2279,12 @@ paths:
   /api/recordings/{id}/stream:
     get:
       operationId: getRecordingsStream
-      summary: A finished recording's original file (web player)
+      summary: A finished recording's original file
       tags:
         - Recordings
       x-pigtv-clients:
-        - web
+        - ops
+      x-pigtv-caller: No app asks for it (the web's players use /playback and /watch); kept for reading a file by hand
       security:
         - bearer: []
         - tokenQuery: []
@@ -3729,7 +3730,6 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
-        - web
       parameters:
         - name: include
           in: query

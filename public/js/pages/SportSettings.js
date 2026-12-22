@@ -151,7 +151,7 @@ class SportFollowSettings {
         // error with Try again, never the form (it showed "You follow no sport yet" and saved over the real list).
         if (!this.loaded) UI.setState(this.root, 'loading', 'Loading what you follow…');
         try {
-            const [catalog, follows] = await Promise.all([API.request('GET', '/sports/catalog'), API.request('GET', '/sports/follows')]);
+            const [catalog, follows] = await Promise.all([API.sports.catalog(), API.sports.follows()]);
             this.catalog = catalog.sports || [];
             this.state = follows;
             this.unknown = false; // #208: read again: changes save again
@@ -172,7 +172,7 @@ class SportFollowSettings {
     /** #323 (C-O since 0446, as Apple's Settings › Sport): the account's score delay; a server without it shows no row. */
     async loadDelay() {
         try {
-            const p = await API.request('GET', '/sports/preferences');
+            const p = await API.sports.preferences();
             this.delay = p && Number.isInteger(p.scoreDelaySeconds) && Number.isInteger(p.revision) ? p : null;
         } catch { this.delay = null; }
     }
@@ -183,7 +183,7 @@ class SportFollowSettings {
         const seconds = UI.readWholeNumber(input);
         if (seconds === null) { input.focus?.(); return; }
         try {
-            this.delay = await API.request('PUT', '/sports/preferences', { scoreDelaySeconds: seconds, revision: this.delay.revision });
+            this.delay = await API.sports.savePreferences({ scoreDelaySeconds: seconds, revision: this.delay.revision });
             this.message = `Score delay saved: ${seconds} seconds.`;
         } catch (err) {
             if (err && err.status === 409) {
@@ -196,13 +196,13 @@ class SportFollowSettings {
 
     // 0421 (0420 Codex round 2, high): a list that could not be read is unknown, never taken as "no rules"
     async loadRules() {
-        try { this.rules = await API.request('GET', '/recordings/rules'); this.rulesKnown = true; } catch { this.rules = []; this.rulesKnown = false; }
+        try { this.rules = await API.recordings.getRules(); this.rulesKnown = true; } catch { this.rules = []; this.rulesKnown = false; }
     }
-    async loadSuggestions() { try { this.suggestions = (await API.request('GET', '/sports/suggestions')).suggestions || []; } catch { this.suggestions = []; } }
+    async loadSuggestions() { try { this.suggestions = (await API.sports.suggestions()).suggestions || []; } catch { this.suggestions = []; } }
     async loadNames() {
         const wanted = [...new Set(this.state.sports.flatMap(s => s.leagues))].filter(l => !this.names.has(l));
         await Promise.all(wanted.map(async (l) => {
-            try { this.names.set(l, (await API.request('GET', `/sports/names?league=${encodeURIComponent(l)}`)).names || []); } catch { /* unknown for now */ }
+            try { this.names.set(l, (await API.sports.names(l)).names || []); } catch { /* unknown for now */ }
         }));
     }
 
@@ -221,13 +221,13 @@ class SportFollowSettings {
     async saveNow(next, done) {
         this.lastSaveOk = false;
         try {
-            this.state = await API.request('PUT', '/sports/follows', next);
+            this.state = await API.sports.setFollows(next);
             this.lastSaveOk = true;
             this.message = typeof done === 'function' ? done() : done;
             await Promise.all([this.loadNames(), this.loadSuggestions()]);
         } catch (err) {
             this.message = UI.errorText(err, 'Not saved.');
-            try { this.state = await API.request('GET', '/sports/follows'); } catch {
+            try { this.state = await API.sports.follows(); } catch {
                 // #208: the PUT may have been kept: what is shown may be stale, so nothing more is saved until a load.
                 this.unknown = true;
                 this.message = 'Not saved, and what you follow could not be read again. Reload this page before changing anything.';
@@ -289,7 +289,7 @@ class SportFollowSettings {
         }
         if (act === 'suggest-add') return this.save(st => M.addLeague(st, sport, league), `Added ${this.label(league)}.`);
         if (act === 'suggest-no') {
-            try { await API.request('POST', '/sports/suggestions/decline', { team: name, league }); } catch (err) { this.message = UI.errorText(err, 'Not saved.'); }
+            try { await API.sports.declineSuggestion(name, league); } catch (err) { this.message = UI.errorText(err, 'Not saved.'); }
             await this.loadSuggestions();
             return this.render();
         }
@@ -324,7 +324,7 @@ class SportFollowSettings {
     async setRules(found, enabled) {
         const done = [], failed = [];
         await Promise.all(found.map(async (x) => {
-            try { await API.request('PUT', `/recordings/rules/${x.rule.id}`, { enabled }); done.push(x); }
+            try { await API.recordings.updateRule(x.rule.id, { enabled }); done.push(x); }
             catch (err) {
                 if (!enabled && err && err.status === 404) { done.push(x); return; }
                 console.error('A recording rule was not changed:', err);
@@ -341,7 +341,7 @@ class SportFollowSettings {
      */
     async stopRules(found, { leaving = false } = {}) {
         const failed = [];
-        await Promise.all(found.map(({ name, rule }) => API.request('DELETE', `/recordings/rules/${rule.id}`, null, { keepalive: true })
+        await Promise.all(found.map(({ name, rule }) => API.recordings.deleteRule(rule.id, { keepalive: true })
             .catch((err) => { if (!(err && err.status === 404)) { console.error('A recording rule was not deleted:', err); failed.push(name); } })));
         if (!leaving) await this.loadRules();
         return failed;
@@ -436,7 +436,7 @@ class SportFollowSettings {
                 // A team followed again in the 10 s is Undo by another route: its rule is kept and switched back on.
                 const again = found.rules.filter(x => M.follows(this.state, sport, x.name));
                 const gone = found.rules.filter(x => !again.includes(x));
-                const back = Promise.all(again.map(x => API.request('PUT', `/recordings/rules/${x.rule.id}`, { enabled: true }, { keepalive: true })
+                const back = Promise.all(again.map(x => API.recordings.updateRule(x.rule.id, { enabled: true }, { keepalive: true })
                     .then(() => null, (err) => { console.error('A recording rule was not switched back on:', err); return x.name; })));
                 const stopping = this.stopRules(gone, { leaving: leaving() });
                 ctl.dispatched?.();
@@ -472,7 +472,7 @@ class SportFollowSettings {
             // 0420 (0419 Codex round 1, medium): a rule switched off in Recordings is switched back on, keeping its settings
             if (on) {
                 if (rule) this.pendingRules.delete(rule.id); // switched on again inside the Undo time: keep it
-                await (rule ? API.request('PUT', `/recordings/rules/${rule.id}`, { enabled: true }) : API.request('POST', '/recordings/rules', { kind: 'team', match: name, sport }));
+                await (rule ? API.recordings.updateRule(rule.id, { enabled: true }) : API.recordings.addRule({ kind: 'team', match: name, sport }));
             } else if (rule && rule.enabled) {
                 // #276 (C12): off at once on the page; the rule is deleted when the notice ends, Undo keeps it.
                 this.pendingRules.add(rule.id);
@@ -483,7 +483,7 @@ class SportFollowSettings {
                     // Sent once (UI.undoable), always with keepalive.
                     commit: async (ctl = {}) => {
                         if (!this.pendingRules.has(rule.id)) return;
-                        try { await API.request('DELETE', `/recordings/rules/${rule.id}`, null, { keepalive: true }); }
+                        try { await API.recordings.deleteRule(rule.id, { keepalive: true }); }
                         catch (err) { this.message = UI.errorText(err, `Every ${name} game is still being recorded.`); }
                         this.pendingRules.delete(rule.id);
                         if (ctl.leaving ?? ctl.keepalive) return;

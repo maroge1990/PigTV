@@ -6,6 +6,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { browser, answer, NOW, page } = require('./helpers/sportWeb');
+const { webSource } = require('./helpers/webSource');
 
 const H = 3600000;
 const plain = (o) => JSON.parse(JSON.stringify(o));
@@ -108,7 +109,7 @@ test('Remind me is not a pill on the carousel, the hero or the cricket lead', as
     h.p.pin('nxt');
     assert.doesNotMatch(h.p.root.innerHTML, /data-act="remind"/);
     assert.match(h.p.root.innerHTML, /data-act="record-menu"[^>]*data-key="hero:record"/, 'Record stays');
-    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/js/pages/SportView.js'), 'utf8');
+    const src = webSource('js/pages/SportView.js');
     assert.doesNotMatch(src, /data-act="remind"/, 'no Remind me button anywhere in the markup');
 });
 

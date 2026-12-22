@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadApi } = require('./helpers/webApi');
+const { webSource } = require('./helpers/webSource');
 
 // Answering "no" to "another device is watching" must stop the play outright.
 // It used to return null, which play() cannot tell apart from "this server has no
@@ -41,7 +41,7 @@ function makePlayer({ answer = false, unavailable = false, status = 404 } = {}) 
         }
     });
     loadApi(context);
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/components/VideoPlayer.js'), 'utf8'), context);
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
 
     const classList = () => {
         const set = new Set();

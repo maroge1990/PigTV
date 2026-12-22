@@ -1,13 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // #320 (1): the channel number is not drawn in the Live TV list or the TV Guide rows, so the name and logo get the room.
 // The number stays in the data (the line-up editor, typing a number to jump). The real ChannelList and EpgGuide scripts.
-const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+const read = (f) => webSource(f);
 
 function load(file, cls) {
     const context = vm.createContext({
@@ -49,5 +48,5 @@ test('a TV Guide row has no station number, and keeps its logo, name and favouri
 });
 
 test('the guide row has no leftover number style', () => {
-    assert.ok(!read('css/main.css').includes('epg-channel-number'));
+    assert.ok(!webSource('css/main.css').includes('epg-channel-number'));
 });

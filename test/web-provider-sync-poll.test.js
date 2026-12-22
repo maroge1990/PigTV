@@ -1,14 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // #63: Settings › Providers polled a running sync 40 times, 3 s apart, and then stopped: a large first sync (well over
 // 2 minutes) was left saying "Syncing…" for ever. It now polls while the server says the sync runs, every 3 s for the
 // first minute and then gently less often (to 15 s). The real ProvidersSettings script; timers and API stubbed.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 
 function setup({ syncingPolls }) {
     const timers = [];

@@ -4,13 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // #276 (option C, 11 Nov 2026): the web app has no Home page. It opens on Live TV, where the favourites are the first
 // group of the channel list; an old #home link lands on Live TV.
 
-const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const read = (f) => webSource(path.relative('public', f));
 const html = read('public/index.html');
-const css = read('public/css/main.css');
+const css = webSource('css/main.css');
 
 function appContext(extra = {}) {
     const c = vm.createContext({
@@ -91,7 +92,7 @@ test('the splash is removed once the first page is shown, never on a timer', () 
 test('with no favourites the list shows one hint and no Favourites group; the hint goes with the first favourite', () => {
     const c = vm.createContext({ console, window: {}, document: { addEventListener() {}, getElementById: () => null }, Icons: { favoriteOutline: '<svg></svg>', favorite: '<svg></svg>', chevronDown: 'v' } });
     loadUi(c);
-    vm.runInContext(read('public/js/components/ChannelList.js'), c);
+    vm.runInContext(webSource('js/components/ChannelList.js'), c);
     const list = Object.create(c.window.ChannelList.prototype);
     Object.assign(list, { channels: [{ id: 'pos_1', sourceId: 1, name: 'One' }], favoriteRows: [] });
     const hint = list.favouritesHintHtml();
@@ -100,7 +101,7 @@ test('with no favourites the list shows one hint and no Favourites group; the hi
     list.favoriteRows = [{ sourceId: 1, id: 'pos_1' }];
     assert.equal(list.favouritesHintHtml(), '');
     // render() draws it above the groups, and only when nothing is being searched
-    const src = read('public/js/components/ChannelList.js');
+    const src = webSource('js/components/ChannelList.js');
     assert.match(src, /listContainer\.innerHTML = searchTerm \? '' : this\.favouritesHintHtml\(\)/);
     // the last favourite removed redraws, so the hint comes back
     assert.match(src.slice(src.indexOf('updateFavoritesGroup(')), /favArray\.length === 0\)\s*\{\s*(\/\/[^\n]*\s*)?this\.render\(\)/);
@@ -116,7 +117,7 @@ test('the Favourites group title is the normal text colour, not the error colour
 });
 
 test('the guide already has a Favourites filter (its group menu), shown only when favourites exist', () => {
-    const src = read('public/js/components/EpgGuide.js');
+    const src = webSource('js/components/EpgGuide.js');
     assert.match(src, /hasFavorites/);
     assert.match(src, /value="Favorites"[^>]*>Favourites<\/option>/);
 });

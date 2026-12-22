@@ -1088,7 +1088,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A finished recording's original file (web player) */
+        /** A finished recording's original file */
         get: operations["getRecordingsStream"];
         put?: never;
         post?: never;

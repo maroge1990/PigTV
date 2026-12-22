@@ -1,15 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // #62: the Recordings page player. Play resolves the address through /playback?async=1 (or /watch for a recording
 // still in progress), says "Preparing…" while the server prepares, plays what it returns (hls.js for HLS, natively
 // otherwise) and writes every failure in the player with Try again. The real RecordingsPage and api.js run in a vm
 // with a small fake DOM and a fake clock.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 
 function el(extra = {}) {
     const listeners = {};
@@ -62,7 +61,7 @@ function make(respond, { hls = null, nativeHls = false, holdClock = false } = {}
     loadUi(context); // before createElement exists: ui.js builds no toast, and UI.toast is a recorder anyway
     vm.runInContext(js('api.js'), context);
     document.createElement = document.makeOverlay;
-    vm.runInContext(js('pages/RecordingsPage.js'), context);
+    vm.runInContext(webSource('js/pages/RecordingsPage.js'), context);
     const page = new context.RecordingsPage({});
     return { context, page, requests, delays, get overlay() { return overlay; }, status: () => overlay.parts['.recording-player-status'], video: () => overlay.parts.video };
 }

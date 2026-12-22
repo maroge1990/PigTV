@@ -18,7 +18,7 @@ const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
 const auth = require(path.join(sandbox, 'server/auth'));
 const devices = require(path.join(sandbox, 'server/services/deviceAuth'));
 const { loadUi } = require('./helpers/webUi');
-const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
+const { SETTINGS_FILES, settingsSource, newSettingsPage } = require('./helpers/settingsPage');
 
 const TV = 'PigTV/84 (tvOS 26.1; AppleTV14,1)';
 let server, base, owner;
@@ -105,7 +105,7 @@ test('Settings → Devices shows the device kind, OS and app build, and says whe
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/api.js'), 'utf8'), ctx);
     loadUi(ctx);
     vm.runInContext(js, ctx);
-    await Object.create(ctx.SettingsPage.prototype).loadDevices();
+    await newSettingsPage(ctx).devices.loadDevices();
     assert.ok(list.innerHTML.includes('Apple TV · tvOS 26.1 · PigTV 84'), list.innerHTML);
     assert.ok(list.innerHTML.includes('iOS · app version not reported yet'), list.innerHTML);
 });
@@ -152,12 +152,12 @@ test('Settings → Devices names the asking device once a whole code is typed', 
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/api.js'), 'utf8'), ctx);
     loadUi(ctx);
     vm.runInContext(js, ctx);
-    const page = Object.create(ctx.SettingsPage.prototype);
-    await page.lookUpPairing();
+    const page = newSettingsPage(ctx);
+    await page.devices.lookUpPairing();
     assert.deepEqual(asked, ['/api/devices/pair/pending?code=7KMQ2X']);
     assert.equal(status.textContent, 'Asking: PigTV tvOS · Apple TV · tvOS 26.1 · PigTV 84 · 2 min ago');
     input.value = '7KM';
-    await page.lookUpPairing();
+    await page.devices.lookUpPairing();
     assert.equal(asked.length, 1, 'nothing is asked for half a code');
     assert.equal(status.textContent, '');
 });

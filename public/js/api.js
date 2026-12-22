@@ -72,7 +72,8 @@ const API = {
      * #64: the one way the web app sends a signed-in request: fetch with this browser's sign-in header when it has
      * one, the caller's options (keepalive, signal, body) passed through untouched, and the Response returned as it
      * comes. API.request is built on it; the player's playback calls (which read the status themselves: 409, 499,
-     * 401) and the app's sign-in check and sign-out use it directly.
+     * 401) and the app's sign-in check and sign-out use it directly. Every other request a page makes is one of the calls
+     * below, by name: no page writes an address of its own (test/web-auth-fetch.test.js).
      */
     authFetch(url, options = {}) {
         const token = localStorage.getItem('authToken');
@@ -96,6 +97,7 @@ const API = {
         catalogue: (id) => API.request('GET', `/sources/${id}/catalogue?type=live`), // Sources picker (0120)
         // Providers (0172; admin): settings, account info and a backup's channels for the manual pick
         providers: () => API.request('GET', '/sources/providers'),
+        reminders: () => API.request('GET', '/providers/reminders'), // accounts about to end
         // R8 (pilot): live groups never imported
         importExclusions: (id) => API.request('GET', `/sources/${id}/import-exclusions`),
         setImportExclusions: (id, categoryIds) => API.request('PUT', `/sources/${id}/import-exclusions`, { categoryIds }),
@@ -124,8 +126,8 @@ const API = {
         setStatus: (id, status) => API.request('PUT', `/links/${id}`, { status }),
         addManual: (primarySourceId, primaryKey, backupSourceId, streamId) =>
             API.request('POST', '/links', { primarySourceId, primaryKey, backupSourceId, streamId }),
-        approvePending: (categoryId, backupSourceId = null) =>
-            API.request('POST', '/links/approve-pending', backupSourceId ? { categoryId, backupSourceId } : { categoryId }),
+        approvePending: (categoryId, backupSourceId = null, { keepalive = false } = {}) =>
+            API.request('POST', '/links/approve-pending', backupSourceId ? { categoryId, backupSourceId } : { categoryId }, { keepalive }),
         relink: () => API.request('POST', '/links/relink')
     },
 
@@ -184,9 +186,27 @@ const API = {
         }
     },
 
-    // Sport (C-I; admin)
+    // What this server can do: its feature flags
+    info: () => API.request('GET', '/info'),
+
+    // Sport: the pages (C-R, C-P, C-T, C-Q, C-X), what the account follows (C-U), and the admin's checks (C-I)
     sports: {
-        events: () => API.request('GET', '/sports/events?hours=72'),
+        front: () => API.request('GET', '/sports/front'),
+        pagePreferences: () => API.request('GET', '/sports/pages/preferences'),
+        /** One sport's or league's page. `key`: nfl, f1, cricket, `events:…`, else a league's own; `period` (C-X): a round, day or month from its strip. */
+        page: (key, { league, period } = {}) => {
+            let url = ['nfl', 'f1', 'cricket'].includes(key) ? `/sports/pages/${key}`
+                : key.startsWith('events:') ? `/sports/pages/events?league=${encodeURIComponent(league)}` : `/sports/pages/league/${encodeURIComponent(league)}`;
+            if (period) url += `${url.includes('?') ? '&' : '?'}period=${encodeURIComponent(period)}`;
+            return API.request('GET', url);
+        },
+        catalog: () => API.request('GET', '/sports/catalog'),
+        follows: () => API.request('GET', '/sports/follows'),
+        setFollows: (follows) => API.request('PUT', '/sports/follows', follows),
+        names: (league) => API.request('GET', `/sports/names?league=${encodeURIComponent(league)}`),
+        suggestions: () => API.request('GET', '/sports/suggestions'),
+        declineSuggestion: (team, league) => API.request('POST', '/sports/suggestions/decline', { team, league }),
+        preferences: () => API.request('GET', '/sports/preferences'),
         savePreferences: (data) => API.request('PUT', '/sports/preferences', data),
         categories: () => API.request('GET', '/sports/categories'), // 0147
         follow: () => API.request('GET', '/sports/follow'), // 0148
@@ -202,6 +222,7 @@ const API = {
     // EPG matching (admin, 0134)
     epg: {
         unmatched: () => API.request('GET', '/epg/unmatched'),
+        anyUnmatched: () => API.request('GET', '/epg/unmatched?limit=1'), // is there one at all
         searchChannels: (search) => API.request('GET', `/epg/channels?search=${encodeURIComponent(search)}`),
         mappings: () => API.request('GET', '/epg/mappings'),
         setMapping: (sourceId, channelId, tvgId) => API.request('PUT', '/epg/mapping', { sourceId, channelId, tvgId }),
@@ -234,7 +255,19 @@ const API = {
     // Settings
     settings: {
         get: () => API.request('GET', '/settings'),
-        update: (data) => API.request('PUT', '/settings', data)
+        update: (data) => API.request('PUT', '/settings', data),
+        syncStatus: () => API.request('GET', '/settings/sync-status'),
+        hardware: () => API.request('GET', '/settings/hw-info'),
+        detectHardware: () => API.request('POST', '/settings/hw-info/refresh'), // #61: probe again
+        testNotification: () => API.request('POST', '/settings/notify-test')
+    },
+
+    // Paired devices (Apple TV, iPad, iPhone)
+    devices: {
+        getAll: () => API.request('GET', '/devices'),
+        pending: (code) => API.request('GET', `/devices/pair/pending?code=${encodeURIComponent(code)}`),
+        approve: (code) => API.request('POST', '/devices/pair/approve', { code }),
+        revoke: (id) => API.request('DELETE', `/devices/${id}`)
     },
 
     // DVR / Recordings
@@ -248,6 +281,10 @@ const API = {
 
     recordings: {
         schedule: (data) => API.request('POST', '/recordings/schedule', data),
+        getScheduled: () => API.request('GET', '/recordings/scheduled'),
+        updateScheduled: (id, patch) => API.request('PUT', `/recordings/scheduled/${id}`, patch),
+        // #329: to another channel or airing in one step; refused (409), nothing has changed
+        moveScheduled: (id, to) => API.request('POST', `/recordings/scheduled/${id}/move`, to),
         // 0156: also lists schedules that ended up missed or failed in the last 7 days.
         getScheduledWithRecent: () => API.request('GET', '/recordings/scheduled?include=recent'),
         getActive: () => API.request('GET', '/recordings/active'),
@@ -257,7 +294,8 @@ const API = {
         // was missed meanwhile (an Undo's 10 s) answers 409 `ended`, unknown 410 `gone`: nothing to cancel
         // (nothingToCancel), never a reason to send the DELETE, which would remove its failed recordings and files.
         cancelScheduled: (id, { keepalive = false } = {}) => API.request('POST', `/recordings/scheduled/${id}/cancel`, null, { keepalive }),
-        // (The DELETE of a schedule is only Recent problems' explicit Delete: RecordingsPage.deleteProblem, 0207.)
+        // Only Recent problems' explicit Delete (RecordingsPage.deleteProblem, 0207): it removes failed recordings and files too.
+        deleteScheduled: (id, { keepalive = false } = {}) => API.request('DELETE', `/recordings/scheduled/${id}`, null, { keepalive }),
         // #12 (D-42), #417 (C-M "Checked choice"): "Record this one instead" over exactly the winners shown; when they
         // have changed nothing is chosen (409 `clashChanged`) and the page shows the clash again.
         chooseScheduled: (id, beatenBy) => API.request('POST', `/recordings/scheduled/${id}/choose/checked`, { beatenBy }),
@@ -271,13 +309,12 @@ const API = {
         // R5: recording rules ("record my team", "record this series").
         getRules: () => API.request('GET', '/recordings/rules'),
         addRule: (rule) => API.request('POST', '/recordings/rules', rule),
-        updateRule: (id, patch) => API.request('PUT', `/recordings/rules/${id}`, patch),
-        deleteRule: (id) => API.request('DELETE', `/recordings/rules/${id}`),
-        delete: (id) => API.request('DELETE', `/recordings/${id}`),
+        updateRule: (id, patch, { keepalive = false } = {}) => API.request('PUT', `/recordings/rules/${id}`, patch, { keepalive }),
+        deleteRule: (id, { keepalive = false } = {}) => API.request('DELETE', `/recordings/rules/${id}`, null, { keepalive }),
+        delete: (id, { keepalive = false } = {}) => API.request('DELETE', `/recordings/${id}`, null, { keepalive }),
         // #62: the address to play, asking again while it says {status: 'preparing'}; 'watch' for one still recording.
         playback: (id) => API.request('GET', `/recordings/${id}/playback?async=1`),
         watch: (id) => API.request('GET', `/recordings/${id}/watch`),
-        streamUrl: (id) => API.withStreamToken(`/api/recordings/${id}/stream`),
         downloadUrl: (id) => API.withStreamToken(`/api/recordings/${id}/download`)
     },
 

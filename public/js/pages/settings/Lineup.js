@@ -1,8 +1,12 @@
 /**
  * Settings › Channels › Channel numbers (0123).
- * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
+ * A panel of its own, made by SettingsPage (pages/Settings.js) as `lineup`; `page` is that page (#64).
  */
-Object.assign(SettingsPage.prototype, {
+class LineupSettings {
+    constructor(page) {
+        this.page = page;
+    }
+
     // ---- Channel numbers tab (0123) ------------------------------------
     //
     // GET /api/lineup lists every visible channel once, in number order; the admin
@@ -40,18 +44,18 @@ Object.assign(SettingsPage.prototype, {
             this.updateLineupSaveState();
             this.flagLineupDuplicates();
         });
-    },
+    }
 
     lineupKey(row) {
         return `${row.sourceId}:${row.id}`;
-    },
+    }
 
     setLineupStatus(text, isError = false) {
         const status = document.getElementById('lineup-status');
         if (!status) return;
         status.textContent = text;
         status.classList.toggle('error', isError);
-    },
+    }
 
     async loadLineup() {
         const list = document.getElementById('lineup-list');
@@ -69,11 +73,11 @@ Object.assign(SettingsPage.prototype, {
             console.error('Channel numbers failed to load:', err);
             UI.setState(list, 'error', 'The channel numbers could not be loaded.', { run: () => this.loadLineup() }, { colspan: 3 });
         }
-    },
+    }
 
     lineupCategory(row) {
         return this.lineupCategoryNames.get(`${row.sourceId}:${row.category}`) || row.category || '';
-    },
+    }
 
     /** The rows matching the search: a number (exact or leading digits), a name or a category. */
     filteredLineup() {
@@ -83,7 +87,7 @@ Object.assign(SettingsPage.prototype, {
             (row.number !== null && row.number !== undefined && String(row.number).startsWith(q)) ||
             String(row.name || '').toLowerCase().includes(q) ||
             this.lineupCategory(row).toLowerCase().includes(q));
-    },
+    }
 
     renderLineup() {
         const list = document.getElementById('lineup-list');
@@ -109,7 +113,7 @@ Object.assign(SettingsPage.prototype, {
                 </tr>`;
         }).join('');
         this.flagLineupDuplicates();
-    },
+    }
 
     editLineupNumber(key, value) {
         const row = this.lineup.find(r => this.lineupKey(r) === key);
@@ -118,7 +122,7 @@ Object.assign(SettingsPage.prototype, {
         const original = row.number === null || row.number === undefined ? '' : String(row.number);
         if (typed === original) this.lineupEdits.delete(key);
         else this.lineupEdits.set(key, typed);
-    },
+    }
 
     /** What Save sends: only the changed rows. Anything not a whole number goes as typed, for the server to refuse. */
     lineupChanges() {
@@ -129,7 +133,7 @@ Object.assign(SettingsPage.prototype, {
             numbers.push({ sourceId: row.sourceId, id: row.id, number: /^\d+$/.test(typed) ? parseInt(typed, 10) : typed });
         }
         return numbers;
-    },
+    }
 
     /**
      * #276 (C13): the numbers two channels would hold once the typed changes are saved: key -> the name of the other
@@ -151,7 +155,7 @@ Object.assign(SettingsPage.prototype, {
             for (const r of rows) clashes.set(this.lineupKey(r), rows.find(o => o !== r).name);
         }
         return clashes;
-    },
+    }
 
     /** Write (or clear) the "already used" line under each visible number field. */
     flagLineupDuplicates() {
@@ -160,12 +164,12 @@ Object.assign(SettingsPage.prototype, {
             UI.fieldError(input, clashes.has(input.dataset.key) ? `Also used by ${clashes.get(input.dataset.key)}.` : '', { alert: false });
         });
         this.setLineupStatus(clashes.size ? 'Two channels cannot have the same number.' : '', clashes.size > 0);
-    },
+    }
 
     updateLineupSaveState() {
         const save = document.getElementById('lineup-save');
         if (save) save.disabled = this.lineupEdits.size === 0 || this.lineupDuplicates().size > 0;
-    },
+    }
 
     async saveLineup() {
         const numbers = this.lineupChanges();
@@ -188,5 +192,5 @@ Object.assign(SettingsPage.prototype, {
             this.setLineupStatus(UI.errorText(err, 'The channel numbers were not saved.'), true);
             this.updateLineupSaveState();
         }
-    },
-});
+    }
+}

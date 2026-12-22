@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
-const { settingsSource } = require('./helpers/settingsPage');
+const { settingsSource, newSettingsPage } = require('./helpers/settingsPage');
 
 // #64: one save model in Settings. A single switch or list saves when changed; if the save fails, the control goes back
 // to the value the server holds and a notice says why and that it is back. Before: a switch flipped back with a notice
@@ -32,7 +32,7 @@ function page({ update }) {
     context.window = context;
     loadUi(context);
     vm.runInContext(settingsSource(), context);
-    const settings = Object.create(context.window.SettingsPage.prototype);
+    const settings = newSettingsPage(context.window);
     class Player { static get LOCAL_KEYS() { return ['arrowKeysChangeChannel']; } async saveSettings() { return { ok: true }; } }
     settings.app = { player: Object.assign(new Player(), { settings: { hwEncoder: 'auto', userAgentPreset: 'chrome', epgRefreshInterval: '24' } }) };
     return { settings, el, fire, sent, toasts: context.toasts };
@@ -40,7 +40,7 @@ function page({ update }) {
 
 test('a switch whose save is refused goes back and the notice gives the server\'s reason', async () => {
     const { settings, el, fire, toasts } = page({ update: async () => { throw refused('Hardware decoding needs a VAAPI device'); } });
-    settings.initHwDecodeSettings();
+    settings.hardware.initHwDecodeSettings();
     el('setting-vaapi-hw-decode').checked = true;
     await fire('setting-vaapi-hw-decode');
     assert.equal(el('setting-vaapi-hw-decode').checked, false, 'back to the saved value');
@@ -51,7 +51,7 @@ test('a switch whose save is refused goes back and the notice gives the server\'
 
 test('a save that never reached the server says so, and the switch is back', async () => {
     const { settings, el, fire, toasts } = page({ update: async () => { throw new TypeError('Failed to fetch'); } });
-    settings.initHwDecodeSettings();
+    settings.hardware.initHwDecodeSettings();
     el('setting-warm-next-channel').checked = true;
     await fire('setting-warm-next-channel');
     assert.equal(el('setting-warm-next-channel').checked, false);
@@ -60,7 +60,7 @@ test('a save that never reached the server says so, and the switch is back', asy
 
 test('a list whose save is refused goes back, with the player\'s copy, and says why', async () => {
     const { settings, el, fire, toasts, sent } = page({ update: async () => { throw refused('That encoder is not available on this server'); } });
-    settings.initTranscodingSettings();
+    settings.transcoding.initTranscodingSettings();
     el('setting-hw-encoder').value = 'nvenc';
     await fire('setting-hw-encoder');
     assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ hwEncoder: 'nvenc' }], 'one key, as #9');
@@ -77,8 +77,8 @@ test('a list whose save is refused goes back, with the player\'s copy, and says 
 
 test('a saved list says Saved and the player keeps what the server saved', async () => {
     const { settings, el, fire, toasts } = page({ update: async (body) => ({ ...body }) });
-    settings.updateEpgLastRefreshed = async () => {};
-    settings.initPlayerSettings();
+    settings.player.updateEpgLastRefreshed = async () => {};
+    settings.player.initPlayerSettings();
     el('epg-refresh-interval').value = '12';
     await fire('epg-refresh-interval');
     assert.equal(settings.app.player.settings.epgRefreshInterval, '12');
@@ -88,7 +88,7 @@ test('a saved list says Saved and the player keeps what the server saved', async
 
 test('recovery put back after a refused save frees the standby switch again', async () => {
     const { settings, el, fire, toasts } = page({ update: async (body) => { if ('relayEnabled' in body) throw refused('Recovery cannot be turned off while a recording uses it'); return body; } });
-    settings.initHwDecodeSettings();
+    settings.hardware.initHwDecodeSettings();
     Object.assign(el('setting-relay-enabled'), { checked: false });
     Object.assign(el('setting-standby-enabled'), { checked: true });
     await fire('setting-relay-enabled');
@@ -110,7 +110,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 test('a later change waits for the earlier save; an earlier failure does not undo a later success', async () => {
     const d = deferredUpdate();
     const { settings, el, fire, toasts } = page({ update: d.update });
-    settings.initTranscodingSettings();
+    settings.transcoding.initTranscodingSettings();
     el('setting-hw-encoder').value = 'nvenc'; await fire('setting-hw-encoder');
     el('setting-hw-encoder').value = 'vaapi'; await fire('setting-hw-encoder');
     assert.equal(d.waiting.length, 1, 'the second save is not sent while the first is on its way');
@@ -127,7 +127,7 @@ test('a later change waits for the earlier save; an earlier failure does not und
 test('a later failure goes back to the last confirmed value, never to one from before a success', async () => {
     const d = deferredUpdate();
     const { settings, el, fire, toasts } = page({ update: d.update });
-    settings.initTranscodingSettings();
+    settings.transcoding.initTranscodingSettings();
     el('setting-hw-encoder').value = 'nvenc'; await fire('setting-hw-encoder');
     el('setting-hw-encoder').value = 'vaapi'; await fire('setting-hw-encoder');
     d.waiting[0].ok(); await settle();
@@ -140,7 +140,7 @@ test('a later failure goes back to the last confirmed value, never to one from b
 test('two failures in a row go back to the value the server held, not to the first refused one', async () => {
     const d = deferredUpdate();
     const { settings, el, fire, toasts } = page({ update: d.update });
-    settings.initTranscodingSettings();
+    settings.transcoding.initTranscodingSettings();
     el('setting-hw-encoder').value = 'nvenc'; await fire('setting-hw-encoder');
     el('setting-hw-encoder').value = 'vaapi'; await fire('setting-hw-encoder');
     d.waiting[0].no('no nvenc'); await settle();

@@ -11,7 +11,8 @@
 <script>
 const base = '/js';
 window.API = { settings: { get: async () => ({}) }, library: {}, recordings: {} };
-for (const f of ['icons.js', 'components/EpgGuide.js', 'components/ChannelList.js']) document.write(`<script src="${base}/${f}"><\/script>`);
+for (const f of ['icons.js', 'components/EpgGuide.js', 'components/guide/Search.js', 'components/guide/Recording.js', 'components/guide/ProgrammeMenu.js',
+  'components/ChannelList.js', 'components/channels/Favourites.js', 'components/channels/ContextMenu.js', 'components/channels/LiveGames.js']) document.write(`<script src="${base}/${f}"><\/script>`);
 </script>
 <script>
 (async () => {

@@ -1,8 +1,12 @@
 /**
  * Settings › Sport (admin): the leagues followed and what the server recognises as sport (0149, 0151). What one account follows is SportSettings.js.
- * One part of SettingsPage (pages/Settings.js), added to its prototype; index.html loads it after Settings.js (#64).
+ * A panel of its own, made by SettingsPage (pages/Settings.js) as `sportPreview`; `page` is that page (#64).
  */
-Object.assign(SettingsPage.prototype, {
+class SportPreviewSettings {
+    constructor(page) {
+        this.page = page;
+    }
+
     // ---- Sports tab (0149, contract C-I) --------------------------------
     //
     // The leagues that count as sport (GET /api/sports/follow: since D-42 the leagues any account follows, read-only; the
@@ -19,20 +23,20 @@ Object.assign(SettingsPage.prototype, {
             const button = e.target?.closest?.('button[data-sports-kind]');
             if (button) this.toggleSportsKind(button.dataset.sportsKind);
         });
-    },
+    }
 
     toggleSportsKind(kind) {
         if (this.sportsOpenKinds.has(kind)) this.sportsOpenKinds.delete(kind);
         else this.sportsOpenKinds.add(kind);
         this.renderSportsPreview();
-    },
+    }
 
     setSportsStatus(text, isError = false) {
         const status = document.getElementById('sports-status');
         if (!status) return;
         status.textContent = text;
         status.classList.toggle('error', isError);
-    },
+    }
 
     async loadSports() {
         try {
@@ -44,7 +48,7 @@ Object.assign(SettingsPage.prototype, {
             UI.setState(document.getElementById('sports-follow-chips'), 'error', 'The followed leagues could not be loaded.', { run: () => this.loadSports() });
         }
         await this.loadSportsPreview();
-    },
+    }
 
     async loadSportsPreview() {
         const list = document.getElementById('sports-preview-list');
@@ -56,7 +60,7 @@ Object.assign(SettingsPage.prototype, {
             console.error('Sport preview failed to load:', err);
             UI.setState(list, 'error', 'The sport preview could not be loaded.', { run: () => this.loadSportsPreview() }, { colspan: 5 });
         }
-    },
+    }
 
     renderSportsFollow() {
         const e = (v) => UI.escape(v);
@@ -66,11 +70,11 @@ Object.assign(SettingsPage.prototype, {
                 ? this.sportsKeywords.map(k => `<span class="btn btn-secondary epg-candidate sports-chip">${e(k)}</span>`).join('')
                 : UI.stateBlock('empty', { title: 'No account follows a league yet', detail: 'Each account chooses its own under Your sport, above.' });
         }
-    },
+    }
 
     sportsTime(ev) {
         return UI.dateRange(ev.start, ev.end);
-    },
+    }
 
     renderSportsPreview() {
         const e = (v) => UI.escape(v);
@@ -107,5 +111,5 @@ Object.assign(SettingsPage.prototype, {
                     <button type="button" class="sports-kind-toggle" data-sports-kind="${kind}" aria-expanded="${open}">${open ? '▾' : '▸'} ${label} (${items.length})</button>
                 </th></tr>${open ? items.map(row).join('') : ''}`;
         }).join('');
-    },
-});
+    }
+}

@@ -4,10 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
 
 // 0172 (multi-provider P4): the API client's provider and link calls, the pure helpers behind Settings ->
 // Providers and Settings -> Backup links, and the two panels' rendering and error handling, with a stub DOM.
-const js = (file) => fs.readFileSync(path.join(__dirname, '../public/js', file), 'utf8');
+const js = (file) => webSource(`js/${file}`);
 const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
 
 function harness(replies = {}) {
