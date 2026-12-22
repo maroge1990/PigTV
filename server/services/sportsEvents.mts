@@ -274,7 +274,8 @@ const SHARED_NICKNAMES = [
     ['cardinals', 'giants'], // NFL and MLB
     ['panthers', 'jets'], // NFL and NHL
     ['panthers', 'sharks'], // NRL and NHL
-    ['tigers', 'giants'] // AFL and MLB
+    ['tigers', 'giants'], // AFL and MLB
+    ['bulldogs', 'eagles', 'tigers'] // AFL and NRL
 ].map(names => new Set(names));
 const sharedPairing = (pair: Pair): boolean => SHARED_NICKNAMES.some(names => pair.every(side => side.tokens.length === 1 && names.has(side.tokens[0]!)));
 // #24: a title that names a competition says which one it is, even one PigTV does not know.
