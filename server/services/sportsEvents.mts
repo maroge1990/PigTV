@@ -1516,7 +1516,7 @@ async function eventsResponse({ hours, userId, now = Date.now(), include, decora
     const isFav = (ch: EventChannel) => favs.has(`${ch.sourceId}:${ch.stableId || ch.id}`) || favs.has(`${ch.sourceId}:${ch.id}`);
     const body = assemble(prep, favs.size ? favouriteTails(prep, favs, favSig) : new Map(), minute, hrs * HOUR_MS, all,
         [...past.keys()].filter(ev => all || DEFAULT_KINDS.has(ev.kind)), (ev) => JSON.stringify(overrunOut(ev, minute, isFav, past.get(ev)!)));
-    const etag = `W/"${bootNonce}-${built.rev || 'x'}-${crypto.createHash('sha1').update(key).digest('hex').slice(0, 12)}"`;
+    const etag = `W/"${bootNonce}-${built.rev || 'x'}-${crypto.createHash('sha1').update(built.rev ? key : body).digest('hex').slice(0, 12)}"`; // no revision: only the answer tells two builds apart
     const entry = { rev: built.rev, minute, bytes: body.length } as ResponseEntry;
     let gz: Promise<Buffer> | null = null;
     entry.out = {

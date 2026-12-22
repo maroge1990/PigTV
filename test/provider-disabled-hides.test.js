@@ -188,3 +188,14 @@ test('Sport never answers with the list from before a provider was switched: not
     assert.deepEqual(await second, []);
     turn(true);
 });
+
+test('two Sport lists that were never published have different ETags', async () => {
+    const sport = load('services/sportsEvents.mts');
+    const now = Date.now();
+    const tag = async (title) => {
+        sport._useBuilt({ from: now - 3600e3, events: title ? [{ id: title, kind: 'event', title, league: 'NBA', aliases: [], start: now - 3600e3, end: now + 3600e3, channels: [], airingTimes: {} }] : [] });
+        return (await sport.eventsResponse({ hours: 24, now })).etag;
+    };
+    assert.notEqual(await tag('Lakers v Celtics'), await tag(null));
+    sport.reset();
+});
