@@ -120,6 +120,8 @@ export function initSchema(): void {
             data JSON -- Extra provider data
         );
         CREATE INDEX IF NOT EXISTS idx_categories_source_type ON categories(source_id, type);
+        -- #518: "is this channel's category hidden", asked for every channel by every channel list (channelNumbers.LISTED_SQL).
+        CREATE INDEX IF NOT EXISTS idx_categories_lookup ON categories(source_id, type, category_id, is_hidden);
     `);
 
     // Playlist Items (Channels, Movies, Series, Episodes)
