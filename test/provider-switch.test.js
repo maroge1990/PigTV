@@ -1550,3 +1550,25 @@ test('a booking takes in one other at most, and never another episode', async ()
     await replaced(primary.id);
     assert.deepEqual(q('SELECT id FROM scheduled_recordings ORDER BY id').map(r => r.id), kept);
 });
+
+test('the short programme after the one recorded before the move is booked, whether the new guide knows episodes or not', async () => {
+    for (const known of [true, false]) {
+        const { primary, backup } = await lineup([['s101', '9101']]);
+        const rules = load('services/recordingRules.mts'), d = sqlite.getDb(), min = 60e3, now = Date.now();
+        d.prepare('DELETE FROM scheduled_recordings').run();
+        d.prepare(`UPDATE recording_rules SET match = 'Short'`).run();
+        const id = d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, status, created_at, rule_id)
+            VALUES ('Short', ?, 'pos_2', 's101', 'Channel B', ?, ?, 'recording', 1, (SELECT id FROM recording_rules))`).run(primary.id, now - 5 * min, now + 5 * min).lastInsertRowid;
+        await putFirst(backup);
+        await replaced(primary.id);
+        const gen = q('SELECT active_gen AS g FROM epg_state WHERE source_id = ?', backup.id)[0].g;
+        const add = (from, to, episode) => d.prepare(`INSERT INTO epg_programs (source_id, channel_id, title, start_time, end_time, gen, flags, data) VALUES (?, 'B.uk', 'Short', ?, ?, ?, 0, ?)`)
+            .run(backup.id, now + from * min, now + to * min, gen, JSON.stringify(known ? { ep: episode } : {}));
+        add(-5, 5, 'S1E1'); add(5, 15, 'S1E2');
+        await rules.evaluate({ fresh: true });
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual(q('SELECT id, source_id AS s, status, program_start AS at FROM scheduled_recordings ORDER BY id').map(r => [r.id === id, r.s, r.status, Math.round((r.at - now) / min)]),
+            [[true, primary.id, 'recording', -5], [false, backup.id, 'scheduled', 5]], `episodes: ${known}`);
+        await clean();
+    }
+});

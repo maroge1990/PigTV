@@ -830,6 +830,14 @@ const sameChannel = (c: AiringCandidate, s: OldSchedule): boolean => s.source_id
     (s.channel_stable_id ? s.channel_stable_id === c.stableId : String(s.channel_item_id) === c.channelId);
 
 /**
+ * One recorded on the old provider's channel before its own moved to a new primary (onNewChannel) is the airing in the
+ * new guide it was on together with for more than half of the shorter one: the next short episode also starts within
+ * 15 minutes. (Another episode's schedule is never looked at: resolveEpisodes.)
+ */
+const onTogether = (c: AiringCandidate, s: OldSchedule): boolean =>
+    Math.min(c.end, s.program_end) - Math.max(c.start, s.program_start) > Math.min(c.end - c.start, s.program_end - s.program_start) / 2;
+
+/**
  * A schedule (not cancelled, unless a rule made it) of the same programme within 15 minutes on the
  * same channel. Series airings with an episode key; Sport events and other airings go through pairInstances().
  */
@@ -838,7 +846,7 @@ function alreadyScheduled(c: AiringCandidate, taken: Set<number> = new Set()): O
         WHERE ${LIVE_OR_RULE} AND program_start BETWEEN ? AND ?`).all(c.start - NEAR_MS, c.start + NEAR_MS);
     const titles = new Set((c.titles || [c.title]).map(fold));
     return near.find(s => !taken.has(s.id) && titles.has(fold(s.title)) &&
-        (c.anyChannel || sameChannel(c, onNewChannel(s)))) || null;
+        (c.anyChannel || sameChannel(c, s) || (sameChannel(c, onNewChannel(s)) && onTogether(c, s)))) || null;
 }
 
 /**
@@ -868,15 +876,16 @@ const MOVABLE = ['scheduled', 'waiting', 'cancelled'];
 function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, maxMoveMs = Infinity, sameGroup = () => true, reserved = new Set() }: PairOptions): Pairing {
     const pairs: Pairing['pairs'] = new Map(), declined: Pairing['declined'] = new Map();
     if (candidates.length === 0) return { pairs, declined };
+    const moved = new Set<number>(); // began before its channel moved to a new primary: that channel's (onTogether)
     const olds = db().prepare<number[], OldSchedule>(`SELECT ${SCHEDULE_COLUMNS} FROM scheduled_recordings
         WHERE ${LIVE_OR_RULE} AND program_end > ?`).all(now - NEAR_MS).filter(o => !reserved.has(o.id))
-        .map(onNewChannel); // one that began before its channel moved to a new primary is that channel's
+        .map(o => { const there = onNewChannel(o); if (there !== o) moved.add(o.id); return there; });
     const titlesOf = (c: AiringCandidate): Set<string> => new Set((c.titles || [c.title]).map(fold));
     const used = new Set();
     // 1. Present. 1.6.1 (Codex check of the [W] split): first on the schedule's own channel, so two same-title airings at
     // one time (a senior game and its "[W]" twin, merged into one event before 1.6.1) each keep their own schedule; then
     // on any channel only where one candidate alone could be that schedule (an ambiguous one is left to step 2).
-    const present = (c: AiringCandidate, o: OldSchedule): boolean => !used.has(o.id) && sameGroup(c, o) && titlesOf(c).has(fold(o.title)) && Math.abs(o.program_start - c.start) <= NEAR_MS;
+    const present = (c: AiringCandidate, o: OldSchedule): boolean => !used.has(o.id) && sameGroup(c, o) && titlesOf(c).has(fold(o.title)) && Math.abs(o.program_start - c.start) <= NEAR_MS && (!moved.has(o.id) || onTogether(c, o));
     // Its own channel goes by the stable id when the schedule has one: line numbers drift between refreshes.
     const onItsChannel = (c: AiringCandidate, o: OldSchedule): boolean => sameChannel(c, o);
     for (const c of candidates) {
