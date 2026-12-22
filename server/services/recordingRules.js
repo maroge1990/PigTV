@@ -124,6 +124,8 @@ function notePostponed(rule, now) {
     // nothing else may ask for the league the new date will appear in (sportsFixtures.ruleLeagues)
     let league = rule.game_league ?? null;
     if (at !== null && !league) { try { league = require('./sportsDashboard').store().game(rule.game_id)?.league ?? null; } catch (e) { league = null; } }
+    // its row already pruned: the league its id's ESPN path belongs to, when that is one league only
+    if (at !== null && !league) league = leagueOfId(rule.game_id);
     if (at === (rule.postponed_at ?? null) && league === (rule.game_league ?? null) && kept) return;
     db().transaction(() => {
         db().prepare('UPDATE recording_rules SET postponed_at = ?, game_league = ? WHERE id = ?').run(at, league, rule.id);
@@ -132,6 +134,15 @@ function notePostponed(rule, now) {
     })();
     rule.postponed_at = at;
     rule.game_league = league;
+}
+
+/** The league of a collector id ("espn:soccer/eng.1:123"), or null when its path is no league's, or several's. */
+function leagueOfId(gameId) {
+    const path = /^espn:([^:]+):/.exec(gameId || '')?.[1];
+    if (!path) return null;
+    const paths = require('./sportsFixtures').ESPN_LEAGUE_PATHS;
+    const of = Object.keys(paths).filter(l => [].concat(paths[l]).includes(path));
+    return of.length === 1 ? of[0] : null;
 }
 
 const forgetPostponed = (gameId) => { if (gameId) db().prepare('DELETE FROM postponed_rules WHERE game_id = ?').run(gameId); };
@@ -698,10 +709,13 @@ async function pairGames(rule, candidates, priorHit) {
         if (!s) continue;
         if (['scheduled', 'waiting'].includes(s.status) && s.rule_id === rule.id && !sameChannel(c, s)) {
             await require('./recordingEngine').cancelScheduled(s.id).catch(() => {});
-            db().prepare('UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ?').run(s.id);
-            db().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(s.id);
-            // #377: made again below, or by a later pass should the game be called off before that
-            db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?').run(rule.id, s.id);
+            // #377: made again below, or by a later pass should the game be called off before that: no viewer cancelled it, so
+            // every rule's hit on it as this game goes (a team rule may share a one-game rule's booking)
+            db().transaction(() => {
+                db().prepare('UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ?').run(s.id);
+                db().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(s.id);
+                db().prepare("DELETE FROM recording_rule_hits WHERE schedule_id = ? AND (rule_id = ? OR identity LIKE 'game:%')").run(s.id, rule.id);
+            })();
             declined.set(c, new Set([s.id]));
             continue;
         }
@@ -1097,7 +1111,13 @@ try { require('./sportPagePrefs').onStopped(followsStopped); } catch (e) { /* no
 // #377: a game the collector says is postponed or cancelled is acted on then, not only at the recorder's next tick
 // (its booking cancelled then), and one on again is booked at once: its airing may start before the next 15-minute pass
 try {
-    require('./sportsDashboard').onOff(({ resumed } = {}) => {
+    require('./sportsDashboard').onOff(({ resumed, appeared = [] } = {}) => {
+        // a postponed game whose old date was pruned comes back as a new one: the rule's own mark says it is on again
+        if (appeared.length) {
+            const waiting = db().prepare("SELECT game_id FROM recording_rules WHERE enabled = 1 AND kind = 'game' AND postponed_at IS NOT NULL").all();
+            const ids = new Set(appeared);
+            if (waiting.some(r => ids.has(r.game_id))) resumed = true;
+        }
         checkOffGames();
         if (resumed) evaluate({ fresh: true }).catch(err => console.warn('[Rules] a game on again was not looked at:', err.message));
     });
