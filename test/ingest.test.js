@@ -137,19 +137,21 @@ test('a subscriber that does not read is evicted; the others are not slowed', as
     reader.leave();
 });
 
-test('the last subscriber leaving lingers; a rejoin in time reuses the connection, then it closes', async () => {
-    T.lingerMs = 60000;
+test('the last subscriber leaving lingers; a rejoin in time reuses the connection, then it closes', async (t) => {
+    T.lingerMs = 2000;
     const first = await ingest.subscribe({ pool: 'p', url: `${base}/ts` });
+    // The lingers run on a clock of our own, so just before and just after their end are both seen.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     first.leave();
-    await sleep(50);
+    t.mock.timers.tick(T.lingerMs - 1);
     assert.equal(ingest.list().length, 1, 'still lingering');
     const again = await ingest.subscribe({ pool: 'p', url: `${base}/ts` });
     assert.equal(connections['/ts'], 1, 'rejoined within the linger');
-    T.lingerMs = 100; // from the next time it is left
-    await sleep(200);
-    assert.equal(ingest.list().length, 1, 'the rejoin stopped the first linger, and a reader keeps it open');
     again.leave();
-    await until(() => ingest.list().length === 0, 'closed after the linger');
+    t.mock.timers.tick(T.lingerMs - 1);
+    assert.equal(ingest.list().length, 1, 'left a second time, it lingers again, to the last moment');
+    t.mock.timers.tick(1);
+    assert.equal(ingest.list().length, 0, 'closed after the linger');
 });
 
 test('a redirect is followed; the buffer stays under its byte cap', async () => {
