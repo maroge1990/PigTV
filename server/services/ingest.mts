@@ -36,11 +36,13 @@ import type { Settings } from '../db.mts';
 import type { LagState } from './feedLagLimit.mts';
 import type { LoopVerdict } from './feedLoop.mts';
 import type { Candidate, ChannelRef } from './providerRouting.mts';
-import type { Owner, Pool, ProviderId } from './streamCoordinator.mts';
+import type { Owner, Pool, ProviderId, ScheduleRow } from './streamCoordinator.mts';
 
 type Url = string;
 /** Who reads a feed, and for what. */
-export interface ReaderInfo { purpose?: string | null | undefined; owner?: Owner }
+export interface ReaderInfo { purpose?: string | null | undefined; owner?: Owner; schedule?: ScheduleRow | null }
+/** A recording's start or part that reads (or waits for) a feed, with the feed it is on. */
+export interface RecordingStart { schedule: ScheduleRow; key: string; providerId: ProviderId }
 /** Why a reader's stream ended. */
 export interface EndReason { reason: string; providerReason: boolean; periodSec?: number; onlyPlaceholder?: boolean; detail?: string }
 interface EndOptions { providerReason?: boolean; periodSec?: number | null; placeholderSince?: number | null }
@@ -55,6 +57,8 @@ export interface IngestSource {
 }
 export interface SubscribeOptions extends IngestSource {
     purpose?: string | null; owner?: Owner; height?: number | null; deadlineAt?: number | null; signal?: AbortSignal | null;
+    /** The schedule a recording's subscription is for: it counts as that recording from here on (recordingStarts). */
+    schedule?: ScheduleRow | null;
 }
 /** What sourceFor reads of a candidate. */
 export type SourceCandidate = Pick<Candidate, 'providerId' | 'url'> & Partial<Candidate> & { channelRef?: ChannelRef | null };
@@ -263,6 +267,8 @@ class Ingest extends EventEmitter {
     declare closed?: boolean;
     /** Being taken over: its readers are being ended and it closes after them, so nobody new joins it (retire). */
     declare retiring?: boolean;
+    /** Recordings waiting for this feed to answer (one entry each); once they read it, their schedule is in `subs`. */
+    declare recordingWaits: { schedule: ScheduleRow | null }[];
     declare chunks: { buf: Buffer; at: number }[];
     declare bytes: number;
     declare subs: Set<Subscription>;
@@ -345,6 +351,7 @@ class Ingest extends EventEmitter {
         this.request = null;
         this.lingerTimer = null;
         this.lostSince = null;
+        this.recordingWaits = [];
         this.waiters = 0; // callers awaiting `ready`: a connecting ingest is never idle
         this.ready = new Promise((resolve, reject) => { this._resolveReady = resolve; this._rejectReady = reject; });
         this.ready.catch(() => { /* a caller that never awaited it */ });
@@ -771,6 +778,7 @@ class Ingest extends EventEmitter {
 
     /** The takeover that was closing it leaves it open. */
     keep(): void {
+        if (!this.retiring) return;
         this.retiring = false;
         this.emit('kept');
     }
@@ -854,7 +862,7 @@ function rememberChannel(key: string, ref: ChannelRef | null): void {
  * refuses the first connection - the caller then uses its usual path.
  */
 async function subscribe({ pool, url, userAgent, providerId = null, purpose = null, owner = null, channel = null, providerName = null, channelKey = null, channelRef = null, height = null,
-    deadlineAt = null, signal = null, joinOnly = null }: SubscribeOptions): Promise<Subscription> {
+    deadlineAt = null, signal = null, joinOnly = null, schedule = null }: SubscribeOptions): Promise<Subscription> {
     const key = keyOf(pool, url);
     channelRef = channelRef || channelRefs.get(key) || null;
     let ingest = registry.get(key);
@@ -862,7 +870,7 @@ async function subscribe({ pool, url, userAgent, providerId = null, purpose = nu
     // #371: `joinOnly` (an ingest id: a relay's planned renewal) joins that very ingest, live, or nothing: never one opened
     // in its place, and the caller never reads the URL itself instead.
     const joinGone = () => Object.assign(new Error('Shared ingest not used: the feed to join has gone'), { ingestJoinGone: true, providerReason: false });
-    if (joinOnly !== null && (!ingest || ingest.closed || ingest.retiring || ingest.id !== joinOnly)) throw joinGone();
+    if (joinOnly !== null && (!ingest || ingest.closed || (ingest.retiring && purpose !== 'recording') || ingest.id !== joinOnly)) throw joinGone();
     if (ingest && !ingest.closed && ingest.retiring) {
         // A recording that was let in to join it before the takeover keeps it: closed under it, it would lose its footage.
         // Anybody else here has a connection of their own coming, and opens it once this one has closed.
@@ -876,6 +884,8 @@ async function subscribe({ pool, url, userAgent, providerId = null, purpose = nu
         ingest.start();
         opened = true;
     }
+    const waiting = { schedule };
+    if (purpose === 'recording') ingest.recordingWaits.push(waiting);
     ingest.waiters++;
     let timer: NodeJS.Timeout | null = null;
     let onAbort: (() => void) | null = null;
@@ -910,6 +920,7 @@ async function subscribe({ pool, url, userAgent, providerId = null, purpose = nu
     } finally {
         clearTimeout(timer!);
         if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+        ingest.recordingWaits = ingest.recordingWaits.filter(w => w !== waiting);
         ingest.waiters--;
     }
     if (ingest.closed && joinOnly !== null) throw joinGone();
@@ -918,7 +929,7 @@ async function subscribe({ pool, url, userAgent, providerId = null, purpose = nu
     ingest.channelRef ??= channelRef;
     ingest.providerName ??= providerName;
     ingest.noteHeight(height);
-    return ingest.subscribe({ purpose, owner }, { fromStart: opened });
+    return ingest.subscribe({ purpose, owner, schedule }, { fromStart: opened });
 }
 
 /**
@@ -969,15 +980,31 @@ function retire(key: string): void {
     if (i && !i.closed) i.retiring = true;
 }
 
-/** Its readers have been ended: close it, unless a recording took it up meanwhile (`force`: that one was given up too). */
-function closeRetired(key: string, why: string, { force = false }: { force?: boolean } = {}): void {
+/** The takeover is over (or failed): a feed it marked that is still open can be joined again. */
+function unretire(key: string): void {
     const i = registry.get(key);
-    if (!i || i.closed) return;
-    if (!force && (!i.retiring || recordingReads(i))) return i.keep();
-    i.close(why);
+    if (i && !i.closed) i.keep();
 }
 
-const recordingReads = (i: Ingest): boolean => [...i.subs].some(s => s.info && s.info.purpose === 'recording');
+/**
+ * Its readers have been ended: close it, unless a recording took it up meanwhile (`force`: that one was given up too).
+ * True when its connection is gone; false when it was kept, and still holds one.
+ */
+function closeRetired(key: string, why: string, { force = false }: { force?: boolean } = {}): boolean {
+    const i = registry.get(key);
+    if (!i || i.closed) return true;
+    if (!force && (!i.retiring || recordingReads(i))) { i.keep(); return false; }
+    i.close(why);
+    return true;
+}
+
+/** Every recording on an open feed, from the moment it asks for it: the recordings list names it only once it captures. */
+function recordingStarts(): RecordingStart[] {
+    return [...registry.values()].filter(i => !i.closed).flatMap(i => [...(i.recordingWaits || []), ...[...i.subs].map(s => s.info)]
+        .flatMap(r => (r?.schedule ? [{ schedule: r.schedule, key: i.key, providerId: i.providerId }] : [])));
+}
+
+const recordingReads = (i: Ingest): boolean => !!i.recordingWaits?.length || [...i.subs].some(s => s.info && s.info.purpose === 'recording');
 
 /** Does anybody but one probe read or wait for this feed that the coordinator cannot see by its key: a recording's start, a wait to connect? */
 function readByOthers(key: string): boolean {
@@ -1007,10 +1034,11 @@ function retired(i: Ingest, deadlineAt: number | null, signal: AbortSignal | nul
     });
 }
 
-/** Close this feed now if nobody reads it or waits for it (its only reader was cancelled): no linger. */
-function closeIfIdle(key: string, why: string): void {
+/** Close this feed now if nobody reads it or waits for it (its only reader was cancelled): no linger. True when it is gone. */
+function closeIfIdle(key: string, why: string): boolean {
     const i = registry.get(key);
     if (i && !i.closed && i.subs.size === 0 && i.waiters === 0) i.close(why);
+    return !i || !!i.closed;
 }
 
 /** Close the idle ingests of a pool (another connection is about to be opened there), except `keepKey`. */
@@ -1029,5 +1057,5 @@ function status() { return { ingests: list(), recent: history.slice(0, 5) }; }
 function closeAll(why = 'shutdown'): void { for (const i of [...registry.values()]) i.close(why); }
 
 export type { Ingest, Subscription };
-export { enabled, sourceFor, subscribe, liveFor, idleInPool, pinnedInPool, holdsConnection, openId, retire, closeRetired, readByOthers, closeIfIdle, closeIdleInPool, closeKey, list, status, closeAll, keyOf, looksLikeTs, firstPatOffset, lastPatOffset, tuning,
+export { enabled, sourceFor, subscribe, liveFor, idleInPool, pinnedInPool, holdsConnection, openId, retire, unretire, closeRetired, recordingStarts, readByOthers, closeIfIdle, closeIdleInPool, closeKey, list, status, closeAll, keyOf, looksLikeTs, firstPatOffset, lastPatOffset, tuning,
     registry as _registry }; // _registry: a test seam only (tests plant and inspect ingests); no module reads it

@@ -63,7 +63,10 @@ between two: nothing is opened, and the viewer is asked about again after 250 ms
 
 **A feed being taken over** is marked `retiring` in the tick of the decision, before its readers are ended one after the other: nobody
 is let in to join it, and a start with its own lease waits for it to close before opening one. A recording let in just before stays on
-it and it is left open, unless recordings were given up too. A lease's probe takes its feed with it in the same way, unless a reader
+it and it is left open, unless recordings were given up too: the release then answers that no connection came free (`releaseAll`), the
+newcomer's lease goes back, and it is asked about again (a viewer, now about that recording) or waits (a recording, a standby). A
+recording counts from the moment it asks for a feed (`recordingStarts`), not only once it is listed, and one let in without a lease
+reads that very feed (`joinId`) or waits for the next tick. The marks go when the takeover ends, also when a release throws. A lease's probe takes its feed with it in the same way, unless a reader
 that counts for itself is on it (`feedGoingWith`); a viewer who joined it and is still probing is asked about again.
 
 **The ingest in detail**

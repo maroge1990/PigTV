@@ -361,7 +361,7 @@ test('a viewer joined a standby\'s feed while both still probe, and a third take
 });
 
 /** The TV watches channel 1 and the phone forces channel 2: `during(source)` runs while the TV's session is being ended. */
-async function takeoverOfChannel1(during) {
+async function takeoverOfChannel1(during, { status = 200, most = 1, take = () => play('pos_2', 'phone', { force: true }) } = {}) {
     const tv = await play('pos_1', 'tv');
     assert.equal(tv.status, 200);
     const source = ingest.sourceFor({ providerId: A.id, url: `${base}/1.ts` }, await settingsNow());
@@ -373,11 +373,19 @@ async function takeoverOfChannel1(during) {
         return remove(id);
     });
     try {
-        const phone = await play('pos_2', 'phone', { force: true });
-        assert.equal(phone.status, 200, JSON.stringify(phone.body));
+        const phone = await take(tv.body.sessionId);
+        if (phone) assert.equal(phone.status, status, JSON.stringify(phone.body));
         assert.ok(ran);
+        assert.ok(peak <= most, `at most ${most} connection(s) open at once: ${peak}`);
+        return phone && status !== 200 ? { result, phone: phone.body } : result;
     } finally { replaceExport(transcodeSession, 'removeSession', remove); }
-    return result;
+}
+
+/** A schedule on this channel, not due for the engine: what a recording's start names itself by. */
+function scheduleOn(item, stable, id = 700) {
+    const now = Date.now();
+    return { id, title: 'Late Rec', source_id: A.id, channel_item_id: item, channel_stable_id: stable, channel_name: item,
+        program_start: now - 1000, program_end: now + 60000, pre_buffer_min: 0, post_buffer_min: 0 };
 }
 
 test('a recording comes due on a channel whose feed is being taken over: it is not let in to a feed about to close', async () => {
@@ -394,13 +402,86 @@ test('a recording comes due on a channel whose feed is being taken over: it is n
     assert.equal(peak, 1);
 });
 
-test('a recording already let in to that feed keeps it: it is not closed under it', async () => {
-    const recording = await takeoverOfChannel1((source) => ingest.subscribe({ ...source, purpose: 'recording' }));
+test('a recording already let in to that feed keeps it: the viewer taking it over is asked about the recording, and opens nothing', async () => {
+    const { result: recording, phone } = await takeoverOfChannel1(
+        (source) => ingest.subscribe({ ...source, purpose: 'recording', schedule: scheduleOn('pos_1', 's1') }), { status: 409 });
     recording.resume();
+    assert.equal(phone.conflict.type, 'recording-in-progress');
+    assert.equal(phone.conflict.title, 'Late Rec');
+    assert.equal(connections['/2.ts'] || 0, 0, 'the newcomer opened nothing');
+    assert.deepEqual(viewerLeases(), [], 'and its place went back');
     assert.equal(recording.endReason, null, 'its feed goes on');
     const had = recording.bytesOut;
     await until(() => recording.bytesOut > had, 'more of it');
-    recording.leave();
+    // Told about the recording, the viewer may still take the connection from it.
+    const forced = await play('pos_2', 'phone', { force: true });
+    assert.equal(forced.status, 200, JSON.stringify(forced.body));
+    assert.equal(peak, 1);
+});
+
+for (const [who, streams] of Object.entries({ 'a recording': 'idle', 'a standby': 'warm' })) {
+    test(`${who} is not given the connection either while a recording let in just before keeps the feed`, async () => {
+        const settings = await settingsNow();
+        await takeoverOfChannel1((source) => ingest.subscribe({ ...source, purpose: 'recording', schedule: scheduleOn('pos_1', 's1') }), { take: async (id) => {
+            if (streams === 'warm') {
+                transcodeSession.getSession(id).options.warm = true;
+                assert.equal(await coordinator.reserveTakingWarm(A.id, 'standby', settings), null);
+            } else {
+                const all = transcodeSession.getAllSessions;
+                replaceExport(transcodeSession, 'getAllSessions', () => all().map(s => ({ ...s, idleMs: 3600e3 })));
+                try {
+                    const verdict = await coordinator.requestForRecording(scheduleOn('pos_2', 's2', 701), settings, A.id);
+                    assert.equal(verdict.allowed, false);
+                    assert.match(verdict.reason, /another recording/);
+                } finally { replaceExport(transcodeSession, 'getAllSessions', all); }
+            }
+            assert.equal(coordinator._leases.size - viewerLeases().length, 0, 'the place went back');
+        } });
+    });
+}
+
+test('a recording let in to join a feed that is closed before it asks for it opens no connection of its own: it waits', async () => {
+    assert.equal((await play('pos_1', 'tv')).status, 200);
+    const now = Date.now();
+    const s = scheduled.create({ title: 'Rec', description: null, source_id: A.id, channel_item_id: 'pos_1', channel_stable_id: 's1',
+        channel_name: 'Fox Footy', channel_logo: null, program_start: now - 1000, program_end: now + 60000,
+        pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
+    const subscribe = ingest.subscribe;
+    let took = false;
+    replaceExport(ingest, 'subscribe', async (ask) => {
+        if (ask.purpose === 'recording' && !took) {
+            took = true;
+            assert.equal((await play('pos_2', 'phone', { force: true })).status, 200);
+        }
+        return subscribe(ask);
+    });
+    try { await engine.tick(); } finally { replaceExport(ingest, 'subscribe', subscribe); }
+    assert.ok(took);
+    assert.equal(recordings.listBySchedule(s.id).length, 0, 'not started');
+    assert.equal(scheduled.getById(s.id).status, 'waiting', 'asked again on the next tick');
+    assert.equal(connections['/1.ts'], 1, 'the TV\'s only');
+    assert.equal(peak, 1, 'never two connections at a limit of 1');
+});
+
+test('a release that fails leaves the other feeds of that takeover open to join', async () => {
+    await db.settings.update({ maxProviderStreams: 2 });
+    try {
+        assert.equal((await play('pos_1', 'tv')).status, 200);
+        assert.equal((await play('pos_2', 'ipad')).status, 200);
+        const settings = await settingsNow();
+        const all = transcodeSession.getAllSessions;
+        const log = console.log;
+        // Both are idle, the limit is 1 again, and the first of the two releases throws.
+        replaceExport(transcodeSession, 'getAllSessions', () => all().map(s => ({ ...s, idleMs: 3600e3 })));
+        console.log = (line, ...rest) => { if (/^\[Coordinator\] Releasing/.test(line)) throw new Error('boom'); log(line, ...rest); };
+        try {
+            await assert.rejects(coordinator.admitViewer({ owner: 'device:phone', providerId: A.id, settings: { ...settings, maxProviderStreams: 1 } }), /boom/);
+        } finally { replaceExport(transcodeSession, 'getAllSessions', all); console.log = log; }
+        const pool = coordinator.poolOf(A.id);
+        const open = ['1', '2'].filter(n => ingest.liveFor(pool, `${base}/${n}.ts`));
+        assert.deepEqual(open, ['1', '2'], 'neither is left marked as closing');
+        assert.equal(viewerLeases().filter(l => l.sessionId === null).length, 0, 'and the place went back');
+    } finally { await db.settings.update({ maxProviderStreams: 1 }); }
 });
 
 test('a start with its own connection waits for the feed being taken over to close, then opens its own', async () => {
@@ -412,7 +493,7 @@ test('a start with its own connection waits for the feed being taken over to clo
         const cut = ingest.subscribe({ ...source, purpose: 'viewer', signal: abort.signal });
         abort.abort();
         await assert.rejects(cut, { ingestCancelled: true });
-    });
+    }, { most: 2 }); // the start named here stands for one that holds a place of its own beside the phone's
     const feed = await waiting[0];
     assert.equal(feed.endReason, null);
     assert.equal(connections['/1.ts'], 2, 'a new one, after the old one closed');
