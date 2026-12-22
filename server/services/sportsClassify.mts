@@ -62,6 +62,8 @@ export interface Fixture {
     over?: number | null;
     /** Cricket: played over several days (a Test, first-class); absent when the feed gives no format. */
     days?: boolean;
+    /** Cricket: the most hours after its start it can still be on (sportCatalog.MATCH_HOURS). */
+    hours?: number;
     /** ESPN's ids of the two teams, in teamsAliases' order. */
     teamIds?: (string | null)[];
 }
@@ -1004,11 +1006,13 @@ function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerd
     const titleDay = multiDaySpan ? matchDay(a.title) : null;
     const otherDay = titleDay !== null && titleDay !== Math.round((a.start - best.start) / DAY_MS) + 1;
     const multiDay = multiDaySpan && ((a.flags! & FLAGS.LIVE) || (dailyPlay && !otherDay));
-    // a one-day match not finished on its day goes on the next (its reserve day): inside ESPN's end, when the guide flags it
-    // live and not as shown before; an airing later the same day is a repeat
-    const resumed = sportCatalog.isCricket(a.league) && best.days === false && best.end && a.start >= best.start + DAY_MS / 2 && a.start < best.end
+    // One-day cricket the guide flags live and not as shown before: while the match can still be on (a channel joins late, or
+    // lists the second innings apart), or on the next day inside ESPN's end (its reserve day). Between the two it is a repeat.
+    const oneDay = sportCatalog.isCricket(a.league) && best.days === false && a.start > best.start
         && (a.flags! & FLAGS.LIVE) && !(a.flags! & FLAGS.PREVIOUSLY_SHOWN);
-    if (!over && (near || multiDay || resumed)) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}` };
+    const stillOn = oneDay && a.start < best.start + (best.hours || 0) * 60 * 60 * 1000;
+    const resumed = oneDay && best.end && a.start >= best.start + DAY_MS / 2 && a.start < best.end;
+    if (!over && (near || multiDay || stillOn || resumed)) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}` };
     const deltaMs = a.start - best.start;
     const later = deltaMs >= 0;
     return {

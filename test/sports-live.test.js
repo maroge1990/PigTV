@@ -536,6 +536,19 @@ test('a one-day match resumed on its reserve day is live while it is not finishe
     assert.equal(evening, 'replay', 'the same evening: a repeat');
 });
 
+test('one-day cricket joined late or listed by innings is live while the match can still be on', () => {
+    const { card, start, at } = finishedTest(null);
+    const { cardFixture } = load('services/sportsFixtures.mts');
+    const kind = (format, hours, over = null, flags = FLAGS.LIVE) => kindOf('Australia v New Zealand', start + hours * H, 'Cricket',
+        new Map([['Cricket', { fixtures: [cardFixture({ ...card, format }, over)], teamsAliases: [], coverage: { from: start - 48 * H, to: at, at } }]]), start + hours * H, flags);
+    assert.equal(kind('odi', 4), 'event', 'the second innings of a one-day match');
+    assert.equal(kind('t20', 3.5), 'event', 'a T20 joined late');
+    assert.equal(kind('t20', 5), 'replay', 'a T20 is over by then');
+    assert.equal(kind('t20', 3.5, start + 3.25 * H), 'replay', 'seen to finish before it');
+    assert.equal(kind('odi', 4, null, 0), 'replay', 'not flagged live');
+    assert.equal(kind('odi', 4, null, FLAGS.LIVE | FLAGS.PREVIOUSLY_SHOWN), 'replay', 'shown before, says the guide');
+});
+
 test('a club the roster and the fixture name differently is one team by its ESPN id', () => {
     const side = (...names) => names.map(n => classify.parseSide(n)), at = Date.parse('2026-12-22T20:00Z');
     const data = ids => ({ fixtures: [{ start: at - 48 * H, end: null, teamIds: [ids, '160'], teamsAliases: [side('Lyonnais', 'Olympique Lyon'), side('Paris Saint-Germain')] }],
