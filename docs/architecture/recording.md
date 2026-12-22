@@ -175,7 +175,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
 
 - **Rules** (R5, 0219, `recordingRules.mts`, tables `recording_rules`, `recording_rule_hits`; C-M): `sport` = a follow
   keyword over the official fixtures (#458), each game on a listing joined to it or likely to be its (`sportCandidates`, `fixtureListings.mts`; a Test or tour event on every listing), and its competition is read though nobody follows it; a sport no fixtures are read for, a competition whose fixtures have not been read for the listing's time (`sportsFixtures.covered`), or every one with `PIGTV_SPORT_FIXTURES=0`, goes by the guide's listings (72 h). A listing it follows and leaves out is logged once. Its games, a team's and a single game's come from the collector's
-  catalogue and the stored season (`seasonStore.withSeason`), 8 days ahead; `series` = a title on one channel (7 days, optionally new
+  catalogue and the stored season (`officialGames.games`), 8 days ahead; `series` = a title on one channel (7 days, optionally new
   episodes only). De-duplicated by identity (event id; episode number/subtitle, kept at ingest in `epg_programs.data` as
   `{sub, ep}`; else channel + quarter hour), by any schedule of the same programme within 15 min (any channel for sport),
   and by hits: a schedule the viewer cancels never comes back, even when the guide moves it. Evaluated after each EPG sync
@@ -190,6 +190,11 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   schedule does not suppress); episode schedules are reserved from unidentified airings and follow their episode;
   series pair by the channel's stable identity.
   A name-derived event-slot programme belongs to its slot only (0247).
+
+- **A rule's booking is its official game's for good** (#458): `schedule_fixture` keeps the game (a Test's day too) and the
+  start it was booked from. It passes to no other game id, and goes only when `officialGames` says the game is off or has
+  another date (`movedAway`: a settled start over 90 minutes away and not while the programme is on): then it moves to the
+  new listing, or is cancelled when it would start. A capture under way is left alone and the new date booked beside it.
 
 - **One game, one active schedule** (#329; C-M). `scheduleFromProgram`, which the route and every rule use, checks for an
   active schedule of the same `gameId` (household-wide) and inserts in one synchronous SQLite transaction; a hit is

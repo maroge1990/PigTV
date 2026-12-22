@@ -293,13 +293,17 @@ states; no claim of production readiness. **Mark has now authorized build; 0309 
 
 The collector also keeps every game still to come of each ESPN competition in use, in tables of their own
 (`sport_season_games`, `sport_season_reads`): one answer a pass, each about once a day, by calendar year (NBA, MLB and NHL
-by month: a year passes ESPN's 1,000 events). Only recording rules read it (`withSeason`): of a game both hold, the one
-read last counts (a game's own last listing, `read_at`), also for whether a one-game rule still waits (`withStart`), and a game the 72-hour reads have since not found on its day is left out. A time not settled is never
+by month: a year passes ESPN's 1,000 events). `officialGames.mts` puts the two together, and everything that decides about a
+game asks it: recording rules, the recorder's start, Search and the Guide's live marks (pages and cards read the collector
+alone). Of a game both hold, the one asked for last counts, by a stored number per request (`sport_counters`), not the
+clock; play and the final are the collector's word. A game is its ESPN id: two ids are never merged. A time not settled is never
 booked from: ESPN's own flag, a side "TBD"/"TBC", or a whole round on one day at three times or fewer (AFL's unscheduled
 rounds, which ESPN does not flag). Not in it: competitions with their own feed, tennis, golf, UFC, IndyCar and NASCAR; an
 international cricket series joins once the daily series list names it (about three days before it starts).
-A game leaves the store when two whole answers in a row omit it. Where the fixtures decide and where the guide still does is
-asked per listing (`sportsFixtures.covered`): the collector's window, then a season answer up to its last game.
+A game an answer leaves out stays as it was (until a week after its day): only what ESPN says of a game changes it. So the
+season says which games there are, never that there is no other: whether a listing without a game may be dropped is asked
+per listing of the collector's window alone (`sportsFixtures.covered`). A change of the next 8 days starts one rule pass and
+gives the event list another key (`officialGames.revision`).
 `fixtureWatch.mts` sends a notice when a league a recording rule needs has not been read for two days, and one when it is.
 
 ## Live now dashboard (C-O)

@@ -264,6 +264,20 @@ function initSchema() {
             BEGIN DELETE FROM schedule_rule_made WHERE schedule_id = OLD.id; END;
         `);
     } catch (e) { /* a partial test db: with no entries an unfollow cancels nothing */ }
+    // #458: the official game a rule's booking is of (a Test's day too, which has no sport_game_id) and the start that game
+    // had when the booking was last made from it: a game given another date is told by it (recordingRules.movedAway).
+    // A table of its own, so an older build after a rollback ignores it.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS schedule_fixture (
+            schedule_id INTEGER PRIMARY KEY,
+            game_id TEXT NOT NULL,
+            start INTEGER NOT NULL
+        );
+    `);
+    try {
+        db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_fixture_gone AFTER DELETE ON scheduled_recordings
+            BEGIN DELETE FROM schedule_fixture WHERE schedule_id = OLD.id; END;`);
+    } catch (e) { /* a partial test db */ }
     // 0276: 'partial' (a file being written) or 'published' (a finished file under its final name, not
     // yet recorded in the database): see recordingOwners.
     try {

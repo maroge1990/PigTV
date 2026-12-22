@@ -40,7 +40,7 @@ import * as sportsDashboard from './sportsDashboard.mts';
 import * as sportFeeds from './sportFeeds.mts';
 import * as sportIndividual from './sportIndividual.mts';
 import * as textFold from './textFold.mts';
-import * as seasonStore from './seasonStore.mts';
+import * as officialGames from './officialGames.mts';
 import * as sportsScoresEspn from './sportsScoresEspn.mts';
 import type { Db } from '../db/types.mts';
 import type { FixtureRecord, TeamFields } from './sportsFixturesEspn.mts';
@@ -184,10 +184,7 @@ function ruleLeagues(db: Db, now = Date.now()) {
         const rows = db.prepare<[], { game_id: string | null; game_league: string }>(`SELECT * FROM recording_rules WHERE kind = 'game' AND enabled = 1
             AND (game_league IS NOT NULL OR (postponed_at IS NOT NULL AND game_id LIKE 'espn:cricket/%'))`).all();
         if (!rows.length) return out;
-        const rules = gameRuleLife;
-        let store: ReturnType<typeof sportsDashboard.store> | null = null;
-        try { store = sportsDashboard.store(); } catch { store = null; }
-        for (const r of rows) if (!rules.gameRuleSpent(r, seasonStore.withStart(r.game_id, store && r.game_id ? store.game(r.game_id) : null), now)) {
+        for (const r of rows) if (!gameRuleLife.gameRuleSpent(r, officialGames.game(r.game_id, now), now)) {
             // #377: a postponed international whose league is not known (its series is found, not fixed): any cricket group's
             for (const l of r.game_league ? [r.game_league] : CRICKET_GROUPS) out.add(l);
         }
@@ -208,9 +205,9 @@ function neededLeagues(db: Db = getDb(), { rules = true, now = Date.now() }: { r
 
 /**
  * #458: has the server been told which games of a league there are at a time? By the collector's window as last
- * answered, the stored season's answers (every ESPN path of the league), or for a competition with neither (sportFeeds,
- * sportIndividual, other cricket) its last answer: the window it reaches, and for a feed up to its last game. Codex on
- * 4.4.0 (high): by the time asked about, never by the league alone; a league no longer read says nothing past the days it was. Then the guide is all there is.
+ * answered, or for a competition without one (sportFeeds, sportIndividual, other cricket) its last answer: the window it
+ * reaches, and for a feed up to its last game. By the time asked about, never by the league alone. The stored season says
+ * which games there are, never that there is no other: an answer may leave one out. Then the guide is all there is.
  */
 type Covers = (league: string | null | undefined, at: number) => boolean;
 const REACH_MS = 72 * HOUR_MS;
@@ -221,14 +218,11 @@ function covered(db: Db = getDb()): Covers {
         for (const r of db.prepare<[], CoverageRow & { league: string }>('SELECT league, covered_from, covered_to FROM sports_dashboard_coverage').all()) windows.set(r.league, [r.covered_from, r.covered_to]);
         for (const r of db.prepare<[], { league: string; last: number }>('SELECT league, MAX(start) AS last FROM sports_dashboard_catalog GROUP BY league').all()) held.set(r.league, r.last);
     } catch { /* the collector has stored nothing yet */ }
-    const seasons = new Map<string, [number, number][]>(); // by ESPN path
-    for (const [league, source, from, to] of seasonStore.spans()) { const key = `${league}|${source}`; seasons.set(key, [...seasons.get(key) || [], [from, to]]); }
     return (league, at) => {
         if (!league) return false;
-        const window = windows.get(league), paths = [ESPN_LEAGUE_PATHS[league] ?? []].flat();
+        const window = windows.get(league);
         if (window && at >= window[0] && at < window[1]) return true;
-        if (paths.length) return paths.every(p => seasons.get(`${league}|${p}`)?.some(([from, to]) => at >= from && at < to));
-        if (CRICKET_GROUPS.includes(league) || !answered.has(league)) return false;
+        if (ESPN_LEAGUE_PATHS[league] || CRICKET_GROUPS.includes(league) || !answered.has(league)) return false;
         return at < Math.max(answered.get(league)! + REACH_MS, sportFeeds.has(league) ? held.get(league) ?? 0 : 0);
     };
 }

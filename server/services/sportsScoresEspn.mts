@@ -73,6 +73,15 @@ function misfiledIds(json: Raw, league: string, source: string): string[] {
     return (json.events.slice(0, 1000) as Raw[]).flatMap(e => ((Array.isArray(e?.competitions) ? e.competitions.slice(0, 12) : []) as Raw[])
         .filter(c => c && id(c.id) && misfiled(c, league)).map(c => `espn:${source}:${c.id}`));
 }
+/** #458: the games an answer says are postponed or cancelled, by card id, whether or not the rest of them can be read (a date or a side may be missing then). */
+function offIds(json: Raw, league: string, source: string): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const e of json.events as Raw[]) for (const c of (Array.isArray(e?.competitions) ? e.competitions : []) as Raw[]) {
+        const state = c && id(c.id) && !misfiled(c, league) ? statusOf(c, league)[0] : '';
+        if (state === 'postponed' || state === 'cancelled') out.set(`espn:${source}:${c.id}`, state);
+    }
+    return out;
+}
 /** O4: an ESPN venue as { name, city } (city null when ESPN gives none), or null with no name. */
 function venueOf(v: Raw): Venue | null {
     const name = text(v?.fullName, 120);
@@ -225,5 +234,5 @@ async function fetchJson(url: string, { signal, maxBytes = 2 * 1024 * 1024, onPa
 export const stubs = { fetchJson };
 const fetchJsonExport = (...args: Parameters<typeof fetchJson>) => stubs.fetchJson(...args);
 export {
-    BASE, normalize, misfiledIds, fetchJsonExport as fetchJson, teamAliases, cardId
+    BASE, normalize, misfiledIds, offIds, fetchJsonExport as fetchJson, teamAliases, cardId
 };

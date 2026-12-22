@@ -54,13 +54,17 @@ export interface ReadStore extends DashboardSource {
     latest(gameId: string): Observation | null;
     catalog(): CatalogGame[];
     game(id: string): CatalogGame | null;
+    /** Each game's (or one's) latest state, and the number of the request that last answered for it (nextRead; 0: not known). */
+    facts(id?: string): Map<string, { state: string; asked: number }>;
     delayed(gameId: string, now: number, delay: number): Observation | null;
     view(now: number, delay: number): View & { catalog: CatalogGame[]; finals: Set<string> };
 }
 /** The writable store; a read-only one (the worker's) has only the ReadStore part. */
 export interface Store extends ReadStore {
     updatePreferences(userId: unknown, patch: unknown): Preferences;
-    ingestBatch(entries: { game: FeedGame; observedAt: number }[]): void;
+    ingestBatch(entries: { game: FeedGame; observedAt: number; asked?: number | undefined }[]): void;
+    /** The number of a request about to be sent to ESPN: a later one has a higher number, whatever the clock did meanwhile. */
+    nextRead(): number;
     ingest(games: FeedGame[], at: number): void;
     putCoverage(league: string, row: Coverage): void;
     forget(ids: string[]): void;
@@ -84,6 +88,9 @@ function initSchema(db: Db): void {
         CREATE INDEX IF NOT EXISTS sports_score_age ON sports_score_history(observed_at);
         CREATE TABLE IF NOT EXISTS sports_user_preferences (
         user_id TEXT PRIMARY KEY, avoid_spoilers INTEGER NOT NULL, delay_seconds INTEGER NOT NULL, revision INTEGER NOT NULL);
+        -- #458: which request a catalogue row is from (while observed_at is still the row's: an older build moves only that)
+        CREATE TABLE IF NOT EXISTS sport_counters (name TEXT PRIMARY KEY, n INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS sport_game_asked (id TEXT PRIMARY KEY, observed_at INTEGER NOT NULL, asked INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS sports_dashboard_coverage (
         league TEXT PRIMARY KEY, covered_from INTEGER NOT NULL, covered_to INTEGER NOT NULL, observed_at INTEGER NOT NULL, listed TEXT NOT NULL,
         teams TEXT);`);
@@ -127,6 +134,10 @@ function aliasesOf(id: unknown, competitors: unknown): [string, string][] {
         if (typeof n === 'string' && n.trim().length >= 4) out.add(n.trim());
     }
     return [...out].map(a => [prefix, a] as [string, string]);
+}
+/** One more on a stored counter: 'asked' (nextRead), 'revision' (the fixtures changed: officialGames.revision). -> its new value */
+function count(db: Db, name: 'asked' | 'revision'): number {
+    return db.prepare<[string], { n: number }>('INSERT INTO sport_counters (name, n) VALUES (?, 1) ON CONFLICT(name) DO UPDATE SET n = n + 1 RETURNING n').get(name)!.n;
 }
 const hasConfirmed = (db: Db) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sports_score_confirmed'").get();
 function createStore(db: Db, { readOnly = false, onOff = null }: { readOnly?: boolean | undefined; onOff?: ((change: { resumed: boolean; appeared: string[] }) => void) | null | undefined } = {}): Store {
@@ -207,8 +218,12 @@ function createStore(db: Db, { readOnly = false, onOff = null }: { readOnly?: bo
     const catalog = () => catalogStmt.all().map(row);
     // #380 (1043, Codex round 1 medium): one game by its id, for a recording rule (never a read of the whole catalogue)
     const game: (id: string) => CatalogGame | null = id => { const r = gameStmt.get(id); return r ? row(r) : null; };
+    const facts = (id?: string) => new Map(db.prepare<string[], { id: string; state: string | null; asked: number | null }>(`SELECT c.id,
+            (SELECT json_extract(h.data, '$.state') FROM sports_score_history h WHERE h.game_id = c.id ORDER BY h.observed_at DESC LIMIT 1) AS state,
+            (SELECT a.asked FROM sport_game_asked a WHERE a.id = c.id AND a.observed_at = c.observed_at) AS asked
+        FROM sports_dashboard_catalog c${id === undefined ? '' : ' WHERE c.id = ?'}`).all(...(id === undefined ? [] : [id])).map(r => [r.id, { state: r.state || 'unknown', asked: r.asked ?? 0 }]));
     const result = {
-        preferences, latest, catalog, game,
+        preferences, latest, catalog, game, facts,
         delayed: (gameId: string, now: number, delay: number) => withLastScore(gameId, decode(delayedStmt.get(gameId, now - delay * 1000), now - delay * 1000), now - delay * 1000),
         view: db.transaction((now: number, delay: number) => ({ catalog: catalog(), selected: new Map(selectedStmt.all(now - delay * 1000)
             .map(row => [row.game_id, withLastScore(row.game_id, decode(row, now - delay * 1000), now - delay * 1000)!])), finals: finals() }))
@@ -243,18 +258,26 @@ function createStore(db: Db, { readOnly = false, onOff = null }: { readOnly?: bo
         updatePref.run(String(userId), Number(next.avoidSpoilers), next.scoreDelaySeconds, next.revision);
         return next;
     });
+    result.nextRead = () => count(db, 'asked');
+    const putAsked = db.prepare('INSERT OR REPLACE INTO sport_game_asked (id, observed_at, asked) VALUES (?, ?, ?)');
+    const askedStmt = db.prepare<[string, number], { asked: number }>('SELECT asked FROM sport_game_asked WHERE id = ? AND observed_at = ?');
     const OFF = ['postponed', 'cancelled'];
-    const ingestAll = db.transaction<(entries: { game: FeedGame; observedAt: number }[]) => { resumed: boolean; appeared: string[] }>(entries => {
-        let resumed = false; // a game that was off is on again
+    const ingestAll = db.transaction<(entries: { game: FeedGame; observedAt: number; asked?: number | undefined }[]) => { resumed: boolean; appeared: string[] }>(entries => {
+        let resumed = false; // a game that was off is on again, or one to come has another start
         const appeared: string[] = []; // games on, with no score kept: new here, or back after their old date was pruned
-        for (const { game, observedAt: at } of entries) {
+        let changed = false; // the fixtures have a game, a start or an on/off they had not (fixtureRevision)
+        for (const { game, observedAt: at, asked } of entries) {
             if (!Number.isSafeInteger(at) || at < 0) throw new Error('Invalid score observation');
             const previous = previousStmt.get(game.id);
             if (previous && previous.observed_at >= at) continue;
+            if (previous && asked !== undefined && asked < (askedStmt.get(game.id, previous.observed_at)?.asked ?? 0)) continue; // a slow answer to an older request
             const old = latest(game.id);
             // Unknown/partial status cannot revive a completed or cancelled event.
             if (game.snapshot.state === 'unknown' && old && old.data.state !== 'unknown') continue;
             if (old && OFF.includes(old.data.state!) && !OFF.includes(game.snapshot.state!)) resumed = true;
+            const moved = Boolean(previous && Math.abs(JSON.parse(previous.data).start - game.start) >= 60000);
+            if (moved && game.snapshot.state === 'scheduled') resumed = true;
+            if (!previous || moved || OFF.includes(old?.data.state!) !== OFF.includes(game.snapshot.state!)) changed = true;
             // (or known only as `unknown` until now: that look may have been too early to book it)
             if (!OFF.includes(game.snapshot.state!) && (!old || (old.data.state === 'unknown' && game.snapshot.state !== 'unknown'))) appeared.push(game.id);
             const finishedAt = game.snapshot.state === 'finished'
@@ -269,8 +292,10 @@ function createStore(db: Db, { readOnly = false, onOff = null }: { readOnly?: bo
                 putHistory.run(game.id, at, record);
             }
             putCatalog.run(game.id, game.league, game.start, JSON.stringify(metadata), at, finishedAt);
+            if (asked !== undefined) putAsked.run(game.id, at, asked);
             for (const [prefix, alias] of aliasesOf(game.id, game.competitors)) putAlias.run(prefix, alias, at);
         }
+        if (changed) count(db, 'revision');
         return { resumed, appeared };
     });
     // #272 (D-1): a league's last complete scoreboard window (every day of it answered): the span it covers, its oldest
@@ -284,7 +309,7 @@ function createStore(db: Db, { readOnly = false, onOff = null }: { readOnly?: bo
     result.putCoverage = (league: string, { from, to, at, listed, teams = [] }: Coverage) => putCoverage.run(league, from, to, at, JSON.stringify(listed), JSON.stringify(teams));
     // `onOff({ resumed, appeared })`: called once a batch that says a game is postponed or cancelled, on again, or holds one
     // not known before, is written
-    result.ingestBatch = (entries: { game: FeedGame; observedAt: number }[]) => {
+    result.ingestBatch = (entries: { game: FeedGame; observedAt: number; asked?: number | undefined }[]) => {
         const { resumed, appeared } = ingestAll(entries);
         if (!onOff || !(resumed || appeared.length || entries.some(e => OFF.includes(e.game.snapshot.state!)))) return;
         try { onOff({ resumed, appeared }); } catch (err) { console.warn('[Sports] called-off games not passed to the recorder:', (err as Error).message); }
@@ -293,8 +318,9 @@ function createStore(db: Db, { readOnly = false, onOff = null }: { readOnly?: bo
     // #212: cards that turned out not to be their league's (sportsDashboard's collector), with their history.
     const forgetHistory = db.prepare('DELETE FROM sports_score_history WHERE game_id=?');
     const forgetCatalog = db.prepare('DELETE FROM sports_dashboard_catalog WHERE id=?');
+    const forgetAsked = db.prepare('DELETE FROM sport_game_asked WHERE id=?');
     const forgetConfirmed = db.prepare('DELETE FROM sports_score_confirmed WHERE game_id=?');
-    result.forget = db.transaction<(ids: string[]) => void>(ids => { for (const id of ids) { forgetHistory.run(id); forgetConfirmed.run(id); forgetCatalog.run(id); } });
+    result.forget = db.transaction<(ids: string[]) => void>(ids => { for (const id of ids) { forgetHistory.run(id); forgetConfirmed.run(id); forgetAsked.run(id); forgetCatalog.run(id); } });
     // Also keep each game's newest row at or before now - max delay: a slowly polled game's only
     // delayed-eligible snapshot can be older than the window, and losing it buffers or revives a final.
     const pruneHistory = db.prepare(`DELETE FROM sports_score_history WHERE observed_at<? AND (game_id,observed_at) NOT IN
@@ -315,9 +341,10 @@ function createStore(db: Db, { readOnly = false, onOff = null }: { readOnly?: bo
         pruneOrphans.run(now - 8 * 86400000, now - 86400000);
         pruneCatalog.run(now - 8 * 86400000, now - 86400000);
         pruneConfirmed.run();
+        db.exec('DELETE FROM sport_game_asked WHERE id NOT IN (SELECT id FROM sports_dashboard_catalog)');
     });
     return result;
 }
 export {
-    initSchema, createStore, HISTORY_MS, CONFIRM_GAP_MS
+    initSchema, createStore, count, HISTORY_MS, CONFIRM_GAP_MS
 };
