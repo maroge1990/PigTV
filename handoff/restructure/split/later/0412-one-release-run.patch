@@ -1,4 +1,4 @@
-From ef03b982601cf7f5f25de4d47f2f0b0bf7bb133b Mon Sep 17 00:00:00 2001
+From f41d9ca7198825f21d56a6af46e25acabbb150ab Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 19:25:55 +0000
 Subject: [PATCH] Test-only: one full run before a TestFlight, tied to the
@@ -7,7 +7,7 @@ Subject: [PATCH] Test-only: one full run before a TestFlight, tied to the
 mac-gate.sh release runs every suite on the Apple TV, iPhone and iPad (the full plan on each) with nothing reused, then the
 Apple TV's screenshot suites. Each part must be proven by its result bundle. It records the commit and git's fingerprint of
 the files; testflight.sh builds from its own copy of exactly those files. Replaces changed + push + all for a TestFlight
-(Mark, 23 Dec 2026). Codex rounds 1 and 2: 6 highs and 3 mediums, fixed here; the iPhone and iPad screenshot suites stay out, as
+(Mark, 23 Dec 2026). Codex: two rounds and a fix check, then an independent Opus check: approved, all fixed here; the iPhone and iPad screenshot suites stay out, as
 Mark's three devices + Apple TV screenshots.
 
 Refs maroge1990/PigTV#469
@@ -15,16 +15,17 @@ Refs maroge1990/PigTV#469
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
 ---
- .gitignore                      |   2 +-
- AGENTS.md                       |   7 +-
- TESTING.md                      |   6 +-
- Tools/mac-gate.sh               |  61 ++++++++-
- Tools/release-evidence.py       | 150 ++++++++++++++++++++++
- Tools/test.sh                   |  69 +++++++---
- Tools/test_release_gate_test.sh | 220 ++++++++++++++++++++++++++++++++
- Tools/testflight.sh             |  58 +++++++--
- Tools/tree-id.sh                |  20 +++
- 9 files changed, 548 insertions(+), 45 deletions(-)
+ .gitignore                                |   2 +-
+ AGENTS.md                                 |   7 +-
+ PigTVUITests/SportPhoneFrontUITests.swift |   6 +
+ TESTING.md                                |   6 +-
+ Tools/mac-gate.sh                         |  62 +++++-
+ Tools/release-evidence.py                 | 175 ++++++++++++++++
+ Tools/test.sh                             |  90 ++++++--
+ Tools/test_release_gate_test.sh           | 239 ++++++++++++++++++++++
+ Tools/testflight.sh                       |  62 ++++--
+ Tools/tree-id.sh                          |  20 ++
+ 10 files changed, 623 insertions(+), 46 deletions(-)
  create mode 100644 Tools/release-evidence.py
  create mode 100644 Tools/test_release_gate_test.sh
  create mode 100644 Tools/tree-id.sh
@@ -67,6 +68,23 @@ index 0ba105e9..05bdc230 100644
     Re-record the map (`mac-gate.sh record`) when `select` says it is too old (60 commits) or a big change lands.
  2. A commit that changes app code runs `sh Tools/bump-build.sh` (`CURRENT_PROJECT_VERSION`, both app targets) and its
     subject starts with the build number (`63: what changed`); Settings → Version identifies the installed copy.
+diff --git a/PigTVUITests/SportPhoneFrontUITests.swift b/PigTVUITests/SportPhoneFrontUITests.swift
+index dfe26907..c61a7a6a 100644
+--- a/PigTVUITests/SportPhoneFrontUITests.swift
++++ b/PigTVUITests/SportPhoneFrontUITests.swift
+@@ -227,6 +227,12 @@ final class SportPhoneFrontUITests: XCTestCase {
+         let table = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'sport.fixture.table.'")).firstMatch
+         XCTAssertTrue(table.waitForExistence(timeout: 15), "the standings")
+         let grid = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'sport.fixture.grid.'")).firstMatch
++        // The turn takes a moment: read before it, an iPad's upright width would skip the test.
++        let turned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
++            let frame = app.windows.firstMatch.frame
++            return frame.width > frame.height
++        }, object: nil)
++        XCTAssertEqual(XCTWaiter().wait(for: [turned], timeout: 15), .completed, "the iPad turned sideways")
+         let window = app.windows.firstMatch.frame
+         guard window.width >= 1100 else { throw XCTSkip("stacked below 1100 pt (\(window.width))") }
+         XCTAssertLessThan(table.frame.minY, grid.frame.maxY, "beside the games")
 diff --git a/TESTING.md b/TESTING.md
 index 420eeae1..c538dd6e 100644
 --- a/TESTING.md
@@ -85,7 +103,7 @@ index 420eeae1..c538dd6e 100644
  **Test plans and Xcode Cloud (#351).** The scheme has two test plans. `PigTV.xctestplan` skips nothing; `Tools/test.sh` names it (`-testPlan PigTV`), and in Xcode choose it with Product › Test Plan. `XcodeCloud.xctestplan` is the scheme's Only the cloud plan sets `PIGTV_SOURCES_MAY_BE_ABSENT=1`, so only there does a source scan skip for want of the source tree; under the full plan a missing checkout fails (Codex review of 1.18.1, #411).
  default because the release workflow's Test actions can only "Use scheme settings" (Xcode 27): Xcode Cloud builds on one
 diff --git a/Tools/mac-gate.sh b/Tools/mac-gate.sh
-index f305b91c..23fbee92 100644
+index f305b91c..cd3dc170 100644
 --- a/Tools/mac-gate.sh
 +++ b/Tools/mac-gate.sh
 @@ -1,12 +1,16 @@
@@ -102,7 +120,7 @@ index f305b91c..23fbee92 100644
 +#   sh Tools/mac-gate.sh release      the one full run before a TestFlight (Mark, 23 Dec 2026): Tools/test.sh release on the
 +#                                    commit. The Mac first checks that the files it received are the commit's (git's
 +#                                    fingerprint, Tools/tree-id.sh), checks again after the tests, and only then writes
-+#                                    ~/pigtv-build/release-passed (commit, fingerprint, time), which Tools/testflight.sh needs.
++#                                    ~/pigtv-build/release-passed (commit, fingerprint, Xcode, time), which Tools/testflight.sh needs.
  #   sh Tools/mac-gate.sh record       record the test impact map at HEAD (hours; every UI suite alone with coverage on the
  #                                    Apple TV, the iPhone and the iPad) into Tools/test-impact-map.json, to commit.
  #   sh Tools/mac-gate.sh [tier] --worktree   test the working tree (tracked + untracked) for a pre-commit run
@@ -142,15 +160,15 @@ index f305b91c..23fbee92 100644
  KEEP_BUILD=0
  cleanup() {
      # the build folders and DerivedData this run made, the simulators, then the lock; build/ stays when it holds a perf
-@@ -127,6 +139,24 @@ cd "$REPO_G/src" || exit 1
+@@ -127,6 +139,25 @@ cd "$REPO_G/src" || exit 1
  if [ -n "$SHOTS_G" ]; then rm -rf "$SHOTS_G"; mkdir -p "$SHOTS_G"; export TEST_RUNNER_PIGTV_SCREENSHOT_DIR="$SHOTS_G"; fi
  [ -n "$DEST_G" ] && export PIGTV_TEST_DESTINATION="$DEST_G"
  RC=0
 +# release: the files here must be the commit's before the tests and after them, and none may have been added where Xcode
-+# builds what it finds (what a run leaves behind is build output and Xcode's own user files).
++# builds what it finds (a run leaves only build output behind: checked on the Mac, 23 Dec).
 +RECORD="$HOME/pigtv-build/release-passed"
 +list_files() {
-+    find . \( -path ./build -o -path ./DerivedData -o -path ./Tools/__pycache__ -o -path './PigTV.xcodeproj/*xcuserdata' \) -prune \
++    find . \( -path ./build -o -path ./DerivedData \) -prune \
 +        -o \( -type f -o -type l \) -print0
 +}
 +same_files() { [ "$(sh Tools/tree-id.sh < "$REPO_G/files.list")" = "$TREE" ]; }
@@ -161,24 +179,25 @@ index f305b91c..23fbee92 100644
 +    fi
 +    echo "== release: the files on the Mac are the commit's ($TREE)"
 +    # An edit put back before the end, or a file added and removed, leaves the same fingerprint; the file's or folder's
-+    # change time still tells. (build/ is made in the top folder and Xcode writes in the project's, so those two are out.)
++    # change time still tells. (Only the top folder itself is out: build/ is made in it.)
 +    sleep 1; touch "$REPO_G/tests-began"
++    export PYTHONDONTWRITEBYTECODE=1
 +fi
  if [ -n "$ONLY" ]; then
      # same destination and plan as Tools/test.sh, only the named tests
      ARGS=""; for t in $ONLY; do ARGS="$ARGS -only-testing:$t"; done
-@@ -150,11 +180,23 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None)
+@@ -150,11 +181,23 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None)
  else
      sh Tools/test.sh "$T" || RC=1
  fi
 +if [ "$T" = release ] && [ $RC = 0 ]; then
 +    # The second list is made afresh, so an added file changes the fingerprint as an edited one does.
-+    TOUCHED="$(find . \( -path ./build -o -path ./DerivedData -o -path ./Tools/__pycache__ -o -path ./PigTV.xcodeproj \) -prune \
-+        -o -newercm "$REPO_G/tests-began" ! -path . ! -path ./Tools -print)" || TOUCHED="(the files could not be read)"
++    TOUCHED="$(find . \( -path ./build -o -path ./DerivedData \) -prune \
++        -o -newercm "$REPO_G/tests-began" ! -path . -print)" || TOUCHED="(the files could not be read)"
 +    if [ -n "$TOUCHED" ]; then
 +        echo "== release: files were changed during the run: no pass"; echo "$TOUCHED" | head -20; RC=1
 +    elif list_files > "$REPO_G/files.list" && same_files; then
-+        echo "$PIGTV_COMMIT $TREE $(date -u +%FT%TZ)" > "$RECORD.new" && mv "$RECORD.new" "$RECORD" || RC=1
++        echo "$PIGTV_COMMIT $TREE $(xcodebuild -version | tr ' \n' '__') $(date -u +%FT%TZ)" > "$RECORD.new" && mv "$RECORD.new" "$RECORD" || RC=1
 +    else
 +        echo "== release: a file changed during the run: no pass"; RC=1
 +    fi
@@ -192,7 +211,7 @@ index f305b91c..23fbee92 100644
  } >"$LOG" 2>&1
  RC=$?
  SECS=$(( $(date +%s) - START ))
-@@ -223,9 +265,14 @@ fi
+@@ -223,9 +266,14 @@ fi
  # #444: a failed changed run's result bundles (the timed steps, the screenshots at the failure) outlive the cleanup, on the
  # Mac: ~/pigtv-build/failed-results/<log's name>/. The two newest runs are kept. Before, a random failure left no evidence.
  FAILED_NOTE=""
@@ -212,15 +231,16 @@ index f305b91c..23fbee92 100644
              && FAILED_NOTE="result bundles: $HOST:$(echo "$KEPT" | sed 's|^\$HOME|~|')"
 diff --git a/Tools/release-evidence.py b/Tools/release-evidence.py
 new file mode 100644
-index 00000000..7252e8e2
+index 00000000..619809f5
 --- /dev/null
 +++ b/Tools/release-evidence.py
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,175 @@
 +#!/usr/bin/env python3
 +"""Does a result bundle prove that a part of the release run really ran? (Tools/test.sh release)
 +
 +  xcrun xcresulttool get test-results tests --path X.xcresult | python3 Tools/release-evidence.py check \\
-+      --device "Apple TV"|iPhone|iPad --expected list.json [--suites "SuiteA SuiteB"]
++      --device "Apple TV"|iPhone|iPad --expected list.json --suites "SuiteA SuiteB" --targets "PigTVTests PigTVUITests"
++  python3 Tools/release-evidence.py list <the same>  before the run: is the list itself what the sources say it must hold?
 +  python3 Tools/release-evidence.py skips            every skip reason written in the tests is known here
 +
 +xcodebuild ends cleanly when tests skip, or when none ran, so its exit code alone is no proof. --expected is what xcodebuild
@@ -245,13 +265,17 @@ index 00000000..7252e8e2
 +    (r"the television's Sport home has no header row", {PHONE, PAD}),
 +    (r"no header row on the iPad Sport home|no Start over on the iPad player|the iPad has no long-press menu", {TV, PHONE}),
 +    (r"the iPhone's Guide has no grid", {TV, PAD}),
-+    (r"stacked below 1100 pt", {TV}),
-+    # These depend on the simulator, the fixture or a server nobody gave, not on the device.
-+    (r"This simulator plays the PQ variant|no session card in the fixture|no staging server given", set()),
++    (r"stacked below 1100 pt", {PAD}),  # an iPad test: a gate iPad too narrow for it must not pass as one
 +]
++# Tests that are no part of a release, or that a simulator may rule out: these alone, and only with these words.
++EXCEPT = {
++    "PigTVUITests/StagingF1UITests/testTheF1PageOnStaging": "no staging server given",  # looks at a real server, by hand
++    "PigTVUITests/StagingSportTVUITests/testTheSportPagesOnStaging": "no staging server given",
++    "PigTVTests/RealPlaybackTests/testNoCompatibleAlternatesFallsBackToTheStreamPlaylist": "This simulator plays the PQ variant",
++}
 +# Never fine: something the test needed was missing, or it gave up. Named so that a new reason has to go in one list or the
 +# other. (The profile tier's test is in a suite no release part runs.)
-+MISSING = re.compile(r"review media|golden answers|fixture missing|no fixture|timed out|not the sport content|"
++MISSING = re.compile(r"review media|golden answers|fixture missing|no fixture|timed out|not the sport content|no session card|"
 +                     r"the profile tier only")
 +
 +
@@ -266,8 +290,8 @@ index 00000000..7252e8e2
 +
 +
 +def key(identifier):
-+    """PigTVUITests/SuiteA/testB() and SuiteA/testB -> SuiteA/testB."""
-+    return "/".join(str(identifier).replace("()", "").split("/")[-2:])
++    """PigTVUITests/SuiteA/testB() -> PigTVUITests/SuiteA/testB: the target stays, as two may name a test alike."""
++    return "/".join(str(identifier).replace("()", "").split("/")[-3:])
 +
 +
 +def expected_tests(path):
@@ -284,43 +308,62 @@ index 00000000..7252e8e2
 +        yield from texts(child)
 +
 +
-+def cases(node, suite=None):
++def cases(node, target="?", suite="?"):
 +    kind = node.get("nodeType")
++    if kind in ("Unit test bundle", "UI test bundle"):
++        target = node.get("name")
 +    if kind == "Test Suite":
 +        suite = node.get("name")
 +    if kind == "Test Case":
-+        yield suite, node
++        yield "%s/%s/%s" % (target, suite, node.get("name")), node
 +        return
 +    for child in node.get("children") or []:
-+        yield from cases(child, suite)
++        yield from cases(child, target, suite)
 +
 +
-+def problems(data, device, suites, expected):
++def list_problems(expected, suites, targets):
++    listed = {name.split("/")[-2] for name in expected}
++    out = ["%s is in the sources but not among the tests xcodebuild lists" % s for s in suites if s not in listed]
++    return out + ["no %s test is listed" % t for t in targets if not any(n.startswith(t + "/") for n in expected)]
++
++
++def problems(data, device, suites, targets, expected):
 +    out = []
 +    names = [str(d.get("deviceName", "")) + " " + str(d.get("modelName", "")) for d in data.get("devices") or []]
 +    if len(names) != 1 or device not in names[0]:
 +        out.append("ran on %s, not on one %s" % (names or "no device", device))
-+    seen, passed = set(), 0
++    seen, passed = set(), set()
 +    for node in data.get("testNodes") or []:
-+        for suite, case in cases(node):
++        for path, case in cases(node):
 +            result = case.get("result")
-+            name = key(case.get("nodeIdentifier") or "%s/%s" % (suite, case.get("name")))
++            name = key(path)
 +            seen.add(name)
 +            if result == "Passed":
-+                passed += 1
++                passed.add(name)
 +            elif result == "Skipped":
 +                why = " | ".join(texts(case)).strip()
 +                home = belongs(why)
-+                if home is None or device in home:
++                if (home is None or device in home) and not (name in EXCEPT and EXCEPT[name] in why):
 +                    out.append("%s skipped: %s" % (name, why[:200] or "no reason given"))
 +            else:
 +                out.append("%s: %s" % (name, result))
 +    out += ["%s has no result" % name for name in sorted(expected - seen)]
-+    listed = {name.split("/")[0] for name in expected}
-+    out += ["%s is in the sources but not among the tests xcodebuild lists" % s for s in suites if s not in listed]
-+    if not passed:
-+        out.append("nothing passed")
-+    return out, passed, len(seen)
++    out += list_problems(expected, suites, targets)
++    out += ["no %s test passed" % t for t in targets if not any(n.startswith(t + "/") for n in passed)]
++    return out, len(passed), len(seen)
++
++
++def cmd_list(a):
++    try:
++        expected = expected_tests(a.expected)
++    except (OSError, ValueError, KeyError, TypeError) as e:
++        print("NOT PROVEN %s: no readable list of tests (%s)" % (a.device, e))
++        return 1
++    found = list_problems(expected, a.suites.split(), a.targets.split())
++    for line in found:
++        print("NOT PROVEN %s: %s" % (a.device, line))
++    print("%s: %d tests to run" % (a.device, len(expected)))
++    return 1 if found else 0
 +
 +
 +def cmd_check(a):
@@ -330,7 +373,7 @@ index 00000000..7252e8e2
 +    except (OSError, ValueError, KeyError, TypeError) as e:
 +        print("NOT PROVEN %s: no readable result bundle or list of tests (%s)" % (a.device, e))
 +        return 1
-+    found, passed, total = problems(data, a.device, (a.suites or "").split(), expected)
++    found, passed, total = problems(data, a.device, a.suites.split(), a.targets.split(), expected)
 +    for line in found:
 +        print("NOT PROVEN %s: %s" % (a.device, line))
 +    print("%s: %d of %d tests passed%s" % (a.device, passed, total, "" if found else ", the rest belong elsewhere"))
@@ -345,7 +388,7 @@ index 00000000..7252e8e2
 +            for i, line in enumerate(f, 1):
 +                for text in re.findall(r'XCTSkip(?:If|Unless)?\(.*?"(.*)"\)', line):
 +                    text = text.replace('\\(idiom == .pad ? "iPad" : "iPhone")', "iPad")
-+                    if belongs(text) is None and not MISSING.search(text):
++                    if belongs(text) is None and not MISSING.search(text) and not any(w in text for w in EXCEPT.values()):
 +                        bad.append("%s:%d: %s" % (os.path.relpath(path, root), i, text))
 +    for line in bad:
 +        print("a skip reason Tools/release-evidence.py does not know: " + line)
@@ -355,19 +398,20 @@ index 00000000..7252e8e2
 +def main():
 +    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 +    s = p.add_subparsers(dest="cmd", required=True)
-+    c = s.add_parser("check")
-+    c.add_argument("--device", required=True, choices=[TV, PHONE, PAD])
-+    c.add_argument("--expected", required=True)
-+    c.add_argument("--suites")
++    for name in ("check", "list"):
++        c = s.add_parser(name)
++        c.add_argument("--device", required=True, choices=[TV, PHONE, PAD])
++        for option in ("--expected", "--suites", "--targets"):
++            c.add_argument(option, required=True)
 +    s.add_parser("skips")
 +    a = p.parse_args()
-+    return cmd_check(a) if a.cmd == "check" else cmd_skips(a)
++    return {"check": cmd_check, "list": cmd_list, "skips": cmd_skips}[a.cmd](a)
 +
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
 diff --git a/Tools/test.sh b/Tools/test.sh
-index 3626f895..d774df7f 100755
+index 3626f895..c5630292 100755
 --- a/Tools/test.sh
 +++ b/Tools/test.sh
 @@ -19,8 +19,11 @@
@@ -395,23 +439,28 @@ index 3626f895..d774df7f 100755
  # -testPlan PigTV: the full plan. The scheme's default is XcodeCloud, which Xcode Cloud's workflow can only take as "Use
  # scheme settings" (Xcode 27 offers no plan choice there, #351).
  xc() { xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan PigTV -destination "$DEST" "$@"; }
-@@ -94,15 +93,31 @@ regression_ui() {
+@@ -94,15 +93,37 @@ regression_ui() {
      for s in $VISUAL $PERF; do set -- "$@" "-skip-testing:PigTVUITests/$s"; done
      xc test-without-building -only-testing:PigTVUITests "$@"
  }
-+# release: a phase counts only when its result bundle shows that its suites ran on the right device (a clean exit alone also
-+# follows skips, or no tests at all). $1 result bundle, $2 device, $3 the suites the sources say must be there; the rest =
-+# that run's own xcodebuild arguments, from which xcodebuild lists every test the bundle must hold.
++# release: a part counts only when its result bundle shows that its tests ran on the right device (a clean exit alone also
++# follows skips, or no tests at all). First, before the part's time is spent, xcodebuild lists the tests it is about to run:
++# $1 the part's name, $2 device, $3 the suites the sources say must be there, $4 the test targets that must be there; the
++# rest = the run's own xcodebuild arguments. Then proven, with the same first four.
++listed() {
++    [ "$TIER" = release ] || return 0
++    PART="$1"; DEVICE="$2"; SUITES="$3"; TARGETS="$4"; shift 4
++    mkdir -p build; rm -rf "build/expected-$PART.json"
++    xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV "$@" test-without-building -enumerate-tests -test-enumeration-style flat \
++        -test-enumeration-format json -test-enumeration-output-path "build/expected-$PART.json" \
++        || { echo "NOT PROVEN $DEVICE: xcodebuild could not list the tests"; return 1; }
++    /usr/bin/python3 Tools/release-evidence.py list --device "$DEVICE" --expected "build/expected-$PART.json" --suites "$SUITES" --targets "$TARGETS"
++}
 +proven() {
 +    [ "$TIER" = release ] || return 0
-+    [ -d "$1" ] || { echo "NOT PROVEN $2: no result bundle ($1)"; return 1; }
-+    BUNDLE="$1"; DEVICE="$2"; SUITES="$3"; shift 3
-+    LIST="build/expected-$(basename "$BUNDLE" .xcresult).json"; rm -f "$LIST"
-+    xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV "$@" test-without-building -enumerate-tests \
-+        -test-enumeration-style flat -test-enumeration-format json -test-enumeration-output-path "$LIST" \
-+        || { echo "NOT PROVEN $DEVICE: xcodebuild could not list the tests"; return 1; }
-+    xcrun xcresulttool get test-results tests --path "$BUNDLE" 2>/dev/null \
-+        | /usr/bin/python3 Tools/release-evidence.py check --device "$DEVICE" --expected "$LIST" --suites "$SUITES"
++    [ -d "build/$1.xcresult" ] || { echo "NOT PROVEN $2: no result bundle (build/$1.xcresult)"; return 1; }
++    xcrun xcresulttool get test-results tests --path "build/$1.xcresult" 2>/dev/null \
++        | /usr/bin/python3 Tools/release-evidence.py check --device "$2" --expected "build/expected-$1.json" --suites "$3" --targets "$4"
 +}
  visual_ui() {
      # BrandDepthUITests' player checks need a local review movie; make it when ffmpeg is here, else they skip.
@@ -423,24 +472,39 @@ index 3626f895..d774df7f 100755
      set --
      for s in $VISUAL; do set -- "$@" "-only-testing:PigTVUITests/$s"; done
 -    xc test-without-building "$@"
++    listed visual "Apple TV" "$VISUAL" PigTVUITests -testPlan PigTV -destination "$DEST" "$@" || return 1
 +    xc test-without-building -resultBundlePath build/visual.xcresult "$@" || return 1
-+    proven build/visual.xcresult "Apple TV" "$VISUAL" -testPlan PigTV -destination "$DEST" "$@"
++    proven visual "Apple TV" "$VISUAL" PigTVUITests
  }
  
  perf_facts() {
-@@ -241,6 +256,11 @@ changed_ui() {
+@@ -237,10 +258,18 @@ changed_ui() {
+     fi
+     P="$1"; D="$2"; PLAN="$3"; SEL="$4"; SKIPOK="$5"; shift 5
+     RC=0
++    if [ "$TIER" = release ]; then
++        TARGETS="PigTVUITests PigTVTests"
++        case "$P" in tvos) ON="Apple TV"; TARGETS=PigTVUITests ;; iphone) ON=iPhone ;; *) ON=iPad ;; esac
++        SOURCES="$(/usr/bin/python3 Tools/test-impact.py suites --platform "$P" || echo unknown)"
++        xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan "$PLAN" -destination "$D" build-for-testing || return 1
++        listed "changed-$P" "$ON" "$SOURCES" "$TARGETS" -testPlan "$PLAN" -destination "$D" "$@" || return 1
++    fi
+     xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan "$PLAN" -destination "$D" \
          -resultBundlePath "build/changed-$P.xcresult" test "$@" || RC=$?
      RES="$(impact_results "$P" "build/changed-$P.xcresult" "$RC")"
      printf '%s\n' "$RES"
-+    if [ "$TIER" = release ]; then
-+        case "$P" in tvos) ON="Apple TV" ;; iphone) ON=iPhone ;; *) ON=iPad ;; esac
-+        proven "build/changed-$P.xcresult" "$ON" "$(/usr/bin/python3 Tools/test-impact.py suites --platform "$P" || echo unknown)" \
-+            -testPlan "$PLAN" -destination "$D" "$@" || RC=1
-+    fi
++    if [ "$TIER" = release ]; then proven "changed-$P" "$ON" "$SOURCES" "$TARGETS" || RC=1; fi
      xcrun simctl shutdown all >/dev/null 2>&1 || true
      if [ "$SEL" != "*" ] && [ "$RC" = 0 ]; then
          for s in $SEL; do
-@@ -266,13 +286,17 @@ review_media() {
+@@ -263,16 +292,32 @@ review_media() {
+     zsh Tools/generate-brand-review-media.sh >/dev/null 2>&1 && [ -f /private/tmp/pig-deep-media/review.mp4 ]
+ }
+ 
++# A release run that can no longer pass stops here: the long parts are still to come, and all of it has to run again.
++release_can_pass() {
++    [ "$TIER" != release ] || [ $FAILED = 0 ] || { echo "== release: failed already, so the rest is not run"; exit 1; }
++}
  changed_tier() {
      FAILED=0
      echo "== build for testing"
@@ -449,18 +513,26 @@ index 3626f895..d774df7f 100755
      echo "== contract checks"
      sh Tools/test-contracts.sh || FAILED=1
      sh Tools/test_contracts_test.sh || FAILED=1
++    if [ "$TIER" = release ]; then
++        echo "== release gate tests"
++        sh Tools/test_release_gate_test.sh || FAILED=1
++        release_can_pass
++        # The tests of every Apple TV part are listed now, so a list that is not as expected stops the run here, not in 2 h.
++        # shellcheck disable=SC2086
++        listed unit "Apple TV" "" PigTVTests -testPlan PigTV -destination "$DEST" $UNIT || FAILED=1
++        release_can_pass
++    fi
      echo "== unit tests"
 +    rm -rf build/unit.xcresult
      # shellcheck disable=SC2086
 -    xc test-without-building $UNIT || FAILED=1
 +    xc test-without-building $UNIT -resultBundlePath build/unit.xcresult || FAILED=1
-+    # shellcheck disable=SC2086
-+    proven build/unit.xcresult "Apple TV" "" -testPlan PigTV -destination "$DEST" $UNIT || FAILED=1
-+    if [ "$TIER" = release ]; then echo "== release gate tests"; sh Tools/test_release_gate_test.sh || FAILED=1; fi
++    proven unit "Apple TV" "" PigTVTests || FAILED=1
++    release_can_pass
      echo "== selector tests"
      /usr/bin/python3 Tools/test_impact_test.py >/dev/null 2>&1 || { /usr/bin/python3 Tools/test_impact_test.py; FAILED=1; }
      # The player suites need the local review movie; without it they would only skip (and a selected one fails).
-@@ -285,7 +309,10 @@ changed_tier() {
+@@ -285,7 +330,10 @@ changed_tier() {
      # suites. The iPhone's run under Xcode Cloud's plan (its skips and missing sources apply, as on Cloud). The iOS
      # build is still proven: by a selected iOS suite, or else one iPhone build for testing; the cloud tier runs the
      # iOS unit tests before every tf tag, and GitHub CI builds both.
@@ -472,7 +544,7 @@ index 3626f895..d774df7f 100755
      changed_ui ipad "$(IPAD_DEST)" PigTV "${PIGTV_SEL_IPAD-*}" "$ALL" "${PIGTV_SKIPOK_IPAD-}" || FAILED=1
      if [ -z "${PIGTV_SEL_IPHONE-*}" ] && [ -z "${PIGTV_SEL_IPAD-*}" ]; then
          echo "== iOS: no UI suite touched; one iPhone build for testing"
-@@ -372,6 +399,18 @@ if [ "$TIER" = cloud ]; then
+@@ -372,6 +420,18 @@ if [ "$TIER" = cloud ]; then
      echo "== cloud: passed (without the source tree, as on Xcode Cloud)"; exit 0
  fi
  if [ "$TIER" = changed ]; then changed_tier; exit $?; fi
@@ -491,7 +563,7 @@ index 3626f895..d774df7f 100755
  if [ "$TIER" = record ]; then record_tier; exit $?; fi
  echo "== build for testing"
  xc build-for-testing
-@@ -382,14 +421,6 @@ case "$TIER" in
+@@ -382,14 +442,6 @@ case "$TIER" in
      all)    fast; regression_ui; visual_ui ;;
      perf)   perf_ui ;;
      profile) profile_ui ;;
@@ -509,10 +581,10 @@ index 3626f895..d774df7f 100755
  echo "== $TIER: passed"
 diff --git a/Tools/test_release_gate_test.sh b/Tools/test_release_gate_test.sh
 new file mode 100644
-index 00000000..cfa54354
+index 00000000..6317ed12
 --- /dev/null
 +++ b/Tools/test_release_gate_test.sh
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,239 @@
 +#!/bin/sh
 +# What must unlock a TestFlight upload, and what must not: the real Tools/mac-gate.sh, test.sh, testflight.sh, tree-id.sh and
 +# release-evidence.py, with stand-ins for the Mac, Xcode and App Store Connect: sh Tools/test_release_gate_test.sh.
@@ -551,6 +623,7 @@ index 00000000..cfa54354
 +#!/usr/bin/env python3
 +import glob, json, os, re, sys
 +a = sys.argv[1:]
++if a == ["-version"]: print("Xcode 28.0" if os.path.exists(os.environ["HOOK"] + ".xcode") else "Xcode 27.3\nBuild version 27D1"); sys.exit(0)
 +hook = lambda n: os.path.exists(os.environ["HOOK"] + "." + n)
 +value = lambda n: a[a.index(n) + 1] if n in a else ""
 +if "-exportArchive" in a:
@@ -576,6 +649,7 @@ index 00000000..cfa54354
 +if hook("edit"): open("PigTV/App.swift", "a").write("changed\n")
 +if hook("back"):                                                   # an edit during the run, taken back
 +    was = open("PigTV/App.swift").read(); open("PigTV/App.swift", "w").write("let a = 666\n"); open("PigTV/App.swift", "w").write(was)
++if hook("project"): was = open("PigTV.xcodeproj/project.pbxproj").read(); open("PigTV.xcodeproj/project.pbxproj", "a").write("x"); open("PigTV.xcodeproj/project.pbxproj", "w").write(was)
 +if hook("addback"): open("PigTV/Added.swift", "w").close(); os.remove("PigTV/Added.swift")
 +if hook("add"): open("PigTV/Added.swift", "w").write("let z = 1\n")
 +if hook("hidden"):
@@ -603,8 +677,9 @@ index 00000000..cfa54354
 +    {"nodeType": "Test Case", "name": "testB()", "result": "Skipped", "children": [{"nodeType": "Skip Message", "name": "Test skipped - %s layout only" % ("iPhone" if device == "iPad" else "iPad")}]}]}
 +if listing:
 +    if hook("nolist-" + part): sys.exit(1)
++    if hook("nounits-" + part): suites.remove("RulesTests")
 +    json.dump({"errors": [], "values": [{"testPlan": "PigTV", "disabledTests": [], "enabledTests":
-+        [{"identifier": "T/%s/%s" % (s, t)} for s in suites for t in ("testA", "testB()")]}]}, open(value("-test-enumeration-output-path"), "w"))
++        [{"identifier": "%s/%s/%s" % ("PigTVTests" if s == "RulesTests" else "PigTVUITests", s, t)} for s in suites for t in ("testA", "testB()")]}]}, open(value("-test-enumeration-output-path"), "w"))
 +    sys.exit(0)
 +nodes = []
 +for s in suites:
@@ -617,7 +692,14 @@ index 00000000..cfa54354
 +if value("-resultBundlePath") and not hook("nobundle-" + part):
 +    if os.path.exists(value("-resultBundlePath")): sys.exit("the bundle's path is taken")
 +    os.makedirs(value("-resultBundlePath"))
-+    json.dump({"devices": [{"deviceName": device}], "testNodes": [{"nodeType": "UI test bundle", "name": "PigTVUITests", "children": nodes}]},
++    if hook("wide-" + part): nodes[0]["children"][1]["children"][0]["name"] = "Test skipped - stacked below 1100 pt (1024.0)"
++    if hook("fixture-" + part): nodes[0]["children"][1]["children"][0]["name"] = "Test skipped - no session card in the fixture"
++    if hook("stage-" + part): nodes[0]["children"][1]["children"][0]["name"] = "Test skipped - no staging server given"
++    rules = [n for n in nodes if n["name"] == "RulesTests"]             # the unit tests; a UI suite has the same name
++    if hook("twin-" + part): rules = rules[1:]
++    ui = [n for n in nodes if n["name"] != "RulesTests"] + ([case("RulesTests", "Passed")] if ios else [])
++    json.dump({"devices": [{"deviceName": device}], "testNodes": [{"nodeType": "UI test bundle", "name": "PigTVUITests", "children": ui},
++                                                                  {"nodeType": "Unit test bundle", "name": "PigTVTests", "children": rules}]},
 +              open(value("-resultBundlePath") + "/r.json", "w"))
 +sys.exit(1 if hook("fail-" + part) else 0)
 +X
@@ -665,7 +747,7 @@ index 00000000..cfa54354
 +}
 +NOPASS="has not passed"
 +not_a_pass() { # $1 = what, $2 = hooks: a release run that must not pass, after one that did (its pass must go too)
-+    echo "$(git rev-parse HEAD) $(git rev-parse 'HEAD^{tree}') earlier" > "$RECORD"
++    echo "$(git rev-parse HEAD) $(git rev-parse 'HEAD^{tree}') Xcode_27.3_Build_version_27D1_ earlier" > "$RECORD"
 +    # shellcheck disable=SC2086
 +    hook $2
 +    if gate release; then bad "$1: the run passed"; else refused "$1" "$NOPASS"; fi
@@ -696,10 +778,11 @@ index 00000000..cfa54354
 +cmp -s "$S/want" "$CALLS" && ok "release runs every part on its device, under the full plan" || { bad "release ran something else"; diff "$S/want" "$CALLS"; }
 +accepted "a clean release run"
 +[ -d build/testflight/PigTV-tvOS.xcarchive ] && [ -d build/testflight/PigTV-iOS.xcarchive ] && ok "the archives are kept" || bad "the archives are gone"
-+[ -z "$(ls "$S/tmp")" ] && ok "nothing left in the temporary folder" || { bad "left behind:"; ls "$S/tmp"; }
++[ -z "$(ls "$S/tmp" | grep -v "^xcrun_db")" ] && ok "nothing left in the temporary folder" || { bad "left behind:"; ls "$S/tmp"; }
 +
 +hook undone; accepted "an edit in the clone taken back while archiving"
 +hook overlap; echo 'let a = 1' > PigTV/App.swift; accepted "another archive run meanwhile"
++hook xcode; refused "another Xcode than the tests had" "another Xcode"; hook
 +hook withdrawn; refused "the pass withdrawn while archiving" "$NOPASS"; hook
 +gate release
 +echo 'let c = 1' > PigTV/New.swift; accepted "a stray file in the clone (left out)"; rm PigTV/New.swift
@@ -712,11 +795,19 @@ index 00000000..cfa54354
 +not_a_pass "files changed on the way" send; [ -s "$CALLS" ] && bad "tested files that are not the commit's"
 +not_a_pass "the run could not be set up" nostage
 +not_a_pass "the build failed" nobuild
++[ "$(grep -c . "$CALLS")" = 0 ] && ok "a failed build stops the run" || bad "tests ran after a failed build"
++not_a_pass "a unit test failed" fail-unit; [ "$(grep -c . "$CALLS")" = 1 ] && ok "a failed unit test stops the run" || bad "a failed unit test did not stop the run"
 +not_a_pass "a file edited during the run" edit
 +not_a_pass "a file edited and put back during the run" back
++not_a_pass "the project file edited and put back during the run" project
 +not_a_pass "a source file added and removed during the run" addback
 +not_a_pass "a source file added during the run" add
 +not_a_pass "a source file added where git would not see it" hidden
++not_a_pass "iPad: too narrow for its landscape test" wide-iPad
++not_a_pass "iPhone: a UI test standing in for a unit test of the same name" twin-iPhone
++not_a_pass "iPad: no unit tests on the list" nounits-iPad
++not_a_pass "unit: a skip for a missing fixture" fixture-unit
++not_a_pass "AppleTV: another test skipped as the staging ones may" stage-AppleTV
 +for part in unit AppleTV iPhone iPad visual; do
 +    not_a_pass "$part: a test failed" "fail-$part"
 +    not_a_pass "$part: no result bundle" "nobundle-$part"
@@ -734,7 +825,7 @@ index 00000000..cfa54354
 +
 +[ $FAILS = 0 ] && echo "release gate: all as it should be" || { echo "release gate: $FAILS wrong"; exit 1; }
 diff --git a/Tools/testflight.sh b/Tools/testflight.sh
-index 33bd5188..25cb5934 100644
+index 33bd5188..d11db3fb 100644
 --- a/Tools/testflight.sh
 +++ b/Tools/testflight.sh
 @@ -11,8 +11,10 @@
@@ -750,7 +841,7 @@ index 33bd5188..25cb5934 100644
  # --archive and --export upload nothing, so they need only a clean tree.
  # The build number is the project's (Tools/bump-build.sh); every upload needs a new one.
  set -eu
-@@ -20,35 +22,62 @@ cd "$(dirname "$0")/.."
+@@ -20,35 +22,64 @@ cd "$(dirname "$0")/.."
  WHICH="${1:-both}"
  MODE="${2:-}"
  case "$MODE" in ""|--archive|--export) ;; *) echo "usage: sh Tools/testflight.sh tvos|ios|both [--archive|--export]" >&2; exit 2 ;; esac
@@ -760,15 +851,18 @@ index 33bd5188..25cb5934 100644
      || { echo "testflight: this is not a git checkout, so the tested commit cannot be known: use the Mac's clone, then $need" >&2; exit 1; }
  [ -z "$(git status --porcelain --untracked-files=no)" ] \
      || { echo "testflight: uncommitted changes: commit them, then $need" >&2; exit 1; }
++export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer  # the one Tools/mac-gate.sh tests with
 +CLONE="$(pwd)"
 +COMMIT="$(git rev-parse HEAD)"
 +TREE="$(git rev-parse "$COMMIT^{tree}")"
 +passed() {
 +    [ -n "$MODE" ] && return 0
-+    P_COMMIT=""; P_TREE=""
-+    if [ -f "$HOME/pigtv-build/release-passed" ]; then read -r P_COMMIT P_TREE _ < "$HOME/pigtv-build/release-passed" || true; fi
++    P_COMMIT=""; P_TREE=""; P_XCODE=""
++    if [ -f "$HOME/pigtv-build/release-passed" ]; then read -r P_COMMIT P_TREE P_XCODE _ < "$HOME/pigtv-build/release-passed" || true; fi
 +    [ "$P_COMMIT" = "$COMMIT" ] && [ "$P_TREE" = "$TREE" ] \
 +        || { echo "testflight: the full run has not passed for this commit: $need" >&2; exit 1; }
++    [ "$P_XCODE" = "$(xcodebuild -version | tr ' \n' '__')" ] \
++        || { echo "testflight: the tests ran with another Xcode ($P_XCODE): $need" >&2; exit 1; }
 +}
 +passed
 +# One thing at a time on the Mac: a gate run started meanwhile would withdraw the pass while this sends (it takes the same
@@ -777,12 +871,12 @@ index 33bd5188..25cb5934 100644
  if [ -z "$MODE" ]; then
 -    [ -f .ui-full-passed ] && [ "$(cat .ui-full-passed)" = "$(git rev-parse HEAD)" ] \
 -        || { echo "testflight: the full UI tests have not passed for this commit: $need" >&2; exit 1; }
-+    mkdir "$LOCK" 2>/dev/null || { echo "testflight: a gate run has the Mac ($(cat "$LOCK/owner" 2>/dev/null)): try again after it" >&2; exit 1; }
++    mkdir "$LOCK" 2>/dev/null || { echo "testflight: a gate run has the Mac ($(cat "$LOCK/owner" 2>/dev/null)): try again after it. If nothing is running there any more: rm -rf $LOCK" >&2; exit 1; }
 +    trap 'rm -rf "$LOCK"' EXIT
 +    echo "testflight $COMMIT $(date -u +%FT%TZ)" > "$LOCK/owner"
 +    passed
  fi
- export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
  [ -f "$HOME/.pigtv-testflight.env" ] && . "$HOME/.pigtv-testflight.env"
  : "${PIGTV_TEAM_ID:?set PIGTV_TEAM_ID}" "${PIGTV_ASC_KEY_ID:?set PIGTV_ASC_KEY_ID}" "${PIGTV_ASC_ISSUER_ID:?set PIGTV_ASC_ISSUER_ID}" "${PIGTV_ASC_KEY_PATH:?set PIGTV_ASC_KEY_PATH}"
  [ -f "$PIGTV_ASC_KEY_PATH" ] || { echo "testflight: no API key file at PIGTV_ASC_KEY_PATH" >&2; exit 1; }
@@ -822,7 +916,7 @@ index 33bd5188..25cb5934 100644
      # An unsigned archive carries no entitlements, so the export would sign the app and Top Shelf without the App Group
      # they share (15 Nov 2026: groups None). An ad-hoc signature (no certificate, no keychain) puts them back; the export
      # replaces it with the cloud signature and keeps them. Extensions first, then the app that contains them.
-@@ -57,10 +86,13 @@ one() {
+@@ -57,10 +88,13 @@ one() {
          [ -d "$ext" ] && codesign --force --sign - --entitlements PigTVTopShelf/PigTVTopShelf.entitlements "$ext"
      done
      codesign --force --sign - --entitlements PigTV/PigTV.entitlements "$app"
@@ -837,7 +931,7 @@ index 33bd5188..25cb5934 100644
  }
  
  case "$WHICH" in
-@@ -71,6 +103,6 @@ case "$WHICH" in
+@@ -71,6 +105,6 @@ case "$WHICH" in
  esac
  case "$MODE" in
      --archive) echo "== archived, not uploaded" ;;
