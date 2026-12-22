@@ -453,14 +453,14 @@ const bookingsOn = (db: Db, where: string, ...args: (string | number)[]) => db.p
     pre_buffer_min AS pre, post_buffer_min AS post, rule_id, created_by, sport_game_id, cancelling FROM scheduled_recordings WHERE ${where} ORDER BY id`).all(...args);
 
 /**
- * The one of these bookings, on the channel `b`'s is matched with, that is of the same airing: one channel starts one
- * programme at a time; where the two guides differ by up to 15 minutes, the title is the same and they are on together for
- * more than half of the shorter one (a short programme shown twice in a row is two airings).
+ * The one of these bookings, on the channel `b`'s is matched with, that is certainly of the same airing: the same title (or
+ * the same game), starting within 15 minutes, as two guides differ, and on together for more than half of the shorter one
+ * (a short programme shown twice in a row is two airings). In doubt both stay: one recording too many can be deleted.
  */
 function sameAiring(b: Booking, others: Booking[]): Booking | undefined {
     const title = (x: Booking) => x.title.trim().toLowerCase(), gap = (o: Booking) => Math.abs(o.start - b.start);
     const together = (o: Booking) => Math.min(o.end, b.end) - Math.max(o.start, b.start) > Math.min(o.end - o.start, b.end - b.start) / 2;
-    return others.filter(o => o.id !== b.id && (gap(o) === 0 || (gap(o) <= SAME_AIRING_MS && title(o) === title(b) && together(o)))).sort((x, y) => gap(x) - gap(y))[0];
+    return others.filter(o => o.id !== b.id && gap(o) <= SAME_AIRING_MS && together(o) && (b.sport_game_id && o.sport_game_id ? o.sport_game_id === b.sport_game_id : title(o) === title(b))).sort((x, y) => gap(x) - gap(y))[0];
 }
 
 /** `b` is the airing `into` records: one is left, for all the time either had, and a viewer's own stays a viewer's. */
@@ -481,13 +481,14 @@ function merge(db: Db, b: Booking, into: Booking) {
 function moveBookings(db: Db, fromId: number, { toId, itemOf }: Pick<Listed, 'toId' | 'itemOf'>, mapping: Map<string, string>): number {
     if (!tableExists(db, 'scheduled_recordings')) return 0;
     const update = db.prepare('UPDATE scheduled_recordings SET source_id = ?, channel_stable_id = ?, channel_item_id = ? WHERE id = ?');
+    const moved = new Set<number>(); // two channels matched with one: what was booked on each of them is two programmes
     let n = 0;
     for (const b of bookingsOn(db, "source_id = ? AND (status IN ('scheduled', 'waiting') OR (status = 'cancelled' AND rule_id IS NOT NULL AND program_end > ?))", fromId, Date.now())) {
         const to = mapping.get(b.k);
         if (!to) continue;
-        const same = b.status === 'cancelled' || b.cancelling ? undefined : sameAiring(b, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting', 'recording')`, toId, to));
+        const same = b.status === 'cancelled' || b.cancelling ? undefined : sameAiring(b, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting', 'recording')`, toId, to).filter(o => !moved.has(o.id)));
         if (same) merge(db, b, same);
-        else update.run(toId, to, itemOf.get(to), b.id);
+        else { update.run(toId, to, itemOf.get(to), b.id); moved.add(b.id); }
         if (b.status !== 'cancelled') n++;
     }
     const own = `air:${fromId}:`;

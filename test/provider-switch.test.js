@@ -1316,3 +1316,22 @@ test('an earlier match moves nothing onto a channel that has its id now', async 
         assert.deepEqual([listed(next.backup.id).map(r => r.k), stars(next.primary.id), stars(next.backup.id)], [['s9100', 's9101'], ['s100'], []]);
     } finally { sync.syncSource = real; delete playlists['/moved.m3u']; }
 });
+
+test('bookings that may be two programmes both stay: another title at the same time, or two channels matched with one', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9100'], ['s102', '9101']]);
+    const d = sqlite.getDb(), now = Date.now();
+    d.prepare('DELETE FROM scheduled_recordings').run();
+    const add = (src, key, title, status, from = 3600e3, game = null) => d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, status, created_at, sport_game_id)
+        VALUES (?, ?, 'pos_1', ?, 'x', ?, ?, ?, 1, ?)`).run(title, src, key, now + from, now + from + 3600e3, status, game);
+    add(primary.id, 's100', 'Live football', 'scheduled');
+    add(primary.id, 's101', 'Live football', 'scheduled'); // the same words, another channel: another match
+    add(backup.id, 's9100', 'Cooking', 'scheduled');
+    add(primary.id, 's102', 'A film', 'scheduled', 60e3);
+    add(backup.id, 's9101', 'The news', 'recording', 60e3);
+    add(primary.id, 's102', 'Home v Away', 'scheduled', 8 * 3600e3, 'g1');
+    add(backup.id, 's9101', 'Football: Home - Away', 'scheduled', 8 * 3600e3, 'g1'); // one game, whatever it is called
+    await putFirst(backup);
+    await replaced(primary.id);
+    assert.deepEqual(q('SELECT title AS t, source_id AS s FROM scheduled_recordings ORDER BY id'),
+        ['Live football', 'Live football', 'Cooking', 'A film', 'The news', 'Football: Home - Away'].map(t => ({ t, s: backup.id })));
+});
