@@ -35,7 +35,6 @@ import * as sportFront from './sportFront.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
 import * as logoCache from './logoCache.mts';
 import type { Card, FollowMatch, FrontArgs, Prefs } from './sportFront.mts';
-import type { RosterTeam } from './sportGroups.mts';
 import type { ScheduleAnswer } from './sportTeamSchedule.mts';
 import type { Build, CacheEntry } from './sportPageCache.mts';
 
@@ -63,11 +62,10 @@ export interface UpcomingItem {
     source: 'scoreboard' | 'schedule' | 'calendar';
     listed: boolean;
     timeValid?: false | undefined;
-    wholeCompetition?: true | undefined;
 }
 interface Found { card: UpcomingItem; names: Set<string> }
 interface Cursor { start: number; id: string }
-export interface UpcomingQuery { scope: 'all' | 'following'; league: string | null; team: string | null; limit: number; after: Cursor | null; whole?: boolean }
+export interface UpcomingQuery { scope: 'all' | 'following'; league: string | null; team: string | null; limit: number; after: Cursor | null }
 export interface UpcomingSources {
     follows(): Prefs;
     front(matches: Record<string, FollowMatch[]>): Promise<{ games: Card[]; timezone?: string | null | undefined; spoilerFree?: boolean | undefined }>;
@@ -75,7 +73,6 @@ export interface UpcomingSources {
     schedule(league: string, teamId: string): Promise<(ScheduleAnswer & FarMarks) | null>;
     calendar(path: string): Promise<(Calendar & FarMarks) | null>;
     rosterId(league: string, name: string): string | null;
-    roster(league: string): RosterTeam[];
     registerImage(url: string): string | null;
 }
 
@@ -327,12 +324,12 @@ function readCursor(cursor: unknown): Cursor {
  * The query as C-AC reads it: { scope, league, team, limit, after }. `limit` is clamped to 1–100 (40 when missing or not
  * a number); a bad cursor throws a 400 (`badCursor`). Unknown `scope` values read as `following`.
  */
-function parseQuery(q: { scope?: unknown; league?: unknown; team?: unknown; limit?: unknown; cursor?: unknown; whole?: unknown } = {}): UpcomingQuery {
+function parseQuery(q: { scope?: unknown; league?: unknown; team?: unknown; limit?: unknown; cursor?: unknown } = {}): UpcomingQuery {
     const one = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
     const n = Number.parseInt(typeof q.limit === 'string' ? q.limit : '', 10);
     const limit = Number.isFinite(n) ? Math.min(MAX_LIMIT, Math.max(1, n)) : DEFAULT_LIMIT;
     const after = q.cursor === undefined || q.cursor === '' ? null : readCursor(q.cursor);
-    return { scope: q.scope === 'all' ? 'all' : 'following', league: one(q.league), team: one(q.team), limit, after, whole: q.whole === '1' };
+    return { scope: q.scope === 'all' ? 'all' : 'following', league: one(q.league), team: one(q.team), limit, after };
 }
 
 /** One page of `items` (sorted by start, then id): those strictly after `after`, at most `limit`, and the next cursor. */
@@ -340,28 +337,6 @@ function pageOf<T extends Cursor>(items: T[], { after = null, limit = DEFAULT_LI
     const rest = after ? items.filter(x => cmp(x, after) > 0) : items;
     const page = rest.slice(0, limit);
     return { items: page, nextCursor: rest.length > page.length ? cursorOf(page[page.length - 1]!) : null };
-}
-
-/**
- * #543: the followed competitions none of whose teams or people is followed (the BBL beside Australia): with `whole=1`,
- * Following lists all their near games. A followed team is a competition's when its C-U `teamIds` say so, a near card of
- * the competition is its game, or the stored roster names it (so a club knocked out of a cup still narrows that cup). A
- * driver's or player's series or tour has no roster: it is theirs while a near card names them, so a tour's event they
- * have not entered is listed whole.
- */
-function wholeLeagues(prefs: Prefs, cards: readonly Card[], matches: Record<string, FollowMatch[]>, roster: UpcomingSources['roster']): Set<string> {
-    const playing = new Set(cards.filter(g => matches[g.id]?.length).map(g => g.league));
-    const out = new Set<string>();
-    for (const s of prefs.sports || []) {
-        const names = new Set((s.teams || []).map(norm).filter(Boolean));
-        for (const league of s.leagues) {
-            const own = names.size > 0 && (playing.has(league)
-                || (s.teamIds || []).some(t => t?.league === league && names.has(norm(t.name)))
-                || roster(league).some(t => [t?.displayName, t?.shortDisplayName, t?.name, t?.abbreviation].some(n => names.has(norm(n)))));
-            if (!own) out.add(league);
-        }
-    }
-    return out;
 }
 
 // ---- the answer -------------------------------------------------------------------------------------------------------
@@ -375,7 +350,6 @@ function defaultSources({ userId, now, events, ended }: { userId: number; now: n
         schedule: (league, teamId) => B.scheduleOf(league, teamId, now, { cache: schedules, waitMs: WAIT_MS, nextSeason: true }),
         calendar: (path) => readCalendar(path, now),
         rosterId: (league, name) => B.rosterId(league, name),
-        roster: (league) => { try { return sportsFixtures.teamsOf(league); } catch { return []; } },
         registerImage: (u) => logoCache.registerLogo(u)
     };
 }
@@ -415,12 +389,7 @@ async function upcoming({ userId, now = Date.now(), events, ended = null, query 
         all.push({ card, names });
     }
     const { scope, league, team } = query;
-    // #543: only for a client that asks (an older one keeps `followed` cards alone, so extra ones would leave it empty pages)
-    if (query.whole) {
-        const whole = wholeLeagues(prefs, frontGames, matches, src.roster);
-        for (const { card } of all) if (card.followed !== true && whole.has(card.league)) card.wholeCompetition = true;
-    }
-    const kept = all.filter(({ card, names }) => (scope === 'all' || card.followed === true || card.wholeCompetition === true)
+    const kept = all.filter(({ card, names }) => (scope === 'all' || card.followed === true)
         && (!league || card.league === league) && (!team || names.has(team))).map(x => x.card).sort(cmp);
     const { items, nextCursor } = pageOf(kept, { after: query.after, limit: query.limit });
     return { now, timezone: front.timezone ?? null, spoilerFree: front.spoilerFree === true, horizon, complete: far.complete, items, nextCursor };

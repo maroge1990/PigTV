@@ -3465,7 +3465,6 @@ export interface components {
             competitionLogo?: string | null;
             channels?: Record<string, never>[];
             freshness?: string;
-            wholeCompetition?: boolean;
             timeValid?: boolean;
         };
         SportUpcomingPage: {
@@ -7556,8 +7555,6 @@ export interface operations {
                 league?: string;
                 team?: string;
                 limit?: number;
-                /** @description 1 also lists the games of a followed competition with no followed team in it (scope following) */
-                whole?: "1";
                 cursor?: string;
             };
             header?: never;
