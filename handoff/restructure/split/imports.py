@@ -39,11 +39,22 @@ def put(s,ls):
         if l.startswith('//') : i+=len(l)
         else: break
     return s[:i]+''.join(ls)+s[i:]
+# Foundation brings the Objective-C runtime's Category too: outside the app's own module a bare name is ambiguous
+def qualify(s):
+    out=[]
+    for l in s.split('\n'):
+        r=''
+        for m in re.finditer(r'"(?:[^"\\\\]|\\\\.)*"|//.*|[^"/]+|.',l):
+            x=m[0]
+            if x[0]!='"' and x[:2]!='//': x=re.sub(r'(?<![.\w])Category\b(?=\W|$)','PigBase.Category',x)
+            r+=x
+        out.append(r)
+    return '\n'.join(out)
 deps=collections.defaultdict(set); n=0
 for p,c in code.items():
     w,up=wants(p,c,area(p)); w|={'PigBase'} if area(p) not in('PigShared','PigBase') else set(); deps[area(p)]|=w; n+=len(w)
     if up: print('UP',p,up)
-    open(p,'w').write(put(raw[p],['import %s\n'%x for x in sorted(w)]))
+    open(p,'w').write(put(raw[p] if area(p)=='PigBase' else qualify(raw[p]),['import %s\n'%x for x in sorted(w)]))
 print(n,'imports'); 
 for a in ALL: print(a,sorted(deps[a],key=ALL.index))
 tn=0
@@ -52,6 +63,7 @@ for p in sorted(glob.glob('PigTVTests/**/*.swift',recursive=True)):
     if '@testable import PigKit\n' not in s: continue
     w,_=wants(p,G.strip(s),'PigTVTests',True)
     s=re.sub(r'\bPigKit\.(\w+)',lambda m:(sorted(types[m[1]])[0]+'.'+m[1]) if len(types.get(m[1],()))==1 else m[0],s)
+    s=qualify(s)
     if not w: w={'PigKit'}
     tn+=len(w); open(p,'w').write(s.replace('@testable import PigKit\n',''.join('@testable import %s\n'%x for x in sorted(w))))
 print(tn,'test imports')
