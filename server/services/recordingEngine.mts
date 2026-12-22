@@ -1594,9 +1594,8 @@ async function tick(): Promise<void> {
                     continue;
                 }
                 if (!verdict.allowed) {
-                    if (current.status !== 'waiting') {
-                        setScheduleStatus(current, 'waiting', { error: verdict.reason }, { pendingOnly: true });
-                    }
+                    // the reason it waits now; one that would join was not weighed against a clash: what it lost to stays
+                    waitForSlot(current, verdict.reason, joins ? current.clash_winner : null);
                     continue;
                 }
 

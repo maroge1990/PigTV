@@ -922,6 +922,20 @@ test('#217: a recording waiting for a provider past the guide end keeps waiting 
     await settingsDb.update({ defaultPostBufferMin: 5 });
 });
 
+// 2-RECORDING F8: whatever it first waited for stayed as its reason, also in "Not recorded. ..." when it was missed.
+test('a waiting recording gives the reason it waits for now, not its first', async () => {
+    const viewers = [await viewerOn(A.id), await viewerOn(B.id), await viewerOn(C.id)];
+    const s = due();
+    const winner = scheduled.setStatus(due().id, 'cancelled');
+    scheduled.setStatus(s.id, 'waiting', { error: 'Clashes with “Another”, which is recording.', clash_winner: winner.id });
+    const keepWatching = () => { for (const v of viewers) v.lastAccess = Date.now(); };
+    keepWatching();
+    await engine.tick();
+    assert.equal(scheduled.getById(s.id).status, 'waiting');
+    assert.match(scheduled.getById(s.id).error, /a viewer is using/);
+    assert.equal(scheduled.getById(s.id).clash_winner, null, 'it no longer waits for that recording');
+});
+
 // 2-RECORDING F7: the stop for a viewer noted "nothing missed at the start" over what had been.
 test('a recording that started late and is then stopped for a viewer still says how much of the start it missed', async () => {
     const s = due();
