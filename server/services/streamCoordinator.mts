@@ -86,7 +86,7 @@ const { recordingWindow } = recordingWindowModule;
 /** An opaque owner key (ownerKey): `user:<id>` or `device:<id>`; null when the caller is not identified. */
 export type Owner = string | null | undefined;
 export type ProviderId = number | string | null | undefined;
-/** 'primary', or a backup's source id. */
+/** 'primary', or the source id of a backup (or of another main provider). */
 export type Pool = 'primary' | number;
 type Purpose = 'viewer' | 'recording' | 'standby' | 'warm';
 type SomeSettings = Partial<Settings>;
@@ -147,6 +147,7 @@ interface Prompt { issuedAt: number; dueSince: number | null; declinedAt: number
 interface Directory {
     multi: boolean; primary: Source | null; backups: Map<Pool, Source>; poolOf?: Map<number, Pool>; merged?: Map<Pool, Source[]>;
 }
+/** `ordered`: every provider but the primary, in the order they claim an account. */
 interface DirectoryRows { list: Source[]; multi: boolean; primary: Source | null; backups: Map<Pool, Source>; ordered: readonly Source[] }
 
 // A session that has not asked for a segment in this long is assumed dead.
@@ -584,7 +585,7 @@ const LEGACY_DIRECTORY: Directory = Object.freeze({ multi: false, primary: null,
  * Anything unreadable is today's single pool: a coordinator failure must not be what
  * stops playback. The legacy fallback is never cached.
  */
-let builtRows: DirectoryRows | null = null;   // { list, multi, primary, backups, ordered }: what the rows alone decide
+let builtRows: DirectoryRows | null = null;   // what the rows alone decide
 let builtDir: { list: Source[]; keys: string; dir: Directory } | null = null;    // { list, keys, dir }: the directory, for that list and those account keys
 
 function directoryRows(list: Source[]): DirectoryRows {
@@ -594,7 +595,9 @@ function directoryRows(list: Source[]): DirectoryRows {
     const multi = [...backups.values()].some(src => src.enabled !== false);
     const primaries = all.filter(src => src.role !== 'backup');
     const primary = primaries.find(src => src.enabled !== false) || primaries[0] || null;
-    const ordered = Object.freeze([...backups.values()].sort((x, y) => Number(x.id) - Number(y.id)));
+    // #484: another main provider (disabled, its bookings still record) is an account of its own, before the backups in order.
+    const byId = (x: Source, y: Source) => Number(x.id) - Number(y.id);
+    const ordered = Object.freeze([...primaries.filter(src => src !== primary).sort(byId), ...[...backups.values()].sort(byId)]);
     builtRows = { list, multi, primary, backups, ordered };
     return builtRows;
 }
@@ -605,17 +608,17 @@ function providerDirectory(): Directory {
         const list = db.sources.listParsed();
         const { multi, primary, backups, ordered } = directoryRows(list);
         if (!multi) return LEGACY_DIRECTORY;
-        // 0181: a backup that is the primary's account (or an earlier backup's) counts in that pool.
+        // 0181: a provider that is the primary's account (or an earlier one's) counts in that pool.
         const primaryKey = primary ? accountKeyFor(primary) : null;
-        const backupKeys = ordered.map(b => accountKeyFor(b));
-        const keys = [primaryKey, ...backupKeys].join('\n');
+        const otherKeys = ordered.map(src => accountKeyFor(src));
+        const keys = [primaryKey, ...otherKeys].join('\n');
         if (builtDir && builtDir.list === list && builtDir.keys === keys) return builtDir.dir;
-        const poolOf = new Map<number, Pool>();       // backup id -> the pool it counts in
-        const merged = new Map<Pool, Source[]>();       // pool -> the backups folded into it
+        const poolOf = new Map<number, Pool>();       // provider id (not the primary's) -> the pool it counts in
+        const merged = new Map<Pool, Source[]>();       // pool -> the providers folded into it
         const firstOfKey = new Map<string, Pool>();   // account key -> the pool that owns it
         if (primaryKey) firstOfKey.set(primaryKey, PRIMARY_POOL);
         ordered.forEach((b, i) => {
-            const key = backupKeys[i];
+            const key = otherKeys[i];
             const owner = key && firstOfKey.has(key) ? firstOfKey.get(key)! : Number(b.id);
             if (key && !firstOfKey.has(key)) firstOfKey.set(key, owner);
             poolOf.set(Number(b.id), owner);
@@ -634,17 +637,16 @@ function providerDirectory(): Directory {
     }
 }
 
-/** The pool a providerId counts in: a backup's own id, else the primary's pool. */
 /** Wave 5: the pool (provider account) a provider's connections count in, as the ingest keys them. */
 function poolOf(providerId: ProviderId): Pool {
     return poolKey(providerId, providerDirectory());
 }
 
+/** The pool a providerId counts in: its own id, or that of the provider whose account it shares; the primary's (and an unknown one's) is 'primary'. */
 function poolKey(providerId: ProviderId, dir: Directory): Pool {
     if (!dir.multi || providerId === null || providerId === undefined) return PRIMARY_POOL;
     const id = Number(providerId);
-    if (!dir.backups.has(id)) return PRIMARY_POOL;
-    return dir.poolOf && dir.poolOf.has(id) ? dir.poolOf.get(id)! : id;
+    return dir.poolOf?.get(id) ?? PRIMARY_POOL;
 }
 
 /** A recording's provider: the one it was started on, else its schedule's source. */
@@ -748,7 +750,7 @@ function poolProviderId(pool: Pool, dir: Directory): number | null {
  *   No backup configured (today's setup): `settings.maxProviderStreams`, default 1,
  *     exactly as before - the account's max_connections and a manual override are
  *     not consulted, so nothing changes until a backup is added.
- *   A backup: its account's max_connections, else 1 (providerAccounts.effectiveLimit).
+ *   A backup, or another main provider (#484): its account's max_connections, else 1 (providerAccounts.effectiveLimit).
  *   The primary, with backups configured: the larger of its account's max_connections
  *     (or 1) and `settings.maxProviderStreams`, so an admin who had raised the legacy
  *     setting above 1 does not lose connections by adding a backup.
