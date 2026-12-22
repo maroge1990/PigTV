@@ -123,8 +123,10 @@ one side starts at one pass of the recorder and the other at the next (15 s late
 server with fake providers, and does the same things in both: a way through each page at three window sizes, every kind of
 control of every place pressed once, a channel and a recording really played, and a browser holding the old files
 reloaded onto the new ones (and back). After each step it compares the markup, computed styles, picture, console, failed
-files and requests. Use it for a web change that must change nothing a person sees: 0 differences (about 25 minutes; `--only
-"journey guide,press guide"` for one page, `--list` names them all). It needs Playwright, which is not a dependency (`NODE_PATH`).
+files and requests (every one, with its whole body and how often it was sent). A step that fails counts as a difference, also when it
+fails on both sides. Use it for a web change that must change nothing a person sees: 0 differences (about 30 minutes; `--only
+"journey guide,press guide"` for one page, `--list` names them all). Its rules are tested in `test/web-compare.test.js`. The sync
+interval in Settings can differ by the moment (#488): run that place again. It needs Playwright, which is not a dependency (`NODE_PATH`).
 
 **The A/V sync meter** (#267): `node scripts/avsync-meter.js <file> [--corner x,y,w,h] [--events <file>] [--quiet]` reads
 a file of the fake provider's `TEST A/V SYNC` channel (a flash and a 1760 Hz beep at each second of one clock, both long

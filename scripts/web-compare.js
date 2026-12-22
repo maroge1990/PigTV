@@ -81,7 +81,7 @@ async function fill(side) {
     const book = (name, start, end, extra = {}) => { const c = named(name); return ask('POST', '/api/recordings/schedule', { sourceId: source, channelItemId: c.id, channelName: c.name,
         channelStableId: c.stableId, title: `Compare ${name}`, programStart: start, programEnd: end, preBufferMin: 0, postBufferMin: 0, ...extra }); };
     const now = Date.now(), hour = 3600e3;
-    await book('BBC ONE', now - 60e3, now + 15e3);
+    await book('BBC ONE', now - 60e3, now + 40e3); // longer than the recorder's 15 s between looks, or it can be over before it starts
     await until('a recording is finished', async () => (await ask('GET', '/api/recordings')).some(r => r.status === 'completed'), 180000);
     for (const [name, at] of [['ABC NEWS', 24], ['CHANNEL 9', 48], ['ITV1', 48], ['FOX FOOTY', 48.2]]) await book(name, now + at * hour, now + (at + 1) * hour);
     const later = named('BBC ONE').programmes.at(-1);
@@ -92,6 +92,15 @@ async function fill(side) {
 // ---- one side's front -------------------------------------------------------------------------------------------
 const PASSED_ON = /^\/api\/(transcode|playback|recordings\/[^/]+\/(playback|watch|media\.mp4|stream|live|download|position|markers|thumb))/;
 const media = url => PASSED_ON.test(url);
+/** One request as it is compared: method, address and the whole body (a password in it by its length only). */
+const wrote = (req, body) => `${req.method} ${req.url} ${/^\/api\/auth\//.test(req.url) ? `(${body.length} bytes)` : body.toString()}`.trim();
+/** Lines with how often each came, so one more or one fewer of the same is a difference. A logo counts once: the fakes have none, and
+ *  the browser asks again for a picture that failed whenever a card is drawn again, or not, by the moment. */
+function tally(lines) {
+    const times = new Map();
+    for (const l of lines) times.set(l, /GET \/api\/logo\//.test(l) ? 1 : (times.get(l) || 0) + 1);
+    return [...times].map(([l, n]) => (n > 1 ? `${l} (${n} times)` : l)).sort();
+}
 /** What the server answered, by who asked, for what and after which changes: the second side is told the same. */
 class Memory {
     constructor() { this.answers = new Map(); }
@@ -112,15 +121,15 @@ class Front {
     async api(req, res) {
         const parts = []; for await (const d of req) parts.push(d);
         const body = Buffer.concat(parts);
+        this.asked.push(wrote(req, body));
         if (media(req.url)) return this.forward(req, res, body);
         this.waiting++;
         try {
             const change = req.method !== 'GET' && !/^\/api\/(epg\/auto-map|sources\/(estimate|test))$/.test(req.url);
             const key = this.memory.key(req, body, this.epoch);
-            this.asked.push(`${req.method} ${req.url} ${body.toString().slice(0, 300)}`.trim());
             let answer = this.memory.answers.get(key);
             if (!answer) {
-                if (!this.leader) this.unknown.push(`${req.method} ${req.url} ${body.toString().slice(0, 300)}`);
+                if (!this.leader) this.unknown.push(wrote(req, body));
                 answer = (async () => {
                     const r = await fetch(this.server.server.base + req.url, { method: req.method, headers: this.headers(req), ...(body.length ? { body } : {}) });
                     return { status: r.status, headers: Object.fromEntries(['content-type', 'content-disposition', 'retry-after', 'cache-control'].map(h => [h, r.headers.get(h)]).filter(h => h[1])), body: Buffer.from(await r.arrayBuffer()) };
@@ -184,15 +193,16 @@ class View {
             locale: 'en-AU', timezoneId: 'Australia/Melbourne', permissions: ['clipboard-read', 'clipboard-write'], acceptDownloads: true });
         await this.context.addInitScript(token => { if (token && !sessionStorage.getItem('compare-set')) { localStorage.setItem('authToken', token); sessionStorage.setItem('compare-set', '1'); } }, who ? this.front.server.token[who] : null);
         await this.context.addInitScript(() => { let n = 1; Math.random = () => { n = (n * 48271) % 2147483647; return n / 2147483647; }; });
-        // The browser's own "Please fill out this field" fades in on the browser's clock, not the page's: only its focus is kept.
-        await this.context.addInitScript(() => addEventListener('invalid', e => { e.preventDefault(); if (e.target === e.target.form?.querySelector(':invalid')) e.target.focus(); }, true));
+        // The browser's own "Please fill out this field" fades in on the browser's clock, not the page's: kept as a console line, and its focus.
+        await this.context.addInitScript(() => addEventListener('invalid', e => { e.preventDefault(); console.info(`field notice: ${e.target.id || e.target.name}: ${e.target.validationMessage}`); if (e.target === e.target.form?.querySelector(':invalid')) e.target.focus(); }, true));
         this.context.setDefaultTimeout(2500);
         this.page = await this.context.newPage();
         this.real = !!real; // a play needs real timers
         if (real) await this.page.clock.setFixedTime(time);
         else { await this.page.clock.install({ time }); await this.page.clock.pauseAt(time + 1000); }
         const base = s => String(s).replaceAll(this.front.base, '');
-        this.page.on('console', m => this.noise.push(`${m.type()}: ${base(m.text())}`));
+        // the browser's own line for a failed file has no address in it; the response below says which
+        this.page.on('console', m => { if (!/^Failed to load resource: the server responded/.test(m.text())) this.noise.push(`${m.type()}: ${base(m.text())}`); });
         this.page.on('pageerror', err => this.noise.push(`uncaught: ${base(err.stack || err).split('\n')[0]}`));
         this.page.on('response', r => { if (r.status() >= 400) this.noise.push(`${r.status()} ${r.request().method()} ${base(r.url())}`); });
         this.page.on('dialog', d => { this.noise.push(`dialog: ${d.message()}`); d.dismiss().catch(() => {}); });
@@ -220,7 +230,7 @@ class View {
     }
     async look({ picture = true, styles = false, mask = ['video'] } = {}) {
         const markup = await this.rest();
-        const out = { markup: markup.replaceAll(this.front.base, '').replace(/blob:\/[\w-]+/g, 'blob:'), noise: [...new Set(this.noise.splice(0))].sort(), asked: [...new Set(this.front.asked.splice(0))].sort(), unknown: this.front.unknown.splice(0) };
+        const out = { markup: markup.replaceAll(this.front.base, '').replace(/blob:\/[\w-]+/g, 'blob:'), noise: tally(this.noise.splice(0)), asked: tally(this.front.asked.splice(0)), unknown: this.front.unknown.splice(0) };
         if (picture) out.picture = await this.page.screenshot({ animations: 'disabled', caret: 'hide', mask: mask.map(m => this.page.locator(m)) });
         if (styles) out.styles = await this.page.evaluate(readStyles);
         return out;
@@ -266,7 +276,7 @@ class Compare {
         console.log(`✖ ${name}`);
         for (const d of diffs.slice(0, 8)) console.log(`    ${d}`);
         const file = path.join(this.out, name.replace(/[^\w]+/g, '-').slice(0, 100));
-        looks.forEach((l, i) => { fs.writeFileSync(`${file}.${this.fronts[i].name}.txt`, `${l.markup}\n\n${l.noise.join('\n')}\n\n${l.styles || ''}`); if (l.picture) fs.writeFileSync(`${file}.${this.fronts[i].name}.png`, l.picture); });
+        looks.forEach((l, i) => { fs.writeFileSync(`${file}.${this.fronts[i].name}.txt`, `${l.markup}\n\n${l.noise.join('\n')}\n\n${l.asked.join('\n')}\n\n${l.styles || ''}`); if (l.picture) fs.writeFileSync(`${file}.${this.fronts[i].name}.png`, l.picture); });
     }
     differences([a, b]) {
         const out = [];
@@ -294,12 +304,13 @@ class Compare {
             let failed = null;
             try { await act(v.page, v); } catch (err) { failed = String(err.message).split('\n')[0]; }
             const look = await v.look(options);
-            if (failed) look.noise.push(`the step failed: ${failed.replaceAll(v.front.base, '')}`);
+            if (v.page.url() === 'about:blank') failed ||= 'the page has left the app'; // two blank pages are the same
+            if (failed) look.failed = failed.replaceAll(v.front.base, '');
             looks.push(look);
         }
         const diffs = this.differences(looks);
         // a step that does nothing on either side would compare as equal and prove nothing
-        if (looks[0].noise.some(n => /^the step failed/.test(n))) diffs.push(`the step did not work: ${looks[0].noise.at(-1)}`);
+        for (const [i, l] of looks.entries()) if (l.failed) diffs.push(`the step did not work on ${this.fronts[i].name}: ${l.failed}`);
         this.note(name, diffs, looks);
         return looks;
     }
@@ -318,19 +329,20 @@ const press = selector => async page => { await page.locator(selector).locator('
 const key = k => page => page.keyboard.press(k);
 const type = (selector, text) => async page => { await page.locator(selector).locator('visible=true').first().fill(text); };
 const right = selector => async page => { await page.locator(selector).locator('visible=true').first().click({ button: 'right', timeout: 2500 }); };
-/** Every ordered way through a page; each line is [what, act, options]. */
+const narrow = o => o.size === 'phone', roomy = o => !narrow(o), admin = o => o.who === 'admin'; // the viewer here has no Settings, records nothing and follows a team with no game
+/** Every ordered way through a page; each line is [what, act, options, where]. */
 const JOURNEYS = {
-    live: [['open', '#live', { styles: true }], ['open a group', page => page.locator('.group-header').nth(1).click()], ['its menu', right('.channel-item')], ['close it', key('Escape')], ['expand all', press('#toggle-groups')],
-        ['favourite', press('.channel-item .favorite-btn')], ['search', type('#channel-search', 'fox')], ['clear', press('.search-clear')], ['fold the list', press('#sidebar-collapse-btn')], ['unfold it', page => page.locator('#sidebar-expand-btn').click({ force: true })]],
-    guide: [['open', '#guide', { styles: true }], ['a programme', press('.epg-program:not(.past)'), { styles: true }], ['close it', key('Escape')], ['later', press('#guide-next')], ['a later programme', press('.epg-program')], ['record it', press('dialog button:has-text("Record")')],
+    live: [['open', '#live', { styles: true }], ['the channel drawer', press('#channel-toggle-btn'), { styles: true }, narrow], ['open a group', page => page.locator('.group-header').nth(1).click()], ['its menu', right('.channel-item')], ['close it', key('Escape')], ['fold every group', press('#toggle-groups')], ['open every group', press('#toggle-groups')],
+        ['favourite', press('.channel-item .favorite-btn')], ['search', type('#channel-search', 'fox')], ['clear', press('.search-clear')], ['fold the list', press('#sidebar-collapse-btn'), {}, roomy], ['unfold it', page => page.locator('#sidebar-expand-btn').click({ force: true }), {}, roomy]],
+    guide: [['open', '#guide', { styles: true }], ['a programme', press('.epg-program:not(.past)'), { styles: true }], ['close it', key('Escape')], ['later', press('#guide-next')], ['a later programme', press('.epg-program[data-recordable="true"]')], ['record it', press('dialog button:has-text("Record")'), {}, admin],
         ['close', key('Escape')], ['earlier', press('#guide-prev')], ['search', type('#epg-search', 'news')], ['a result', press('.epg-hit')], ['close that', key('Escape')], ['one group', page => page.locator('#epg-group-select').selectOption({ index: 2 })]],
     recordings: [['open', '#recordings', { styles: true }], ['a recording\'s menu', press('#recordings-list [data-action="more"]')], ['close', key('Escape')],
         ['a rule without words', press('#rule-add-form button')], ['a rule', async page => { await page.fill('#rule-add-match', 'Collingwood'); await page.click('#rule-add-form button'); }], ['cancel a booking', press('#scheduled-recordings-list button:has-text("Cancel")')],
         ['undo', press('button:has-text("Undo")')], ['delete a rule', press('#recording-rules-list button:has-text("Delete")')], ['leave', page => page.evaluate(() => { location.hash = '#guide'; })]],
-    sport: [['open', '#sports', { styles: true }], ['a card\'s menu', right('#page-sports [data-act="game"]')], ['close', key('Escape')], ['down the page', page => page.evaluate(() => { const p = document.querySelector('#page-sports'); p.scrollTop = 900; window.scrollTo(0, 900); })],
-        ['a sport', '#sports/American%20football', { styles: true }], ['back', page => page.goBack()], ['Search', key('/')], ['for a team', type('dialog input', 'packers')], ['close Search', key('Escape')]],
-    settings: [['open', '#settings', { styles: true }], ...['channels', 'playback', 'recording', 'sports', 'system'].map(t => [t, press(`.tab[data-tab="${t}"]`), { styles: true }]), ['numbers', async page => { await page.click('.tab[data-tab="channels"]'); await page.click('.subtab[data-subtab="lineup"]'); }, { styles: true }],
-        ['EPG matching', press('.subtab[data-subtab="epg"]'), { styles: true }], ['light theme', async page => { await page.click('.tab[data-tab="system"]'); await page.locator('#setting-theme').selectOption('light'); }], ['Status', '#status', { styles: true }]]
+    sport: [['open', '#sports', { styles: true }], ['a card\'s menu', right('#page-sports [data-act="game"]'), {}, admin], ['close', key('Escape')], ['down the page', page => page.evaluate(() => { const p = document.querySelector('#page-sports'); p.scrollTop = 900; window.scrollTo(0, 900); })],
+        ['a sport', page => page.evaluate(() => { location.hash = '#sports/American%20football'; }), { styles: true }], ['back', page => page.goBack()], ['Search', key('/')], ['for a team', type('#global-search-input', 'packers')], ['close Search', key('Escape')]],
+    settings: [['open', '#settings', { styles: true }], ...['channels', 'playback', 'recording', 'sports', 'system'].map(t => [t, press(`.tab[data-tab="${t}"]`), { styles: true }, admin]), ['numbers', async page => { await page.click('.tab[data-tab="channels"]'); await page.click('.subtab[data-subtab="lineup"]'); }, { styles: true }, admin],
+        ['EPG matching', press('.subtab[data-subtab="epg"]'), { styles: true }, admin], ['light theme', async page => { await page.click('.tab[data-tab="system"]'); await page.locator('#setting-theme').selectOption('light'); }, {}, admin], ['Status', '#status', { styles: true }]]
 };
 
 /** Its own fronts and answers, so jobs run side by side without one's changes reaching another's steps. */
@@ -345,21 +357,11 @@ async function all(t, jobs) {
     await Promise.all(Array.from({ length: WORKERS }, async () => { while (next < jobs.length) await apart(t, jobs[next++]); }));
 }
 
-/** [what, act] in one browser window a side. A control this size or this person does not have is said to be "not there". */
+/** [what, act, options, where] in one browser window a side. A step that fails is a difference, also when it fails on both sides; one
+ *  that a size or person does not have says so in `where` and is left out there. */
 async function way(t, name, options, steps) {
     const views = await t.views(options);
-    for (const [what, act, looking] of steps) {
-        const looks = [];
-        for (const v of views) {
-            let missing = false;
-            try { await (typeof act === 'string' ? v.go(act) : act(v.page, v)); } catch { missing = true; }
-            looks.push({ ...await v.look(looking), missing });
-        }
-        const diffs = t.differences(looks), step = `${name}: ${what}`;
-        if (looks[0].missing !== looks[1].missing) diffs.push('only one side has this control');
-        t.note(looks[0].missing ? `${step} (not there)` : step, diffs, looks);
-        if (looks[0].missing) t.missing.push(step);
-    }
+    for (const [what, act, looking, where] of steps) if (!where || where(options)) await t.step(views, `${name}: ${what}`, (page, v) => (typeof act === 'string' ? v.go(act) : act(page, v)), looking);
     for (const v of views) await v.close();
 }
 function journeys({ only, sizes }) {
@@ -399,13 +401,20 @@ function presses({ only }) {
     });
 }
 
+// A play's own requests are compared too. Ids, tokens and times are its own. What it reads over and over (a piece of video, a playlist,
+// the state) falls in one step or the next by the moment, so that is compared once for the whole play; the rest with its step
+const OVER = /^(GET|HEAD) \/api\/(transcode\/|playback\/conflict|recordings\/active|library\/guide\/version|recordings\/[^/]+\/(media\.mp4|live|stream))/;
+const plain = l => l.replace(/([?&]token=)[^&\s]+/g, '$1<token>').replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/g, '<id>').replace(/\b[0-9a-f]{16,}\b/g, '<session>')
+    .replace(/seg\d+/g, 'seg<n>').replace(/"(resolveMs|totalMs|watchedSec|position_sec)":[\d.]+/g, '"$1":<n>');
+const each = lines => lines.flatMap(l => { const m = / \((\d+) times\)$/.exec(l); return Array(m ? Number(m[1]) : 1).fill(plain(m ? l.slice(0, m.index) : l)); });
+const playAsked = lines => { const all = each(lines); return { asked: tally(all.filter(l => !OVER.test(l))), over: all.filter(l => OVER.test(l)) }; };
+
 /**
  * A channel and a recording really played. What depends on the moment is not compared: the picture, times, ids, how near live
  * the player stands. The reference plays once before it counts: the server knows more of a channel once it has played.
  */
-async function play(t, { only }) {
-    if (!only('play')) return;
-    const steady = look => ({ ...look, picture: undefined, noise: look.noise.map(l => l.replace(/\b[0-9a-f]{16}\b/g, '<session>')), asked: look.asked.filter(l => !/client-event/.test(l)), unknown: [],
+async function play(t) {
+    const steady = look => ({ ...look, picture: undefined, noise: look.noise.map(l => l.replace(/\b[0-9a-f]{16}\b/g, '<session>')), ...playAsked(look.asked), unknown: [],
         markup: look.markup.replace(/blob:\S+?"/g, 'blob"').replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/g, '<id>').replace(/\d+:\d\d(:\d\d)?/g, '<time>').replace(/style=\\?"[^"]*(left|width)[^"]*"/g, 'style').replace(/value="[\d.]+"/g, 'value')
             .replace(/ \| scrolled=[\d,]+>/g, '>').replace(/<button class="watch-btn( at-live)?" id="btn-go-live"[^>]*>/, '<live button>') });
     // what a side recorded is stopped and deleted, so the next one starts from the same server
@@ -416,7 +425,7 @@ async function play(t, { only }) {
         for (let i = 0; i < 40 && (await server.request('GET', '/api/recordings/active')).body.length; i++) await sleep(500);
         for (const r of await rows()) await server.request('DELETE', `/api/recordings/${r.id}`);
     };
-    // nothing starts recording by itself meanwhile: the rule and the bookings the other parts looked at go first
+    // nothing starts recording by itself meanwhile: the rule and the bookings go first
     const seeded = t.fronts[0].server;
     for (const r of (await seeded.request('GET', '/api/recordings/rules')).body) await seeded.request('DELETE', `/api/recordings/rules/${r.id}`);
     for (const r of (await seeded.request('GET', '/api/recordings/scheduled')).body) await seeded.request('DELETE', `/api/recordings/scheduled/${r.id}`);
@@ -432,14 +441,14 @@ async function play(t, { only }) {
                 let failed = '';
                 try { await act(v.page, v); } catch (err) { failed = String(err.message).split('\n')[0]; }
                 const look = steady(await v.look({ picture: false }));
-                if (failed) look.noise.push(`failed: ${failed}`);
                 looks.push([what, look, failed]);
             }
+            looks.push(['what it read over and over', { markup: '', noise: [], unknown: [], asked: [...new Set(looks.flatMap(l => l[1].over))].sort() }, '']);
             await v.close(); await tidy(known);
             all.push(looks);
         }
         all.shift();
-        all[0].forEach(([what, look, failed], i) => t.note(`${name}: ${what}`, [...t.differences([look, all[1][i][1]]), ...(failed ? [`the step did not work: ${failed}`] : [])], [look, all[1][i][1]]));
+        all[0].forEach(([what, look, failed], i) => t.note(`${name}: ${what}`, [...t.differences([look, all[1][i][1]]), ...[failed, all[1][i][2]].filter(Boolean).map(f => `the step did not work: ${f}`)], [look, all[1][i][1]]));
     };
     const playing = async page => page.waitForFunction(() => [...document.querySelectorAll('video')].some(v => !v.paused && v.currentTime > 0.5 && v.videoWidth), null, { timeout: 40000 });
     const move = async page => { await page.mouse.move(800, 400); await page.mouse.move(820, 420); };
@@ -484,7 +493,9 @@ async function upgrade(t, { only }) {
                 const seen = [];
                 const listen = r => { if (/\.(js|css)(\?|$)/.test(r.url())) seen.push(r); };
                 view.page.on('response', listen);
-                await view.page.goto(`${view.front.base}/${place}`, { timeout: 20000 }); await view.page.reload({ timeout: 20000 }); await view.rest();
+                await view.page.goto(`${view.front.base}/${place}`, { timeout: 20000 }); await view.rest();
+                view.front.asked = []; view.front.unknown = [];
+                await view.page.reload({ timeout: 20000 }); await view.rest();
                 view.page.off('response', listen);
                 const bodies = {};
                 for (const r of seen) { const u = new URL(r.url()); bodies[u.pathname] = await r.body().then(b => b.toString()).catch(() => null); }
@@ -523,35 +534,43 @@ function publicOf(spec, to) {
 async function main(argv) {
     const o = options(argv);
     if (o.list) { console.log([...Object.keys(JOURNEYS).map(j => `journey ${j}`), 'journey signin', ...Object.keys(PLACES).map(p => `press ${p}`), 'play', 'upgrade'].join('\n')); return 0; }
-    const only = name => !o.only || o.only.some(w => name.includes(w));
+    const only = name => !o.only || o.only.some(w => (w === 'play' ? name === w : name.includes(w)));
     const { chromium } = require('playwright');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-web-'));
     const out = o.out || path.join(root, 'differences');
     fs.mkdirSync(out, { recursive: true });
-    const server = new Side('server', root);
-    let browser = null; const fronts = [];
+    const sides = { ref: publicOf(o.ref, path.join(root, 'ref')), cand: publicOf(o.cand, path.join(root, 'cand')) };
+    const browser = await chromium.launch();
+    const t = new Compare({ fronts: [], browser, time: Date.now(), out });
+    /** A server of its own, filled, for one part: what the presses switch off or hide is not there to spoil the plays. */
+    const on = async (name, part) => {
+        const server = new Side(name, root), memory = new Memory();
+        try {
+            await server.prepare(REPO); await server.startProviders(); await server.start();
+            console.log('filling the server…');
+            await fill(server);
+            t.time = Date.now(); t.fronts = [];
+            for (const side of ['ref', 'cand']) { const f = new Front(side, sides[side], server, memory, side === 'ref'); await f.start(); t.fronts.push(f); }
+            await part();
+        } finally {
+            for (const f of t.fronts) f.stop();
+            if (server.server) await server.stop();
+            for (const p of server.providers || []) p.kill('SIGKILL');
+        }
+    };
     try {
-        await server.prepare(REPO); await server.startProviders(); await server.start();
-        console.log('filling the server…');
-        await fill(server);
-        const memory = new Memory();
-        for (const [name, spec] of [['ref', o.ref], ['cand', o.cand]]) { const f = new Front(name, publicOf(spec, path.join(root, name)), server, memory, name === 'ref'); await f.start(); fronts.push(f); }
-        browser = await chromium.launch();
-        const t = Object.assign(new Compare({ fronts, browser, time: Date.now(), out }), { missing: [] });
-        await all(t, [...journeys({ only, sizes: o.sizes }), ...(o.presses ? presses({ only }) : [])]);
-        await upgrade(t, { only });
-        await play(t, { only });
-        console.log(`\n${t.count.steps} steps compared, ${t.wrong.length} differ${t.missing.length ? `; ${t.missing.length} had nothing to press on either side` : ''}`);
-        fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ steps: t.count.steps, differ: t.wrong, notThere: t.missing, report: t.report }, null, 1));
+        const jobs = [...journeys({ only, sizes: o.sizes }), ...(o.presses ? presses({ only }) : [])];
+        if (jobs.length || only('upgrade')) await on('server', async () => { await all(t, jobs); await upgrade(t, { only }); });
+        if (only('play')) await on('plays', () => play(t));
+        console.log(`\n${t.count.steps} steps compared, ${t.wrong.length} differ`);
+        fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ steps: t.count.steps, differ: t.wrong, report: t.report }, null, 1));
         console.log(`details: ${out}`);
         return t.wrong.length || !t.count.steps ? 1 : 0;
     } finally {
-        if (browser) await browser.close();
-        for (const f of fronts) f.stop();
-        if (server.server) await server.stop();
-        for (const p of server.providers || []) p.kill('SIGKILL');
+        await browser.close();
         if (o.out) fs.rmSync(root, { recursive: true, force: true });
     }
 }
 
-if (require.main === module) main(process.argv.slice(2)).then(code => process.exit(code), err => { console.error(err.stack || err.message); process.exit(2); });
+if (require.main !== module) module.exports = { Compare, Front, JOURNEYS, Memory, playAsked, tally, way };
+else main(process.argv.slice(2)).then(code => process.exit(code), err => { console.error(err.stack || err.message); process.exit(2); });
