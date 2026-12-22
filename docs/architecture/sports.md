@@ -110,6 +110,10 @@ International cricket (Tests/ODIs/T20Is) has no fixed ESPN league id, so the col
 cricket "scorepanel" and merged under the canonical league `Cricket` (`sportsClassify.LEAGUES`: IPL and BBL stay their own
 leagues). AFLW has no ESPN feed and stays on the heuristics above. `PIGTV_SPORT_FIXTURES=0` turns fixtures and scores off completely
 (`.env.example`); the web Status page's "Sport fixtures" panel shows per-league last fetch, fixture count and last error.
+  Since 4.2.1 (#458): an airing that starts once the collector has seen the game finish is a replay, whatever its flags or
+  ESPN's envelope end; only a Test or first-class match has days of play, and one titled with another day ("Day 1" on day
+  four, not flagged live) is a replay; a round or final of a competition with no game at all in the window is a replay even
+  flagged live (not cricket). The G League is `NBA G League`, never the NBA.
 
 **Coverage in the collector (#272, 0550).** The score collector keeps, per team league and International cricket group, the
 last window it has wholly answered (`sports_dashboard_coverage`: the span, 36 h back and 72 h ahead of its oldest answer

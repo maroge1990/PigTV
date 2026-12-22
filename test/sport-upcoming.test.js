@@ -149,6 +149,31 @@ test('merge: the near window\'s scheduled cards first, then the season past the 
     assert.ok(asked.every(u => u.startsWith('https://site.api.espn.com/')), asked.join(' '));
 });
 
+// #458: ESPN's plain team schedule in December is the AFL season played, with nothing ahead; the 2027 fixture is under ?season=2027
+test('between seasons: a team with nothing ahead gets the next season\'s fixture; an unpublished one is a whole answer, a failed read is not', async () => {
+    const PLAYED = { events: [nflEvent(601, NOW - 120 * DAY, { state: 'post' })] };
+    const NEXT = { events: [nflEvent(701, NOW + 88 * DAY), nflEvent(702, NOW + 93 * DAY)] };
+    const prefs = { spoilerFree: false, sports: [PREFS().sports[0]] };
+    const run = async (next) => {
+        const asked = espnSeam({ schedule: (url) => (url.endsWith('?season=2027') ? next : { ok: true, json: PLAYED }) });
+        load('services/sportUpcoming.mts').reset();
+        return { out: await upcoming({ prefs, games: [], matches: {}, query: { limit: '100' } }), asked };
+    };
+    const listed = await run({ ok: true, json: NEXT });
+    assert.deepEqual(ids(listed.out), ['espn:football/nfl:701', 'espn:football/nfl:702']);
+    assert.equal(listed.out.complete, true);
+    const unpublished = await run({ ok: false, error: 'HTTP 404', status: 404 });
+    assert.deepEqual(ids(unpublished.out), []);
+    assert.equal(unpublished.out.complete, true, 'no next season yet: nothing is missing');
+    const failed = await run({ ok: false, error: 'HTTP 503', status: 503 });
+    assert.deepEqual(ids(failed.out), []);
+    assert.equal(failed.out.complete, false, 'the games ahead are not known');
+    const during = espnSeam();
+    load('services/sportUpcoming.mts').reset();
+    await upcoming({ prefs, games: [], matches: {}, query: { limit: '100' } });
+    assert.ok(!during.some(u => u.includes('season=')), 'a season with games ahead is one request');
+});
+
 test('calendars: F1 (event ids from $ref, the sponsor dropped, a fallback id without one) and golf (the entry\'s own id, majors only under Majors)', async () => {
     const U = load('services/sportUpcoming.mts');
     const f1 = U.calendarOf(F1_SCOREBOARD());
