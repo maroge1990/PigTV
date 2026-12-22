@@ -7,7 +7,7 @@ import { isStreamUrl, NOT_A_STREAM_URL } from './streamUrl.mts';
 import * as db from '../db.mts';
 import { getDb, favorites } from '../db/sqlite.mts';
 import { bareChannelId } from './channelIds.mts';
-import { redact } from '../redact.mts';
+import { redact, stripUrls } from '../redact.mts';
 import { clientSafe, placeholderError } from './playbackErrors.mts';
 import * as playbackStrategy from './playbackStrategy.mts';
 import { startOnFirstFree, admittedSource, joinLost, beforeAskingAgain, JOIN_TRIES, STOP } from './playbackStart.mts';
@@ -75,6 +75,9 @@ function channelNameFor(sourceId: any, channelId: any): string | null {
         return null;
     }
 }
+
+/** A channel or game as a log line names it. */
+const named = (name: string | null | undefined): string => stripUrls(name || 'channel');
 
 /** Start what the request names. Null when the client hung up while it started: nobody is left to answer. */
 async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<Answer | null> {
@@ -258,7 +261,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                     out.failedOver = true;
                     providerRouting.noteStartFailure(candidate, plan.primaryKey);
                     const next = walk.candidates.slice(i + 1)[0];
-                    if (walk.candidates.length > 1) console.warn(`[Playback] failover: ${candidate.providerName} (${candidate.via}) failed for "${walk.label || 'channel'}"` +
+                    if (walk.candidates.length > 1) console.warn(`[Playback] failover: ${candidate.providerName} (${candidate.via}) failed for "${named(walk.label)}"` +
                         ` - ${clientSafe(redact(err.message)).split('. ')[0]}; ${next ? `trying ${next.providerName} (${next.via})` : 'no provider left'}`);
                 }
             });
@@ -287,7 +290,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                     ({ decision, chosen } = fallback.walked);
                     failedOver = fallback.walked.failedOver || fallback.walk.routing.primarySkipped;
                     routing = fallback.walk.routing;
-                    console.log(`[Playback] "${requested.label || 'channel'}" is the provider's placeholder; playing "${fallback.channel.name}" for ${fallback.event.title}`);
+                    console.log(`[Playback] "${named(requested.label)}" is the provider's placeholder; playing "${named(fallback.channel.name)}" for ${named(fallback.event.title)}`);
                 }
             }
         }
@@ -392,7 +395,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                 }
             };
             if (failedOver || routing.primarySkipped) {
-                console.log(`[Playback] failover: "${playedLabel || 'channel'}" plays on ${chosen!.providerName} (${chosen!.via})` +
+                console.log(`[Playback] failover: "${named(playedLabel)}" plays on ${chosen!.providerName} (${chosen!.via})` +
                     `${routing.primarySkipped ? ' - primary skipped (down, expired or quarantined for this channel)' : ''}`);
             }
         }
@@ -545,7 +548,7 @@ async function gameFallback({ sourceId, channelId, identity = null, eventId = nu
             walked = await walkCandidates(walk);
         } catch (err: any) {
             if (err.superseded) throw err;
-            console.warn(`[Playback] game fallback: "${channel.name || 'channel'}" could not start - ${clientSafe(redact(err.message)).split('. ')[0]}`);
+            console.warn(`[Playback] game fallback: "${named(channel.name)}" could not start - ${clientSafe(redact(err.message)).split('. ')[0]}`);
             continue;
         }
         if (walked.decision) return { walked, walk, channel, event };
