@@ -506,11 +506,11 @@ test('a viewer already asked is asked no more once a recording waits for appdata
     for (const src of [A, B, C]) await viewerOn(src.id);
     const s = due({ windowMs: 1200 });
     await engine.tick();
-    assert.ok(coordinator._prompts.has(s.id), 'a viewer is asked');
+    assert.equal(coordinator.pendingPrompt({})?.scheduleId, s.id, 'a viewer is asked');
     await db.settings.update({ minFreeSpaceGB: 1e9 });
     await engine.tick();
     assert.match(scheduled.getById(s.id).error, /^Appdata has less than/);
-    assert.equal(coordinator._prompts.has(s.id), false, 'and no more');
+    assert.equal(coordinator.pendingPrompt({}), null, 'and no more');
     await sleep(1300);
     engine._reconcileOnStartup();
     assert.equal(scheduled.getById(s.id).status, 'failed');
@@ -530,6 +530,29 @@ test('a viewer who chose Keep watching is not asked again after the recording wa
     await db.settings.update({ minFreeSpaceGB: 0 });
     await engine.tick();
     assert.ok(coordinator._prompts.get(s.id)?.declinedAt, 'the choice stands');
+    assert.equal(coordinator.activeStreams().length, 3, 'and every viewer keeps watching');
+});
+
+// Codex (high): the question could be on a screen when the wait withdrew it, and its Keep watching was then not taken.
+test('Keep watching chosen while the recording waits for appdata counts, and without an answer the whole time to answer runs again', async () => {
+    for (const src of [A, B, C]) await viewerOn(src.id);
+    const s = due();
+    await engine.tick();
+    coordinator._prompts.get(s.id).dueSince -= 3600000; // asked long ago: its time to answer is all but over
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    await engine.tick();
+    assert.equal(coordinator.pendingPrompt({}), null, 'not asked during the wait');
+    await db.settings.update({ minFreeSpaceGB: 0 });
+    await engine.tick();
+    assert.equal(coordinator.pendingPrompt({})?.scheduleId, s.id, 'asked again once there is room');
+    assert.equal(coordinator.activeStreams().length, 3, 'with its whole time to answer');
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    await engine.tick();
+    assert.equal(coordinator.declinePrompt(s.id), true, 'an answer during the wait is taken');
+    await db.settings.update({ minFreeSpaceGB: 0 });
+    await engine.tick();
+    assert.equal(coordinator.pendingPrompt({}), null, 'not asked again');
+    assert.ok(coordinator._prompts.get(s.id)?.declinedAt);
     assert.equal(coordinator.activeStreams().length, 3, 'and every viewer keeps watching');
 });
 
