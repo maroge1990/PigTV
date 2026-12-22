@@ -442,6 +442,20 @@ test('a moved game whose new time the guide lists at the last moment: its bookin
     assert.deepEqual(booked(r.id).map(s => [s.id, s.program_start]), [[first.id, T + 5 * H]]);
 });
 
+// Codex on 4.4.0, round 3 (H10)
+test('a rule whose guide could not be read is tried again within a minute, not at the next quarter of an hour', async () => {
+    fixture(AFL, T, 'Collingwood', 'Carlton');
+    const r = oneGame(AFL), guide = load('services/sportsEvents.mts').stubs, read = guide.dvrEvents;
+    events = [listing('AFL: Collingwood v Carlton', T)];
+    guide.dvrEvents = async () => { throw new Error('the list was not made'); };
+    try { await rules.evaluate({ now: NOW }); } finally { guide.dvrEvents = read; }
+    assert.deepEqual(booked(r.id), []);
+    assert.equal(rules.evaluateIfDue(Date.now() + 30e3), null);
+    await rules.evaluateIfDue(Date.now() + 61e3);
+    assert.equal(booked(r.id).length, 1);
+    assert.equal(rules.evaluateIfDue(Date.now() + 61e3), null, 'all read: a quarter of an hour again');
+});
+
 test('a Test put back a day keeps the days its old listings still fit', async () => {
     const day = (d) => listing(`Test Cricket: Australia v South Africa, Day ${d + 1}`, T + d * 24 * H, { league: 'Cricket', hours: 7 }), at = (start) => fixture('espn:cricket/1:9', start, 'Australia', 'South Africa', { league: 'Cricket', format: 'test' });
     at(T);

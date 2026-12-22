@@ -1192,7 +1192,8 @@ const pairAirings = (candidates: AiringCandidate[], now: number, reserved: Set<n
 });
 
 let running: Promise<Made[]> | null = null;
-let lastRun = 0;
+let lastRun = 0, retries = 0;
+const RETRY_MS = 60 * 1000, RETRIES = 5;
 
 /**
  * Turn every enabled rule's candidates into schedules. Never throws; one rule's failure does not
@@ -1207,7 +1208,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
     starting?.();
     running = (async () => {
         const made: Made[] = [];
-        let rules: Rule[] = [];
+        let rules: Rule[] = [], failed = false;
         try { restorePostponed(); } catch (e) { /* no table (a partial test db) */ }
         try { rules = db().prepare<[], Rule>('SELECT * FROM recording_rules WHERE enabled = 1 ORDER BY id').all(); } catch (e) { return made; }
         // #234: a game rule is spent once its game is long over (or gone from the catalogue a week on): removed, its
@@ -1245,6 +1246,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                     : rule.kind === 'game' ? await gameCandidates(rule, now, {}, pass) : seriesCandidates(rule, now);
             } catch (err) {
                 console.warn(`[Rules] Rule #${rule.id} could not be evaluated: ${(err as Error).message}`);
+                failed = true;
                 continue;
             }
             // An airing of a provider disabled since the lists were read neither pairs with a booking nor moves it.
@@ -1369,7 +1371,10 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 }
             }
         }
-        lastRun = Date.now();
+        // Codex on 4.4.0 (round 3, high): a rule whose guide could not be read (a game rule's is built apart from the shared
+        // list, so that one being there says nothing) is tried again within a minute, a few times, not a quarter of an hour on
+        retries = failed ? retries + 1 : 0;
+        lastRun = Date.now() - (failed && retries <= RETRIES ? EVALUATE_EVERY_MS - RETRY_MS : 0);
         return made;
     })().finally(() => { running = null; });
     return running;
