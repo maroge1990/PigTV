@@ -132,6 +132,18 @@ test('one day, path or series list that answers never hides another that does no
     down = () => false;
     await run(3);
     assert.ok(last.NBA > from + 12 * H && last.Cricket > from + 12 * H, 'and back');
+    // Codex, round 2: every series known here answers, but which series there are is not known
+    const whole = series.scores, many = Array.from({ length: 41 }, (_, i) => ({ leagues: [{ id: String(1000 + i) }], events: whole[0].events }));
+    for (const [what, scores] of [['a list that cannot be read', [...whole, { leagues: null }]], ['more series than are read', many]]) {
+        const good = now;
+        series.scores = scores;
+        await run(6);
+        assert.ok(last.Cricket <= good + H, what);
+        series.scores = whole;
+        sqlite.getDb().prepare('DELETE FROM sports_dashboard_catalog').run();
+        await run(6);
+        assert.ok(last.Cricket > good + 7 * H, `${what}: and back`);
+    }
     c.stop();
 });
 

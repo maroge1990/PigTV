@@ -1192,6 +1192,8 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
         const reads = new Map<string, number | null>([...wanted].map(league => [league, null]));
         const panels = days.slice(1).map(date => `${espn.BASE}cricket/scorepanel?dates=${date}`);
         for (const league of wanted) {
+            // nor while a series list is missing, cannot be read or is cut (Codex, round 2): which series there are is not known
+            if (CRICKET_GROUPS.includes(league) && (!discoveryWhole || seriesCut.has(league))) continue;
             const urls = jobs.filter(j => j.league === league && (j.date === 'current' || j.date > days[0]!)).map(j => j.url)
                 .concat(CRICKET_GROUPS.includes(league) || league === OTHER_CRICKET ? panels : []);
             const at = Math.min(...urls.map(url => cache.get(url)?.data?.observedAt ?? -Infinity));
