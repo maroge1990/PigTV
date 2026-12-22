@@ -5,7 +5,7 @@
   split-faults.py plant <throwaway checkout> <device>   that device's at once (each in its own screen, so none hides another)
   split-faults.py only tvos|iphone|ipad        the -only-testing names for that device
 """
-import importlib.util, os, subprocess, sys
+import importlib.util, json, os, subprocess, sys
 sys.dont_write_bytecode = True
 A = "PigKit/Sources/"
 # (name, kind, file, the rule as it is, broken, {device: UI test that must fail}, unit test class that should fail too or None)
@@ -81,10 +81,51 @@ def plant(root, device):
     return 0
 
 
+def results(bundle):
+    data = json.loads(subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle]))
+    out = {}
+
+    def visit(n, suite=""):
+        if n.get("nodeType") == "Test Case":
+            words = []
+
+            def gather(x):
+                if x.get("nodeType") == "Failure Message":
+                    words.append(x.get("name", "").split("\n")[0][:220])
+                for c in x.get("children", []):
+                    gather(c)
+            gather(n)
+            out[suite + "/" + n["name"].replace("()", "")] = (n.get("result"), words)
+            return
+        for c in n.get("children", []):
+            visit(c, n["name"] if n.get("nodeType") == "Test Suite" else suite)
+    for n in data.get("testNodes", []):
+        visit(n)
+    return out
+
+
+def report(device, clean, planted):
+    """CAUGHT: passed on the clean code and failed with the fault in. The words are for a person to read: the intended assertion?"""
+    a, b = results(clean), results(planted)
+    for name, kind, f, old, new, ui, unit in FAULTS:
+        if device not in ui and ui:
+            continue
+        for want in ([ui[device]] if device in ui else []) + ([unit + "/"] if unit else []):
+            hit = [t for t in b if (t == want if not want.endswith("/") else t.startswith(want)) and b[t][0] == "Failed" and a.get(t, ("",))[0] == "Passed"]
+            seen = {t: (a.get(t, ("absent",))[0], b.get(t, ("absent",))[0]) for t in ([want] if not want.endswith("/") else [])}
+            print("%s\t%s\t%s\t%s" % ("CAUGHT" if hit else "MISSED", name, want, "; ".join("%s: %s" % (t, (b[t][1] or [""])[0]) for t in hit[:3]) or seen))
+    for t, (r, w) in sorted(a.items()):
+        if r == "Failed":
+            print("FAILS ON CLEAN\t%s\t%s" % (t, w[:1]))
+    return 0
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "only":
         print(" ".join("-only-testing:PigTVUITests/" + f[5][sys.argv[2]] for f in FAULTS if sys.argv[2] in f[5])
               + "".join(" -only-testing:PigTVTests/" + u for u in sorted({f[6] for f in FAULTS if f[6]})))
+    elif sys.argv[1] == "report":
+        sys.exit(report(*sys.argv[2:5]))
     else:
         root = os.path.abspath(sys.argv[2])
         sys.exit(1 if (choose(root) if sys.argv[1] == "choose" else plant(root, sys.argv[3])) else 0)

@@ -1,0 +1,48 @@
+# Advisory, trial branches only (faults/**, never merged): the split's planted faults (split-faults.py). Each test meant to catch
+# one runs twice, on the clean code (it must pass) and with the faults in (it must fail). Not a gate.
+name: Split faults
+on:
+  push:
+    branches: ['faults/**']
+permissions:
+  contents: read
+concurrency:
+  group: faults-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+jobs:
+  faults:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: tvos, platform: tvOS, match: 'Apple TV 4K' }
+          - { device: ipad, platform: iOS, match: 'iPad Pro 13-inch' }
+          - { device: iphone, platform: iOS, match: 'iPhone 17' }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Review movie for the player suites
+        if: matrix.device == 'tvos'
+        continue-on-error: true
+        run: |
+          command -v ffmpeg || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q ffmpeg
+          zsh Tools/generate-brand-review-media.sh > /dev/null 2>&1; ls -l /private/tmp/pig-deep-media/review.mp4
+      - name: Clean, then planted
+        run: |
+          ID="$(xcrun simctl list devices available --json | jq -r --arg p '${{ matrix.platform }}' --arg m '${{ matrix.match }}' \
+            '[.devices|to_entries[]|select(.key|contains("SimRuntime."+$p))]|sort_by(.key|[scan("[0-9]+")|tonumber])|reverse|.[].value[]|select(.name==$m or (.name|startswith($m+" (")))|.udid' | head -1)"
+          [ -n "$ID" ] || { xcrun simctl list devices available; exit 1; }
+          xcrun simctl boot "$ID" || true
+          xcrun simctl bootstatus "$ID" -b > /dev/null
+          ONLY="$(python3 .github/scripts/split-faults.py only ${{ matrix.device }})"
+          for pass in clean planted; do
+            [ $pass = clean ] || python3 .github/scripts/split-faults.py plant . ${{ matrix.device }}
+            xcodebuild test -project PigTV.xcodeproj -scheme PigTV -testPlan PigTV -destination "id=$ID" $ONLY -derivedDataPath build \
+              -resultBundlePath $pass.xcresult CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+              > $pass.log 2>&1 || true
+            [ -d $pass.xcresult ] || { grep error: $pass.log | sort -u | head; tail -30 $pass.log; exit 1; }
+          done
+          python3 .github/scripts/split-faults.py report ${{ matrix.device }} clean.xcresult planted.xcresult | tee -a "$GITHUB_STEP_SUMMARY"

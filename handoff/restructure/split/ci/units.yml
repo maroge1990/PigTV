@@ -1,0 +1,67 @@
+# Advisory, trial branches only (units/**, never merged): the whole unit suite, the contract checks and the test picker's own
+# tests on a GitHub Mac while the MacBook is busy. Not a gate: Tools/mac-gate.sh stays the only one. Failures end GREEN with
+# a warning and a list (Mark, 22 Dec: no red runs for trials); a run that could not test at all stays red.
+name: Units
+on:
+  push:
+    branches: ['units/**']
+permissions:
+  contents: read
+concurrency:
+  group: units-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+jobs:
+  units:
+    runs-on: xcode-27
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: tvOS, match: 'Apple TV 4K' }
+          - { platform: iOS, match: 'iPhone 17' }
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 80 }
+      - name: Contract checks and the picker's own tests
+        if: matrix.platform == 'tvOS'
+        run: |
+          for t in "sh Tools/test-contracts.sh" "sh Tools/test_contracts_test.sh" "python3 Tools/test_impact_test.py"; do
+            if $t > step.log 2>&1; then echo "PASSED $t" | tee -a "$GITHUB_STEP_SUMMARY"
+            else echo "FAILED $t" | tee -a "$GITHUB_STEP_SUMMARY"; tail -40 step.log; echo "::warning title=FAILED::$t"; fi
+          done
+      - name: Unit tests
+        run: |
+          ID="$(xcrun simctl list devices available --json | jq -r --arg p '${{ matrix.platform }}' --arg m '${{ matrix.match }}' \
+            '[.devices|to_entries[]|select(.key|contains("SimRuntime."+$p))]|sort_by(.key|[scan("[0-9]+")|tonumber])|reverse|.[].value[]|select(.name==$m or (.name|startswith($m+" (")))|.udid' | head -1)"
+          [ -n "$ID" ] || { xcrun simctl list devices available; echo "no ${{ matrix.match }} simulator"; exit 1; }
+          xcrun simctl boot "$ID" || true
+          xcrun simctl bootstatus "$ID" -b > /dev/null
+          xcodebuild test -project PigTV.xcodeproj -scheme PigTV -testPlan PigTV -destination "id=$ID" -only-testing:PigTVTests \
+            -skip-testing:PigTVTests/PigTVTests/testServerContracts -derivedDataPath build -resultBundlePath units.xcresult \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= > build.log 2>&1 || true
+          [ -d units.xcresult ] || { tail -40 build.log; exit 1; }
+          xcrun xcresulttool get test-results tests --path units.xcresult > tests.json
+          python3 - "$GITHUB_STEP_SUMMARY" <<'PY'
+          import collections, json, sys
+          runs = collections.defaultdict(list)
+          def visit(n, suite=""):
+              if n.get("nodeType") == "Test Case":
+                  words = []
+                  def gather(x):
+                      if x.get("nodeType") == "Failure Message": words.append(x.get("name", "").split("\n")[0][:300])
+                      for c in x.get("children", []): gather(c)
+                  gather(n); runs[suite + "/" + n["name"]].append((n.get("result"), words))
+              for c in n.get("children", []):
+                  if n.get("nodeType") != "Test Case": visit(c, n["name"] if n.get("nodeType") == "Test Suite" else suite)
+          for n in json.load(open("tests.json")).get("testNodes", []): visit(n)
+          count = collections.Counter(r[-1][0] for r in runs.values())
+          lines = ["UNITS ${{ matrix.platform }}: " + ", ".join("%d %s" % (v, k) for k, v in sorted(count.items()))]
+          lines += ["FAILED %s | %s" % (k, "; ".join(w[1][:2])) for k, r in sorted(runs.items()) for w in r[-1:] if w[0] == "Failed"]
+          lines += ["SKIPPED %s" % k for k, r in sorted(runs.items()) if r[-1][0] == "Skipped"]
+          print("\n".join(lines)); open(sys.argv[1], "a").write("```\n" + "\n".join(lines[:300]) + "\n```\n")
+          if not runs: sys.exit("no test ran")
+          if count["Failed"]: print("::warning title=UNIT TESTS FAILED (${{ matrix.platform }})::%d, listed in the summary" % count["Failed"])
+          PY
