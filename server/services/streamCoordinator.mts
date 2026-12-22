@@ -794,8 +794,10 @@ function ownerProvider(owner: Owner): number | string | null | undefined {
  * marked before the first release is awaited, so nobody joins one that is going, and no mark outlives this call, however
  * it ends. True only when every connection is gone: a recording let in to a feed just before keeps it open, and then
  * there is no connection to hand to whoever this was for. `cancelled` is asked before each one, each viewer of a shared feed too: true, and the rest stay.
+ * `before` is told of each one as it goes, `member` of each viewer of a shared feed.
  */
-async function releaseAll(going: ActiveStream[], { giveUpRecordings = false, before = () => {}, cancelled }: { giveUpRecordings?: boolean; before?: (s: ActiveStream) => void; cancelled?: (() => boolean) | undefined } = {}): Promise<boolean> {
+async function releaseAll(going: ActiveStream[], { giveUpRecordings = false, before = () => {}, member, cancelled }: {
+    giveUpRecordings?: boolean; before?: (s: ActiveStream) => void; member?: (s: ActiveStream) => void; cancelled?: (() => boolean) | undefined } = {}): Promise<boolean> {
     const closes = new Map<string, ActiveStream>(); // each feed that goes, with the last stream of these on it: that one closes it
     for (const s of going) {
         const key = feedGoingWith(s, going);
@@ -808,7 +810,7 @@ async function releaseAll(going: ActiveStream[], { giveUpRecordings = false, bef
             if (cancelled?.()) { freed = false; break; }
             before(s);
             const key = [...closes.keys()].find(k => closes.get(k) === s) ?? null;
-            if (!await releaseOne(s, key, giveUpRecordings, cancelled)) freed = false;
+            if (!await releaseOne(s, key, giveUpRecordings, { cancelled, member })) freed = false;
         }
     } finally {
         for (const key of closes.keys()) ingest.unretire(key);
@@ -850,13 +852,15 @@ function feedGoingWith(s: ActiveStream, going: ActiveStream[]): string | null {
  * releaseAll's one stream; true when its connection is gone. `feedKey`: the feed that goes with it, as decided (null: it
  * has none, or a later one of these closes it).
  * `giveUpRecordings`: the recordings in this pool are given up too, so one on the feed does not keep it open.
- * `cancelled`: as releaseAll.
+ * `cancelled`, `member`: as releaseAll.
  */
-async function releaseOne(stream: ActiveStream, feedKey: string | null, giveUpRecordings: boolean, cancelled?: () => boolean): Promise<boolean> {
+async function releaseOne(stream: ActiveStream, feedKey: string | null, giveUpRecordings: boolean,
+    { cancelled, member }: { cancelled?: (() => boolean) | undefined; member?: ((s: ActiveStream) => void) | undefined } = {}): Promise<boolean> {
     // Wave 5: one connection shared by sessions: end them all, and the ingest at once (no linger).
     if (stream.type === 'ingest') {
         for (const m of stream.members || []) {
             if (cancelled?.()) return false;
+            member?.(m);
             await releaseOne(m, null, giveUpRecordings);
         }
         if (cancelled?.()) return false; // the feed too: it lingers and closes by itself, or whoever is left keeps it
@@ -1342,9 +1346,10 @@ async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
                 // sweep and the stall watchdog end sessions on their own, and a
                 // recording reclaims streams via requestForRecording.
                 // A warm session or a lease is not a stream anybody could be told was taken over.
-                if (stream.type === 'ingest') { for (const m of stream.members || []) if (!m.warm) noteReplaced(m); }
-                else if (!stream.warm && !stream.lease) noteReplaced(stream);
-            }
+                if (stream.type !== 'ingest' && !stream.warm && !stream.lease) noteReplaced(stream);
+            },
+            // A shared feed's viewers one by one: one who is spared after all was not taken over.
+            member: (viewer) => { if (!viewer.warm) noteReplaced(viewer); }
         });
         verdict.release = [...released, ...verdict.release];
         if (freed) return verdict;

@@ -464,6 +464,8 @@ test('#517: leaving while the first of two viewers on one shared feed is ended l
     let it;
     await at(transcodeSession, 'removeSession', {}, () => it.leave(), async () => { it = forcedPlay(); await settled(it); });
     assert.equal(sessionsNow().length, 1, 'the other still plays');
+    const spared = coordinator.activeStreams()[0];
+    assert.equal(coordinator.terminalStatus(spared.id, spared.owner), 'none', 'and is not told that it was taken over');
     assert.equal(open['/1.ts'], 1, 'on the same connection');
     assert.equal(connections['/1.ts'], 1);
 });
