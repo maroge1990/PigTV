@@ -145,6 +145,10 @@ export function initSchema(): void {
         -- Lookups by item id: resolving a channel to its URL, the favourites join,
         -- recording resolution. Without it each one scans the source's rows.
         CREATE INDEX IF NOT EXISTS idx_items_source_item ON playlist_items(source_id, item_id);
+        -- A lookup that names the type too needs an index with all three columns: SQLite may otherwise take
+        -- (source_id, type, stable_id) and read every live channel (test/lookup-plans.test.js).
+        CREATE INDEX IF NOT EXISTS idx_items_type_category ON playlist_items(source_id, type, category_id);
+        CREATE INDEX IF NOT EXISTS idx_items_type_item ON playlist_items(source_id, type, item_id);
     `);
 
     // Migration: add sort_order column to existing databases.

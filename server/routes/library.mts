@@ -326,10 +326,10 @@ router.get('/favourites', (req, res) => {
             SELECT p.item_id, p.source_id, p.name, p.stream_icon, p.category_id, p.sort_order, p.data, p.stable_id,
                    n.number AS channel_number
             FROM favorites f
-            JOIN playlist_items p
-              ON p.source_id = f.source_id AND p.type = 'live'
-             AND ((f.stable_id IS NOT NULL AND p.stable_id = f.stable_id)
-                  OR (f.stable_id IS NULL AND p.item_id = f.item_id))
+            JOIN playlist_items p ON p.id IN (
+                SELECT id FROM playlist_items WHERE source_id = f.source_id AND type = 'live' AND stable_id = f.stable_id
+                UNION ALL
+                SELECT id FROM playlist_items WHERE f.stable_id IS NULL AND source_id = f.source_id AND type = 'live' AND item_id = f.item_id)
             ${NUMBER_JOIN}
             WHERE f.user_id = ? AND f.item_type = 'channel' AND ${channelNumbers.PROVIDER_ON_SQL}
             GROUP BY COALESCE(p.stable_id, p.item_id), p.source_id
