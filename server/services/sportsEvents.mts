@@ -1019,25 +1019,37 @@ function scheduleRebuild(now = Date.now(), decorateChannels: Decorate | null = l
 }
 
 /**
- * #56: where each live game (an event of kind `event`, never a replay) airs, from the last built list; it never builds
- * one. Map `${sourceId}:${stableId || id}` -> [[start, end], ...] (each channel's own airing, #20), or null when nothing
- * is built yet. Worked out once per build.
+ * #56: where each game airs, and whether it is played live there, from the last built list; it never builds one.
+ * Map `${sourceId}:${stableId || id}` -> [[start, end, live], ...] (each channel's own airing, #20), or null when nothing
+ * is built yet. Worked out once per build. #458: a replay is not live, whatever its channel flags, and neither is a
+ * listing no official fixture has, in a league and at a time whose fixtures have been read (sportsFixtures.snapshot).
  */
-const liveIndexes = new WeakMap<Built, Map<string, [number, number][]>>();
+const liveIndexes = new WeakMap<Built, Map<string, [number, number, boolean][]>>();
 function liveAirings() {
     const built = cache && cache.built;
     if (!built || !Array.isArray(built.events)) return null;
     let index = liveIndexes.get(built);
     if (index) return index;
     index = new Map();
+    const games = built.events.filter(ev => ev.kind === 'event'), unknown = new Set<SportEvent>();
+    try {
+        const read = sportsFixtures.snapshot(new Set(games.map(ev => ev.league)));
+        const asked = games.filter(ev => { const c = read.get(ev.league)?.coverage; return Boolean(c && ev.start >= c.from && ev.start < c.to); });
+        if (asked.length) {
+            const catalogue = sportsDashboard.store().catalog();
+            const real = new Set([...sportsDashboard.matchForPages(catalogue, asked, undefined, undefined, undefined, catalogue).values()].flat());
+            for (const ev of asked) if (!real.has(ev)) unknown.add(ev);
+        }
+    } catch { /* the collector's store cannot be read: as listed */ }
     for (const ev of built.events) {
-        if (ev.kind !== 'event' || !ev.airingTimes) continue;
+        if (!DEFAULT_KINDS.has(ev.kind) || !ev.airingTimes) continue;
+        const live = ev.kind === 'event' && !unknown.has(ev);
         for (const ch of ev.channels || []) {
             const t = ev.airingTimes[ch.key];
             if (!t) continue;
             const key = `${ch.sourceId}:${ch.stableId || ch.id}`;
             if (!index.has(key)) index.set(key, []);
-            index.get(key)!.push(t);
+            index.get(key)!.push([t[0], t[1], live]);
         }
     }
     liveIndexes.set(built, index);
