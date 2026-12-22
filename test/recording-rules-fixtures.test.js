@@ -369,6 +369,17 @@ test('a game that changes channel onto a slot booked for another game, or a chan
     assert.deepEqual(booked(r.id).map(s => [s.channel_item_id, s.sport_game_id]), [['pos_2', AFL]], 'free again: moved');
 });
 
+test('a replay that runs on into the second game of a day does not take it from the listing that starts with it', async () => {
+    const mlb = (title, start, channel = 'one') => listing(title, start, { league: 'MLB', channel });
+    const at = async (...list) => { const r = every('MLB'); events = [mlb('MLB: Yankees v Red Sox', T), ...list]; await rules.evaluate({ now: NOW }); const out = booked(r.id).map(s => [s.program_start - T, s.sport_game_id]);
+        for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run(); return out; };
+    real(1, 'MLB', T, 'New York Yankees', 'Boston Red Sox'); real(2, 'MLB', T + 8 * H, 'New York Yankees', 'Boston Red Sox');
+    const early = mlb('MLB: Yankees v Red Sox', T + 6.75 * H, 'two'), night = mlb('MLB: Sunday Night Baseball', T + 7.75 * H);
+    assert.deepEqual(await at(early, night), [[0, 'espn:x/mlb:1'], [6.75 * H, null], [7.75 * H, 'espn:x/mlb:2']]);
+    assert.deepEqual(await at(early), [[0, 'espn:x/mlb:1'], [6.75 * H, 'espn:x/mlb:2']], 'alone it is the game, with its pre-game');
+    assert.deepEqual(await at(early, mlb('MLB: Yankees v Red Sox', T + 8 * H)), [[0, 'espn:x/mlb:1'], [8 * H, 'espn:x/mlb:2']], 'one that names both and starts with it');
+});
+
 test('what a rule leaves out is logged by rule, count and time', async () => {
     fixture(AFL, T, 'Collingwood', 'Carlton');
     const r = every(), lines = [], start = NOW + 21 * H;
