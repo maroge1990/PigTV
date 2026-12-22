@@ -102,7 +102,8 @@ const DEFAULT_PROMPT_TIMEOUT_MIN = 3;
 //            recording actually needs it.
 // declinedAt set once, by an explicit "Keep watching": today's wait-for-it-to-end
 //            behaviour, unaffected by the timeout below.
-const prompts = new Map(); // scheduleId -> { issuedAt, dueSince, declinedAt, schedule }
+// paused: not shown while its recording waits for something else (pausePrompt).
+const prompts = new Map(); // scheduleId -> { issuedAt, dueSince, declinedAt, paused, schedule }
 
 // Why a displaced client needs to be told, rather than left to guess.
 //
@@ -791,6 +792,7 @@ async function requestForRecording(schedule, settings = {}, providerId = undefin
         console.log(`[Coordinator] Recording #${schedule.id} is waiting for the stream; asking the viewer`);
         return { allowed: false, prompted: true, reason: VIEWER_USING };
     }
+    if (existing.paused) Object.assign(existing, { paused: false, issuedAt: now }); // shown again, with its whole time to answer
     if (!existing.dueSince) existing.dueSince = now; // became due only now; was only announced before
     existing.providerId = providerId ?? null; // the pool whose viewers are asked (pendingPrompt)
 
@@ -852,7 +854,7 @@ function pendingPrompt(settings = {}, providerId = undefined) {
     const dir = providerId === undefined ? null : providerDirectory();
 
     for (const [scheduleId, entry] of prompts) {
-        if (entry.declinedAt) continue;
+        if (entry.declinedAt || entry.paused) continue;
         if (dir && poolKey(entry.providerId, dir) !== poolKey(providerId, dir)) continue;
         const s = entry.schedule;
         const { startsAt } = recordingWindow(s);
@@ -900,6 +902,15 @@ function clearPrompt(scheduleId, onlyFor = null) {
     const id = Number(scheduleId);
     if (onlyFor && prompts.get(id)?.key !== promptKey(onlyFor)) return;
     prompts.delete(id);
+}
+
+/**
+ * Its recording waits for something else (room in appdata): the viewer is not asked meanwhile and no time to answer runs.
+ * An answer still counts: the question may be on a screen already. Asked again by requestForRecording.
+ */
+function pausePrompt(scheduleId) {
+    const entry = prompts.get(Number(scheduleId));
+    if (entry) Object.assign(entry, { paused: true, dueSince: null });
 }
 
 /**
@@ -1155,6 +1166,7 @@ module.exports = {
     ownerKey,
     terminalStatus,
     pendingPrompt,
+    pausePrompt,
     declinePrompt,
     clearPrompt,
     announceUpcoming,

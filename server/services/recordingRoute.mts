@@ -13,12 +13,11 @@ import { stripUrls } from '../redact.mts'; // #315: logged and stored error text
 // What this module asks of modules not converted yet.
 /** The connection coordinator (streamCoordinator.js), as the recordings use it. */
 export interface Coordinator {
-    /** The viewers asked, by schedule; declinedAt: they chose Keep watching. */
-    _prompts: Map<number, { declinedAt: number | null }>;
     poolOf(providerId: number): string; canRecordFreely(providerId: number, settings: Settings): boolean;
     takeLease(providerId: number, purpose: string, opts: { schedule?: ScheduledRow }): Lease | null;
     requestForRecording(schedule: ScheduledRow, settings: Settings, providerId?: number): Promise<Verdict>;
     clearPrompt(scheduleId: number, onlyFor?: ScheduledRow): void; announceUpcoming(schedule: ScheduledRow, settings: Settings, providerId: number): void;
+    pausePrompt(scheduleId: number): void;
     releaseLease(lease: Lease | null | undefined): void; leaseAlive(lease: Lease): boolean; bindLeaseToRecording(lease: Lease, recordingId: number): void;
     setRecordingsSource(list: () => unknown[]): void; DEFAULT_PROMPT_LEAD_MIN: number;
 }
