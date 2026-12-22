@@ -271,6 +271,23 @@ test('a repeat over before the game starts never takes it from its own listing, 
     assert.deepEqual(booked(r.id).map(s => s.title), ['AFL: Grand Final']);
 });
 
+test('a repeat hours after the start never takes the game from its own listing', async () => {
+    real(1, 'AFL', T, 'Collingwood', 'Carlton');
+    const r = every();
+    events = [listing('AFL: Grand Final', T - H / 2), listing('AFL: Collingwood v Carlton', T + 5 * H, { channel: 'two' })];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(r.id).map(s => [s.title, s.sport_game_id]), [['AFL: Grand Final', 'espn:x/afl:1']]);
+});
+
+test('a doubleheader\'s second game, hours before ESPN\'s time, is not lost to another game\'s listing then', async () => {
+    real(1, 'MLB', T, 'New York Yankees', 'Boston Red Sox'); real(2, 'MLB', T + 10 * H, 'New York Yankees', 'Boston Red Sox'); real(3, 'MLB', T + 10 * H, 'Kansas City Royals', 'Seattle Mariners');
+    const r = every('MLB');
+    events = [listing('MLB: Yankees v Red Sox', T, { league: 'MLB' }), listing('MLB: Yankees v Red Sox', T + 3.5 * H, { league: 'MLB' }), listing('MLB: Sunday Night Baseball', T + 10 * H, { league: 'MLB' })];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(starts(r.id).slice(0, 2), [T, T + 3.5 * H]);
+    assert.equal(booked(r.id)[1].sport_game_id, 'espn:x/mlb:2');
+});
+
 test('sides no team is known by, with several games on: recorded by the listing, linked to none', async () => {
     real(1, 'EPL', T, 'Tottenham Hotspur', 'Arsenal'); real(2, 'EPL', T, 'Manchester United', 'Everton');
     const r = every('EPL');

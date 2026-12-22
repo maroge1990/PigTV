@@ -5,7 +5,7 @@
  * The pages' join (sportsDashboard.matchForPages) is strict: both teams by ESPN's names, a start within 90 minutes. It was
  * built for cards, where a missed listing is a missing button; a rule that misses one loses the game ("Spurs v Arsenal", a
  * two-hour pre-game show, "AFL: Grand Final"). So a game that join leaves without a listing takes a likely one:
- *   1. a listing of its two sides starting within SAME_DAY_MS of it (one over before it starts: only after 2 and 3). Two games of the same sides in that time (a
+ *   1. a listing of its two sides starting within SAME_DAY_MS of it (one over before it or long after its start: only after 2 and 3). Two games of the same sides in that time (a
  *      doubleheader, whose second time ESPN often only guesses) take the listings in their order;
  *   2. a listing on air at its start that names one of its sides, the other in words no team of the competition is known by;
  *   3. a listing on air at its start that names no sides ("AFL: Qualifying Final").
@@ -141,14 +141,16 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
     const give = (p: Prepared, l: Listing<E>): void => { joined.get(p.game.id)!.push(l.event); taken.add(l.event); };
     const settle = (): void => { bare = bare.filter(p => !joined.get(p.game.id)!.length); listings = listings.filter(l => !taken.has(l.event)); };
 
-    // 1. both sides named, at another time. One that is over before the game starts may be a repeat of an earlier meeting: it
-    // waits until 2 and 3 have found no other listing (a second game ESPN has hours late is still taken then).
-    const sameSides = async (from: Listing<E>[], games: Prepared[], early: boolean): Promise<void> => {
+    // 1. both sides named, at another time. One over before the game starts, or starting long after it, may be a repeat:
+    // it waits until 2 and 3 have found no other listing. Not when the two sides meet twice that day (a doubleheader): its
+    // second game's time is often a guess.
+    const twin = (p: Prepared): boolean => matches.some(o => o !== p && teamKey(o.game) === teamKey(p.game) && Math.abs(o.game.start - p.game.start) <= 2 * SAME_DAY_MS);
+    const sameSides = async (from: Listing<E>[], games: Prepared[], any: boolean): Promise<void> => {
         const bySides = new Map<string, { games: Set<Prepared>; listings: Set<Listing<E>> }>();
         for (const l of from) {
             await pause();
             if (!l.parsed.pairs.length) continue;
-            const fits = games.filter(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && (early || l.event.end > p.game.start)
+            const fits = games.filter(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && (any || twin(p) || (l.event.end > p.game.start && l.event.start <= p.game.start + NEAR_MS))
                 && dashboard.sameGame({ ...p, game: { ...p.game, start: l.event.start } }, l.parsed));
             if (!fits.length || new Set(fits.map(p => teamKey(p.game))).size > 1) continue;
             const key = teamKey(fits[0]!.game), group = bySides.get(key) || bySides.set(key, { games: new Set(), listings: new Set() }).get(key)!;
