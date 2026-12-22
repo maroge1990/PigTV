@@ -186,12 +186,12 @@ Object.assign(RecordingsPage.prototype, {
         });
     },
 
-    // Its recordings that have not started are cancelled by the server; anything recorded is kept.
+    // Its recordings that have not started are cancelled by the server, but for those another rule wants (#547); anything recorded is kept.
     deleteRule(id) {
         // #276 (C12): say what else goes with it, from the count the row shows.
         const rule = (this.data.rules || []).find(x => String(x.id) === String(id));
         const n = Number(rule && rule.upcoming) || 0;
-        const message = n > 0 ? `Rule deleted. Its ${n} scheduled ${n === 1 ? 'recording is' : 'recordings are'} cancelled.` : 'Rule deleted';
+        const message = n > 0 ? `Rule deleted. Its ${n} scheduled ${n === 1 ? 'recording is' : 'recordings are'} cancelled, unless another rule wants ${n === 1 ? 'it' : 'them'}.` : 'Rule deleted';
         this.defer({ key: `rule:${id}`, message, failText: 'Could not delete the rule',
             send: (options) => API.recordings.deleteRule(id, options) });
     },
