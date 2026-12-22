@@ -1,7 +1,7 @@
 /**
- * Deleting a provider. The primary goes in two steps: the next provider takes its place as it does in a reorder, and the
- * old one stays as a backup, marked `removing`, until its lineup has moved (providerPromotion.mts), no recording runs on
- * it and it is not syncing; `finish` then deletes it. So nothing is lost when the server stops in between, or when the
+ * Deleting a provider. The primary stays what it is until the next provider's channels are in, which takes its place as in
+ * a reorder (providerPromotion.mts). It is then a backup, marked `removing`, until its lineup has moved, no recording runs
+ * on it and it is not syncing; `finish` then deletes it. So nothing is lost when the server stops in between, or when the
  * new primary cannot be read yet.
  */
 import * as sqlite from '../db/sqlite.mts';
@@ -20,22 +20,39 @@ const { getDb } = sqlite;
 // The recorder: not started for a settings page.
 const lazyRequire = createRequire(import.meta.url);
 
-export type Wait = 'lineup' | 'recording';
+export type Wait = 'primary' | 'lineup' | 'guide' | 'recording';
 
 /** Being deleted. Void once anything but a reorder (sources.setOrder) has written its row since: an edit, or an older version. */
-export const isRemoving = (s: Source): boolean => !!s.removing && s.removing === s.updated_at && s.role === 'backup';
+export function isRemoving(s: Source): boolean {
+    if (s.role === 'backup') return !!s.removing && s.removing === s.updated_at;
+    const change = providerPromotion.pending();
+    return !!change && change.fromId === s.id && change.removing && !change.expired;
+}
 
 /** What a provider being deleted still waits for. */
 export function waitsFor(sourceId: number, db: Db = getDb()): Wait[] {
     const waits: Wait[] = [];
+    const change = providerPromotion.pending(db);
+    if (change?.fromId === sourceId && !change.expired) waits.push('primary');
     if (providerPromotion.neededBy(sourceId, db)) waits.push('lineup');
+    if (guideFailed(db, sourceId)) waits.push('guide');
     if (records(db, sourceId)) waits.push('recording');
     return waits;
+}
+
+/** The new primary's guide could not be read yet, so this one's stands in; for a month at most. */
+function guideFailed(db: Db, sourceId: number): boolean {
+    const s = sources.listParsed().find(x => x.id === sourceId), primary = providerPromotion.currentPrimary(db);
+    if (!s?.removing || primary === null || primary === sourceId || Date.parse(s.removing) < Date.now() - 30 * 24 * 3600e3) return false;
+    return !!db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(sourceId)
+        && !db.prepare('SELECT 1 FROM epg_state WHERE source_id = ?').get(primary)
+        && !!db.prepare(`SELECT 1 FROM sync_status WHERE source_id = ? AND type = 'epg' AND status = 'error'`).get(primary);
 }
 
 function records(db: Db, sourceId: number): boolean {
     const table = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_recordings'`).get();
     if (table && db.prepare(`SELECT 1 FROM scheduled_recordings WHERE source_id = ? AND status = 'recording' LIMIT 1`).get(sourceId)) return true;
+    if (providerPromotion.awaitsRecording(sourceId, db)) return true;
     const { active } = lazyRequire('./recordingCapture.mts') as typeof import('./recordingCapture.mts');
     return [...active.values()].some(e => e.providerId === sourceId); // a recording of another provider's channel can run on it
 }
@@ -66,6 +83,8 @@ export function dropRows(db: Db, sourceId: number): void {
 export function remove(sourceId: number): void {
     const db = getDb();
     db.transaction(() => {
+        const change = providerPromotion.pending(db);
+        if (change?.toId === sourceId) providerPromotion.clear(db);
         sources.delete(sourceId, { before: () => dropRows(db, sourceId) });
         const rest = inOrder(sources.listParsed().filter(s => s.type !== 'epg'));
         const places = placesOf(rest.map(s => s.id));
@@ -80,7 +99,6 @@ export function remove(sourceId: number): void {
 
 /** Delete every provider whose turn has come. `busy`: it is syncing, and would write rows after its delete. */
 export function finish(busy: (sourceId: number) => boolean): void {
-    providerPromotion.pending(); // first: it takes the mark off one that an older version has moved from
     for (const s of sources.listParsed()) {
         if (!isRemoving(s) || busy(s.id) || waitsFor(s.id).length) continue;
         remove(s.id);

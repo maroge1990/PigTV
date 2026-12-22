@@ -328,19 +328,21 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   primary's identities, so the links carry it: per shown channel the best usable link to a channel in the backup's own
   playlist (`backup_channels.listed`: not the extra channels an M3U backup takes from the provider's whole list) gives
   its key as a primary channel (`s<stream id>`, else the hash). `GET /api/sources/:id/promotion-preview` is the dry run
-  the web shows before the order changes. `PUT /order` saves the roles and the plan
-  together (`provider_promotions`, the only part an older version reads; `lineup_plans` keeps one for every backup, so
-  another can be put first before the first has imported, and the old primary back first drops them), and the new primary's
-  first **complete** live import applies it before numbers are refreshed: carried channels shown, every other hidden,
-  numbers moved, favourites, guide matches, series rules and pending recordings re-pointed. A provider that was the
-  primary before (its own `hidden_channels` record, or the `was_primary` mark of one that hid nothing, judged when the plan is stored) keeps its own choice instead, so
+  the web shows before the order changes. **The channels come in first, then the switch:** `PUT /order` only notes the wish
+  (`provider_switch`; roles as they were, so an older version finds nothing to act on), and the primary keeps its channels,
+  guide, links and recordings. The backup's next sync reads it as a backup (fresh links), then as a primary, its rows on no
+  list and unnumbered (`PRIMARY_SQL`), and one transaction (`arrived`) then sets the roles, shows the carried channels, hides every
+  other, and moves numbers, favourites, guide matches, series rules and pending recordings. The old one leaves the library after
+  the new one's guide. A list with none of the matched channels is refused and tried again for 30 days (`takingOver: waiting`,
+  then `failed`). A provider that was the primary before (its own `hidden_channels` record, or the `was_primary` mark of one
+  that hid nothing) keeps its own choice instead, so
   moving back restores it; for 30 days no group counts as new and the record of channels not listed is kept (`hiddenChannels.restore`). Links cover shown channels only; sport groups are marked again by hand. Matched
   channels not listed at that import, and a star whose place is taken, wait in `lineup_left` (30 days) for a later one, which
-  only adds; with none listed nothing is hidden, and a switch away then starts from the new primary's own lineup. A recording under way keeps its channel and goes on with the new one if its
+  only adds. A recording under way keeps its channel and goes on with the new one if its
   feed ends (`recording_moves`). Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
   or to come stands in while the channel's own guide id has none (`epgMapping.effectiveTvgId`); one the admin sets or clears
-  ends that. **Deleting** the primary (`providerRemoval.mts`) is that same change: the old one stays as a backup, `removing`,
-  and is deleted once nothing a person has on it can still move (`neededBy`: the waiting lineup, or a star, booking or
-  series rule in `lineup_left`), no recording runs on it and it is not syncing (after each sync, every minute, at start-up).
-  `DELETE ?now=1` does not wait. An edit or putting it first again keeps it, and so does a provider put first that its lineup
+  ends that. The one in use is also written to `epg_mappings` for a version put back (`epgMapping.mirror`; `epg_own` is without them). **Deleting** the primary (`providerRemoval.mts`) is that same change, `removing`: the old one is the
+  primary until the switch, then a backup, and is deleted once nothing a person has on it can still move (`neededBy`: the waiting lineup, or a star, booking or
+  series rule in `lineup_left`), the new guide has not failed, no recording runs on it and it is not syncing (after each sync, every minute, at start-up).
+  `DELETE ?now=1` does not wait: the new primary is empty until its first list. An edit or putting it first again keeps it, and so does a provider put first that its lineup
   does not match (`strandedBy`; `kept` in the preview, which the question names).

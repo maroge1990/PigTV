@@ -107,10 +107,14 @@ function approvedLinks() {
 }
 const live = (id) => sqlite.getDb().prepare(`SELECT p.stable_id AS k, p.is_hidden AS h, p.name FROM playlist_items p WHERE source_id = ? AND type = 'live' ORDER BY stable_id`).all(id);
 const shownKeys = (id) => live(id).filter(r => !r.h).map(r => r.k);
+/** No sync runs: the one that lost its place is read as a backup after the other's sync. */
+async function settledAll() {
+    do { await new Promise(r => setTimeout(r, 20)); } while (sync.isSyncingAny());
+}
 async function settled(id) {
     for (let i = 0; i < 200; i++) {
         const s = sqlite.getDb().prepare(`SELECT status FROM sync_status WHERE source_id = ? AND type = 'all'`).get(id)?.status;
-        if (s === 'success' && !sync.isSyncing(id) && live(id).length && !sqlite.getDb().prepare('SELECT 1 FROM provider_promotions LIMIT 1').get()) return;
+        if (s === 'success' && !sync.isSyncing(id) && live(id).length && !sqlite.getDb().prepare('SELECT 1 FROM provider_switch LIMIT 1').get()) return;
         await new Promise(r => setTimeout(r, 50));
     }
     throw new Error('the new primary did not finish syncing');
@@ -152,7 +156,8 @@ test('#15: moving the old primary back restores its own choice of channels', asy
     await order([primary.id, backup.id]);
     await settled(primary.id);
     assert.deepEqual(shownKeys(primary.id), ['s100', 's101', 's102', 's103'], 'its own record: beIN shown, the film channel hidden');
-    assert.equal(sqlite.getDb().prepare('SELECT 1 FROM provider_promotions LIMIT 1').get(), undefined, 'no plan left behind');
+    assert.equal(sqlite.getDb().prepare('SELECT 1 FROM provider_switch LIMIT 1').get(), undefined, 'no plan left behind');
+    await settledAll();
 });
 
 // #181: the plan was applied (and gone) at publish even when the import failed part-way: only the channels written so
@@ -162,8 +167,7 @@ test('#181: a playlist import that fails part-way keeps the plan; the next compl
     const promotion = load('services/providerPromotion.mts');
     approvedLinks();
     // The switch as the order route makes it, without its background syncs (so nothing races the failed import).
-    db.sources.setOrder([{ id: backup.id, role: 'primary', priority: null }, { id: primary.id, role: 'backup', priority: 1 }], { before: () => promotion.switchTo(backup.id) });
-    await sync.syncSource(primary.id); // demoted: out of the library
+    promotion.request([backup.id, primary.id]);
     await sync.withHiddenChannels(backup, async () => {
         // One channel written, then the playlist connection drops.
         d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id)
@@ -174,9 +178,10 @@ test('#181: a playlist import that fails part-way keeps the plan; the next compl
     await sync.syncSource(backup.id);
     assert.equal(promotion.pending(), null, 'used by the complete sync');
     assert.deepEqual(shownKeys(backup.id), ['s9100', 's9101', 's9102']);
-    db.sources.setOrder([{ id: primary.id, role: 'primary', priority: null }, { id: backup.id, role: 'backup', priority: 1 }]);
-    await sync.syncSource(backup.id);
+    promotion.request([primary.id, backup.id]);
+    await settledAll();
     await sync.syncSource(primary.id);
+    await settledAll();
     assert.deepEqual(shownKeys(primary.id), ['s100', 's101', 's102', 's103']);
 });
 
@@ -189,10 +194,8 @@ test('#182: a partial first import and a retry show exactly the carried channels
     d.prepare('DELETE FROM hidden_channels WHERE source_id = ?').run(backup.id); // as a backup that was never the primary
     d.prepare(`DELETE FROM meta WHERE key IN (?, ?)`).run(`hidden_channels_captured:${backup.id}`, `was_primary:${backup.id}`);
     approvedLinks();
-    let report;
-    db.sources.setOrder([{ id: backup.id, role: 'primary', priority: null }, { id: primary.id, role: 'backup', priority: 1 }], { before: () => { report = promotion.switchTo(backup.id); } });
+    const report = promotion.request([backup.id, primary.id]);
     assert.equal(report.shown.carried, 3);
-    await sync.syncSource(primary.id);
     await sync.withHiddenChannels(backup, async () => {
         // One group and its channel written, then the import fails.
         d.prepare(`INSERT INTO categories (id, source_id, category_id, type, name, is_hidden) VALUES (?, ?, 'AU Sport', 'live', 'AU Sport', 0)`).run(`${backup.id}:AU Sport`, backup.id);
@@ -203,7 +206,8 @@ test('#182: a partial first import and a retry show exactly the carried channels
     await sync.syncSource(backup.id);
     assert.equal(promotion.pending(), null);
     assert.deepEqual(shownKeys(backup.id), ['s9100', 's9101', 's9102'], 'exactly the carried channels, the groups the retry saw as new included');
-    db.sources.setOrder([{ id: primary.id, role: 'primary', priority: null }, { id: backup.id, role: 'backup', priority: 1 }]);
-    await sync.syncSource(backup.id);
+    promotion.request([primary.id, backup.id]);
+    await settledAll();
     await sync.syncSource(primary.id);
+    await settledAll();
 });

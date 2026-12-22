@@ -98,12 +98,13 @@ const ProviderFormat = {
     },
 
     roleLabel(provider, backupIndex) {
+        if (provider.takingOver === 'waiting') return 'Taking over';
         return provider.role === 'backup' ? `Backup ${backupIndex}` : 'Primary';
     },
 
-    /** Primary first, then backups by priority (empty last) then id. */
+    /** The one taking over first, then the primary, then backups by priority (empty last) then id. */
     order(list) {
-        const rank = p => (p.role === 'backup' ? 1 : 0);
+        const rank = p => (p.takingOver === 'waiting' ? -1 : p.role === 'backup' ? 1 : 0);
         return [...list].sort((a, b) => rank(a) - rank(b)
             || (a.role === 'backup' ? (a.priority ?? 999) - (b.priority ?? 999) : 0) || a.id - b.id);
     },
@@ -356,6 +357,7 @@ class ProvidersSettings {
                 </div>
             </div>
             ${this.sharedAccountHtml(p)}
+            ${p.takingOver ? `<p class="setting-hint">${e(ProvidersSettings.takingOverText(p.name, this.primary()?.name, p.takingOver))}</p>` : ''}
             ${p.removing ? `<p class="setting-hint">${e(ProvidersSettings.removingText(p.removing, ProviderFormat.order(this.providers)[0].name))}</p>` : ''}
             <div class="provider-body">
                 <div class="provider-info" id="provider-info-${p.id}">${this.infoHtml(p)}</div>
@@ -553,22 +555,26 @@ class ProvidersSettings {
         }
     }
 
+    /** The provider whose channels are shown now (the first card, unless that one is still taking over). */
+    primary() { return this.providers.find(x => x.role !== 'backup'); }
+
     async move(p, direction) {
         const ids = ProviderFormat.moved(this.providers, p.id, direction);
         if (!ids) return;
         const first = ProviderFormat.order(this.providers)[0];
-        if (ids[0] !== first.id) {
+        const primary = this.primary() || first;
+        if (ids[0] !== first.id && ids[0] !== primary.id) {
             const next = this.providers.find(x => x.id === ids[0]);
             // #15 (0375): say what of the lineup carries over (the server's dry run) before anything changes.
             let report = null;
             try { report = await API.sources.promotionPreview(next.id); } catch (e) { /* the general wording */ }
-            if (!confirm(ProvidersSettings.promotionText(next.name, first.name, report))) return;
+            if (!confirm(ProvidersSettings.promotionText(next.name, primary.name, report))) return;
         }
         this.setStatus('Saving the order…');
         try {
             const result = await API.sources.setOrder(ids);
             await this.load();
-            this.setStatus(result?.primaryChanged ? 'Order saved. Syncing the providers that changed…' : 'Order saved');
+            this.setStatus(result?.primaryChanged ? `Order saved. ${this.providers.find(x => x.id === ids[0])?.name || 'The first provider'} takes over once its channels are in…` : 'Order saved');
             if (result?.primaryChanged) for (const id of ids.slice(0, 2)) this.pollSync(id);
             this.refreshChannels();
         } catch (err) {
@@ -654,7 +660,7 @@ class ProvidersSettings {
     async remove(p, button) {
         const others = ProviderFormat.order(this.providers).filter(x => x.id !== p.id);
         const staying = others.filter(x => !x.removing);
-        const next = p.role === 'backup' ? null : staying.find(x => x.enabled !== false) || staying[0] || others[0];
+        const next = p.role === 'backup' ? null : others.find(x => x.takingOver === 'waiting') || staying.find(x => x.enabled !== false) || staying[0] || others[0];
         // What of the lineup moves to the next provider (the server's dry run), before anything is deleted.
         let report = null;
         if (next) try { report = await API.sources.promotionPreview(next.id); } catch (e) { /* the general wording */ }
@@ -716,7 +722,7 @@ class ProvidersSettings {
                 const [detail, list] = [await API.sources.account(id).catch(() => null), await API.sources.providers().catch(() => null)];
                 if (detail) this.accounts.set(id, detail);
                 // One that was being deleted has gone, or waits for something else now.
-                const going = (rows) => (rows || []).filter(x => x.removing).map(x => `${x.id}:${x.removing}`).join();
+                const going = (rows) => (rows || []).filter(x => x.removing).map(x => `${x.id}:${x.removing}`).join() + (rows || []).map(x => `${x.id}:${x.role}:${x.takingOver || ''}`).sort().join();
                 if (list && going(list) !== going(this.providers) && !this.open.size) await this.load();
                 const p = this.providers.find(x => x.id === id);
                 if (list) { const fresh = list.find(x => x.id === id); if (fresh && p) p.backupChannels = fresh.backupChannels; }
@@ -753,7 +759,7 @@ ProvidersSettings.disableText = (name, bookings) => {
 ProvidersSettings.promotionText = (next, first, r) => {
     const n = (v) => Number(v || 0).toLocaleString();
     const head = `Make ${next} the primary provider?\n\nIts channels and guide replace ${first}'s, and ${first} becomes a backup; `
-        + `${first}'s own choices are kept for if you move it back. Both are synced again, which can take a few minutes.`;
+        + `${first}'s own choices are kept for if you move it back. ${first} stays the primary until ${next}'s channels are in, which can take a few minutes.`;
     if (!r || !r.shown) return `${head}\n\nFavourites, channel numbers and scheduled recordings belong to the current primary's channels.`;
     const lines = [head, ''];
     if (r.visibility === 'own') {
@@ -793,8 +799,8 @@ ProvidersSettings.keptText = (r, next) => (r?.kept?.length ? `${r.kept.join(' an
 ProvidersSettings.deleteText = (name, next, r, nextOff = false) => {
     if (!next) return `Delete ${name}? Its channels, guide and backup links are removed, with the favourites, channel numbers and scheduled recordings on its channels.`;
     const head = `Delete ${name}? ${next} becomes the primary provider.`;
-    const when = nextOff ? `${next} is disabled: no channels show, nothing moves and ${name} is not deleted until you enable ${next}.`
-        : `${name} stays as a backup until ${next} has synced and everything with a match has moved, then it is deleted. Move ${name} back to the top to keep it.`;
+    const when = nextOff ? `${next} is disabled: ${name} stays the primary, and is not deleted, until you enable ${next}.`
+        : `${name} stays the primary until ${next}'s channels are in and everything with a match has moved, then it is deleted. Move ${name} back to the top before that to keep it.`;
     if (!r || !r.shown) return `${head}\n\nFavourites, channel numbers and scheduled recordings move to ${next} only where its channels are matched. ${when}`;
     if (!r.shown.carried) {
         return `${head}\n\nNo channel on ${next} is matched yet, so the favourites, channel numbers, series rules and scheduled recordings do not move to it. `
@@ -805,9 +811,17 @@ ProvidersSettings.deleteText = (name, next, r, nextOff = false) => {
 };
 
 /** What a provider being deleted still waits for (GET /api/sources/providers `removing`). */
-ProvidersSettings.removingText = (waits, next) => waits.includes('lineup') ? `Deleted once every favourite and recording on it that has a match has moved to ${next}. Move it to the top to keep it.`
+ProvidersSettings.removingText = (waits, next) => waits.includes('primary') ? `Deleted once ${next}'s channels are in and everything with a match has moved there. Move it to the top to keep it.`
+    : waits.includes('lineup') ? `Deleted once every favourite and recording on it that has a match has moved to ${next}. Move it to the top to keep it.`
+    : waits.includes('guide') ? `Deleted once ${next}'s guide can be read.`
     : waits.includes('recording') ? 'Deleted once its recording has finished.' : 'Deleted in a moment.';
-ProvidersSettings.deleteNowText = (name, waits) => `Delete ${name} now?\n\n${waits.includes('lineup')
+/** The provider that is to be the primary, while its channels are not in (GET /api/sources/providers `takingOver`). */
+ProvidersSettings.takingOverText = (name, primary, state) => state === 'failed'
+    ? `${name} did not become the primary: for 30 days its channel list could not be read, or had none of the channels matched for it. ${primary || 'The primary'} stays as it is. Move ${name} to the top to try again.`
+    : `Becomes the primary once its channels are in. Until then ${primary || 'the present one'} stays the primary.`;
+ProvidersSettings.deleteNowText = (name, waits) => `Delete ${name} now?\n\n${waits.includes('primary')
+    ? 'The next provider has no channels in yet: the lists are empty until it has. A favourite, channel number, series rule or scheduled recording on it can be lost.'
+    : waits.includes('lineup')
     ? 'Not everything on it has moved yet. A favourite, channel number, series rule or scheduled recording that is still on it can be lost.'
     : 'Everything with a match has moved. A recording that is running on it can stop early.'}`;
 

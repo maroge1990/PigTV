@@ -341,7 +341,7 @@ test('Providers: deleting the primary first shows what moves to the next provide
     const panel = new context.ProvidersSettings();
     panel.providers = [{ id: 1, role: 'primary', name: 'Strong8K' }, { id: 4, role: 'backup', priority: 1, name: 'Dream4K' }];
     await panel.remove(panel.providers[0], {});
-    assert.match(asked[0], /Dream4K becomes the primary provider\.\n\nCarried over: 543 of 1,140 channel numbers, 6 of 7 favourites\.\nAnything without a match on Dream4K is not kept\.\nStrong8K stays as a backup until Dream4K has synced[^\n]*then it is deleted\./);
+    assert.match(asked[0], /Dream4K becomes the primary provider\.\n\nCarried over: 543 of 1,140 channel numbers, 6 of 7 favourites\.\nAnything without a match on Dream4K is not kept\.\nStrong8K stays the primary until Dream4K's channels are in[^\n]*then it is deleted\./);
     await panel.remove(panel.providers[1], {});
     assert.match(asked[1], /Delete Dream4K\?/);
     assert.ok(!/becomes the primary/.test(asked[1]));
@@ -351,7 +351,7 @@ test('Providers: deleting the primary first shows what moves to the next provide
     assert.match(text('A', 'B', { ...report, kept: ['Old'] }), /Old is no longer deleted, but stays as a backup[\s\S]*do not go to B/);
     assert.match(context.ProvidersSettings.promotionText('B', 'A', { ...report, kept: ['Old'] }), /Old is no longer deleted/);
     assert.match(text('A', 'B', null), /move to B only where its channels are matched/);
-    assert.match(text('A', 'B', report, true), /B is disabled: no channels show, nothing moves and A is not deleted until you enable B/);
+    assert.match(text('A', 'B', report, true), /B is disabled: A stays the primary, and is not deleted, until you enable B/);
 });
 
 test('Providers: the provider named to take over is the first one that is on', async () => {
@@ -381,6 +381,19 @@ test('Providers: one being deleted says what it waits for, and is deleted at onc
     assert.match(asked[1], /Delete Strong8K now\?[\s\S]*that is still on it can be lost/);
     assert.match(requests[0].url || requests[0][1] || JSON.stringify(requests[0]), /now=1/);
     assert.match(context.ProvidersSettings.removingText(['recording'], 'Dream4K'), /once its recording has finished/);
+});
+
+test('Providers: the one taking over is the first card, and says who is the primary until then', async () => {
+    const { context } = harness();
+    const panel = new context.ProvidersSettings(), F = context.ProviderFormat;
+    panel.providers = [{ id: 1, role: 'primary', name: 'Strong8K', enabled: true, removing: ['primary'] }, { id: 4, role: 'backup', priority: 1, name: 'Dream4K', enabled: true, takingOver: 'waiting' }];
+    assert.deepEqual(plain(F.order(panel.providers).map(p => p.id)), [4, 1]);
+    assert.match(panel.cardHtml(panel.providers[1], 0, 2), /Taking over[\s\S]*Becomes the primary once its channels are in\. Until then Strong8K stays the primary/);
+    assert.match(panel.cardHtml(panel.providers[0], 1, 2), /Primary[\s\S]*Deleted once Dream4K&#39;s channels are in|Primary[\s\S]*Deleted once Dream4K's channels are in/);
+    panel.providers[1].takingOver = 'failed';
+    delete panel.providers[0].removing;
+    assert.deepEqual(plain(F.order(panel.providers).map(p => p.id)), [1, 4]);
+    assert.match(panel.cardHtml(panel.providers[1], 1, 2), /Backup 1[\s\S]*did not become the primary: for 30 days/);
 });
 
 test('link helpers: status badges, decision buttons, paging, filters', () => {

@@ -29,11 +29,13 @@ let provider, providerBase, server, base, token, admin;
 const entry = (id, name, group) => `#EXTINF:-1 tvg-id="" group-title="${group}",${name}\n${providerBase}/live/u/p/${id}.ts`;
 let hold = null; // { path, reached(), open }: a request the provider does not answer yet
 /** Hold the provider's answers for `path` until `release()`; `reached` resolves when one is asked for. */
+let release = () => {};
 function holding(path) {
-    let reached, release;
-    const was = new Promise(r => { reached = r; }), open = new Promise(r => { release = r; });
-    hold = { path, reached, open };
-    return { reached: was, release: () => { hold = null; release(); } };
+    let reached, open;
+    const was = new Promise(r => { reached = r; }), opened = new Promise(r => { open = r; });
+    hold = { path, reached, open: opened };
+    release = () => { hold = null; open(); };
+    return { reached: was, release };
 }
 let guideIds = ['B.uk'], spare = null; // what the backup's guide and playlist hold; null: the playlist below
 const playlists = {
@@ -117,6 +119,8 @@ async function written(id) {
     }
     throw new Error('the new primary did not finish syncing');
 }
+/** A provider's sync has ended, well or not. */
+const tried = (id) => until('its sync ended', () => !sync.isSyncing(id) && q(`SELECT 1 FROM sync_status WHERE source_id = ? AND type = 'all' AND status <> 'syncing'`, id).length);
 const listed = (src) => q(`SELECT stable_id AS k, is_hidden AS h FROM playlist_items WHERE source_id = ? AND type = 'live' ORDER BY stable_id`, src);
 const stars = (src, user = admin.id) => q('SELECT stable_id AS k FROM favorites WHERE source_id = ? AND user_id = ? ORDER BY stable_id', src, user).map(r => r.k);
 const waiting = () => { const w = promotion.pending(); return w && [w.fromId, w.toId]; };
@@ -131,14 +135,22 @@ async function stopped(change) {
     sync.syncSwitched = async () => {};
     try { return await change(); } finally { sync.syncSwitched = real; }
 }
+/** The backup's channels come in, it is the primary, and the old one is read as a backup. */
+async function takesOver(next, old) {
+    await stopped(() => sync.syncSource(next.id));
+    assert.equal(promotion.currentPrimary(), next.id);
+    await sync.syncSource(old.id);
+}
 const third = () => db.sources.create({ type: 'm3u', name: 'Third', url: `${providerBase}/b.m3u?3`, role: 'backup', priority: 2 });
 const link = (from, key, to, stream) => sqlite.getDb().prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
     VALUES (?, ?, ?, ?, 'manual', 'approved', 1, 0, 0)`).run(from, key, to, stream);
 /** Every provider and all that a test left, so the next one starts clean. */
 afterEach(async () => {
-    guideIds = ['B.uk']; spare = null; hold = null;
+    guideIds = ['B.uk']; spare = null; release();
+    await until('no sync runs', () => !sync.isSyncingAny());
     for (const s of await db.sources.getAll()) await sync.syncSource(s.id).catch(() => {});
-    for (const t of ['app_sources', 'playlist_items', 'categories', 'channel_numbers', 'favorites', 'epg_mappings', 'epg_inherited', 'recording_rules', 'scheduled_recordings', 'channel_links', 'backup_channels', 'hidden_channels', 'provider_promotions', 'lineup_plans', 'lineup_left', 'recording_moves', 'sync_status', 'epg_programs', 'epg_state', 'meta']) {
+    await until('no sync runs', () => !sync.isSyncingAny());
+    for (const t of ['app_sources', 'playlist_items', 'categories', 'channel_numbers', 'favorites', 'epg_mappings', 'epg_inherited', 'recording_rules', 'scheduled_recordings', 'recording_rule_hits', 'channel_links', 'backup_channels', 'hidden_channels', 'provider_promotions', 'provider_switch', 'lineup_left', 'recording_moves', 'sync_status', 'epg_programs', 'epg_state', 'meta']) {
         sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
     }
     epgMapping.reset();
@@ -179,25 +191,24 @@ test('the first backup that is on takes over: a disabled one would never import,
     const off = await db.sources.create({ type: 'm3u', name: 'Off', url: `${providerBase}/b.m3u?off`, role: 'backup', priority: 0 });
     await db.sources.update(off.id, { enabled: false });
     assert.equal((await api('DELETE', `/api/sources/${primary.id}`)).status, 200);
-    assert.equal(promotion.currentPrimary(), backup.id);
+    assert.deepEqual(waiting(), [primary.id, backup.id]);
     await written(backup.id);
     assert.ok(q(`SELECT 1 FROM favorites WHERE source_id = ? AND stable_id = 's9100'`, backup.id).length, 'the favourite moved');
     assert.deepEqual((await db.sources.getById(off.id)).role, 'backup');
 });
 
-test('a first import with none of the planned channels hides nothing and keeps the plan for the next one', async () => {
+test('a first list with none of the matched channels is refused: the old primary stays as it was, and the next list is tried', async () => {
     const { primary, backup } = await lineup([['s100', '9100']]);
     spare = () => ['#EXTM3U', entry(9900, 'Placeholder', 'Other'), entry(9901, 'Another', 'Other')].join('\n');
     assert.equal((await api('DELETE', `/api/sources/${primary.id}`)).status, 200);
-    await written(backup.id);
-    assert.deepEqual(q(`SELECT is_hidden AS h FROM playlist_items WHERE source_id = ? AND type = 'live'`, backup.id).map(r => r.h), [0, 0], 'the app is not empty');
-    assert.deepEqual(waiting(), [primary.id, backup.id]);
-    assert.ok(await db.sources.getById(primary.id), 'the old one is still there');
-    assert.deepEqual(q('SELECT * FROM provider_promotions'), [], 'an older version would hide every channel with it');
+    await tried(backup.id);
+    assert.deepEqual([promotion.currentPrimary(), onScreen(primary.id), onScreen(backup.id)], [primary.id, ['s100', 's101', 's102'], []]);
+    assert.deepEqual([waiting(), stars(primary.id)], [[primary.id, backup.id], ['s100']]);
+    assert.match(q(`SELECT error FROM sync_status WHERE source_id = ? AND type = 'all'`, backup.id)[0].error, /None of the 1 channels matched/);
     spare = null;
     await sync.syncSource(backup.id);
-    assert.equal(promotion.pending(), null);
-    assert.ok(q(`SELECT 1 FROM favorites WHERE source_id = ? AND stable_id = 's9100'`, backup.id).length, 'the favourite moved after all');
+    assert.deepEqual([promotion.currentPrimary(), waiting(), stars(backup.id)], [backup.id, null, ['s9100']]);
+    await gone(primary.id);
 });
 
 /** The backup's playlist, where "Second" has a guide id of its own. */
@@ -266,22 +277,25 @@ test('a favourite moves even when another one is still stored at that position',
     assert.deepEqual((await api('GET', '/api/library/favourites')).body.map(f => f.stableId).sort(), ['s9100', 's9200'], 'both are listed');
 });
 
-test('the switch and the delete mark are saved together, or not at all', async () => {
+test('the new primary and the lineup are saved together, or not at all', async () => {
     const { primary, backup } = await lineup([['s100', '9100']]);
     const d = sqlite.getDb();
-    d.exec(`CREATE TRIGGER full BEFORE UPDATE ON app_sources WHEN NEW.id = ${primary.id} BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
+    d.exec(`CREATE TRIGGER full BEFORE UPDATE ON scheduled_recordings BEGIN SELECT RAISE(ABORT, 'disk full'); END`); // the last thing to move
     const realError = console.error; console.error = () => {};
-    try { assert.equal((await api('DELETE', `/api/sources/${primary.id}`)).status, 500); } finally { console.error = realError; d.exec('DROP TRIGGER full'); }
-    assert.equal(promotion.currentPrimary(), primary.id);
-    assert.equal(waiting(), null);
+    try { await sync.syncSource(backup.id); } finally { console.error = realError; d.exec('DROP TRIGGER full'); }
+    assert.deepEqual([promotion.currentPrimary(), waiting(), stars(primary.id)], [primary.id, [primary.id, backup.id], ['s100']]);
     assert.equal((await db.sources.getById(backup.id)).role, 'backup');
-    assert.equal(listed(primary.id).length, 3);
+    assert.deepEqual([onScreen(primary.id).length, onScreen(backup.id).length], [3, 0]);
+    await sync.syncSource(backup.id);
+    assert.deepEqual(stars(backup.id), ['s9100']);
+    await gone(primary.id);
 });
 
-test('stopped after the switch, or after the move: the next start finishes it', async () => {
+test('stopped after the delete was asked for, or after the move: the next start finishes it', async () => {
     const { primary, backup } = await lineup([['s100', '9100']]);
     await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
-    assert.deepEqual([promotion.currentPrimary(), waiting()], [backup.id, [primary.id, backup.id]]);
+    assert.deepEqual([promotion.currentPrimary(), waiting()], [primary.id, [primary.id, backup.id]]);
     const finish = sync.finishRemovals;
     sync.finishRemovals = () => {}; // stopped again before the delete
     try { await sync.syncIfStale(); } finally { sync.finishRemovals = finish; }
@@ -298,7 +312,6 @@ test('a sync that was already running does not swallow the switch', async () => 
     const running = sync.syncSource(backup.id);
     await slow.reached;
     await api('DELETE', `/api/sources/${primary.id}`);
-    await until('the old primary synced as a backup', () => !sync.isSyncing(primary.id) && q('SELECT 1 FROM backup_channels WHERE source_id = ?', primary.id).length);
     await new Promise(r => setTimeout(r, 100)); // the new one's turn has come, with the earlier sync still running
     slow.release();
     await running;
@@ -331,8 +344,8 @@ test('channels missing from the first import move when they come back, and what 
     assert.equal(listed(backup.id).find(r => r.k === 's9101').h, 0, 'and stays shown');
 });
 
-test('an import that matches only later never renumbers or hides', async () => {
-    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+test('channels that come later never renumbers or hides', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101'], ['s102', '9900']]);
     const b = number(primary.id, 's101');
     spare = () => ['#EXTM3U', entry(9900, 'Placeholder', 'Other'), entry(9200, 'Something else', 'Other')].join('\n');
     await api('DELETE', `/api/sources/${primary.id}`);
@@ -340,7 +353,9 @@ test('an import that matches only later never renumbers or hides', async () => {
     const d = sqlite.getDb();
     d.prepare(`UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND stable_id = 's9900'`).run(backup.id);
     load('services/hiddenChannels.mts').capture(d, backup.id);
-    d.prepare('INSERT INTO channel_numbers (source_id, channel_key, number, last_seen) VALUES (?, ?, 777, ?)').run(backup.id, 's9100', Date.now());
+    d.prepare(`UPDATE playlist_items SET is_hidden = 0 WHERE source_id = ? AND stable_id = 's9200'`).run(backup.id);
+    load('services/hiddenChannels.mts').capture(d, backup.id);
+    d.prepare('INSERT OR REPLACE INTO channel_numbers (source_id, channel_key, number, last_seen) VALUES (?, ?, 777, ?)').run(backup.id, 's9100', Date.now());
     spare = () => ['#EXTM3U', entry(9900, 'Placeholder', 'Other'), entry(9200, 'Something else', 'Other'), entry(9100, 'First', 'Other'), entry(9101, 'Second', 'Other')].join('\n');
     await sync.syncSource(backup.id);
     assert.equal(waiting(), null);
@@ -356,7 +371,6 @@ test('another provider put first while the lineup waits gets it; the old primary
     await sync.syncSource(c.id);
     link(primary.id, 's100', c.id, '9101');
     await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
-    await sync.syncSource(primary.id); // a backup now: its channels are out of the library
     const res = await stopped(() => api('PUT', '/api/sources/order', { ids: [c.id, backup.id, primary.id] }));
     assert.deepEqual([res.status, res.body.promotion.shown.carried], [200, 1]);
     assert.deepEqual(waiting(), [primary.id, c.id]);
@@ -381,7 +395,7 @@ test('deleting the provider that is taking over passes the lineup on, or back', 
     link(primary.id, 's100', c.id, '9101');
     await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
     assert.deepEqual((await stopped(() => api('DELETE', `/api/sources/${backup.id}`))).body, { success: true });
-    assert.deepEqual([promotion.currentPrimary(), waiting()], [c.id, [primary.id, c.id]]);
+    assert.deepEqual([promotion.currentPrimary(), waiting()], [primary.id, [primary.id, c.id]]);
     assert.deepEqual((await stopped(() => api('DELETE', `/api/sources/${c.id}`))).body, { success: true });
     const left = await db.sources.getAll();
     assert.deepEqual([left.map(s => s.id), removal.isRemoving(left[0]), waiting()], [[primary.id], false, null], 'the last provider is kept');
@@ -391,7 +405,7 @@ test('"Delete now" does not wait, and an edit keeps the provider', async () => {
     const { primary, backup } = await lineup([['s100', '9100']]);
     await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
     const shown = (await api('GET', '/api/sources/providers')).body;
-    assert.deepEqual(shown.map(p => p.removing), [['lineup'], undefined]);
+    assert.deepEqual(shown.map(p => p.removing), [['primary'], undefined]);
     assert.deepEqual((await api('DELETE', `/api/sources/${primary.id}`)).body, { success: true, removing: true }, 'asked again: still waiting');
     await db.sources.update(primary.id, { name: 'Kept' });
     assert.equal(removal.isRemoving(await db.sources.getById(primary.id)), false);
@@ -399,9 +413,9 @@ test('"Delete now" does not wait, and an edit keeps the provider', async () => {
     assert.deepEqual((await api('DELETE', `/api/sources/${primary.id}?now=1`)).body, { success: true });
     assert.equal(await db.sources.getById(primary.id), undefined);
     assert.equal(waiting(), null);
+    await written(backup.id);
+    assert.deepEqual([onScreen(backup.id), stars(backup.id)], [['s9100'], ['s9100']], 'what is matched comes with its first list all the same');
     assert.deepEqual(q('SELECT 1 FROM channel_numbers WHERE source_id = ?', primary.id), []);
-    await sync.syncSource(backup.id);
-    assert.deepEqual(listed(backup.id).map(r => r.h), [0, 0, 0]);
 });
 
 test('a provider deleted during its own sync leaves no rows behind', async () => {
@@ -434,10 +448,12 @@ test('a running recording goes on through the new primary, and the old one waits
 });
 
 test('a booking due while its channel moves is not failed', async () => {
-    const { primary, backup } = await lineup([['s100', '9100']]);
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
     const engine = load('services/recordingEngine.mts');
     const row = () => q('SELECT * FROM scheduled_recordings')[0];
     await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
+    spare = list(entry(9101, 'Second', 'Intl'));
+    await stopped(() => sync.syncSource(backup.id));
     sync.dropLibraryRows(primary.id);
     sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_start = ?').run(Date.now() - 60e3);
     // Not the space this machine has.
@@ -449,6 +465,7 @@ test('a booking due while its channel moves is not failed', async () => {
     assert.equal(row().error, null);
     await sync.syncSource(primary.id); // its list as a backup
     assert.equal((await engine._routeFor(row())).candidates[0].url, `${providerBase}/live/u/p/100.ts`, 'recorded from the old one until it moves');
+    spare = null;
     await sync.syncSource(backup.id);
     assert.deepEqual([row().source_id, row().channel_stable_id], [backup.id, 's9100']);
 });
@@ -501,21 +518,16 @@ test('every guide match is kept in order, and only a programme on now or to come
 
 // ---- the first review of "switch first, delete after"
 
-/** The switch from `primary`, with the backup unable to answer: nothing moves, and the old one leaves the library. */
-async function stuck(primary) {
-    await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
-    await sync.syncSource(primary.id);
-}
-
 test('a third provider with no match put first: the old one is not deleted with the lineup still on it', async () => {
     for (const change of [(b, c, a) => api('PUT', '/api/sources/order', { ids: [c.id, b.id, a.id] }), (b) => api('DELETE', `/api/sources/${b.id}`)]) {
         const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
         const c = await third();
-        await stuck(primary);
+        await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
         assert.deepEqual((await api('GET', `/api/sources/${c.id}/promotion-preview`)).body.kept, ['Main'], 'the question can say so');
         assert.equal((await stopped(() => change(backup, c, primary))).status, 200);
-        assert.equal(promotion.currentPrimary(), c.id);
+        assert.deepEqual(waiting(), [primary.id, c.id]);
         await sync.syncSource(c.id);
+        assert.equal(promotion.currentPrimary(), c.id);
         sync.finishRemovals();
         assert.equal(removal.isRemoving(await db.sources.getById(primary.id)), false);
         assert.deepEqual([stars(primary.id), q('SELECT source_id AS s FROM scheduled_recordings')], [['s100'], [{ s: primary.id }]]);
@@ -544,14 +556,14 @@ test('a booking on a channel missing from the first import keeps the old provide
     assert.deepEqual(removal.waitsFor(primary.id), ['lineup'], 'its star waits too');
     sqlite.getDb().prepare('DELETE FROM favorites').run();
     sync.finishRemovals();
-    assert.equal(await db.sources.getById(primary.id), undefined);
+    await gone(primary.id);
 });
 
 test('a placeholder list first and the real one after: the matched channels are shown', async () => {
     const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
     spare = () => ['#EXTM3U', entry(9900, 'Not available', 'Notice')].join('\n');
     await api('DELETE', `/api/sources/${primary.id}`);
-    await written(backup.id);
+    await tried(backup.id);
     spare = null;
     await sync.syncSource(backup.id);
     assert.deepEqual(listed(backup.id), [{ k: 's9100', h: 0 }, { k: 's9101', h: 0 }, { k: 's9200', h: 1 }]);
@@ -562,17 +574,14 @@ test('a placeholder list first and the real one after: the matched channels are 
 });
 
 test('a lineup that never moved does not replace the one built since on the new primary', async () => {
-    const { primary, backup } = await lineup([['s100', '9100']]);
+    const { primary, backup } = await lineup([]);
     const c = await third();
     await sync.syncSource(c.id);
     link(primary.id, 's100', c.id, '9101');
-    spare = () => ['#EXTM3U', entry(9900, 'New one', 'Other')].join('\n');
-    await api('PUT', '/api/sources/order', { ids: [backup.id, primary.id, c.id] });
-    await written(backup.id);
-    await until('the old one is a backup', () => !sync.isSyncing(primary.id));
-    sqlite.getDb().prepare(`INSERT INTO favorites (user_id, source_id, item_id, item_type, stable_id) VALUES (?, ?, 'pos_0', 'channel', 's9900')`).run(admin.id, backup.id);
-    link(backup.id, 's9900', c.id, '9200');
-    spare = null;
+    await stopped(() => api('PUT', '/api/sources/order', { ids: [backup.id, primary.id, c.id] }));
+    await takesOver(backup, primary);
+    sqlite.getDb().prepare(`INSERT INTO favorites (user_id, source_id, item_id, item_type, stable_id) VALUES (?, ?, 'pos_0', 'channel', 's9200')`).run(admin.id, backup.id);
+    link(backup.id, 's9200', c.id, '9200');
     await stopped(() => api('PUT', '/api/sources/order', { ids: [c.id, backup.id, primary.id] }));
     assert.deepEqual(waiting(), [backup.id, c.id]);
     await sync.syncSource(c.id);
@@ -588,8 +597,8 @@ test('a provider deleted while a failed sync waits to be tried again leaves no s
 });
 
 test('channels that come back later are shown together, not one search of the whole list each', async () => {
-    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
-    spare = () => ['#EXTM3U', entry(9900, 'Not available', 'Notice')].join('\n');
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101'], ['s102', '9200']]);
+    spare = () => ['#EXTM3U', entry(9200, 'Something else', 'Other')].join('\n');
     await api('DELETE', `/api/sources/${primary.id}`);
     await written(backup.id);
     const conn = sqlite.getDb(), real = conn.prepare;
@@ -604,7 +613,7 @@ test('channels that come back later are shown together, not one search of the wh
     };
     spare = null;
     try { await sync.syncSource(backup.id); } finally { conn.prepare = real; }
-    assert.deepEqual(listed(backup.id).filter(r => !r.h).map(r => r.k), ['s9100', 's9101']);
+    assert.deepEqual(listed(backup.id).filter(r => !r.h).map(r => r.k), ['s9100', 's9101', 's9200']);
     assert.equal(searches, 1, 'their one group');
 });
 
@@ -617,13 +626,11 @@ const onScreen = (src) => q(`SELECT p.stable_id AS k FROM playlist_items p WHERE
 async function wasMain() {
     const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
     await stopped(() => api('PUT', '/api/sources/order', { ids: [backup.id, primary.id] }));
-    await sync.syncSource(primary.id);
-    await sync.syncSource(backup.id);
+    await takesOver(backup, primary);
     assert.deepEqual(onScreen(backup.id), ['s9100', 's9101']);
     for (const [key, stream] of [['s9100', '100'], ['s9101', '101']]) link(backup.id, key, primary.id, stream);
     await stopped(() => api('PUT', '/api/sources/order', { ids: [primary.id, backup.id] }));
-    await sync.syncSource(backup.id);
-    await sync.syncSource(primary.id);
+    await takesOver(primary, backup);
     for (const [key, stream] of [['s100', '9100'], ['s101', '9101']]) link(primary.id, key, backup.id, stream);
     const { visibility, shown } = promotion.preview(backup.id);
     assert.deepEqual([stars(primary.id), visibility, shown.carried], [['s100'], 'own', 2]);
@@ -667,15 +674,16 @@ test('a matched channel that comes in a hidden group opens it, and the rest of t
     assert.deepEqual(onScreen(backup.id), ['s9100', 's9101'], 'and stays so');
 });
 
-test('an older version that moved the lineup itself: coming forward does not delete the old provider', async () => {
+test('an older version that changed the primary itself: coming forward does not delete the old provider', async () => {
     const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
     await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
     assert.equal(removal.isRemoving(await db.sources.getById(primary.id)), true);
-    sqlite.getDb().prepare('DELETE FROM provider_promotions').run(); // all that it does with a plan it has used
+    await db.sources.update(primary.id, { role: 'backup', priority: 1 });
+    await db.sources.update(backup.id, { role: 'primary', priority: null });
     sync.finishRemovals();
     const kept = await db.sources.getById(primary.id);
     assert.ok(kept, 'the bookings it left behind can still record');
-    assert.equal(removal.isRemoving(kept), false);
+    assert.deepEqual([removal.isRemoving(kept), waiting()], [false, null]);
 });
 
 test('a star whose channel is missing from the first import keeps the old provider, also when another is put first', async () => {
@@ -688,25 +696,12 @@ test('a star whose channel is missing from the first import keeps the old provid
     sync.finishRemovals();
     assert.deepEqual(removal.waitsFor(primary.id), ['lineup']);
     await stopped(() => api('PUT', '/api/sources/order', { ids: [c.id, backup.id, primary.id] }));
+    await takesOver(c, backup);
     sync.finishRemovals();
     assert.equal(removal.isRemoving(await db.sources.getById(primary.id)), false);
     assert.deepEqual(stars(primary.id), ['s100']);
 });
 
-test('the old primary put back first keeps its own channel numbers', async () => {
-    const { primary, backup } = await lineup([['s100', '9100']]);
-    const own = number(primary.id, 's100');
-    spare = () => ['#EXTM3U', entry(9900, 'New one', 'Other')].join('\n');
-    await stopped(() => api('PUT', '/api/sources/order', { ids: [backup.id, primary.id] }));
-    await sync.syncSource(primary.id);
-    await sync.syncSource(backup.id);
-    sqlite.getDb().prepare('INSERT OR REPLACE INTO channel_numbers (source_id, channel_key, number, last_seen) VALUES (?, ?, 777, ?)').run(backup.id, 's9900', Date.now());
-    link(backup.id, 's9900', primary.id, '100');
-    assert.deepEqual(promotion.preview(primary.id).numbers, { total: 0, carried: 0 });
-    await stopped(() => api('PUT', '/api/sources/order', { ids: [primary.id, backup.id] }));
-    await sync.syncSource(primary.id);
-    assert.equal(number(primary.id, 's100'), own);
-});
 
 test('a channel that moves after its provider was deleted brings its guide match, and one that never does leaves none', async () => {
     const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
@@ -759,6 +754,7 @@ test('a former primary with no match, or one, shows all it did before when its r
 
 test('the old primary put back before anything moved shows all its channels, also after a short list', async () => {
     const { primary, backup } = await lineup([['s100', '9100']]);
+    const own = number(primary.id, 's100');
     const real = playlists['/p.m3u'];
     await stopped(() => api('PUT', '/api/sources/order', { ids: [backup.id, primary.id] }));
     await sync.syncSource(primary.id);
@@ -769,6 +765,7 @@ test('the old primary put back before anything moved shows all its channels, als
     } finally { playlists['/p.m3u'] = real; }
     await sync.syncSource(primary.id);
     assert.deepEqual(onScreen(primary.id), ['s100', 's101', 's102']);
+    assert.equal(number(primary.id, 's100'), own);
 });
 
 test('hiding or showing something while the list is short keeps what is recorded of the rest', async () => {
@@ -805,6 +802,7 @@ test('what a provider waits for is read quickly with many matches and stars', { 
     const { primary, backup } = await lineup([]);
     const d = sqlite.getDb();
     await stopped(() => api('PUT', '/api/sources/order', { ids: [backup.id, primary.id] }));
+    await takesOver(backup, primary);
     d.transaction(() => {
         for (let i = 0; i < 1200; i++) {
             d.prepare('INSERT INTO lineup_left (to_source_id, from_source_id, old_key, new_key, show, created_at) VALUES (?, ?, ?, ?, 1, ?)').run(backup.id, primary.id, `x${i}`, `y${i}`, Date.now());
@@ -831,8 +829,7 @@ test('nothing matched and a short first list: the real list is shown all the sam
 test('a former primary that hid nothing shows all its channels when it is put back', async () => {
     const { primary, backup } = await lineup([['s100', '9100']]);
     await stopped(() => api('PUT', '/api/sources/order', { ids: [backup.id, primary.id] }));
-    await sync.syncSource(primary.id);
-    await sync.syncSource(backup.id);
+    await takesOver(backup, primary);
     assert.deepEqual(onScreen(backup.id), ['s9100']);
     link(backup.id, 's9100', primary.id, '100');
     assert.equal(promotion.preview(primary.id).visibility, 'own');
@@ -842,11 +839,10 @@ test('a former primary that hid nothing shows all its channels when it is put ba
     assert.deepEqual(stars(primary.id), ['s100']);
 });
 
-test('a provider that only ever gave a placeholder as the primary has no lineup of its own', async () => {
+test('a provider that never took over, its list a placeholder, has no lineup of its own', async () => {
     const { primary, backup } = await lineup([['s100', '9100']]);
     spare = list(NOTICE);
     await stopped(() => api('PUT', '/api/sources/order', { ids: [backup.id, primary.id] }));
-    await sync.syncSource(primary.id);
     await sync.syncSource(backup.id);
     await stopped(() => api('PUT', '/api/sources/order', { ids: [primary.id, backup.id] }));
     await sync.syncSource(primary.id);
@@ -896,4 +892,234 @@ test('a star that finds its place taken when its channel comes later keeps the f
     spare = null;
     await sync.syncSource(backup.id);
     assert.deepEqual(q('SELECT user_id AS u, created_at AS at FROM lineup_left'), [{ u: admin.id, at: then }]);
+});
+
+// ---- Codex's review of "switch first, delete after": the channels come in first now
+
+test('a backup that was never read is matched before it takes over: with no match known yet, the old one does not just go', async () => {
+    const real = { ...playlists }, d = sqlite.getDb();
+    const named = (id, name, tvg) => entry(id, name, 'Sport').replace('tvg-id=""', `tvg-id="${tvg}"`);
+    playlists['/p.m3u'] = list(named(100, 'Fox Footy', 'FoxFooty.au'), named(101, 'Sky News', 'SkyNews.au'));
+    playlists['/b.m3u'] = list(named(9200, 'Something else', 'Else.uk'), named(9100, 'Fox Footy', 'FoxFooty.au'), named(9101, 'Sky News', 'SkyNews.au'));
+    const { primary, backup } = await lineup([]);
+    for (const t of ['backup_channels', 'channel_links']) d.prepare(`DELETE FROM ${t} WHERE ${t === 'channel_links' ? 'backup_source_id' : 'source_id'} = ?`).run(backup.id);
+    const slow = holding('/b.m3u');
+    try {
+        await api('DELETE', `/api/sources/${primary.id}`);
+        await slow.reached;
+        sync.finishRemovals();
+        assert.ok(await db.sources.getById(primary.id), 'not before the new one has any channel');
+        assert.equal(promotion.currentPrimary(), primary.id);
+        slow.release();
+        await gone(primary.id);
+    } finally { Object.assign(playlists, real); }
+    assert.deepEqual([onScreen(backup.id), stars(backup.id), q('SELECT source_id AS s FROM recording_rules')], [['s9100', 's9101'], ['s9100'], [{ s: backup.id }]]);
+});
+
+test('until the new channels are in, the old primary shows and an older version finds nothing to act on', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const d = sqlite.getDb();
+    const rolesOf = () => q(`SELECT id, json_extract(data, '$.role') AS role, json_extract(data, '$.removing') AS removing FROM app_sources ORDER BY id`);
+    const before = rolesOf();
+    await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
+    assert.deepEqual([rolesOf().map(r => [r.role || 'primary', r.removing]), q('SELECT * FROM provider_promotions')], [before.map(r => [r.role || 'primary', null]), []]);
+    // Its rows as they are written, before it is the primary: on no list, and not numbered.
+    d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id) VALUES (?, ?, 'pos_1', 'live', 'First', 'Intl', 0, 1, 's9100')`).run(`${backup.id}:pos_1`, backup.id);
+    load('services/channelNumbers.mts').refreshChannelNumbers();
+    assert.deepEqual([onScreen(primary.id), onScreen(backup.id)], [['s100', 's101', 's102'], []]);
+    assert.equal(number(backup.id, 's9100'), undefined);
+});
+
+test('the old guide and channels stay until the new ones are in, and longer when the new guide cannot be read', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` });
+    await sync.syncSource(primary.id);
+    const guide = (id) => q('SELECT COUNT(*) AS n FROM epg_live WHERE source_id = ?', id)[0].n;
+    assert.ok(guide(primary.id));
+    await db.sources.update(backup.id, { epgUrl: `${providerBase}/none.xml` });
+    const slow = holding('/b.m3u');
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await slow.reached;
+    assert.deepEqual([guide(primary.id) > 0, onScreen(primary.id).length], [true, 3]);
+    slow.release();
+    await until('it is the primary', () => promotion.currentPrimary() === backup.id && !sync.isSyncingAny());
+    sync.finishRemovals();
+    assert.deepEqual([removal.waitsFor(primary.id), guide(primary.id) > 0], [['guide'], true]);
+    await db.sources.update(backup.id, { epgUrl: `${providerBase}/b.xml` });
+    await sync.syncSource(backup.id);
+    await gone(primary.id);
+    assert.ok(guide(backup.id));
+});
+
+test('a provider that cannot take over within 30 days is given up, and the old one is kept', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    spare = list(NOTICE);
+    await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
+    await sync.syncSource(backup.id);
+    const since = Date.now() - 31 * 24 * 3600e3;
+    sqlite.getDb().prepare('UPDATE provider_switch SET created_at = ?').run(since);
+    const cards = async () => (await api('GET', '/api/sources/providers')).body.map(p => [p.role, p.removing, p.takingOver]);
+    assert.deepEqual(await cards(), [['primary', undefined, undefined], ['backup', undefined, 'failed']]);
+    spare = null;
+    await sync.syncSource(backup.id);
+    sync.finishRemovals();
+    assert.deepEqual([promotion.currentPrimary(), stars(primary.id)], [primary.id, ['s100']], 'not any more, unless asked for again');
+    await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
+    assert.deepEqual(await cards(), [['primary', ['primary'], undefined], ['backup', undefined, 'waiting']]);
+    await sync.syncSource(backup.id);
+    await gone(primary.id);
+});
+
+const bookings = () => q('SELECT source_id AS s, channel_stable_id AS k, title, status, rule_id AS rule, created_by AS who, pre_buffer_min AS pre, post_buffer_min AS post FROM scheduled_recordings ORDER BY id');
+
+test('an airing set to record on both providers is one booking after the move, and a viewer\'s own stays theirs', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const d = sqlite.getDb();
+    const [{ start, end, id }] = q('SELECT id, program_start AS start, program_end AS end FROM scheduled_recordings');
+    d.prepare('UPDATE scheduled_recordings SET created_by = ?, pre_buffer_min = 1, post_buffer_min = 20').run(admin.id);
+    d.prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (41, ?, ?, 1)').run('ep:a booking|1', id);
+    const add = d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, status, created_at, rule_id, pre_buffer_min, post_buffer_min)
+        VALUES (?, ?, 'pos_1', 's9100', 'First', ?, ?, 'scheduled', 1, 42, 5, 5)`);
+    const twin = add.run('A BOOKING ', backup.id, start + 5 * 60e3, end).lastInsertRowid;
+    add.run('Another', backup.id, start + 5 * 60e3, end);
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await gone(primary.id);
+    assert.deepEqual(bookings(), [
+        { s: backup.id, k: 's9100', title: 'A BOOKING ', status: 'scheduled', rule: null, who: admin.id, pre: 5, post: 20 },
+        { s: backup.id, k: 's9100', title: 'Another', status: 'scheduled', rule: 42, who: null, pre: 5, post: 5 }
+    ]);
+    assert.deepEqual(q('SELECT schedule_id AS id FROM recording_rule_hits WHERE rule_id = 41'), [{ id: twin }]);
+});
+
+test('what a series rule booked is not booked again after the move: cancelled by hand, or recording already', async () => {
+    for (const status of ['cancelled', 'recording']) {
+        const { primary, backup } = await lineup([['s101', '9101']]);
+        const rules = load('services/recordingRules.mts'), d = sqlite.getDb();
+        d.prepare('DELETE FROM scheduled_recordings').run();
+        d.prepare(`UPDATE recording_rules SET match = 'Up next'`).run();
+        await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` });
+        await sync.syncSource(primary.id);
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual(bookings().map(b => [b.s, b.title]), [[primary.id, 'Up next']]);
+        d.prepare('UPDATE scheduled_recordings SET status = ?').run(status);
+        await api('DELETE', `/api/sources/${primary.id}`);
+        await until('it has moved', () => promotion.currentPrimary() === backup.id && !sync.isSyncingAny());
+        await rules.evaluate({ fresh: true });
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual(bookings().map(b => [b.title, b.status]), [['Up next', status]]);
+        d.prepare('DELETE FROM scheduled_recordings').run();
+        d.prepare('DELETE FROM recording_rule_hits').run();
+        sync.finishRemovals();
+        for (const s of await db.sources.getAll()) removal.remove(s.id);
+        for (const t of ['favorites', 'recording_rules', 'channel_links', 'lineup_left']) d.prepare(`DELETE FROM ${t}`).run();
+    }
+});
+
+test('a provider that a running recording would go on with is not deleted under it; deleted at once, the recording keeps its own channel', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const c = await third();
+    await sync.syncSource(c.id);
+    const d = sqlite.getDb(), { followMove } = promotion;
+    d.prepare(`UPDATE scheduled_recordings SET status = 'recording'`).run();
+    const goesOn = () => { const s = followMove(q('SELECT * FROM scheduled_recordings')[0]); return [s.source_id, s.channel_stable_id]; };
+    await stopped(() => api('PUT', '/api/sources/order', { ids: [backup.id, c.id, primary.id] }));
+    await takesOver(backup, primary);
+    assert.deepEqual(goesOn(), [backup.id, 's9100']);
+    await stopped(() => api('DELETE', `/api/sources/${backup.id}`)); // no channel of it is matched on the next one
+    await takesOver(c, backup);
+    sync.finishRemovals();
+    assert.deepEqual(removal.waitsFor(backup.id), ['recording']);
+    assert.ok(await db.sources.getById(backup.id));
+    await db.sources.update(backup.id, { name: 'Kept' }); // a plain backup now
+    assert.deepEqual((await api('DELETE', `/api/sources/${backup.id}`)).body, { success: true, removing: true });
+    await api('DELETE', `/api/sources/${backup.id}?now=1`);
+    assert.deepEqual([goesOn(), q('SELECT * FROM recording_moves')], [[primary.id, 's100'], []]);
+});
+
+test('a former primary: a channel hidden in one group and shown in another keeps both, whatever its first lists lack', () => {
+    const hidden = load('services/hiddenChannels.mts'), d = sqlite.getDb(), src = 77;
+    hidden.ensure(d);
+    const flags = () => Object.fromEntries(q('SELECT category_id AS c, name, is_hidden AS h FROM playlist_items WHERE source_id = ?', src).map(r => [`${r.c}/${r.name}`, r.h]));
+    const show = (group, name, h) => d.prepare('UPDATE playlist_items SET is_hidden = ? WHERE source_id = ? AND category_id = ? AND name = ?').run(h, src, group, name);
+    /** A sync's list: every row written shown, then the record applied. */
+    const reads = (...rows) => {
+        d.prepare('DELETE FROM playlist_items WHERE source_id = ?').run(src);
+        rows.forEach(([group, name], i) => d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id) VALUES (?, ?, ?, 'live', ?, ?, 0, ?, ?)`).run(`${src}:pos_${i}`, src, `pos_${i}`, name, group, i, `s${name}`));
+        hidden.after(d, src, null);
+    };
+    const whole = [['X', 'one'], ['Y', 'one'], ['X', 'two'], ['Y', 'three']];
+    for (const [short, byHand] of [
+        [[['Y', 'one'], ['X', 'two'], ['Y', 'three']], null], // its copy in X is missing
+        [[['Y', 'one'], ['Y', 'three']], null], // all of X is
+        [[['Y', 'one'], ['Y', 'three']], 'one'] // and it is shown by hand meanwhile
+    ]) {
+        d.prepare('DELETE FROM hidden_channels').run();
+        reads(...whole);
+        show('X', 'one', 1);
+        hidden.capture(d, src);
+        hidden.restore(d, src);
+        reads(...short);
+        if (byHand) {
+            show('Y', byHand, 0);
+            hidden.capture(d, src);
+            reads(...short);
+            assert.equal(flags()['Y/one'], 0, 'it stays as it was put');
+        }
+        show('Y', 'three', 1); // something else is hidden: the record is written anew
+        hidden.capture(d, src);
+        reads(...whole);
+        assert.deepEqual(flags(), { 'X/one': 1, 'Y/one': 0, 'X/two': 0, 'Y/three': 1 });
+    }
+    hidden.restore(d, src, false);
+});
+
+test('the record of what is hidden is saved with the move, or nothing moves', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const d = sqlite.getDb();
+    await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
+    d.exec(`CREATE TRIGGER full BEFORE INSERT ON hidden_channels BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    const realError = console.error; console.error = () => {};
+    try { await sync.syncSource(backup.id); } finally { console.error = realError; d.exec('DROP TRIGGER full'); }
+    assert.deepEqual([promotion.currentPrimary(), stars(primary.id), onScreen(primary.id).length], [primary.id, ['s100'], 3]);
+    await sync.syncSource(backup.id);
+    assert.deepEqual([stars(backup.id), onScreen(backup.id)], [['s9100'], ['s9100']]);
+    await sync.syncSource(backup.id);
+    assert.deepEqual(onScreen(backup.id), ['s9100'], 'and stays so');
+});
+
+test('an older version finds the guide match a series rule needs, and a choice made there counts', async () => {
+    /** What 4.3.1 and before read: the mapping, else the playlist's own id. */
+    const older = (src, key) => q('SELECT tvg_id AS t FROM epg_mappings WHERE source_id = ? AND channel_key = ?', src, key)[0]?.t;
+    const d = sqlite.getDb();
+    const moved = async () => {
+        const { primary, backup } = await lineup([['s101', '9101']]);
+        await api('DELETE', `/api/sources/${primary.id}`);
+        await gone(primary.id);
+        await until('no sync runs', () => !sync.isSyncingAny());
+        return backup.id;
+    };
+    let id = await moved();
+    assert.equal(older(id, 's9101'), 'B.uk');
+    assert.deepEqual(epgMapping.listMappings().map(m => m.tvgId), ['B.uk'], 'one match, not two');
+    // Its own guide id works from now on: an older version must use that.
+    spare = withOwnId; guideIds = ['B.uk', 'Second.uk'];
+    await sync.syncSource(id);
+    assert.deepEqual([older(id, 's9101'), guideOf(id, 's9101')], [undefined, 'Second.uk']);
+    guideIds = ['B.uk'];
+    await sync.syncSource(id);
+    assert.deepEqual([older(id, 's9101'), guideOf(id, 's9101')], ['B.uk', 'B.uk']);
+    // Cleared on the older version, then this one again.
+    d.prepare('DELETE FROM epg_mappings WHERE source_id = ? AND channel_key = ?').run(id, 's9101');
+    epgMapping.reset(); epgMapping.mirror();
+    assert.deepEqual([older(id, 's9101'), guideOf(id, 's9101')], [undefined, 'Second.uk']);
+    // Set there: as 4.3.1 writes it, over the row that is there.
+    removal.remove(id);
+    for (const t of ['favorites', 'recording_rules', 'scheduled_recordings', 'lineup_left', 'channel_links']) d.prepare(`DELETE FROM ${t}`).run();
+    spare = null;
+    id = await moved();
+    d.prepare(`INSERT INTO epg_mappings (source_id, channel_key, tvg_id, updated_at) VALUES (?, 's9101', 'Mine.uk', ?)
+        ON CONFLICT(source_id, channel_key) DO UPDATE SET tvg_id = excluded.tvg_id, updated_at = excluded.updated_at, batch = NULL`).run(id, Date.now() + 5);
+    epgMapping.reset(); epgMapping.mirror();
+    await sync.syncSource(id);
+    assert.deepEqual([older(id, 's9101'), guideOf(id, 's9101'), q('SELECT * FROM epg_inherited')], ['Mine.uk', 'Mine.uk', []]);
 });
