@@ -27,5 +27,9 @@ for i,o in enumerate(L.items):
         body=line if '}' in line else o['s'][m.end():q]
         fs=set(re.findall(r'\b(?:let|var) (\w+)',body))
         if any(x!=t[i] and ls and ls<=fs for x,ls in calls): inits.add(m[3])
+# the Top Shelf file is not one of layout's items
+ts=G.strip(open(root+'/PigKit/Sources/PigShared/TopShelfSnapshot.swift').read())
+for m in re.finditer(r'struct (\w+)',ts):
+    if any(re.search(r'\b'+m[1]+r'\(',c) for c in code.values()): inits.add(m[1])
 json.dump(spec,open('/tmp/split/spec.json','w')); json.dump(sorted(inits),open('/tmp/split/inits.json','w'))
 print(len(spec),'files',sum(v is None for v in spec.values()),'whole',len(inits),'inits')
