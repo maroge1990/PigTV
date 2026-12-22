@@ -150,7 +150,8 @@ The `channelNumbers` flag is always sent (its off switch went in 0204).
 - Queries bound `start_time > from − 24 h`.
 - **The guide's order is kept in memory** (0888, #361, `guideIndex.mts`): id, sort key, name and category of every visible
   channel in guide order, built on the first page of a guide version (`currentGuideVersion()`) and database handle; `total`
-  and each page's ids come from it, then only the page's rows are read. Keyed also by the **lineup revision** (0894,
+  and each page's ids come from it, then only the page's rows are read. `/channels` pages from it too, except a search
+  (#481: the web asks for every page of that list at once). Keyed also by the **lineup revision** (0894,
   `libraryRev.bumpLineupRev`, in memory): every committed write to playlist rows, categories' visibility or sibling links
   moves it (each sync batch, purge, hidden-channel pass, promotion, link write; every `library_rev` bump), so a sync that
   yields between batches, or fails after some, never leaves the index behind. Backstop: a page row no longer there,
