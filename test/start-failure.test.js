@@ -287,6 +287,7 @@ async function gpuSession({ afterMs, says, then }) {
             ? `setTimeout(() => { process.stderr.write(${JSON.stringify(says + '\n')}); process.exitCode = 1; }, ${afterMs});`
             : then];
     };
+    s.attempts = () => attempts;
     return s;
 }
 
@@ -298,9 +299,30 @@ test('the software-decode retry gets its full time: the wait moves by what the f
 });
 
 test('what the failed hardware attempt printed is not taken for the retry\'s own failure', async () => {
-    const s = await gpuSession({ afterMs: 0, says: `Error opening input files: Server returned ${NOT_FOUND}`, then: 'process.exitCode = 1;' });
+    // A driver's own words, which read like a network error.
+    const s = await gpuSession({ afterMs: 0, says: 'Device creation failed: -5. Input/output error', then: 'process.exitCode = 1;' });
     await captureLogs(async () => { await s.start(); await s.waitForPlaylist(10000); });
+    assert.equal(s.attempts(), 2, 'it was still tried in software');
     assert.equal(s.hasFailed(), true);
-    assert.equal(transcodeSession.classifyInputFailure(s.stderrTail), null, 'the retry said nothing about the provider');
+    assert.equal(transcodeSession.providerFailureIn(s.stderrTail), false, 'the retry said nothing about the provider');
+    await transcodeSession.removeSession(s.id);
+});
+
+test('a provider\'s 404 is the start\'s answer: no software-decode retry hides it', async () => {
+    const s = await gpuSession({ afterMs: 0, says: `Error opening input files: Server returned ${NOT_FOUND}`, then: PRODUCES });
+    const { result: ready } = await captureLogs(async () => { await s.start(); return s.waitForPlaylist(10000); });
+    assert.equal(ready, false);
+    assert.equal(s.attempts(), 1, 'not started again');
+    assert.match(s.failureReason(), /HTTP 404/);
+    assert.equal(transcodeSession.providerFailureIn(s.stderrTail), true, 'so the resolve tries the next provider');
+    await transcodeSession.removeSession(s.id);
+});
+
+test('a refused connection on a hardware start waits for the provider, and keeps the hardware decode', async () => {
+    const s = await gpuSession({ afterMs: 0, says: `Error opening input files: Server returned ${FORBIDDEN}`, then: PRODUCES });
+    const { result: ready, lines } = await captureLogs(async () => { await s.start(); return s.waitForPlaylist(10000); });
+    assert.equal(ready, true);
+    assert.ok(lines.some(l => /Provider refused the connection; retry 1 of 2/.test(l)));
+    assert.notEqual(s.options.vaapiHwDecode, false);
     await transcodeSession.removeSession(s.id);
 });

@@ -537,7 +537,11 @@ class TranscodeSession extends EventEmitter {
             // got 404s from a restart that could not help.
             const diedEarly = (Date.now() - this.startTime) < 10000;
             const couldBeHwDecode = this._usedVaapiDecode === true && !this.timings.playlistReady;
-            if (!requested && diedEarly && couldBeHwDecode && !this._triedSwDecode) {
+            // Nor when the provider plainly refused the stream (an HTTP error, a refused connection, the shared feed lost
+            // for its sake): that is the start's answer, for the retry below or the next provider. Only that: a driver's own
+            // failure says "Input/output error" too, which providerFailureIn takes for the network's.
+            const providerRefused = !!classifyInputFailure(this.stderrTail) || this.feedLost?.providerReason === true;
+            if (!requested && diedEarly && couldBeHwDecode && !providerRefused && !this._triedSwDecode) {
                 this._triedSwDecode = true;
                 this.options.vaapiHwDecode = false;
                 // As the retries below: the wait for the first segment moves by the time this attempt used,
