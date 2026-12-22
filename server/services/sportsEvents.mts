@@ -1074,7 +1074,7 @@ function afterGuide(then: () => void): void {
             if (onListed !== mine) return;
             guideListed();
             if (onListed === mine && tries === 0) then();
-        });
+        }).catch((err: Error) => console.warn('[Sport] The list from the new guide was not looked at:', err.message));
         mine.timer = setTimeout(() => {
             if (onListed !== mine) return;
             if (tries + 1 < RETRY_LIST_MS.length) return attempt(tries + 1);

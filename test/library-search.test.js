@@ -211,12 +211,11 @@ test('#458: with no fixtures read, or fixtures off, a listing alone is a game', 
 test('#458: a game called off is no game, whichever store heard it last', async () => {
     const d = sqlite.getDb(), store = load('services/sportsDashboard.mts').store(), g = store.game('espn:basketball/nba:1'), season = load('services/seasonStore.mts');
     const say = (name) => { const events = [{ id: '1', date: new Date(g.start).toISOString(), competitions: [{ id: '1', status: { type: { name } } }] }]; season.save({ league: 'NBA', source: 'basketball/nba', dates: '2026' }, { events }, [], NOW, store.nextRead()); };
-    d.prepare("INSERT INTO sport_season_games (id, league, source, dates, start, settled, state, data, asked) VALUES (?, 'NBA', 'basketball/nba', '2026', ?, 1, 'scheduled', ?, 0)").run(g.id, g.start, JSON.stringify({ title: g.title, competitors: g.competitors }));
     store.ingestBatch([{ game: { ...g, snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } }, observedAt: NOW, asked: store.nextRead() }]);
     assert.equal((await search('lakers')).events.length, 1);
     say('STATUS_POSTPONED');
     assert.deepEqual((await search('lakers')).events, []);
-    d.prepare('DELETE FROM sport_season_games').run();
+    d.prepare('DELETE FROM sport_games').run();
 });
 
 test('#57: channels by name in guide order, once each; % and _ are literal', async () => {

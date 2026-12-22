@@ -1,85 +1,191 @@
 /**
  * #458 (Mark, 22 Dec 2026: "ESPN should initiate when a game is, and who is playing"): what the official fixtures say of a
- * game. They are kept twice: the score collector's catalogue (three days, read often, with the state of play) and the
- * season store (every game to come, read daily). Everything that decides about a game (a recording rule, the recorder's
- * start, Search, the Guide's live marks) asks here, so no two parts go by different answers (Codex on 4.4.0, round 2).
- * Score cards and pages read the collector alone: they show scores.
+ * game, in one table (`sport_games`), a row per ESPN id. Both readers write it, by take() alone: the score collector (the
+ * next days, read often) and the season store (every game to come, read daily). Everything that decides about a game (a
+ * recording rule, the recorder's start, Search, the Guide's live marks) reads it here, so no two parts go by different
+ * answers (Codex on 4.4.0, rounds 2 and 3). Score cards and pages read the collector's catalogue: they show scores.
  *
- * Of a game both hold, the one asked for last (by the requests' own count, not the clock) says when it is, who plays and
- * whether it is off. Being played or over is the collector's word: a season answer undoes it only with a later start
- * (abandoned, and given a new date). A state nobody could read changes nothing, and neither does a game missing from an
- * answer. A game is its ESPN id: two ids are two games, even of the same sides on one day.
+ * A row holds three facts, each with the number of the request it came from (nextRead: a count, not the clock): when the
+ * game is and whether that is settled, its state, and who plays. An answer changes a fact only with a higher number, so the
+ * order answers arrive or are looked at in does not matter. A fact an answer cannot give (a postponed game with no date, a
+ * state nobody could read) leaves the row's own, and so does a game missing from an answer: rows go by age only. A game is
+ * its ESPN id: two ids are two games, even of the same sides on one day.
  */
 import * as sqlite from '../db/sqlite.mts';
-import * as sportsDashboard from './sportsDashboard.mts';
-import * as seasonStore from './seasonStore.mts';
-import type { CatalogGame } from './sportsDashboardStore.mts';
-import type { SeasonRow } from './seasonStore.mts';
+import type { Db } from '../db/types.mts';
+import type { Competitor, FeedGame, GameMeta } from './sportsDashboardStore.mts';
 
-const HOUR = 3600e3;
-/** How far ahead the collector itself reads often: past it, only the season says whether a game's time is set. */
+const HOUR = 3600e3, DAY = 24 * HOUR;
+/** The collector reads this far ahead often: a start inside it that ESPN does not flag is settled. */
 const OFTEN_MS = 72 * HOUR;
-/** A game this long under way is still among the games ahead. */
-const BACK_MS = 12 * HOUR;
+/** A game goes this long after its start, and one never dated this long after it was last heard of. */
+const KEEP_MS = 8 * DAY, UNDATED_KEEP_MS = 60 * DAY;
+/** A change to a game this near is told at once, and raises the revision: as far ahead as a recording rule and the event list look. */
+const NEAR_MS = 8 * DAY;
+/** A start moved by less is the same start. */
+const SAME_MS = 60e3;
 
-/** `startKnown` false: listed, but its time (or a side) is not settled: nothing new is booked from it. */
-export interface OfficialGame extends Omit<CatalogGame, 'finishedAt' | 'observedAt'> { state: string; startKnown: boolean }
+/** `startKnown` false: listed, but its time (or a side) is not settled: nothing new is booked from it. `was`: the settled start it had before this one. */
+export interface OfficialGame extends GameMeta { state: string; startKnown: boolean; was: number | null }
+/** What one answer says of a game. `asked`: its request's number; `settled` undefined: it cannot tell (the row's own holds while the start does). */
+export interface Fact { id: string; league: string; asked: number; start?: number; settled?: boolean | undefined; state?: string | undefined; data?: string }
+/** What changed: `on`: a game known before is on again, or has another start, or sides; `off`: one is off now; `appeared`: ids not known before. */
+export interface News { on: boolean; off: boolean; appeared: string[] }
+interface Row {
+    id: string; league: string; start: number | null; settled: number; was: number | null; start_asked: number;
+    state: string; state_asked: number; data: string | null; data_asked: number; seen_at: number;
+}
 
 const isOff = (state: string | null | undefined): boolean => state === 'postponed' || state === 'cancelled';
-const toCome = (state: string): boolean => isOff(state) || state === 'scheduled' || state === 'unknown';
+const isPlayed = (state: string): boolean => !isOff(state) && state !== 'scheduled' && state !== 'unknown';
 
-const UNKNOWN = { state: 'unknown', asked: 0 };
-function decide(c: CatalogGame | null, { state: played, asked }: typeof UNKNOWN, s: SeasonRow | null | undefined, now: number): OfficialGame {
-    const season = (): Pick<OfficialGame, 'title' | 'competitors'> => JSON.parse(s!.data);
-    if (!c) return { ...season(), id: s!.id, league: s!.league, start: s!.start, state: s!.state, startKnown: Boolean(s!.settled) };
-    const { observedAt: _, finishedAt: __, ...game } = c;
-    if (!s) return { ...game, state: played, startKnown: true };
-    const newer = s.asked > asked;
-    if (!toCome(played) && !(newer && s.start > c.start)) return { ...game, state: played, startKnown: true };
-    const [state, other] = newer ? [s.state, toCome(played) ? played : 'unknown'] : [played, s.state];
-    // a team's schedule can bring the collector a game weeks ahead, its time not set
-    const open = !s.settled && s.start === c.start && c.start > now + OFTEN_MS;
-    return { ...game, ...(newer ? season() : {}), start: newer ? s.start : c.start, state: state === 'unknown' ? other : state,
-        startKnown: newer ? Boolean(s.settled) || (s.start === c.start && !open) : !open };
-}
-
-/** One game by its id, or null when neither store has it. */
-function game(id: string | null | undefined, now = Date.now()): OfficialGame | null {
-    if (!id) return null;
-    const store = sportsDashboard.store(), c = store.game(id), s = seasonStore.rowsOf([id])[0];
-    return c || s ? decide(c, store.facts(id).get(id) || UNKNOWN, s, now) : null;
-}
-
-/** What the fixtures last said of a game's state; null when they do not have it (or cannot be read). */
-function stateOf(id: string | null | undefined): string | null {
-    try { return game(id)?.state ?? null; } catch { return null; }
+const ready = new WeakSet<Db>();
+function getDb(): Db {
+    const db = sqlite.getDb();
+    if (!ready.has(db)) prepare(db);
+    return db;
 }
 
 /**
- * The games of both, from half a day back to `aheadMs` ahead (and all else the collector holds): what a guide listing is
- * joined to. One that is off is among them, so its listing is not taken for a game nobody knows; one whose time is not
- * settled only with `open`.
+ * The tables, and the games the collector's catalogue has that they lack (an upgrade: as the oldest word) or has heard of
+ * since (an older build ran on this database: as the newest).
+ */
+function prepare(db: Db): void {
+    db.exec(`CREATE TABLE IF NOT EXISTS sport_counters (name TEXT PRIMARY KEY, n INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS sport_games (
+            id TEXT PRIMARY KEY, league TEXT NOT NULL,
+            start INTEGER, settled INTEGER NOT NULL, was INTEGER, start_asked INTEGER NOT NULL,
+            state TEXT NOT NULL, state_asked INTEGER NOT NULL,
+            data TEXT, data_asked INTEGER NOT NULL, seen_at INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS sport_games_start ON sport_games(start);`);
+    ready.add(db);
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sports_dashboard_catalog'").get()) return;
+    const missing = db.prepare<[], { data: string; observed_at: number; state: string | null; held: number }>(`SELECT c.data, c.observed_at, g.id IS NOT NULL AS held,
+            (SELECT json_extract(h.data, '$.state') FROM sports_score_history h WHERE h.game_id = c.id ORDER BY h.observed_at DESC LIMIT 1) AS state
+        FROM sports_dashboard_catalog c LEFT JOIN sport_games g ON g.id = c.id WHERE g.start IS NULL OR c.observed_at > g.seen_at`).all();
+    if (!missing.length) return;
+    const later = missing.some(m => m.held) ? nextRead(db) : 0;
+    db.transaction(() => {
+        for (const m of missing) {
+            const game = JSON.parse(m.data) as GameMeta;
+            take(db, [factOf({ ...game, snapshot: { state: m.state || 'unknown' } } as FeedGame, m.held ? later : 0, game.start <= m.observed_at + OFTEN_MS)], m.observed_at);
+        }
+    })();
+}
+
+/** One more on a stored counter: 'asked' (nextRead), 'revision' (a game changed). -> its new value */
+function count(db: Db, name: 'asked' | 'revision'): number {
+    return db.prepare<[string], { n: number }>('INSERT INTO sport_counters (name, n) VALUES (?, 1) ON CONFLICT(name) DO UPDATE SET n = n + 1 RETURNING n').get(name)!.n;
+}
+/** The number of a request about to be sent: a later one has a higher number, whatever the clock did meanwhile. */
+const nextRead = (db: Db): number => count(db, 'asked');
+
+/** All an answer says of a game it lists in full. */
+function factOf(game: FeedGame, asked: number, settled?: boolean): Fact {
+    const { end, title, session, circuit, venue, format, stage, players, safePlayers } = game;
+    return { id: game.id, league: game.league, asked, start: game.start, settled, state: game.snapshot.state,
+        data: JSON.stringify({ title, end: end ?? null, competitors: game.competitors.map(({ id, name, aliases, abbreviation, shortName }) => ({ id, name, aliases, abbreviation, shortName })),
+            session, circuit, venue, format, stage, players, safePlayers }) };
+}
+/** The collector's: a start its answer does not flag (`open`: not set) is settled once inside the days it reads often. */
+const cardFact = (game: FeedGame, asked: number, open: boolean, now: number): Fact => factOf(game, asked, open ? false : game.start <= now + OFTEN_MS || undefined);
+
+const sidesOf = (data: string | null): string => (data ? (JSON.parse(data).competitors as Competitor[]).map(c => c.id ?? c.name).join('|') : '');
+
+/**
+ * Write what answers say, each fact only over an older one, in one transaction. The one place a game changes, so the one
+ * place that sees it: the revision goes up, and what is near is told to the listener once it is written (tell()).
+ */
+function take(db: Db, facts: Fact[], now: number): News {
+    return db.transaction((): News => {
+        const news: News = { on: false, off: false, appeared: [] };
+        const held = db.prepare<[string], Row>('SELECT * FROM sport_games WHERE id = ?');
+        const put = db.prepare(`INSERT OR REPLACE INTO sport_games (id, league, start, settled, was, start_asked, state, state_asked, data, data_asked, seen_at)
+            VALUES (@id, @league, @start, @settled, @was, @start_asked, @state, @state_asked, @data, @data_asked, @seen_at)`);
+        let changed = false;
+        for (const f of facts) {
+            const old = held.get(f.id);
+            if (!old && f.start !== undefined && f.start <= now - KEEP_MS) continue; // long over (a season's answer has them all)
+            const row: Row = old ? { ...old } : { id: f.id, league: f.league, start: null, settled: 0, was: null, start_asked: 0, state: 'unknown', state_asked: 0, data: null, data_asked: 0, seen_at: now };
+            let newer = false;
+            if (f.start !== undefined && (row.start === null || f.asked > row.start_asked)) {
+                newer = true;
+                const same = row.start !== null && Math.abs(row.start - f.start) < SAME_MS;
+                if (row.start !== null && !same && row.settled) row.was = row.start;
+                row.settled = Number(f.settled ?? (same ? Boolean(row.settled) : true));
+                row.start = f.start;
+                row.start_asked = f.asked;
+            }
+            // a game played or over is not "to come" again by one answer's word, unless it has a new date (abandoned)
+            const undone = f.state === 'scheduled' && isPlayed(row.state) && !(row.start !== null && (row.start > now || (old && old.start !== null && row.start >= old.start + SAME_MS)));
+            if (f.state && f.state !== 'unknown' && !undone && (row.state === 'unknown' || f.asked > row.state_asked)) { row.state = f.state; row.state_asked = f.asked; newer = true; }
+            if (f.data !== undefined && (row.data === null || f.asked > row.data_asked)) { row.data = f.data; row.data_asked = f.asked; row.league = f.league; newer = true; }
+            if (!newer) continue;
+            row.seen_at = Math.max(now, row.seen_at);
+            put.run(row);
+
+            const whole = row.start !== null && row.data !== null, had = Boolean(old && old.start !== null && old.data !== null);
+            const moved = had && (Math.abs(old!.start! - row.start!) >= SAME_MS || old!.settled !== row.settled);
+            const sides = had && old!.data !== row.data && sidesOf(old!.data) !== sidesOf(row.data);
+            const wasOff = isOff(old?.state), off = isOff(row.state);
+            if (whole && !off && (!had || (old!.state === 'unknown' && row.state !== 'unknown'))) news.appeared.push(row.id);
+            if (Math.min(row.start ?? now, old?.start ?? Infinity) >= now + NEAR_MS) continue;
+            if ((whole && (!had || moved || sides)) || wasOff !== off) changed = true;
+            if (off && old?.state !== row.state) news.off = true;
+            if (!off && (wasOff || (!isPlayed(row.state) && (moved || sides)))) news.on = true;
+        }
+        if (changed) count(db, 'revision');
+        return news;
+    })();
+}
+
+let listener: ((news: News) => void) | null = null;
+/** `heard(news)`, once written: recordingRules acts on it then, not only at the recorder's next look (one listener). */
+function onChange(heard: ((news: News) => void) | null): void { listener = heard; }
+function tell(news: News): void {
+    if (!listener || !(news.on || news.off || news.appeared.length)) return;
+    try { listener(news); } catch (err) { console.warn('[Sports] changed games not passed to the recorder:', (err as Error).message); }
+}
+
+/** Forget what is long over, and (`wanted`) the competitions nobody has needed for two days. Never a game because an answer lacks it. */
+function prune(db: Db, now: number, wanted: Set<string> | null = null): void {
+    db.prepare("DELETE FROM sport_games WHERE (start < ? AND (state NOT IN ('postponed', 'cancelled') OR seen_at < ?)) OR (start IS NULL AND seen_at < ?)").run(now - KEEP_MS, now - DAY, now - UNDATED_KEEP_MS);
+    if (!wanted) return;
+    for (const { league } of db.prepare<[], { league: string }>('SELECT DISTINCT league FROM sport_games').all()) {
+        if (!wanted.has(league)) db.prepare('DELETE FROM sport_games WHERE league = ? AND seen_at < ?').run(league, now - 2 * DAY);
+    }
+}
+/** Cards that turned out not to be their competition's (#212). */
+const forget = (db: Db, ids: string[]): void => { for (const id of ids) db.prepare('DELETE FROM sport_games WHERE id = ?').run(id); };
+
+const gameOf = (r: Row): OfficialGame => ({ ...(JSON.parse(r.data!) as Omit<GameMeta, 'id' | 'league' | 'start'>), id: r.id, league: r.league, start: r.start!, state: r.state, startKnown: r.settled === 1, was: r.was });
+
+/** One game by its id, or null when the fixtures do not have it (or not yet when it is, or who plays). */
+function game(id: string | null | undefined): OfficialGame | null {
+    const row = id ? getDb().prepare<[string], Row>('SELECT * FROM sport_games WHERE id = ? AND start IS NOT NULL AND data IS NOT NULL').get(id) : null;
+    return row ? gameOf(row) : null;
+}
+
+/** What the fixtures last said of a game's state, though nothing else may be known of it; null when they do not have it (or cannot be read). */
+function stateOf(id: string | null | undefined): string | null {
+    if (!id) return null;
+    try { return getDb().prepare<[string], { state: string }>('SELECT state FROM sport_games WHERE id = ?').get(id)?.state ?? null; } catch { return null; }
+}
+
+/**
+ * The games up to `aheadMs` ahead, those of the last days, and any the collector's catalogue holds (a followed team's next
+ * one may be months off): what a guide listing is joined to. One that is off is among them, so its listing is not taken for
+ * a game nobody knows; one whose time is not settled only with `open`.
  */
 function games(now: number, aheadMs: number, { open = false } = {}): OfficialGame[] {
-    const store = sportsDashboard.store(), catalogue = store.catalog(), facts = store.facts();
-    const held = new Set(catalogue.map(g => g.id)), season = new Map(seasonStore.rowsOf([...held]).map(r => [r.id, r]));
-    const out = catalogue.map(g => decide(g, facts.get(g.id) || UNKNOWN, season.get(g.id), now));
-    for (const s of seasonStore.rowsBetween(now - BACK_MS, now + aheadMs)) {
-        if (!held.has(s.id)) out.push(decide(null, UNKNOWN, s, now));
-    }
-    return out.filter(g => open || g.startKnown || isOff(g.state));
+    const db = getDb(), far = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sports_dashboard_catalog'").get() ? ' OR id IN (SELECT id FROM sports_dashboard_catalog)' : '';
+    return db.prepare<[number, number], Row>(`SELECT * FROM sport_games WHERE start > ? AND (start < ?${far}) AND data IS NOT NULL ORDER BY start, id`).all(now - KEEP_MS, now + aheadMs)
+        .map(gameOf).filter(g => open || g.startKnown || isOff(g.state));
 }
 
-/** Another number each time either store has a game, a start or an on/off it had not: a list made from the fixtures is out of date then. */
+/** Another number each time a game of the days the event list covers appears, changes its start or sides, or goes off or on: a list made from the fixtures is out of date then. */
 function revision(): number {
-    try { return sqlite.getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; } // nothing stored yet
+    try { return getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; }
 }
 
-/** `heard({ on, appeared })`, once stored: a game is off, or is on again or at another time (`on`); `appeared`: ids new to the collector. */
-type Heard = (news: { on: boolean; appeared: string[] }) => void;
-function onChange(heard: Heard): void {
-    sportsDashboard.onOff(({ resumed, appeared }) => heard({ on: resumed, appeared }));
-    seasonStore.onChange(() => heard({ on: true, appeared: [] }));
-}
-
-export { game, stateOf, games, isOff, revision, onChange };
+export { game, stateOf, games, isOff, revision, onChange, tell, take, factOf, cardFact, nextRead, prepare, prune, forget };

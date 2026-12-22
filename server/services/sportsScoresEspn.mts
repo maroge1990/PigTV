@@ -82,6 +82,18 @@ function offIds(json: Raw, league: string, source: string): Map<string, string> 
     }
     return out;
 }
+const undecided = (name: unknown) => /^(?:TB[ACD]|to be (?:announced|confirmed|decided|determined))\b/i.test(String(name ?? '').trim());
+/** #458: the games of an answer whose time, or a side, ESPN says is not set (timeValid false, "TBD"). */
+function openIds(json: Raw, league: string, source: string): Set<string> {
+    const out = new Set<string>();
+    for (const e of json.events as Raw[]) for (const c of (Array.isArray(e?.competitions) ? e.competitions : []) as Raw[]) {
+        if (!c || !id(c.id) || misfiled(c, league)) continue;
+        const type = c.status?.type, sides = (Array.isArray(c.competitors) ? c.competitors : []) as Raw[];
+        if ((c.timeValid ?? e.timeValid) === false || /\bTB[ACD]\b/.test(`${type?.detail ?? ''} ${type?.shortDetail ?? ''}`)
+            || sides.some(s => s?.team && undecided(s.team.displayName ?? s.team.name))) out.add(`espn:${source}:${c.id}`);
+    }
+    return out;
+}
 /** O4: an ESPN venue as { name, city } (city null when ESPN gives none), or null with no name. */
 function venueOf(v: Raw): Venue | null {
     const name = text(v?.fullName, 120);
@@ -234,5 +246,5 @@ async function fetchJson(url: string, { signal, maxBytes = 2 * 1024 * 1024, onPa
 export const stubs = { fetchJson };
 const fetchJsonExport = (...args: Parameters<typeof fetchJson>) => stubs.fetchJson(...args);
 export {
-    BASE, normalize, misfiledIds, offIds, fetchJsonExport as fetchJson, teamAliases, cardId
+    BASE, normalize, misfiledIds, offIds, openIds, fetchJsonExport as fetchJson, teamAliases, cardId
 };

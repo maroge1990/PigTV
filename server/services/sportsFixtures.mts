@@ -184,7 +184,7 @@ function ruleLeagues(db: Db, now = Date.now()) {
         const rows = db.prepare<[], { game_id: string | null; game_league: string }>(`SELECT * FROM recording_rules WHERE kind = 'game' AND enabled = 1
             AND (game_league IS NOT NULL OR (postponed_at IS NOT NULL AND game_id LIKE 'espn:cricket/%'))`).all();
         if (!rows.length) return out;
-        for (const r of rows) if (!gameRuleLife.gameRuleSpent(r, officialGames.game(r.game_id, now), now)) {
+        for (const r of rows) if (!gameRuleLife.gameRuleSpent(r, officialGames.game(r.game_id), now)) {
             // #377: a postponed international whose league is not known (its series is found, not fixed): any cricket group's
             for (const l of r.game_league ? [r.game_league] : CRICKET_GROUPS) out.add(l);
         }

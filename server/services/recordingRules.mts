@@ -134,7 +134,7 @@ const CLOSED = ['finished', 'cancelled', 'postponed'];
  */
 function gameState(r: Rule, pending: number, now = Date.now()): { gameStart: number | null; gameEnd: number | null; waiting: boolean } {
     let g: officialGames.OfficialGame | null = null;
-    try { g = officialGames.game(r.game_id, now); } catch (e) { g = null; }
+    try { g = officialGames.game(r.game_id); } catch (e) { g = null; }
     // 1.4.3 item 19: a rule made from the team schedule has the schedule's start until the catalogue holds its game
     const gameStart = Number.isFinite(g?.start) ? g!.start! : !g && Number.isFinite(r.game_start) ? r.game_start : null;
     const gameEnd = Number.isFinite(g?.end) && g!.end! > g!.start! ? g!.end! : null;
@@ -224,7 +224,7 @@ function notePostponed(rule: Rule, now: number): void {
     // (Codex round 2, high) its league too: a rule made from the catalogue has none of its own, and once that row is pruned
     // nothing else may ask for the league the new date will appear in (sportsFixtures.ruleLeagues)
     let league = rule.game_league ?? null;
-    if (at !== null && !league) { try { league = officialGames.game(rule.game_id, now)?.league ?? null; } catch (e) { league = null; } }
+    if (at !== null && !league) { try { league = officialGames.game(rule.game_id)?.league ?? null; } catch (e) { league = null; } }
     // its row already pruned: the league its id's ESPN path belongs to, when that is one league only
     if (at !== null && !league) league = leagueOfId(rule.game_id);
     if (at === (rule.postponed_at ?? null) && league === (rule.game_league ?? null) && kept) return;
@@ -290,7 +290,7 @@ function releasePostponed(rule: Rule, now: number): void {
         AND (s.id IS NULL OR (s.status <> 'cancelled' AND (s.status NOT IN ('scheduled', 'waiting') OR s.rule_id IS NULL) AND s.program_end > ?))`).all(rule.id, now - RELEASE_BACK_MS);
     for (const h of hits) {
         let g: officialGames.OfficialGame | null = null;
-        try { g = officialGames.game(h.identity.slice(5), now); } catch (e) { continue; }
+        try { g = officialGames.game(h.identity.slice(5)); } catch (e) { continue; }
         // or, never said to be postponed, simply given a later date
         const later = g?.state === 'scheduled' && g.startKnown && h.booked !== null && g.start > Math.max(now, h.program_end!) && g.start - h.booked > MOVED_MS;
         if (g?.state !== 'postponed' && !later) continue;
@@ -479,7 +479,7 @@ function validate(body: RuleBody = {}, { scheduled = null, now = Date.now() }: A
         // #234 (Mark, 4 Nov): Record on a game the guide does not list yet: that one game, scheduled once it is listed,
         // as "Record every game" does. `match` is its readable name (what any client shows), from the card.
         if (!gameIdOf(body)) return { error: 'a game rule needs gameId, a sport card\'s id' };
-        game = officialGames.game(body.gameId as string, now); // 1043: by its id
+        game = officialGames.game(body.gameId as string); // 1043: by its id
         if (!game) {
             // 1.4.3 item 19 (Mark, on 1.4.2: Record on a banner game weeks ahead said "Not yet"): a game the catalogue
             // does not reach yet may be one a followed team's schedule lists, still to come; the rule waits for the
@@ -1168,7 +1168,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
         // from its making, which would drop it before the catalogue reaches its game).
         for (const r of rules.filter(x => x.kind === 'game')) {
             notePostponed(r, now); // #377: before the check, so a postponed game's rule waits for its new date
-            if (gameRuleSpent(r, officialGames.game(r.game_id, now), now)) {
+            if (gameRuleSpent(r, officialGames.game(r.game_id), now)) {
                 db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(r.id);
                 dropRule(r);
                 console.log(`[Rules] Rule #${r.id} (one game, "${r.match}") is spent: removed`);

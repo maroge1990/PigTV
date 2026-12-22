@@ -40,7 +40,7 @@ before(async () => {
 });
 beforeEach(() => {
     const d = sqlite.getDb();
-    for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_season_games', 'sport_season_reads', 'sports_dashboard_coverage', 'schedule_fixture']) d.prepare(`DELETE FROM ${t}`).run();
+    for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_games', 'sport_season_reads', 'sports_dashboard_coverage', 'schedule_fixture']) d.prepare(`DELETE FROM ${t}`).run();
     events = [];
     for (const league of ['AFL', 'Cricket', 'NRL', 'EPL', 'BBL', 'NFL', 'MLB']) read(league);
 });
@@ -336,12 +336,12 @@ const id = n => `espn:australian-football/afl:${n}`;
 const dayBookings = (r) => booked(r.id).map(s => [s.program_start, s.sport_game_id]);
 test('a booking is its own game\'s for good: the same sides again, or a new ESPN id, book their own', async () => {
     for (const [gap, back] of [[1.2 * H, true], [30 * H, true], [H / 3, false]]) {
-        for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+        for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
         const r = every();
         fixture(id(1), T, 'Collingwood', 'Carlton');
         events = [listing('AFL: Collingwood v Carlton', T)];
         await rules.evaluate({ now: NOW });
-        sqlite.getDb().prepare('DELETE FROM sports_dashboard_catalog').run(); // left out of an answer
+        sqlite.getDb().prepare('DELETE FROM sport_games').run(); // left out of an answer
         fixture(id(2), T + gap, 'Collingwood', 'Carlton');
         events = [listing('AFL: Collingwood v Carlton', T + gap, { channel: 'two' })];
         await rules.evaluate({ now: NOW });
@@ -360,9 +360,8 @@ test('the season and the collector: the one asked last says whether a booked gam
     events = [listing('AFL: Collingwood v Carlton', T)];
     card('scheduled'); await rules.evaluate({ now: NOW });
     assert.equal(off(), false);
-    season('postponed');
-    assert.equal(off(), true, 'never started');
-    assert.equal(rules.checkOffGames(), 1);
+    season('postponed'); // (heard at once, as the collector's)
+    assert.deepEqual(booked(r.id), []);
     season('scheduled'); await rules.evaluate({ now: NOW });
     assert.equal(off(), false, 'booked again');
     card('cancelled'); // (heard at once)
@@ -377,7 +376,7 @@ test('a game given another date: its old slot never starts, the new one is booke
     const at = (s) => s.program_start - 30e3, one = (r) => booked(r.id)[0];
     for (const [what, days] of [['later', 2], ['earlier', -0.5]]) {
         sqlite.getDb().prepare('DELETE FROM recording_rules').run();
-        for (const t of ['recording_rule_hits', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_season_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+        for (const t of ['recording_rule_hits', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
         const r = every(), start = NOW + 40 * H, moved = start + days * 24 * H;
         fixture(AFL, start, 'Collingwood', 'Carlton');
         events = [listing('AFL: Collingwood v Carlton', start)];
@@ -521,9 +520,9 @@ test('five rules over 3,000 listings and 700 games never hold the server for lon
 
 /** The stored season (seasonStore.mts) says this of a game, asked for after all else so far. */
 function seasonGame(n, start, a, b, { settled = 1, state = 'scheduled' } = {}) {
-    const d = sqlite.getDb();
-    d.prepare('INSERT OR REPLACE INTO sport_season_games (id, league, source, dates, start, settled, state, data, asked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`espn:australian-football/afl:${n}`, 'AFL', 'australian-football/afl', '2027', start, settled, state,
-        JSON.stringify({ end: null, title: `${a} v ${b}`, competitors: [side(a), side(b)].map(({ id, name, aliases }) => ({ id, name, aliases })), session: null, circuit: null, format: null }), dashboard.store().nextRead());
+    const d = sqlite.getDb(), official = load('services/officialGames.mts');
+    official.tell(official.take(d, [official.factOf({ id: `espn:australian-football/afl:${n}`, league: 'AFL', start, end: null, title: `${a} v ${b}`, competitors: [side(a), side(b)], session: null, circuit: null, format: null,
+        snapshot: { state } }, official.nextRead(d), Boolean(settled))], NOW));
     d.prepare('INSERT OR REPLACE INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, ?)').run('AFL', 'australian-football/afl', '2027', NOW);
 }
 
@@ -552,7 +551,7 @@ test('a listing five days out is booked at once, once, and stays the same bookin
 // Codex on 4.4.0, round 1 (high)
 test('fixtures read for some days decide only for those: past them the guide does, whatever the stored season has', async () => {
     const at = (d) => NOW + d * 24 * H, d = sqlite.getDb(), league = (name, cover) => { d.prepare('DELETE FROM sports_dashboard_coverage WHERE league = ?').run(name); if (cover) dashboard.store().putCoverage(name, { from: NOW - 36 * H, to: cover, at: NOW - 1000, listed: [], teams: [] }); };
-    const titles = (id) => booked(id).map(s => s.title), forget = () => { for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sport_season_reads', 'sport_season_games']) d.prepare(`DELETE FROM ${t}`).run(); };
+    const titles = (id) => booked(id).map(s => s.title), forget = () => { for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sport_season_reads', 'sport_games']) d.prepare(`DELETE FROM ${t}`).run(); };
     const run = async () => { const r = every(); await rules.evaluate({ now: NOW }); return titles(r.id); };
     events = [listing('AFL: Sydney v Richmond', at(1)), listing('AFL: Sydney v Essendon', at(2.5))];
     league('AFL', at(2));

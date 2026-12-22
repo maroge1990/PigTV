@@ -20,7 +20,7 @@ const AFL = { league: 'AFL', source: 'australian-football/afl', dates: '2027' };
 before(() => { dashboard.store(); });
 beforeEach(() => {
     season._reset(); load('services/espnRequestPolicy.mts').reset();
-    for (const t of ['sport_season_games', 'sport_season_reads', 'sports_dashboard_catalog', 'sports_score_history', 'sports_dashboard_coverage']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+    for (const t of ['sport_games', 'sport_season_reads', 'sports_dashboard_catalog', 'sports_score_history', 'sports_dashboard_coverage']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
 });
 after(() => { try { sqlite.getDb().close(); } catch { /* closed */ } removeSandbox(sandbox); });
 
@@ -78,7 +78,7 @@ test('a game an answer leaves out stays as it was, however many do and whatever 
     assert.deepEqual(ahead(NOW + H), ['1', '2', '5']);
     assert.equal(official.stateOf(id(3)), 'postponed');
     save([event(1, NOW + DAY, { state: 'STATUS_FINAL' })], NOW + 2 * H);
-    assert.deepEqual(ahead(NOW + 2 * H), ['2', '5'], 'said to be over: not to come any more');
+    assert.equal(official.stateOf(id(1)), 'finished', 'said to be over');
 });
 
 test('a game is said to be off though its date or a side cannot be read, by the season and the collector', async () => {
@@ -96,9 +96,9 @@ test('a game is said to be off though its date or a side cannot be read, by the 
 test('the one asked for last wins, whichever: of the time, the state and the sides', () => {
     const say = { season: (start, o) => save([event(1, start, o)]), card: (start, o = {}) => card(1, start, NOW + 1, { ...o, state: { STATUS_POSTPONED: 'postponed', STATUS_CANCELED: 'cancelled' }[o.state] || o.state || 'scheduled' }) };
     for (const [first, then] of [['season', 'card'], ['card', 'season']]) for (const state of [undefined, 'STATUS_POSTPONED', 'STATUS_CANCELED']) for (const before of [undefined, 'STATUS_POSTPONED']) {
-        for (const t of ['sport_season_games', 'sports_dashboard_catalog', 'sports_score_history']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+        for (const t of ['sport_games', 'sports_dashboard_catalog', 'sports_score_history']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
         say[first](NOW + 2 * DAY, before && { state: before }); say[then](NOW + 3 * DAY, { a: 'Sydney', ...(state && { state }) });
-        const g = official.game(id(1), NOW);
+        const g = official.game(id(1));
         assert.deepEqual([g.start, g.state, g.competitors[0].name], [NOW + 3 * DAY, { STATUS_POSTPONED: 'postponed', STATUS_CANCELED: 'cancelled' }[state] || 'scheduled', 'Sydney'], `${first} then ${then}: ${before} -> ${state}`);
     }
 });
@@ -107,12 +107,12 @@ test('a slow answer, or a clock put back, does not make an older word the newer 
     const slow = dashboard.store().nextRead();
     card(1, NOW + 2 * DAY, NOW);
     save([event(1, NOW + DAY)], NOW + H, AFL, slow); // asked for before, stored after
-    assert.equal(official.game(id(1), NOW).start, NOW + 2 * DAY);
+    assert.equal(official.game(id(1)).start, NOW + 2 * DAY);
     save([event(1, NOW + 4 * DAY)], NOW - 5 * H); // asked for after, the clock five hours back
-    assert.equal(official.game(id(1), NOW).start, NOW + 4 * DAY);
+    assert.equal(official.game(id(1)).start, NOW + 4 * DAY);
     const late = dashboard.store().nextRead();
     card(2, NOW + 2 * DAY, NOW); card(2, NOW + DAY, NOW + 5000, { asked: late }); // two of the collector's own, in reverse
-    assert.equal(official.game(id(2), NOW).start, NOW + 2 * DAY);
+    assert.equal(official.game(id(2)).start, NOW + 2 * DAY);
 });
 
 test('played or over is the collector\'s word, until the season gives the game a later date', () => {
@@ -122,7 +122,7 @@ test('played or over is the collector\'s word, until the season gives the game a
         assert.equal(official.stateOf(id(1)), state);
         save([event(1, NOW + 5 * DAY)]);
         assert.deepEqual([official.stateOf(id(1)), official.game(id(1)).start], ['scheduled', NOW + 5 * DAY]);
-        for (const t of ['sport_season_games', 'sports_dashboard_catalog', 'sports_score_history']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+        for (const t of ['sport_games', 'sports_dashboard_catalog', 'sports_score_history']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
     }
 });
 
@@ -137,14 +137,14 @@ test('a time not settled is not gone by: the season\'s, or a team schedule\'s of
 
 test('a change of the next days is passed on once stored, and gives the fixtures another number; the same again does not', () => {
     const heard = [];
-    season.onChange(() => heard.push(official.stateOf(id(1))));
+    official.onChange(() => heard.push(official.stateOf(id(1))));
     const said = (events) => { heard.length = 0; const was = official.revision(); save(events); return [heard.slice(), official.revision() !== was]; };
     assert.deepEqual(said([event(1, NOW + DAY)]), [['scheduled'], true]);
     assert.deepEqual(said([event(1, NOW + DAY)]), [[], false]);
     assert.deepEqual(said([event(1, NOW + DAY, { state: 'STATUS_POSTPONED' })]), [['postponed'], true]);
     assert.deepEqual(said([event(1, NOW + 60 * DAY)]), [['scheduled'], true]);
     assert.deepEqual(said([event(1, NOW + 61 * DAY)]), [[], false], 'far ahead: the daily pass is soon enough');
-    season.onChange(null);
+    official.onChange(null);
     const was = official.revision();
     card(1, NOW + DAY, NOW); assert.notEqual(official.revision(), was);
     const same = official.revision(); card(1, NOW + DAY, NOW + 1000); assert.equal(official.revision(), same);
@@ -172,5 +172,93 @@ test('a competition nobody needs any more is forgotten, and games a week past', 
     season.prune(new Set(['AFL']), NOW + 20 * DAY);
     assert.deepEqual(ahead(NOW + 20 * DAY), ['2']);
     season.prune(new Set(), NOW + 20 * DAY);
-    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM sport_season_games').get().n + sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM sport_season_reads').get().n, 0);
+    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM sport_games').get().n + sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM sport_season_reads').get().n, 0);
+});
+
+// ---- Codex on 4.4.0, round 3: one row a game, each fact by its own request ----
+
+/** One pass of the collector over these scoreboard days ("20261222": events), team schedules and all else empty. */
+async function collect(days, { now = NOW, schedule = null, follow = null, passes = 1 } = {}) {
+    const c = dashboard.createCollector({ store: dashboard.store(), clock: () => now, enabled: () => true, leagues: () => new Set(['AFL']), followed: () => new Map(follow ? [['AFL', new Set([follow])]] : []),
+        roster: () => [{ id: '77', displayName: follow }], windowDemand: () => false, busy: () => false,
+        fetchJson: async (url) => (url.includes('/teams/') ? { events: schedule || [] } : { events: days[/dates=(\d+)/.exec(url)?.[1]] || [] }) });
+    for (let i = 0; i < passes; i++, now += 60e3) await c.refresh();
+    return c;
+}
+
+test('a newer answer that changes a game is passed on, though the other reader said it last (H3)', () => {
+    card(1, NOW + DAY);
+    const heard = [], was = official.revision();
+    official.onChange(news => heard.push([news.on, news.off]));
+    try {
+        save([event(1, NOW + DAY, { state: 'STATUS_POSTPONED' })]);
+        card(1, NOW + DAY, NOW + 1000);
+        save([event(1, NOW + 2 * DAY)]);
+    } finally { official.onChange(null); }
+    assert.deepEqual(heard, [[false, true], [true, false], [true, false]]);
+    assert.equal(official.revision(), was + 3);
+});
+
+test('a time the collector\'s own answer flags is not settled; one it says nothing of is, inside its days (H4)', async () => {
+    (await collect({ 20261223: [event(1, NOW + DAY, { timeValid: false }), event(2, NOW + DAY, { a: 'Sydney', b: 'Geelong' })] })).stop();
+    assert.deepEqual([1, 2].map(n => official.game(id(n)).startKnown), [false, true]);
+    save([event(3, NOW + 30 * DAY, { timeValid: false })]);
+    card(3, NOW + 30 * DAY);
+    assert.equal(official.game(id(3)).startKnown, false, 'a card far ahead cannot tell: the season\'s word on that time stands');
+});
+
+test('a game said to be postponed with no date is off, though only the season, or nobody, had it (H5)', async () => {
+    const bare = (n) => { const e = event(n, NOW + DAY, { state: 'STATUS_POSTPONED' }); e.date = e.competitions[0].date = 'TBD'; e.competitions[0].competitors = []; return e; };
+    save([event(1, NOW + DAY)]);
+    (await collect({ 20261223: [bare(1), bare(2)] })).stop();
+    assert.deepEqual([1, 2].map(n => official.stateOf(id(n))), ['postponed', 'postponed']);
+    assert.equal(official.game(id(2)), null, 'nothing else is known of it');
+    save([event(2, NOW + DAY)], NOW, AFL, 0);
+    assert.deepEqual([official.game(id(2)).state, official.game(id(2)).start], ['postponed', NOW + DAY], 'the rest comes: its state stays the newer word');
+});
+
+test('the newest of the collector\'s own answers decides, whichever day it is of and whatever its clock says (H8)', async () => {
+    const store = dashboard.store(), fact = (n, start, asked) => official.cardFact(espn.normalize({ events: [event(n, start)] }, 'AFL', AFL.source)[0], asked, false, NOW);
+    const [old, newer] = [store.nextRead(), store.nextRead()];
+    for (const facts of [[fact(1, NOW + DAY, old), fact(1, NOW + 2 * DAY, newer)], [fact(1, NOW + 2 * DAY, newer), fact(1, NOW + DAY, old)]]) {
+        sqlite.getDb().prepare('DELETE FROM sport_games').run();
+        store.ingestBatch([], { facts, now: NOW });
+        assert.equal(official.game(id(1)).start, NOW + 2 * DAY);
+    }
+    // one pass, the game under two days: the page's card is today's; the official game is the later request's
+    let last = null;
+    const c = dashboard.createCollector({ store, clock: () => NOW, enabled: () => true, leagues: () => new Set(['AFL']), followed: () => new Map(), windowDemand: () => false, busy: () => false,
+        fetchJson: async (url) => { const day = /dates=2026122([23])/.exec(url)?.[1]; if (!day) return { events: [] }; last = day === '2' ? NOW + 5 * H : NOW + 26 * H; return { events: [event(5, last)] }; } });
+    await c.refresh(); c.stop();
+    assert.equal(store.game(id(5)).start, NOW + 5 * H);
+    assert.equal(last, NOW + 26 * H, 'asked for last');
+    assert.equal(official.game(id(5)).start, last);
+});
+
+test('an older season answer changes nothing a newer one said, whatever else it holds (H9)', () => {
+    const older = dashboard.store().nextRead();
+    save([event(1, NOW + 3 * DAY, { state: 'STATUS_POSTPONED' })]);
+    save([event(1, NOW + DAY)], NOW + H, AFL, older);
+    assert.deepEqual([official.stateOf(id(1)), official.game(id(1)).start], ['postponed', NOW + 3 * DAY]);
+    save([event(1, NOW + DAY, { state: 'STATUS_FINAL' })], NOW + H, AFL, older);
+    assert.equal(official.stateOf(id(1)), 'postponed');
+});
+
+test('a team schedule that leaves a game out does not take it from the official games (M1)', async () => {
+    card(1, NOW + 20 * DAY, NOW - 1000);
+    (await collect({}, { passes: 6, follow: 'Collingwood', schedule: [event(2, NOW + 30 * DAY)] })).stop();
+    assert.equal(dashboard.store().game(id(1)), null, 'off its team\'s page');
+    assert.equal(official.game(id(1))?.start, NOW + 20 * DAY);
+});
+
+test('an upgrade starts from the collector\'s catalogue, and what an older build heard since wins', () => {
+    const d = sqlite.getDb(), meta = { id: id(1), league: 'AFL', start: NOW + DAY, title: 'Collingwood v Carlton', competitors: [{ id: '10', name: 'Collingwood', aliases: [] }, { id: '11', name: 'Carlton', aliases: [] }] };
+    const old = (start, at) => d.prepare('INSERT OR REPLACE INTO sports_dashboard_catalog VALUES (?, ?, ?, ?, ?, NULL)').run(id(1), 'AFL', start, JSON.stringify({ ...meta, start }), at);
+    old(NOW + DAY, NOW); official.prepare(d);
+    assert.deepEqual([official.game(id(1)).start, official.game(id(1)).startKnown], [NOW + DAY, true]);
+    save([event(1, NOW + 2 * DAY)], NOW + H);
+    official.prepare(d);
+    assert.equal(official.game(id(1)).start, NOW + 2 * DAY, 'the catalogue\'s row is the older word');
+    old(NOW + 3 * DAY, NOW + 5 * H); official.prepare(d);
+    assert.equal(official.game(id(1)).start, NOW + 3 * DAY, 'a rollback: read by the older build after');
 });

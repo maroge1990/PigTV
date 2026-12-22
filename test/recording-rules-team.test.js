@@ -706,7 +706,7 @@ test('#377: a postponed game pruned meanwhile keeps its league, and is booked as
     const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
     d.prepare('UPDATE recording_rules SET postponed_at = ?, game_league = NULL WHERE id = ?').run(Date.now() - 10 * 24 * H, rule.id);
     d.prepare('DELETE FROM postponed_rules WHERE game_id = ?').run(gid);
-    d.prepare('DELETE FROM sports_dashboard_catalog WHERE id = ?').run(gid);
+    for (const t of ['sports_dashboard_catalog', 'sport_games']) d.prepare(`DELETE FROM ${t} WHERE id = ?`).run(gid);
     d.prepare('DELETE FROM sports_score_history WHERE game_id = ?').run(gid);
     rules.checkOffGames();
     assert.equal(d.prepare('SELECT game_league FROM recording_rules WHERE id = ?').get(rule.id).game_league, 'AFL', 'by its id: no row is left to say');
@@ -732,7 +732,7 @@ test('#377: a postponed international pruned meanwhile keeps the cricket groups 
     const read = () => fixtures.neededLeagues(d).has('Cricket');
     const before = read();
     d.prepare('UPDATE recording_rules SET postponed_at = ?, game_league = NULL WHERE id = ?').run(Date.now() - 10 * 24 * H, rule.id);
-    for (const [t, c] of [['sports_dashboard_catalog', 'id'], ['sports_score_history', 'game_id']]) d.prepare(`DELETE FROM ${t} WHERE ${c} = ?`).run(gid);
+    for (const [t, c] of [['sports_dashboard_catalog', 'id'], ['sport_games', 'id'], ['sports_score_history', 'game_id']]) d.prepare(`DELETE FROM ${t} WHERE ${c} = ?`).run(gid);
     rules.checkOffGames();
     assert.deepEqual([before, read()], [false, true]);
     rules.remove(rule.id);

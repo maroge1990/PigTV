@@ -542,21 +542,8 @@ export function initSchema(): void {
             answered INTEGER NOT NULL DEFAULT 0
         );
     `);
-    // #458: the games to come of each competition's whole season, and when each answer they are in was read (seasonStore.mts)
+    // #458: when each answer of a competition's whole season was read (seasonStore.mts; its games are officialGames' own table)
     db.exec(`
-        CREATE TABLE IF NOT EXISTS sport_season_games (
-            id TEXT PRIMARY KEY,
-            league TEXT NOT NULL,
-            source TEXT NOT NULL,       -- ESPN's path
-            dates TEXT NOT NULL,        -- the year or month asked for
-            start INTEGER NOT NULL,
-            settled INTEGER NOT NULL,   -- 1 a time to go by, 0 its time or a side not settled yet
-            state TEXT NOT NULL,        -- scheduled, postponed, cancelled or unknown
-            data TEXT NOT NULL,
-            asked INTEGER NOT NULL      -- the number of the request whose answer last listed it (sport_counters)
-        );
-        CREATE INDEX IF NOT EXISTS sport_season_start ON sport_season_games(start);
-        CREATE INDEX IF NOT EXISTS sport_season_part ON sport_season_games(league, source);
         CREATE TABLE IF NOT EXISTS sport_season_reads (
             league TEXT NOT NULL,
             source TEXT NOT NULL,
