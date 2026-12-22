@@ -236,6 +236,8 @@ class SyncService {
     declare _guideAlerted: Set<number>;
     declare resultFingerprintVersion: number;
     declare _relinkRuns: number;
+    declare _switching: { id: number; done: Promise<void> } | null;
+    declare _waitingForTurn: Set<number>;
     declare _relinkDeferred: { pending: boolean } | null | undefined;
     declare _batchDepth: number | undefined;
     declare _globalDepth: number | undefined;
@@ -249,6 +251,8 @@ class SyncService {
         this._guideAhead = new Map(); // #11: sourceId -> the active guide's last end (ms)
         this._guideAlerted = new Set();
         this.resultFingerprintVersion = RESULT_FINGERPRINT_VERSION; // I-7: a test may change it
+        this._switching = null; // turnToSwitch
+        this._waitingForTurn = new Set();
         this._relinkRuns = 0; // I-7: relinks attempted, so a sync knows whether it already tried one
     }
 
@@ -413,11 +417,19 @@ class SyncService {
         }
     }
 
-    /** Links made in `work` are made then, also within withOneRelink. */
-    async relinkingNow(work: () => Promise<unknown>) {
-        const deferred = this._relinkDeferred;
-        this._relinkDeferred = null;
-        try { return await work(); } finally { this._relinkDeferred = deferred; }
+    /**
+     * The turn of a coming primary: from reading it to making it the primary no other source syncs. Each waits here for
+     * the other: this one for those under way, and those that come (syncSource) for it. Returns what ends the turn.
+     */
+    async turnToSwitch(sourceId: number): Promise<() => void> {
+        this._waitingForTurn.add(sourceId);
+        while (this._switching) await this._switching.done;
+        let end = () => {};
+        const turn = this._switching = { id: sourceId, done: new Promise<void>(resolve => { end = resolve; }) };
+        this._waitingForTurn.delete(sourceId);
+        const others = () => ([...activeSyncs] as number[]).filter(id => id !== sourceId && !this._waitingForTurn.has(id));
+        while (others().length) await Promise.allSettled(others().map(id => syncEnds.get(id)));
+        return () => { if (this._switching === turn) this._switching = null; end(); };
     }
 
     /** #273 C-3: true while any sync runs: a multi-source run (gaps and final relink included) or a single source. */
@@ -436,9 +448,9 @@ class SyncService {
     /** The linker, asked for at each relink; a test puts its own here (a TypeScript module's exports can't be replaced). */
     _links() { return channelLinks; }
 
-    /** Relink one backup (`backupId`) or every one (null) now, or once at the end of a global sync. */
-    async relink(backupId: number | null) {
-        if (this._relinkDeferred) { this._relinkDeferred.pending = true; return; }
+    /** Relink one backup (`backupId`) or every one (null) now, or once at the end of a global sync (unless `now`). */
+    async relink(backupId: number | null, { now = false } = {}) {
+        if (this._relinkDeferred && !now) { this._relinkDeferred.pending = true; return; }
         this._relinkRuns++;
         let seq = 0;
         try {
@@ -557,6 +569,7 @@ class SyncService {
      * Start sync for a source
      */
     async syncSource(sourceId: number, options: SyncOptions = {}) {
+        while (this._switching && this._switching.id !== sourceId) await this._switching.done; // turnToSwitch
         if (activeSyncs.has(sourceId)) {
             console.log(`[Sync] Source ${sourceId} is already syncing`);
             return;
@@ -583,12 +596,13 @@ class SyncService {
         const relinkRunsBefore = this._relinkRuns;
         let outgoing: number | null = null; // the primary this one has taken over from
         let snapshot: Source | null = null; // the settings a coming primary is read with
+        let endTurn = () => {};
         let ran = false; // I-7: the sync got past its checks (a missing or disabled source settles nothing)
         let known: (string | null | undefined)[] = []; // #315: the source's addresses, whose hosts a logged or stored error never shows
 
         try {
             const db: Db = getDb();
-            const source = await sources.getById(sourceId);
+            let source = await sources.getById(sourceId);
 
             if (!source) {
                 throw new Error(`Source ${sourceId} not found`);
@@ -608,7 +622,15 @@ class SyncService {
             ran = true;
 
             // A backup that is to be the primary: its list is read as a primary's, and is out again unless that makes it the primary.
-            const arriving = providerPromotion.arriving(db) === sourceId;
+            let arriving = providerPromotion.arriving(db) === sourceId;
+            if (arriving) {
+                endTurn = await this.turnToSwitch(sourceId);
+                source = await sources.getById(sourceId); // it may have waited a while
+                if (!source) throw new Error(`Source ${sourceId} not found`);
+                known.push(source.url, source.epgUrl, source.idOverlayUrl);
+                arriving = providerPromotion.arriving(db) === sourceId;
+                if (!arriving) endTurn();
+            }
             const isPrimary = () => providerPromotion.currentPrimary(db) === sourceId;
             const isBackup = source.role === 'backup' && source.type !== 'epg' && !arriving;
             // #42: a held playlist keeps the last good one; the rest of the sync (the guide) still runs.
@@ -624,10 +646,12 @@ class SyncService {
                 snapshot = source;
                 try {
                     // Read as a backup first, so its channels are matched as they are now.
-                    await holding(() => this.relinkingNow(() => this.syncBackup(source, options)));
+                    await holding(() => this.syncBackup(source, options));
+                    if (!held && relinkIsOwed()) await this.relink(null, { now: true }); // also within withOneRelink
                     if (!held) await holding(() => { const whole = { ...options, ifChanged: false }; return source.type === 'xtream' ? this.syncXtream(source, whole) : this.syncM3u(source, whole); });
                 } finally {
                     if (!isPrimary()) { outgoing = null; this.dropLibraryRows(source.id); }
+                    endTurn();
                 }
                 if (isPrimary()) {
                     this.dropBackupRows(source.id);
@@ -675,6 +699,7 @@ class SyncService {
             console.error(`[Sync] Failed sync for source ${sourceId}: ${stripUrls(err && ((err as Error).stack || (err as Error).message), known)}`);
             if (await sources.getById(sourceId)) this.updateSyncStatus(sourceId, 'all', 'error', stripUrls(err && (err as Error).message, known));
         } finally {
+            endTurn();
             // I-7: a relink owed from an earlier sync runs now if this one relinked nothing (held, failed or unchanged).
             if (ran) {
                 try { await this.settleRelinkDebt(relinkRunsBefore); } catch (e) { console.warn('[Sync] Owed relink failed:', stripUrls(e && (e as Error).message)); }

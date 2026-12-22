@@ -1119,3 +1119,47 @@ test('a series rule whose channel is hidden on the new primary waits until it is
     await sync.syncSource(backup.id);
     assert.deepEqual([ruleOn(), q('SELECT * FROM lineup_left')], [[{ s: backup.id, k: 's9101' }], []]);
 });
+
+// ---- the independent review: a change of primary is made alone, and the guides change in one write
+
+test('while a sync of every source runs, the change waits its turn, and the links are made after it', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    const slow = holding('/p.m3u'), real = sync._links;
+    let relinks = 0;
+    sync._links = () => ({ ...real.call(sync), relinkAll: async () => { relinks++; } });
+    try {
+        const batch = sync.syncAll();
+        await slow.reached; // the old primary is being read
+        const put = putFirst(backup);
+        await put;
+        await new Promise(r => setTimeout(r, 300));
+        assert.equal(promotion.currentPrimary(), primary.id, 'not while the old one is being read');
+        slow.release();
+        await batch;
+        await replaced(primary.id);
+        assert.ok(!sync._relinkDeferred, 'nothing waits for a sync that has ended');
+        const before = relinks;
+        await sync.syncSource(backup.id);
+        assert.ok(relinks > before, 'a later relink runs');
+    } finally { sync._links = real; }
+    assert.deepEqual([stars(backup.id), q('SELECT source_id AS s FROM scheduled_recordings')], [['s9100'], [{ s: backup.id }]]);
+});
+
+test('no other source syncs from the reading of the new primary to the change', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    await stopped(() => putFirst(backup));
+    const slow = holding('/b.m3u');
+    const coming = stopped(() => sync.syncSource(backup.id));
+    await slow.reached;
+    const real = sync._fetchFeed, asked = [];
+    sync._fetchFeed = (o) => { asked.push([o.sourceId, promotion.currentPrimary()]); return real.call(sync, o); };
+    try {
+        const old = sync.syncSource(primary.id);
+        await new Promise(r => setTimeout(r, 200));
+        assert.deepEqual(asked, [], 'the old one waits');
+        slow.release();
+        await Promise.all([coming, old]);
+        assert.ok(asked.filter(([id]) => id === primary.id).every(([, main]) => main === backup.id));
+    } finally { sync._fetchFeed = real; }
+    assert.deepEqual([promotion.currentPrimary(), stars(backup.id)], [backup.id, ['s9100']]);
+});
