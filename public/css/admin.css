@@ -80,10 +80,6 @@
   height: 1.5em;
 }
 
-.icon.text-warning {
-  color: var(--color-warning);
-}
-
 /* User Management Styles */
 .user-list-container {
   margin: var(--space-lg) 0;

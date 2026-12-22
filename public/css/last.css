@@ -107,7 +107,6 @@
 .status-metric { color: var(--color-text-secondary); font-size: var(--text-sm); }
 .status-metric b { color: var(--color-text-primary); font-weight: 600; }
 
-
 /* #323: the Sport pages scroll in their page; their own rules are in sport.css (under .sp). */
 #page-sports { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 
@@ -155,7 +154,6 @@
 }
 .field-error[hidden] { display: none; }
 input[aria-invalid] { border-color: var(--color-error); }
-
 
 /* #241: one page header on every page: the title (an h2) on the left, the page's controls on the right, no bar.
    Pages in a centred container (Settings, Status) take its edges; full-width pages (Guide, Recordings) the page's. */
@@ -282,8 +280,7 @@ input[aria-invalid] { border-color: var(--color-error); }
   .context-menu,
   .favorite-btn:hover,
   .favorite-btn.active,
-  .skip-ad-btn:hover,
-  .volume-slider::-webkit-slider-thumb:hover {
+  .skip-ad-btn:hover {
     transform: none;
   }
 
@@ -356,7 +353,6 @@ input[aria-invalid] { border-color: var(--color-error); }
     background: Highlight;
   }
 
-  .volume-slider,
   .watch-volume {
     appearance: auto;
   }

@@ -19,7 +19,6 @@
 .rec-card-head h3 { margin: 0; font-size: var(--text-lg); font-weight: 600; }
 .rec-count, .rec-loading-text { font-size: var(--text-sm); color: var(--color-text-secondary); }
 .rec-card.is-empty > .rec-card-head { display: none; }
-.rec-card-sub { margin: calc(-1 * var(--space-sm)) 0 var(--space-md); font-size: var(--text-sm); color: var(--color-text-secondary); }
 .rec-card-foot { margin: var(--space-md) 0 0; padding-top: var(--space-md); border-top: 1px solid var(--color-border);
   font-size: var(--text-sm); color: var(--color-text-secondary); }
 
@@ -105,7 +104,6 @@
 @media (max-width: 768px) {
   .version-badge { display: none; }
 }
-
 
 /* Rules and recent problems: rows */
 .rec-two { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-lg); margin-bottom: var(--space-lg); }

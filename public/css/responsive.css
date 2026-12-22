@@ -676,24 +676,14 @@
   }
 
   /* Sliders: a 44 px tall input whose visible track stays thin (background on the content box), and a larger thumb. */
-  .volume-slider {
-    height: 44px;
-    background: linear-gradient(var(--color-control-border), var(--color-control-border)) center / 100% 8px no-repeat;
-  }
-
   .watch-volume {
     height: 44px;
     background: linear-gradient(rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.3)) center / 100% 4px no-repeat;
   }
 
-  .volume-slider::-webkit-slider-thumb,
   .watch-volume::-webkit-slider-thumb {
     width: 24px;
     height: 24px;
   }
 
-  .volume-slider::-moz-range-thumb {
-    width: 24px;
-    height: 24px;
-  }
 }

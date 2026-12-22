@@ -76,9 +76,6 @@ textarea:disabled {
   border-style: dashed;
 }
 
-.volume-slider:disabled::-webkit-slider-thumb { background: var(--color-text-muted); cursor: not-allowed; }
-.volume-slider:disabled::-moz-range-thumb { background: var(--color-text-muted); cursor: not-allowed; }
-
 /* =====================================================
    Dialog (UI.dialog: a native <dialog> opened with showModal) and notice (UI.toast)
    ===================================================== */

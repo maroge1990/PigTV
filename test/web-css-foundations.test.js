@@ -110,13 +110,9 @@ test('B9: only the named exceptions are denser than 16 px: the Guide grid, the L
     }
 });
 
-test('range inputs keep a visible track: the Control boundary on Raised rows, the media white on the player, system drawing in forced colours', () => {
-    const slider = ALL.find((r) => r.sel === '.volume-slider' && !r.media.length);
-    assert.deepEqual(decls(slider.body, 'background'), ['var(--color-control-border)']);
-    const coarse = ALL.find((r) => r.sel === '.volume-slider' && inMedia(r, /pointer: coarse/));
-    assert.match(coarse.body, /linear-gradient\(var\(--color-control-border\), var\(--color-control-border\)\)/);
+test('the player\'s volume, the one range input, keeps a visible track: the media white, system drawing in forced colours', () => {
     assert.match(ALL.find((r) => r.sel === '.watch-volume' && !r.media.length).body, /background:\s*rgba\(255, 255, 255, 0\.3\)/);
-    assert.ok(ALL.some((r) => inMedia(r, /forced-colors/) && r.sel === '.volume-slider, .watch-volume' && /appearance:\s*auto/.test(r.body)));
+    assert.ok(ALL.some((r) => inMedia(r, /forced-colors/) && r.sel === '.watch-volume' && /appearance:\s*auto/.test(r.body)));
 });
 
 test('B7: one focus ring (the kit\'s 3 px / 4 px), one inset variant for clipping boxes, and no ring removed', () => {
@@ -170,7 +166,7 @@ test('B10: on a coarse pointer every control in the audit is at least 44 x 44 px
     const MIN44 = ['.btn', '.tab', '.subtab', '.btn-close', '.sidebar-collapse-btn', '.sidebar-expand-btn', '.recording-player-close',
         '.ui-toast-action', '.ui-toast-close', '.mobile-menu-toggle', '.group-header', '.context-item', '.overflow-menu-item',
         '.captions-option', '.ui-menu-item', '.checkbox-label', '.search-input', '.form-input', '.source-select',
-        '.settings-section select', '.volume-slider', '.watch-volume'];
+        '.settings-section select', '.watch-volume'];
     assert.deepEqual(MIN44.filter((s) => !sized(s)), []);
     assert.deepEqual(['.favorite-btn', '.search-clear', '.setting-toggle'].filter((s) => !hit(s)), []);
     const widths = coarse.find((r) => r.sel.split(',').map((s) => s.trim()).includes('.btn') && /min-width:\s*44px/.test(r.body));
@@ -269,7 +265,6 @@ test('review: a locked switch is grey and dashed, a locked field dashed; never t
     assert.equal(decls(sw.body, 'border-style')[0], 'dashed');
     const field = ALL.find((r) => r.sel === 'input:disabled, select:disabled, textarea:disabled');
     assert.equal(decls(field.body, 'border-style')[0], 'dashed');
-    assert.ok(ALL.some((r) => r.sel === '.volume-slider:disabled::-webkit-slider-thumb'), 'a locked slider\'s handle is not the accent');
 });
 
 test('review: provider facts use the card width with one label column; the player menu keeps a label on one line; the rule example fits a phone', () => {

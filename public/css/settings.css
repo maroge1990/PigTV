@@ -81,11 +81,6 @@
   margin-top: var(--space-xs);
 }
 
-.setting-number {
-  width: 80px;
-  text-align: center;
-}
-
 /* Toggle Switch */
 .setting-toggle {
   position: relative;
@@ -149,54 +144,6 @@
 /* #276 review: a locked switch that is on is grey, not the accent, so it never reads as one that can be used. */
 .setting-toggle input:disabled:checked+.toggle-slider {
   background: var(--color-text-muted);
-}
-
-/* Volume Slider */
-.volume-slider-container {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-  flex: 1;
-}
-
-.volume-slider {
-  flex: 1;
-  height: 8px;
-  border-radius: 4px;
-  /* The track is the Control boundary: the rows it sits on are Raised, which hid a Raised track. */
-  background: var(--color-control-border);
-  appearance: none;
-  cursor: pointer;
-}
-
-.volume-slider::-webkit-slider-thumb {
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--color-accent);
-  cursor: pointer;
-  transition: transform var(--transition-press);
-}
-
-.volume-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
-}
-
-.volume-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--color-accent);
-  cursor: pointer;
-  border: none;
-}
-
-#volume-value {
-  min-width: 40px;
-  text-align: right;
-  font-weight: 500;
-  color: var(--color-text-secondary);
 }
 
 /* Keyboard Shortcuts */
