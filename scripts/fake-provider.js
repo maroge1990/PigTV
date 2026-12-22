@@ -539,6 +539,7 @@ function createFakeProvider(options = {}) {
     const tsConnections = new Set();
     const connectionCount = () => tsConnections.size + ctx.hls.size;
     const requests = { api: 0, m3u: 0, xmltv: 0, live: 0, refused: 0 };
+    const asked = {}; // what was asked for, and how often: the path without the login, and an API call's action
 
     const hlsReaper = setInterval(() => {
         for (const s of [...ctx.hls.values()]) if (Date.now() - s.lastUsed > 20000) s.close('idle');
@@ -711,7 +712,7 @@ function createFakeProvider(options = {}) {
     function status() {
         return {
             profile: o.profile, title: profile.title, uptimeSec: Math.round((Date.now() - startedAt) / 1000), anchor: new Date(anchor).toISOString(),
-            ffmpeg: caps, channels: lineup.length, maxConnections: o.maxConnections, connections: connectionCount(), requests,
+            ffmpeg: caps, channels: lineup.length, maxConnections: o.maxConnections, connections: connectionCount(), requests, asked,
             overrides: Object.fromEntries(overrides),
             game: scripted.length ? { title: scripted[0].title, tvg: scripted[0].tvgs[0], start: new Date(scripted[0].start).toISOString(), guideEnd: new Date(scripted[0].stop).toISOString() } : null,
             generators: [...feeds.values()].filter(f => f.proc).map(f => ({ id: f.channel.id, name: f.channel.name, pid: f.proc.pid,
@@ -739,6 +740,10 @@ function createFakeProvider(options = {}) {
         try { u = new URL(req.url, 'http://local'); } catch { return send(res, 400, 'text/plain', 'Bad request'); }
         const q = u.searchParams;
         const p = u.pathname;
+        if (!p.startsWith('/fake/')) {
+            const what = p.replace(/^(\/(?:live|hls))?\/[^/]+\/[^/]+\/(?=[^/]+)(.+)$/, '$1/$2') + (q.get('action') ? `?${q.get('action')}` : '');
+            asked[what] = (asked[what] || 0) + 1;
+        }
         if (p === '/player_api.php') return playerApi(req, res, q);
         if (p === '/get.php') return m3u(req, res, q);
         if (p === '/epgenius.m3u') return m3u(req, res, q, { epgenius: true });
