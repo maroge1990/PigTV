@@ -1,4 +1,4 @@
-From 2b1cebb194c7c2db6d5f2b0718394fddce683edf Mon Sep 17 00:00:00 2001
+From 5ea3863d8183b314a31eaeea5fb60acdb251e16c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:22:10 +0000
 Subject: [PATCH 03/11] test: pages checked inside the app, without launching

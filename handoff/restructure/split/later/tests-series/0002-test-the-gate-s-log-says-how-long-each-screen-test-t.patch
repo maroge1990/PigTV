@@ -1,4 +1,4 @@
-From 03f038865bda9f15e60e4b29892b1f04561b4808 Mon Sep 17 00:00:00 2001
+From d4ca7725f09108a075fb2db7b07593f055467fd9 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:22:10 +0000
 Subject: [PATCH 02/11] test: the gate's log says how long each screen test

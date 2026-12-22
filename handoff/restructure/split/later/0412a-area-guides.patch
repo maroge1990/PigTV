@@ -1,0 +1,386 @@
+From b06b00f0181f3e769467242c2762b3a810fa5a95 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:40:52 +0000
+Subject: [PATCH] docs: a one-page guide per area, and the TestFlight section
+ in its own file
+
+The TestFlight and device-install rules move word for word from AGENTS.md to docs/RELEASING.md, with a pointer that says when to read them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSDN2aabSGKs3LQwuB
+---
+ AGENTS.md                     | 45 +++++++----------------------------
+ docs/RELEASING.md             | 43 +++++++++++++++++++++++++++++++++
+ docs/areas/README.md          | 19 +++++++++++++++
+ docs/areas/guide.md           | 31 ++++++++++++++++++++++++
+ docs/areas/player.md          | 31 ++++++++++++++++++++++++
+ docs/areas/recordings.md      | 28 ++++++++++++++++++++++
+ docs/areas/search-settings.md | 23 ++++++++++++++++++
+ docs/areas/shared.md          | 27 +++++++++++++++++++++
+ docs/areas/sport.md           | 33 +++++++++++++++++++++++++
+ 9 files changed, 243 insertions(+), 37 deletions(-)
+ create mode 100644 docs/RELEASING.md
+ create mode 100644 docs/areas/README.md
+ create mode 100644 docs/areas/guide.md
+ create mode 100644 docs/areas/player.md
+ create mode 100644 docs/areas/recordings.md
+ create mode 100644 docs/areas/search-settings.md
+ create mode 100644 docs/areas/shared.md
+ create mode 100644 docs/areas/sport.md
+
+diff --git a/AGENTS.md b/AGENTS.md
+index 05bdc230..183df353 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -2,8 +2,8 @@
+ 
+ The native PigTV client for Apple TV (first), iPad and iPhone: SwiftUI, a UIKit guide grid, AVFoundation playback, a Top Shelf
+ extension. The server is `../PigTV`, and its [`AGENTS.md`](../PigTV/AGENTS.md) is the home of everything shared by both
+-repos: the session checklist, work tracking in [GitHub Issues](https://github.com/maroge1990/PigTV/issues) (label
+-`apple`), reviews, and the test tiers. `docs/archive/` is frozen history, not instructions.
++repos: the session checklist, how sessions are run cheaply, work tracking in [GitHub Issues](https://github.com/maroge1990/PigTV/issues)
++(label `apple`), reviews, and the test tiers. `docs/archive/` is frozen history, not instructions.
+ 
+ The app's code is in the local package `PigKit/`, one folder and target per area under `Sources/`, lowest first in
+ `Package.swift`: an area uses only those above it in that list. Shared: `PigShared` (the Top Shelf extension compiles it too),
+@@ -16,6 +16,8 @@ point, asset catalog, icon and entitlements.
+ 
+ | File | Holds |
+ |---|---|
++| [`docs/areas/`](docs/areas/README.md) | **Read first: one page per area** (sport, guide, player, recordings, search and settings, shared parts): files, tests, what to read |
++| [`docs/RELEASING.md`](docs/RELEASING.md) | TestFlight, app versions, tags, installing on a device: read before any of them |
+ | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Targets, screens, guide grid and focus model, players, Top Shelf, sport, performance, branding, crash lessons, known limitations |
+ | [`TESTING.md`](TESTING.md) | What each suite covers, offline fixtures, measuring on the Apple TV |
+ | [`../PigTV/docs/CLIENT-CONTRACT.md`](../PigTV/docs/CLIENT-CONTRACT.md) | What the server promises: `/api/info` flags, frozen shapes, contracts |
+@@ -57,41 +59,10 @@ all`) after a plain `xcodebuild test`. A new UI suite runs in the push tier unle
+ 
+ ## TestFlight and installing on Mark's devices
+ 
+-When Mark asks for a build on a device, sync this tree to `mac:~/pigtv-build/b3-swift` (only when no test run uses it),
+-then run the installer **in the Claude desktop app's Terminal panel** (`run_in_terminal`), never through Bash:
+-`ssh -t mac 'cd ~/pigtv-build/b3-swift && sh Tools/install-device.sh "iPad"'`. Signing needs the Mac's login keychain,
+-which a plain SSH session cannot unlock (`errSecInternalComponent`): the script asks for the Mac password in that tab,
+-and Mark types it there (tell him: open the tab, type the password, nothing shows, press Return). Never ask for the
+-password in chat or store it. Devices by name: `iPad`, `PiGPhone`, `Downstairs Living Room`, `Upstairs Living Room`,
+-`Mark Office`; on, awake, on the home network. Quote the `~` (else the local shell expands it). On the free team a
+-build stops opening after 7 days; installing again renews it.
+-
+-TestFlight builds come only from Xcode Cloud (server D-75): once Mark says the current set of Apple builds is complete,
+-push an annotated `tf/<build>` tag on a commit that passed the MacBook gate; the "TestFlight release" workflow tests with
+-`XcodeCloud.xctestplan` (the scheme's default; the Mac and GitHub CI pass `-testPlan PigTV`), archives both apps and
+-uploads them. Watch the workflow's check runs on the commit (`gh api repos/maroge1990/PigTV-Swift/commits/<sha>/check-runs`);
+-the upload is a post-action only App Store Connect shows. Xcode Cloud numbers builds itself, so a release note gives
+-the version and both numbers (1.1.0, Apple 520 / TestFlight 409). One run per finished set (about an hour of the 25 free
+-hours a month), never per push. `Tools/testflight.sh` (Mac upload, D-64) is the last fallback, after the API start
+-below: it uploads under the project's build number.
+-
+-The app version (Mark, 11 Dec): `MARKETING_VERSION` is x.y.z in every target and configuration, set with
+-`sh Tools/set-version.sh x.y.z` on the release commit before each `tf/` tag. MAJOR: a rework that needs a new server or
+-drops support. MINOR: a TestFlight with new features or design changes. PATCH: a fixes-only TestFlight. Every
+-TestFlight raises it at least one PATCH, so each version starts a fresh build-number train and the cloud's numbers
+-(about 409) and a Mac upload's (the project's, 510) never collide. 1.0 shipped as builds 504 and 510 (Mac uploads); the
+-next TestFlight (build 2, the design changes) is 1.1.0.
+-
+-Pushing the tag (Mark, 11 Dec, after tf/504 and tf/510 never started a run): push `main` first, then the tag **on its
+-own about a minute later** (every tag that started nothing went 1–3 s after `main`; App Store Connect had no build run
+-for it at all, not even a cancelled one). Then check App Store Connect for the tag's run (`ciProducts/<id>/buildRuns`,
+-read with the Mac's key in `~/.pigtv-testflight.env`, never printed): when none exists within 5 minutes, start one
+-through the API (`POST /v1/ciBuildRuns` for the "TestFlight release" workflow on that tag) instead of a Mac upload.
+-`sh Tools/tf-release.sh <build>` does all of this once `main` is on origin: it waits a minute, pushes the annotated
+-`tf/<build>` tag alone (through the gate hook), watches for the run for 5 minutes and then starts one through the API
+-(`Tools/asc-ci.py`, run on the Mac over `ssh mac` unless the key file is local). It starts a run only after a clean
+-"none found" and stops on any API error or a tag on origin that differs from the local one; `sh Tools/test-tf-release.sh`
+-tests it offline.
++**Read [`docs/RELEASING.md`](docs/RELEASING.md) before a `tf/` tag, a TestFlight upload, an app version change or an install on a
++device;** its rules are as binding as these. In short: during the restructure the Mac uploads first and Xcode Cloud is the
++backup (Mark, 21 Dec); every TestFlight raises `MARKETING_VERSION`, a Cloud tag goes on its own about a
++minute after `main` (`sh Tools/tf-release.sh <build>`), and Mark types his Mac password himself, never in chat.
+ 
+ ## How changes ship
+ 
+diff --git a/docs/RELEASING.md b/docs/RELEASING.md
+new file mode 100644
+index 00000000..b32c4d2c
+--- /dev/null
++++ b/docs/RELEASING.md
+@@ -0,0 +1,43 @@
++# TestFlight and installing on Mark's devices
++
++Moved here word for word from [`AGENTS.md`](../AGENTS.md) on 23 Dec 2026. These are rules, as binding as the ones there.
++
++**During the restructure the route is the other way round** (Mark, 21 Dec 2026, decision 6 of the server's
++[`restructure-plan.md`](../../PigTV/docs/specs/restructure-plan.md)): the Mac upload (`pigtv-testflight`) goes first, and Xcode Cloud
++is the backup. An upload from the Mac needs one `sh Tools/mac-gate.sh release` pass on its commit (Mark, 23 Dec). Everything else below still holds.
++
++When Mark asks for a build on a device, sync this tree to `mac:~/pigtv-build/b3-swift` (only when no test run uses it),
++then run the installer **in the Claude desktop app's Terminal panel** (`run_in_terminal`), never through Bash:
++`ssh -t mac 'cd ~/pigtv-build/b3-swift && sh Tools/install-device.sh "iPad"'`. Signing needs the Mac's login keychain,
++which a plain SSH session cannot unlock (`errSecInternalComponent`): the script asks for the Mac password in that tab,
++and Mark types it there (tell him: open the tab, type the password, nothing shows, press Return). Never ask for the
++password in chat or store it. Devices by name: `iPad`, `PiGPhone`, `Downstairs Living Room`, `Upstairs Living Room`,
++`Mark Office`; on, awake, on the home network. Quote the `~` (else the local shell expands it). On the free team a
++build stops opening after 7 days; installing again renews it.
++
++TestFlight builds come only from Xcode Cloud (server D-75): once Mark says the current set of Apple builds is complete,
++push an annotated `tf/<build>` tag on a commit that passed the MacBook gate; the "TestFlight release" workflow tests with
++`XcodeCloud.xctestplan` (the scheme's default; the Mac and GitHub CI pass `-testPlan PigTV`), archives both apps and
++uploads them. Watch the workflow's check runs on the commit (`gh api repos/maroge1990/PigTV-Swift/commits/<sha>/check-runs`);
++the upload is a post-action only App Store Connect shows. Xcode Cloud numbers builds itself, so a release note gives
++the version and both numbers (1.1.0, Apple 520 / TestFlight 409). One run per finished set (about an hour of the 25 free
++hours a month), never per push. `Tools/testflight.sh` (Mac upload, D-64) is the last fallback, after the API start
++below: it uploads under the project's build number.
++
++The app version (Mark, 11 Dec): `MARKETING_VERSION` is x.y.z in every target and configuration, set with
++`sh Tools/set-version.sh x.y.z` on the release commit before each `tf/` tag. MAJOR: a rework that needs a new server or
++drops support. MINOR: a TestFlight with new features or design changes. PATCH: a fixes-only TestFlight. Every
++TestFlight raises it at least one PATCH, so each version starts a fresh build-number train and the cloud's numbers
++(about 409) and a Mac upload's (the project's, 510) never collide. 1.0 shipped as builds 504 and 510 (Mac uploads); the
++next TestFlight (build 2, the design changes) is 1.1.0.
++
++Pushing the tag (Mark, 11 Dec, after tf/504 and tf/510 never started a run): push `main` first, then the tag **on its
++own about a minute later** (every tag that started nothing went 1–3 s after `main`; App Store Connect had no build run
++for it at all, not even a cancelled one). Then check App Store Connect for the tag's run (`ciProducts/<id>/buildRuns`,
++read with the Mac's key in `~/.pigtv-testflight.env`, never printed): when none exists within 5 minutes, start one
++through the API (`POST /v1/ciBuildRuns` for the "TestFlight release" workflow on that tag) instead of a Mac upload.
++`sh Tools/tf-release.sh <build>` does all of this once `main` is on origin: it waits a minute, pushes the annotated
++`tf/<build>` tag alone (through the gate hook), watches for the run for 5 minutes and then starts one through the API
++(`Tools/asc-ci.py`, run on the Mac over `ssh mac` unless the key file is local). It starts a run only after a clean
++"none found" and stops on any API error or a tag on origin that differs from the local one; `sh Tools/test-tf-release.sh`
++tests it offline.
+diff --git a/docs/areas/README.md b/docs/areas/README.md
+new file mode 100644
+index 00000000..d3d969e7
+--- /dev/null
++++ b/docs/areas/README.md
+@@ -0,0 +1,19 @@
++# Area guides
++
++One short page per area: which files, which tests, which part of the long documents. **Read the one page for your area before
++you search the code**, then go straight to the file.
++
++[Sport](sport.md) · [Guide](guide.md) · [Player](player.md) · [Recordings](recordings.md) ·
++[Search, Settings and sign-in](search-settings.md) · [Shared parts](shared.md) (state, server calls, pop-ups, looks, Top Shelf)
++
++- **Finding a file:** the pages name files, not folders: `git ls-files '*/GuideView.swift'`. Each area has its own
++  folders in `PigKit/Sources` (`SportCore`, `SportUI`, …), and `X+Area.swift` is the part of `X.swift` that belongs to that area.
++  `GuideData`, `RecordingsData`, `SportData` and `AccountSession` come with the page data's split; until then that code is in
++  `BrowseModel.swift` (and `BrowseModelCrossingTests` does not exist).
++- The pages point; they hold no history and set no rules: a "Watch for" only reminds. The rules are in
++  [`AGENTS.md`](../../AGENTS.md), which wins.
++- [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) is long (about 36,000 tokens): `grep -n '^##' docs/ARCHITECTURE.md`, then read the
++  section named, or `grep -n` it for the file. A later build's paragraph overrides an earlier one.
++- Tests are `PigTVTests/<Name>.swift` (unit) and `PigTVUITests/<Name>.swift` (screens): one suite is
++  `-only-testing:PigTVTests/<Name>` (AGENTS.md › Commands). `Tools/mac-gate.sh changed` picks the suites for a push.
++- A page that is wrong or misses a new file is fixed in the commit that made it so. Keep each page under 45 lines.
+diff --git a/docs/areas/guide.md b/docs/areas/guide.md
+new file mode 100644
+index 00000000..7fdcb979
+--- /dev/null
++++ b/docs/areas/guide.md
+@@ -0,0 +1,31 @@
++# Guide
++
++The TV Guide: a UIKit grid on Apple TV and iPad, an "On now" list on iPhone, with categories and programme cards.
++
++| Looking for | File |
++|---|---|
++| The page and its focus | `GuideView`, `GuideChrome`, `GuideDayStrip` |
++| The grid | `GuideGridView`, `GuideGridLayout`, `GuideGridCells`, `GuideGridSupport`; its sums `GuideGridMath` |
++| Loading, paging, keeping it fresh | `GuideData`; what screens observe: `BrowseStores` (`GuideStore`) |
++| Categories and headings | `GuideCategories`, `GuideHeadings` |
++| Cards for a programme or channel | Apple TV `GuideTVCards`, `GuideTVCardRules`; iPad `GuidePadCards`, `GuidePadViews`, `GuidePadRules` |
++| iPhone list | `OnNowList` |
++| Pages pushed from the Guide, sheets, the long press | `GuidePages`, `GuideSheets`, `ProgrammeMenu`, `GuideWatchOnCard` |
++| Speed readout | `GuidePerfProbe`, `GuidePerf`, `GuideSpeedReadout` |
++| Fixture data | `GuideFixtures`, `GuideFixturesProduction` |
++
++**Read as needed:** [`ARCHITECTURE.md`](../ARCHITECTURE.md) › Guide grid and focus model, Caches, Performance · server
++[contract](../../../PigTV/docs/CLIENT-CONTRACT.md) §2, C-A numbers, C-X quality, C-AB categories.
++
++**Unit tests:**
++- Grid: `GuideGridMathTests`, `GuideGridStoreTests`, `GuideGridCorrectionTests`, `GuideNoJumpTests`
++- Loading: `GuideFirstPageTests`, `GuideRefreshSwapTests`, `GuideExtendOffMainTests`, `GuideLoadReviewTests`, `GuideRetryPagingTests`, `CacheTests`
++- Categories and headings: `GuideCategoriesTests`, `GuideHeading*Tests`, `ChannelGroupingTests`
++- Cards and pages: `GuideTVCard*Tests`, `GuideTVChannelCardTests`, `GuidePadTests`, `GuidePagesTests`, `ProgrammeMenu*Tests`, `OnNow*Tests`
++- Favourites: `FavouritesChipStateTests`, `FavouritesRetryTests`
++
++**Screen tests:** `GuideGridNavigationUITests`, `GuideCategoriesUITests`, `GuideHeadingsUITests`, `GuidePagesUITests`,
++`GuideFastScrollUITests`, `IPadGuideUITests`, `PhoneGuide*UITests`. Speed: `GuidePerfUITests` (`sh Tools/test.sh perf`).
++
++**Watch for:** the grid's sideways position changes only through `GuideGridCollectionView.setX` or its animator. A timing test
++that fails on a loaded Mac is run again alone (AGENTS.md › Gotchas).
+diff --git a/docs/areas/player.md b/docs/areas/player.md
+new file mode 100644
+index 00000000..e1782013
+--- /dev/null
++++ b/docs/areas/player.md
+@@ -0,0 +1,31 @@
++# Player
++
++Live TV, live sport and recordings play in PigTV's own players on every device.
++
++| Looking for | File |
++|---|---|
++| Starting, switching, recovering, stopping a play | `PlaybackModel` (the owner), `PlaybackFallback`, `PlaybackCapabilities` |
++| The Apple TV player | `CustomPlayer`, `PlayerTVViews`, `PlayerRemoteInput`; rules `PlayerTVModel` |
++| The iPad player | `PadPlayerChrome`, `PadPlayerViews`; rules `PadPlayerModel` |
++| The iPhone player, Picture in Picture, turning | `PlayerControls`, `PlayerExtras`, `PlaybackWindow` |
++| Buttons, tracks, shared parts | `PlayerButtons`, `PlayerShared` |
++| The card while a channel tunes | `TuningCardContent` |
++| Recordings playing | `RecordingPlayer`, `RecordingPlayback`, `RecordingTouchChrome`; `RecordingResume`, `RecordingThumbnails`, `PlayerThumbnailStore` |
++| Frame rate and HDR on the TV | `DisplayMode`, `DisplayModeHold` |
++| Stream info, warming the next channel | `StreamInfo`; `ChannelWarmer` |
++
++**Before a change:** read AGENTS.md › Rules (nothing awaits before `play()`; no AVKit-only call on tvOS unchecked; never `force: true`
++by itself). New playback code gets a test in `RealPlaybackTests`. Always the Codex review.
++
++**Read as needed:** [`ARCHITECTURE.md`](../ARCHITECTURE.md) › Player, Recording player, Labs and stream info, Crash lessons, Concurrency · server
++[contract](../../../PigTV/docs/CLIENT-CONTRACT.md) §2, C-B errors, C-J provider, C-L watching while it records, C-W live pause.
++
++**Unit tests:**
++- Playing for real: `RealPlaybackTests`, `PlaybackLifecycleTests`, `PlaceholderFallbackTests`, `ProviderFailoverTests`
++- Controls: `PlayerTVModelTests`, `PadPlayerModelTests`, `PlayerButtonsTests`, `PlayerSharedTests`, `PlayerRowPanelTests`, `PlayerGamesTests`
++- Tracks and quality: `PlayerTrackKeyTests`, `PlayerQualityListTests`, `StreamInfoTests`
++- Tuning, display, turning: `PlayerTuningCardTests`, `PlayerCoverTests`, `DisplayMode*Tests`, `OrientationLockTests`
++- Recordings: `RecordingResumeTests`, `RecordingThumbnailsTests`; warming: `ChannelWarmerTests`
++
++**Screen tests:** `PlayerButtonsUITests`, `PlayerTuning*UITests`, `PlayerSlowStartUITests`, `PadPlayerUITests`, `TouchPlayerButtonsUITests`,
++`OutsidePlayUITests`, `ReturnFromBackgroundUITests`.
+diff --git a/docs/areas/recordings.md b/docs/areas/recordings.md
+new file mode 100644
+index 00000000..db63d3ba
+--- /dev/null
++++ b/docs/areas/recordings.md
+@@ -0,0 +1,28 @@
++# Recordings
++
++The Recordings tab, the Record pop-up, rules, and downloads to an iPad or iPhone. The server records; the app asks and shows.
++
++| Looking for | File |
++|---|---|
++| The page | `RecordingsView`; Apple TV `RecordingsTV`, iPad `RecordingsPad`; `RecordedPage`, `ScheduledPage`, `ScheduledSection` |
++| Its data; what is shown first | `RecordingsData`, `RecordingsHome`; `RecordedRules`, `ScheduledRules` |
++| The Record pop-up | `RecordPage`; rules `RecordPopUpRules` |
++| Play, watched, delete, cancel, undo | `RecordingActions`, `RecordingsHome` (removals not yet confirmed) |
++| One recording's page and details | `RecordingView`, `DetailScreens`, `DetailComponents`, `ProgrammeTags` |
++| Progress and marks | `RecordingProgress`, `PigRecordingMark` |
++| Downloads | `RecordingDownloads`, `RecordingDownloadsView` |
++| The server's recording and rule shapes | `DVRModels` |
++
++**Read as needed:** [`ARCHITECTURE.md`](../ARCHITECTURE.md) › Screens (`grep -n -i record`), Recording player · server
++[contract](../../../PigTV/docs/CLIENT-CONTRACT.md) C-M rules, clashes, cancel and rows; C-N artwork; C-L watching while it records.
++
++**Unit tests:**
++- Record: `RecordPage*Tests`, `RecordPopUpRulesTests`, `RecordSheetTests`, `RecordPress*Tests`, `RecordAfter*Tests`, `QuickRecordPressReadTests`
++- Schedules, clashes, rules: `Schedule*Tests`, `ScheduledRulesTests`, `RecordingClash*Tests`, `RecordingRuleActionTests`, `RecordingMoveTests`
++- Cancel, delete, undo: `RecordingCancelCommittedTests`, `RecordedDeleteTests`, `RecordingUndoTests`, `Reconcile*Tests`, `Cancelling*Tests`, `RefusedAiring*Tests`
++- The page: `RecordingsHome*Tests`, `RecordingsTVTests`, `RecordingsPadTests`, `RecordingsRowsTests`, `RecordedRulesTests`, `WatchedToggle*Tests`
++- Downloads: `RecordingDownloadsTests`, `RemoveDownloadUndoTests`
++
++**Screen tests:** `RecordingsUITests`, `RecordPageUITests`, `IPadRecordingsUITests`.
++
++**Watch for:** the server sends some times in milliseconds and some in seconds. Playing a recording is in [Player](player.md).
+diff --git a/docs/areas/search-settings.md b/docs/areas/search-settings.md
+new file mode 100644
+index 00000000..07139617
+--- /dev/null
++++ b/docs/areas/search-settings.md
+@@ -0,0 +1,23 @@
++# Search, Settings and sign-in
++
++| Looking for | File |
++|---|---|
++| Search tab | Apple TV `SearchTab`, iPad `SearchTabPad`; results and order `LibrarySearch`, `LibrarySearchModels`; from the Guide `AppSearchHost` |
++| Settings | `SettingsView` (menu and pages), iPad `SettingsPad` |
++| Settings › Sport | `SettingsSportHomeView`, `SportFollowSettingsView`; see [Sport](sport.md) |
++| Sign in and pairing | `SignInView`; keeping the sign-in: `KeychainStore`, `AppModel` |
++| Labs switches | `Labs` |
++| Licence reminders | `ProviderReminders`, `ProviderReminderModel` |
++
++**Read as needed:** [`ARCHITECTURE.md`](../ARCHITECTURE.md) › Settings, Sign in and Offline; Settings › Sport; Labs and stream info · server
++[contract](../../../PigTV/docs/CLIENT-CONTRACT.md) §1 flags, C-Y search, C-U follows, C-K reminders, C-F Labs.
++
++**Unit tests:**
++- Search: `LibrarySearchTests`, `SearchTabListTests`, `SearchPadLayoutTests`
++- Settings: `SettingsMenuTests`, `SettingsPadTests`, `SettingsRecordingLoadTests`, `SettingsSport*Tests`
++- Sign in: `SignIn*Tests`, `SessionTeardownTests`, `MinimumServerTests`, `ClientIdentityTests`
++
++**Screen tests:** `SearchTabUITests`, `IPadSearchUITests`, `SettingsUITests`, `IPadSettingsUITests`, `SettingsSportPopUpsUITests`, `SignInUITests`,
++`OfflineUITests`.
++
++**Watch for:** pairing and sign-in always need the Codex review (AGENTS.md › Rules).
+diff --git a/docs/areas/shared.md b/docs/areas/shared.md
+new file mode 100644
+index 00000000..b7ce6fe6
+--- /dev/null
++++ b/docs/areas/shared.md
+@@ -0,0 +1,27 @@
++# Shared parts
++
++Used by every area, so a change here is tested everywhere. First ask whether it can live in the area.
++
++| Looking for | File |
++|---|---|
++| Start, tabs, links | `PigTVApp`, `ContentView`, `LibraryView`, `LinkGate`, `AppFreshness` |
++| The signed-in app; the pages' data | `AppModel`; `BrowseModel` (hands on to `GuideData`, `RecordingsData`, `SportData`), `BrowseStores` |
++| Server calls and shapes | `APIClient`, `AccountSession`, `Models`, `DVRModels`; generated client: `Tools/generate-pigapi.sh` |
++| What is presented over the tabs | `AppPresenter`; pop-ups `PigPopUp`, `PigPopUpHost`, `PigPopUpMotion`, `PigPopUpFlow` |
++| Loading, empty, error, offline | `PageState`, `PageStateViews`, `PagePlaceholders` |
++| Looks: roles, cards, buttons, focus | `PigBrandRoles`, `CardStyles`, `TVActionStyle`, `PigFocus`, `PigChoice`, `PigSwitch`, `PigMotion`, `BrandLayout` |
++| Headers, tab bar, splash | `PigRootHeader`, `PigCornerMark`, `TabBarStyle`, `TabPush`, `BrandSplash` |
++| Logos and caches | `ChannelArtwork`, `PrivateCaches`, `ChannelQuality` |
++| Top Shelf | `TopShelfExport`, `TopShelfCards`, `TopShelfSnapshot` (`PigShared`), the `PigTVTopShelf/` extension |
++
++**Read as needed:** [`ARCHITECTURE.md`](../ARCHITECTURE.md) › Project and targets, Concurrency, Caches, Top Shelf, Branding implementation,
++Using the server contract · server [design guide](../../../PigTV/docs/DESIGN.md) for looks and words.
++
++**Unit tests:**
++- State: `AppModelObservationTests`, `ObservationTests`, `StoreObservationTests`, `BrowseModelCrossingTests`, `SharedFetchesTests`, `CacheTests`
++- Presenting: `AppPresenterTests`, `LinkGateTests`, `PigPopUp*Tests`, `TabPushTests`
++- Looks: `BrandRulesTests` (large: `grep -n 'func test'` first), `Pig*Tests`, `PageState*Tests`, `AssetSymbolsTests`, `SplashTimelineTests`
++- Top Shelf: `TopShelf*Tests`; server shapes: `ContractChecks` (`sh Tools/test-contracts.sh`), `GoldenChecks`
++
++**Screen tests:** `PigTVUITests`, `TabPushUITests`, `TabSwitchUITests`, `TouchLayoutUITests`, `PageHeaderPlacementUITests`, `BrandSplashUITests`,
++`TopShelfCardsUITests`.
+diff --git a/docs/areas/sport.md b/docs/areas/sport.md
+new file mode 100644
+index 00000000..917b4749
+--- /dev/null
++++ b/docs/areas/sport.md
+@@ -0,0 +1,33 @@
++# Sport
++
++The Sport tab, a sport's pages, the banners, follows and hide-scores. The server decides what is a game; the app draws it.
++
++| Looking for | File |
++|---|---|
++| The tab: which layout a device gets | `SportsLandingView`, `SportFrontView` |
++| Home on Apple TV and iPad | `SportHomePage`, `SportHomeCards`, `SportFrontTVPage`, `SportFrontPadPage`; rules `SportHomeRules` |
++| Home on iPhone | `SportFrontPhonePage`, `SportFrontPhoneCards`, `SportPhoneModels` |
++| Banners | `SportFrontBanners`; `SportFrontBannerModels`, `SportFrontBannerRules`, `SportBannerPad` |
++| Home's data and refresh | `SportFrontModel`, `SportFrontModels`, `SportData` |
++| Full lists: Live now, Coming up | `SportLiveGrid`, `SportListFilter`, `SportScheduleViews`; `SportLiveGridRules`, `SportListCardRules`, `SportScheduleRules`, `SportUpcomingPaging` |
++| A game card, its colours, its long press | `SportGameCard`, `SportCardTint`, `SportsGameModels`, `SportHoldMenu` |
++| A sport's pages | `SportPages`, `SportPageView`, `SportPageParts`; `LeaguePageModel`, `NFLPageModel`, `F1PageModel`, `CricketPageModel`, `SportEventsPageModel` |
++| Follows | `SportFollowSettingsView`, `SportFollowSettingsModel`, `SportFollowModels`, `SettingsSportHomeView`, `SettingsSport` |
++| Loading shapes, line art, sizes | `SportSkeletonViews`, `SportSkeletonModels`, `SportLineArt`, `SportMetrics` |
++| "Watch on…" for a guide event | `SportModel`, `SportModels`, `SportChannelCard` |
++
++**Read as needed:** [`ARCHITECTURE.md`](../ARCHITECTURE.md) › Sport, and Settings › Sport · server
++[contract](../../../PigTV/docs/CLIENT-CONTRACT.md) C-I events, C-R home, C-Z banners, C-U follows, C-AC upcoming, C-AA skeleton,
++C-P/C-Q/C-S/C-T/C-V pages.
++
++**Unit tests:**
++- Home: `SportHomeRulesTests`, `SportFrontTests`, `SportFrontLayoutTests`, `SportFrontPhoneTests`, `SportPadHomeLayoutTests`
++- Banners: `SportFrontBannersTests`, `SportBannerSessionBoxTests`
++- Lists and cards: `SportScheduleRulesTests`, `SportUpcomingPagingTests`, `SportLiveGridRulesTests`, `SportCard*Tests`, `SportListFilterTests`
++- Pages: `SportPage*Tests`, `CricketPageTests`, `F1PageTests`, `NFLPageTests`, `SportEventsTests`
++- Follows, hidden scores: `SportFollowTests`, `SettingsSport*Tests`, `SportSpoiler*Tests`, `SportHideScoresWriterTests`
++
++**Screen tests:** `SportHomeUITests`, `SportFrontUITests`, `SportBannerUITests`, `SportUpcomingUITests`, `SportPagesUITests`,
++`SportSettingsUITests`, `IPadSport*UITests`, `SportPhoneFrontUITests`.
++
++**Watch for:** a score must never show where scores are hidden. Recording a game belongs to [Recordings](recordings.md).
+-- 
+2.43.0
+

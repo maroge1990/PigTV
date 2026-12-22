@@ -1,4 +1,4 @@
-From a5a0cf2aaf262954b65bdf68dbb127640db90859 Mon Sep 17 00:00:00 2001
+From a53ddb54a6473f78856051d6d4652b2b2b6e2cec Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:22:12 +0000
 Subject: [PATCH 10/11] test: remove the Player screen tests that have a

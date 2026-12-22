@@ -1,4 +1,4 @@
-From 40cfbda2b2d2d13c7ec7e6495f640e1d94a56cda Mon Sep 17 00:00:00 2001
+From c0271230faa88a1cb7cdc08b670b00350fff5a25 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:22:12 +0000
 Subject: [PATCH 07/11] test: remove the Guide screen tests that have a quicker

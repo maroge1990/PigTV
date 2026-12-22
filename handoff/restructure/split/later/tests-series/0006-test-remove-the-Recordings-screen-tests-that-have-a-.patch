@@ -1,4 +1,4 @@
-From a82c10fb3e5e342c6937e4970eed41f74f525bbe Mon Sep 17 00:00:00 2001
+From 90f5a02d3e88c4d8fbab64217a8ae19b7ca28177 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:22:11 +0000
 Subject: [PATCH 06/11] test: remove the Recordings screen tests that have a
