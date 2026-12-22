@@ -7,8 +7,8 @@ const { spawnSync } = require('node:child_process');
 
 // #514: a recording with Dolby sound gets a stereo AAC track beside it, because browsers have no Dolby decoder. Real
 // ffmpeg, the server's own arguments and labelling. What Apple's player needs of the file was measured with AVPlayer on
-// macOS 27: ffmpeg's own layout (two enabled tracks, two alternate groups) plays both at once; one group with the Dolby
-// track naming the stereo one as its fallback plays Dolby alone and shows one choice of sound.
+// macOS 27: ffmpeg's own layout (two enabled tracks, two alternate groups) plays both at once; one group plays Dolby alone, and
+// the fallback link leaves one choice of sound. Each layout and device: docs/evidence/2026-12-22-dolby-web-sound/README.md.
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 const skip = !hasFfmpeg && 'no ffmpeg';
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-web-sound-'));
