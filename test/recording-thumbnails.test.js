@@ -56,7 +56,7 @@ setTimeout(() => {
   if (b.exitCode) { process.stderr.write('Error opening ' + args[args.indexOf('-i') + 1] + '\\n'); process.exit(b.exitCode); }
   for (let i = 1; i <= b.sheets; i++) fs.writeFileSync(out.replace('%03d', String(i).padStart(3, '0')), Buffer.alloc(b.bytes, 0xff));
   for (let k = 0; k < b.frames; k++) process.stderr.write('[Parsed_showinfo_1 @ 0x55d0] n:' + String(k).padStart(4) + ' pts:' + k + ' pts_time:' + k * 10 + '\\n');
-  setTimeout(() => process.exit(0), b.holdMs);
+  process.stderr.write('', () => setTimeout(() => process.exit(0), b.holdMs)); // once all of it is sent
 }, b.delayMs);
 `);
 fs.chmodSync(fake, 0o755);
