@@ -333,7 +333,7 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   another can be put first before the first has imported, and the old primary back first drops them), and the new primary's
   first **complete** live import applies it before numbers are refreshed: carried channels shown, every other hidden,
   numbers moved, favourites, guide matches, series rules and pending recordings re-pointed. A provider that was the
-  primary before (its own `hidden_channels` record, judged when the plan is stored) keeps its own choice instead, so
+  primary before (its own `hidden_channels` record, or the `was_primary` mark of one that hid nothing, judged when the plan is stored) keeps its own choice instead, so
   moving back restores it; for 30 days no group counts as new and the record of channels not listed is kept (`hiddenChannels.restore`). Links cover shown channels only; sport groups are marked again by hand. Matched
   channels not listed at that import, and a star whose place is taken, wait in `lineup_left` (30 days) for a later one, which
   only adds; with none listed nothing is hidden, and a switch away then starts from the new primary's own lineup. A recording under way keeps its channel and goes on with the new one if its

@@ -98,6 +98,12 @@ export function capture(db: Db, sourceId: number): void {
     })();
 }
 
+/** A whole group is about to be shown: that goes for its channels that are not listed yet too. `capture` follows. */
+export function showGroup(db: Db, sourceId: number, categoryId: string | number): void {
+    ensure(db);
+    db.prepare('DELETE FROM hidden_channels WHERE source_id = ? AND category_id = ?').run(sourceId, String(categoryId));
+}
+
 /** What is recorded of channels that are not listed, or of a hidden one in a group that is not. */
 function notListedYet(db: Db, sourceId: number, rows: KeyedRow[]): { category_id: string; identity: string }[] {
     const groups = new Set(rows.map(r => r.category_id)), listed = new Set(rows.map(r => r.key)), shown = new Set(rows.filter(r => !r.is_hidden).map(r => r.key));

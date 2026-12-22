@@ -187,7 +187,7 @@ test('#182: a partial first import and a retry show exactly the carried channels
     const d = sqlite.getDb();
     const promotion = load('services/providerPromotion.mts');
     d.prepare('DELETE FROM hidden_channels WHERE source_id = ?').run(backup.id); // as a backup that was never the primary
-    d.prepare(`DELETE FROM meta WHERE key = ?`).run(`hidden_channels_captured:${backup.id}`);
+    d.prepare(`DELETE FROM meta WHERE key IN (?, ?)`).run(`hidden_channels_captured:${backup.id}`, `was_primary:${backup.id}`);
     approvedLinks();
     let report;
     db.sources.setOrder([{ id: backup.id, role: 'primary', priority: null }, { id: primary.id, role: 'backup', priority: 1 }], { before: () => { report = promotion.switchTo(backup.id); } });

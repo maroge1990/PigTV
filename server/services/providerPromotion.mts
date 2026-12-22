@@ -101,8 +101,14 @@ function plan(fromId: number, toId: number, db: Db = getDb()) {
     return { report, mapping };
 }
 
-/** Whether `sourceId` has its own record of hidden channels from an earlier time as the primary (hiddenChannels.mts). */
+const wasPrimaryKey = (sourceId: number) => `was_primary:${sourceId}`;
+
+/**
+ * Whether `sourceId` has its own record of what it showed, from an earlier time as the primary (hiddenChannels.mts): one
+ * that hid nothing has an empty one. Its hidden rows count for a time before the mark was kept.
+ */
 function ownRecord(db: Db, sourceId: number) {
+    if (db.prepare('SELECT 1 FROM meta WHERE key = ?').get(wasPrimaryKey(Number(sourceId)))) return true;
     return tableExists(db, 'hidden_channels')
         && !!db.prepare('SELECT 1 FROM hidden_channels WHERE source_id = ? LIMIT 1').get(Number(sourceId));
 }
@@ -262,7 +268,8 @@ function switchTo(toId: number, db: Db = getDb()): Report | null {
         }
         const row = toId === fromId ? null : planFor(db, fromId, toId)!;
         hiddenChannels.restore(db, from, false);
-        if (!row || row.own) hiddenChannels.restore(db, toId); // whatever the matches do
+        // Whatever the matches do. With none, all of its channels are shown, those that a short first list lacks too.
+        if (!row || row.own || row.mapping === '[]') hiddenChannels.restore(db, toId);
         const kept = strandedBy(toId, waiting, !!row && row.mapping !== '[]', db);
         for (const { id } of kept) sources.keep(id);
         if (!row) { clear(db); return null; }
@@ -307,6 +314,7 @@ function forget(db: Db, sourceId: number) {
     ensure(db);
     dropLeft(db, 'to_source_id = ?', sourceId);
     hiddenChannels.restore(db, sourceId, false);
+    db.prepare('DELETE FROM meta WHERE key = ?').run(wasPrimaryKey(sourceId));
     db.prepare('DELETE FROM channel_numbers WHERE source_id = ? AND channel_key NOT IN (SELECT old_key FROM lineup_left WHERE from_source_id = ? AND user_id = 0)').run(sourceId, sourceId);
     if (pending(db)?.fromId === sourceId) clear(db);
 }
@@ -349,7 +357,7 @@ function listedNow(db: Db, toId: number): Listed {
  * Move what belongs to these channels (all listed now). `late`: the new primary has been in use since, so this only adds: a
  * channel that has a number keeps it.
  */
-function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs: Pairs, moved: Moved, { late, show }: { late: boolean; show: boolean }) {
+function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs: Pairs, moved: Moved, { late, show, since }: { late: boolean; show: boolean; since?: Map<string, number> }) {
     const now = Date.now();
     const mapping = new Map(pairs);
     // Numbers: the old channel's number moves; a key that already took one keeps it (two channels linked to one).
@@ -365,7 +373,7 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
         taken.add(to);
     }
     for (const f of db.prepare<[number], { user_id: number; k: string }>(`SELECT user_id, COALESCE(stable_id, item_id) AS k FROM favorites WHERE source_id = ? AND item_type = 'channel'`).all(fromId)) {
-        if (mapping.has(f.k)) moveStar(db, fromId, { toId, itemOf }, [f.k, mapping.get(f.k)!], f.user_id, moved);
+        if (mapping.has(f.k)) moveStar(db, fromId, { toId, itemOf }, [f.k, mapping.get(f.k)!], f.user_id, moved, since?.get(f.k));
     }
     // Its guide matches, then those it had itself taken over, then any already here: the first with programmes stands in
     // where the new primary's own guide id has none (epgMapping.effectiveTvgId), so nothing here waits for its guide.
@@ -449,6 +457,8 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
         })();
         return { fromSourceId: mine.fromId, unmatched: mine.pairs.length };
     }
+    // It has a lineup of its own from now on, for when it is put first again.
+    if (currentPrimary(db) === toId) db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(wasPrimaryKey(toId), String(Date.now()));
     const plan = mine?.pairs.length ? mine : null;
     // Its own record (already re-applied by hiddenChannels.after) decides what a former primary shows: moving back
     // restores it exactly. Otherwise the carried channels are shown and every other one is hidden. #182: decided when
@@ -483,12 +493,13 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
             leave(db, toId, plan.fromId, plan.pairs.filter(p => !isListed(p)), !plan.own);
             clear(db);
         }
-        const channels = new Map<string, { fromId: number; show: boolean; pairs: Pairs }>(); // moved together: each move reads the whole list
+        const channels = new Map<string, { fromId: number; show: boolean; pairs: Pairs; since: Map<string, number> }>(); // moved together: each move reads the whole list
         for (const l of left) {
             if (!l.user_id) {
                 const key = `${l.fromId}:${l.show}`;
-                if (!channels.has(key)) channels.set(key, { fromId: l.fromId, show: l.show === 1, pairs: [] });
+                if (!channels.has(key)) channels.set(key, { fromId: l.fromId, show: l.show === 1, pairs: [], since: new Map() });
                 channels.get(key)!.pairs.push([l.old_key, l.new_key]);
+                channels.get(key)!.since.set(l.old_key, l.since);
                 continue;
             }
             dropLeft(db, 'to_source_id = ? AND from_source_id = ? AND old_key = ? AND user_id = ?', toId, l.fromId, l.old_key, l.user_id);
@@ -498,7 +509,7 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
             if (moved.favourites > before) { changed = true; fromId ??= l.fromId; }
         }
         for (const c of channels.values()) {
-            movePairs(db, c.fromId, listed, c.pairs, moved, { late: true, show: c.show });
+            movePairs(db, c.fromId, listed, c.pairs, moved, { late: true, show: c.show, since: c.since });
             for (const [key] of c.pairs) dropLeft(db, 'to_source_id = ? AND from_source_id = ? AND old_key = ? AND user_id = 0', toId, c.fromId, key);
             showed ||= c.show;
             changed = true; fromId ??= c.fromId;
