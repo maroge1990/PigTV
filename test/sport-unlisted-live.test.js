@@ -27,6 +27,8 @@ before(async () => {
         VALUES (?, ?, 'pos_1', 'live', 'Footy', 'Sport', 1, 'footy', 'footy', 0, 'http://provider.invalid/1.ts')`).run(`${source.id}:pos_1`, source.id);
     d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags) VALUES ('footy', ?, ?, ?, ?, '["Sport","AFL"]', ?)`)
         .run(source.id, AIRS, AIRS + 3 * H, TITLE, FLAGS.LIVE);
+    d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags) VALUES ('footy', ?, ?, ?, ?, '["Sport","AFL"]', 0)`)
+        .run(source.id, AIRS + 24 * H, AIRS + 27 * H, 'AFL : Round 9, Sydney v Richmond');
     const team = (id, name, displayName) => ({ id, displayName, shortDisplayName: name, name, location: name, abbreviation: null, logo: null });
     dashboard.store().putCoverage('AFL', { from: NOW - 36 * H, to: NOW + 72 * H, at: NOW, listed: [], teams: [] });
     d.prepare('INSERT OR REPLACE INTO sport_fixture_teams (league, data, updated_at) VALUES (?, ?, ?)')
@@ -38,11 +40,16 @@ after(() => { try { events.shutdown(); } catch { /* never started */ } try { sql
 const titles = (list) => list.map(e => [e.title, e.kind]);
 
 test('a final ESPN does not list: off the viewer\'s list until it starts, then on it', async () => {
-    const served = async (now, more = {}) => titles(JSON.parse((await events.eventsResponse({ hours: 24, now, ...more })).body).events);
+    const served = async (now, more = {}) => titles(JSON.parse((await events.eventsResponse({ hours: 12, now, ...more })).body).events);
     assert.deepEqual(await served(NOW), []);
     assert.deepEqual(titles((await events.eventsFor({ hours: 24, now: NOW })).events), [], 'both readings of the list');
     assert.deepEqual(await served(NOW, { include: 'all' }), [[SHOWN, 'event']], 'the admin\'s preview has it');
     assert.deepEqual(await served(AIRS + 60e3), [[SHOWN, 'event']], 'on now, says the guide');
+});
+
+test('one the guide does not flag live is an ordinary repeat, and stays on the list', async () => {
+    const list = JSON.parse((await events.eventsResponse({ hours: 48, now: NOW })).body).events;
+    assert.deepEqual(list.map(e => [e.kind, e.start]), [['replay', AIRS + 24 * H]]);
 });
 
 test('...and a recording rule still records it', async () => {

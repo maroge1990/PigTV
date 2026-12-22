@@ -565,6 +565,14 @@ const CARDS_SQL = `SELECT c.data, c.observed_at AS seen, COALESCE(c.finished_at,
             WHERE f.game_id = c.id AND json_extract(f.data, '$.state') = 'finished') END
         FROM sports_score_history h WHERE h.game_id = c.id ORDER BY h.observed_at DESC LIMIT 1)) AS over
     FROM sports_dashboard_catalog c WHERE c.id IN (SELECT value FROM json_each(?)) ORDER BY c.start, c.id`;
+interface CardRow { data: string; seen: number; over: number | null }
+const overAt = (r: CardRow): number | null => (r.over !== null && r.seen - r.over >= OVER_CONFIRMED_MS ? r.over : null);
+
+/** Has the collector seen this game finish, as the classifier takes it: in two answers, and not within half an hour of its start? */
+function seenOver(gameId: string, db: Db = getDb()): boolean {
+    const row = db.prepare<[string], CardRow>(CARDS_SQL).get(JSON.stringify([gameId])), over = row ? overAt(row) : null;
+    return over !== null && over > JSON.parse(row!.data).start + sportsClassify.ESPN_GRACE_MS;
+}
 
 /**
  * The pure snapshot resolveLive(airings, fixturesByLeague, now) takes: Map<league, { fixtures,
@@ -590,10 +598,10 @@ function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFi
     if (!enabled() || !leagues || !leagues.size) return new Map();
     const db = getDb();
     const out = new Map<string, LeagueFixtures>();
-    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => { data: string; seen: number; over: number | null }[] } | null;
+    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => CardRow[] } | null;
     try {
         coverage = db.prepare<[string], CoverageRow>('SELECT covered_from, covered_to, observed_at, listed FROM sports_dashboard_coverage WHERE league = ?');
-        cards = db.prepare<[string], { data: string; seen: number; over: number | null }>(CARDS_SQL);
+        cards = db.prepare<[string], CardRow>(CARDS_SQL);
     } catch { coverage = { get: () => null as unknown as undefined }; cards = null; } // the collector has not stored anything yet
     for (const league of leagues) {
         if (!ESPN_LEAGUE_PATHS[league] && !CRICKET_GROUPS.includes(league)) continue;
@@ -607,7 +615,7 @@ function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFi
         for (const r of cards!.all(row.listed)) {
             let card;
             try { card = JSON.parse(r.data); } catch { continue; }
-            const fixture = cardFixture(card, r.over !== null && r.seen - r.over >= OVER_CONFIRMED_MS ? r.over : null);
+            const fixture = cardFixture(card, overAt(r));
             if (fixture) fixtures.push(fixture);
         }
         const teams = (loadTeams(db, league)?.teams || []).map(t => ({ id: t.id ?? null, aliases: teamAliasSides(t, league) })).filter(t => t.aliases);
@@ -715,6 +723,6 @@ export {
     cricketNicknames,
     enabledExport as enabled, neededLeagues, categoryLeagues, refreshAll, scheduleRefresh,
     refreshPass, startBackgroundRefresh, stopBackgroundRefresh, snapshot, statusSummary, reset, ESPN_LEAGUE_PATHS,
-    INTERNATIONAL_PATHS, teamsOfExport as teamsOf, soundTeams, misnamed, rosterForExport as rosterFor, recordFeed, refreshRoster, scheduleGames,
+    INTERNATIONAL_PATHS, teamsOfExport as teamsOf, soundTeams, misnamed, rosterForExport as rosterFor, recordFeed, refreshRoster, scheduleGames, seenOver,
     toFixture, cardFixture, teamAliasSides, f1Session
 };

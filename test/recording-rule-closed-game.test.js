@@ -147,3 +147,15 @@ test("1.6.1 (Codex check of the [W] split): a senior airing never takes its [W] 
     }
     d.prepare("DELETE FROM scheduled_recordings WHERE id = ?").run(w);
 });
+
+test('Codex on 4.2.1: one answer saying a game is over does not stop its rule; a second one does', async () => {
+    const id = 'espn:australian-football/afl:3', start = NOW - 40 * 60000, on = NOW + 10 * 60000;
+    const events = [{ id: 'e', kind: 'event', league: 'AFL', title: 'AFL: Geelong v Sydney', aliases: [], start: on, end: on + 3 * H,
+        channels: [{ sourceId: source.id, id: 'pos_1', stableId: 'ff', name: 'Fox Footy' }] }];
+    const found = async () => (await rules().gameCandidates({ kind: 'game', game_id: id }, NOW, { events })).length;
+    const see = (state, at) => dashboard.store().ingest([game(id, start, 'Geelong', 'Sydney', state)], at);
+    see('live', NOW - 60000); see('finished', NOW);
+    assert.equal(await found(), 1);
+    see('finished', NOW + 6 * 60000);
+    assert.equal(await found(), 0);
+});
