@@ -18,7 +18,7 @@ inits=set()
 for i,o in enumerate(L.items):
     for m in re.finditer(r'(?m)^ *((?:\w+(?:\(\w+\))? |@[\w.]+(?:\([^)]*\))? )*)(?:struct|class) (\w+)',o['s']):
         if 'private' in m[1]: continue
-        if any(x!=t[i] and re.search(r'\b'+m[2]+r'\(',c) for x,c in code.items()): inits.add(m[2])
+        if any(x!=t[i] and re.search(r'\b'+m[2]+r'(?:<[^()\n]*>)?\(',c) for x,c in code.items()): inits.add(m[2])
 calls=[(t[i],set(re.findall(r'(?:^|,)\s*(\w+):',m[1]))) for i,o in enumerate(L.items) for m in re.finditer(r'(?<![\w)\]])\.init\(((?:[^()]|\([^()]*\))*)\)?',o['s'])]
 for i,o in enumerate(L.items):
     for m in re.finditer(r'(?m)^( *)((?:\w+(?:\(\w+\))? |@[\w.]+(?:\([^)]*\))? )*)struct (\w+)[^{\n]*\{',o['s']):
