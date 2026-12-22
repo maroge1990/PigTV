@@ -917,11 +917,12 @@ test('two bookings of one airing made one by the move: what a viewer chose or ch
         const made = d.prepare('INSERT OR REPLACE INTO schedule_rule_made (schedule_id, rule_id, changed) VALUES (?, ?, ?)');
         made.run(id, 41, kept === 'changed' ? 1 : 0);
         made.run(twin, 42, 0);
-        if (kept === 'chosen') d.prepare('UPDATE scheduled_recordings SET chosen_at = 7 WHERE id = ?').run(id);
+        if (kept === 'chosen') { d.prepare('UPDATE scheduled_recordings SET chosen_at = 7 WHERE id = ?').run(id); d.prepare('UPDATE scheduled_recordings SET chosen_at = 5 WHERE id = ?').run(twin); }
         await putFirst(backup);
         await replaced(primary.id);
         assert.deepEqual(q('SELECT id FROM scheduled_recordings'), [{ id: twin }]);
         assert.equal(scheduled.isKept(twin), kept !== 'neither', kept);
+        assert.equal(scheduled.getById(twin).chosen_at, kept === 'chosen' ? 7 : null, 'the later choice');
         await clean();
     }
 });
