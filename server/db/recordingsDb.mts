@@ -6,6 +6,7 @@
  * self-contained and easy to lift out or disable.
  */
 import { getDb } from './sqlite.mts';
+import { recordingWindow } from '../services/recordingWindow.mts';
 import type { Flag } from './types.mts';
 
 export type ScheduleStatus = 'scheduled' | 'waiting' | 'recording' | 'completed' | 'failed' | 'cancelled' | 'missed';
@@ -445,13 +446,9 @@ const scheduled = {
 
     /** How many bookings on a provider's channels are still to record, or are recording now: not cancelled, not over. */
     countPending(sourceId: number | string, nowMs = Date.now()): number {
-        const db = getDb();
         initSchema();
-        return db.prepare<[number, number], { n: number }>(`
-            SELECT COUNT(*) AS n FROM scheduled_recordings
-            WHERE source_id = ? AND COALESCE(cancelling, 0) = 0 AND (status = 'recording'
-                OR (status IN ('scheduled', 'waiting') AND (program_end + (post_buffer_min * 60000)) >= ?))
-        `).get(Number(sourceId), nowMs)!.n;
+        return getDb().prepare<[number], ScheduledRow>("SELECT * FROM scheduled_recordings WHERE source_id = ? AND COALESCE(cancelling, 0) = 0 AND status IN ('scheduled', 'waiting', 'recording')")
+            .all(Number(sourceId)).filter(s => s.status === 'recording' || recordingWindow(s).floor >= nowMs).length;
     },
 
     /** The official game a schedule is booked for: linked to it, or (a Test's day: a rule's) noted beside it. */
@@ -471,28 +468,23 @@ const scheduled = {
         return new Map(db.prepare<[], { id: number; sport_game_id: string }>('SELECT id, sport_game_id FROM scheduled_recordings WHERE sport_game_id IS NOT NULL').all().map(r => [r.id, r.sport_game_id]));
     },
 
-    // Find schedules due to start (accounting for pre-buffer) that haven't started yet.
+    /** Pending schedules, the earliest start first, those held back last: a reader judges their windows (recordingWindow). */
+    listPending(): ScheduledRow[] {
+        return getDb().prepare<unknown[], ScheduledRow>("SELECT * FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting') ORDER BY status, program_start, id").all();
+    },
+
+    // Schedules due to start (their start-early counted) that haven't started yet, never one being cancelled.
     // 'waiting' is included deliberately: a recording held back because a viewer
     // is using the provider's only stream must be retried on every tick, which
     // is what makes it start the moment playback stops.
     findDueToStart(nowMs: number): ScheduledRow[] {
-        const db = getDb();
-        return db.prepare<unknown[], ScheduledRow>(`
-            SELECT * FROM scheduled_recordings
-            WHERE status IN ('scheduled', 'waiting') AND COALESCE(cancelling, 0) = 0
-              AND (program_start - (pre_buffer_min * 60000)) <= ?
-        `).all(nowMs);
+        return this.listPending().filter(s => !s.cancelling && recordingWindow(s).startsAt <= nowMs);
     },
 
-    // Find schedules whose window fully passed without ever starting (e.g. server
-    // was off, or a viewer never released the stream)
+    // Schedules whose padded guide end passed without ever starting (e.g. server
+    // was off, or a viewer never released the stream): `floor`, since only a running one has an event stop
     findMissed(nowMs: number): ScheduledRow[] {
-        const db = getDb();
-        return db.prepare<unknown[], ScheduledRow>(`
-            SELECT * FROM scheduled_recordings
-            WHERE status IN ('scheduled', 'waiting')
-              AND (program_end + (post_buffer_min * 60000)) < ?
-        `).all(nowMs);
+        return this.listPending().filter(s => recordingWindow(s).floor < nowMs);
     },
 
     // 0156: missed/failed schedules stay visible for a while after the fact
