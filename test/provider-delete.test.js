@@ -199,3 +199,15 @@ test('the only provider goes unasked while nothing is on it; a guide source as b
     assert.equal((await api('DELETE', `${only.id}`)).status, 200);
     assert.deepEqual(await ids(), []);
 });
+
+test('a provider deleted while its channels are read leaves none of them behind', async () => {
+    let asked, open;
+    const wasAsked = new Promise(r => { asked = r; }), opened = new Promise(r => { open = r; });
+    answer = async () => { asked(); await opened; return `#EXTM3U\n#EXTINF:-1 group-title="Sport",Channel A\n${providerBase}/live/u/p/100.ts`; };
+    const s = await db.sources.create({ type: 'm3u', name: 'Slow', url: `${providerBase}/p.m3u` });
+    const reading = sync.syncSource(s.id);
+    await wasAsked;
+    assert.equal((await api('DELETE', `${s.id}`)).status, 200);
+    open(); await reading;
+    assert.deepEqual(['playlist_items', 'categories', 'sync_status', 'channel_numbers'].map(t => count(t, s.id)), [0, 0, 0, 0]);
+});
