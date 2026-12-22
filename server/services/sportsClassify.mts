@@ -1280,7 +1280,7 @@ function finishItem<A extends Airing>(item: MergedItem<A>): MergedItem<A> {
 }
 
 export {
-    ESPN_GRACE_MS, LEAGUES, normText, canonicalLeague, detectLeague, teamFollow, parseTitle, parseSession, parseMatchup, titleSquad,
+    ESPN_GRACE_MS, LEAGUES, normText, canonicalLeague, detectLeague, teamFollow, parseTitle, parseSession, parseMatchup,
     parseSide, parseDates, teamMatch, pairMatch, clubNameMatch, classifyKind, channelTokens, loopedProgrammes,
     mergeAirings, cleanTitle, WOMENS_LEAGUES, FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock,
     resolveLive, sessionMatch, locationMatch, fixtureVerdict, espnWhen, fixtureAt, foldText, samePlace,
