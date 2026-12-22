@@ -92,12 +92,27 @@ function openGames(json: Raw): Set<string> {
     return open;
 }
 
+/** The ids an answer lists, read or not, when it is whole; null when it is empty, may be cut, or has an event with none. */
+function idsOf(json: Raw): Set<string> | null {
+    if (!json.events.length || json.events.length >= MOST) return null;
+    const ids = new Set<string>();
+    for (const e of json.events as Raw[]) {
+        if (!Array.isArray(e?.competitions) || !e.competitions.length) return null;
+        for (const c of e.competitions as Raw[]) {
+            if (c?.id === undefined || c.id === null || c.id === '') return null;
+            ids.add(String(c.id));
+        }
+    }
+    return ids;
+}
+
 /** Keep the games to come of one answer (`games`: the same answer as sportsScoresEspn.normalize reads it). */
 const save = (part: Part, json: Raw, games: CollectorGame[], now: number): void => sqlite.getDb().transaction(() => {
     const db = sqlite.getDb(), open = openGames(json), listed = new Set<string>();
     const held = new Map(db.prepare<[string, string], Pick<Row, 'id' | 'start' | 'settled' | 'data'> & { dates: string }>(
         'SELECT id, start, settled, data, dates FROM sport_season_games WHERE league = ? AND source = ?').all(part.league, part.source).map(r => [r.id, r]));
-    const put = db.prepare('INSERT OR REPLACE INTO sport_season_games (id, league, source, dates, start, settled, data) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const put = db.prepare('INSERT OR REPLACE INTO sport_season_games (id, league, source, dates, start, settled, data, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    const same = db.prepare('UPDATE sport_season_games SET read_at = ?, missed = 0 WHERE id = ?');
     for (const g of games) {
         const state = g.snapshot.state;
         if (g.start <= now - DAY || !['scheduled', 'unknown', 'postponed', 'cancelled'].includes(state)) continue;
@@ -107,12 +122,18 @@ const save = (part: Part, json: Raw, games: CollectorGame[], now: number): void 
             session: g.session, circuit: g.circuit, format: g.format });
         const old = held.get(g.id);
         if (!old || old.dates !== part.dates || old.start !== g.start || old.settled !== settled || old.data !== data)
-            put.run(g.id, part.league, part.source, part.dates, g.start, settled, data);
+            put.run(g.id, part.league, part.source, part.dates, g.start, settled, data, now);
+        else same.run(now, g.id);
     }
-    // gone from the season (moved to another part, or dropped); a cut or empty answer says nothing about what it leaves out
-    if (json.events.length && json.events.length < MOST) {
-        const drop = db.prepare('DELETE FROM sport_season_games WHERE id = ?');
-        for (const r of held.values()) if (r.dates === part.dates && !listed.has(r.id)) drop.run(r.id);
+    // Gone from the season (dropped, or moved to another part): only when two whole answers in a row leave it out, about a
+    // day apart. A cut or empty answer, or one with an event that cannot be read, says nothing about what it leaves out.
+    const named = idsOf(json), begun = new Set(games.map(g => g.id));
+    const drop = db.prepare('DELETE FROM sport_season_games WHERE id = ?'), gone = db.prepare('DELETE FROM sport_season_games WHERE id = ? AND missed > 0');
+    const miss = db.prepare('UPDATE sport_season_games SET missed = missed + 1 WHERE id = ?');
+    for (const r of held.values()) {
+        if (r.dates !== part.dates || listed.has(r.id)) continue;
+        if (begun.has(r.id)) drop.run(r.id); // playing or over: not to come any more
+        else if (named && !named.has(r.id.slice(r.id.lastIndexOf(':') + 1)) && !gone.run(r.id).changes) miss.run(r.id);
     }
     db.prepare('INSERT OR REPLACE INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, ?)').run(part.league, part.source, part.dates, now);
 })();
@@ -131,19 +152,17 @@ function prune(leagues: Set<string>, now: number): void {
 interface Held { id: string; start: number; observedAt?: number | undefined }
 /**
  * The collector's catalogue with the season's games up to `aheadMs` ahead: what a recording rule books from. Of a game
- * both hold, the one read last counts. Never from the season: a game whose time is not settled or that is off, nor one
+ * both hold, the one read last counts (the season's by the last answer that listed this game, not the last one asked for). Never from the season: a game whose time is not settled or that is off, nor one
  * the collector has looked for since, on its day, and not found.
  */
 function withSeason<G extends Held>(catalogue: G[], now: number, aheadMs: number): (G | SeasonGame)[] {
     const db = sqlite.getDb();
     let rows: Row[];
     try {
-        rows = db.prepare<[number, number], Row>(`SELECT g.id, g.league, g.start, g.settled, g.data, r.read_at FROM sport_season_games g
-            JOIN sport_season_reads r ON r.league = g.league AND r.source = g.source AND r.dates = g.dates WHERE g.start > ? AND g.start < ?`).all(now - 12 * HOUR, now + aheadMs);
+        rows = db.prepare<[number, number], Row>(`SELECT g.id, g.league, g.start, g.settled, g.data, g.read_at FROM sport_season_games g WHERE g.start > ? AND g.start < ?`).all(now - 12 * HOUR, now + aheadMs);
     } catch { return catalogue; }
     const season = new Map(rows.map(r => [r.id, r])), out: (G | SeasonGame)[] = [];
-    const known = new Set<string>(), elsewhere = db.prepare<[string], Pick<Row, 'start' | 'settled' | 'read_at'>>(`SELECT g.start, g.settled, r.read_at FROM sport_season_games g
-        JOIN sport_season_reads r ON r.league = g.league AND r.source = g.source AND r.dates = g.dates WHERE g.id = ?`);
+    const known = new Set<string>(), elsewhere = db.prepare<[string], Pick<Row, 'start' | 'settled' | 'read_at'>>(`SELECT start, settled, read_at FROM sport_season_games WHERE id = ?`);
     for (const g of catalogue) {
         known.add(g.id);
         const s = g.start > now - 12 * HOUR && g.id.startsWith('espn:') ? season.get(g.id) ?? elsewhere.get(g.id) : undefined;

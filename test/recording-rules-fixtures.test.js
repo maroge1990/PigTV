@@ -395,9 +395,9 @@ test('five rules over 3,000 listings and 700 games never hold the server for lon
 /** The stored season (seasonStore.mts) holds a game, read at `at`. */
 function seasonGame(n, start, a, b, { at = NOW, settled = 1 } = {}) {
     const d = sqlite.getDb();
-    d.prepare('INSERT OR REPLACE INTO sport_season_games VALUES (?, ?, ?, ?, ?, ?, ?)').run(`espn:australian-football/afl:${n}`, 'AFL', 'australian-football/afl', '2027', start, settled,
-        JSON.stringify({ end: null, title: `${a} v ${b}`, competitors: [side(a), side(b)].map(({ id, name, aliases }) => ({ id, name, aliases })), session: null, circuit: null, format: null }));
-    d.prepare('INSERT OR REPLACE INTO sport_season_reads VALUES (?, ?, ?, ?)').run('AFL', 'australian-football/afl', '2027', at);
+    d.prepare('INSERT OR REPLACE INTO sport_season_games (id, league, source, dates, start, settled, data, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(`espn:australian-football/afl:${n}`, 'AFL', 'australian-football/afl', '2027', start, settled,
+        JSON.stringify({ end: null, title: `${a} v ${b}`, competitors: [side(a), side(b)].map(({ id, name, aliases }) => ({ id, name, aliases })), session: null, circuit: null, format: null }), at);
+    d.prepare('INSERT OR REPLACE INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, ?)').run('AFL', 'australian-football/afl', '2027', at);
 }
 
 test('a five-day outage: a game the collector never read is recorded from the stored season', async () => {

@@ -551,7 +551,9 @@ export function initSchema(): void {
             dates TEXT NOT NULL,        -- the year or month asked for
             start INTEGER NOT NULL,
             settled INTEGER NOT NULL,   -- 1 a time to go by, 0 not settled yet, -1 postponed or cancelled
-            data TEXT NOT NULL
+            data TEXT NOT NULL,
+            read_at INTEGER NOT NULL DEFAULT 0, -- when an answer last listed this game
+            missed INTEGER NOT NULL DEFAULT 0   -- how many whole answers in a row have not
         );
         CREATE INDEX IF NOT EXISTS sport_season_start ON sport_season_games(start);
         CREATE INDEX IF NOT EXISTS sport_season_part ON sport_season_games(league, source);
@@ -563,6 +565,9 @@ export function initSchema(): void {
             PRIMARY KEY (league, source, dates)
         );
     `);
+    if (!db.prepare<[], { name: string }>('PRAGMA table_info(sport_season_games)').all().some(c => c.name === 'missed')) { // a test build's table
+        db.exec('ALTER TABLE sport_season_games ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0; ALTER TABLE sport_season_games ADD COLUMN missed INTEGER NOT NULL DEFAULT 0');
+    }
     // 0162: the [from, to) window the LAST SUCCESSFUL fetch actually covered, so
     // sportsClassify.fixtureVerdict can tell "ESPN checked this exact moment and found no game"
     // from "ESPN has not checked this moment at all" (a fetch that never ran, or one that covered

@@ -58,12 +58,33 @@ test('a time ESPN has not set is never booked from: flagged, a side not known, o
     assert.deepEqual(ahead(), ['1', ...real.map(e => e.id)]);
 });
 
-test('a moved game takes its new time, one dropped goes, one postponed is not booked; finals added later appear', () => {
+test('a moved game takes its new time, one dropped goes (left out twice), one postponed is not booked; finals added later appear', () => {
     save([event(1, NOW + 10 * DAY), event(2, NOW + 11 * DAY), event(3, NOW + 12 * DAY)]);
     save([event(1, NOW + 13 * DAY), event(3, NOW + 12 * DAY, { state: 'STATUS_POSTPONED' }), event(9, NOW + 200 * DAY)], NOW + DAY);
+    assert.ok(ahead(NOW + DAY).includes('2'), 'left out once');
+    save([event(1, NOW + 13 * DAY), event(3, NOW + 12 * DAY, { state: 'STATUS_POSTPONED' }), event(9, NOW + 200 * DAY)], NOW + DAY + H);
     assert.deepEqual(season.withSeason([], NOW + DAY, 400 * DAY).map(g => [g.id, g.start]), [[id(1), NOW + 13 * DAY], [id(9), NOW + 200 * DAY]]);
     save([], NOW + 2 * DAY);
     assert.equal(ahead(NOW + 2 * DAY).length, 2, 'an empty answer removes nothing');
+});
+
+// Codex on 4.4.0, round 1 (high)
+test('a game ESPN lists without its teams, or an answer that cannot all be read, removes nothing', () => {
+    save([event(1, NOW + 10 * DAY), event(2, NOW + 11 * DAY), event(3, NOW + 12 * DAY)]);
+    const bare = event(1, NOW + 10 * DAY); bare.competitions[0].competitors = [];
+    for (let d = 1; d < 4; d++) save([bare, event(3, NOW + 12 * DAY), { id: '2' }], NOW + d * DAY);
+    assert.deepEqual(ahead(NOW + 3 * DAY), ['1', '2', '3']);
+    for (let d = 4; d < 7; d++) save([bare, event(3, NOW + 12 * DAY)], NOW + d * DAY);
+    assert.deepEqual(ahead(NOW + 6 * DAY), ['1', '3'], 'the second is really gone; the first is still listed');
+});
+
+test('an answer that leaves a game out does not make what it said before any newer', () => {
+    save([event(1, NOW + 2 * DAY, { state: 'STATUS_POSTPONED' })]);
+    const card = { id: id(1), league: 'AFL', start: NOW + 2 * DAY, observedAt: NOW + 12 * H }; // on again, says the collector
+    for (const [what, events] of [['empty', []], ['without it', [event(5, NOW + 90 * DAY)]]]) {
+        save(events, NOW + DAY);
+        assert.deepEqual(season.withSeason([card], NOW + DAY, 8 * DAY).map(g => g.id), [id(1)], what);
+    }
 });
 
 test('a fresher read wins: the collector\'s over an older season, the season over an old catalogue row', () => {
