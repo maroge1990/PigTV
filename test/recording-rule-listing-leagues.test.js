@@ -47,9 +47,9 @@ async function booked(league, teams, category, listings, { format = null, days =
     const d = db.getDb(), id = `espn:x/${++ids}:1`;
     const programme = (at, hours, title, of) => d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data)
         VALUES ('one', ?, ?, ?, ?, ?, 0, NULL)`).run(source, at, at + hours * H, title, JSON.stringify([of]));
-    for (const { title, at, hours = 3 } of listings) {
+    for (const { title, at, hours = 3, alone } of listings) {
         programme(at, hours, title, category);
-        programme(at + hours * H, 1, 'The Evening News', 'News'); // the same title alone, over and over, is a channel's loop
+        if (!alone) programme(at + hours * H, 1, 'The Evening News', 'News'); // the same title alone, over and over, is a channel's loop
     }
     dashboard.store().putCoverage(league, { from: NOW - 36 * H, to: NOW + 200 * H, at: NOW - 1000, listed: [id], teams: [] });
     dashboard.store().ingest([{ id, league, start: AT, end: days > 1 ? AT + (days - 1) * DAY + 8 * H : null, title: teams.join(' v '), session: null, circuit: null, format,
@@ -105,4 +105,27 @@ test('a tournament in its second week: a day of it is recorded, though the guide
     const rule = Number(d.prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', 'Grand Slams', 1, 1)").run().lastInsertRowid);
     await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(d.prepare('SELECT program_start AS at FROM scheduled_recordings WHERE rule_id = ?').all(rule).map(s => s.at), [at]);
+});
+
+// independent check, round 11 (mediums)
+test('a repeat of the last day early the next morning, under the same title, does not take the place of that day\'s play', async () => {
+    const title = 'Cricket: Surrey v Essex';
+    for (const [after, hours] of [[19, 3], [20, 3], [21, 2], [22, 1.5], [23, 0.75]]) { // 05:00 to 09:00, before play at 10:00
+        clear();
+        const listings = DAYS.flatMap(at => [{ title, at, hours: 7 }, { title, at: at + after * H, hours, alone: true }]); // alone: no news after it
+        assert.deepEqual(await booked('Other cricket', ['Surrey', 'Essex'], 'Cricket', listings, long), DAYS, `${after} hours after`);
+    }
+});
+
+test('another country\'s "One-Day Cup" is other cricket\'s, though Australia\'s has a game then', async () => {
+    const fixture = (id, league, start, teams) => dashboard.store().ingest([{ id, league, start, end: null, title: teams.join(' v '), session: null, circuit: null, format: 'list-a', competitors: teams.map(side),
+        snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } }], NOW - 1000);
+    for (const category of ['Cricket', 'Sport']) for (const later of [0, 3, 24]) {
+        clear();
+        dashboard.store().putCoverage('One-Day Cup', { from: NOW - 36 * H, to: NOW + 200 * H, at: NOW - 1000, listed: [], teams: [] });
+        fixture('espn:cricket/au:1', 'One-Day Cup', AT + later * H, ['Tasmania', 'Victoria']);
+        const own = Number(db.getDb().prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', 'One-Day Cup', 1, 1)").run().lastInsertRowid);
+        assert.deepEqual(await booked('Other cricket', ['Lions', 'Titans'], category, [{ title: 'One-Day Cup: Lions v Titans', at: AT, hours: 8 }], { format: 'list-a' }), [AT], `${category}, ${later}`);
+        assert.equal(db.getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_recordings WHERE rule_id = ?').get(own).n, 0, 'not the Australian cup\'s');
+    }
 });
