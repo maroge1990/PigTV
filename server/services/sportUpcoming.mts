@@ -346,7 +346,8 @@ function pageOf<T extends Cursor>(items: T[], { after = null, limit = DEFAULT_LI
  * #543: the followed competitions none of whose teams or people is followed (the BBL beside Australia): with `whole=1`,
  * Following lists all their near games. A followed team is a competition's when its C-U `teamIds` say so, a near card of
  * the competition is its game, or the stored roster names it (so a club knocked out of a cup still narrows that cup). A
- * driver's or player's sport is whole only when no one in it is followed: its competitions have no roster to ask.
+ * driver's or player's series or tour has no roster: it is theirs while a near card names them, so a tour's event they
+ * have not entered is listed whole.
  */
 function wholeLeagues(prefs: Prefs, cards: readonly Card[], matches: Record<string, FollowMatch[]>, roster: UpcomingSources['roster']): Set<string> {
     const playing = new Set(cards.filter(g => matches[g.id]?.length).map(g => g.league));
@@ -354,7 +355,7 @@ function wholeLeagues(prefs: Prefs, cards: readonly Card[], matches: Record<stri
     for (const s of prefs.sports || []) {
         const names = new Set((s.teams || []).map(norm).filter(Boolean));
         for (const league of s.leagues) {
-            const own = names.size > 0 && (sportCatalog.followsOf(s.sport) === 'person' || playing.has(league)
+            const own = names.size > 0 && (playing.has(league)
                 || (s.teamIds || []).some(t => t?.league === league && names.has(norm(t.name)))
                 || roster(league).some(t => [t?.displayName, t?.shortDisplayName, t?.name, t?.abbreviation].some(n => names.has(norm(n)))));
             if (!own) out.add(league);

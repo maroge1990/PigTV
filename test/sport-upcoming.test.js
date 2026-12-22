@@ -254,16 +254,21 @@ test('#543: whole=1: Following lists every near game of a followed competition w
     const cup = near('espn:soccer/eng.fa:1', NOW + 22 * H, { league: 'FA Cup', title: 'Leeds v Hull', followed: false, followedSides: undefined });
     const second = near('espn:soccer/eng.2:1', NOW + 23 * H, { league: 'Championship', title: 'Derby v Stoke', followed: false, followedSides: undefined });
     const race = near('espn:racing/nascar-premier:1', NOW + 24 * H, { league: 'NASCAR', title: 'Race', followed: false, followedSides: undefined });
-    const games = [...NEAR_GAMES(), bbl, tour, cup, second, race];
+    // the review's case: a driver or player narrows only the series or tour with a near card of theirs
+    const atp = (n, followed) => near(`espn:tennis/atp:${n}`, NOW + (24 + n) * H, { league: 'ATP Tour', title: `Event ${n}`, followed, followedSides: undefined });
+    const wta = near('espn:tennis/wta:1', NOW + 27 * H, { league: 'WTA Tour', title: 'Event', followed: false, followedSides: undefined });
+    const games = [...NEAR_GAMES(), bbl, tour, cup, second, race, atp(1, true), atp(2, false), wta];
+    const matches = { ...NEAR_MATCHES, 'espn:tennis/atp:1': [{ name: 'Jannik Sinner', competitor: null }] };
     const prefs = { ...PREFS(), sports: [...PREFS().sports.filter(s => s.sport !== 'Motorsport'),
         { sport: 'Motorsport', leagues: ['F1', 'NASCAR'], teams: ['Oscar Piastri'] },
+        { sport: 'Tennis', leagues: ['ATP Tour', 'WTA Tour'], teams: ['Jannik Sinner'] },
         { sport: 'Cricket', leagues: ['Cricket', 'BBL'], teams: ['Australia'], teamIds: [{ name: 'Australia', espnId: '2', league: 'Cricket' }] },
         { sport: 'Football', leagues: ['EPL', 'FA Cup', 'Championship'], teams: ['Arsenal'], teamIds: [{ name: 'Arsenal', espnId: '359', league: 'EPL' }] }] };
     const roster = league => ({ BBL: [{ displayName: 'Adelaide Strikers' }, { displayName: 'Sydney Thunder' }],
         'FA Cup': [{ displayName: 'Arsenal' }], Championship: [{ displayName: 'Derby' }] })[league] || [];
-    const ask = query => upcoming({ games, prefs, roster, query: { limit: '100', ...query } });
+    const ask = query => upcoming({ games, matches, prefs, roster, query: { limit: '100', ...query } });
     const out = await ask({ whole: '1' });
-    assert.deepEqual(out.items.filter(i => i.wholeCompetition).map(i => i.id), [bbl.id, second.id]);
+    assert.deepEqual(out.items.filter(i => i.wholeCompetition).map(i => i.id), [bbl.id, second.id, race.id, wta.id]);
     assert.ok(out.items.every(i => i.followed === true || i.wholeCompetition === true));
     assert.equal(out.items.find(i => i.id === bbl.id).followed, false, 'its star is still a followed team\'s only');
     assert.ok(!ids(out).includes('espn:football/nfl:502'), 'a competition with a followed team still lists only its games (#423)');

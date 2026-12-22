@@ -1894,7 +1894,9 @@ client that gets 404 keeps building Upcoming from `/front` as before.
   - `whole`: `1` (additive, #543): `scope=following` also lists the near window's games of each followed competition with
     no followed team or person in it (the BBL beside a follow of Australia), each with `wholeCompetition: true` and
     `followed: false`. Any other value, or none: cards with `followed: true` only, as before. An older server ignores it.
-    With `scope=all` it only adds the mark.
+    With `scope=all` it only adds the mark. A driver or player is "in" a series or tour while a near card names them, so a
+    tour's event they have not entered is listed whole; a cricket team followed without an ESPN id counts once it has a
+    game near.
   - `limit`: 1–100, default 40; a value outside is clamped (one that is not a number reads as 40).
   - `cursor`: the previous page's `nextCursor`, unchanged (opaque). A bad one answers 400 `{ error: "badCursor" }`.
 - Order: `start`, then `id`. A page holds the items strictly after its cursor's item, so a card that moves (a new time at
