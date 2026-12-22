@@ -53,9 +53,11 @@ export interface Fixture {
     start: number; end: number | null; teamsAliases: ParsedSide[][] | null; session: F1SessionName | null; location: string[];
     /** When the game was seen to be over; `days`: a cricket match of several days (absent: format not known). */
     over?: number | null; days?: boolean;
+    /** ESPN's ids of teamsAliases' teams. */
+    teamIds?: (string | null)[];
 }
 export interface LeagueFixtures {
-    fixtures: Fixture[]; teamsAliases: ParsedSide[][];
+    fixtures: Fixture[]; teamsAliases: ParsedSide[][]; teamIds?: (string | null)[];
     coverage: { from: number; to: number; at: number | null };
 }
 /** A row of sport_fixture_status. */
@@ -543,7 +545,7 @@ function cardFixture(card: ScheduleGame, over: number | null = null): Fixture | 
     if (Array.isArray(card.competitors) && card.competitors.length === 2) {
         const teams = card.competitors.map((c, i) => nameSides([c.name, ...(c.aliases || []), facts.locations?.[i]], c.name, card.league));
         if (!teams[0] || !teams[1]) return null;
-        return { start: card.start, end, over, teamsAliases: teams as ParsedSide[][], session: null, location: [],
+        return { start: card.start, end, over, teamsAliases: teams as ParsedSide[][], session: null, location: [], teamIds: card.competitors.map(c => c.id ?? null),
             ...(card.format ? { days: ['test', 'first-class'].includes(card.format) } : {}) };
     }
     const session = card.league === 'F1' ? Object.values(F1_SESSIONS).find(x => x.label === card.session) || null : null;
@@ -554,9 +556,11 @@ function cardFixture(card: ScheduleGame, over: number | null = null): Fixture | 
 
 /**
  * The cards an answer listed, each with when its game was over: the time the collector saw it finish, or, for a game first
- * seen already final (no finish time is known), the first time it was seen so. Null while its latest state is not final.
+ * seen already final (no finish time is known), the first time it was seen so. Null while its latest state is not final,
+ * and until a later answer says the same (OVER_CONFIRMED_MS): one wrong "finished" must not hide a game being played.
  */
-const CARDS_SQL = `SELECT c.data, COALESCE(c.finished_at, (
+const OVER_CONFIRMED_MS = 5 * 60 * 1000; // the next answer after the one that ended it: a minute or so while others play, else 15
+const CARDS_SQL = `SELECT c.data, c.observed_at AS seen, COALESCE(c.finished_at, (
         SELECT CASE WHEN json_extract(h.data, '$.state') = 'finished' THEN (SELECT MIN(f.observed_at) FROM sports_score_history f
             WHERE f.game_id = c.id AND json_extract(f.data, '$.state') = 'finished') END
         FROM sports_score_history h WHERE h.game_id = c.id ORDER BY h.observed_at DESC LIMIT 1)) AS over
@@ -586,10 +590,10 @@ function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFi
     if (!enabled() || !leagues || !leagues.size) return new Map();
     const db = getDb();
     const out = new Map<string, LeagueFixtures>();
-    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => { data: string; over: number | null }[] } | null;
+    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => { data: string; seen: number; over: number | null }[] } | null;
     try {
         coverage = db.prepare<[string], CoverageRow>('SELECT covered_from, covered_to, observed_at, listed FROM sports_dashboard_coverage WHERE league = ?');
-        cards = db.prepare<[string], { data: string; over: number | null }>(CARDS_SQL);
+        cards = db.prepare<[string], { data: string; seen: number; over: number | null }>(CARDS_SQL);
     } catch { coverage = { get: () => null as unknown as undefined }; cards = null; } // the collector has not stored anything yet
     for (const league of leagues) {
         if (!ESPN_LEAGUE_PATHS[league] && !CRICKET_GROUPS.includes(league)) continue;
@@ -603,11 +607,11 @@ function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFi
         for (const r of cards!.all(row.listed)) {
             let card;
             try { card = JSON.parse(r.data); } catch { continue; }
-            const fixture = cardFixture(card, r.over);
+            const fixture = cardFixture(card, r.over !== null && r.seen - r.over >= OVER_CONFIRMED_MS ? r.over : null);
             if (fixture) fixtures.push(fixture);
         }
-        const teamsAliases = (loadTeams(db, league)?.teams || []).map(t => teamAliasSides(t, league)).filter(Boolean) as ParsedSide[][];
-        out.set(league, { fixtures, teamsAliases, coverage: { from: row.covered_from, to: row.covered_to, at: row.observed_at } });
+        const teams = (loadTeams(db, league)?.teams || []).map(t => ({ id: t.id ?? null, aliases: teamAliasSides(t, league) })).filter(t => t.aliases);
+        out.set(league, { fixtures, teamsAliases: teams.map(t => t.aliases!), teamIds: teams.map(t => t.id), coverage: { from: row.covered_from, to: row.covered_to, at: row.observed_at } });
     }
     return out;
 }

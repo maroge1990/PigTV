@@ -315,7 +315,8 @@ rule) only once its `play-end` says `watchedSec` ≥ 20; a failed start counts h
 Sport is recognised per **programme**, not per channel. How recognition, kinds, merging, live-or-replay and ESPN fixtures
 work is in `docs/architecture/sports.md` › Recognition; the shape the client relies on:
 
-- `GET /api/sports/events?hours=N[&include=all]` (any user; default 6, max 72) →
+- `GET /api/sports/events?hours=N[&include=all]` (any user; default 6, max 72; since 4.2.1 without `include`, not a
+  round or final to come of a competition ESPN lists no game of) →
   `{ now, events: [ { id, title, league, start, end, live, kind, aliases, channels: [ { sourceId, id, stableId, name, number, logo, quality, start, end } ] } ] }`
   - `kind`: `"event"` | `"replay"` | `"show"` | `"placeholder"`; absent means `"event"` (an older server).
   - Default: events and replays; `include=all` adds shows and placeholders after them.

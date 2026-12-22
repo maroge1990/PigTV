@@ -80,6 +80,8 @@ export interface SportEvent {
     rule: Rule; match: string; channels: EventChannel[];
     /** Channel key -> [start, end] of that channel's own airing. */
     airingTimes: Record<string, [number, number]>;
+    /** Only the guide's flag calls it live, and ESPN lists no game of its competition at all (sportsClassify). */
+    unlisted?: boolean;
 }
 /** What a build makes; `rev`, `prep` and `overrun` are added on the serving thread. */
 export interface Built {
@@ -154,6 +156,8 @@ export interface CategoryCount { category: string; programmes: number }
 export interface EventsOptions {
     hours?: unknown; userId?: UserId; now?: number; withRule?: boolean; include?: string | undefined;
     decorateChannels?: Decorate; pastSlot?: boolean;
+    /** Also games to come that ESPN does not list (offList): the recording rules' reading. */
+    unlisted?: boolean;
 }
 export interface ResponseOptions {
     hours?: unknown; userId?: UserId; now?: number; include?: string | undefined; decorateChannels?: Decorate;
@@ -753,7 +757,8 @@ function finishEvent(item: MergedItem<EventAiring>, keywordOrder: Map<string, nu
         rule: best.rule,
         match: best.match,
         channels,
-        airingTimes
+        airingTimes,
+        ...(item.airings.every(a => a.unlisted) ? { unlisted: true } : {})
     };
 }
 
@@ -1151,6 +1156,8 @@ function favouriteKeys(userId: UserId): Set<string> {
 }
 
 const DEFAULT_KINDS = new Set(['event', 'replay']);
+/** #458: a viewer's list leaves out a game to come that ESPN does not list; once it starts it is shown, as the guide says. */
+const offList = (ev: SportEvent, now: number) => ev.unlisted === true && ev.start > now;
 const KIND_ORDER: Record<Kind, number> = { event: 0, replay: 1, show: 2, placeholder: 3 };
 
 function favouriteTest(userId: UserId): FavTest {
@@ -1295,7 +1302,7 @@ async function endedEvents({ leagues, userId, now = Date.now(), decorateChannels
  * adds `rule` and `match` (how it was recognised) and `kindRule` (why it is that kind;
  * the admin preview).
  */
-async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false }: EventsOptions = {}) {
+async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false, unlisted = false }: EventsOptions = {}) {
     const span = clampHours(hours) * HOUR_MS;
     const built = await cachedEvents(now, decorateChannels);
     const isFav = favouriteTest(userId);
@@ -1309,7 +1316,7 @@ async function eventsFor({ hours, userId, now = Date.now(), withRule = false, in
     for (const ev of built.events) {
         if (!all && !DEFAULT_KINDS.has(ev.kind)) continue;
         if (past.has(ev)) { events.push(overrunOut(ev, now, isFav, past.get(ev)!, withRule)); continue; }
-        if (!(ev.end > now && ev.start < now + span && ev.end > after)) continue;
+        if (!(ev.end > now && ev.start < now + span && ev.end > after) || (!all && !unlisted && offList(ev, now))) continue;
         events.push(eventOut(ev, now, isFav, withRule));
     }
     events.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
@@ -1327,7 +1334,7 @@ let dvrCache: { key: string; promise: Promise<Built> } | null = null; // { key, 
 async function dvrEvents({ hours, now = Date.now(), leagues = [] }: { hours?: unknown; now?: number; leagues?: string[] } = {}) {
     const follow = getFollow();
     const extra = [...new Set(leagues)].filter(l => typeof l === 'string' && l && !follow.includes(l)).sort();
-    if (!extra.length) return eventsFor({ hours, now });
+    if (!extra.length) return eventsFor({ hours, now, unlisted: true });
     const { bucket, key } = buildKeyFor(now);
     const wanted = `${key}|${extra.join('\u0001')}`;
     if (!dvrCache || dvrCache.key !== wanted) {
@@ -1461,7 +1468,7 @@ function assemble(prep: Prep, tails: Map<PrepEntry, string>, minute: number, spa
     for (const entry of prep.entries) {
         const ev = entry.ev;
         if (!all && !DEFAULT_KINDS.has(ev.kind)) continue;
-        if (!(ev.end > minute && ev.start < end)) continue;
+        if (!(ev.end > minute && ev.start < end) || (!all && offList(ev, minute))) continue;
         const live = ev.start <= minute && minute < ev.end;
         lanes[entry.kind * 2 + (live ? 0 : 1)]!.push(entry);
     }

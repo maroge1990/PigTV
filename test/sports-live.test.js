@@ -482,16 +482,17 @@ test('a side that is one of the league\'s teams is not another team by its lette
     assert.equal(classify.fixtureVerdict(airing('LA Lakers v Boston Celtics', at, { league: 'NBA' }), nba, at)?.live, true);
 });
 
-test('off season, a round or final the guide flags live is a replay; a game with no round, or in season, keeps its flag', () => {
+test('off season, a round or final only the guide\'s flag calls live is a game ESPN does not list, never a certain replay', () => {
     const at = Date.parse('2026-12-23T01:00Z');
     const side = (...names) => names.map(n => classify.parseSide(n));
     const swans = side('Sydney Swans', 'Sydney'), tigers = side('Richmond Tigers', 'Richmond'), cats = side('Geelong Cats'), blues = side('Carlton Blues');
     const data = fixtures => new Map([['AFL', { fixtures, teamsAliases: [swans, tigers, cats, blues], coverage: { from: at - 33 * H, to: at + 51 * H, at } }]]);
-    const kind = (title, fixtures = []) => kindOf(title, at, 'AFL', data(fixtures), at, FLAGS.LIVE);
-    assert.equal(kind('AFL : Round 23, Sydney v Richmond'), 'replay');
-    assert.equal(kind('AFL : Grand Final, Sydney v Richmond'), 'replay');
-    assert.equal(kind('AFL : Sydney v Richmond'), 'event', 'a practice match ESPN may not list');
-    assert.equal(kind('AFL : Round 23, Sydney v Richmond', [{ start: at + 24 * H, end: null, teamsAliases: [cats, blues] }]), 'event', 'in season the live flag stands');
+    const read = (title, fixtures = [], flags = FLAGS.LIVE) => { const a = airing(title, at, { league: 'AFL', flags }); classify.resolveLive([a], data(fixtures), at); return [a.kind, a.unlisted === true]; };
+    assert.deepEqual(read('AFL : Round 23, Sydney v Richmond'), ['event', true]);
+    assert.deepEqual(read('AFL : Grand Final, Sydney v Richmond'), ['event', true], 'a final moved is not lost');
+    assert.equal(read('AFL : Round 23, Sydney v Richmond', [], 0)[0], 'replay', 'no flag');
+    assert.deepEqual(read('AFL : Sydney v Richmond'), ['event', false], 'a practice match ESPN may not list');
+    assert.deepEqual(read('AFL : Round 23, Sydney v Richmond', [{ start: at + 24 * H, end: null, teamsAliases: [cats, blues] }]), ['event', false], 'in season the live flag stands');
 });
 
 test('competitions that share a name are kept apart, and cricket wrap shows are shows', () => {
@@ -512,4 +513,30 @@ test('competitions that share a name are kept apart, and cricket wrap shows are 
     const rows = ['NBA G League Basketball - Winter Showcase: Westchester Knicks vs. Texas Legends', 'NBA: New York Knicks v Utah Jazz']
         .map((title, i) => ({ channel_id: 'n', title, start_time: start + i * 3 * H, end_time: start + (i + 1) * 3 * H, flags: FLAGS.LIVE }));
     assert.deepEqual(sportsEvents.eventsFromProgrammes(channels, rows, follow, new Map()).map(e => e.league), ['NBA'], 'only the NBA game');
+});
+
+// ---- 22 Dec 2026, Codex on 4.2.1: a real live game must not be read as a replay ----
+
+test('a finish seen within half an hour of the start is no finish: the game stays live', () => {
+    const { start, data } = finishedTest(Date.parse('2026-12-17T00:45Z'));
+    assert.equal(kindOf('Australia v New Zealand', start + 20 * M, 'Cricket', data, start), 'event');
+});
+
+test('a one-day match resumed on its reserve day is live while it is not finished', () => {
+    const { card, start, at } = finishedTest(null);
+    const { cardFixture } = load('services/sportsFixtures.mts');
+    const kind = (over, flags) => kindOf('Australia v New Zealand', start + 24 * H, 'Cricket',
+        new Map([['Cricket', { fixtures: [cardFixture({ ...card, format: 'odi' }, over)], teamsAliases: [], coverage: { from: start - 48 * H, to: at, at } }]]), start + 24 * H, flags);
+    assert.equal(kind(null, FLAGS.LIVE), 'event');
+    assert.equal(kind(null, 0), 'replay', 'the guide does not say it is live');
+    assert.equal(kind(start + 8 * H, FLAGS.LIVE), 'replay', 'finished on its day');
+});
+
+test('a club the roster and the fixture name differently is one team by its ESPN id', () => {
+    const side = (...names) => names.map(n => classify.parseSide(n)), at = Date.parse('2026-12-22T20:00Z');
+    const data = ids => ({ fixtures: [{ start: at - 48 * H, end: null, teamIds: [ids, '160'], teamsAliases: [side('Lyonnais', 'Olympique Lyon'), side('Paris Saint-Germain')] }],
+        teamsAliases: [side('Lyon', 'OL'), side('Paris Saint-Germain')], teamIds: ['167', '160'], coverage: { from: at - 72 * H, to: at + 72 * H, at } });
+    const read = d => classify.fixtureVerdict(airing('Lyon v Paris Saint-Germain', at, { league: 'Champions League', flags: FLAGS.LIVE }), d, at);
+    assert.deepEqual([read(data('167')).live, read(data('167')).absence], [false, undefined], 'the game two days ago: a repeat, whatever the flag');
+    assert.equal(read(data('999')).absence, true, 'another club: not that game');
 });

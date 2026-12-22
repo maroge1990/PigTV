@@ -83,7 +83,7 @@ interface Dashboard {
 }
 interface Events {
     compileFollow(words: string[]): unknown; followedKeyword(follow: unknown, title: string, aliases: string[], leagues: string[]): unknown;
-    eventsFor(ask: { hours: number; now: number }): Promise<{ events: SportEvent[] }>; dvrEvents(ask: { hours: number; now: number; leagues: string[] }): Promise<{ events: SportEvent[] }>;
+    eventsFor(ask: { hours: number; now: number; unlisted: true }): Promise<{ events: SportEvent[] }>; dvrEvents(ask: { hours: number; now: number; leagues: string[] }): Promise<{ events: SportEvent[] }>;
     visibleChannels(db: ReturnType<typeof getDb>): { sourceId: number; id: string; stableId: string | null; tvgId: string | null; name: string; logo?: string | null }[];
 }
 interface Catalogue { sport(name: unknown): { sport: string; leagues: string[] } | null | undefined; sportOf(league: unknown): string | null }
@@ -631,7 +631,7 @@ function remove(id: number | string): { cancelled: number } | null {
 /** Sport: each followed event (never a replay), on its best channel. */
 async function sportCandidates(rule: Rule, now: number): Promise<AiringCandidate[]> {
     const follow = sportsEvents.compileFollow([rule.match]);
-    const { events } = await sportsEvents.eventsFor({ hours: SPORT_HOURS, now });
+    const { events } = await sportsEvents.eventsFor({ hours: SPORT_HOURS, now, unlisted: true });
     const out: AiringCandidate[] = [];
     for (const ev of events) {
         if (ev.kind && ev.kind !== 'event') continue;
@@ -734,7 +734,7 @@ async function teamCandidates(rule: Rule, now: number, { games = null, events = 
     const mine = only ? catalogue.filter(g => g.start > now - 12 * 3600 * 1000)
         : catalogue.filter(g => leagues.includes(g.league) && g.start > now - 12 * 3600 * 1000 && (g.competitors || []).some(c => isTeam(c, g)));
     if (!mine.length) return [];
-    const airings = events || (await sportsEvents.eventsFor({ hours: SPORT_HOURS, now })).events;
+    const airings = events || (await sportsEvents.eventsFor({ hours: SPORT_HOURS, now, unlisted: true })).events;
     // Codex review of #296 (high): the nickname join sees the whole catalogue's teams, not only this team's games
     const joined = dashboard.matchBroadcasts(mine, airings, undefined, undefined, undefined, catalogue);
     const out: AiringCandidate[] = [];
