@@ -67,7 +67,7 @@ const RULES = [
     at('near', String.raw`(db\.recordings|body)\[\]\.duration_sec|media\.probe\.duration|body\.durationSec`, 2),
     at('near', String.raw`(db\.recordings|body)\[\]\.file_size_bytes|media\.size`, 1200e3), // a fifth of the job's recording: the feed's picture is not equally heavy all along; its length is held to 2 s
     at('near', String.raw`body(\.channels)?\[\]\.now\.progress`, 0.01),
-    at('near', String.raw`media(\.variant)*\.playlist\.(longest|typical)`, 1), // seconds; the two sides' windows are a moment apart
+    at('near', String.raw`media(\.variant)*\.playlist\.(longest|typical|each\[\])`, 1), // seconds; the two sides' windows are a moment apart
     at('near', String.raw`media(\.variant)*\.playlist\.total`, 2),
     at('near', String.raw`body\.ms`, 2000) // how long a relink took
 ];
@@ -143,15 +143,19 @@ const plainLine = line => /^\[dotenv@|watch copy .* stopped \(exit null\)/.test(
 
 /**
  * A playlist as a player uses it, without the numbers that grow while a stream runs: its tags and kinds of piece; whether
- * the pieces are in order, none missing or twice; and how long they are (`total` once it is finished).
+ * the pieces are in order, none missing or twice, and the sequence number goes with the first (`first`: the one less the
+ * other); and how long they are (once it is finished, each of them and the `total`; two live windows start at other pieces).
  */
 function playlist(text) {
     const lines = text.split(/\r?\n/).filter(Boolean);
     const numbers = lines.filter(l => !l.startsWith('#')).map(l => /(\d+)(?=\.(ts|m4s|mp4))/.exec(l)?.[1]).filter(Boolean).map(Number);
-    const secs = lines.map(l => /^#EXTINF:([\d.]+)/.exec(l)?.[1]).filter(Boolean).map(Number).sort((x, y) => x - y);
+    const each = lines.map(l => /^#EXTINF:([\d.]+)/.exec(l)?.[1]).filter(Boolean).map(Number), secs = [...each].sort((x, y) => x - y);
+    const sequence = /^#EXT-X-MEDIA-SEQUENCE:(\d+)/m.exec(text)?.[1];
     const shape = { tags: playlistShape(text), inOrder: numbers.every((n, i) => !i || n === numbers[i - 1] + 1), timed: secs.length === lines.filter(l => !l.startsWith('#')).length };
+    if (sequence && numbers.length) shape.first = numbers[0] - Number(sequence);
     if (secs.length) Object.assign(shape, { longest: secs.at(-1), typical: secs[Math.floor(secs.length / 2)] });
-    if (lines.includes('#EXT-X-ENDLIST')) shape.total = Math.round(secs.reduce((n, s) => n + s, 0) * 10) / 10;
+    if (lines.includes('#EXT-X-ENDLIST')) shape.each = each;
+    if (shape.each) shape.total = Math.round(secs.reduce((n, s) => n + s, 0) * 10) / 10;
     return shape;
 }
 function playlistShape(text) {
@@ -185,9 +189,10 @@ function older(file) {
     try {
         for (const { name } of db.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'favorites' AND sql LIKE '%stable_id%'`).all()) db.exec(`DROP INDEX "${name}"`);
         db.exec('ALTER TABLE favorites DROP COLUMN stable_id');
-        db.prepare(`UPDATE meta SET value = '1135' WHERE key = 'schema_build'`).run();
+        db.prepare(`UPDATE meta SET value = ? WHERE key = 'schema_build'`).run(OLDER_BUILD);
     } finally { db.close(); }
 }
+const OLDER_BUILD = '0999'; // none that a replay runs: a server takes no copy when the mark is its own build
 /** Every table's rows, as one text per table (to compare a database with the copy made of it). */
 function contents(file) {
     const db = new (require('better-sqlite3'))(file, { readonly: true });
@@ -545,7 +550,7 @@ const JOBS = {
         await t.each(side => side.request('GET', '/api/sports/front', { as: 'viewer' })); // scores are collected while somebody looks
         await t.until('today\'s games are in, with their scores', async side => { const { db } = await side.state(); return db.sports_score_history.length > 0 && db.sports_dashboard_coverage.length >= 3; });
         // An answer without the games (the page's own fallback) would compare as equal and prove nothing.
-        const games = (side, r) => { if (r.body.scores === 'unavailable' || !/Sydney Swans/.test(JSON.stringify(r.body))) throw new Error('today\'s games are not in it'); };
+        const games = (side, r) => { if (r.body.scores === 'unavailable' || !/Sydney Swans/.test(JSON.stringify(r.body.games || []))) throw new Error('today\'s games are not in it'); };
         const scored = (side, r) => { if (!/"score":"?\d/.test(JSON.stringify(r.body))) throw new Error('no score in it'); };
         for (const url of ['/api/sports/front', '/api/sports/front/banners', '/api/sports/upcoming', '/api/sports/events?hours=48', '/api/sports/names?league=AFL', '/api/sports/names/search?q=sydney',
             '/api/sports/suggestions', '/api/sports/pages/nfl', '/api/sports/pages/f1', '/api/sports/pages/cricket', '/api/sports/pages/league/AFL', '/api/sports/pages/league/EPL',
@@ -582,17 +587,18 @@ const JOBS = {
         // the new side takes the old one's providers: what each did before no longer reads the same
         for (const side of t.sides) { fs.writeFileSync(side.toolLog, ''); fs.writeFileSync(side.netLog, ''); side.logs = []; }
         t.pairs = new Pairs(); // the ids are the old server's on both sides now
-        const started = Date.now();
         await t.each(side => { side.backups = '1'; return side.start(); });
+        const started = Date.now();
         t.check('the copy made before the migration holds all that was there', side => {
             const dir = path.join(side.dir, 'data/backups'), copies = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter(f => /-pre-migration\.db$/.test(f));
             if (copies.length !== 1) return `${copies.length} copies`;
             const was = side.vars.before, copy = contents(path.join(dir, copies[0]));
             return [...new Set([...Object.keys(was), ...Object.keys(copy)])].filter(k => was[k] !== copy[k]).join(', ') || null;
         });
-        t.check('the start marked the database with its own build', side => { const db = new (require('better-sqlite3'))(side.db, { readonly: true }); try { return db.prepare(`SELECT value FROM meta WHERE key = 'schema_build'`).get().value === '1135' ? 'still 1135' : null; } finally { db.close(); } });
+        t.check('the start marked the database with its own build', side => { const db = new (require('better-sqlite3'))(side.db, { readonly: true }); try { return db.prepare(`SELECT value FROM meta WHERE key = 'schema_build'`).get().value === OLDER_BUILD ? `still ${OLDER_BUILD}` : null; } finally { db.close(); } });
         for (const [as, password] of [['admin', 'replay-pass-1'], ['viewer', 'replay-pass-2']]) await t.call(`${as} signs in with the old password`, 'POST', '/api/auth/login', { as: null,
-            body: { username: as === 'admin' ? 'admin' : 'replay-viewer', password } });
+            body: { username: as === 'admin' ? 'admin' : 'replay-viewer', password }, keep: (side, r) => { side.token[`${as}, new`] = r.body.token; } });
+        for (const as of ['admin, new', 'viewer, new']) await t.call(`${as} sign-in: who it is`, 'GET', '/api/auth/me', { as }); // the rest keeps to the old sign-ins
         await t.call('the guide', 'GET', '/api/library/guide?limit=500');
         for (const url of ['/api/sources', '/api/settings', '/api/lineup', '/api/recordings', '/api/recordings/scheduled?include=recent', '/api/recordings/rules', '/api/auth/users', '/api/sports/follows', '/api/links?limit=500', '/api/links/summary']) await t.call(url, 'GET', url);
         await t.call('the viewer\'s guide', 'GET', '/api/library/guide?limit=500', { as: 'viewer' });

@@ -113,7 +113,7 @@ test('the older database an upgrade starts from is one migration short, and a co
         older(file);
         db = new Database(file);
         assert.deepEqual(db.prepare('SELECT * FROM favorites').all(), [{ id: 1, item_id: '20' }]);
-        assert.equal(db.prepare('SELECT value FROM meta').pluck().get(), '1135');
+        assert.equal(db.prepare('SELECT value FROM meta').pluck().get(), '0999');
         db.prepare('VACUUM INTO ?').run(copy);
         assert.deepEqual(contents(copy), contents(file));
         db.exec('UPDATE favorites SET item_id = 21');
@@ -142,7 +142,12 @@ test('a playlist out of order, with a piece missing or of another length, is a d
     assert.equal(off(good, list([5, '4.0'], [4, '4.0'], [6, '3.9'])), 1);
     assert.equal(off(good, list([4, '4.0'], [6, '3.9'])), 1);
     assert.equal(off(list([4, '4.0'], [5, '4.0']), list([4, '400.0'])), 2);
-    assert.equal(off(playlist('#EXTM3U\n#EXTINF:4,\na_1.ts\n#EXT-X-ENDLIST'), playlist('#EXTM3U\n#EXTINF:4,\na_1.ts\n#EXTINF:4,\na_2.ts\n#EXT-X-ENDLIST')), 1);
+    assert.equal(off(playlist('#EXTM3U\n#EXTINF:4,\na_1.ts\n#EXT-X-ENDLIST'), playlist('#EXTM3U\n#EXTINF:4,\na_1.ts\n#EXTINF:4,\na_2.ts\n#EXT-X-ENDLIST')), 2);
+    const done = (...secs) => playlist(`#EXTM3U\n${secs.map((s, i) => `#EXTINF:${s},\na_${i}.ts\n`).join('')}#EXT-X-ENDLIST`);
+    assert.equal(off(done(1, 4, 4), done(4, 1, 4)), 2, 'a length on another piece');
+    const live = (sequence, first) => playlist(`#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:${sequence}\n#EXTINF:4,\na_${first}.ts\n#EXTINF:4,\na_${first + 1}.ts\n`);
+    assert.equal(off(live(4, 4), live(5, 5)), 0);
+    assert.equal(off(live(4, 4), live(999, 4)), 1, 'a sequence number that is not its first piece\'s');
 });
 
 test('nothing a replayed server starts reaches another host', () => {
