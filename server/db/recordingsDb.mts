@@ -561,10 +561,6 @@ const scheduled = {
         getDb().prepare('UPDATE scheduled_recordings SET cancelling = NULL WHERE cancelling IS NOT NULL').run();
     },
 
-    cancel(id: number): ScheduledRow | null {
-        return this.setStatus(id, 'cancelled');
-    },
-
     /** #12 (D-42): this schedule wins its clashes from now on (the latest choice wins). */
     choose(id: number, at = Date.now()): ScheduledRow | null {
         getDb().prepare('UPDATE scheduled_recordings SET chosen_at = ?, clash_winner = NULL WHERE id = ?').run(at, id);
@@ -617,12 +613,6 @@ const recordings = {
             WHERE status = 'completed' AND ad_detect_status = 'pending'
             ORDER BY ended_at ASC
         `).all();
-    },
-
-    setFilePath(id: number, filePath: string): void {
-        const db = getDb();
-        initSchema();
-        db.prepare('UPDATE recordings SET file_path = ? WHERE id = ?').run(filePath, id);
     },
 
     replaceMarkers(recordingId: number, markers: { startMs: number; endMs: number; type?: string }[], source = 'comskip'): void {
@@ -845,12 +835,6 @@ const recordings = {
             WHERE id = @id
         `).run({ id, status, ended_at, file_size_bytes: file_size_bytes ?? null, duration_sec: duration_sec ?? null, error: error ?? null });
         return this.getById(id);
-    },
-
-    findInProgress(): RecordingRow[] {
-        const db = getDb();
-        initSchema(); // a fresh database has no table until this has run once
-        return db.prepare<unknown[], RecordingRow>(`SELECT * FROM recordings WHERE status = 'recording'`).all();
     },
 
     delete(id: number): void {
