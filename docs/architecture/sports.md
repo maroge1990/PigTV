@@ -354,8 +354,7 @@ per-account revision settings and revalidated actions. Required Apple gates/revi
    sides' nicknames and drop a title's closing "Day 5"; a team's or one game's recording rule does neither.
    "Record every game", Search and the Guide's live marks must not lose a game to its wording, so there a game that join
    leaves without a listing takes a likely one (`fixtureListings.mts`, whose header has the cases): both sides within 8
-   hours, one side on air at the start with the other in words no team is known by, or no sides when it is the only game
-   then. It works in slices, once for all rules of a pass.
+   hours, one side on air at the start with the other in words no team is known by, or no sides named (with several games then it is taken as a listing, linked to none). It works in slices, once for all rules of a pass.
 3. Allow one game to join many broadcasts and one long cricket broadcast to cover appropriate daily sessions;
    deduplicate guide-backed and catalog-backed cards without merging unrelated doubleheaders/legs/sessions. Changes
    to guide matching must preserve existing classification tests and future league/team view behavior.

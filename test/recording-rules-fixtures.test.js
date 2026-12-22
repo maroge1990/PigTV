@@ -233,7 +233,7 @@ for (const [name, league, fixtures, listed] of [
     assert.deepEqual(await rules.evaluate({ now: NOW }), [], 'once');
 });
 
-test('not taken for a game: other teams, a women\'s side, no sides with several games on, the same sides next day, a repeat once it is over', async () => {
+test('not taken for a game: other teams, a women\'s side, a show, the same sides next day, a repeat once it is over', async () => {
     real(1, 'EPL', T, 'Tottenham Hotspur', 'Arsenal'); real(2, 'EPL', T, 'Manchester United', 'Everton');
     real(3, 'AFL', NOW - 4 * H, 'Collingwood', 'Carlton', { state: 'live' });
     real(3, 'AFL', NOW - 4 * H, 'Collingwood', 'Carlton', { state: 'finished' });
@@ -243,10 +243,32 @@ test('not taken for a game: other teams, a women\'s side, no sides with several 
     console.log = (...a) => said.push(a.join(' '));
     try {
         assert.deepEqual(await booking('EPL', [listing('Premier League: Everton v Arsenal', T, { league: 'EPL' }), listing('Premier League: Spurs v Arsenal [W]', T, { league: 'EPL' }),
-            listing('Premier League: Goal Rush', T, { league: 'EPL' }), listing('Premier League: Tottenham v Arsenal', T + 24 * H, { league: 'EPL' })]), []);
-        assert.match(said.find(l => /\(EPL\)/.test(l)) || '', /4 listing\(s\) not recorded.*Goal Rush/, 'and the log says so');
+            { ...listing('Premier League: Goal Rush', T, { league: 'EPL' }), kind: 'show' }, listing('Premier League: Tottenham v Arsenal', T + 24 * H, { league: 'EPL' })]), []);
+        assert.match(said.find(l => /\(EPL\)/.test(l)) || '', /3 listing\(s\) not recorded.*Everton v Arsenal/, 'and the log says so');
         assert.deepEqual(await booking('AFL', [listing('AFL: Collingwood v Carlton', NOW + 2 * H)]), []);
     } finally { console.log = log; }
+});
+
+for (const [name, league, fixtures, title] of [
+    ['the next final starts three hours later', 'AFL', [[T, 'Collingwood', 'Carlton'], [T + 3 * H, 'Sydney', 'Geelong']], 'AFL: Qualifying Final'],
+    ['two ties 15 minutes apart', 'EPL', [[T, 'Tottenham Hotspur', 'Arsenal'], [T + H / 4, 'Manchester United', 'Everton']], 'FA Cup: Quarter-Final'],
+    ['a postponed fixture has the same start', 'AFL', [[T, 'Collingwood', 'Carlton'], [T, 'Sydney', 'Geelong', { state: 'postponed' }]], 'AFL: Semi Final']
+]) test(`a final listed without its teams is recorded by its listing though ${name}`, async () => {
+    fixtures.forEach(([start, a, b, more], i) => real(i + 1, league, start, a, b, more));
+    assert.deepEqual(await booking(league, [listing(title, T, { league, hours: 3.5 })]), [title]);
+});
+
+test('a repeat over before the game starts never takes it from its own listing, named or not', async () => {
+    real(1, 'AFL', T, 'Collingwood', 'Carlton');
+    const repeat = listing('AFL: Collingwood v Carlton', T - 6 * H, { channel: 'two' });
+    const r = every();
+    events = [repeat, listing('AFL: Grand Final', T - H / 2)];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(r.id).map(s => [s.title, s.sport_game_id]), [['AFL: Grand Final', 'espn:x/afl:1']]);
+    real(2, 'AFL', T + H, 'Sydney', 'Geelong'); // and with a second final on, when the listing is linked to neither
+    for (const t of ['recording_rule_hits', 'scheduled_recordings']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(r.id).map(s => s.title), ['AFL: Grand Final']);
 });
 
 test('sides no team is known by, with several games on: recorded by the listing, linked to none', async () => {

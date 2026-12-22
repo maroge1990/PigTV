@@ -5,11 +5,12 @@
  * The pages' join (sportsDashboard.matchForPages) is strict: both teams by ESPN's names, a start within 90 minutes. It was
  * built for cards, where a missed listing is a missing button; a rule that misses one loses the game ("Spurs v Arsenal", a
  * two-hour pre-game show, "AFL: Grand Final"). So a game that join leaves without a listing takes a likely one:
- *   1. a listing of its two sides starting within SAME_DAY_MS of it. Two games of the same sides in that time (a
+ *   1. a listing of its two sides starting within SAME_DAY_MS of it (one over before it starts: only after 2 and 3). Two games of the same sides in that time (a
  *      doubleheader, whose second time ESPN often only guesses) take the listings in their order;
  *   2. a listing on air at its start that names one of its sides, the other in words no team of the competition is known by;
- *   3. a listing on air at its start that names no sides, when no other game of the competition starts during it.
- * A listing in case 2 that several games fit, or whose sides are both unknown, is `loose`: a game, but not known which.
+ *   3. a listing on air at its start that names no sides ("AFL: Qualifying Final").
+ * A listing several games fit (in 3, one during which any other game of the competition starts), or whose sides are both
+ * unknown, is `loose`: a game, but not known which.
  * One that names another team, squad or cricket format is no listing of the game.
  *
  * It works in slices, so thousands of listings never hold the server for long.
@@ -140,19 +141,24 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
     const give = (p: Prepared, l: Listing<E>): void => { joined.get(p.game.id)!.push(l.event); taken.add(l.event); };
     const settle = (): void => { bare = bare.filter(p => !joined.get(p.game.id)!.length); listings = listings.filter(l => !taken.has(l.event)); };
 
-    // 1. both sides named, at another time
-    const bySides = new Map<string, { games: Set<Prepared>; listings: Set<Listing<E>> }>();
-    for (const l of listings) {
-        await pause();
-        if (!l.parsed.pairs.length) continue;
-        const fits = bare.filter(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && dashboard.sameGame({ ...p, game: { ...p.game, start: l.event.start } }, l.parsed));
-        if (!fits.length || new Set(fits.map(p => teamKey(p.game))).size > 1) continue;
-        const key = teamKey(fits[0]!.game), group = bySides.get(key) || bySides.set(key, { games: new Set(), listings: new Set() }).get(key)!;
-        fits.forEach(p => group.games.add(p));
-        group.listings.add(l);
-    }
-    for (const group of bySides.values()) share([...group.games], [...group.listings], give);
-    settle();
+    // 1. both sides named, at another time. One that is over before the game starts may be a repeat of an earlier meeting: it
+    // waits until 2 and 3 have found no other listing (a second game ESPN has hours late is still taken then).
+    const sameSides = async (from: Listing<E>[], games: Prepared[], early: boolean): Promise<void> => {
+        const bySides = new Map<string, { games: Set<Prepared>; listings: Set<Listing<E>> }>();
+        for (const l of from) {
+            await pause();
+            if (!l.parsed.pairs.length) continue;
+            const fits = games.filter(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && (early || l.event.end > p.game.start)
+                && dashboard.sameGame({ ...p, game: { ...p.game, start: l.event.start } }, l.parsed));
+            if (!fits.length || new Set(fits.map(p => teamKey(p.game))).size > 1) continue;
+            const key = teamKey(fits[0]!.game), group = bySides.get(key) || bySides.set(key, { games: new Set(), listings: new Set() }).get(key)!;
+            fits.forEach(p => group.games.add(p));
+            group.listings.add(l);
+        }
+        for (const group of bySides.values()) share([...group.games], [...group.listings], give);
+        settle();
+    };
+    await sameSides(listings, bare, false);
     if (!bare.length || !listings.length) return;
 
     // 2 and 3. on air at the start (a match of several days: on any of them)
@@ -171,10 +177,16 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
         else if (one.length || on.some(x => x.fit === 'unknown')) loose.add(l.event);
     }
     settle();
+    const perhaps = new Set<Prepared>(); // games a loose listing may be of
+    for (const [l, on] of fits) if (loose.has(l.event)) for (const { p } of on) perhaps.add(p);
     for (const [l, on] of fits) {
-        if (taken.has(l.event) || loose.has(l.event) || on.length !== 1 || !bare.includes(on[0]!.p)) continue;
-        if (matches.filter(p => during(p, l.event)).length === 1) give(on[0]!.p, l);
+        if (taken.has(l.event) || loose.has(l.event)) continue;
+        const open = on.filter(({ p }) => bare.includes(p));
+        if (open.length === 1 && matches.filter(p => during(p, l.event)).length === 1) give(open[0]!.p, l);
+        else if (open.length) { loose.add(l.event); for (const { p } of open) perhaps.add(p); }
     }
+    settle();
+    await sameSides(listings.filter(l => !loose.has(l.event)), bare.filter(p => !perhaps.has(p)), true);
 }
 
 /** A listing that names both sides but no competition ("Football: Arsenal v Chelsea") is the one game it fits, if any. */

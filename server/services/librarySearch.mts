@@ -128,11 +128,13 @@ async function eventsFor(q: string, userId: number, limit: number, now: number, 
     if (!named.length) return [];
     // #458: a game is one the official fixtures have (fixtureListings, with every listing of those competitions); a guide
     // listing alone, which may be a replay a channel marks live or a show, is only among the programmes
+    // Where no fixtures are read (darts; the switch is off) the listing is all there is, as for a recording rule.
+    const fixtures = lazyRequire('./sportsFixtures.mts'), read: Set<string> = fixtures.enabled() ? fixtures.readLeagues() : new Set();
     const leagues = new Set(named.map((ev: any) => ev.league)), catalogue = lazyRequire('./sportsDashboard').store().catalog();
     const { joined, loose } = await lazyRequire('./fixtureListings.mts').listingsOf(catalogue, events.filter((ev: any) => leagues.has(ev.league)));
     const real = new Set([...[...joined.values()].flat(), ...loose]);
     return named
-        .filter((ev: any) => real.has(ev))
+        .filter((ev: any) => real.has(ev) || !read.has(ev.league))
         .sort((a: any, b: any) => a.start - b.start || a.title.localeCompare(b.title))
         .slice(0, limit);
 }

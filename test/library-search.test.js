@@ -93,6 +93,8 @@ before(async () => {
         session: null, circuit: null, format: null, competitors: [side('13', 'Los Angeles Lakers'), side('2', 'Boston Celtics')],
         snapshot: { state: 'live', progress: {}, scores: null, situation: null } }], NOW - 1000);
 
+    load('services/sportsDashboard.mts').store().putCoverage('NBA', { from: 0, to: 1, at: Date.now(), listed: [], teams: [] }); // its fixtures have been read
+
     const recDb = load('db/recordingsDb.mts');
     recDb.initSchema();
     const rec = d.prepare(`INSERT INTO recordings (title, channel_name, source_id, channel_item_id, file_path, started_at, status) VALUES (?, 'Entertainment One', ?, '1', ?, ?, ?)`);
@@ -192,6 +194,16 @@ test('#458: a game the guide words its own way is still among the games', async 
     assert.deepEqual((await search('green team')).events.map(e => e.league), ['NBA']);
     sqlite.getDb().prepare("UPDATE epg_programs SET title = 'NBA: Lakers v Celtics' WHERE title = 'NBA: Lakers v Green Team'").run();
     load('services/sportsEvents.mts').reset();
+});
+
+test('#458: with no fixtures read, or fixtures off, a listing alone is a game', async () => {
+    assert.deepEqual((await search('36ers')).events, []);
+    process.env.PIGTV_SPORT_FIXTURES = '0';
+    try { assert.equal((await search('36ers')).events.length, 1, 'off'); } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
+    const d = sqlite.getDb(), kept = d.prepare('SELECT * FROM sports_dashboard_coverage').all();
+    d.prepare('DELETE FROM sports_dashboard_coverage').run();
+    try { assert.equal((await search('36ers')).events.length, 1, 'not read'); }
+    finally { for (const c of kept) load('services/sportsDashboard.mts').store().putCoverage(c.league, { from: c.covered_from, to: c.covered_to, at: c.observed_at, listed: [], teams: [] }); }
 });
 
 test('#57: channels by name in guide order, once each; % and _ are literal', async () => {

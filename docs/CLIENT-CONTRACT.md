@@ -1557,7 +1557,7 @@ be 2–100 characters, else 400 `{ error }`; `limit` 1–50, default 20, applies
   out. `subtitle`, `episode`, `live`, `new` and `image` are the #56 fields (§2, `library/guide` programmes), each absent
   when unknown; `image` is always `/api/logo/<key>`.
 - `events`: C-I event objects (the `GET /api/sports/events` shape, channels best first) of kind `event` (no replays) that
-  an official fixture has (#458; a listing alone is only in `programmes`), in the next 72 h and not yet over, whose `title` or one of its `aliases` has every word of `q`; soonest `start` first.
+  an official fixture has (#458; a listing alone is only in `programmes`, unless its competition's fixtures are not read), in the next 72 h and not yet over, whose `title` or one of its `aliases` has every word of `q`; soonest `start` first.
 - `teams`: `[{ id, name, league, logo?, followed }]` from the leagues' rosters the server keeps (C-U `names`' teams):
   `id` the roster's id (a string), `name` its display name, `league` the canonical league, `logo` `/api/logo/<key>` when
   it has one, `followed` whether the asking account follows that name in the league's sport (C-U). Followed first, then
