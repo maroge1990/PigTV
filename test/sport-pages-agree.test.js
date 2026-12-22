@@ -23,11 +23,11 @@ process.env.TZ = 'UTC';
 
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
-const dashboard = load('services/sportsDashboard');
-const requestPolicy = load('services/espnRequestPolicy');
+const dashboard = load('services/sportsDashboard.mts');
+const requestPolicy = load('services/espnRequestPolicy.mts');
 const { scriptedGame, scoreboard } = require('../scripts/fake-scores');
 /** What the page routes hand a page for this account (sportPageState, from 0557), or nothing before it existed. */
-const pageDeps = (userId, now) => { try { return load('services/sportPageState').deps(userId, now); } catch { return {}; } };
+const pageDeps = (userId, now) => { try { return load('services/sportPageState.mts').deps(userId, now); } catch { return {}; } };
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
@@ -107,7 +107,7 @@ async function replay({ league, source, at, serve, ask, words, reset, board = sc
 }
 
 test('the League page and the front page agree about a game\'s status and score at every moment, with and without a delay', async () => {
-    const lp = load('services/sportPageLeague');
+    const lp = load('services/sportPageLeague.mts');
     const { bad, seen } = await replay({ league: 'EPL', source: 'soccer/eng.1', at: K, words: C_T, reset: () => lp.reset(),
         serve: (json, url) => (url.includes('soccer/eng.1/scoreboard') ? { ok: true, json } : { ok: false, error: 'HTTP 404' }),
         ask: async (now, deps, answer) => {
@@ -123,7 +123,7 @@ test('the League page and the front page agree about a game\'s status and score 
 // C-Q's words: a break is play (`live`), postponed/cancelled are `done`.
 const C_Q = { scheduled: 'scheduled', live: 'live', break: 'live', finished: 'done', postponed: 'done', cancelled: 'done' };
 test('the NFL page and the front page agree about a game\'s status and score at every moment, with and without a delay', async () => {
-    const nfl = load('services/sportPageNFL');
+    const nfl = load('services/sportPageNFL.mts');
     // the scripted game as an NFL week's scoreboard (the page needs ESPN's season and week)
     // and ESPN's pre-game score of 0 that NFL answers carry
     const asNfl = (json) => ({ ...json, season: { type: 2, year: 2026 }, week: { number: 9 }, leagues: [{ calendar: [] }],
@@ -167,7 +167,7 @@ function f1Board(game, now) {
     };
 }
 test('the F1 page and the front page agree about a session\'s status at every moment, with and without a delay; its result shows only once it is over', async () => {
-    const f1 = load('services/sportPageF1');
+    const f1 = load('services/sportPageF1.mts');
     const { bad, seen } = await replay({ league: 'F1', source: 'racing/f1', at: K + 2 * 24 * 60 * MIN, words: C_P, reset: () => f1.reset(), board: f1Board,
         // the championship table: the winner's 25 points once the race is over
         serve: (json, url) => (url.includes('/racing/f1/scoreboard') ? { ok: true, json } : url.includes('/racing/f1/standings') ? { ok: true, json: { children: [{ name: 'Driver Standings',
@@ -206,7 +206,7 @@ function raceBoard(game, now) {
     };
 }
 test('the Events page and the front page agree about an event\'s status at every moment, with and without a delay; a race\'s winner shows only once it is over', async () => {
-    const ev = load('services/sportPageEvents');
+    const ev = load('services/sportPageEvents.mts');
     const { bad, seen } = await replay({ league: 'IndyCar', source: 'racing/irl', at: K + 4 * 24 * 60 * MIN, words: C_V, reset: () => ev.reset(), board: raceBoard,
         serve: (json, url) => (url.includes('/racing/irl/scoreboard') ? { ok: true, json } : { ok: false, error: 'HTTP 404' }),
         ask: async (now, deps, answer) => {
@@ -245,7 +245,7 @@ function cricketBoard(game, now) {
     };
 }
 test('the Cricket page and the front page agree about a match\'s status and score at every moment, with and without a delay; its result shows only once it is over', async () => {
-    const cricket = load('services/sportPageCricket');
+    const cricket = load('services/sportPageCricket.mts');
     const panel = (json) => ({ scores: [json] });
     const { bad, seen } = await replay({ league: 'Cricket', source: 'cricket/1500', at: K + 5 * 24 * 60 * MIN, words: C_S, reset: () => cricket.reset(), board: cricketBoard,
         collect: (json, url) => (url.includes('cricket/scorepanel') ? panel(json) : url.includes('cricket/1500/scoreboard') ? json : { events: [] }),
@@ -268,8 +268,8 @@ test('the Cricket page and the front page agree about a match\'s status and scor
 });
 
 test('Cricket: a finish the page\'s read still lacks after renewing keeps the page\'s own status and score, renewing at most every 30 s', async () => {
-    const cricket = load('services/sportPageCricket');
-    const espn = load('services/sportsScoresEspn');
+    const cricket = load('services/sportPageCricket.mts');
+    const espn = load('services/sportsScoresEspn.mts');
     cricket.reset();
     const at = K + 6 * 24 * 60 * MIN;
     const game = { ...scriptedGame({ at, guideMin: 10, finalMin: 25 }), id: '9917003' };
@@ -289,8 +289,8 @@ test('Cricket: a finish the page\'s read still lacks after renewing keeps the pa
 // Opus review (low): with no innings or score in the collector's snapshot to place, the lead fell back to the read's
 // newer innings and the others to its newer scores.
 test('Cricket: a snapshot with no score to place and a read newer than the account\'s view: no score from the read', async () => {
-    const cricket = load('services/sportPageCricket');
-    const espn = load('services/sportsScoresEspn');
+    const cricket = load('services/sportPageCricket.mts');
+    const espn = load('services/sportsScoresEspn.mts');
     cricket.reset();
     const at = K + 9 * 24 * 60 * MIN;
     const lead = { ...scriptedGame({ at, guideMin: 10, finalMin: 25 }), id: '9917007' };
@@ -318,8 +318,8 @@ test('Cricket: a snapshot with no score to place and a read newer than the accou
 
 // Codex sign-off (high): with the results held back, a golf field still came in ESPN's finishing order (winner first).
 test('Events: a golf event over in the page\'s read, still on for a delayed account: no result fields and no finishing order', async () => {
-    const ev = load('services/sportPageEvents');
-    const individual = load('services/sportIndividual');
+    const ev = load('services/sportPageEvents.mts');
+    const individual = load('services/sportIndividual.mts');
     ev.reset();
     const at = K + 10 * 24 * 60 * MIN;
     const golf = { ...scriptedGame({ at, guideMin: 10, finalMin: 25 }), id: '9917009' };
@@ -345,8 +345,8 @@ test('Events: a golf event over in the page\'s read, still on for a delayed acco
 
 // Opus review (medium): an event over in the page's read but still on for the account kept the read's winners.
 test('Events: a UFC night over in the page\'s read, still on for a delayed account: no winner or result from the read', async () => {
-    const ev = load('services/sportPageEvents');
-    const individual = load('services/sportIndividual');
+    const ev = load('services/sportPageEvents.mts');
+    const individual = load('services/sportIndividual.mts');
     ev.reset();
     const at = K + 8 * 24 * 60 * MIN;
     const night = { ...scriptedGame({ at, guideMin: 10, finalMin: 25 }), id: '9917006' };
@@ -372,8 +372,8 @@ test('Events: a UFC night over in the page\'s read, still on for a delayed accou
 // Codex (high) on the Cricket overlay: with both reads live, the page's own summary, crease and the others' lines were
 // kept beside the collector's (delayed) score, so "India need 1 run" and a batter's 99 showed beside a score of 120.
 test('Cricket: both reads live at different points: no line, crease or declaration from the page\'s read beside the collector\'s score', async () => {
-    const cricket = load('services/sportPageCricket');
-    const espn = load('services/sportsScoresEspn');
+    const cricket = load('services/sportPageCricket.mts');
+    const espn = load('services/sportsScoresEspn.mts');
     cricket.reset();
     const at = K + 7 * 24 * 60 * MIN;
     const lead = { ...scriptedGame({ at, guideMin: 10, finalMin: 25 }), id: '9917004' };
@@ -407,8 +407,8 @@ test('Cricket: both reads live at different points: no line, crease or declarati
 });
 
 test('F1: a finish the page\'s read still lacks after renewing keeps the page\'s own status (never over without a result), renewing at most every 30 s', async () => {
-    const f1 = load('services/sportPageF1');
-    const espn = load('services/sportsScoresEspn');
+    const f1 = load('services/sportPageF1.mts');
+    const espn = load('services/sportsScoresEspn.mts');
     f1.reset();
     const at = K + 3 * 24 * 60 * MIN;
     const game = { ...scriptedGame({ at, guideMin: 10, finalMin: 25 }), id: '9917002' };
@@ -462,8 +462,8 @@ const detailOf = (e) => ({ round: e.round, matchStatus: e.matches?.map(m => m.st
 const eventDeps = (userId, now) => { const d = pageDeps(userId, now); return { event: d.event, delay: d.delay }; };
 
 test('#328: Events with a 90 s delay and both views live: tennis sets and winners, golf scores to par and UFC results from the newest read at least 90 s old; with no delay the current read', async () => {
-    const ev = load('services/sportPageEvents');
-    const individual = load('services/sportIndividual');
+    const ev = load('services/sportPageEvents.mts');
+    const individual = load('services/sportIndividual.mts');
     const store = dashboard.store();
     if (!prefsSet) { store.updatePreferences(ACCOUNTS.instant, { revision: 0, scoreDelaySeconds: 0 }); prefsSet = true; }
     ev.reset();
@@ -510,8 +510,8 @@ test('#328: Events with a 90 s delay and both views live: tennis sets and winner
 });
 
 test('#328: the Events page\'s kept reads are bounded: per event at most READS_KEPT, none older than needed for the longest delay, an event over forgotten', async () => {
-    const ev = load('services/sportPageEvents');
-    const individual = load('services/sportIndividual');
+    const ev = load('services/sportPageEvents.mts');
+    const individual = load('services/sportIndividual.mts');
     const store = dashboard.store();
     ev.reset();
     const at = K + 13 * 24 * 60 * MIN;
@@ -550,7 +550,7 @@ test('#328: the Events page\'s kept reads are bounded: per event at most READS_K
 // detail. Its detail is now the delay old there too (the read's own status), and its result shows once the read that
 // has it is the delay old; with no delay, the current read.
 test('#328: Events with no collector snapshot: a delayed account still sees the status and detail of the newest read at least its delay old, the finish and result once that read has them', async () => {
-    const ev = load('services/sportPageEvents');
+    const ev = load('services/sportPageEvents.mts');
     const store = dashboard.store();
     if (!prefsSet) { store.updatePreferences(ACCOUNTS.instant, { revision: 0, scoreDelaySeconds: 0 }); prefsSet = true; }
     ev.reset();
@@ -590,8 +590,8 @@ test('#328: Events with no collector snapshot: a delayed account still sees the 
 // #328 (Codex, high): with no read the delay old yet, the fallback cleared scores and winners but kept each match's and
 // bout's own status from the current read, so a delayed account's first look showed a just-finished bout "Finished".
 test('#328: Events cold, a bout and a match just finished in the first read: a delayed account sees neither over (nor live) before its delay', async () => {
-    const ev = load('services/sportPageEvents');
-    const individual = load('services/sportIndividual');
+    const ev = load('services/sportPageEvents.mts');
+    const individual = load('services/sportIndividual.mts');
     const store = dashboard.store();
     if (!prefsSet) { store.updatePreferences(ACCOUNTS.instant, { revision: 0, scoreDelaySeconds: 0 }); prefsSet = true; }
     const at = K + 15 * 24 * 60 * MIN, now = at + 13 * MIN; // bout 1 and match 2 finished at +12
@@ -621,32 +621,32 @@ test('#328: Events cold, a bout and a match just finished in the first read: a d
 // C-Q), an F1 session (C-P) and a cricket match (C-S) carry that id as `card` even when the front page no longer has the
 // game (its card aged out, or the collector holds nothing for it): the same id the front card had, from ESPN's own ids.
 test('#347: with nothing in the collector (no front card), each page\'s `card` is the id the front card has for the same game', async () => {
-    const espn = load('services/sportsScoresEspn');
+    const espn = load('services/sportsScoresEspn.mts');
     const at = K + 11 * 24 * 60 * MIN, now = at + 40 * MIN; // the game is over
     const game = { ...scriptedGame({ at, guideMin: 10, finalMin: 25 }), id: '9917011' };
     const frontId = (json, league, source) => espn.normalize(json, league, source).map(c => c.id);
     const noCollector = {}; // what the page routes hand a page with the collector off or holding nothing
 
-    const lp = load('services/sportPageLeague');
+    const lp = load('services/sportPageLeague.mts');
     lp.reset();
     lp.fetcher.get = async url => (url.includes('soccer/eng.1/scoreboard') ? { ok: true, json: scoreboard(game, now) } : { ok: false, error: 'HTTP 404' });
     const epl = (await lp.page('EPL', now, { zone: 'UTC', ...noCollector })).rounds.flatMap(r => r.games).find(x => x.id === game.id);
     assert.deepEqual([epl.card], frontId(scoreboard(game, now), 'EPL', 'soccer/eng.1'));
 
-    const nfl = load('services/sportPageNFL');
+    const nfl = load('services/sportPageNFL.mts');
     nfl.reset();
     const asNfl = (json) => ({ ...json, season: { type: 2, year: 2026 }, week: { number: 9 }, leagues: [{ calendar: [] }] });
     nfl.fetcher.get = async url => (url.endsWith('/football/nfl/scoreboard') ? { ok: true, json: asNfl(scoreboard(game, now)) } : { ok: false, error: 'HTTP 404' });
     const nflGame = (await nfl.page(now, noCollector)).weeks.flatMap(w => w.games).find(x => x.id === game.id);
     assert.deepEqual([nflGame.card], frontId(asNfl(scoreboard(game, now)), 'NFL', 'football/nfl'));
 
-    const f1 = load('services/sportPageF1');
+    const f1 = load('services/sportPageF1.mts');
     f1.reset();
     f1.fetcher.get = async url => (url.includes('/racing/f1/scoreboard') ? { ok: true, json: f1Board(game, now) } : { ok: false, error: 'HTTP 404' });
     const race = (await f1.page(now, noCollector)).weekend.sessions.find(s => s.id === 'race');
     assert.deepEqual([race.card], frontId(f1Board(game, now), 'F1', 'racing/f1'));
 
-    const cricket = load('services/sportPageCricket');
+    const cricket = load('services/sportPageCricket.mts');
     cricket.reset();
     const other = { ...game, id: '9917012' };
     const otherBoard = (t) => { const b = cricketBoard(other, t); return { ...b, leagues: [{ ...b.leagues[0], id: '1602' }] }; };
@@ -662,7 +662,7 @@ test('#347: with nothing in the collector (no front card), each page\'s `card` i
 // #347 (Codex, medium): a page's `card` is the collector's id or nothing: built from the competition's id exactly as the
 // collector builds it, never from the event's id (which the collector never uses), null when the collector would make none.
 test('#347: `card` is the collector\'s id from the competition (not the event), null where the collector makes none', async () => {
-    const espn = load('services/sportsScoresEspn');
+    const espn = load('services/sportsScoresEspn.mts');
     const at = K + 12 * 24 * 60 * MIN, now = at + 40 * MIN;
     const game = { ...scriptedGame({ at, guideMin: 10, finalMin: 25 }), id: '9917021' };
     // ESPN's competition id differs from its event's (or is missing, or is one the collector rejects)
@@ -671,7 +671,7 @@ test('#347: `card` is the collector\'s id from the competition (not the event), 
     const cases = [['777001', (src) => `espn:${src}:777001`], [undefined, () => null], ['7 7', () => null], [' 777001 ', () => null]];
     for (const [compId, expected] of cases) {
         const collectorIds = (json, league, src) => espn.normalize(json, league, src).map(c => c.id);
-        const lp = load('services/sportPageLeague');
+        const lp = load('services/sportPageLeague.mts');
         lp.reset();
         const epl = withComp(scoreboard(game, now), compId);
         lp.fetcher.get = async url => (url.includes('soccer/eng.1/scoreboard') ? { ok: true, json: epl } : { ok: false, error: 'HTTP 404' });
@@ -679,21 +679,21 @@ test('#347: `card` is the collector\'s id from the competition (not the event), 
         assert.equal(g.card, expected('soccer/eng.1'), `league, competition ${compId}`);
         if (g.card) assert.deepEqual([g.card], collectorIds(epl, 'EPL', 'soccer/eng.1'));
 
-        const nfl = load('services/sportPageNFL');
+        const nfl = load('services/sportPageNFL.mts');
         nfl.reset();
         const asNfl = { ...withComp(scoreboard(game, now), compId), season: { type: 2, year: 2026 }, week: { number: 9 }, leagues: [{ calendar: [] }] };
         nfl.fetcher.get = async url => (url.endsWith('/football/nfl/scoreboard') ? { ok: true, json: asNfl } : { ok: false, error: 'HTTP 404' });
         const n = (await nfl.page(now, {})).weeks.flatMap(w => w.games).find(x => x.id === game.id);
         assert.equal(n.card, expected('football/nfl'), `NFL, competition ${compId}`);
 
-        const f1 = load('services/sportPageF1');
+        const f1 = load('services/sportPageF1.mts');
         f1.reset();
         const board = withComp(f1Board(game, now), compId);
         f1.fetcher.get = async url => (url.includes('/racing/f1/scoreboard') ? { ok: true, json: board } : { ok: false, error: 'HTTP 404' });
         const race = (await f1.page(now, {})).weekend.sessions.find(s => s.id === 'race');
         assert.equal(race.card, expected('racing/f1'), `F1, competition ${compId}`);
 
-        const cricket = load('services/sportPageCricket');
+        const cricket = load('services/sportPageCricket.mts');
         cricket.reset();
         const ck = withComp(cricketBoard(game, now), compId);
         cricket.fetcher.get = async url => (url.includes('scorepanel') ? { ok: true, json: { scores: [ck] } } : url.includes('cricket/1500/scoreboard') ? { ok: true, json: ck } : { ok: false, error: 'HTTP 404' });

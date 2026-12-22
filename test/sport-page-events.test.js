@@ -8,7 +8,7 @@ const express = require('express');
 // first set (4–5) and Chennai's qualifying; the ATP's Paris Masters; the PGA Tour's Mexico Open after round 3 (its
 // scoreboard and its leaderboard); the UFC night of 31 Oct and the next one; NASCAR's Martinsville week; IndyCar's season
 // over (its last race 6 Sep). The old code has no such page.
-const pe = require('../server/services/sportPageEvents');
+const pe = require('../server/services/sportPageEvents.mts');
 const fx = (name, dir = 'espn-events') => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', dir, `${name}.json`), 'utf8'));
 const NOW = Date.parse('2026-11-01T09:30:00Z');
 const MIN = 60000, H = 60 * MIN;
@@ -250,15 +250,15 @@ test('route: GET /api/sports/pages/events: the flag, signed in only, 400 outside
     delete process.env.PIGTV_SPORT_FIXTURES;
     const auth = load('auth'), db = load('db');
     const token = auth.generateToken(await db.users.create({ username: 'viewer', role: 'viewer' }));
-    const sandboxed = load('services/sportPageEvents');
+    const sandboxed = load('services/sportPageEvents.mts');
     const urls = [];
     sandboxed.fetcher.get = async (url) => { urls.push(url); return /mma\/ufc\/scoreboard\?dates=/.test(url) ? { ok: true, json: fx('ufc-2026-10-29-2026-11-08') } : { ok: false, error: 'HTTP 404' }; };
     const app = express(); app.use(express.json());
     app.use('/api/info', load('routes/info'));
-    app.use('/api/sports', load('routes/sports'));
+    app.use('/api/sports', load('routes/sports.mts').default);
     const server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     t.after(async () => {
-        try { load('services/sportsEvents').shutdown(); } catch { /* never started */ }
+        try { load('services/sportsEvents.mts').shutdown(); } catch { /* never started */ }
         await new Promise(r => server.close(r));
         load('db/sqlite').getDb().close();
         fs.rmSync(sandbox, { recursive: true, force: true });
@@ -374,7 +374,7 @@ test('#377: a delayed read with an old enough read shows that read (unflagged); 
 });
 
 test('#377: a page with spoilers hidden names only opening-round players and flags the event; nothing hidden, no flag', async () => {
-    const { apply } = require('../server/services/sportPageRec');
+    const { apply } = require('../server/services/sportPageRec.mts');
     stub({ 'tennis/atp/scoreboard$': { ok: true, json: drawWeek({ laterOnly: true }) } });
     const page = await pe.page('ATP Tour', T0, { names: ['Ann Ash'] });
     assert.deepEqual(page.events[0].draws[0].rounds.map(r => r.name), ['Quarterfinal', 'Semifinal'], 'the first round present is the quarter-final');
@@ -394,7 +394,7 @@ test('#377: a page with spoilers hidden names only opening-round players and fla
 });
 
 test('#377: the opening round by ESPN\'s round id, its name only without one; golf and UFC withheld events carry the flag too, their names unchanged', () => {
-    const { roundClass } = require('../server/services/sportIndividual');
+    const { roundClass } = require('../server/services/sportIndividual.mts');
     const opening = (round) => roundClass(round).opening;
     for (const yes of [{ id: '1', displayName: 'Round 1' }, { id: 11, displayName: 'Qualifying 1st Round' }, { id: '1', displayName: 'Primera ronda' },
         { displayName: 'Round 1' }, { displayName: '1st Round' }, { displayName: 'Round Robin' }]) assert.equal(opening(yes), true, JSON.stringify(yes));
@@ -463,7 +463,7 @@ test('#377 H3: for a delayed account a final first read less than the delay ago 
 });
 
 test('#377 M1: with spoilers hidden the period strip is not chosen by a followed player still in a later round', async () => {
-    const { apply } = require('../server/services/sportPageRec');
+    const { apply } = require('../server/services/sportPageRec.mts');
     const a = drawWeek({ over: true }).events[0];
     const b = JSON.parse(JSON.stringify({ ...drawWeek({ laterOnly: true, over: true }).events[0], id: '772', name: 'Other Indoors' }).replaceAll('Gia Gold', 'Zoe Zed'));
     stub({ 'tennis/atp/scoreboard$': { ok: true, json: { leagues: [{ id: '850', calendar: [] }], events: [a, b] } } });
@@ -593,6 +593,6 @@ test('1001: a cold start names a Round 1 slot only by its seed, even with every 
     assert.deepEqual(await readNames(tennisWeek([['4', R1, 'post', ['Dan Direct', 'Eli Entry'], [{ curatedRank: { current: 1 } }]],
         ['5', R1, 'post', ['Fay New', 'Gus Gone (Q)'], [{}, { curatedRank: { current: 4 } }]]])), [['Round 1', 'Dan Direct', null], ['Round 1', null, null]]);
     // the card's safePlayers (the front page's follows and the names route) by the same rule
-    const [card] = require('../server/services/sportIndividual').normalize(tennisWeek([['5', R1, 'post', ['Fay New', 'Gus Gone'], [{ curatedRank: { current: 2 } }]]]), 'ATP Tour', 'tennis/atp');
+    const [card] = require('../server/services/sportIndividual.mts').normalize(tennisWeek([['5', R1, 'post', ['Fay New', 'Gus Gone'], [{ curatedRank: { current: 2 } }]]]), 'ATP Tour', 'tennis/atp');
     assert.deepEqual([card.players, card.safePlayers], [['Fay New', 'Gus Gone'], ['Fay New']]);
 });

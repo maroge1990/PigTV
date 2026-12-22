@@ -2,10 +2,10 @@
 const {test,after,afterEach}=require('node:test');
 const assert=require('node:assert/strict');
 const Database=require('better-sqlite3');
-const dashboard=require('../server/services/sportsDashboard');
-const espn=require('../server/services/sportsScoresEspn');
-const {createStore}=require('../server/services/sportsDashboardStore');
-const policy=require('../server/services/espnRequestPolicy');
+const dashboard=require('../server/services/sportsDashboard.mts');
+const espn=require('../server/services/sportsScoresEspn.mts');
+const {createStore}=require('../server/services/sportsDashboardStore.mts');
+const policy=require('../server/services/espnRequestPolicy.mts');
 const H=3600000,databases=[];
 const store=()=>{const db=new Database(':memory:');databases.push(db);return createStore(db);};
 afterEach(()=>policy.reset());

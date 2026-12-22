@@ -140,9 +140,9 @@ function _resetMemory() { memoryMap = new Map(); memoryDb = null; }
 function _memorySize() { return memory().size; }
 
 /** Replace the `logo` field of each item in place, for a whole page at once. */
-function applyLogoCache(items: { logo?: string | null }[]) {
+function applyLogoCache(items: { logo?: string | null | undefined }[]) {
     const m = memory();
-    const misses: { logo?: string | null }[] = [];
+    const misses: { logo?: string | null | undefined }[] = [];
     for (const item of items) {
         if (!item.logo) continue;
         const known = isCacheable(item.logo) && m.get(item.logo);
@@ -152,7 +152,7 @@ function applyLogoCache(items: { logo?: string | null }[]) {
     if (!misses.length) return;
     const db = getDb();
     const fresh: [string, string][] = [];
-    const pending: { item: { logo?: string | null }; url: string; key: string }[] = [];
+    const pending: { item: { logo?: string | null | undefined }; url: string; key: string }[] = [];
     for (const item of misses) {
         const url = item.logo;
         if (!isCacheable(url)) continue; // unchanged, as registerLogo returns it

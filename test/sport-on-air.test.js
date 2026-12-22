@@ -1,10 +1,10 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
-const { createStore } = require('../server/services/sportsDashboardStore');
-const dashboard = require('../server/services/sportsDashboard');
-const { arrange } = require('../server/services/sportFront');
-const f1 = require('../server/services/sportPageF1');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
+const dashboard = require('../server/services/sportsDashboard.mts');
+const { arrange } = require('../server/services/sportFront.mts');
+const f1 = require('../server/services/sportPageF1.mts');
 const { answers } = require('./fixtures/sport-page-f1.json');
 
 // #203 (D-42 point 5): coverage before play. While a matched airing (a channel's own start) has begun and play starts

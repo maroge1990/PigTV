@@ -1,12 +1,12 @@
 const {test,after,afterEach}=require('node:test');
-afterEach(()=>{try{require('../server/services/espnRequestPolicy').reset();}catch(e){if(e.code!=='MODULE_NOT_FOUND')throw e;}});
+afterEach(()=>{try{require('../server/services/espnRequestPolicy.mts').reset();}catch(e){if(e.code!=='MODULE_NOT_FOUND')throw e;}});
 const assert=require('node:assert/strict');
 const Database=require('better-sqlite3');
 const {performance}=require('node:perf_hooks');
-const dashboard=require('../server/services/sportsDashboard');
-const {createStore}=require('../server/services/sportsDashboardStore');
-const espn=require('../server/services/sportsScoresEspn');
-const fixtures=require('../server/services/sportsFixtures');
+const dashboard=require('../server/services/sportsDashboard.mts');
+const {createStore}=require('../server/services/sportsDashboardStore.mts');
+const espn=require('../server/services/sportsScoresEspn.mts');
+const fixtures=require('../server/services/sportsFixtures.mts');
 const perf=require('./helpers/perf');
 const H=3600000,NOW=Date.parse('2026-10-29T01:00Z'),databases=[];
 const makeStore=()=>{const db=new Database(':memory:');databases.push(db);return {db,store:createStore(db)};};
@@ -145,28 +145,28 @@ test('M2: 429/5xx cooldown is shared by the real scoreboard client and the exist
         global.fetch=async()=>{calls++;return new Response('{}',{status:429,headers:{'retry-after':'120'}});};
         await assert.rejects(()=>espn.fetchJson(espn.BASE+'football/nfl/scoreboard'));
         const after=calls;
-        const result=await require('../server/services/sportsFixturesEspn').fetchScoreboard('basketball/nba',NOW,NOW);
+        const result=await require('../server/services/sportsFixturesEspn.mts').fetchScoreboard('basketball/nba',NOW,NOW);
         assert.equal(result.ok,false);assert.equal(calls,after,'fixture client must respect the scoreboard throttle');
     }finally{global.fetch=original;if(flag===undefined)delete process.env.PIGTV_SPORTS_DASHBOARD;else process.env.PIGTV_SPORTS_DASHBOARD=flag;}
 });
 
 test('C-1: with the variable unset a 429 the scoreboard client recorded blocks the next fixture request; with =0 it does not',async()=>{
     const original=global.fetch,flag=process.env.PIGTV_SPORTS_DASHBOARD;let calls=0;delete process.env.PIGTV_SPORTS_DASHBOARD;
-    const fx=require('../server/services/sportsFixturesEspn');
+    const fx=require('../server/services/sportsFixturesEspn.mts');
     try{
         global.fetch=async()=>{calls++;return new Response('{}',{status:429,headers:{'retry-after':'120'}});};
         await assert.rejects(()=>espn.fetchJson(espn.BASE+'football/nfl/scoreboard'));
         const after=calls;
         const result=await fx.getJson('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard',5000);
         assert.equal(result.ok,false);assert.equal(calls,after,'fixture client must respect a cooldown recorded with the variable unset');
-        require('../server/services/espnRequestPolicy').reset();
+        require('../server/services/espnRequestPolicy.mts').reset();
         // its own 429 is recorded too, so the page builders stop as well
         await fx.getJson('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard',5000);
-        assert.equal(require('../server/services/espnRequestPolicy').blocked(),true);
-        require('../server/services/espnRequestPolicy').reset();
+        assert.equal(require('../server/services/espnRequestPolicy.mts').blocked(),true);
+        require('../server/services/espnRequestPolicy.mts').reset();
         process.env.PIGTV_SPORTS_DASHBOARD='0';
         await fx.getJson('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard',5000);
-        assert.equal(require('../server/services/espnRequestPolicy').blocked(),false,'collector off: legacy client neither records nor consults');
+        assert.equal(require('../server/services/espnRequestPolicy.mts').blocked(),false,'collector off: legacy client neither records nor consults');
     }finally{global.fetch=original;if(flag===undefined)delete process.env.PIGTV_SPORTS_DASHBOARD;else process.env.PIGTV_SPORTS_DASHBOARD=flag;}
 });
 

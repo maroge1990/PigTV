@@ -25,7 +25,7 @@ engine._setPrepareQueue(false);
 const segments = load('services/recordingSegments');
 const { scheduled, recordings } = load('db/recordingsDb');
 const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue } = require('./helpers/fakeSegmentFfmpeg');
-const OVERRUN_MAX = load('services/sportOverrun').OVERRUN_MAX;
+const OVERRUN_MAX = load('services/sportOverrun.mts').OVERRUN_MAX;
 
 // The fake ffmpeg writes segments and ends the playlist on "q", as a segmented capture needs; the remux is stood in for.
 const fake = createFakeSegmentFfmpeg(sandbox);

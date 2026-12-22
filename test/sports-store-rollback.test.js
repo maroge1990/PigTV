@@ -2,7 +2,7 @@ const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const Database = require('better-sqlite3');
-const { createStore } = require('../server/services/sportsDashboardStore');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
 
 // #272 (0553, review H1): 0549 added a column to sports_score_history; every earlier build prepares
 // `INSERT INTO sports_score_history VALUES(?,?,?)`, which SQLite refuses on a 4-column table, so a rollback to the previous

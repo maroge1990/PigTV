@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const Database = require('better-sqlite3');
-const espnFixtures = require('../server/services/sportsFixturesEspn');
-const espn = require('../server/services/sportsScoresEspn');
-const { createStore } = require('../server/services/sportsDashboardStore');
-const dashboard = require('../server/services/sportsDashboard');
+const espnFixtures = require('../server/services/sportsFixturesEspn.mts');
+const espn = require('../server/services/sportsScoresEspn.mts');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
+const dashboard = require('../server/services/sportsDashboard.mts');
 
 // #425 (1.19.0): Swansea's black crest was near invisible on a dark Sport card. ESPN's /teams answer gives each team
 // `logos` with a "dark" variant (drawn for dark backgrounds); a scoreboard gives only the default `logo`. The server now
@@ -79,8 +79,8 @@ test('a team schedule competitor with logos takes the dark one (sportsScoresEspn
 });
 
 test('the dashboard worker passes the league rosters (read-only, its own database)', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../server/services/sportsDashboardWorker.js'), 'utf8');
-    assert.match(src, /rosterOf = league => require\('\.\/sportsFixtures'\)\.teamsOf\(league, db\)/);
+    const src = fs.readFileSync(path.join(__dirname, '../server/services/sportsDashboardWorker.mts'), 'utf8');
+    assert.match(src, /rosterOf(: [^=]+=> [^=]+)? = league => sportsFixtures\.teamsOf\(league, db\)/);
     assert.match(src, /buildDashboard\(source, \{ \.\.\.options, events, rosterOf \}\)/);
 });
 

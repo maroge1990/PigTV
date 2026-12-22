@@ -19,10 +19,10 @@ delete process.env.PIGTV_SPORT_FIXTURES;
 
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
-const classify = load('services/sportsClassify');
-const fixtures = load('services/sportsFixtures');
-const dashboard = load('services/sportsDashboard');
-const requestPolicy = load('services/espnRequestPolicy');
+const classify = load('services/sportsClassify.mts');
+const fixtures = load('services/sportsFixtures.mts');
+const dashboard = load('services/sportsDashboard.mts');
+const requestPolicy = load('services/espnRequestPolicy.mts');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
@@ -126,7 +126,7 @@ test('a multi-day cricket match keeps ESPN\'s end (the card has none): day 3 is 
 test('a card stored before 0550 (no ESPN facts) is read with its own end; a league never wholly answered reads the old store, else is left out', async () => {
     clear();
     const store = dashboard.store();
-    const [card] = load('services/sportsScoresEspn').normalize(readFx('nba-20261003'), 'NBA', 'basketball/nba');
+    const [card] = load('services/sportsScoresEspn.mts').normalize(readFx('nba-20261003'), 'NBA', 'basketball/nba');
     const { fixture, ...old } = card;
     assert.ok(fixture);
     store.ingest([old], Date.parse('2026-10-03T12:00Z'));
@@ -145,7 +145,7 @@ test('a card stored before 0550 (no ESPN facts) is read with its own end; a leag
 
 test('0552: a cricket league\'s roster is the teams of the collector\'s window, kept by the 30-minute pass, which asks no scoreboard', async () => {
     clear();
-    load('services/sportPagePrefs').setFollows(1, { sports: [{ sport: 'Cricket', leagues: ['IPL'] }] });
+    load('services/sportPagePrefs.mts').setFollows(1, { sports: [{ sport: 'Cricket', leagues: ['IPL'] }] });
     const firstWindows = [];
     requestPolicy.reset();
     const clock = { now: Date.parse('2026-05-31T12:00Z') };

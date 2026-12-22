@@ -26,7 +26,7 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-load('services/sportsEvents')._buildInline(true); // see the R09 note above
+load('services/sportsEvents.mts')._buildInline(true); // see the R09 note above
 const perf = require('./helpers/perf'); // a speed budget: see helpers/perf.js
 const db = load('db');
 const auth = load('auth');
@@ -106,7 +106,7 @@ async function call(method, route, { token = adminToken, body } = {}) {
 }
 // Direct database changes below do not move library_rev, so drop the cached list first.
 const events = async (query = '', token = adminToken) => {
-    load('services/sportsEvents').reset();
+    load('services/sportsEvents.mts').reset();
     const r = await call('GET', `/api/sports/events${query}`, { token });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     return r.body;
@@ -119,7 +119,7 @@ const find = (body, prefix) => body.events.filter(e => [e.title, ...(e.aliases |
 const SPORT_OF = { F1: 'Motorsport', NFL: 'American football', AFL: 'Australian football' };
 const follow = async (leagues) => {
     const sports = [...new Set(leagues.map(l => SPORT_OF[l]))].map(sport => ({ sport, leagues: leagues.filter(l => SPORT_OF[l] === sport) }));
-    load('services/sportPagePrefs').setFollows(adminUser.id, { sports });
+    load('services/sportPagePrefs.mts').setFollows(adminUser.id, { sports });
     return { status: 200 };
 };
 
@@ -138,23 +138,23 @@ before(async () => {
     for (const [tvg, title, s, e, cats] of GUIDE) ins.run(tvg, NOW + s, NOW + e, title, cats.length ? JSON.stringify(cats) : null);
     d.prepare(`UPDATE playlist_items SET is_hidden = 1 WHERE name = 'Hidden HD'`).run();
     d.prepare(`UPDATE categories SET is_hidden = 1 WHERE name = 'Adults'`).run();
-    load('services/sportCategories').setSport(source.id, 'Sport', true);
+    load('services/sportCategories.mts').setSport(source.id, 'Sport', true);
     // 0152: these tests use the wall clock, so the leagues' live hours (an NBA game "now" is a
     // replay when now is 7 am in New York) are switched off here; test/sports-live.test.js has them.
-    const { LIVE_HOURS } = load('services/sportsClassify');
+    const { LIVE_HOURS } = load('services/sportsClassify.mts');
     for (const league of Object.keys(LIVE_HOURS)) delete LIVE_HOURS[league];
 
     const app = express();
     app.use(express.json());
     app.use('/api/info', load('routes/info'));
-    app.use('/api/sports', load('routes/sports'));
+    app.use('/api/sports', load('routes/sports.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
 });
 
 after(() => {
-    try { load('services/sportsEvents').shutdown(); } catch { /* never loaded */ }
+    try { load('services/sportsEvents.mts').shutdown(); } catch { /* never loaded */ }
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
@@ -169,7 +169,7 @@ test('/api/info advertises sportsEvents', async () => {
 
 // #160: a sport page asks for one league's events around its sessions, ordered and built like C-I's, and nothing else.
 test('#160: leagueEvents gives one league\'s events in a window, exactly as eventsFor answers them', async () => {
-    const ev = load('services/sportsEvents');
+    const ev = load('services/sportsEvents.mts');
     const all = (await ev.eventsFor({ hours: 72 })).events;
     const nfl = await ev.leagueEvents({ league: 'American Football', from: NOW - 3 * H, to: NOW + 3 * H });
     assert.deepEqual(nfl.map(e => e.title), ['Chiefs v Bills']);
@@ -180,7 +180,7 @@ test('#160: leagueEvents gives one league\'s events in a window, exactly as even
 // #191 (0386): a game's airing that ended within 4 h stays in the build for the sport surfaces' overrun rule alone: never in
 // C-I's answer (eventsFor, GET /events) nor in leagueEvents unless asked (`ended`); endedEvents lists those leagues' ones.
 test('#191: an airing ended within 4 h is kept for endedEvents and leagueEvents `ended`, never in C-I\'s answer', async () => {
-    const ev = load('services/sportsEvents');
+    const ev = load('services/sportsEvents.mts');
     const d = sqlite.getDb();
     const ins = d.prepare('INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories) VALUES (?, 99, ?, ?, ?, ?)');
     const cats = JSON.stringify(['Sport', 'American Football']);
@@ -209,8 +209,8 @@ test('#191: an airing ended within 4 h is kept for endedEvents and leagueEvents 
 // as the front reads it (its delay; fresh), the event stays: live, on the channel it was on, its end rolled on 10 minutes.
 // Read once a minute, as the answer is kept (so each step below asks at another minute).
 test('#297: a game still being played past its guide slot stays in /events, live on its channel, until the collector says it is over', async () => {
-    const ev = load('services/sportsEvents');
-    const dashboard = load('services/sportsDashboard');
+    const ev = load('services/sportsEvents.mts');
+    const dashboard = load('services/sportsDashboard.mts');
     const d = sqlite.getDb();
     await follow(['NFL']);
     const row = d.prepare('INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories) VALUES (?, 99, ?, ?, ?, ?)')
@@ -271,7 +271,7 @@ test('#297: a game still being played past its guide slot stays in /events, live
 // sport-page-f1.test.js; this is the route, its flag and its auth).
 test('/api/sports/pages/f1 answers the F1 page to any user, and /api/info advertises it', async () => {
     assert.equal((await call('GET', '/api/info')).body.features.sportPages, true);
-    const f1 = load('services/sportPageF1');
+    const f1 = load('services/sportPageF1.mts');
     const { answers } = require('./fixtures/sport-page-f1.json');
     const realGet = f1.fetcher.get;
     f1.fetcher.get = async (url) => {
@@ -301,7 +301,7 @@ test('/api/sports/pages/f1 answers the F1 page to any user, and /api/info advert
 // #21 (0379, C-Q): the NFL page's route, its flag and its auth (the page's own tests are in sport-page-nfl.test.js).
 test('/api/sports/pages/nfl answers the NFL page to any user, and /api/info advertises it', async () => {
     assert.equal((await call('GET', '/api/info')).body.features.sportPageNfl, true);
-    const nfl = load('services/sportPageNFL');
+    const nfl = load('services/sportPageNFL.mts');
     const fx = (name) => require(`./fixtures/espn/nfl/${name}`);
     const realGet = nfl.fetcher.get;
     nfl.fetcher.get = async (url) => ({ ok: true, json: /standings/.test(url) ? fx('standings.json') : /week=7/.test(url) ? fx('scoreboard-week7.json') : fx('scoreboard-week8.json') });
@@ -327,7 +327,7 @@ test('/api/sports/pages/league/:league answers a league page to any user; /api/i
     const leagues = (await call('GET', '/api/info')).body.features.sportPageLeagues;
     assert.ok(Array.isArray(leagues) && leagues.includes('AFL') && leagues.includes('Super Rugby') && leagues.includes('Champions League'));
     for (const own of ['NFL', 'F1', 'IPL', 'BBL']) assert.ok(!leagues.includes(own), own);
-    const lp = load('services/sportPageLeague');
+    const lp = load('services/sportPageLeague.mts');
     const fx = (name) => require(`./fixtures/espn/league/${name}.json`);
     const realGet = lp.fetcher.get;
     lp.reset();
@@ -390,7 +390,7 @@ test('#20: each channel of an event carries its own airing times', async () => {
     const own = ev => Object.fromEntries(ev.channels.map(c => [c.name, [c.start - NOW, c.end - NOW]]));
     const want = { 'Sky Sports UHD': [-45 * M, 150 * M], 'ESPN 2 HD': [-30 * M, 150 * M], 'Fox Sports 505 SD': [-30 * M, 150 * M] };
     assert.deepEqual(own(find(await events(), 'NFL')[0]), want, 'the served answer');
-    const direct = await load('services/sportsEvents').eventsFor({ hours: 6 });
+    const direct = await load('services/sportsEvents.mts').eventsFor({ hours: 6 });
     assert.deepEqual(own(direct.events.find(e => e.title === 'Chiefs v Bills')), want, 'eventsFor');
 });
 
@@ -515,7 +515,7 @@ test('hours defaults to 6 and is clamped to 1-72 (0153: a whole weekend; was 24)
 // rule's match (recordingRules.sportCandidates: compileFollow + followedKeyword over C-I's events), as the Apple and web
 // clients' "Record every ..." send it.
 test('0185: a sport rule\'s team ("NFL: Arizona Cardinals") follows its games by full name, or by a short name inside its league', async () => {
-    const ev = load('services/sportsEvents');
+    const ev = load('services/sportsEvents.mts');
     const roster = [
         { displayName: 'Arizona Cardinals', shortDisplayName: 'Cardinals', name: 'Cardinals', location: 'Arizona', abbreviation: 'ARI' },
         { displayName: 'Seattle Seahawks', shortDisplayName: 'Seahawks', name: 'Seahawks', location: 'Seattle', abbreviation: 'SEA' },
@@ -525,7 +525,7 @@ test('0185: a sport rule\'s team ("NFL: Arizona Cardinals") follows its games by
     sqlite.getDb().prepare('INSERT OR REPLACE INTO sport_fixture_teams (league, data, updated_at) VALUES (?, ?, ?)').run('NFL', JSON.stringify(roster), Date.now());
     const compiled = ev.compileFollow(['NFL: Arizona Cardinals', 'nfl: New York Jets']);
     // the leagues the rule is given: C-I's event league, as its title or a category names it
-    const { detectLeague } = load('services/sportsClassify');
+    const { detectLeague } = load('services/sportsClassify.mts');
     const keywordOf = (follow, title, categories = []) => ev.followedKeyword(follow, title, categories, [title, ...categories].map(detectLeague).filter(Boolean))?.keyword ?? null;
     const hit = (title, categories = []) => { const k = keywordOf(compiled, title, categories); return k && { match: k }; };
     assert.deepEqual(hit('Arizona Cardinals at Seattle Seahawks'), { match: 'NFL: Arizona Cardinals' }, 'the full name needs no league');
@@ -546,7 +546,7 @@ test('0185: a sport rule\'s team ("NFL: Arizona Cardinals") follows its games by
     assert.equal(ev.classify({ title: 'Arizona Cardinals at Seattle Seahawks', categories: [] }, compiled), null);
     // The followed team's league gets its fixtures fetched.
     await follow(['NFL']);
-    assert.deepEqual([...load('services/sportsFixtures').neededLeagues()], ['NFL']);
+    assert.deepEqual([...load('services/sportsFixtures.mts').neededLeagues()], ['NFL']);
     await follow([]);
     sqlite.getDb().prepare('DELETE FROM sport_fixture_teams').run();
 });
@@ -559,17 +559,17 @@ test('D-42 (#195): the follow list is retired: read-only for the admin, the foll
     assert.equal((await call('GET', '/api/sports/follow', { token: viewerToken })).status, 403);
     // An account following a league makes it count, without any keyword (D-42).
     await follow([]);
-    const prefs = load('services/sportPagePrefs');
+    const prefs = load('services/sportPagePrefs.mts');
     prefs.setFollows(viewer.id, { sports: [{ sport: 'Basketball', leagues: ['NBA'] }] });
-    assert.deepEqual(load('services/sportsEvents').getFollow(), ['NBA']);
+    assert.deepEqual(load('services/sportsEvents.mts').getFollow(), ['NBA']);
     prefs.setFollows(viewer.id, { sports: [] });
-    assert.deepEqual(load('services/sportsEvents').getFollow(), [], 'an unfollowed league stops counting');
+    assert.deepEqual(load('services/sportsEvents.mts').getFollow(), [], 'an unfollowed league stops counting');
 });
 
 test('#270: only the leagues accounts follow count; an owner with no follows starts from nothing', async () => {
     const d = sqlite.getDb();
-    const ev = load('services/sportsEvents');
-    const prefs = load('services/sportPagePrefs');
+    const ev = load('services/sportsEvents.mts');
+    const prefs = load('services/sportPagePrefs.mts');
     try {
         // 1162: the old keyword table (sports_follow) is dropped at start-up (unused-schema.test.js).
         d.prepare('DELETE FROM sport_follows WHERE user_id = ?').run(adminUser.id);
@@ -577,12 +577,12 @@ test('#270: only the leagues accounts follow count; an owner with no follows sta
         assert.deepEqual(prefs.follows(adminUser.id).sports, []);
         ev.followsChanged();
         assert.deepEqual(ev.getFollow(), []);
-        assert.deepEqual([...load('services/sportsFixtures').neededLeagues()], [], 'and fetches no fixtures');
+        assert.deepEqual([...load('services/sportsFixtures.mts').neededLeagues()], [], 'and fetches no fixtures');
         assert.deepEqual((await call('GET', '/api/sports/follow')).body.keywords, []);
         prefs.setFollows(adminUser.id, { sports: [{ sport: 'Basketball', leagues: ['NBA'] }] });
         assert.deepEqual(ev.getFollow(), ['NBA']);
         assert.deepEqual((await call('GET', '/api/sports/follow')).body.keywords, ['NBA'], 'the account follows only');
-        assert.deepEqual([...load('services/sportsFixtures').neededLeagues()], ['NBA']);
+        assert.deepEqual([...load('services/sportsFixtures.mts').neededLeagues()], ['NBA']);
     } finally {
         prefs.setFollows(adminUser.id, { sports: [] });
     }
@@ -618,7 +618,7 @@ test('events are for any signed-in user or device, not anonymous callers', async
 test('the list is built once per 5 minutes (0153; a minute before) and guide version, not per request', async t => {
     // Keep cache identity within one bucket; performance.now() still measures real elapsed time.
     t.mock.timers.enable({ apis: ['Date'], now: NOW });
-    const svc = load('services/sportsEvents');
+    const svc = load('services/sportsEvents.mts');
     svc.reset();
     await call('GET', '/api/sports/events');
     const builds = svc.stats.builds;
@@ -631,7 +631,7 @@ test('the list is built once per 5 minutes (0153; a minute before) and guide ver
 });
 
 test('normalisation: case, live, channel tags, quality markers, punctuation and vs', () => {
-    const { normaliseTitle } = load('services/sportsEvents');
+    const { normaliseTitle } = load('services/sportsEvents.mts');
     assert.equal(normaliseTitle('LIVE: NFL: Chiefs vs. Bills (HD)'), 'nfl chiefs v bills');
     assert.equal(normaliseTitle('NFL - Chiefs v Bills [Kayo] 4K'), 'nfl chiefs v bills');
     assert.equal(normaliseTitle('ESPN: NFL Chiefs v Bills (Live)', 'ESPN HD'), 'nfl chiefs v bills', 'the channel\'s own name');
@@ -640,7 +640,7 @@ test('normalisation: case, live, channel tags, quality markers, punctuation and 
 });
 
 test('quality comes from the channel name: FHD is its own label, superscript tags count (#265)', () => {
-    const { qualityFromName } = load('services/sportsEvents');
+    const { qualityFromName } = load('services/sportsEvents.mts');
     assert.deepEqual(['Sky Sports UHD', 'ESPN 4K', 'Fox 505 FHD', 'Kayo HD', 'ESPN SD', 'ESPN', 'HDTV', 'UK| SKY SPORTS F1 ᵁᴴᴰ'].map(qualityFromName),
         ['UHD', 'UHD', 'FHD', 'HD', 'SD', null, null, 'UHD']);
 });
@@ -651,7 +651,7 @@ test('1,000 channels x 30 programmes: built once, then served from the cache', p
     // Keep cache identity within one bucket; performance.now() still measures real elapsed time.
     t.mock.timers.enable({ apis: ['Date'], now: NOW });
     const d = sqlite.getDb();
-    const svc = load('services/sportsEvents');
+    const svc = load('services/sportsEvents.mts');
     const insItem = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden)
                                VALUES (?, 500, ?, 'live', ?, 'Bulk', ?, ?, ?, 0)`);
     const insProg = d.prepare('INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories) VALUES (?, 500, ?, ?, ?, ?)');
@@ -695,7 +695,7 @@ test('1,000 channels x 108 hours (36 h back, 72 h ahead): built once, then serve
     // Keep cache identity within one bucket; performance.now() still measures real elapsed time.
     t.mock.timers.enable({ apis: ['Date'], now: NOW });
     const d = sqlite.getDb();
-    const svc = load('services/sportsEvents');
+    const svc = load('services/sportsEvents.mts');
     const insItem = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden)
                                VALUES (?, 501, ?, 'live', ?, 'Bulk', ?, ?, ?, 0)`);
     const insProg = d.prepare('INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories) VALUES (?, 501, ?, ?, ?, ?)');
@@ -744,7 +744,7 @@ test('a sync logs how far ahead the guide reaches, and says when it is less than
 });
 
 test('0153: one build serves 5 minutes, and still covers the full 72 h at the end of them', async () => {
-    const svc = load('services/sportsEvents');
+    const svc = load('services/sportsEvents.mts');
     const bucket = Math.floor(NOW / (5 * M)) * 5 * M + 10 * 5 * M; // a bucket boundary in the future
     const late = bucket + 5 * M - 1000;
     // starts 72 h after the late request, less 2 minutes: beyond 72 h of the build's own start
@@ -773,7 +773,7 @@ test('0153: one build serves 5 minutes, and still covers the full 72 h at the en
 // The answer is kept per minute and carries an ETag: a client that sends If-None-Match gets a 304
 // while nothing changed; one that does not (the Apple client today) gets the 200 it always did.
 test('/events: ETag and 304 when unchanged; no If-None-Match is a plain 200; the same bytes either way', async () => {
-    const svc = load('services/sportsEvents');
+    const svc = load('services/sportsEvents.mts');
     svc.reset();
     sqlite.getDb().prepare('DELETE FROM favorites').run(); // earlier tests leave the viewer a favourite
     // the answer is per minute: do not straddle a minute boundary
@@ -834,7 +834,7 @@ test('/events: ETag and 304 when unchanged; no If-None-Match is a plain 200; the
 // #24 (FR-21): roster inference must not override what the title says, nor pick one league where another stored roster
 // fits as well.
 test('#24: a roster never overrides a followed competition, another competition\'s name, or a pairing another roster shares', () => {
-    const ev = load('services/sportsEvents');
+    const ev = load('services/sportsEvents.mts');
     const t = (displayName, name, location, abbreviation) => ({ displayName, shortDisplayName: name, name, location, abbreviation });
     const epl = [t('Manchester City', 'Man City', 'Manchester', 'MCI'), t('Brighton & Hove Albion', 'Brighton', 'Brighton', 'BHA')];
     const faCup = [t('Cardiff City', 'Cardiff', 'Cardiff', 'CAR'), t('Brighton & Hove Albion', 'Brighton', 'Brighton', 'BRI')];
@@ -862,7 +862,7 @@ test('#24: a roster never overrides a followed competition, another competition\
 
 // #82 (FR-18): nicknames other codes share (NRL Panthers and Broncos, AFL Lions and Eagles) infer no league on their own.
 test('#82: a nickname another football code shares infers no league; full names still do', () => {
-    const ev = load('services/sportsEvents');
+    const ev = load('services/sportsEvents.mts');
     const t = (displayName, name, location, abbreviation) => ({ displayName, shortDisplayName: name, name, location, abbreviation });
     const nfl = [t('Carolina Panthers', 'Panthers', 'Carolina', 'CAR'), t('Denver Broncos', 'Broncos', 'Denver', 'DEN'),
         t('Detroit Lions', 'Lions', 'Detroit', 'DET'), t('Philadelphia Eagles', 'Eagles', 'Philadelphia', 'PHI'),
@@ -877,7 +877,7 @@ test('#82: a nickname another football code shares infers no league; full names 
 
 // 0294: the real build loads the persisted roster, independent of fixture coverage.
 test('a build recognises a followed league from its stored ESPN roster', () => {
-    const ev = load('services/sportsEvents');
+    const ev = load('services/sportsEvents.mts');
     const d = sqlite.getDb();
     const fx = require('./fixtures/sports-export.json').worldSeries2026;
     d.prepare('INSERT OR REPLACE INTO sport_fixture_teams (league, data, updated_at) VALUES (?, ?, ?)').run('MLB', JSON.stringify(fx.roster), NOW);
@@ -909,7 +909,7 @@ test('a measured channel carries measured { label, fps }; an unmeasured one has 
         }
     } finally {
         d.prepare('DELETE FROM channel_measurements').run();
-        load('services/sportsEvents').reset();
+        load('services/sportsEvents.mts').reset();
     }
 });
 
@@ -958,7 +958,7 @@ test('C-I: within the preferred name its best measured copy is channels[0]; othe
     } finally {
         d.prepare('DELETE FROM channel_measurements').run();
         d.prepare(`DELETE FROM playlist_items WHERE item_id = 'copy_sky'`).run();
-        load('services/sportsEvents').reset();
+        load('services/sportsEvents.mts').reset();
     }
 });
 
@@ -987,7 +987,7 @@ test('#348: measured quality, not the name, decides the order; quality stays the
         assert.deepEqual(rugby, ['ESPN', 'ESPN 2 HD', 'Kayo 2 HD', 'Seven']);
     } finally {
         d.prepare('DELETE FROM channel_measurements').run();
-        load('services/sportsEvents').reset();
+        load('services/sportsEvents.mts').reset();
     }
 });
 
@@ -1019,14 +1019,14 @@ test('#348: a blank or placeholder picture in the last 6 h sinks the channel bel
     } finally {
         d.prepare('DELETE FROM channel_health').run();
         health.reset();
-        load('services/sportsEvents').reset();
+        load('services/sportsEvents.mts').reset();
     }
 });
 
 // Codex on r50-mainfix (high): through the route, a finished game whose linked replay is inside its pre-padding, with no
 // recording and no channel on the page: its score and the table are withheld (sportDue, as the banners and cards).
 test('/api/sports/pages/nfl: a finished game\'s due linked replay with no recording hides its score and the standings', async () => {
-    const nfl = load('services/sportPageNFL');
+    const nfl = load('services/sportPageNFL.mts');
     // the fixtures' competitions carry no id; with one, each game has its C-R card id (as live answers do)
     const fx = (name) => { const j = JSON.parse(JSON.stringify(require(`./fixtures/espn/nfl/${name}`)));
         for (const e of j.events || []) for (const c of e.competitions || []) c.id = c.id ?? e.id;

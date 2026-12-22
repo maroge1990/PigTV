@@ -4,12 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Database = require('better-sqlite3');
 
-// #29: the score collector's cost on the event loop, tick by tick (sportCollectorCost.js), for the Status page and the
+// #29: the score collector's cost on the event loop, tick by tick (sportCollectorCost.mts), for the Status page and the
 // measurement before the sport revamp is deployed. Timing and sizes only. The old code counts nothing.
-const dashboard = require('../server/services/sportsDashboard');
-const espn = require('../server/services/sportsScoresEspn');
-const cost = require('../server/services/sportCollectorCost');
-const { createStore } = require('../server/services/sportsDashboardStore');
+const dashboard = require('../server/services/sportsDashboard.mts');
+const espn = require('../server/services/sportsScoresEspn.mts');
+const cost = require('../server/services/sportCollectorCost.mts');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
 const NOW = Date.parse('2026-11-01T06:00Z');
 const databases = [];
 after(() => databases.forEach(db => db.close()));

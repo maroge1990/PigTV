@@ -7,9 +7,9 @@ const path = require('node:path');
 // own normaliser (sportsFixturesEspn.recordsFromScoreboard -> sportsFixtures.toFixture, and sportsScoresEspn.normalize).
 // This feeds every recorded scoreboard to both and lists every field where they disagree about the same game: the design
 // input for making the collector's catalogue the only store (docs/architecture/sports.md, One store).
-const fixturesEspn = require('../server/services/sportsFixturesEspn');
-const scoresEspn = require('../server/services/sportsScoresEspn');
-const fixtures = require('../server/services/sportsFixtures');
+const fixturesEspn = require('../server/services/sportsFixturesEspn.mts');
+const scoresEspn = require('../server/services/sportsScoresEspn.mts');
+const fixtures = require('../server/services/sportsFixtures.mts');
 
 const FX = path.join(__dirname, 'fixtures/espn');
 const SCOREBOARDS = [
@@ -49,7 +49,7 @@ function disagreements(json, league, source) {
         }
         if (fixture.session) {
             if (game.session !== fixture.session.label) add('session', rec.id);
-            const location = game.title ? require('../server/services/sportsClassify').parseTitle(game.title).location : [];
+            const location = game.title ? require('../server/services/sportsClassify.mts').parseTitle(game.title).location : [];
             if (JSON.stringify(location) !== JSON.stringify(fixture.location)) add('location', rec.id);
         }
     }

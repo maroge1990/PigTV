@@ -9,26 +9,26 @@ fs.symlinkSync(path.resolve(__dirname,'../node_modules'),path.join(sandbox,'node
 const load=p=>require(path.join(sandbox,'server',p));
 process.env.JWT_SECRET='test-only-sports-dashboard-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS='0';
-const auth=load('auth'),db=load('db'),dashboard=load('services/sportsDashboard');
+const auth=load('auth'),db=load('db'),dashboard=load('services/sportsDashboard.mts');
 let server,base,one,two,first,now;
 before(async()=>{
     first=await db.users.create({username:'first',role:'viewer'});
     const second=await db.users.create({username:'second',role:'viewer'});
     one=auth.generateToken(first);two=auth.generateToken(second);
-    load('services/sportPagePrefs').setFollows(first.id,{sports:[{sport:'American football',leagues:['NFL']}]});
-    load('services/sportPagePrefs').setFollows(second.id,{sports:[{sport:'American football',leagues:['NFL']}]});
+    load('services/sportPagePrefs.mts').setFollows(first.id,{sports:[{sport:'American football',leagues:['NFL']}]});
+    load('services/sportPagePrefs.mts').setFollows(second.id,{sports:[{sport:'American football',leagues:['NFL']}]});
     load('db/recordingsDb').initSchema(); // the front page reads the schedules for its recording marks
-    load('services/sportsEvents').eventsFor=async()=>{throw new Error('H1: reference eventsFor must not run on the serving loop');};
-    dashboard.buildDashboard=()=>{throw new Error('H1: projection must run on its worker');};
-    load('services/sportsEvents').eventsResponse=async()=>({body:Buffer.from(JSON.stringify({events:[{id:'real-join',league:'NFL',title:'Chiefs v Bills',kind:'event',start:now-3600000,end:now+3600000,live:true,channels:[{sourceId:1,id:'pos_7',stableId:'stable7',name:'Sports HD',quality:'HD',providerPassword:'must-not-project'}]}]}))});
+    load('services/sportsEvents.mts').stubs.eventsFor=async()=>{throw new Error('H1: reference eventsFor must not run on the serving loop');};
+    dashboard.stubs.buildDashboard=()=>{throw new Error('H1: projection must run on its worker');};
+    load('services/sportsEvents.mts').stubs.eventsResponse=async()=>({body:Buffer.from(JSON.stringify({events:[{id:'real-join',league:'NFL',title:'Chiefs v Bills',kind:'event',start:now-3600000,end:now+3600000,live:true,channels:[{sourceId:1,id:'pos_7',stableId:'stable7',name:'Sports HD',quality:'HD',providerPassword:'must-not-project'}]}]}))});
     now=Date.now();
     dashboard.store().ingest([{id:'espn:football/nfl:1',league:'NFL',title:'Chiefs v Bills',start:now-3600000,end:null,session:null,circuit:null,
         competitors:[{id:'12',name:'Chiefs',aliases:['Chiefs'],logo:null},{id:'2',name:'Bills',aliases:['Bills'],logo:null}],
         snapshot:{state:'live',progress:{clock:'5:00',period:2},scores:['17','14'],situation:{down:3}}}],now-100000);
-    const app=express();app.use(express.json());app.use('/api/sports',load('routes/sports'));
+    const app=express();app.use(express.json());app.use('/api/sports',load('routes/sports.mts').default);
     server=await new Promise((resolve,reject)=>{const s=app.listen(0,'127.0.0.1',err=>err?reject(err):resolve(s));});base=`http://127.0.0.1:${server.address().port}`;
 });
-after(async()=>{dashboard.stop();load('services/sportsEvents').shutdown();if(server?.listening) await new Promise(r=>server.close(r));load('db/sqlite').getDb().close();fs.rmSync(sandbox,{recursive:true,force:true});});
+after(async()=>{dashboard.stop();load('services/sportsEvents.mts').shutdown();if(server?.listening) await new Promise(r=>server.close(r));load('db/sqlite').getDb().close();fs.rmSync(sandbox,{recursive:true,force:true});});
 async function request(url,token=one,body){const r=await fetch(base+url,{method:body?'PUT':'GET',headers:{...(token?{authorization:`Bearer ${token}`} : {}),'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,cache:r.headers.get('cache-control'),text:await r.text()};}
 
 test('preferences authenticate and are open while the collector runs; with PIGTV_SPORTS_DASHBOARD=0 no collector starts',async()=>{
@@ -40,17 +40,17 @@ test('preferences authenticate and are open while the collector runs; with PIGTV
     assert.equal((await request('/api/sports/preferences',null)).status,401);
     process.env.PIGTV_SPORTS_DASHBOARD='0';
     // Count every kind of work start() or a request could begin: score fetches, the 30 s timer and the worker.
-    const espn=load('services/sportsScoresEspn'),worker=load('services/sportsDashboardResponse');
-    const original={fetchJson:espn.fetchJson,response:worker.response,setInterval:global.setInterval},work=[];
-    espn.fetchJson=async url=>{work.push(`fetch ${url}`);return {events:[]};};
-    worker.response=async()=>{work.push('worker');throw new Error('disabled');};
+    const espn=load('services/sportsScoresEspn.mts'),worker=load('services/sportsDashboardResponse.mts');
+    const original={fetchJson:espn.stubs.fetchJson,response:worker.stubs.response,setInterval:global.setInterval},work=[];
+    espn.stubs.fetchJson =async url=>{work.push(`fetch ${url}`);return {events:[]};};
+    worker.stubs.response =async()=>{work.push('worker');throw new Error('disabled');};
     global.setInterval=(...args)=>{work.push('timer');const t=original.setInterval(...args);clearInterval(t);return t;};
     try {
         dashboard.start();
         assert.equal((await request('/api/sports/preferences')).status,404);
         await new Promise(setImmediate);
         assert.deepEqual(work,[]);
-    } finally { dashboard.stop();Object.assign(espn,{fetchJson:original.fetchJson});worker.response=original.response;global.setInterval=original.setInterval; }
+    } finally { dashboard.stop();Object.assign(espn.stubs, {fetchJson:original.fetchJson});worker.stubs.response =original.response;global.setInterval=original.setInterval; }
 });
 test('two devices for one account share preferences; other accounts cannot read/write them',async()=>{
     delete process.env.PIGTV_SPORTS_DASHBOARD;

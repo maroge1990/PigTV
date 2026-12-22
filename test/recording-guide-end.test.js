@@ -181,10 +181,10 @@ test('#217: a guide extension, then a correction down while scores are stale: th
     guide([{ title: 'AFL: Collingwood v Carlton', start: now - 30 * MIN, end: end + 2 * H }]);
     engine.followGuide();
     assert.equal(scheduled.getById(s.id).program_end, end + 2 * H, 'the guide extended it');
-    const OVERRUN_MAX = load('services/sportOverrun').OVERRUN_MAX;
+    const OVERRUN_MAX = load('services/sportOverrun.mts').OVERRUN_MAX;
     sqlite.getDb().prepare('UPDATE scheduled_recordings SET sport_game_id = ?, event_stop = ? WHERE id = ?')
         .run('espn:afl:corrected', end + 2 * H + OVERRUN_MAX, s.id); // the cap of the later end
-    load('services/sportsDashboard').store().ingest([{ id: 'espn:afl:corrected', league: 'AFL', title: 'Collingwood v Carlton',
+    load('services/sportsDashboard.mts').store().ingest([{ id: 'espn:afl:corrected', league: 'AFL', title: 'Collingwood v Carlton',
         start: now - 30 * MIN, end: null, session: null, circuit: null, format: null, competitors: [],
         snapshot: { state: 'live', progress: {}, scores: null, situation: null } }], now - 20 * MIN); // stale
     guide([{ title: 'AFL: Collingwood v Carlton', start: now - 30 * MIN, end }]);

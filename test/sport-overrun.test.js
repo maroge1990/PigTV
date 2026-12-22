@@ -1,12 +1,12 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
-const { createStore } = require('../server/services/sportsDashboardStore');
-const dashboard = require('../server/services/sportsDashboard');
-const overrun = require('../server/services/sportOverrun');
-const f1 = require('../server/services/sportPageF1');
-const nfl = require('../server/services/sportPageNFL');
-const cricket = require('../server/services/sportPageCricket');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
+const dashboard = require('../server/services/sportsDashboard.mts');
+const overrun = require('../server/services/sportOverrun.mts');
+const f1 = require('../server/services/sportPageF1.mts');
+const nfl = require('../server/services/sportPageNFL.mts');
+const cricket = require('../server/services/sportPageCricket.mts');
 
 // #191 (0386): a live game that overruns its guide slot keeps Watch. While the score feed says it is ongoing (as the
 // surface reports it), a channel whose airing of it ended within OVERRUN_MAX is projected to now + OVERRUN_STEP, overrun.

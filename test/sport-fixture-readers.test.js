@@ -21,13 +21,13 @@ delete process.env.PIGTV_SPORT_FIXTURES;
 
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
-const classify = load('services/sportsClassify');
-const fixtures = load('services/sportsFixtures');
-const dashboard = load('services/sportsDashboard');
-const sportsEvents = load('services/sportsEvents');
+const classify = load('services/sportsClassify.mts');
+const fixtures = load('services/sportsFixtures.mts');
+const dashboard = load('services/sportsDashboard.mts');
+const sportsEvents = load('services/sportsEvents.mts');
 const rules = load('services/recordingRules');
-const requestPolicy = load('services/espnRequestPolicy');
-const sportCatalog = load('services/sportCatalog');
+const requestPolicy = load('services/espnRequestPolicy.mts');
+const sportCatalog = load('services/sportCatalog.mts');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
@@ -101,7 +101,7 @@ async function fill(s) {
     const now = Date.parse(s.now);
     try {
         serve(s);
-        load('services/sportPagePrefs').setFollows(1, { sports: [{ sport: sportCatalog.sportOf(s.league), leagues: [s.league] }] });
+        load('services/sportPagePrefs.mts').setFollows(1, { sports: [{ sport: sportCatalog.sportOf(s.league), leagues: [s.league] }] });
         const c = dashboard.createCollector({ store: dashboard.store(), clock: () => now, enabled: () => true,
             leagues: () => new Set([s.league]), followed: () => new Map(), feedGames: async () => ({ ok: true, games: [] }),
             recordFeed: () => {}, busy: () => true, every: () => null });

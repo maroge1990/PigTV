@@ -20,7 +20,7 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sportsEvents = load('services/sportsEvents');
+const sportsEvents = load('services/sportsEvents.mts');
 const epgParser = load('services/epgParser.mts');
 const sync = load('services/syncService.mts').default;
 

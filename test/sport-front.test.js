@@ -20,7 +20,7 @@ const H = 3600000, MIN = 60000;
 let offset = 10 - new Date().getUTCHours(); // UTC+offset, from -12 to +14 (Etc/GMT-14 is the furthest east)
 if (offset < -12) offset += 24;
 process.env.TZ = offset === 0 ? 'Etc/GMT' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
-const auth = load('auth'), db = load('db'), dashboard = load('services/sportsDashboard');
+const auth = load('auth'), db = load('db'), dashboard = load('services/sportsDashboard.mts');
 let server, base, token, viewer, guideEvents = [];
 
 before(async () => {
@@ -28,20 +28,20 @@ before(async () => {
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     viewer = auth.generateToken(await db.users.create({ username: 'viewer', role: 'viewer' }));
     // As the real one: the events that start within the asked span (C-I's `hours`, at most 72; `reach`: as far as the guide).
-    load('services/sportsEvents').eventsResponse = async (opts = {}) => {
+    load('services/sportsEvents.mts').stubs.eventsResponse= async (opts = {}) => {
         const span = (opts.reach ? 8 * 24 : Math.min(72, Number(opts.hours) || 6)) * H, at = opts.now ?? Date.now();
         return { body: Buffer.from(JSON.stringify({ events: guideEvents.filter(e => e.start < at + span) })) };
     };
     load('db/recordingsDb').initSchema();
     const app = express(); app.use(express.json());
     app.use('/api/info', load('routes/info'));
-    app.use('/api/sports', load('routes/sports'));
+    app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
 });
 after(async () => {
     dashboard.stop();
-    load('services/sportsEvents').shutdown();
+    load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
     load('db/sqlite').getDb().close();
     fs.rmSync(sandbox, { recursive: true, force: true });
@@ -56,7 +56,7 @@ async function call(url, body, as = token) {
 }
 const sql = () => load('db/sqlite').getDb();
 // 1161: what the account follows is set in the retired C-P shape, saved through C-U (helpers/legacyFollows.js)
-const legacyFollows = (patch) => setLegacyFollows(call, league => load('services/sportCatalog').sportOf(league), patch);
+const legacyFollows = (patch) => setLegacyFollows(call, league => load('services/sportCatalog.mts').sportOf(league), patch);
 function clearGames() { dashboard.store(); sql().prepare('DELETE FROM sports_score_history').run(); sql().prepare('DELETE FROM sports_dashboard_catalog').run(); }
 function removeGame(id) { sql().prepare('DELETE FROM sports_score_history WHERE game_id = ?').run(id); sql().prepare('DELETE FROM sports_dashboard_catalog WHERE id = ?').run(id); }
 const packers = { id: '9', name: 'Packers', aliases: ['Green Bay Packers', 'Packers', 'GB'], logo: '/api/logo/espn-gb' }; // as the logo cache hands it out
@@ -81,7 +81,7 @@ test('prefs: the owner\'s migrated once from the household\'s; another account s
     // Written back once: a later change to the household's does not re-migrate.
     sql().prepare(`DELETE FROM meta WHERE key = 'sport_page_prefs'`).run();
     assert.deepEqual((await call('/api/sports/pages/preferences')).body.sports, ['NFL', 'F1']);
-    assert.ok(load('services/sportsFixtures').neededLeagues().has('NFL'), 'the collector fetches what the household follows');
+    assert.ok(load('services/sportsFixtures.mts').neededLeagues().has('NFL'), 'the collector fetches what the household follows');
 });
 
 test('front: shape, rails in the household order, a followed team live leads (follow-live)', async () => {
@@ -203,14 +203,14 @@ test('front: a guide listing the join cannot match never becomes a second card o
     } finally { guideEvents = []; removeGame(id); }
 });
 
-// #191 (0386): a live game past its guide slot keeps its channel on the front page, its end rolled on (sportOverrun.js).
+// #191 (0386): a live game past its guide slot keeps its channel on the front page, its end rolled on (sportOverrun.mts).
 test('front: a live game whose only airing ended 30 min ago keeps its channel, overrun, end now + 10 min, and Watch', async () => {
     const now = Date.now();
     const id = 'espn:football/nfl:407';
     dashboard.store().ingest([game(id, 'NFL', now - 3.5 * H, [packers, team('3', 'Bears')], live())], now - 100000);
-    const events = load('services/sportsEvents'), asked = [];
-    const realEnded = events.endedEvents;
-    events.endedEvents = async ({ leagues }) => { asked.push([...leagues].sort()); return [{ id: 'ev-gb-ended', league: 'NFL', title: 'Packers v Bears',
+    const events = load('services/sportsEvents.mts'), asked = [];
+    const realEnded = events.stubs.endedEvents;
+    events.stubs.endedEvents = async ({ leagues }) => { asked.push([...leagues].sort()); return [{ id: 'ev-gb-ended', league: 'NFL', title: 'Packers v Bears',
         kind: 'event', start: now - 3.5 * H, end: now - 30 * MIN, live: false,
         channels: [{ sourceId: 1, id: 'pos_3', stableId: 's3', name: 'Fox HD', quality: 'HD', start: now - 3.5 * H, end: now - 30 * MIN }] }]; };
     try {
@@ -224,7 +224,7 @@ test('front: a live game whose only airing ended 30 min ago keeps its channel, o
         const c = card.channels[0];
         assert.deepEqual([c.stableId, c.start, c.overrun], ['s3', now - 3.5 * H, true]);
         assert.ok(c.end >= before + 10 * MIN && c.end <= Date.now() + 10 * MIN, `end ${c.end - before} ms after the request`);
-    } finally { events.endedEvents = realEnded; removeGame(id); }
+    } finally { events.stubs.endedEvents = realEnded; removeGame(id); }
 });
 
 test('front: no fixture games, one guide listing on now: scores unavailable, no card and no hero (#194, D-41)', async () => {
@@ -242,7 +242,7 @@ test('front: no fixture games, one guide listing on now: scores unavailable, no 
     await legacyFollows({ sports: [] });
     const empty = await front();
     assert.deepEqual(empty, { now: empty.now, timezone: process.env.TZ, spoilerFree: false, scores: 'unavailable',
-        sportOrder: load('services/sportFront').sportOrderOf([]), sections: [], more: [], sports: [], follows: [], hero: { reason: 'none', followIndex: null, gameId: null }, rails: [], games: [] });
+        sportOrder: load('services/sportFront.mts').sportOrderOf([]), sections: [], more: [], sports: [], follows: [], hero: { reason: 'none', followIndex: null, gameId: null }, rails: [], games: [] });
 });
 
 test('front: a followed team\'s game tomorrow is its sport\'s next and leads with nothing live', async () => {
@@ -331,7 +331,7 @@ test('front: Internationals: a followed nation narrows qualifiers and friendlies
 });
 
 test('arrange: between live followed cards the one closest to finishing leads, by its end or the league\'s typical length', () => {
-    const { arrange } = load('services/sportFront');
+    const { arrange } = load('services/sportFront.mts');
     const now = Date.now();
     const card = (id, league, start, extra) => ({ id, league, start, end: null, status: 'live', followed: true, freshness: 'fresh',
         competitors: [], channels: [], canWatch: true, ...extra });
@@ -347,7 +347,7 @@ test('arrange: between live followed cards the one closest to finishing leads, b
 });
 
 test('arrange: a team followed in a sport is one follow across its leagues, and every tile and rail names its sport (#193)', () => {
-    const { arrange } = load('services/sportFront');
+    const { arrange } = load('services/sportFront.mts');
     const now = Date.now();
     const card = (id, league, start, status) => ({ id, league, start, end: null, status, followed: true, freshness: 'fresh',
         competitors: [{ name: 'Arsenal', logo: '/api/logo/ars' }, { name: 'Other', logo: null }], channels: [], canWatch: false });
@@ -368,7 +368,7 @@ test('arrange: a team followed in a sport is one follow across its leagues, and 
 });
 
 test('0427 (D-43 points 3 and 5): sports keep the account\'s order and follows theirs while playing, with what plays now (live, break, suspended, on air) first', () => {
-    const { arrange } = load('services/sportFront');
+    const { arrange } = load('services/sportFront.mts');
     const now = Date.now();
     const card = (id, league, status, extra) => ({ id, league, start: now - H, end: null, status, followed: true, freshness: 'fresh',
         competitors: [], channels: [], canWatch: false, ...extra });
@@ -398,7 +398,7 @@ test('0427 (D-43 points 3 and 5): sports keep the account\'s order and follows t
 });
 
 test('build 2 D1 (rule 48 rewritten): live sports first, then the other qualifying sports in priority order; at most 4, never filled; the rest in more with its next start', () => {
-    const { arrange } = load('services/sportFront');
+    const { arrange } = load('services/sportFront.mts');
     const now = Date.parse('2026-12-09T01:40:00Z'); // Wed 12:40 pm in Sydney
     const card = (id, league, status, start) => ({ id, league, start, end: null, status, followed: false, freshness: 'fresh',
         competitors: [], channels: [], canWatch: false });
@@ -447,7 +447,7 @@ test('build 2 D1 (rule 48 rewritten): live sports first, then the other qualifyi
 });
 
 test('1.3.1: an unfollowed associates\' international cricket game is off the row (inRow false) and counts nowhere as live or soon', () => {
-    const { arrange } = load('services/sportFront');
+    const { arrange } = load('services/sportFront.mts');
     const now = Date.parse('2026-12-09T01:40:00Z');
     const side = name => ({ id: name, name, aliases: [name], logo: null });
     const card = (id, league, status, start, names, extra = {}) => ({ id, league, start, end: null, status, followed: false, freshness: 'fresh',
@@ -476,7 +476,7 @@ test('1.3.1: an unfollowed associates\' international cricket game is off the ro
 });
 
 test('504 S3: a Test between days (stale, drawn unknown) counts as starting at its next day\'s start, so cricket keeps its section', () => {
-    const { arrange } = load('services/sportFront');
+    const { arrange } = load('services/sportFront.mts');
     const now = Date.parse('2026-12-11T05:00:00Z');
     const card = (id, league, status, start, extra) => ({ id, league, start, end: null, status, followed: false, freshness: 'fresh',
         competitors: [], channels: [], canWatch: false, ...extra });
@@ -518,7 +518,7 @@ test('504 S3: a Test between days (stale, drawn unknown) counts as starting at i
 // 1085 (FIXES 1.12.1 item H): ESPN keeps a Test "in" play at stumps, so it led the Sport home's follows for five days
 // around the clock. At stumps it counts as next, at the next day's first ball; in play it still leads.
 test('1085: a Test at stumps is next (the next day\'s first ball), not live, on the follows order and the hero; in play it leads', () => {
-    const { arrange } = load('services/sportFront');
+    const { arrange } = load('services/sportFront.mts');
     const now = Date.parse('2026-12-17T08:00:00Z'); // 7 pm in Melbourne: day 3 is over
     const start = Date.parse('2026-12-14T23:30:00Z'); // day 1 at 10:30 am in Melbourne
     const card = (id, league, status, from, extra) => ({ id, league, start: from, end: null, status, followed: true, freshness: 'fresh',
@@ -592,7 +592,7 @@ test('1085: a Test at stumps is next (the next day\'s first ball), not live, on 
 });
 
 test('#215: follows run live (account order), then soonest next start, then no fixture, ties and the last group by name', () => {
-    const { arrange } = load('services/sportFront');
+    const { arrange } = load('services/sportFront.mts');
     const now = Date.now();
     const card = (id, league, status, start) => ({ id, league, start, end: null, status, followed: true, freshness: 'fresh',
         competitors: [], channels: [], canWatch: false });
@@ -634,13 +634,13 @@ test('#213: a followed cricket nation and AFL club with no card in range carry t
     global.fetch = async url => String(url).includes('/australian-football/afl/teams')
         ? { ok: true, status: 200, headers: { get: () => null }, json: async () => teams } : realFetch(url);
     let roster;
-    try { roster = await load('services/sportsFixturesEspn').fetchTeams('australian-football/afl'); } finally { global.fetch = realFetch; }
+    try { roster = await load('services/sportsFixturesEspn.mts').fetchTeams('australian-football/afl'); } finally { global.fetch = realFetch; }
     assert.equal(roster.ok, true);
     assert.ok(roster.teams.every(t => /^https:\/\/a\.espncdn\.com\//.test(t.logo)), 'the roster keeps each badge');
     const club = roster.teams[0].displayName;
     sql().prepare('INSERT OR REPLACE INTO sport_fixture_teams (league, data, updated_at) VALUES (?, ?, ?)').run('AFL', JSON.stringify(roster.teams), now);
     // Cricket between series: Australia's last match (6 days ago, out of the front page's range) is in the catalogue.
-    const { teamsFromScoreboard } = load('services/sportsFixturesEspn');
+    const { teamsFromScoreboard } = load('services/sportsFixturesEspn.mts');
     const day = Object.values(require('./fixtures/sport-page-cricket/scoreboard-24203.json'))[0];
     const aus = teamsFromScoreboard(day).find(t => t.displayName === 'Australia');
     assert.equal(aus.logo, 'https://a.espncdn.com/i/teamlogos/cricket/500/2.png', 'a cricket scoreboard\'s team keeps its badge');
@@ -673,7 +673,7 @@ test('features: sportFront on by default, the legacy dashboard off; PIGTV_SPORTS
 
 // #198 (D-42 point 4): a game's recording rides on its card, flagged when it loses a clash and waits.
 test('#198: a recording on the card\'s channel during its airing is on the card; clashesWith only when it waits', () => {
-    const { annotateRecordings } = require('../server/services/sportFront');
+    const { annotateRecordings } = require('../server/services/sportFront.mts');
     const T = Date.parse('2026-11-01T09:00Z'), H = 3600000;
     const cards = [
         { id: 'a', channels: [{ sourceId: 1, id: 'pos_1', stableId: 'ff' }], events: [{ id: 'e1', start: T, end: T + 3 * H }] },
@@ -696,7 +696,7 @@ test('#198: a recording on the card\'s channel during its airing is on the card;
 
 // 0416 (0415 Codex round 1, medium): a recording between two staggered broadcasts of a game is not the game's.
 test('0416: a card\'s recording is matched against each channel\'s own airing, not the span of all of them', () => {
-    const { annotateRecordings } = require('../server/services/sportFront');
+    const { annotateRecordings } = require('../server/services/sportFront.mts');
     const T = Date.parse('2026-11-01T09:00Z'), H = 3600000;
     const card = { id: 'a', channels: [{ sourceId: 1, id: 'pos_1', stableId: 'ff', start: T, end: T + 2 * H },
         { sourceId: 1, id: 'pos_1', stableId: 'ff', start: T + 6 * H, end: T + 8 * H }],
@@ -1026,7 +1026,7 @@ test('front: withRecordings keeps recordingCancelling for a cancelling schedule 
     engine.listScheduled = () => [{ id: 91, status: 'cancelling', title: 'Packers v Bears', source_id: 1, channel_item_id: 'pos_3', channel_stable_id: null,
         program_start: now - H, program_end: now + 2 * H, stopsAt: now + 2 * H, gameId: null }];
     try {
-        await load('services/sportFront').withRecordings([c], { userId: null, now });
+        await load('services/sportFront.mts').withRecordings([c], { userId: null, now });
         assert.deepEqual(c.recordingCancelling, [{ scheduleId: 91, start: now - H, end: now + 2 * H }]);
     } finally { engine.listScheduled = real; }
 });
@@ -1034,7 +1034,7 @@ test('front: withRecordings keeps recordingCancelling for a cancelling schedule 
 // Codex round 2 on r50-mainfix (medium): the catalogue counts play only by an explicit live or result state.
 test('sportDue: an unknown then scheduled F1 session ahead is not played (upcoming); live history overrides a stale scheduled', () => {
     clearGames();
-    const now = Date.now(), D = load('services/sportDue');
+    const now = Date.now(), D = load('services/sportDue.mts');
     const f1 = 'espn:racing/f1:616', nfl = 'espn:football/nfl:617';
     dashboard.store().ingest([game(f1, 'F1', now + 2 * H, [], { state: 'unknown', progress: {}, scores: null, situation: null })], now - 2 * H);
     dashboard.store().ingest([game(f1, 'F1', now + 2 * H, [], scheduled)], now - H);
@@ -1112,7 +1112,7 @@ test('durable aliases: the source game pruned, an unwatched "Spurs Replay" keeps
     dashboard.store().ingest([game(gid, 'EPL', now - 10 * 24 * H, [spurs, team('359', 'Arsenal')], fin)], now - 10 * 24 * H);
     dashboard.store().prune(now);
     assert.equal(sql().prepare('SELECT 1 FROM sports_dashboard_catalog WHERE id = ?').get(gid), undefined, 'the game is pruned');
-    const D = load('services/sportDue'), rec = load('services/sportPageRec'), B = load('services/sportFrontBanners');
+    const D = load('services/sportDue.mts'), rec = load('services/sportPageRec.mts'), B = load('services/sportFrontBanners.mts');
     const replay = { id: 9001, gameId: null, scheduled_id: null, status: 'completed', part: null, title: 'Spurs Replay', duration_sec: 7200,
         source_id: 9, channel_item_id: 'q', started_at: now - 9 * 24 * H, ended_at: now - 9 * 24 * H + 2 * H, program_start: null, program_end: null,
         position_sec: 0, watched: false };
@@ -1135,11 +1135,11 @@ test('durable aliases: the source game pruned, an unwatched "Spurs Replay" keeps
 test("durable aliases: upgrade, a rollback build's ingest, re-upgrade: the catalogue is reconciled and survives pruning", async () => {
     clearGames();
     const now = Date.now(), gid = "espn:soccer/eng.1:621";
-    load("services/sportsDashboardStore").initSchema(sql()); // upgraded: the table exists and has been filled once
+    load("services/sportsDashboardStore.mts").initSchema(sql()); // upgraded: the table exists and has been filled once
     dashboard.store().ingest([game(gid, "EPL", now - 10 * 24 * H, [{ id: "367", name: "Tottenham Hotspur", aliases: ["Spurs"], logo: null }, team("359", "Arsenal")], live(["0", "0"]))], now - 10 * 24 * H);
     // rolled back: f54f16c6 writes the catalogue row only (no alias rows); an interrupted fill leaves the same state
     sql().exec("DELETE FROM sports_competition_aliases");
-    load("services/sportsDashboardStore").initSchema(sql()); // re-upgraded
+    load("services/sportsDashboardStore.mts").initSchema(sql()); // re-upgraded
     dashboard.store().prune(now);
     assert.equal(sql().prepare("SELECT 1 FROM sports_dashboard_catalog WHERE id = ?").get(gid), undefined, "pruned");
     const aliases = sql().prepare("SELECT alias FROM sports_competition_aliases WHERE prefix = ?").all("espn:soccer/eng.1:").map(r => r.alias);

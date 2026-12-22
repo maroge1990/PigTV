@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Which test files a push has to run (D-50). One decision, in one place, runnable dry:
 //
-//   node scripts/ci-test-plan.js --files public/js/pages/Sports.js server/services/sportFront.js
+//   node scripts/ci-test-plan.js --files public/js/pages/Sports.js server/services/sportFront.mts
 //   node scripts/ci-test-plan.js --base <sha> --head <sha> [--forced true] [--event push] [--base-image-exists true]
 // (without --base-image-exists true the plan is the full suite; --files runs also need it for a partial result)
 //   ... add --format github to print mode=/files=/reason= lines for $GITHUB_OUTPUT

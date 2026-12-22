@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 // #377 (round 50, C-AA): a sport page's per-account `rec` on items and periods, and spoilers, laid over the shared page
 // at the route layer. The old pages have no `rec`, no `spoiler`, and send every score.
-const { apply } = require('../server/services/sportPageRec');
+const { apply } = require('../server/services/sportPageRec.mts');
 const H = 3600e3, NOW = Date.parse('2026-12-09T01:40:00Z');
 
 const game = (id, status, start, scores = ['2', '1']) => ({ id, card: `espn:soccer/eng.1:${id}`, start, status,
@@ -219,7 +219,7 @@ test('spoilers: an untagged MotoGP Grand Prix recording does not hide F1; one na
     }
     // 0959 (Codex round 7 on r50-mainfix): a bare Grand Prix title counts when it names a race of the season's calendar
     // 0960 (round 8): the calendar is the page's own (sportPageF1.facts), and a race is named by the guide join's place rule
-    const f1Mod = require('../server/services/sportPageF1');
+    const f1Mod = require('../server/services/sportPageF1.mts');
     const dated = () => f1Mod.withFacts(f1Page(), { calendar: [{ name: 'Australian Grand Prix', start: NOW - 270 * 24 * H, end: NOW - 268 * 24 * H },
         { name: 'São Paulo Grand Prix', start: NOW - 40 * 24 * H, end: NOW - 38 * 24 * H },
         { name: 'Barcelona-Catalunya Grand Prix', title: 'MSC Cruises Barcelona-Catalunya Grand Prix', start: NOW - 180 * 24 * H, end: NOW - 178 * 24 * H }] });
@@ -321,19 +321,19 @@ test('spoilers: a linked schedule past its stopsAt, still waiting, hides no scor
 // Codex on r50-mainfix (medium): schedules that cannot be read are an unknown watch state (logged, every result
 // withheld), even when the recordings read fine and are empty.
 test('spoilers: the schedules unreadable, the recordings read and empty: unknown, every score hidden', () => {
-    const rec = require('../server/services/sportPageRec');
-    const rdb = require('../server/db/recordingsDb'), prefs = require('../server/services/sportPagePrefs'), rules = require('../server/services/recordingRules');
-    const real = [rdb.recordings.watchRows, rdb.scheduled.listUpcoming, prefs.follows, rules.list];
+    const rec = require('../server/services/sportPageRec.mts');
+    const rdb = require('../server/db/recordingsDb'), prefs = require('../server/services/sportPagePrefs.mts'), rules = require('../server/services/recordingRules');
+    const real = [rdb.recordings.watchRows, rdb.scheduled.listUpcoming, prefs.stubs.follows, rules.list];
     rdb.recordings.watchRows = () => [];
     rdb.scheduled.listUpcoming = () => { throw new Error('database is locked'); };
-    prefs.follows = () => ({ spoilerFree: false, sports: [] });
+    prefs.stubs.follows = () => ({ spoilerFree: false, sports: [] });
     rules.list = () => [];
     try {
         const out = rec.forUser('nfl', nflPage([nflGame('G', 'done', NOW - 6 * H, [30, 10])]), 'u1', NOW);
         assert.deepEqual(out.spoiler, { hidden: true, reason: 'unknown' });
         assert.deepEqual([out.weeks[0].games[0].home.score, out.weeks[0].games[0].away.score], [null, null]);
         assert.equal(out.standings.hidden, true);
-    } finally { [rdb.recordings.watchRows, rdb.scheduled.listUpcoming, prefs.follows, rules.list] = real; }
+    } finally { [rdb.recordings.watchRows, rdb.scheduled.listUpcoming, prefs.stubs.follows, rules.list] = real; }
 });
 
 // Codex sign-off on r50-mainfix (medium): a schedule past its effective stop, not yet marked missed, matched to the card

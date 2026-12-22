@@ -8,7 +8,7 @@ const express = require('express');
 
 // 1.16.0: follows and team rules carry ESPN team ids beside their names. A team rule with an id books the games of that
 // team only (two teams of one name, Sydney FC in the A-League and the A-League Women, are told apart); the start-up
-// migration (services/sportTeamIds.js) adds ids to older rows from the league rosters, and books exactly the same games as
+// migration (services/sportTeamIds.mts) adds ids to older rows from the league rosters, and books exactly the same games as
 // before for every fixture here (the golden test). The old code has no ids: its Sydney FC rule books both teams' games.
 const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-team-ids-')));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
@@ -19,14 +19,14 @@ process.env.PIGTV_SPORT_FIXTURES = '0'; // no ESPN: rosters come from the kept t
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-load('services/sportsEvents')._buildInline(true);
+load('services/sportsEvents.mts')._buildInline(true);
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sportsEvents = load('services/sportsEvents');
-const dashboard = load('services/sportsDashboard');
-const prefs = load('services/sportPagePrefs');
-const teamIds = load('services/sportTeamIds');
+const sportsEvents = load('services/sportsEvents.mts');
+const dashboard = load('services/sportsDashboard.mts');
+const prefs = load('services/sportPagePrefs.mts');
+const teamIds = load('services/sportTeamIds.mts');
 const { scheduled, initSchema } = load('db/recordingsDb');
 
 const H = 60 * 60 * 1000;
@@ -99,7 +99,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
-    app.use('/api/sports', auth.streamAuth, load('routes/sports'));
+    app.use('/api/sports', auth.streamAuth, load('routes/sports.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -452,13 +452,13 @@ test('a rule switched off while its evaluation awaited the guide makes no schedu
     sportsEvents.reset();
     const id = Number(d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', 'Arsenal', 1, ?, ?, 'Football')`)
         .run(user.id, NOW).lastInsertRowid);
-    const real = sportsEvents.eventsFor;
-    sportsEvents.eventsFor = async (...args) => {
+    const real = sportsEvents.stubs.eventsFor;
+    sportsEvents.stubs.eventsFor = async (...args) => {
         const out = await real.apply(sportsEvents, args);
         d.prepare('UPDATE recording_rules SET enabled = 0 WHERE id = ?').run(id); // another device, mid-pass
         return out;
     };
-    try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.eventsFor = real; }
+    try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.stubs.eventsFor = real; }
     assert.equal(booked()[id], undefined);
     d.prepare('UPDATE recording_rules SET enabled = 1 WHERE id = ?').run(id);
     await rules.evaluate({ fresh: true });
@@ -484,15 +484,15 @@ test('1097 fix check: a one-game request books its game for an account that foll
 test('1097 fix check: a pass that awaited the guide while its maker stopped the sport books nothing; one league off, none of it', async () => {
     const d = sqlite.getDb();
     const rules = load('services/recordingRules');
-    const real = sportsEvents.eventsFor;
+    const real = sportsEvents.stubs.eventsFor;
     const run = async (id, follows) => {
         sportsEvents.reset();
-        sportsEvents.eventsFor = async (...args) => {
+        sportsEvents.stubs.eventsFor = async (...args) => {
             const out = await real.apply(sportsEvents, args);
             prefs.setFollows(user.id, follows); // another device, mid-pass
             return out;
         };
-        try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.eventsFor = real; }
+        try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.stubs.eventsFor = real; }
         return booked()[id];
     };
     const ins = d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', ?, 1, ?, ?, 'Football')`);
@@ -523,14 +523,14 @@ test('1097 fix check: a rule switched off mid-pass keeps its booking when the gu
     const first = scheduled.listUpcoming().find(s => s.rule_id === id && s.sport_game_id === 'espn:soccer/eng.1:2');
     assert.ok(first);
     d.prepare(`UPDATE scheduled_recordings SET channel_item_id = 'pos_2', channel_stable_id = 'ff2' WHERE id = ?`).run(first.id); // the guide moved it
-    const real = sportsEvents.eventsFor;
+    const real = sportsEvents.stubs.eventsFor;
     sportsEvents.reset();
-    sportsEvents.eventsFor = async (...args) => {
+    sportsEvents.stubs.eventsFor = async (...args) => {
         const out = await real.apply(sportsEvents, args);
         d.prepare('UPDATE recording_rules SET enabled = 0 WHERE id = ?').run(id);
         return out;
     };
-    try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.eventsFor = real; }
+    try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.stubs.eventsFor = real; }
     const kept = d.prepare('SELECT status, rule_id FROM scheduled_recordings WHERE id = ?').get(first.id);
     assert.equal(kept.status, 'scheduled');
     assert.equal(kept.rule_id, id);
@@ -622,14 +622,14 @@ test('1098 fix check: a rule handed to another account mid-pass books nothing th
     prefs.setFollows(other.id, { sports: [{ sport: 'Football', leagues: ['FA Cup'], teams: [] }] });
     const id = Number(d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport) VALUES ('team', 'Arsenal', 1, ?, ?, 'Football')`)
         .run(user.id, NOW).lastInsertRowid);
-    const real = sportsEvents.eventsFor;
+    const real = sportsEvents.stubs.eventsFor;
     sportsEvents.reset();
-    sportsEvents.eventsFor = async (...args) => {
+    sportsEvents.stubs.eventsFor = async (...args) => {
         const out = await real.apply(sportsEvents, args);
         d.prepare('UPDATE recording_rules SET created_by = ? WHERE id = ?').run(other.id, id);
         return out;
     };
-    try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.eventsFor = real; }
+    try { await rules.evaluate({ fresh: true }); } finally { sportsEvents.stubs.eventsFor = real; }
     assert.equal(booked()[id], undefined, 'no EPL game booked from the former maker\'s follows');
 
     d.prepare('DELETE FROM recording_rules').run();
@@ -771,11 +771,11 @@ test('Codex R1 #425: a follow tile with no card prefers the roster\'s dark badge
     keepRoster('Championship', [{ id: '318', displayName: 'Swansea City', shortDisplayName: 'Swansea', abbreviation: 'SWA', logo: DARK, logoDark: true }]);
     const store = { catalog: () => [game('espn:soccer/eng.2:1', 'Championship', NOW - 3 * 24 * H,
         { ...side('318', 'Swansea City', 'Swansea'), logo: DEFAULT }, side('331', 'Leeds United', 'Leeds'))] };
-    const logoFor = load('services/sportFront').followLogos(store);
+    const logoFor = load('services/sportFront.mts').followLogos(store);
     assert.equal(logoFor(['Championship'], 'Swansea City'), load('services/logoCache').registerLogo(DARK));
     // a roster badge that is not a dark one still comes after the catalogue's, as before
     keepRoster('Championship', [{ id: '318', displayName: 'Swansea City', abbreviation: 'SWA', logo: 'https://a.espncdn.com/i/teamlogos/soccer/500/x.png' }]);
-    assert.equal(load('services/sportFront').followLogos(store)(['Championship'], 'Swansea City'), load('services/logoCache').registerLogo(DEFAULT));
+    assert.equal(load('services/sportFront.mts').followLogos(store)(['Championship'], 'Swansea City'), load('services/logoCache').registerLogo(DEFAULT));
 });
 
 // ---- Codex round 2 on 1.19.0 -------------------------------------------------------------------------------------------
@@ -813,12 +813,12 @@ test('Codex R2 #430: a follow tile takes no badge from a catalogue side under th
     r1Roster();
     const store = { catalog: () => [game('espn:australian-football/afl:900', 'AFL', NOW - 2 * 24 * H,
         { ...side('19', 'Sydney Swans', 'Swans'), logo: R1_SUNS }, side('4', 'Collingwood', 'Pies'))] };
-    const logoFor = load('services/sportFront').followLogos(store);
+    const logoFor = load('services/sportFront.mts').followLogos(store);
     assert.equal(logoFor(['AFL'], 'Sydney Swans'), load('services/logoCache').registerLogo(R1_SWANS), 'the roster\'s Swans badge');
     // the same id under its own name is a real club and keeps its catalogue badge
     const suns = { catalog: () => [game('espn:australian-football/afl:901', 'AFL', NOW - 2 * 24 * H,
         { ...side('19', 'Gold Coast Suns', 'Suns'), logo: R1_SUNS }, side('4', 'Collingwood', 'Pies'))] };
-    assert.equal(load('services/sportFront').followLogos(suns)(['AFL'], 'Gold Coast Suns'), load('services/logoCache').registerLogo(R1_SUNS));
+    assert.equal(load('services/sportFront.mts').followLogos(suns)(['AFL'], 'Gold Coast Suns'), load('services/logoCache').registerLogo(R1_SUNS));
 });
 
 // Codex R2 fix check (medium): the misnamed-entry test knew only ESPN's display name, but the old migration matched a
@@ -836,8 +836,8 @@ test('Codex R2 fix check #430: the misnamed entry is caught under its short name
     assert.deepEqual(JSON.parse(prefs.readRow(d, user.id)).sports[0].teamIds.map(t => t.espnId), ['9']);
     const store = { catalog: () => [game('espn:australian-football/afl:902', 'AFL', NOW - 2 * 24 * H,
         { ...side('19', 'Swans', 'Swans'), logo: R1_SUNS }, side('4', 'Collingwood', 'Pies'))] };
-    assert.equal(load('services/sportFront').followLogos(store)(['AFL'], 'Swans'), load('services/logoCache').registerLogo(R1_SWANS));
-    const misnamed = load('services/sportsFixtures').misnamed(JSON.parse(d.prepare('SELECT data FROM sport_fixture_teams WHERE league = ?').get('AFL').data));
+    assert.equal(load('services/sportFront.mts').followLogos(store)(['AFL'], 'Swans'), load('services/logoCache').registerLogo(R1_SWANS));
+    const misnamed = load('services/sportsFixtures.mts').misnamed(JSON.parse(d.prepare('SELECT data FROM sport_fixture_teams WHERE league = ?').get('AFL').data));
     assert.equal(misnamed('19', 'Swans'), true);
     assert.equal(misnamed('19', 'Gold Coast Suns'), false);
     assert.equal(misnamed('9', 'Swans'), false);

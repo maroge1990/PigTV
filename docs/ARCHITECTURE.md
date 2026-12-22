@@ -184,7 +184,7 @@ channel's country (name prefix, else its own id, else its category) scores +0.15
 ≥ 0.90 and 0.05 ahead of the next, as one undoable batch (`epg_mappings.batch`); a hand mapping is never touched, and one
 changed by hand later leaves the batch.
 
-**Event-slot names** (R9, 0221, `eventChannels.js`, pure): a slot whose guide shows nothing real at the time (only
+**Event-slot names** (R9, 0221, `eventChannels.mts`, pure): a slot whose guide shows nothing real at the time (only
 placeholders, or no guide id) gets a guide row from its **name**, in the four forms the providers use (`NEXT | TITLE | Sun 04
 Oct 01:50 EDT (US) | …`, `TITLE @ Sep 30 7:30 PM :Sportsnet+ 12`, `CA (TSN+ 019) | TITLE (2026-10-01 21:00:00)`,
 `… start:… stop:…`). A named zone is used as given; an unnamed one is North American Eastern (America/Toronto, DST worked

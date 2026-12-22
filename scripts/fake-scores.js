@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * A fake ESPN score source (docs/FAKE-PROVIDER.md › Scripted game): answers the ESPN paths the server's sport collector
- * and fixtures read (server/services/sportsDashboard.js, sportsFixturesEspn.js) for ONE scripted Premier League game, so
+ * and fixtures read (server/services/sportsDashboard.mts, sportsFixturesEspn.mts) for ONE scripted Premier League game, so
  * a test can steer a game past its guide slot (#217's T3). Node built-ins only.
  *
  *   node scripts/fake-scores.js --game-at <ISO> [--guide-min 10] [--final-min 25] [--port 8443] [--host 127.0.0.1]

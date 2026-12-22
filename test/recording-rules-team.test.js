@@ -17,13 +17,13 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-load('services/sportsEvents')._buildInline(true);
+load('services/sportsEvents.mts')._buildInline(true);
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sportsEvents = load('services/sportsEvents');
-const dashboard = load('services/sportsDashboard');
-const prefs = load('services/sportPagePrefs');
+const sportsEvents = load('services/sportsEvents.mts');
+const dashboard = load('services/sportsDashboard.mts');
+const prefs = load('services/sportPagePrefs.mts');
 const { scheduled, initSchema } = load('db/recordingsDb');
 
 const H = 60 * 60 * 1000;
@@ -265,15 +265,15 @@ test('#380: a game rule waits only while its game can still be scheduled (cancel
 // catalogue and guide reach the game.
 test('1.4.3 item 19: a game rule from a followed team\'s schedule alone waits, is kept until its game, and records once listed', async () => {
     const rules = load('services/recordingRules');
-    const banners = load('services/sportFrontBanners');
+    const banners = load('services/sportFrontBanners.mts');
     const near = 'espn:australian-football/afl:77', far = 'espn:australian-football/afl:78', done = 'espn:australian-football/afl:79';
     const listed = {
         [near]: { id: near, league: 'AFL', start: NOW + 66 * H, status: 'scheduled', title: 'Port Adelaide v West Coast' },
         [far]: { id: far, league: 'AFL', start: NOW + 20 * 24 * H, status: 'scheduled', title: 'Richmond v Carlton' },
         [done]: { id: done, league: 'AFL', start: NOW - 3 * H, status: 'finished', title: 'Essendon v Hawthorn' } };
     const asked = [];
-    const original = banners.scheduleGame;
-    banners.scheduleGame = async ({ userId, gameId }) => { asked.push([userId, gameId]); return listed[gameId] || null; };
+    const original = banners.stubs.scheduleGame;
+    banners.stubs.scheduleGame = async ({ userId, gameId }) => { asked.push([userId, gameId]); return listed[gameId] || null; };
     try {
         assert.equal(dashboard.store().game(far), null, 'the catalogue does not hold it');
         const made = await call('POST', '/api/recordings/rules', { kind: 'game', gameId: far, match: 'anything' });
@@ -309,7 +309,7 @@ test('1.4.3 item 19: a game rule from a followed team\'s schedule alone waits, i
         // spent a day and a half after the schedule's start, as any game rule
         await rules.evaluate({ now: NOW + 20 * 24 * H + 37 * H });
         assert.equal(rules.get(made.body.id), null);
-    } finally { banners.scheduleGame = original; }
+    } finally { banners.stubs.scheduleGame = original; }
 });
 
 // 1.4.3 item 19, Codex round 1 (high): an EPL-only Arsenal follow can make a rule for an FA Cup tie from the soccer/all
@@ -317,7 +317,7 @@ test('1.4.3 item 19: a game rule from a followed team\'s schedule alone waits, i
 // waited until it expired. An enabled schedule-made rule's league is now collected (sportsFixtures.neededLeagues).
 test('1.4.3 item 19 (Codex high): a schedule-made rule\'s cup tie is collected, so the catalogue reaches its game', async () => {
     const rules = load('services/recordingRules');
-    const fixtures = load('services/sportsFixtures');
+    const fixtures = load('services/sportsFixtures.mts');
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
     const start = NOW + 30 * H, gid = 'espn:soccer/eng.fa:740001';
     assert.equal(fixtures.neededLeagues().has('FA Cup'), false, 'nobody follows the FA Cup');
@@ -423,7 +423,7 @@ test('Codex round 2 (medium): a postponed game\'s pending rule schedule is cance
 // reads (and so its catalogue updates) while the rule still waited. Both now use one start and one expiry.
 test('Codex round 2 (medium): a kickoff moved past the original cutoff keeps its league read as long as its rule', async (t) => {
     const rules = load('services/recordingRules');
-    const fixtures = load('services/sportsFixtures');
+    const fixtures = load('services/sportsFixtures.mts');
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
     const gid = 'espn:soccer/eng.fa:740003', first = NOW + 30 * H, moved = first + 72 * H;
     const made = rules.create({ kind: 'game', gameId: gid }, user.id, { scheduled: { id: gid, league: 'FA Cup', start: first, status: 'scheduled',
@@ -444,7 +444,7 @@ test('Codex round 2 (medium): a kickoff moved past the original cutoff keeps its
 // waits now, also once the collector has dropped the old date's row (about a week on), and gives up after 90 days.
 test('#377: a postponed game keeps its rule until its new date, which is then booked; a cancelled one still expires', async (t) => {
     const rules = load('services/recordingRules');
-    const fixtures = load('services/sportsFixtures');
+    const fixtures = load('services/sportsFixtures.mts');
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
     const gid = 'espn:soccer/eng.fa:740010', gone = 'espn:soccer/eng.fa:740011', old = NOW + 30 * H, DAY = 24 * H;
     const cup = (id, start, state, a = 'Arsenal', b = 'Leeds') => { const g = game(id, 'FA Cup', start, a, b); g.snapshot = { ...g.snapshot, state }; return g; };
@@ -586,7 +586,7 @@ test('#377: a game called off while its recording gets ready is not started, and
 // Codex round 2 on 1149: a rule made from the catalogue names no league of its own, so once nobody followed it the new date
 // was never read; and an older build (a rollback) deleted the waiting rule for good.
 test('#377: a postponed game\'s rule keeps its league read, and comes back after a rollback', async (t) => {
-    const rules = load('services/recordingRules'), fixtures = load('services/sportsFixtures'), d = sqlite.getDb(), store = dashboard.store();
+    const rules = load('services/recordingRules'), fixtures = load('services/sportsFixtures.mts'), d = sqlite.getDb(), store = dashboard.store();
     const gid = 'espn:soccer/eng.fa:740020', DAY = 24 * H, old = Date.now() + 30 * H;
     const g = (state) => { const x = game(gid, 'FA Cup', old, 'Luton', 'Wrexham'); return { ...x, snapshot: { ...x.snapshot, state } }; };
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
@@ -772,9 +772,9 @@ test('#377: a booking cancelled to change channel holds no other rule back from 
 // Codex round 2 on 1.4.3 (medium): a team schedule check the deadline cut short refused the rule as unknown (400). Now a
 // retryable 503, and no rule is saved.
 test('Codex round 2 (medium): a schedule check cut short by its deadline answers 503 (retry), and saves no rule', async () => {
-    const banners = load('services/sportFrontBanners');
-    const original = banners.scheduleGame;
-    banners.scheduleGame = async () => { const err = new Error('late'); err.code = 'SCHEDULE_PENDING'; throw err; };
+    const banners = load('services/sportFrontBanners.mts');
+    const original = banners.stubs.scheduleGame;
+    banners.stubs.scheduleGame = async () => { const err = new Error('late'); err.code = 'SCHEDULE_PENDING'; throw err; };
     const gid = 'espn:soccer/eng.1:740004';
     try {
         const res = await fetch(`${base}/api/recordings/rules`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -783,7 +783,7 @@ test('Codex round 2 (medium): a schedule check cut short by its deadline answers
         assert.equal(res.headers.get('retry-after'), '5');
         assert.match((await res.json()).error, /try again/i);
         assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM recording_rules WHERE game_id = ?').get(gid).n, 0, 'no rule saved');
-    } finally { banners.scheduleGame = original; }
+    } finally { banners.stubs.scheduleGame = original; }
 });
 
 // #450 (3.15.0): production's Arizona Cardinals rule said "No upcoming games" while the team's next game was booked by a

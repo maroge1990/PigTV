@@ -900,7 +900,7 @@ test('#217: a recording waiting for a provider past the guide end keeps waiting 
     const now = Date.now();
     const s = due({ windowMs: 2000 });
     sqlite.getDb().prepare('UPDATE scheduled_recordings SET sport_game_id = ? WHERE id = ?').run('espn:afl:wait', s.id);
-    const scores = load('services/sportsDashboard').store();
+    const scores = load('services/sportsDashboard.mts').store();
     const live = () => scores.ingest([{ id: 'espn:afl:wait', league: 'AFL', title: 'Collingwood v Carlton', start: now - 30 * 60000, end: null,
         session: null, circuit: null, format: null, competitors: [],
         snapshot: { state: 'live', progress: {}, scores: null, situation: null } }], Date.now());

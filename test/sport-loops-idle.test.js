@@ -6,7 +6,7 @@ const path = require('node:path');
 
 // #272 (audit C-5 / I-5): the sport event list rebuilt every 5 minutes (288 a day) and the fixture refresh ran every
 // 30 minutes whether or not anyone looked; only the score collector was gated (#238). They now share the collector's
-// "is anyone looking" rule (services/sportDemand.js), plus one reason the collector does not need: an enabled sport
+// "is anyone looking" rule (services/sportDemand.mts), plus one reason the collector does not need: an enabled sport
 // recording rule schedules future games from these two outputs with nobody looking, so it keeps both running.
 // The old code has no sportDemand module and builds / fetches on every pass.
 const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-loops-idle-')));
@@ -16,13 +16,13 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sportsEvents = load('services/sportsEvents');
+const sportsEvents = load('services/sportsEvents.mts');
 sportsEvents._buildInline(true);
-const fixtures = load('services/sportsFixtures');
+const fixtures = load('services/sportsFixtures.mts');
 const sqlite = load('db/sqlite');
 const { initSchema } = load('db/recordingsDb');
 const rules = load('services/recordingRules');
-const sportDemand = (() => { try { return load('services/sportDemand'); } catch { return null; } })();
+const sportDemand = (() => { try { return load('services/sportDemand.mts'); } catch { return null; } })();
 
 const M = 60 * 1000;
 // A mocked clock that starts 2 s past a 5-minute boundary: the loop's timer then fires 4 min 59 s in, inside the 5-minute look window.
@@ -34,7 +34,7 @@ const realLog = console.log;
 before(() => {
     initSchema();
     console.log = (...a) => { logs.push(a.join(' ')); };
-    load('services/sportPagePrefs').setFollows(1, { sports: [{ sport: 'American football', leagues: ['NFL'] }] });
+    load('services/sportPagePrefs.mts').setFollows(1, { sports: [{ sport: 'American football', leagues: ['NFL'] }] });
 });
 beforeEach(() => {
     sqlite.getDb().prepare('DELETE FROM recording_rules').run();
@@ -64,7 +64,7 @@ async function countFetches(fn) {
     let n = 0;
     global.fetch = async () => { n++; return { ok: false, status: 404, json: async () => ({}) }; };
     try { await fn(); for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); }
-    finally { global.fetch = original; load('services/espnRequestPolicy').reset(); }
+    finally { global.fetch = original; load('services/espnRequestPolicy.mts').reset(); }
     return n;
 }
 

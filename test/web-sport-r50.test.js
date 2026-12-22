@@ -249,7 +249,7 @@ test("Mark (round 50): a one-league sport is titled by its league everywhere (NF
     assert.equal(V.sportTitle("American football", { catalog: { "American football": ["NFL", "CFL"] } }), "American football");
     // the controller: the NFL page through the real catalogue answer
     const { page } = require("./helpers/sportWeb");
-    const catalog = require("../server/services/sportCatalog");
+    const catalog = require("../server/services/sportCatalog.mts");
     const b = browser({ request: async (m, url) => (url === "/sports/front" ? R.front() : url === "/sports/pages/preferences" ? { spoilerFree: false }
         : url === "/info" ? { features: R.FEATURES } : url.startsWith("/sports/pages/league/NFL") ? R.nfl()
             : url === "/sports/catalog" ? { sports: catalog.SPORTS.map(s => ({ sport: s.sport, leagues: s.leagues.map(league => ({ league, label: league })) })) } : {}) });

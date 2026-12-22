@@ -18,7 +18,7 @@ process.env.PIGTV_DB_BACKUPS = '0';
 delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 const H = 3600000;
-const auth = load('auth'), db = load('db'), dashboard = load('services/sportsDashboard');
+const auth = load('auth'), db = load('db'), dashboard = load('services/sportsDashboard.mts');
 let server, base, token, guideEvents = [];
 const outbound = [], realFetch = globalThis.fetch;
 
@@ -30,18 +30,18 @@ before(async () => {
         return realFetch(url, opts);
     };
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
-    load('services/sportsEvents').eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ events: guideEvents })) });
+    load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: guideEvents })) });
     load('db/recordingsDb').initSchema();
     const app = express(); app.use(express.json());
     app.use('/api/info', load('routes/info'));
-    app.use('/api/sports', load('routes/sports'));
+    app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
 });
 after(async () => {
     globalThis.fetch = realFetch;
     dashboard.stop();
-    load('services/sportsEvents').shutdown();
+    load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
     load('db/sqlite').getDb().close();
     fs.rmSync(sandbox, { recursive: true, force: true });
@@ -125,7 +125,7 @@ async function storeSchedule(now) {
             ? JSON.stringify(board) : JSON.stringify({ events: [] }), { status: 200 });
         return new Response(JSON.stringify({ sports: [] }), { status: 200 });
     };
-    try { await load('services/sportsFixtures').refreshAll(now); } finally { globalThis.fetch = realFetch; }
+    try { await load('services/sportsFixtures.mts').refreshAll(now); } finally { globalThis.fetch = realFetch; }
 }
 
 test('#282: scores off, fixtures on: the schedule read\'s games are future-style cards with the guide\'s channels, no score, no request', async () => {

@@ -20,7 +20,7 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const perf = require('./helpers/perf'); // a speed budget: see helpers/perf.js
 const sqlite = load('db/sqlite');
-const svc = load('services/sportsEvents');
+const svc = load('services/sportsEvents.mts');
 
 const H = 60 * 60 * 1000;
 const NOW = Date.now();

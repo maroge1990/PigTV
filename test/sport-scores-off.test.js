@@ -15,7 +15,7 @@ process.env.PIGTV_DB_BACKUPS = '0';
 process.env.PIGTV_SPORTS_DASHBOARD = '0';
 delete process.env.PIGTV_SPORT_FIXTURES;
 const H = 3600000;
-const fixtures = load('services/sportsFixtures'), dashboard = load('services/sportsDashboard');
+const fixtures = load('services/sportsFixtures.mts'), dashboard = load('services/sportsDashboard.mts');
 const sqlite = load('db/sqlite');
 
 after(() => {
@@ -40,7 +40,7 @@ function liveBoard(now) {
 
 test('=0: the collector never starts or asks; the schedule read keeps no score or status', async () => {
     const now = Date.now();
-    load('services/sportPagePrefs').setFollows(1, { sports: [{ sport: 'American football', teams: ['Green Bay Packers'] }] });
+    load('services/sportPagePrefs.mts').setFollows(1, { sports: [{ sport: 'American football', teams: ['Green Bay Packers'] }] });
     const asked = [], realFetch = globalThis.fetch;
     globalThis.fetch = async (url) => {
         const u = new URL(String(url));

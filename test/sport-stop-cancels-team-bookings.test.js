@@ -18,13 +18,13 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-load('services/sportsEvents')._buildInline(true);
+load('services/sportsEvents.mts')._buildInline(true);
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sportsEvents = load('services/sportsEvents');
-const dashboard = load('services/sportsDashboard');
-const prefs = load('services/sportPagePrefs');
+const sportsEvents = load('services/sportsEvents.mts');
+const dashboard = load('services/sportsDashboard.mts');
+const prefs = load('services/sportPagePrefs.mts');
 const rules = load('services/recordingRules');
 const { scheduled, initSchema } = load('db/recordingsDb');
 
@@ -73,7 +73,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
-    app.use('/api/sports', auth.streamAuth, load('routes/sports'));
+    app.use('/api/sports', auth.streamAuth, load('routes/sports.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

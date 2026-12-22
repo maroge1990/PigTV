@@ -6,8 +6,8 @@ const path = require('node:path');
 
 // 0161-0163 (C-I): ESPN's free public scoreboard JSON as the source of truth for real
 // kickoff/session times, so sportsClassify.resolveLive does not have to guess live vs replay
-// from the guide alone. services/sportsFixturesEspn.js is the ESPN provider (fetch only);
-// services/sportsFixtures.js fetches only the leagues that matter, stores them in SQLite,
+// from the guide alone. services/sportsFixturesEspn.mts is the ESPN provider (fetch only);
+// services/sportsFixtures.mts fetches only the leagues that matter, stores them in SQLite,
 // refreshes every 30 min and after an EPG sync, and turns stored rows into the snapshot
 // resolveLive's new first rule (fixtureVerdict) reads. The old code has none of this: no
 // sport_fixtures table, no ESPN rule, and every league is on the heuristics regardless of
@@ -26,9 +26,9 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const perf = require('./helpers/perf'); // a speed budget: see helpers/perf.js
 const sqlite = load('db/sqlite');
-const classify = load('services/sportsClassify');
-const espn = load('services/sportsFixturesEspn');
-const fixtures = load('services/sportsFixtures');
+const classify = load('services/sportsClassify.mts');
+const espn = load('services/sportsFixturesEspn.mts');
+const fixtures = load('services/sportsFixtures.mts');
 
 after(() => {
     fixtures.stopBackgroundRefresh();
@@ -62,7 +62,7 @@ function legacySnapshot(leagues) {
 /** Serve `handlers[urlSubstring] = json` (first match wins) from global.fetch, restoring it after `fn`. */
 async function withEspn(handlers, fn) {
     // Each scenario is an independent upstream timeline; do not leak a simulated 5xx cooldown into another one.
-    load('services/espnRequestPolicy').reset();
+    load('services/espnRequestPolicy.mts').reset();
     const original = global.fetch;
     global.fetch = async (url) => {
         const key = Object.keys(handlers).find(k => String(url).includes(k));
@@ -71,7 +71,7 @@ async function withEspn(handlers, fn) {
         if (v === null) return { ok: false, status: 500, json: async () => ({}) };
         return { ok: true, status: 200, json: async () => v };
     };
-    try { return await fn(); } finally { global.fetch = original; load('services/espnRequestPolicy').reset(); }
+    try { return await fn(); } finally { global.fetch = original; load('services/espnRequestPolicy.mts').reset(); }
 }
 
 // ---- the ESPN provider, on real recorded responses -------------------------------------------
@@ -156,11 +156,11 @@ test('discoverCricketSeries: today\'s active series and their league ids, from t
     });
 });
 
-// ---- sportsFixtures.js: fetching only what matters, storage, failures, the kill switch -------
+// ---- sportsFixtures.mts: fetching only what matters, storage, failures, the kill switch -------
 
 // What accounts follow decides the leagues (D-42): one account, its sports and their leagues. No arguments: none.
 function setFollow(...sports) {
-    load('services/sportPagePrefs').setFollows(1, { sports });
+    load('services/sportPagePrefs.mts').setFollows(1, { sports });
 }
 
 test('neededLeagues: only the followed leagues that have a feed (ESPN, or #196 their own: AFLW) - never an unfollowed one', () => {
@@ -232,7 +232,7 @@ test('PIGTV_SPORT_FIXTURES=0 turns it off completely: no fetch, an empty snapsho
         let fetched = false;
         const original = global.fetch;
         global.fetch = async () => { fetched = true; return { ok: true, json: async () => ({}) }; };
-        try { await fixtures.refreshAll(); } finally { global.fetch = original; load('services/espnRequestPolicy').reset(); }
+        try { await fixtures.refreshAll(); } finally { global.fetch = original; load('services/espnRequestPolicy.mts').reset(); }
         assert.equal(fetched, false, 'no request went out');
         assert.deepEqual(legacySnapshot(new Set(['NFL'])), new Map());
         assert.equal(fixtures.statusSummary().enabled, false);
@@ -601,7 +601,7 @@ test('R4-S1: a discovery with readable and unreadable entries is partial - a ser
 
 
 test('#195 (D-41): the International cricket groups split ESPN\'s series by class; a fixed or domestic series is neither\'s', async () => {
-    const espn = load('services/sportsFixturesEspn');
+    const espn = load('services/sportsFixturesEspn.mts');
     assert.equal(espn.cricketGroupOf(intl('1', 1).events), 'Cricket');
     assert.equal(espn.cricketGroupOf(intl('1', 9).events), "Women's Cricket");
     assert.equal(espn.cricketGroupOf([{ competitions: [{ class: { internationalClassId: '0' } }] }]), null);
@@ -712,7 +712,7 @@ test('#282: the schedule read\'s games carry the collector\'s ids, teams with id
         await fixtures.refreshLeague('F1', { now: Date.parse('2026-09-25T00:00Z') });
     });
     const db = sqlite.getDb();
-    const scores = load('services/sportsScoresEspn');
+    const scores = load('services/sportsScoresEspn.mts');
     const games = fixtures.scheduleGames(db, new Set(['NFL', 'F1']));
     // The same ids the score collector gives the same answers (sportsScoresEspn.normalize), so recording rules and clients match.
     const want = [...scores.normalize(readFx('nfl-20260927'), 'NFL', 'football/nfl'), ...scores.normalize(readFx('f1-scoreboard'), 'F1', 'racing/f1')]

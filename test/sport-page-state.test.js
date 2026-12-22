@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 // #272 (batch D): a sport page's games take their state from the score collector's store for the asking account
-// (services/sportPageState.js), laid over the page's own cached ESPN answer per request. The cache stays one per league
+// (services/sportPageState.mts), laid over the page's own cached ESPN answer per request. The cache stays one per league
 // and account-independent; where the collector has nothing usable the page answers exactly as before.
 const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-page-state-')));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
@@ -17,10 +17,10 @@ delete process.env.PIGTV_SPORT_FIXTURES;
 
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
-const dashboard = load('services/sportsDashboard');
-const espn = load('services/sportsScoresEspn');
-const pageState = load('services/sportPageState');
-const lp = load('services/sportPageLeague');
+const dashboard = load('services/sportsDashboard.mts');
+const espn = load('services/sportsScoresEspn.mts');
+const pageState = load('services/sportPageState.mts');
+const lp = load('services/sportPageLeague.mts');
 const { scriptedGame, scoreboard } = require('../scripts/fake-scores');
 
 after(() => {
@@ -132,7 +132,7 @@ test('a covered league keeps its cached answer 10 minutes while a game is on, no
 });
 
 test('the NFL page: two accounts on one cached page, the collector\'s state and situation, its own read where the collector has nothing', async () => {
-    const nfl = load('services/sportPageNFL');
+    const nfl = load('services/sportPageNFL.mts');
     nfl.reset();
     const T = K + 2 * 24 * 60 * MIN;
     const g2 = scriptedGame({ at: T, guideMin: 10, finalMin: 25 });
@@ -180,7 +180,7 @@ test('#297: an Events card\'s state for the page, fresh by the front\'s rule: a 
 // 0999 (Codex round 2 on 0998, M3): with the collector off (PIGTV_SPORTS_DASHBOARD=0) deps() returned before reading the
 // account's saved delay, so the Events page showed its newest read: a delayed account saw who had won through.
 test('0999: with the collector off the account\'s saved delay still reaches the Events page, which shows its read the delay old', async () => {
-    const ev = load('services/sportPageEvents');
+    const ev = load('services/sportPageEvents.mts');
     ev.reset();
     const now = K + 20 * 24 * 60 * MIN;
     const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');

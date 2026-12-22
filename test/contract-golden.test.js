@@ -62,8 +62,8 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
 const sync = load('services/syncService.mts').default;
-const sportsEvents = load('services/sportsEvents');
-const dashboard = load('services/sportsDashboard');
+const sportsEvents = load('services/sportsEvents.mts');
+const dashboard = load('services/sportsDashboard.mts');
 const transcodeSession = load('services/transcodeSession');
 const engine = load('services/recordingEngine');
 const segments = load('services/recordingSegments');
@@ -109,7 +109,7 @@ before(async () => {
     app.use((req, res, next) => { if (req.body === undefined) req.body = {}; next(); });
     app.use('/api/playback', load('routes/playback'));
     app.use('/api/library', load('routes/library.mts').default);
-    app.use('/api/sports', load('routes/sports'));
+    app.use('/api/sports', load('routes/sports.mts').default);
     app.use('/api/info', load('routes/info'));
     app.use('/api/recordings', streamAuth, load('routes/recordings'));
     server = app.listen(0, '127.0.0.1');
@@ -260,10 +260,10 @@ const get = async (name, route, opts = {}) => golden(name, 'GET', route, await c
 
 test('info, and the fallback a client gets when a feature check throws', async () => {
     const info = await get('info', '/api/info', { token: null });
-    const realCheck = dashboard.collectorEnabled;
-    dashboard.collectorEnabled = () => { throw new Error('a feature check failed'); };
+    const realCheck = dashboard.stubs.collectorEnabled;
+    dashboard.stubs.collectorEnabled = () => { throw new Error('a feature check failed'); };
     let fallback;
-    try { fallback = await get('info-fallback', '/api/info', { token: null }); } finally { dashboard.collectorEnabled = realCheck; }
+    try { fallback = await get('info-fallback', '/api/info', { token: null }); } finally { dashboard.stubs.collectorEnabled = realCheck; }
     // A client decodes both with one model, so the fallback keeps every identity field (0432: `version` was missing).
     for (const key of ['name', 'version', 'build', 'display', 'apiVersion']) {
         assert.equal(typeof fallback[key], typeof info[key], `the fallback's ${key}`);
@@ -450,8 +450,8 @@ test('follows, catalog, names, suggestions and the front page (sports, follows, 
     // The losing schedule is the card's recording: put the AFL airing on the later schedule's channel instead.
     const cricket = channelOf('AU| FOX CRICKET HD');
     Object.assign(guideEvents[0].channels[0], { id: cricket.item_id, stableId: cricket.stable_id, name: cricket.name });
-    const realEvents = sportsEvents.eventsResponse;
-    sportsEvents.eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ now, events: guideEvents })) });
+    const realEvents = sportsEvents.stubs.eventsResponse;
+    sportsEvents.stubs.eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ now, events: guideEvents })) });
     try {
         const front = await get('sports-front', '/api/sports/front');
         const byId = Object.fromEntries(front.games.map(g => [g.id, g]));
@@ -463,7 +463,7 @@ test('follows, catalog, names, suggestions and the front page (sports, follows, 
         assert.deepEqual(byId['espn:australian-football/afl:1']?.competitors.map(c => c.record), ['10-3', '6-7'], 'O4: each side\'s record');
         assert.match(byId['espn:australian-football/afl:1']?.competitionLogo || '', /^\/api\/logo\//, '1.14.0 (C-R): competitionLogo through the logo cache');
         assert.equal(byId['espn:football/nfl:406']?.competitionLogo, null, '1.14.0 (C-R): null when none is known');
-    } finally { sportsEvents.eventsResponse = realEvents; }
+    } finally { sportsEvents.stubs.eventsResponse = realEvents; }
 
     // Names: the AFL's stored roster (no ESPN asked) and the cards' sides.
     sqlite.getDb().prepare('INSERT OR REPLACE INTO sport_fixture_teams (league, data, updated_at) VALUES (?, ?, ?)')
@@ -480,8 +480,8 @@ test('follows, catalog, names, suggestions and the front page (sports, follows, 
 // ---- the sport pages (C-P, C-Q, C-S, C-T, C-V), on ESPN's stored samples ---------------------------------------------
 
 const pages = {
-    f1: load('services/sportPageF1'), nfl: load('services/sportPageNFL'), cricket: load('services/sportPageCricket'),
-    league: load('services/sportPageLeague'), events: load('services/sportPageEvents')
+    f1: load('services/sportPageF1.mts'), nfl: load('services/sportPageNFL.mts'), cricket: load('services/sportPageCricket.mts'),
+    league: load('services/sportPageLeague.mts'), events: load('services/sportPageEvents.mts')
 };
 const answer = (json) => ({ ok: true, json: JSON.parse(JSON.stringify(json)) });
 const MISSING = { ok: false, error: 'HTTP 404' };
@@ -612,7 +612,7 @@ test('search: channels, programmes, events, teams and recordings for one query',
 // ---- #21 (C-Z): the Sport front page's banners ---------------------------------------------------------------------
 
 test('the Sport front page banners (C-Z): Collingwood\'s ESPN schedule, 1.4.0\'s opponent, homeAway and stage', async () => {
-    const banners = load('services/sportFrontBanners');
+    const banners = load('services/sportFrontBanners.mts');
     banners.reset();
     const now = Date.now(), DAY = 24 * H;
     const side = (id, name, abbr, homeAway, extra = {}) => ({ homeAway, team: { id, displayName: name, abbreviation: abbr,
@@ -626,8 +626,8 @@ test('the Sport front page banners (C-Z): Collingwood\'s ESPN schedule, 1.4.0\'s
         ev(2, now + 3 * DAY, 'pre', 20, [side('5', 'North Melbourne', 'NMFC', 'home'), side('17', 'Collingwood', 'COLL', 'away')])] };
     const realGet = banners.fetcher.get;
     banners.fetcher.get = async (url) => (/australian-football\/afl\/teams\/17\/schedule/.test(url) ? answer(schedule) : MISSING);
-    const realEvents = sportsEvents.eventsResponse;
-    sportsEvents.eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ now, events: [] })) });
+    const realEvents = sportsEvents.stubs.eventsResponse;
+    sportsEvents.stubs.eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ now, events: [] })) });
     try {
         const r = await call('GET', '/api/sports/front/banners');
         golden('sports-front-banners', 'GET', '/api/sports/front/banners', r, { status: 200 });
@@ -637,7 +637,7 @@ test('the Sport front page banners (C-Z): Collingwood\'s ESPN schedule, 1.4.0\'s
         const next = pies.events.find(e => e.id === 'espn:australian-football/afl:902');
         assert.deepEqual([next?.opponent, next?.homeAway, next?.stage], ['North Melbourne', 'away', 'Round 20'], JSON.stringify(pies.events));
         assert.doesNotMatch(JSON.stringify(body), /https?:\/\//, 'no provider or ESPN address');
-    } finally { banners.fetcher.get = realGet; sportsEvents.eventsResponse = realEvents; }
+    } finally { banners.fetcher.get = realGet; sportsEvents.stubs.eventsResponse = realEvents; }
 });
 
 test('every golden was produced, nothing asked a host other than this one', () => {

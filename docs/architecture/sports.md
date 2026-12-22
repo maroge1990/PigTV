@@ -8,12 +8,12 @@ kind before changing a rule.
 
 ## Recognition
 
-**Sport categories** (0146, C-H, `sportCategories.js`, table `sport_categories`): Settings → Channels → **Manage content** → the Sport
+**Sport categories** (0146, C-H, `sportCategories.mts`, table `sport_categories`): Settings → Channels → **Manage content** → the Sport
 button at the end of a category's row (saved at once) = `PUT /api/library/categories/sport` (admin); `library/categories` and the Sources catalogue carry
 `sport`. No sync writes the table; a change bumps `library_rev`. Since 0148 it is **one signal** of sport recognition (below),
 not a row of its own (C-I replaces the C-H Home row).
 
-**Sport events** (0148, C-I, `sportsEvents.js`, `routes/sports.js`): per programme, sport = (a) a category
+**Sport events** (0148, C-I, `sportsEvents.mts`, `routes/sports.mts`): per programme, sport = (a) a category
 in the vocabulary, (b) a followed keyword in the title/categories or a match-up of two distinct teams in a followed
 league's stored ESPN roster (0295: exact informative full names, nicknames or stored abbreviations; no city-only
 or subset inference; unique teams and league across every stored roster, followed or not, and the league followed, 0335; not
@@ -29,7 +29,7 @@ league) or any other keyword (whole words) is a sport recording rule's match (`c
 C-I's events, `recordingRules.sportCandidates`). Cricket format prefixes (`Test`, `ODI`, `T20`, `T20I`, optionally `W`, `Mini` or
 `Classic`) followed by a colon and a match-up also name Cricket; so does a match-up on a channel containing "Cricket".
 The Cricket follow still applies; bare "test" is not a keyword. Test day/session and G1–G5 suffixes are stripped before
-reading the teams. **Kinds (0150, `sportsClassify.js`, pure):** each programme is `placeholder` ("no event", "coming
+reading the teams. **Kinds (0150, `sportsClassify.mts`, pure):** each programme is `placeholder` ("no event", "coming
 up", a bare trailing ":", only league + channel words, a date more than a day from the airing, the same title in ≥3 back-to-back
 identical blocks on its channel, "24/7", "channel guide", a replay word with no game named) > `show` for highlights ("Hls",
 "Bitesize", "Plays of") > `replay` (a game or session + replay/re-air/classic/throwback/playback/mini/condensed, or a year before
@@ -54,7 +54,7 @@ whole 36 h + 72 h, where every programme is a match-up); a request filters and o
 items). The sync logs `[Sync] EPG covers until …, N h ahead` and says when that is less than 72 h. `GET /api/sports/events?hours=[&include=all]` (any user,
 default 6, 1–72 since 0153; Apple route; events + replays, all kinds with `include=all`), admin `GET /api/sports/follow` (read-only since 0394: the leagues accounts follow, D-42) and
 `GET /api/sports/preview` (next 72 h since 0153, every kind, with the rule and `kindRule`); web Settings → **Sport** (0149; grouped by
-kind since 0151). **Built off the request path (0159), on a worker thread since 0195 (`sportsEventsWorker.js`, with an automatic inline fallback):** a request is always served the last built result; a stale cache key
+kind since 0151). **Built off the request path (0159), on a worker thread since 0195 (`sportsEventsWorker.mts`, with an automatic inline fallback):** a request is always served the last built result; a stale cache key
 triggers a background rebuild (`scheduleRebuild()`, `setImmediate`, never inline in a request) after an EPG sync, on a
 follow-list change, and from a timer aligned to the 5-minute bucket (`startBackgroundRebuilds()`, started once at server
 startup); a request that lands mid-rebuild gets the previous result rather than racing it, unless that result is more than two
@@ -71,7 +71,7 @@ that ended before now. The 0148 route tests switch `LIVE_HOURS` off (they use th
 
 ## ESPN fixtures
 
-**A 0-th rule ahead of (a)-(d) (0161, `sportsFixtures.js`, `sportsClassify.fixtureVerdict`):** when ESPN's free scoreboard
+**A 0-th rule ahead of (a)-(d) (0161, `sportsFixtures.mts`, `sportsClassify.fixtureVerdict`):** when ESPN's free scoreboard
 (`site.api.espn.com/apis/site/v2/sports/{path}/scoreboard`) covers the airing's league and time, its answer is checked first -
 matched to a fixture (the existing fuzzy team matchers, extended with the fixture's own displayName/shortDisplayName/name/
 location/abbreviation as aliases, plus a few codes guides use for cricket nations: RSA, NZL, SRI, 0333; F1 by session +
@@ -172,7 +172,7 @@ makes a request. Leagues with their own feed (`sportFeeds`: AFLW, NRLW, netball,
 followed team's next game past 72 hours (the collector's). With fixtures off too, the page is as in 0503 (D-54): no card.
 
 **One fetch (#272, 0547).** Every sport feed request (fixtures, the collector, the five pages, suggestions, the leagues' own
-feeds) goes through `services/sportFetch.js`: only the hosts and path prefixes it lists (`ALLOWED`: ESPN's `/apis/site/v2/sports/`
+feeds) goes through `services/sportFetch.mts`: only the hosts and path prefixes it lists (`ALLOWED`: ESPN's `/apis/site/v2/sports/`
 and `/apis/v2/sports/` standings, the F1 core lookups, and each own feed's path), https, no redirect followed, the body read up to
 a cap (6 MB unless the caller says: the collector 2 MB, the feeds 5 MB), a timeout (10 s; the collector and Events page 8 s),
 `{ ok, json | text }` or `{ ok: false, error }` and never a URL in an error. ESPN's hosts honour and record the shared cooldown
@@ -254,9 +254,9 @@ and competing endpoint interpretations must be covered by the implementation's f
 
 **Feasibility and the free-only release gate**
 
-Existing code: `sportsFixturesEspn.js` fetches ESPN scoreboard JSON, but `competitionRecord()` keeps fixture ID,
+Existing code: `sportsFixturesEspn.mts` fetches ESPN scoreboard JSON, but `competitionRecord()` keeps fixture ID,
 start/end, state and team name aliases only. `teamFields()` discards IDs and artwork; scores, displayClock, period,
-sport situation and most racing data are discarded. `sportsFixtures.js` refreshes every 30 minutes.
+sport situation and most racing data are discarded. `sportsFixtures.mts` refreshes every 30 minutes.
 `GET /api/sports/events` remains guide-first, refreshed to Apple clients every minute. Current fixtures help classify
 live versus replay; they are not a live-score store. Keep that purpose and its failure semantics intact.
 
@@ -302,8 +302,8 @@ states; no claim of production readiness. **Mark has now authorized build; 0309 
 Retired in 1161: the opt-in route (`GET /api/sports/dashboard`) is gone and `sportsDashboard` is always false. The
 collector, the store and the projection below stay: the Sport front page is built from them; decision D-29 in [`../DECISIONS.md`](../DECISIONS.md).
 
-**Sports dashboard foundation (0309):** `sportsScoresEspn.js` is a separate defensive adapter; the old fixture classifier
-is unchanged. `sportsDashboardStore.js` persists catalog metadata, observed whole-score snapshots and per-login preferences
+**Sports dashboard foundation (0309):** `sportsScoresEspn.mts` is a separate defensive adapter; the old fixture classifier
+is unchanged. `sportsDashboardStore.mts` persists catalog metadata, observed whole-score snapshots and per-login preferences
 in SQLite (created on opt-in use). The collector polls current/prior UTC days, caches future days, discovers cricket per
 requested date, and does no request-path network access. **Pace (#238, 0478):** a 30 s heartbeat that fetches only while
 a client asked for `/api/sports/front`, `/dashboard` or a score page (`/pages/*`, not `/pages/preferences`) in the last 5
@@ -365,7 +365,7 @@ future work. The capability-gated dashboard and authenticated preference routes 
 A normalized game has catalog identity/start/day/session, competitors/artwork, structured sport-specific state,
 match availability/event reference, observed/effective timestamps and freshness; score output is profile-filtered.
 History is bounded by time/count, persisted through server restart for the delay horizon, and never stores credentials.
-**History rows only on change (#272, 0549, `sportsDashboardStore.js`):** a row is written when a game's snapshot changes or
+**History rows only on change (#272, 0549, `sportsDashboardStore.mts`):** a row is written when a game's snapshot changes or
 an answer follows more than two minutes of silence (`CONFIRM_GAP_MS`, the freshness allowance); an unchanged answer moves
 only the catalogue's `observed_at` (the last-confirmed time), and a superseded row's last fetch is kept in
 `sports_score_confirmed` (0553: a side table; the history table keeps the three columns earlier builds write, so rollback works).
@@ -400,7 +400,7 @@ is still eligible at selection rather than using a raw score transition as an ea
 final and need explicit retention behavior. At midnight, recently ended cards from yesterday may remain until their
 hour expires; otherwise today's filter would hide them early.
 
-Overrun (0386, #191; `services/sportOverrun.js`, the one rule for C-O/C-R and the F1, NFL and Cricket pages): while the
+Overrun (0386, #191; `services/sportOverrun.mts`, the one rule for C-O/C-R and the F1, NFL and Cricket pages): while the
 status a surface reports is ongoing, a matched channel whose guide airing ended within 4 h is projected to now + 10 min
 (`overrun: true`), so Watch survives a game running past its slot and lapses within 10 min of it ending. The event build
 keeps a game's airings for 4 h after they end for this alone (`leagueEvents({ ended })`, `endedEvents`); C-I never
@@ -411,7 +411,7 @@ client buffering, stalls or timeshifted recordings. Automatic broadcast alignmen
 playhead would require additional evidence/data and are out of scope. Recommend increasing delay or Avoid spoilers
 when watching further behind. Do not change the current playback holdback to solve scoreboard timing.
 
-**Sports followed by individuals (#197, `sportIndividual.js`):** tennis, golf, UFC, IndyCar and NASCAR come from ESPN as
+**Sports followed by individuals (#197, `sportIndividual.mts`):** tennis, golf, UFC, IndyCar and NASCAR come from ESPN as
 one card per event, never per match: a tournament, a fight night, a race. Tennis and golf ask for this week's events (no
 date; a Grand Slam's answer is ~1.9 MB, so their size cap is 6 MB), UFC and racing by date. ATP's feed serves both
 Grand Slams (events marked `major`) and ATP Tour; WTA's feed repeats each major, which is never taken from it. Golf's
@@ -462,7 +462,7 @@ Apple 60 shares the contract with viewport/large-text card sizing. [Contract](..
 
 ## Known limitations
 
-- Recognition and live/replay are **heuristics** over guide titles, categories and flags (`sportsClassify.js`; rules in §3),
+- Recognition and live/replay are **heuristics** over guide titles, categories and flags (`sportsClassify.mts`; rules in §3),
   checked against **ESPN fixtures first** (0161) where ESPN covers the league and time: NFL, AFL, NBA, F1, MLB, IPL/BBL and
   whatever international cricket ESPN's scorepanel lists that day. Elsewhere (AFLW always; other leagues; ESPN down or
   stale) the heuristics decide: an unflagged live game outside its league's hours reads as a replay, an unflagged replay
@@ -478,7 +478,7 @@ Apple 60 shares the contract with viewport/large-text card sizing. [Contract](..
 
 ## Sport pages (0340, C-P, #21)
 
-`services/sportPageF1.js` builds the Formula 1 page from ESPN's free F1 feeds when `GET /api/sports/pages/f1` is asked
+`services/sportPageF1.mts` builds the Formula 1 page from ESPN's free F1 feeds when `GET /api/sports/pages/f1` is asked
 for (on whenever `PIGTV_SPORT_FIXTURES` is): the season calendar orders the weekends (its dates are hours off, so each
 weekend's own scoreboard gives the session times); the core event and circuit give length, laps, turns, lap record and
 a raster circuit map (registered in the logo cache, never fetched by the client from ESPN); finished sessions give the
@@ -491,16 +491,16 @@ channels from C-I (`channelsForSessions`, the current guide in that user's order
 `sportsEvents.leagueEvents`, which orders only F1's events around the sessions, 0345, #160): an F1 event naming the
 session whose channel's own airing covers its start. A weekend that cannot be fetched fails the refresh (0344, #161). Names drop the title sponsor (`SPONSOR_RE`).
 
-**The five pages share one cache and one route shape (#272, 0546).** `services/sportPageCache.js` (`createPageCache`) keeps each
+**The five pages share one cache and one route shape (#272, 0546).** `services/sportPageCache.mts` (`createPageCache`) keeps each
 page's ESPN part: an entry is fresh for its page's TTL; a stale or missing one starts one build that concurrent requests share; a
 stale entry is served meanwhile, and with no entry a request waits at most the page's cold wait (8 s; F1 and Events take theirs from
 `tuning.coldWaitMs`) and gets `{ available: false }`. A build that returns nothing, throws or rejects stores nothing and is logged;
 the in-flight marker is cleared in a `finally` by identity, so a refresh that outlives `reset()` neither stores nor clears a newer
-one's marker (NFL and F1 used to clear it blindly). Cricket bounds its cache to four follow lists. `pageRoute` in `routes/sports.js`
+one's marker (NFL and F1 used to clear it blindly). Cricket bounds its cache to four follow lists. `pageRoute` in `routes/sports.mts`
 is the handler shape (404 with fixtures off, optional validation, channel numbers, JSON, 500 with the page's message); Events keeps its
 own differences as options: no channel numbering, 400 for a bad league.
 
-**One status reading (#272, 0548).** `services/espnState.js` reads ESPN's `status.type` once into scheduled, live, break
+**One status reading (#272, 0548).** `services/espnState.mts` reads ESPN's `status.type` once into scheduled, live, break
 (with a label, only while ESPN says the game is on), suspended, postponed, cancelled, finished or unknown; the collector,
 the individual sports and the F1, NFL, League and Cricket pages each translate it at their edge with a small table to
 their contract's words (C-O `finished`, the pages `done`; a page without `postponed` or `cancelled` says `done`, without
@@ -508,7 +508,7 @@ their contract's words (C-O `finished`, the pages `done`; a page without `postpo
 0554: never shown as being played), without `unknown` shows the start). Its table-driven test is `test/espn-state.test.js`.
 
 **Pages read the collector's state (#272, batch D, 0557 on).** A page's games take their status, detail and score from
-the collector's store for the asking account (`services/sportPageState.js`), laid over the page's cached ESPN answer per
+the collector's store for the asking account (`services/sportPageState.mts`), laid over the page's cached ESPN answer per
 request, so a game reads the same on a page as on the front page at the same moment: the account's score delay picks the
 snapshot (`delayed`, the front's), used only while fresh by the front's rule (confirmed within delay + 2 min) or once
 final; otherwise (collector off, a game or league it does not hold, the first minutes after start, a cooldown aging it, a
@@ -551,7 +551,7 @@ the series list and the others; a line, crease or declaration read at another po
 for another state) is held back, and the days,
 next start, airings and series tally follow the status shown.
 
-**Any other team league (0388, C-T).** `services/sportPageLeague.js` answers `GET /api/sports/pages/league/:league` for
+**Any other team league (0388, C-T).** `services/sportPageLeague.mts` answers `GET /api/sports/pages/league/:league` for
 every `ESPN_LEAGUE_PATHS` league but F1, NFL, IPL and BBL (one cache entry per league, so leagues never evict each
 other), with the NFL page's caching, stale-while-refresh and #191 rule. Where the scoreboard reports a round
 (`week.number`: AFL and NRL on 31 Oct 2026) it fetches the previous round by `seasontype`/`week` and, once the current

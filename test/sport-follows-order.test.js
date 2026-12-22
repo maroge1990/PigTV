@@ -17,7 +17,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 
 test('PUT follows { order }: reorders what is stored now; follows and spoilerFree saved meanwhile survive', async () => {
     console.log = () => {};
-    const prefs = load('services/sportPagePrefs');
+    const prefs = load('services/sportPagePrefs.mts');
     const user = await load('db').users.create({ username: 'mark', role: 'admin' });
     prefs.setFollows(user.id, { spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'] }, { sport: 'Cricket', leagues: ['Cricket'] }, { sport: 'Golf', leagues: ['PGA Tour'] }] });
     // another device: Hide scores on and a team added, after this device read the list
@@ -40,11 +40,11 @@ test('PUT follows { order }: reorders what is stored now; follows and spoilerFre
 
 test("1.6.1 A3: an order-only or Hide-scores-only save starts no sport rebuild; a league or team change does", async () => {
     console.log = () => {};
-    const prefs = load("services/sportPagePrefs");
-    const events = load("services/sportsEvents");
+    const prefs = load("services/sportPagePrefs.mts");
+    const events = load("services/sportsEvents.mts");
     let rebuilds = 0;
-    const real = events.followsChanged;
-    events.followsChanged = () => { rebuilds++; };
+    const real = events.stubs.followsChanged;
+    events.stubs.followsChanged = () => { rebuilds++; };
     try {
         const user = await load("db").users.create({ username: "a3", role: "viewer" });
         prefs.setFollows(user.id, { sports: [{ sport: "Football", leagues: ["EPL"] }, { sport: "Golf", leagues: ["PGA Tour"] }] });
@@ -57,5 +57,5 @@ test("1.6.1 A3: an order-only or Hide-scores-only save starts no sport rebuild; 
         assert.equal(rebuilds, 2, "a followed team is a change");
         prefs.setFollows(user.id, { sports: [{ sport: "Golf", leagues: ["PGA Tour"] }] });
         assert.equal(rebuilds, 3, "an unfollowed league is a change");
-    } finally { events.followsChanged = real; }
+    } finally { events.stubs.followsChanged = real; }
 });

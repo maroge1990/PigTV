@@ -17,7 +17,7 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-load('services/sportsEvents')._buildInline(true); // this thread's LIVE_HOURS change (below) must apply to the build
+load('services/sportsEvents.mts')._buildInline(true); // this thread's LIVE_HOURS change (below) must apply to the build
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
@@ -50,7 +50,7 @@ before(async () => {
     ins.run('ent', NOW + 140 * M, NOW + 200 * M, 'Late Film', null, null, data({ img: 'javascript:alert(1)' }));
     ins.run('espn', NOW - 10 * M, NOW + 2 * H, 'NBA: Lakers v Celtics', JSON.stringify(['Basketball']), null, null);
     ins.run('espn', NOW + 3 * H, NOW + 5 * H, 'Classic: Lakers v Celtics 2019', JSON.stringify(['Sport', 'Basketball']), null, null);
-    const { LIVE_HOURS } = load('services/sportsClassify');
+    const { LIVE_HOURS } = load('services/sportsClassify.mts');
     for (const league of Object.keys(LIVE_HOURS)) delete LIVE_HOURS[league];
 
     const app = express();
@@ -62,7 +62,7 @@ before(async () => {
 });
 
 after(() => {
-    try { load('services/sportsEvents').shutdown(); } catch { /* never loaded */ }
+    try { load('services/sportsEvents.mts').shutdown(); } catch { /* never loaded */ }
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
@@ -96,7 +96,7 @@ test('#56: subtitle, episode, new and image where the guide knows them; absent w
 });
 
 test('#56: a live sport game\'s airing is live, its replay is not (from the built event list, never building one)', async () => {
-    const events = load('services/sportsEvents');
+    const events = load('services/sportsEvents.mts');
     events.reset();
     assert.equal(events.liveAirings?.(), null, 'nothing built: nothing known');
     let espn = (await guide()).byName.ESPN;

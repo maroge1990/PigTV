@@ -9,10 +9,10 @@ const Database = require('better-sqlite3');
 // fixture refresh's coverage, sport_fixture_status). The collector now keeps that per league (sports_dashboard_coverage)
 // once every day of the window has answered, and asks the day 36 hours back that the classifier reads (before noon UTC
 // the day before yesterday) while the event list is needed. The old collector keeps no coverage and never asks that day.
-const dashboard = require('../server/services/sportsDashboard');
-const { createStore } = require('../server/services/sportsDashboardStore');
-const espn = require('../server/services/sportsScoresEspn');
-const requestPolicy = require('../server/services/espnRequestPolicy');
+const dashboard = require('../server/services/sportsDashboard.mts');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
+const espn = require('../server/services/sportsScoresEspn.mts');
+const requestPolicy = require('../server/services/espnRequestPolicy.mts');
 const databases = [];
 after(() => databases.forEach(db => db.close()));
 

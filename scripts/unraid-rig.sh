@@ -356,7 +356,7 @@ async function measure() {
         const text = await r.text();
         const t1 = performance.now(), json = JSON.parse(text), t2 = performance.now();
         let normalizeMs = null;
-        try { const ind = require('/app/server/services/sportIndividual'); const t3 = performance.now(); ind.normalize(json, 'Grand Slams', 'tennis/atp'); normalizeMs = Math.round(performance.now() - t3); } catch { /* an older build */ }
+        try { const ind = require('/app/server/services/sportIndividual.mts'); const t3 = performance.now(); ind.normalize(json, 'Grand Slams', 'tennis/atp'); normalizeMs = Math.round(performance.now() - t3); } catch { /* an older build */ }
         console.log(`   a Grand Slam's answer: ${Math.round(text.length / 1024)} KB, fetched in ${Math.round(t1 - t0)} ms, parse ${Math.round(t2 - t1)} ms, normalise ${normalizeMs ?? '-'} ms (in a separate process)`);
     } catch (e) { console.log(`   the Grand Slam answer could not be timed: ${e.message}`); }
     const ch = await api('GET', '/api/library/channels?limit=200');

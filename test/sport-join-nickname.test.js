@@ -5,9 +5,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const espn = require('../server/services/sportsScoresEspn');
-const nfl = require('../server/services/sportPageNFL');
-const { matchBroadcasts } = require('../server/services/sportsDashboard');
+const espn = require('../server/services/sportsScoresEspn.mts');
+const nfl = require('../server/services/sportPageNFL.mts');
+const { matchBroadcasts } = require('../server/services/sportsDashboard.mts');
 
 const M = 60000;
 // The NFL fixtures' 28 games (weeks 7 and 8), read by both: the collector's catalogue for the shared join, the NFL page's
@@ -129,7 +129,7 @@ test('#296: a "Record every game" rule finds a channel for its team\'s game list
 // Opus review of #296: a replay or highlights in another language ("Rediffusion", "Faits saillants") is not the game;
 // English titles are read as before.
 test('#296 review: replays and highlights named in French, Spanish or Portuguese never join; English is unchanged', () => {
-    const classify = require('../server/services/sportsClassify');
+    const classify = require('../server/services/sportsClassify.mts');
     const { page: g, game } = pairs[0];
     const own = (title) => matchBroadcasts(catalog, [event(title, g, 0)]).get(game.id).length;
     assert.equal(own(french(g)), 1);

@@ -2,19 +2,19 @@ const { test, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 
-// #272 (D-2, 0547): every sport feed request goes through one fetch (server/services/sportFetch.js). Before, the fixture
+// #272 (D-2, 0547): every sport feed request goes through one fetch (server/services/sportFetch.mts). Before, the fixture
 // refresh and the four page builders (sportsFixturesEspn.getJson) had no size cap, followed redirects and only joined
 // the shared ESPN cooldown under a rule of their own; the leagues' own feeds (sportFeeds.getUrl) asked ESPN's AFL teams
 // list with no cooldown at all. No request here leaves the machine: global.fetch is a stub throughout.
 delete process.env.PIGTV_SPORTS_DASHBOARD; // the collector's default: on, so the shared cooldown applies
-const policy = require('../server/services/espnRequestPolicy');
-const fixturesEspn = require('../server/services/sportsFixturesEspn');
-const scores = require('../server/services/sportsScoresEspn');
-const feeds = require('../server/services/sportFeeds');
+const policy = require('../server/services/espnRequestPolicy.mts');
+const fixturesEspn = require('../server/services/sportsFixturesEspn.mts');
+const scores = require('../server/services/sportsScoresEspn.mts');
+const feeds = require('../server/services/sportFeeds.mts');
 const pages = {
-    nfl: require('../server/services/sportPageNFL'), f1: require('../server/services/sportPageF1'),
-    league: require('../server/services/sportPageLeague'), cricket: require('../server/services/sportPageCricket'),
-    events: require('../server/services/sportPageEvents')
+    nfl: require('../server/services/sportPageNFL.mts'), f1: require('../server/services/sportPageF1.mts'),
+    league: require('../server/services/sportPageLeague.mts'), cricket: require('../server/services/sportPageCricket.mts'),
+    events: require('../server/services/sportPageEvents.mts')
 };
 const realGet = Object.fromEntries(Object.entries(pages).map(([k, m]) => [k, m.fetcher.get]));
 const realFetch = global.fetch;
@@ -158,7 +158,7 @@ test('each page builder\'s URL shapes still reach ESPN: scoreboards, standings a
 });
 
 test('the fixture refresh, the collector, suggestions and the leagues\' own feeds: each URL shape they ask is allowed', async () => {
-    const { allowed } = require('../server/services/sportFetch');
+    const { allowed } = require('../server/services/sportFetch.mts');
     const asked = [
         // sportsFixturesEspn: fetchScoreboard, fetchTeams, discoverCricketSeries
         `${SITE}/football/nfl/scoreboard?dates=20261101`, `${SITE}/football/nfl/teams`, `${SITE}/cricket/scorepanel`, `${SITE}/cricket/8048/scoreboard?dates=20261101`,

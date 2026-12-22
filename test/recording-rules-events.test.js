@@ -19,7 +19,7 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const engine = load('services/recordingEngine');
 engine._setPrepareQueue(false);
-const sportsEvents = load('services/sportsEvents');
+const sportsEvents = load('services/sportsEvents.mts');
 const rules = load('services/recordingRules');
 const { scheduled, initSchema } = load('db/recordingsDb');
 
@@ -35,7 +35,7 @@ before(async () => {
     source = await db.sources.create({ type: 'm3u', name: 'Strong8K', url: 'http://provider.invalid/list.m3u' });
     sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
         VALUES (?, ?, 'pos_1', 'live', 'Fox Footy', 'Sport', 1, 'ff', 'http://provider.invalid/1.ts')`).run(`${source.id}:pos_1`, source.id);
-    sportsEvents.eventsFor = async () => ({ events });
+    sportsEvents.stubs.eventsFor = async () => ({ events });
 });
 beforeEach(() => {
     const d = sqlite.getDb();

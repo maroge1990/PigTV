@@ -2,8 +2,8 @@ const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const Database = require('better-sqlite3');
-const espn = require('../server/services/sportsScoresEspn');
-const { createStore } = require('../server/services/sportsDashboardStore');
+const espn = require('../server/services/sportsScoresEspn.mts');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
 
 // #272 (I-3, 0549): the score collector wrote a history row for every game on every fetch, changed or not. Now a row is
 // written only when the game's observed state changes (status, scores, period/clock, situation, final time); the catalogue
