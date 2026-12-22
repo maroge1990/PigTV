@@ -173,6 +173,7 @@ function refusalMessage(check: Pick<FolderCheck, 'problem' | 'freeBytes'>, dir: 
         return `The recordings folder isn't reachable: only ${formatBytes(check.freeBytes)} free at ${dir}. Is the network share connected?`;
     }
     if (check.problem === 'low-space') {
+        if (aboveMinimum(check, minFreeGB)) return `The recordings folder is full: ${dir}`;
         return `Only ${formatBytes(check.freeBytes)} free at ${dir}, below the ${minFreeGB} GB minimum`;
     }
     return `The recordings folder is not usable: ${dir}`;
@@ -180,9 +181,11 @@ function refusalMessage(check: Pick<FolderCheck, 'problem' | 'freeBytes'>, dir: 
 
 /** Why a due recording waits when appdata cannot take it: the same words each time, so the row changes once. */
 const APPDATA_WAIT = 'Appdata ';
+/** Full by its own word, though the free space it reports is above the minimum (no room for another file or folder, a quota). */
+const aboveMinimum = (check: Pick<FolderCheck, 'freeBytes'>, minFreeGB: number): boolean => check.freeBytes !== null && check.freeBytes >= minFreeGB * GB;
 function appdataWait(check: Pick<FolderCheck, 'problem' | 'freeBytes'>, minFreeGB: number): string {
     if (check.problem !== 'low-space') return `${APPDATA_WAIT}cannot be written to.`;
-    return APPDATA_WAIT + (minFreeGB > 0 ? `has less than ${minFreeGB} GB free.` : 'is full.');
+    return APPDATA_WAIT + (minFreeGB > 0 && !aboveMinimum(check, minFreeGB) ? `has less than ${minFreeGB} GB free.` : 'is full.');
 }
 
 /**

@@ -144,10 +144,10 @@ function archiveSegmentCount(workDir: string): number {
     return epochs(workDir).reduce((t, e) => t + archiveOf(e.dir).segments.length, 0);
 }
 
-/** Can a recording's folders be made? (A disk can take a file and still refuse a folder.) */
-function canMakeFolder(): boolean {
+/** Why a recording's folders cannot be made, or null when they can. (A disk can take a file and still refuse a folder.) */
+function folderProblem(): 'low-space' | 'not-writable' | null {
     const dir = path.join(workRoot(), `.pigtv-folder-test-${process.pid}`);
-    try { fs.mkdirSync(path.join(dir, 'e1'), { recursive: true }); return true; } catch (e) { return false; } finally {
+    try { fs.mkdirSync(path.join(dir, 'e1'), { recursive: true }); return null; } catch (e) { return isDiskFull(e) ? 'low-space' : 'not-writable'; } finally {
         try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* the next test has the same name */ }
     }
 }
@@ -155,6 +155,7 @@ function canMakeFolder(): boolean {
 /** A new epoch folder after the last one, and where its timeline starts. */
 function nextEpoch(workDir: string): { n: number; dir: string; offsetSec: number } {
     fs.mkdirSync(workDir, { recursive: true });
+    pieces.markRunning(workDir);
     const all = epochs(workDir);
     const n = all.length ? all[all.length - 1]!.n + 1 : 1;
     const dir = path.join(workDir, `e${n}`);
@@ -1251,7 +1252,7 @@ function status() {
 }
 
 export {
-    SEGMENT_SEC, workRoot, ioFor, workDirFor, isWorkDir, epochs, canMakeFolder, nextEpoch, captureInput, captureArgs, captureBytes,
+    SEGMENT_SEC, workRoot, ioFor, workDirFor, isWorkDir, epochs, folderProblem, nextEpoch, captureInput, captureArgs, captureBytes,
     captureGrowth, sealEpoch, sealAll, stitchArchive, recordedSeconds, archiveSegmentCount, epochSegmentCount, discardEpoch,
     epochKbps, epochSeconds, trailingLowRate, trimEpoch, viewArgs, _resetFreeBytes, partInput as _partInput,
     refreshPartInput as _refreshPartInput, nextPart as _nextPart, ensureView, stopFollowers, viewPlaylist, probeVideoInfo,

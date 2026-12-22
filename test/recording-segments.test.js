@@ -1564,6 +1564,36 @@ test('a capture stopped while the database refused its end is finished after a r
     assert.match(scheduled.getById(s.id).error, /^Stopped early: free space in appdata ran low/);
 });
 
+// Codex round 4 (high): on a completely full disk no new file can be made either, so the stop was known in memory only.
+for (const marked of [true, false]) {
+    test(`a capture stopped while neither the database nor the disk takes anything new ${marked ? 'is finished after a restart' : 'by an older version (no mark) goes on, as before'}`, async () => {
+        tuning.endGraceMs = 0;
+        const s = due({ windowMs: 20000 });
+        await until(() => captures().length === 1 && rowsOf(s.id).length === 1, 'recording');
+        await sleep(300);
+        const rec = rowsOf(s.id)[0];
+        if (!marked) fs.rmSync(path.join(rec.work_dir, 'running'), { force: true });
+        const accept = refuseWrites('recordings', 'segment_state');
+        const real = { writeFileSync: fs.writeFileSync, openSync: fs.openSync };
+        const full = (name) => (p, ...a) => {
+            if (String(p).startsWith(rec.work_dir) && !fs.existsSync(p)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+            return real[name](p, ...a);
+        };
+        for (const k of Object.keys(real)) fs[k] = full(k);
+        try {
+            await engine.stopAllActive(3000);
+            assert.equal(recordings.getById(rec.id).segment_state, 'capturing');
+            assert.equal(scheduled.getById(s.id).status, 'recording');
+        } finally { Object.assign(fs, real); accept(); }
+        engine._unended?.clear(); // the restart: what was in memory is gone
+        engine._reconcileOnStartup();
+        assert.equal(engine._continuations.has(s.id), !marked, marked ? 'not gone on with' : 'gone on with');
+        if (!marked) return engine.cancelScheduled(s.id);
+        await until(() => recordings.getById(rec.id).status === 'completed', 'its MP4 is made', 10000);
+        assert.equal(captures().length, 1, 'the provider is not opened again');
+    });
+}
+
 // Codex round 2 (high): an end that could not be saved was kept in memory only, so a restart lost it.
 for (const status of ['cancelled', 'completed', 'failed', null]) {
     test(`a recording still capturing at start-up whose schedule is ${status || 'gone'} is finished with what it has`, async () => {
