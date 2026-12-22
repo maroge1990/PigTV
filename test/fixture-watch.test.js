@@ -50,20 +50,20 @@ async function pass(from, to, reads) {
 }
 const events = () => hooks.map(h => h.event);
 
-test('fixtures out of reach for half a day: a notice, a critical one after three days, and one when they are back', async () => {
+test('fixtures out of reach for a day: a notice, a critical one after three days, and one when they are back', async () => {
     rule('NBA');
-    await pass(0, 11.5, () => ({ NBA: T0 }));
+    await pass(0, 23.5, () => ({ NBA: T0 }));
     assert.deepEqual(events(), [], 'a shorter spell says nothing');
-    await pass(12, 71.5, () => ({ NBA: T0 }));
+    await pass(24, 71.5, () => ({ NBA: T0 }));
     assert.deepEqual(events(), ['fixtures-stale'], 'once, not every hour');
-    assert.match(hooks[0].message, /^PigTV has .* fixtures for NBA for 12 hours\. Recording rules go by the fixtures as last stored/);
+    assert.match(hooks[0].message, /^PigTV has .* fixtures for NBA for 24 hours\. Recording rules go by the fixtures as last stored/);
     await pass(72, 200, () => ({ NBA: T0 }));
     assert.deepEqual(events(), ['fixtures-stale', 'fixtures-stale'], 'once');
     assert.match(hooks[1].title, /^CRITICAL/);
     assert.match(hooks[1].message, /^Critical: .* for 72 hours.* needs a change to the server/);
     await pass(200.5, 210, h => ({ NBA: T0 + h * H }));
     assert.deepEqual(events().slice(2), ['fixtures-back'], 'and once when they are read again');
-    await pass(210.5, 223, () => ({ NBA: T0 + 210 * H }));
+    await pass(210.5, 235, () => ({ NBA: T0 + 210 * H }));
     assert.deepEqual(events().slice(3), ['fixtures-stale'], 'the next outage is told from its start');
 });
 
@@ -94,14 +94,14 @@ test('a server that was off for days tries for an hour before it says so', async
 test('the notice survives a restart, and one that did not get out is tried again', async () => {
     rule('NBA');
     hookStatus = 500; // the outage may be this server's own connection
-    await pass(0, 14, () => ({ NBA: T0 }));
+    await pass(0, 26, () => ({ NBA: T0 }));
     const tried = hooks.length;
     assert.ok(tried >= 2 && tried <= 3, `at most hourly (${tried} tries in two hours)`);
     hookStatus = 200;
-    await pass(14.5, 16, () => ({ NBA: T0 }));
+    await pass(26.5, 28, () => ({ NBA: T0 }));
     assert.equal(hooks.length, tried + 1);
     watch._reset(); notify._reset();
-    await pass(16.5, 24, () => ({ NBA: T0 }));
+    await pass(28.5, 36, () => ({ NBA: T0 }));
     assert.equal(hooks.length, tried + 1, 'not told again after a restart');
 });
 
@@ -139,6 +139,12 @@ test('one day, path or series list that answers never hides another that does no
     down = () => false;
     await run(3);
     assert.ok(last.NBA > from + 12 * H && last.Cricket > from + 12 * H, 'and back');
+    // an independent check: a series ESPN gives no class is listed for days, and is no outage
+    const plain = now;
+    series.scores = [...series.scores, { leagues: [{ id: '778' }], events: [{ competitions: [{ id: '10' }] }] }];
+    await run(6);
+    assert.ok(last.Cricket > plain + 4 * H, 'a series without a class');
+    series.scores = series.scores.slice(0, 1);
     // Codex, round 2: every series known here answers, but which series there are is not known
     const whole = series.scores, many = Array.from({ length: 41 }, (_, i) => ({ leagues: [{ id: String(1000 + i) }], events: whole[0].events }));
     for (const [what, scores] of [['a list that cannot be read', [...whole, { leagues: null }]], ['more series than are read', many]]) {
@@ -157,12 +163,12 @@ test('one day, path or series list that answers never hides another that does no
 test('a league never answered: not counted as read, and the notice says its games are not recorded', async () => {
     rule('NBA');
     const read = (at = T0 + 2 * H) => load('services/sportsFixtures.mts').covered()('NBA', at);
-    await pass(0, 11, () => ({ NBA: null }));
+    await pass(0, 23, () => ({ NBA: null }));
     dashboard.store().putCoverage('NBA', { from: T0 - 91 * 24 * H, to: T0 - 87 * 24 * H, at: T0 - 90 * 24 * H, listed: [], teams: [] }); // left from last season
     assert.equal(read(), false);
-    await pass(11.5, 14, () => ({ NBA: null }));
+    await pass(23.5, 26, () => ({ NBA: null }));
     assert.match(hooks[0]?.message || '', /never been read, so recording rules record none of their games/);
-    await pass(14.5, 14.5, () => ({ NBA: T0 + 14.5 * H }));
+    await pass(26.5, 26.5, () => ({ NBA: T0 + 26.5 * H }));
     dashboard.store().putCoverage('NBA', { from: T0, to: T0 + 72 * H, at: T0, listed: [], teams: [] });
     assert.deepEqual([read(), read(T0 + 80 * H)], [true, false], 'for the days it answered, no others');
 });

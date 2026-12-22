@@ -603,20 +603,13 @@ test('0207: the Recordings page scrolls (the .page clip would hide the rest)', (
     assert.match(css, /#page-recordings\s*\{[^}]*overflow-y:\s*auto/);
 });
 
-// R5: the Recording rules section: listed with on/off and delete, and a sport rule added from the box.
-test('R5: rules are listed with their state, and the box adds a sport rule then refreshes', async () => {
+// R5: the Recording rules section: listed with on/off and delete. Mark, 23 Dec 2026: no box to type a sport in.
+test('R5: rules are listed with their state, one with no fixtures says it records nothing, and there is no box to type a sport in', async () => {
     const elements = makeElements();
-    elements['rule-add-match'] = { value: '  Collingwood ' };
-    elements['rule-add-status'] = { textContent: '' };
-    const bodies = [];
     const context = vm.createContext({
         console, localStorage: { getItem: () => 'tok' },
         document: { getElementById: (id) => elements[id] || null, createElement: fakeElement },
-        fetch: async (url, opts = {}) => {
-            if (opts.method === 'POST') bodies.push(JSON.parse(opts.body));
-            if (String(url).endsWith('/recordings/rules') && opts.method === 'POST') return jsonResponse({ id: 3, scheduled: 2 });
-            return jsonResponse([]);
-        }
+        fetch: async () => jsonResponse([])
     });
     context.window = context;
     loadUi(context);
@@ -636,10 +629,11 @@ test('R5: rules are listed with their state, and the box adds a sport rule then 
     assert.match(html, /data-action="delete-rule" data-id="1"/);
     assert.match(elements['rules-count'].innerHTML, /<span class="pig-amount">2<\/span> rules/);
 
-    await page.addSportRule();
-    assert.deepEqual(bodies[0], { kind: 'sport', match: 'Collingwood' });
-    assert.equal(elements['rule-add-match'].value, '');
-    assert.equal(elements['rule-add-status'].textContent, 'Added: 2 games scheduled');
+    page.renderRules([{ id: 4, kind: 'sport', match: 'Darts', enabled: true, upcoming: 0, noFixtures: true }]);
+    assert.match(elements['recording-rules-list'].innerHTML, /Records nothing: PigTV has no fixtures for this/);
+    page.renderRules([]);
+    assert.match(elements['recording-rules-list'].innerHTML, /^<p class="rec-hint">No rules yet\./, 'an empty card says where rules are made');
+    assert.doesNotMatch(webSource('index.html'), /rule-add|<form[^>]*rec-form/);
 });
 
 // #347: a schedule whose cancel is under way is listed `cancelling`: shown so, with nothing more to do to it.

@@ -169,6 +169,22 @@ async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[]): P
         for (const { games: of, listings } of await bySides([...given.values()].filter(l => !taken.has(l.event)), readied(unset).byLeague.get(league)!, () => true, pause))
             share(of, listings, (p, l) => { joined.get(p.game.id)!.push(l.event); loose.delete(l.event); });
     }
+    // #533: the guide calls a match of no listed competition only "cricket": an international by its league, so what no
+    // international took is asked of the other matches
+    const other = (gamesIn.get(catalog.OTHER_CRICKET) || []).filter(g => !isUnset(g));
+    if (other.length) {
+        const taken = new Set([...joined.values()].flat());
+        const join = dashboard.guideJoin<E>(dashboard.withNicknames(other)), given = new Map<E, E>(), of = new Map(other.map(g => [g.id, g]));
+        for (const event of events) {
+            if ((event.kind && event.kind !== 'event') || !catalog.CRICKET_GROUPS.includes(event.league) || taken.has(event)) continue;
+            // as its own competition's listings are: without the day, on any day of the match
+            const copy = { ...dashboard.withoutDay(event), league: catalog.OTHER_CRICKET };
+            given.set(copy, event);
+            join.take(copy);
+            await pause();
+        }
+        for (const [id, on] of join.found) for (const copy of on) if (!notOf(of.get(id)!, copy.start, copy.end)) { joined.get(id)!.push(given.get(copy)!); loose.delete(given.get(copy)!); }
+    }
     await unnamedListings(games.filter(g => !isUnset(g)), unnamed, joined, pause);
     return { joined, loose };
 }

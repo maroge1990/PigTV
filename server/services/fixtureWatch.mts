@@ -1,7 +1,7 @@
 /**
  * #458 (Mark, 22 Dec 2026): the official fixtures say which games are real, so while they cannot be read a recording
  * rule books from the season as last stored (seasonStore.mts), never from the guide alone: a game moved or added since is
- * missed. An outage is told after half a day, once more as critical after three days (Mark, 23 Dec 2026: "a critical
+ * missed. An outage is told after a day, once more as critical after three days (Mark, 23 Dec 2026: "a critical
  * issue that requires a server change"), and when it is over (notify.mts: the Settings webhook, at most hourly each).
  *
  * The score collector reports each pass: the leagues it wants and when it last had an answer about the days ahead.
@@ -13,8 +13,8 @@ import * as sqlite from '../db/sqlite.mts';
 const lazyRequire = createRequire(import.meta.url);
 
 const HOUR = 3600e3;
-/** Shorter spells mend themselves and cost nothing: most games are stored days ahead. */
-export const WARN_AFTER_MS = 12 * HOUR, CRITICAL_AFTER_MS = 72 * HOUR;
+/** Shorter spells mend themselves and cost nothing: most games are stored days ahead. With many competitions followed a healthy server can take 11 hours between two whole answers. */
+export const WARN_AFTER_MS = 24 * HOUR, CRITICAL_AFTER_MS = 72 * HOUR;
 /** Leagues of one outage fail minutes apart: those nearly due join the first message. */
 const JOIN_MS = HOUR;
 /** A server that was off for days has an old last read: it must have tried for this long itself. */

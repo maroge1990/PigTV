@@ -59,7 +59,7 @@ type NewRule = Omit<Rule, 'id' | 'enabled' | 'created_by' | 'created_at' | 'post
 export interface RuleView {
     id: number; kind: Rule['kind']; match: string; sourceId: number | null; channelId: string | null; stableId: string | null; channelName: string | null;
     preBufferMin: number | null; postBufferMin: number | null; newOnly: boolean; enabled: boolean; createdAt: number; upcoming: number;
-    sport: string | null; createdBy: number | null; createdByName: string | null; espnId?: string | null; espnLeague?: string | null; dormant?: boolean;
+    sport: string | null; createdBy: number | null; createdByName: string | null; espnId?: string | null; espnLeague?: string | null; dormant?: boolean; noFixtures?: boolean;
     nextGame?: { gameId: string; start: number; booked: boolean } | null; gameId?: string | null; gameStart?: number | null; gameEnd?: number | null; waiting?: boolean;
 }
 /** A request body: nothing in it is checked yet. */
@@ -221,7 +221,7 @@ const LAST_LOOK_MS = 60 * 60 * 1000;
  * it (its end, Finish late and sportOverrun's lead): it records on until the game ends.
  */
 function cancelMoved(now: number, guide: string | null, found: Set<number>, failed: Set<number>): void {
-    if (guide === null || guide !== settledGuide()) return;
+    if (!sportsFixtures.enabled() || guide === null || guide !== settledGuide()) return; // off: what is stored says nothing about today
     for (const s of pendingMade()) {
         if (found.has(s.id) || failed.has(s.rule_id) || s.program_start - s.pre_buffer_min * 60e3 - now > LAST_LOOK_MS) continue;
         const start = officialGames.game(s.game)?.start ?? 0;
@@ -277,6 +277,7 @@ const forgetPostponed = (gameId: string | null): void => { if (gameId) db().prep
 /** A rule this build removes, with its copy, in one transaction: a copy left alone reads as an older build's doing. */
 const dropRule = (rule: Rule): void => db().transaction(() => {
     forgetPostponed(rule.game_id);
+    db().prepare('DELETE FROM rule_leagues WHERE rule_id = ?').run(rule.id);
     db().prepare('DELETE FROM recording_rules WHERE id = ?').run(rule.id);
 })();
 
@@ -464,6 +465,8 @@ function shape(r: Rule, catalogue: (() => officialGames.OfficialGame[]) | null =
         ...(r.kind === 'team' ? { dormant: r.created_by !== null && r.created_by !== undefined && teamLeagues(r).length === 0 } : {}),
         // #450 (3.15.0, additive): the team's next game and whether anything books it (nextTeamGame)
         ...(r.kind === 'team' ? { nextGame: nextTeamGame(r, catalogue) } : {}),
+        // 4.4.0 (additive): a keyword rule made before such rules were refused, for something PigTV has no fixtures for: it records nothing
+        ...(r.kind === 'sport' ? { noFixtures: !sportsFixtures.enabled() || !(sportsFixtures.askedFor(r.id).length || supported(r.match, Date.now())) } : {}),
         // #234 (additive): a 'game' rule's game (the C-R card id); #380 (additive): its start and end, and whether it is
         // waiting for its listing, so the app's Coming up lists it at the game's time as "Waiting for a channel"
         ...(r.kind === 'game' ? { gameId: r.game_id ?? null, ...gameState(r, pending) } : {})
@@ -492,6 +495,19 @@ const minutes = (v: unknown, max: number): number | null | undefined => (v === u
 
 /** A 'game' rule's game id, if the body names a well-formed one (the route reads the team schedule only for these). */
 const gameIdOf = (body: RuleBody | null | undefined): string | null => (body && body.kind === 'game' && typeof body.gameId === 'string' && GAME_ID_RE.test(body.gameId) ? body.gameId : null);
+
+/**
+ * Mark, 23 Dec 2026 ("Only supported sports"): whether a keyword rule names something PigTV has fixtures for: a competition
+ * of the catalogue, a team of one ("NFL: Chiefs"), or a name a side has in the games and teams stored.
+ */
+function supported(match: string, now: number): boolean {
+    const league = sportsClassify.canonicalLeague(match) || sportsClassify.teamFollow(match)?.league;
+    if (league) return Boolean(sportCatalog.sportOf(league)) && sportsFixtures.hasFixtures(league);
+    const key = textFold.personKey(match);
+    const named = (...names: unknown[]): boolean => names.some(n => typeof n === 'string' && textFold.personKey(n) === key);
+    return officialGames.games(now, GAME_AHEAD_MS).some(g => (g.competitors || []).some(c => named(c?.name, ...(c?.aliases || []))))
+        || [...sportsFixtures.neededLeagues()].some(l => sportsFixtures.teamsOf(l).some(t => named(t.displayName, t.shortDisplayName, t.name)));
+}
 
 /**
  * A rule from a request body, or { error } (a 400). `scheduled` (1.4.3 item 19): the game as a followed team's ESPN
@@ -532,6 +548,7 @@ function validate(body: RuleBody = {}, { scheduled = null, now = Date.now() }: A
         game_id: game ? game.id : fromSchedule ? fromSchedule.id : null,
         game_start: fromSchedule ? fromSchedule.start : null, game_league: fromSchedule ? fromSchedule.league ?? null : null };
     if (game || fromSchedule) rule.sport = sportCatalog.sportOf((game || fromSchedule)!.league);
+    if (kind === 'sport' && !supported(match, now)) return { error: `PigTV has no fixtures for "${match}", so it can't record its games. Choose a competition from Settings > Sport, or a team as "NFL: Chiefs".` };
     if (kind === 'team') {
         const sport = sportCatalog.sport(body.sport);
         if (!sport) return { error: 'a team rule needs sport, a catalogue sport' };
@@ -700,10 +717,9 @@ const gamesAhead = (now: number): officialGames.OfficialGame[] => officialGames.
  *   - a match between two sides played in a day: as a team rule's game (gameAirings), one recording for the game;
  *   - anything longer or with sessions (a Test, a tour event, a race weekend): each of its listings, by the guide's
  *     event, as before, until the fixture says it is over.
- * A competition with official fixtures never goes by the guide alone (Mark, 23 Dec 2026: "We should never match from guide
- * without espn fixture ... just use the record we still had"): while they cannot be read, its games are those last stored,
- * however old, and fixtureWatch tells him. One that has none (darts; every sport with PIGTV_SPORT_FIXTURES=0) has only
- * the guide, and goes by its listings.
+ * Nothing is ever recorded from the guide alone (Mark, 23 Dec 2026: "We should never match from guide without espn fixture
+ * ... just use the record we still had"): while the fixtures cannot be read, the games are those last stored, however old,
+ * and fixtureWatch tells him. A sport that has none is refused (`supported`); an older rule for one records nothing.
  */
 async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<AiringCandidate[]> {
     const follow = sportsEvents.compileFollow([rule.match]) as eventList.Follow;
@@ -722,13 +738,11 @@ async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<Air
     };
     const followsListing = (ev: SportEvent): boolean => follows(ev.title, ev.aliases || [], ev.league);
     const isGame = (ev: SportEvent): boolean => !ev.kind || ev.kind === 'event';
-    if (!listings) { // what the collector read before it was switched off says nothing about today
-        events.filter(ev => isGame(ev) && followsListing(ev)).forEach(ev => byListing(ev));
-        return out;
-    }
     const { joined, loose } = listings;
+    // by a listing's words only for a rule that is words: a competition's has its own games, not other cricket the guide calls "cricket"
+    const words = follow.list.some(k => !k.league);
     const wanted = catalogue.filter(g => joined.get(g.id)?.length && (follows(g.title || '', (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])]), g.league)
-        || joined.get(g.id)!.some(followsListing)));
+        || (words && joined.get(g.id)!.some(followsListing))));
     out.push(...gameAirings(wanted.filter(g => oneMatch(g) && g.start > now - 12 * 3600 * 1000), listings, now));
     events.filter(ev => loose.has(ev) && followsListing(ev)).forEach(ev => byListing(ev));
     for (const g of wanted) {
@@ -736,22 +750,22 @@ async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<Air
         joined.get(g.id)!.forEach(ev => byListing(ev, g));
     }
     const taken = new Set([...joined.values()].flat().concat([...loose]).map(ev => ev.id));
-    const left = events.filter(ev => isGame(ev) && !taken.has(ev.id) && followsListing(ev));
-    const its = left.length ? fixtureLeagues(follow) : [];
-    const guide = (ev: SportEvent): boolean => !sportsFixtures.hasFixtures(ev.league) && (!its.length || Boolean(sportsClassify.canonicalLeague(ev.league)));
-    left.filter(guide).forEach(ev => byListing(ev));
-    sayLeftOut(rule, left.filter(ev => !guide(ev) && ev.start > now));
+    const left = events.filter(ev => isGame(ev) && !taken.has(ev.id) && ev.start > now && followsListing(ev));
+    // a word ("Broncos") names no competition: the ones it was seen in are read for it, though nobody follows them. In a
+    // replay too: without its fixtures a real game at an unusual hour is taken for one
+    if (words) sportsFixtures.askFor(rule.id, [...wanted.map(g => g.league), ...events.filter(ev => ev.start > now && followsListing(ev))
+        .flatMap(ev => [ev.league, ...(ev.aliases || []).map(sportsClassify.detectLeague)])]); // the event of a competition nobody follows is only "Sport"
+    sayLeftOut(rule, left);
     return out;
 }
 
-/** What every keyword rule of a pass reads: the guide, the games, and which listings are whose (null: no fixtures, the switch is off). */
-interface Guide { events: SportEvent[]; catalogue: officialGames.OfficialGame[]; listings: Joined | null }
+/** What every keyword rule of a pass reads: the guide, the games, and which listings are whose. */
+interface Guide { events: SportEvent[]; catalogue: officialGames.OfficialGame[]; listings: Joined }
 /** One evaluate(): worked out once, for the first rule that asks (`ahead`: the games a rule may book; `games`: one-game rules' listings, by league). */
 interface Pass { guide?: Promise<Guide>; ahead?: officialGames.OfficialGame[]; games?: Map<string, Promise<Joined>> }
 type Joined = fixtureListings.Listings<SportEvent> & { events: SportEvent[] };
 async function guideOf(now: number, pass: Pass): Promise<Guide> {
     const { events } = await sportsEvents.eventsFor({ reach: true, now, unlisted: true, current: true });
-    if (!sportsFixtures.enabled()) return { events, catalogue: [], listings: null };
     const catalogue = pass.ahead ??= gamesAhead(now);
     return { events, catalogue, listings: await joinOf(catalogue, events) };
 }
@@ -776,24 +790,11 @@ function sayLeftOut(rule: Rule, events: SportEvent[]): void {
     console.log(`[Rules] Rule #${rule.id}: ${fresh.length} listing(s) not recorded, no official game of their own, starting ${some}${fresh.length > 10 ? ', ...' : ''}`);
 }
 
-/**
- * The leagues whose official fixtures have what a keyword rule follows: its league or its team's, or those a word names a
- * team or a game of. A listing such a rule follows that names no competition ("Arsenal: Classic Matches", "Soccer: Arsenal v
- * PSG") is no game of theirs unless it was joined to one; only one of a competition with no fixtures is taken from the guide.
- */
-function fixtureLeagues(follow: eventList.Follow): string[] {
-    const named = follow.list.map(k => k.league || k.team?.league).filter(Boolean) as string[];
-    if (named.length) return named;
-    const names = (list: (Competitor | null | undefined)[]): string[] => list.flatMap(c => [c?.name, ...(c?.aliases || [])]).filter((x): x is string => typeof x === 'string');
-    const out = new Set(officialGames.games(Date.now(), GAME_AHEAD_MS).filter(g => sportsEvents.followedKeyword(follow, g.title || '', names(g.competitors || []), [])).map(g => g.league));
-    for (const l of sportsFixtures.neededLeagues()) if (!out.has(l) && sportsFixtures.teamsOf(l).some(t => sportsEvents.followedKeyword(follow, String(t.displayName || t.name || ''), [], []))) out.add(l);
-    return [...out];
-}
-
 /** #458: the leagues the enabled rules record from (fixtureWatch: whose fixtures being out of reach matters). */
 function recordingLeagues(): Set<string> {
     const out = gameRuleLeagues();
     const rules = db().prepare<[], Rule>(`SELECT * FROM recording_rules WHERE enabled = 1 AND kind IN ('sport', 'team')`).all();
+    for (const rule of rules.filter(r => r.kind === 'sport')) for (const league of sportsFixtures.askedFor(rule.id)) out.add(league);
     for (const rule of rules.filter(r => r.kind === 'team')) for (const league of teamLeagues(rule)) out.add(league);
     const words = rules.filter(r => r.kind === 'sport').map(r => r.match);
     if (!words.length) return out;
@@ -889,11 +890,11 @@ async function teamCandidates(rule: Rule, now: number, { games = null, events = 
     const leagues = teamLeagues(rule);
     if (!leagues.length) return [];
     const isTeam = teamMatcher(rule);
-    const given = games || events ? null : await (pass.guide ??= guideOf(now, pass)), catalogue = games || (given?.listings ? given.catalogue : pass.ahead ??= gamesAhead(now));
+    const given = games || events ? null : await (pass.guide ??= guideOf(now, pass)), catalogue = games || given?.catalogue || (pass.ahead ??= gamesAhead(now));
     const mine = catalogue.filter(g => leagues.includes(g.league) && g.start > now - 12 * 3600 * 1000 && (g.competitors || []).some(c => isTeam(c, g)));
     if (!mine.length) return [];
     // Codex review of #296 (high): the join sees the whole catalogue's teams, not only this team's games
-    return gameAirings(mine, given?.listings || await joinOf(catalogue, events || given!.events), now);
+    return gameAirings(mine, given?.listings || await joinOf(catalogue, events || []), now);
 }
 
 /**
@@ -1255,6 +1256,8 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 cancelOffGame(rule);
                 continue;
             }
+            // no fixtures (PIGTV_SPORT_FIXTURES=0): no game is known to be real, so none is booked; a booking made is kept
+            if (byEvent && !sportsFixtures.enabled()) continue;
             let candidates: AiringCandidate[] = [];
             try {
                 candidates = rule.kind === 'sport' ? await sportCandidates(rule, now, pass) : rule.kind === 'team' ? await teamCandidates(rule, now, {}, pass)

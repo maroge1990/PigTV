@@ -323,7 +323,7 @@ recorder's start, Search, the Guide's live marks and which listing is a replay (
 - An upgrade fills it from the catalogue, as the oldest word. A catalogue row this build did not write (`sport_cards`: an
   older one ran since a rollback) counts as the newest, though never of whether a start is settled.
 
-`fixtureWatch.mts` sends a notice when a league a recording rule needs has not been read for 12 hours, a critical one at 72 hours, and one when it is.
+`fixtureWatch.mts` sends a notice when a league a recording rule needs has not been read for 24 hours, a critical one at 72 hours, and one when it is.
 
 ## Live now dashboard (C-O)
 
