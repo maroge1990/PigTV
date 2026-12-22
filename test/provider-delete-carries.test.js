@@ -150,7 +150,7 @@ afterEach(async () => {
     await until('no sync runs', () => !sync.isSyncingAny());
     for (const s of await db.sources.getAll()) await sync.syncSource(s.id).catch(() => {});
     await until('no sync runs', () => !sync.isSyncingAny());
-    for (const t of ['app_sources', 'playlist_items', 'categories', 'channel_numbers', 'favorites', 'epg_mappings', 'epg_inherited', 'recording_rules', 'scheduled_recordings', 'channel_links', 'backup_channels', 'hidden_channels', 'provider_promotions', 'provider_switch', 'lineup_left', 'recording_moves', 'sync_status', 'epg_programs', 'epg_state', 'meta']) {
+    for (const t of ['app_sources', 'playlist_items', 'categories', 'channel_numbers', 'favorites', 'epg_mappings', 'epg_inherited', 'recording_rules', 'scheduled_recordings', 'recording_rule_hits', 'channel_links', 'backup_channels', 'hidden_channels', 'provider_promotions', 'provider_switch', 'lineup_left', 'recording_moves', 'sync_status', 'epg_programs', 'epg_state', 'meta']) {
         sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
     }
     epgMapping.reset();
@@ -968,4 +968,49 @@ test('a provider that cannot take over within 30 days is given up, and the old o
     assert.deepEqual(await cards(), [['primary', ['primary'], undefined], ['backup', undefined, 'waiting']]);
     await sync.syncSource(backup.id);
     await gone(primary.id);
+});
+
+const bookings = () => q('SELECT source_id AS s, channel_stable_id AS k, title, status, rule_id AS rule, created_by AS who, pre_buffer_min AS pre, post_buffer_min AS post FROM scheduled_recordings ORDER BY id');
+
+test('an airing set to record on both providers is one booking after the move, and a viewer\'s own stays theirs', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const d = sqlite.getDb();
+    const [{ start, end, id }] = q('SELECT id, program_start AS start, program_end AS end FROM scheduled_recordings');
+    d.prepare('UPDATE scheduled_recordings SET created_by = ?, pre_buffer_min = 1, post_buffer_min = 20').run(admin.id);
+    d.prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (41, ?, ?, 1)').run('ep:a booking|1', id);
+    const add = d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, status, created_at, rule_id, pre_buffer_min, post_buffer_min)
+        VALUES (?, ?, 'pos_1', 's9100', 'First', ?, ?, 'scheduled', 1, 42, 5, 5)`);
+    const twin = add.run('A BOOKING ', backup.id, start + 5 * 60e3, end).lastInsertRowid;
+    add.run('Another', backup.id, start + 5 * 60e3, end);
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await gone(primary.id);
+    assert.deepEqual(bookings(), [
+        { s: backup.id, k: 's9100', title: 'A BOOKING ', status: 'scheduled', rule: null, who: admin.id, pre: 5, post: 20 },
+        { s: backup.id, k: 's9100', title: 'Another', status: 'scheduled', rule: 42, who: null, pre: 5, post: 5 }
+    ]);
+    assert.deepEqual(q('SELECT schedule_id AS id FROM recording_rule_hits WHERE rule_id = 41'), [{ id: twin }]);
+});
+
+test('what a series rule booked is not booked again after the move: cancelled by hand, or recording already', async () => {
+    for (const status of ['cancelled', 'recording']) {
+        const { primary, backup } = await lineup([['s101', '9101']]);
+        const rules = load('services/recordingRules.mts'), d = sqlite.getDb();
+        d.prepare('DELETE FROM scheduled_recordings').run();
+        d.prepare(`UPDATE recording_rules SET match = 'Up next'`).run();
+        await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` });
+        await sync.syncSource(primary.id);
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual(bookings().map(b => [b.s, b.title]), [[primary.id, 'Up next']]);
+        d.prepare('UPDATE scheduled_recordings SET status = ?').run(status);
+        await api('DELETE', `/api/sources/${primary.id}`);
+        await until('it has moved', () => promotion.currentPrimary() === backup.id && !sync.isSyncingAny());
+        await rules.evaluate({ fresh: true });
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual(bookings().map(b => [b.title, b.status]), [['Up next', status]]);
+        d.prepare('DELETE FROM scheduled_recordings').run();
+        d.prepare('DELETE FROM recording_rule_hits').run();
+        sync.finishRemovals();
+        for (const s of await db.sources.getAll()) removal.remove(s.id);
+        for (const t of ['favorites', 'recording_rules', 'channel_links', 'lineup_left']) d.prepare(`DELETE FROM ${t}`).run();
+    }
 });

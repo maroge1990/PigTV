@@ -421,7 +421,7 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
             if (to) goOn.run(r.id, toId, to, itemOf.get(to));
         }
     }
-    moved.schedules += repoint('scheduled_recordings', "status IN ('scheduled', 'waiting')");
+    moved.schedules += moveBookings(db, fromId, { toId, itemOf }, mapping);
     if (show) {
         // New here, so hidden by nobody. A hidden group is opened for it, with the group's other channels hidden one by one.
         const targets = new Set(mapping.values()), groups = new Set<string>();
@@ -438,6 +438,46 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
             row.is_hidden = hidden;
         }
     }
+}
+
+const SAME_AIRING_MS = 15 * 60 * 1000; // recordingRules.NEAR_MS
+
+/**
+ * The pending bookings, and what a viewer cancelled of a rule's, so it is not booked again on the new channel. One already
+ * set to record there is that airing: one booking is left, with the longer buffers, and a viewer's own stays a viewer's. What
+ * a series rule has acted on follows its channel too (recording_rule_hits names it `air:<provider>:<channel>|<time>`).
+ */
+function moveBookings(db: Db, fromId: number, { toId, itemOf }: Pick<Listed, 'toId' | 'itemOf'>, mapping: Map<string, string>): number {
+    if (!tableExists(db, 'scheduled_recordings')) return 0;
+    interface Booking { id: number; k: string; status: string; title: string; start: number; pre: number; post: number; rule_id: number | null; created_by: number | null; sport_game_id: string | null; cancelling: number | null }
+    const update = db.prepare('UPDATE scheduled_recordings SET source_id = ?, channel_stable_id = ?, channel_item_id = ? WHERE id = ?');
+    const twin = db.prepare<unknown[], { id: number }>(`SELECT id FROM scheduled_recordings WHERE source_id = ? AND COALESCE(channel_stable_id, channel_item_id) = ? AND id <> ?
+        AND status IN ('scheduled', 'waiting', 'recording') AND COALESCE(cancelling, 0) = 0
+        AND (program_start = ? OR (ABS(program_start - ?) <= ${SAME_AIRING_MS} AND lower(trim(title)) = lower(trim(?)))) ORDER BY ABS(program_start - ?), id LIMIT 1`);
+    let n = 0;
+    for (const b of db.prepare<[number, number], Booking>(`SELECT id, COALESCE(channel_stable_id, channel_item_id) AS k, status, title, program_start AS start, pre_buffer_min AS pre, post_buffer_min AS post,
+            rule_id, created_by, sport_game_id, cancelling FROM scheduled_recordings
+            WHERE source_id = ? AND (status IN ('scheduled', 'waiting') OR (status = 'cancelled' AND rule_id IS NOT NULL AND program_end > ?)) ORDER BY id`).all(fromId, Date.now())) {
+        const to = mapping.get(b.k);
+        if (!to) continue;
+        const same = b.status !== 'cancelled' && !b.cancelling ? twin.get(toId, to, b.id, b.start, b.start, b.title, b.start) : undefined;
+        if (!same) {
+            update.run(toId, to, itemOf.get(to), b.id);
+        } else {
+            db.prepare(`UPDATE scheduled_recordings SET pre_buffer_min = MAX(pre_buffer_min, ?), post_buffer_min = MAX(post_buffer_min, ?), sport_game_id = COALESCE(sport_game_id, ?) WHERE id = ?`).run(b.pre, b.post, b.sport_game_id, same.id);
+            if (b.rule_id === null) db.prepare('UPDATE scheduled_recordings SET rule_id = NULL, created_by = ? WHERE id = ? AND rule_id IS NOT NULL').run(b.created_by, same.id);
+            db.prepare('UPDATE recording_rule_hits SET schedule_id = ? WHERE schedule_id = ?').run(same.id, b.id);
+            db.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(b.id);
+        }
+        if (b.status !== 'cancelled') n++;
+    }
+    const own = `air:${fromId}:`;
+    const rename = db.prepare('UPDATE OR IGNORE recording_rule_hits SET identity = ? WHERE rule_id = ? AND identity = ?');
+    for (const h of db.prepare<[number, string], { rule_id: number; identity: string }>('SELECT rule_id, identity FROM recording_rule_hits WHERE substr(identity, 1, ?) = ?').all(own.length, own)) {
+        const slot = h.identity.lastIndexOf('|'), to = mapping.get(h.identity.slice(own.length, slot));
+        if (to) rename.run(`air:${toId}:${to}${h.identity.slice(slot)}`, h.rule_id, h.identity);
+    }
+    return n;
 }
 
 /** One person's star, by identity (another may still be stored at that position from before a reorder); kept for later when its place is taken. */
