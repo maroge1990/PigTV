@@ -244,6 +244,9 @@ async function readyNativePlaybackPath(rec: RecordingRow): Promise<string | null
  */
 const AUDIO_TIMELINE = 'setts=pts=max(PTS\\,PREV_OUTPTS+PREV_OUTDURATION):dts=max(DTS\\,PREV_OUTDTS+PREV_OUTDURATION)';
 
+/** AUDIO_TIMELINE for decoded sound: no frame starts before the one before it has ended. */
+const FRAMES_TIMELINE = 'asetpts=st(0\\,max(PTS\\,ld(1)))\\;st(1\\,ld(0)+NB_SAMPLES/SR/TB)\\;ld(0)';
+
 /** The live player's 5.1 to stereo mix (transcodeSession, ITU-R BS.775), with the side channels Dolby decodes to; stereo and mono pass. */
 const STEREO_DOWNMIX = 'pan=stereo|FL=FL+0.707*FC+0.707*BL+0.707*SL+0.5*LFE|FR=FR+0.707*FC+0.707*BR+0.707*SR+0.5*LFE';
 const isDolby = (codec?: string | null): boolean => ['ac3', 'eac3'].includes((codec || '').toLowerCase());
@@ -252,7 +255,7 @@ const isDolby = (codec?: string | null): boolean => ['ac3', 'eac3'].includes((co
  * The ffmpeg arguments for a stream-copy remux of a recording into an
  * AVPlayer-playable MP4. Pure, so the flag decisions can be tested.
  */
-function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}, { stereo = false }: { stereo?: boolean } = {}): string[] {
+function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}, { stereo = false, retime = false }: { stereo?: boolean; retime?: boolean } = {}): string[] {
     const video = (codecs.video || '').toLowerCase();
     const audio = (codecs.audio || '').toLowerCase();
     const args = ['-y', '-nostdin', '-i', input, '-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy'];
@@ -284,9 +287,11 @@ function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}
         // #514: browsers have no Dolby decoder and drop the track silently. The same sound again as AAC stereo, after the
         // Dolby one. Never published without shareFs.hideStereo (makeMp4): Apple would play both at once.
         args.push('-map', '0:a:0?', '-c:a:1', 'aac', '-profile:a:1', 'aac_low', '-ar:a:1', '48000', '-ac:a:1', '2', '-b:a:1', '192k',
-            '-filter:a:1', `${STEREO_DOWNMIX},aresample=async=1`, '-bsf:a:1', AUDIO_TIMELINE,
+            '-filter:a:1', `${retime ? `${FRAMES_TIMELINE},` : ''}${STEREO_DOWNMIX},aresample=async=1`, '-bsf:a:1', AUDIO_TIMELINE,
             '-disposition:a:0', 'default', '-disposition:a:1', 'default');
     }
+
+    if (retime && isDolby(audio)) args.push('-bsf:a:0', AUDIO_TIMELINE);
 
     // -f is explicit because the output is written under a temporary name.
     args.push('-movflags', '+faststart', '-f', 'mp4', output);
@@ -367,13 +372,36 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
 }
 
 /**
+ * #514: does the Dolby track's timeline end long before its sound would? A provider's stream can carry three frames to a timestamp
+ * and move the timestamps on by one (recording 219: 264 s of sound timed as 91), which plays too fast. The frames must
+ * fit the picture: sound that was sent twice after a reconnect is longer than it, and its timestamps are right.
+ */
+async function soundSqueezed(file: string, io: FileIo): Promise<boolean> {
+    let lengths: Sound['lengths'];
+    try { lengths = (await io.soundOf(file)).lengths; } catch (e) { if (unresponsive(e)) throw e; return false; } // a share that hangs is tried again later; else not known, and the file is checked as ever
+    if (!lengths) return false;
+    const { picture, timed, sounded } = lengths;
+    const squeezed = sounded - timed > Math.max(10, sounded * 0.01) && sounded <= picture + Math.max(5, picture * 0.01);
+    if (squeezed) console.warn(`[Recordings] ${path.basename(file)}: its Dolby sound is ${Math.round(sounded)} s long but timed as ${Math.round(timed)} s; making it again with the frames one after another`);
+    return squeezed;
+}
+
+/**
  * A finished recording's MP4 at `partial`, checked by the caller before it is published. #514: a Dolby one gets its stereo track too (`stereo`: the first try), and when that
  * cannot be made or hidden, the MP4 is made again without it: the web's sound never costs the recording.
  */
 async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, signal, io }: Signal & { stereo: boolean; io: FileIo }): Promise<FfmpegResult> {
     const opts = { watchFile: partial, signal: signal ?? null, sizeOf: io.sizeOf };
+    let retime = false;
+    const make = async (withStereo: boolean): Promise<FfmpegResult> => {
+        const run = () => nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { stereo: withStereo, retime }), opts);
+        const made = await run();
+        if (made.code !== 0 || retime || signal?.aborted || !isDolby(codecs.audio) || !await soundSqueezed(partial, io)) return made;
+        retime = true;
+        return run();
+    };
     if (stereo && isDolby(codecs.audio)) {
-        const made = await nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { stereo: true }), opts);
+        const made = await make(true);
         // Not the stereo track's doing. A full disk may be: the Dolby sound alone can still fit (ffmpeg empties the partial first).
         if (signal?.aborted || made.tail.some(line => /did not grow/i.test(line))) return made;
         let why = made.tail.slice(-1)[0] || `ffmpeg exited with code ${made.code}`;
@@ -385,7 +413,7 @@ async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo,
         }
         console.warn(`[Recordings] ${path.basename(partial)}: no stereo track for the web (${why}); making it with the Dolby sound alone`);
     }
-    return nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs), opts);
+    return make(false);
 }
 
 // The external processes behind native playback, behind one object so tests can

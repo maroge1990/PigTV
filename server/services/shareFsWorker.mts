@@ -123,10 +123,11 @@ function* sameBytes(file: string, sources: string[]): Generator<number, boolean>
     return true;
 }
 
-/** A sound track in an MP4's index: where its box's type is written, whether it is hidden, its codec (ffprobe's name), its length. */
-interface SoundTrack { at: number; hidden: boolean; codec: string; seconds: number }
+/** A sound track in an MP4's index: where its box's type is written, whether it is hidden, its codec (ffprobe's name), its length, and
+ *  for Dolby how long its frames sound (1,536 samples each), whatever their times say. */
+interface SoundTrack { at: number; hidden: boolean; codec: string; seconds: number; sounded: number | null }
 /** What an MP4 offers as sound: the codecs a player sees, and where the two types to switch are when a stereo copy is hidden. */
-export interface Sound { codecs: string[]; stereo: { dolbyAt: number; stereoAt: number } | null }
+export interface Sound { codecs: string[]; stereo: { dolbyAt: number; stereoAt: number } | null; /** seconds: the picture, and the first Dolby track's times and frames */ lengths?: { picture: number; timed: number; sounded: number } }
 /** How much longer or shorter than its Dolby track a stereo copy may be: more, and part of the sound is missing. */
 const STEREO_OFF_SEC = 2;
 const CODECS: Record<string, string> = { 'ec-3': 'eac3', 'ac-3': 'ac3', mp4a: 'aac' };
@@ -135,7 +136,7 @@ const CODECS: Record<string, string> = { 'ec-3': 'eac3', 'ac-3': 'ac3', mp4a: 'a
  * #514: the sound tracks in an open MP4's index, in order. A hidden one is a whole track whose box is called `free` (space a
  * player skips) instead of `trak`. Throws when the index cannot be read.
  */
-function soundTracksOf(fd: number): SoundTrack[] {
+function soundTracksOf(fd: number): SoundTrack[] & { picture?: number } {
     const read = (at: number, length: number): Buffer => {
         const buf = Buffer.alloc(length);
         if (fs.readSync(fd, buf, 0, length, at) !== length) throw new Error('the MP4 index is cut short');
@@ -159,19 +160,23 @@ function soundTracksOf(fd: number): SoundTrack[] {
         return type === types.at(-1) ? [box] : boxes(box.body, box.end);
     }, list)[0]!;
     const moov = inside(boxes(0, fs.fstatSync(fd).size), 'moov');
-    const tracks: SoundTrack[] = [];
+    const tracks: SoundTrack[] & { picture?: number } = [];
     for (const box of boxes(moov.body, moov.end)) {
         const hidden = box.type === 'free';
         if (hidden ? box.end - box.body < 8 || read(box.body + 4, 4).toString('latin1') !== 'tkhd' : box.type !== 'trak') continue;
         const mdia = inside(boxes(box.body, box.end), 'mdia');
-        if (read(inside(boxes(mdia.body, mdia.end), 'hdlr').body + 8, 4).toString('latin1') !== 'soun') continue;
-        // stsd: version, flags and the count (8 bytes), then the first entry's size and codec
-        const codec = read(inside(boxes(mdia.body, mdia.end), 'minf', 'stbl', 'stsd').body + 12, 4).toString('latin1');
         // mdhd: version and flags (4), two times (4 or 8 bytes each), the ticks a second (4), the length in them (4 or 8)
         const mdhd = inside(boxes(mdia.body, mdia.end), 'mdhd').body, wide = read(mdhd, 1)[0] === 1;
         const perSecond = read(mdhd + (wide ? 20 : 12), 4).readUInt32BE(0);
         const length = wide ? Number(read(mdhd + 24, 8).readBigUInt64BE(0)) : read(mdhd + 16, 4).readUInt32BE(0);
-        tracks.push({ at: box.at + 4, hidden, codec: CODECS[codec] || codec, seconds: length / perSecond });
+        const kind = read(inside(boxes(mdia.body, mdia.end), 'hdlr').body + 8, 4).toString('latin1');
+        if (kind === 'vide') tracks.picture ??= length / perSecond;
+        if (kind !== 'soun') continue;
+        // stsd: version, flags and the count (8 bytes), then the first entry's size and codec; stsz: the same 4, a size, how many frames
+        const type = read(inside(boxes(mdia.body, mdia.end), 'minf', 'stbl', 'stsd').body + 12, 4).toString('latin1'), codec = CODECS[type] || type;
+        const sounded = codec === 'eac3' || codec === 'ac3'
+            ? read(inside(boxes(mdia.body, mdia.end), 'minf', 'stbl', 'stsz').body + 8, 4).readUInt32BE(0) * 1536 / perSecond : null;
+        tracks.push({ at: box.at + 4, hidden, codec, seconds: length / perSecond, sounded });
     }
     return tracks;
 }
@@ -207,9 +212,11 @@ function soundOf(file: string): Sound {
     const fd = fs.openSync(file, 'r');
     try {
         const tracks = soundTracksOf(fd), seen = tracks.filter(t => !t.hidden), hidden = tracks.filter(t => t.hidden);
+        const dolby = seen.find(t => t.sounded !== null);
         return {
             codecs: seen.map(t => t.codec),
-            stereo: seen.length === 1 && hidden.length === 1 && hidden[0]!.codec === 'aac' ? { dolbyAt: seen[0]!.at, stereoAt: hidden[0]!.at } : null
+            stereo: seen.length === 1 && hidden.length === 1 && hidden[0]!.codec === 'aac' ? { dolbyAt: seen[0]!.at, stereoAt: hidden[0]!.at } : null,
+            ...(dolby && tracks.picture ? { lengths: { picture: tracks.picture, timed: dolby.seconds, sounded: dolby.sounded! } } : {})
         };
     } finally { fs.closeSync(fd); }
 }
