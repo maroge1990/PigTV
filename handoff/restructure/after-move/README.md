@@ -9,3 +9,5 @@
   draws today": the TV and iPad sport pages are retired). Re-record `Tools/test-impact-map.json` after it.
 - 0303: Record off after rewinding into an earlier programme, and the programme on screen named, on Apple TV and iPhone (Mark
   21 Dec 23:48Z "Copy the iPad: turn Record off"). It also draws the waiting Record faint, on the iPad too. Parsed only.
+- Later: Mark, 22 Dec 00:29Z, drops the iPhone's per-sport pages too ("get rid of sport pages for now, same as ipad/tv"). They go with the new
+  iPhone Sport home, since today's links to them. 0302 stays as it is; no work on those pages, and S19 goes with them.
