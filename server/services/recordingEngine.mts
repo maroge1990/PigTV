@@ -95,13 +95,8 @@ const continuations: Map<number, Continuation> = new Map();
 // Captures that are over but whose end could not be written (a database error), by schedule: tried again every tick.
 const unended: Map<number, { recordingId: number; opts: CaptureEnd }> = new Map();
 
-// The settings the last tick read, for callers that cannot wait for them (#12's clash list).
-let knownSettings: Settings | null = null;
-
 async function getSettings(): Promise<Settings> {
-    const { settings } = db;
-    knownSettings = await settings.get();
-    return knownSettings;
+    return db.settings.get();
 }
 
 /**
@@ -319,13 +314,13 @@ async function sharedRecordingKey(schedule: ScheduledRow, settings: Settings): P
  * #12 (D-42): choose a schedule over the ones it clashes with ("Record this one instead"). Only one that has not
  * started; a running recording is never stopped by a choice. -> the schedule as listed, or null (unknown or started).
  */
-function chooseScheduled(id: number, settings: Settings | null = null, { expectBeatenBy = null }: { expectBeatenBy?: unknown } = {}): ({ changed: true; beatenBy: number[] } | (Row & { changed?: never })) | null {
+function chooseScheduled(id: number, { expectBeatenBy = null }: { expectBeatenBy?: unknown } = {}): ({ changed: true; beatenBy: number[] } | (Row & { changed?: never })) | null {
     const row = scheduledDb.getById(id);
     if (!row || !['scheduled', 'waiting'].includes(row.status)) return null;
     // 1.18.0 (Codex fix check, medium): the winners the viewer was asked about. Checked here, with no await before the
     // choice is stored, so another device's change in between is never displaced unseen: { changed, beatenBy } instead.
     if (Array.isArray(expectBeatenBy)) {
-        const now = (listScheduled({ settings }).find(r => r.id === id)?.beatenBy || []).slice().sort((a, b) => a - b);
+        const now = (listScheduled().find(r => r.id === id)?.beatenBy || []).slice().sort((a, b) => a - b);
         const asked = [...new Set(expectBeatenBy)].sort((a, b) => a - b);
         if (now.length !== asked.length || now.some((v, i) => v !== asked[i])) return { changed: true, beatenBy: now };
     }
@@ -333,7 +328,7 @@ function chooseScheduled(id: number, settings: Settings | null = null, { expectB
     choiceEpoch++; // 0411: a start already under way re-checks that it still wins (startStillWanted)
     if (row.status === 'waiting' && String(row.error || '').startsWith(CLASH_PREFIX)) setScheduleStatus(id, 'scheduled', { error: null });
     console.log(`[Recordings] Schedule #${id} "${row.title}": chosen over its clashes`);
-    return listScheduled({ settings }).find(r => r.id === id) || null;
+    return listScheduled().find(r => r.id === id) || null;
 }
 
 function listScheduled({ includeRecent = false, settings = null }: { includeRecent?: boolean; settings?: Settings | null } = {}) {
@@ -341,7 +336,7 @@ function listScheduled({ includeRecent = false, settings = null }: { includeRece
     // #12 (C-M, additive): `conflictsWith` lists the schedules this one clashes with, when there are any.
     // #12 (D-42, additive): `beatenBy` lists those that win its clashes: this one waits for them (clashReason).
     const rows = scheduledDb.listUpcoming();
-    const known = settings || knownSettings || {};
+    const known = settings || db.settings.getSync();
     const found = clashOutcome(rows, known).conflicts;
     const beatenBy = holds(rows, known);
     const upcoming = rows.map((r): Clashing => found.has(r.id) || beatenBy.has(r.id)
@@ -363,7 +358,7 @@ function listScheduled({ includeRecent = false, settings = null }: { includeRece
  * stop at or before now is refused (stopping now is the Stop action's job). A rule's schedule keeps its `rule_id`.
  * Returns { row } (as listed) or { status, error }.
  */
-function editScheduled(id: number, { pre = null, post = null }: { pre?: number | null; post?: number | null } = {}, { now = Date.now(), settings = null }: { now?: number; settings?: Settings | null } = {}): Edited {
+function editScheduled(id: number, { pre = null, post = null }: { pre?: number | null; post?: number | null } = {}, { now = Date.now() }: { now?: number } = {}): Edited {
     const schedule = scheduledDb.getById(id);
     if (!schedule || !['scheduled', 'waiting', 'recording'].includes(schedule.status) || schedule.cancelling) {
         return { status: 404, error: 'No upcoming or running schedule with that id' };
@@ -381,7 +376,7 @@ function editScheduled(id: number, { pre = null, post = null }: { pre?: number |
     console.log(`[Recordings] Schedule #${id} "${schedule.title}": start early ${next.pre_buffer_min} min, finish late ${next.post_buffer_min} min`);
     const entry = active.get(id);
     if (schedule.status === 'recording' && entry && !entry.stopRequested) armHardStop(id, entry);
-    const row = listScheduled({ settings }).find(r => r.id === id) || withImage(scheduledDb.getById(id)!);
+    const row = listScheduled().find(r => r.id === id) || withImage(scheduledDb.getById(id)!);
     return { row };
 }
 
@@ -393,7 +388,7 @@ function editScheduled(id: number, { pre = null, post = null }: { pre?: number |
  * -> { row } as GET /scheduled lists it, or { status, error }: 400 a target scheduling would refuse, 404 unknown, 409
  * recording (never stopped by a move) or finished, or another schedule already has the target programme.
  */
-function moveScheduled(id: number, target: MoveTarget = {}, { settings = null }: { settings?: Settings | null } = {}): Edited {
+function moveScheduled(id: number, target: MoveTarget = {}): Edited {
     const sourceId = Number(target.sourceId);
     const programStart = Number(target.programStart), programEnd = Number(target.programEnd);
     if (!Number.isInteger(sourceId) || sourceId <= 0 || !target.channelItemId || typeof target.channelItemId !== 'string'
@@ -445,11 +440,11 @@ function moveScheduled(id: number, target: MoveTarget = {}, { settings = null }:
         return { from: row, to: scheduledDb.getById(id) };
     })();
     if (result.error) return result;
-    if (result.same) return { row: listScheduled({ settings }).find(r => r.id === id) || withImage(result.same) };
+    if (result.same) return { row: listScheduled().find(r => r.id === id) || withImage(result.same) };
     coordinator.clearPrompt(id); // a viewer asked for the old channel's connection is asked no more
     choiceEpoch++; // a start under way re-checks (startStillWanted: the row no longer names its channel)
     console.log(`[Recordings] Schedule #${id} "${result.to!.title}" moved from ${result.from!.channel_name || '?'} to ${result.to!.channel_name || '?'}`);
-    return { row: listScheduled({ settings }).find(r => r.id === id) || withImage(result.to!) };
+    return { row: listScheduled().find(r => r.id === id) || withImage(result.to!) };
 }
 
 /**
@@ -791,7 +786,7 @@ function startStillWanted(schedule: ScheduledRow, owner: StartOwner): boolean {
     // 0411 (0410 Codex round 1, high): someone chose another schedule while this one was starting: go on only if it
     // still wins (waiting again otherwise, with the winner named).
     if (owner.epoch !== undefined && owner.epoch !== choiceEpoch) {
-        const winner = holderOf(schedule.id, knownSettings || {});
+        const winner = holderOf(schedule.id, db.settings.getSync());
         if (winner) {
             console.log(`[Recordings] Schedule #${schedule.id}: another schedule was chosen while it started; waiting`);
             waitForSlot(schedule, clashReason(winner), winner.id);
@@ -854,7 +849,7 @@ function waitForSlot(schedule: ScheduledRow, reason = SLOT_REASON, winnerId: num
 }
 /** Can appdata take a recording now (its folders too, tried before any feed is opened)? If not, the schedule waits and is asked again each tick (told once). */
 function appdataReady(schedule: ScheduledRow, settings: Settings): boolean {
-    const minFreeGB = Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10;
+    const minFreeGB = folderHealth.minFreeGBOf(settings);
     try { fs.mkdirSync(segments.workRoot(), { recursive: true }); } catch (e) { /* reported by the check */ }
     const check = checkRecordingsFolder(segments.workRoot(), minFreeGB);
     const folderProblem = check.ok ? segments.folderProblem() : null;
@@ -933,7 +928,7 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
     // the connection is theirs, so this recording waits for the next tick instead.
     if (!startStillWanted(schedule, owner)) return false;
     if (!appdataReady(schedule, settings)) return false;
-    const minFreeGB = Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10;
+    const minFreeGB = folderHealth.minFreeGBOf(settings);
     try {
         const root = await getRecordingsRoot();
         const share = await checkRecordingsFolderAsync(root, minFreeGB); // #8
@@ -1409,7 +1404,7 @@ async function enforceFreeSpaceDuringRecording(): Promise<void> {
     if (active.size === 0 && continuations.size === 0) return;
 
     const settings = await getSettings();
-    const minFreeGB = Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10;
+    const minFreeGB = folderHealth.minFreeGBOf(settings);
     if (minFreeGB <= 0) return;
 
     // R3: segmented recordings fill appdata, not the share (so a share that is down changes nothing here).
@@ -1469,11 +1464,10 @@ function followEvent(scheduleId: number, now = Date.now(), { store = null, catal
         const s = scheduledDb.getById(scheduleId);
         if (!s || s.status !== 'recording') return false;
         const current = Number.isFinite(s.event_stop) ? s.event_stop : null;
-        // #358 (Codex high): Settings' Finish late, the safety net for a game whose end the scores can't tell (the last
-        // tick's settings; the defaults before the first)
-        const known = knownSettings && Number.isInteger(knownSettings.defaultPostBufferMin) ? knownSettings
-            : db.getDefaultSettings();
-        const next = recordingGuideEnd.eventStop(s, { now, store, catalog, safetyPostMin: known.defaultPostBufferMin });
+        // #358 (Codex high): Settings' Finish late, the safety net for a game whose end the scores can't tell : a
+        // saved value that is not a whole number is the default
+        const saved = db.settings.getSync().defaultPostBufferMin;
+        const next = recordingGuideEnd.eventStop(s, { now, store, catalog, safetyPostMin: Number.isInteger(saved) ? saved : db.getDefaultSettings().defaultPostBufferMin });
         if (next === current) return false;
         getDb().prepare('UPDATE scheduled_recordings SET event_stop = ? WHERE id = ?').run(next, s.id);
         if (current === null) console.log(`[Recordings] Schedule #${s.id} "${s.title}": its event is still on (or its end is not known yet); recording past the guide end, until ${new Date(next!).toISOString()}`);
@@ -1694,12 +1688,9 @@ function init({ ffmpegPath, ffprobePath }: { ffmpegPath?: string | null | undefi
     initSchema();
     segments.configure({
         recordingsRoot: getRecordingsRoot,
-        minFreeGB: async () => { const s = await getSettings(); return Number.isFinite(s.minFreeSpaceGB) ? s.minFreeSpaceGB : 10; }
+        minFreeGB: async () => folderHealth.minFreeGBOf(await getSettings())
     });
 
-    // #358 (Codex sign-off, high): the saved settings before start-up decides anything (a resumed capture's safety net
-    // past the guide end is Settings' Finish late, not the built-in default)
-    try { knownSettings = db.settings.getSync(); } catch (e) { /* the tick reads them */ }
     const reconciled = Promise.all([reconcileOnStartup(), reconcileJobsOnStartup()])
         .catch((err: Error) => console.warn('[Recordings] Start-up clean-up failed:', err.message)); // never an unhandled rejection
 

@@ -25,11 +25,13 @@ let folderHealthTimer: NodeJS.Timeout | null = null;
 let folderHealthState: string | null = null; // 'ok' | 'problem:<type>' | null (never checked yet)
 let folderHealth: FolderHealth = { ok: true, problem: null, freeBytes: null, totalBytes: null, root: null, checkedAt: null };
 
-/** `getSettings` is the engine's own read (it also keeps the last settings for the engine). */
+/** The free space (GB) a recordings folder must have; a saved value that is not a number is the default. */
+const minFreeGBOf = (settings: Settings): number => (Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10);
+
 async function checkFolderHealthNow(getSettings: GetSettings): Promise<FolderHealth> {
     const settings = await getSettings();
     const root = settings.recordingsPath || '/app/recordings';
-    const minFreeGB = Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10;
+    const minFreeGB = minFreeGBOf(settings);
     const result = await checkRecordingsFolderAsync(root, minFreeGB); // #8
     const state = result.ok ? 'ok' : `problem:${result.problem}`;
 
@@ -65,5 +67,5 @@ function stop(): void {
 }
 
 export {
-    checkFolderHealthNow as check, getFolderHealth as get, start, stop
+    minFreeGBOf, checkFolderHealthNow as check, getFolderHealth as get, start, stop
 };

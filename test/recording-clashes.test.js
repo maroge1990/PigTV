@@ -422,7 +422,7 @@ test('D-42: choosing the other one makes it win; a running recording is never st
     const later = schedule('pos_2', 'fl', { startIn: -1000 });
     await engine.tick();
     assert.equal(statusOf(later), 'waiting');
-    const chosen = engine.chooseScheduled(later.id, await db.settings.get());
+    const chosen = engine.chooseScheduled(later.id);
     assert.equal(chosen.beatenBy, undefined);
     assert.equal(chosen.status, 'scheduled', 'no longer waiting on the clash');
     await until(() => recordings.listBySchedule(later.id)[0]?.status === 'recording', 'the chosen one records');
@@ -430,7 +430,7 @@ test('D-42: choosing the other one makes it win; a running recording is never st
     assert.equal(scheduled.getById(first.id).error, `Clashes with “${later.title}”, which is recording.`);
     assert.equal(engine.chooseScheduled(later.id), null, 'a started recording cannot be chosen');
     // choosing the waiting one back does not stop the one recording
-    engine.chooseScheduled(first.id, await db.settings.get());
+    engine.chooseScheduled(first.id);
     await engine.tick();
     assert.equal(recordings.listBySchedule(later.id)[0]?.status, 'recording');
     assert.equal(statusOf(first), 'waiting');
