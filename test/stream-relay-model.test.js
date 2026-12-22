@@ -2,9 +2,9 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #41: a model-based test of the relay (services/streamRelay.mts). Seeded random sequences of the events a relay meets
 // (a leg writes, is lost, goes quiet; a start succeeds, fails or never yields a playlist; the standby is due, ready,
@@ -21,10 +21,7 @@ const { EventEmitter } = require('node:events');
 //   I5  no relay timer is left once the play has ended, and nothing is started after it
 // A failure prints the seed and the event sequence. Fixed seeds always; a few random ones too unless CI is set
 // (PIGTV_MODEL_SEED=<n> runs one seed alone).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-relay-model-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('relay-model');
 process.chdir(sandbox);
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const load = p => require(path.join(sandbox, 'server', p));
@@ -43,9 +40,7 @@ after(async () => {
     Object.assign(global, realTimers);
     try { await relay.closeAll(); } catch { /* model over */ }
     try { load('db/sqlite').getDb().close(); } catch { /* never opened */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 // ---- a seeded PRNG ------------------------------------------------------------------------------------------------

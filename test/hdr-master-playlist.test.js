@@ -1,9 +1,8 @@
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // An HDR channel (Sky Sports Main Event UHD, HDR10) never switched the Apple TV into HDR, in
 // either player. A capture showed the copy path is not the fault: the fMP4 init segment keeps
@@ -12,9 +11,7 @@ const path = require('node:path');
 // players treat as SDR. So an HDR copy session is now fronted by master.m3u8.
 //
 // Sandbox copy of the server, as in hls-finite-source.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-hdr-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('hdr');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -24,9 +21,7 @@ const transcodeSession = load('services/transcodeSession.mts');
 const db = load('db');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // The stream fields ffprobe reported for the real capture (pos_31, 23 Sept 2026).

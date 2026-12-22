@@ -7,6 +7,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const { spawnSync, spawn } = require('node:child_process');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // A source that ends (a file served from the start) is read by ffmpeg at full speed. An HLS
 // session keeps only a few minutes of segments, so ffmpeg races half an hour ahead of the player
@@ -15,9 +16,7 @@ const { spawnSync, spawn } = require('node:child_process');
 //
 // Copy the server so its relative data paths never touch real data (same approach as
 // resolve-timing.test.js; a junction so it works on Windows without admin rights).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-finite-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('finite');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -28,9 +27,7 @@ const db = load('db');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-finite-run-'));
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
     try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
 });
 

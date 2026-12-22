@@ -3,16 +3,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0191, from the 3 Oct channel diagnosis (Fox Footy and 7mate on Strong8K):
 //  - a live session whose timestamps loop after ffmpeg reconnected in place is ended as
 //    lost ('timestamps'), so the relay restarts it cleanly or the player re-resolves;
 //  - a live session whose picture carries almost no data is marked blank (logged, the
 //    channel quarantined on that provider, its health row failed with reason 'blank').
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-reconnect-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('reconnect');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const ts = load('services/transcodeSession.mts');
@@ -24,9 +22,7 @@ const routing = load('services/providerRouting.mts');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-reconnect-run-'));
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
     try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* left to the OS */ }
 });
 

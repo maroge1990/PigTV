@@ -2,8 +2,8 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0113: a session whose ffmpeg cannot open the provider's stream fails fast, says why
 // in words a viewer can use, and is retried once when the provider refused the first
@@ -16,9 +16,7 @@ const path = require('node:path');
 //
 // Sandbox copy of the server, and ffmpeg played by node running a one-line script, as
 // in session-hardening.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-startfail-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('startfail');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -28,9 +26,7 @@ const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
 const db = load('db');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const URL_ = 'http://provider.invalid/live/u/p/441372.ts';

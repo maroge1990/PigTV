@@ -2,18 +2,16 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // PB1 (22 Oct review, 0230): a session stopped or cleaned up while its start awaits (the folder,
 // the shared-ingest subscription) must never spawn ffmpeg afterwards, and a subscription that
 // arrives late is given straight back. The real TranscodeSession; ffmpeg is a script that logs its
 // start and waits; the ingest's subscribe() is replaced by a deferred promise the test settles.
 // On 0229 the late subscription spawned ffmpeg after cleanup (status 'running', nothing could stop it).
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-session-cancel-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('session-cancel');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const { TranscodeSession } = load('services/transcodeSession.mts');
@@ -45,9 +43,7 @@ afterEach(async () => {
 });
 after(() => {
     console.log = realLog; console.warn = realWarn;
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 function deferSubscribe() {

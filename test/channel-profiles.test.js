@@ -1,18 +1,15 @@
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0114 (roadmap S1.1): a channel's probe analysis is kept in SQLite, so a repeat play
 // skips ffprobe (3.3-4.7 s of every cold start in Mark's build-0109 log) instead of
 // probing again once the 5-minute in-memory cache has expired.
 //
 // Sandbox copy of the server (its own data/content.db), as in resolve-timing.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-profiles-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('profiles');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -30,9 +27,7 @@ const transcodeSession = load('services/transcodeSession.mts');
 const { getDb } = load('db/sqlite');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const SETTINGS = { userAgentPreset: 'chrome', ffmpegPath: 'ffmpeg' };

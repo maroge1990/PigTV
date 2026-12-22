@@ -1,17 +1,14 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #350: a session ended by a stall or a timestamp loop left the session registry before ffmpeg had exited, so the
 // coordinator stopped counting a provider connection that was still open (one-connection providers: a second stream
 // admitted beside it). Every ending now leaves the registry only after the one shared teardown has awaited ffmpeg's exit,
 // and once a teardown has started ffmpeg's late stderr no longer starts a timestamp-loop ending of its own.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-teardown-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('teardown');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const ts = load('services/transcodeSession.mts');
@@ -20,9 +17,7 @@ const sqlite = load('db/sqlite');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 const RECONNECT = '[http @ 0x1] Will reconnect at 90799524 in 0 second(s), error=Input/output error.';

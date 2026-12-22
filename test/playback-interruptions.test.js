@@ -1,15 +1,12 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0188: streams lost mid-play are counted, with how long they took to come back: the baseline
 // any change to recovery is judged against (Status -> Interruptions).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-interruptions-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('interruptions');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
@@ -17,9 +14,7 @@ const ix = load('services/playbackInterruptions.mts');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 const MIN = 60000;

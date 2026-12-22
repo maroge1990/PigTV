@@ -1,18 +1,15 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Real proxy router in front of a local "provider" serving an HLS manifest.
 // Copy the server so its relative data paths never touch real data (same
 // approach as access.test.js; a junction so it works on Windows without admin).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-hlsproxy-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('hlsproxy');
 process.chdir(sandbox);
 
 const MANIFEST = [
@@ -49,9 +46,7 @@ before(async () => {
 
 after(() => {
     for (const s of [upstream, proxy]) { s?.closeAllConnections?.(); s?.close(); }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 async function fetchManifest(query = '') {

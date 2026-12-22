@@ -4,19 +4,16 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Copy the server so its relative data paths never touch real data (same
 // approach as hls-timestamp-skew.test.js; a junction so it works on Windows without admin).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-copydts-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('copydts');
 process.chdir(sandbox);
 const transcodeSession = require(path.join(sandbox, 'server/services/transcodeSession.mts'));
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const URL_ = 'http://provider.invalid/live/u/p/1.ts';

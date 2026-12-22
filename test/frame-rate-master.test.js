@@ -1,9 +1,8 @@
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0115 (roadmap S1.2): every session whose probe gives a usable frame rate is handed out
 // through a master playlist carrying FRAME-RATE and VIDEO-RANGE. Apple TV's Match Frame
@@ -12,9 +11,7 @@ const path = require('node:path');
 // channel (the provider's 25 fps H.264 ones included) played at the TV's 60 Hz.
 //
 // Sandbox copy of the server, as in hdr-master-playlist.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-fpsmaster-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('fpsmaster');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -24,9 +21,7 @@ const transcodeSession = load('services/transcodeSession.mts');
 const db = load('db');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // ffprobe's fields for the real captures of 7 Mate Melbourne / 7 Flix Sydney (pos_1165,

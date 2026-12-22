@@ -1,21 +1,16 @@
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Ending a playback session (DELETE /api/transcode/:id, and DELETE /api/playback/:id
 // which the Apple client sends) is for the account that started it, a device paired
 // to that account, or an admin. Another viewer's request is refused and the session
 // keeps running. An id that names no session still answers success, as before.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-session-owner-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'),
-    process.platform === 'win32' ? 'junction' : 'dir');
-const cwd = process.cwd();
+const sandbox = serverSandbox('session-owner');
 process.chdir(sandbox); // the session cache folder is relative to the working directory
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const load = p => require(path.join(sandbox, 'server', p));
@@ -58,8 +53,7 @@ after(async () => {
         await new Promise(resolve => server.close(resolve));
     }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(cwd);
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // A session as the playback path registers it: owner key in its options, never started.

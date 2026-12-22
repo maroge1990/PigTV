@@ -1,9 +1,9 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #240 end to end, with no rig: the fake provider's real MPEG-TS (scripts/fake-provider.js) through a real
 // TranscodeSession and the real ffmpeg, once per analysis window. A profiled start (short window) must give
@@ -11,10 +11,7 @@ const { spawnSync } = require('node:child_process');
 // Each start reads a channel nobody else is reading, so its generator starts afresh (on a key frame, as a
 // new provider connection does). The kept samples' bench is docs/evidence/2026-11-17-start-speed.
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0 && spawnSync('ffprobe', ['-version']).status === 0;
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-window-start-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('window-start');
 process.chdir(sandbox);
 const transcodeSession = require(path.join(sandbox, 'server', 'services/transcodeSession.mts'));
 const { createFakeProvider } = require('../scripts/fake-provider');
@@ -29,9 +26,7 @@ before(async () => {
 });
 after(async () => {
     if (fake) await fake.close();
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 async function quietly(fn) {

@@ -3,16 +3,13 @@ const replaceExports = (mod, fakes) => { for (const [name, value] of Object.entr
 const { test, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0189: in-stream recovery and the hot standby (blueprint.md §3; history in docs/archive/STANDBY-BRIEF-2026-10-02.md), with stand-in sessions:
 // folders of files instead of ffmpeg. The real thing is exercised by scripts/relay-rig.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-relay-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('relay');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const sessions = load('services/transcodeSession.mts');
@@ -34,9 +31,7 @@ after(async () => {
     replaceExports(routing, { plan: real.plan, noteFailure: real.noteFailure, watchSession: real.watch });
     replaceExport(strategy, 'resolve', real.resolve);
     try { load('db/sqlite').getDb().close(); } catch { /* never opened */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 let n = 0;

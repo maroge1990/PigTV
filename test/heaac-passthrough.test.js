@@ -2,8 +2,8 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0116: HE-AAC is copied, not re-encoded, for a client that says it can decode it
 // (capability `heaac`). Chrome cannot (see streamProbe's HE-AAC note), so it stays
@@ -15,9 +15,7 @@ const path = require('node:path');
 // audio re-encoded to AAC-LC and goes out as MPEG-TS.
 //
 // Sandbox copy of the server, as in audio-encode.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-heaac-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('heaac');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -28,9 +26,7 @@ const { TranscodeSession } = transcodeSession;
 const db = load('db');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // ffprobe's fields for pos_1165 (7 Mate Melbourne).

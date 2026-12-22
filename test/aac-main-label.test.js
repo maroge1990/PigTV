@@ -2,9 +2,9 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0302 (FR-9): Strong8K's FOX affiliates label their HE-AAC "AAC Main" in every ADTS header
 // (captured 28 Oct, FOX [Birmingham] 1080p: fff118805407fc = profile 0, 24 kHz, 2 ch). A copy
@@ -13,9 +13,7 @@ const { Readable } = require('node:stream');
 // and no client is sent a copy of anything but an AAC-LC label.
 //
 // Sandbox copy of the server, as in heaac-passthrough.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-aacmain-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('aacmain');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -26,9 +24,7 @@ const { TranscodeSession } = transcodeSession;
 const db = load('db');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const FOX_ADTS = Buffer.from('fff118805407fc', 'hex');           // the captured header: AAC Main

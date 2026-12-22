@@ -1,9 +1,9 @@
 const { test, after, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #3 with real ffmpeg: a viewer joining a running shared feed part-way through a group of pictures.
 // Its copy session (fMP4, -c copy) copies audio from the first packet and video from the first key
@@ -11,9 +11,7 @@ const { spawnSync } = require('node:child_process');
 // for the whole play on AVPlayer (production, 12 Nov: audio 0.000 s, video 1.149 s). Joined at the
 // newest key frame (behind a copy of the PAT and PMT), the first segment's audio and video start together.
 // Sandbox copy of the server (the session writes its folder relative to the working directory).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-joinsync-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('joinsync');
 process.chdir(sandbox);
 const transcodeSession = require(path.join(sandbox, 'server/services/transcodeSession.mts'));
 const ingest = require(path.join(sandbox, 'server/services/ingest.mts'));
@@ -22,9 +20,7 @@ const { drivenServer, copySessionArgs, runFed, firstSegmentStarts } = require('.
 
 after(() => {
     ingest.closeAll('test over');
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const haveFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;

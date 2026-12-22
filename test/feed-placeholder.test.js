@@ -1,12 +1,12 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #332: the provider's placeholder. When a provider has nothing on a stream it sends one still picture at ~193 kbps,
 // closes within about a second, and sends it again on every reconnect, so the shared ingest went back to live each
@@ -14,10 +14,7 @@ const jwt = require('jsonwebtoken');
 // against a fake provider over local HTTP (never a real one): a feed whose connections keep ending after a short
 // low-rate burst ends as `placeholder`, quarantined 3 min for the channel only; a viewer gets C-B's "This channel is
 // not available right now" or the next candidate; a real low-bitrate feed is never taken for one.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-placeholder-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('placeholder');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -191,9 +188,7 @@ after(() => {
     server?.closeAllConnections?.(); server?.close();
     provider?.closeAllConnections?.(); provider?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 function captureLog() {
