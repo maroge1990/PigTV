@@ -150,8 +150,8 @@ test('the logo cache is data/logos (routes/logo.mts takes its root from appRoot.
     assertNotUnderMoved(seen);
 });
 
-test('the recordings work root stays data/recordings-work when recordingSegments.mts moves', () => {
-    const segments = loadMoved('services/recordingSegments.mts');
+test('the recordings work root stays data/recordings-work when recordingEpochs.mts moves', () => {
+    const segments = loadMoved('services/recordingEpochs.mts');
     assert.equal(segments.workRoot(), path.join(DATA, 'recordings-work'));
     assert.equal(segments.workDirFor(7), path.join(DATA, 'recordings-work', 'rec-7'));
 });
