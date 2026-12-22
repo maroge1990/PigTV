@@ -4,3 +4,9 @@ ITEM[('AppPresenter','View')]='PigKit'
 for n in('WatchAsk','WatchAskCard','WatchAskPopUp'): ITEM[('PigPopUp',n)]='RecordingsUI'
 CUTS|={('AppModel','LibraryView'),('ChannelArtwork','GuidePerf'),('PigLogoContrast','SportCardTint'),('PageWords','SportFrontText'),('RecordingSides','FixtureText'),
 ('AppModel','GuideFixtures'),('BrowseModel','GuideFixtures'),('BrowseModel','GuidePerf'),('SportHomeRules','RecordedRules')}
+CUTS|={('SportHomePage','View')}
+FILE.update({'PlayerButtons':'PlayerUI','PadPlayerModel':'PlayerUI'})
+ITEM_K={('PigPopUp','View','watchAskPopUp'):'RecordingsUI'}  # (file, first member) -> target for one extension among several of a type
+FILE.update({'BrowseStores':'PigState','SportFollowSettingsModel':'PigState'})
+ITEM.update({('StreamInfo','PlaybackModel'):'PlayerUI',('PagePlaceholders','GuideGridPlaceholder'):'GuideUI',('PagePlaceholders','RecordingsPlaceholder'):'RecordingsUI',
+('PlayerTVModel','PlayerQualityList'):'PlayerUI',('LibrarySearch','LibrarySearchFollow'):'SearchUI',('ChannelQuality','PhoneChannelTap'):'SportCore',('ChannelQuality','ChannelGrouping'):'SportCore'})

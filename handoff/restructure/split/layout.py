@@ -57,7 +57,8 @@ def lab(i): o=items[i]; return ('ext:' if o['kind']=='extension' else '')+o['ful
 def solve():
     t=[]
     for o in items:
-        x=ITEM.get((o['file'],o['name'])) or FILE.get(o['file'])
+        ms=set(re.findall(r'\b(?:func|var|let)\s+(\w+)',o['s']))
+        x=next((v for (f,n,m),v in ITEM_K.items() if f==o['file'] and n==o['name'] and m in ms),None) or ITEM.get((o['file'],o['name'])) or FILE.get(o['file'])
         if not x:
             x=N.target(o['file']); x=MAP.get(x,x)
         t.append(x)
