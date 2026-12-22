@@ -1,4 +1,4 @@
-From 7d1a4093e745629379bdcdaa909988e5fb482d38 Mon Sep 17 00:00:00 2001
+From 29c228e66d173de84b14149310239290c4d74e47 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:42:23 +0000
 Subject: [PATCH] tools: a lighter level for a fix-only TestFlight
@@ -13,15 +13,15 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
 ---
  AGENTS.md                       |   4 +-
- Tools/mac-gate.sh               |  81 +++--
+ Tools/mac-gate.sh               |  84 +++--
  Tools/release-evidence.py       |   6 +-
  Tools/test-areas.json           | 550 ++++++++++++++++++++++++++++++++
- Tools/test-impact.py            | 314 ++++++++++++++++--
+ Tools/test-impact.py            | 329 +++++++++++++++++--
  Tools/test.sh                   |  52 ++-
- Tools/test_impact_test.py       | 263 +++++++++++++++
- Tools/test_release_gate_test.sh |  88 ++++-
+ Tools/test_impact_test.py       | 264 +++++++++++++++
+ Tools/test_release_gate_test.sh |  92 +++++-
  Tools/testflight.sh             |   9 +-
- 9 files changed, 1289 insertions(+), 78 deletions(-)
+ 9 files changed, 1312 insertions(+), 78 deletions(-)
  create mode 100644 Tools/test-areas.json
 
 diff --git a/AGENTS.md b/AGENTS.md
@@ -47,7 +47,7 @@ index 183df353..6425a7eb 100644
  2. A commit that changes app code runs `sh Tools/bump-build.sh` (`CURRENT_PROJECT_VERSION`, both app targets) and its
     subject starts with the build number (`63: what changed`); Settings → Version identifies the installed copy.
 diff --git a/Tools/mac-gate.sh b/Tools/mac-gate.sh
-index 79475156..fbbe018d 100644
+index 79475156..de0e37e3 100644
 --- a/Tools/mac-gate.sh
 +++ b/Tools/mac-gate.sh
 @@ -1,7 +1,7 @@
@@ -99,21 +99,24 @@ index 79475156..fbbe018d 100644
  if [ "$MODE" = worktree ]; then WHAT="worktree (dirty)"; else WHAT="$(git rev-parse --short "$SHA")"; fi
  [ "$TIER" = record ] && [ "$MODE" = worktree ] && { echo "mac-gate: record maps a commit: commit first (no --worktree)" >&2; exit 2; }
  # changed: the selection, made here where the git history is; the state of the last commit run lets this one resume.
-@@ -85,6 +91,29 @@ if [ "$TIER" = changed ] && [ -z "$ONLY" ]; then
+@@ -85,6 +91,32 @@ if [ "$TIER" = changed ] && [ -z "$ONLY" ]; then
      [ $SEL_OK = 1 ] && [ -s "$SELDIR/select.env" ] && SEL_ENV="$(tr '\n' ' ' < "$SELDIR/select.env")"
      printf '%s\n' "$SEL_TEXT"
  fi
 +if [ "$TIER" = light ]; then
 +    no() { echo "mac-gate: no light run: $1. Run: sh Tools/mac-gate.sh release" >&2; exit 2; }
-+    # Every configuration's version, however its line is spaced or written; what is not a plain number is refused below.
-+    versions() { git show "$1:PigTV.xcodeproj/project.pbxproj" | sed -n 's/.*MARKETING_VERSION[^=]*=[[:space:]]*//p' | sed 's/;[[:space:]]*$//'; }
++    # Every configuration's version. Only the one way Xcode writes the line is read, so a line with the setting's name written
++    # any other way (split, quoted, with a condition) is refused below.
++    versions() { git show "$1:PigTV.xcodeproj/project.pbxproj" | sed -n 's/^[[:space:]]*MARKETING_VERSION = \([0-9.]*\);$/\1/p'; }
++    named() { git show "$1:PigTV.xcodeproj/project.pbxproj" | grep -o MARKETING_VERSION | grep -c .; }
 +    version() { versions "$1" | sort -u; }
 +    FULLRUN="$(mac "cat ~/pigtv-build/last-full 2>/dev/null")"; BASE="${FULLRUN%% *}"
 +    [ -n "$BASE" ] || no "the last full run did not pass, or there was none"
 +    git merge-base --is-ancestor "$BASE" "$SHA" 2>/dev/null || no "the last full run's commit ($BASE) is not before this one"
 +    NOW="$(version "$SHA")"; WAS="$(version "$BASE")"
 +    printf '%s\n' "$NOW" | grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.[1-9][0-9]*' && [ "$(printf '%s\n' "$NOW" | grep -c .)" = 1 ] \
-+        || no "version $NOW is not a fix-only version"
++        || no "version $(echo $NOW) is not a fix-only version"
++    [ "$(versions "$SHA" | grep -c .)" = "$(named "$SHA")" ] || no "a configuration's version is written in a way it cannot read"
 +    [ "$(versions "$SHA" | grep -c .)" = "$(versions "$BASE" | grep -c .)" ] || no "a configuration has lost or gained its version"
 +    [ "${NOW%.*}" = "${WAS%.*}" ] || no "version $NOW is not a fix on top of $WAS, the last fully tested one"
 +    SELDIR="$(mktemp -d "${TMPDIR:-/tmp}/pigtv-select.XXXXXX")" || { echo "mac-gate: no temporary folder" >&2; exit 1; }
@@ -129,7 +132,7 @@ index 79475156..fbbe018d 100644
  [ -n "$ONLY" ] && TIER="$TIER+only"
  mkdir -p .gate-logs
  LOG=".gate-logs/$(date -u +%Y%m%dT%H%M%SZ)-$REPO-${TIER%%+*}.log"
-@@ -100,10 +129,16 @@ if ! mac "mkdir -p $B && mkdir $B/gate.lock 2>/dev/null && echo \"$REPO \$(date
+@@ -100,10 +132,16 @@ if ! mac "mkdir -p $B && mkdir $B/gate.lock 2>/dev/null && echo \"$REPO \$(date
      fi
      exit 4
  fi
@@ -148,7 +151,7 @@ index 79475156..fbbe018d 100644
  KEEP_BUILD=0
  cleanup() {
      # the build folders and DerivedData this run made, the simulators, then the lock; build/ stays when it holds a perf
-@@ -139,25 +174,30 @@ cd "$REPO_G/src" || exit 1
+@@ -139,25 +177,30 @@ cd "$REPO_G/src" || exit 1
  if [ -n "$SHOTS_G" ]; then rm -rf "$SHOTS_G"; mkdir -p "$SHOTS_G"; export TEST_RUNNER_PIGTV_SCREENSHOT_DIR="$SHOTS_G"; fi
  [ -n "$DEST_G" ] && export PIGTV_TEST_DESTINATION="$DEST_G"
  RC=0
@@ -184,7 +187,7 @@ index 79475156..fbbe018d 100644
      export PYTHONDONTWRITEBYTECODE=1
  fi
  if [ -n "$ONLY" ]; then
-@@ -183,18 +223,19 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None)
+@@ -183,18 +226,19 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None)
  else
      sh Tools/test.sh "$T" || RC=1
  fi
@@ -208,7 +211,7 @@ index 79475156..fbbe018d 100644
      fi
  fi
  [ $RC = 0 ] && echo "GATE-RESULT PASS" || echo "GATE-RESULT FAIL"
-@@ -270,14 +311,14 @@ fi
+@@ -270,14 +314,14 @@ fi
  # #444: a failed changed run's result bundles (the timed steps, the screenshots at the failure) outlive the cleanup, on the
  # Mac: ~/pigtv-build/failed-results/<log's name>/. The two newest runs are kept. Before, a random failure left no evidence.
  FAILED_NOTE=""
@@ -821,7 +824,7 @@ index 00000000..e1153c88
 + }
 +}
 diff --git a/Tools/test-impact.py b/Tools/test-impact.py
-index 35ff59fa..30282c2a 100644
+index 35ff59fa..0c1c2dd5 100644
 --- a/Tools/test-impact.py
 +++ b/Tools/test-impact.py
 @@ -4,6 +4,8 @@
@@ -897,20 +900,29 @@ index 35ff59fa..30282c2a 100644
          if name.endswith(".swift"):
              with open(os.path.join(folder, name), encoding="utf-8") as f:
                  yield name, f.read()
-@@ -156,12 +170,23 @@ def ui_suites(root=ROOT, rev=None):
+@@ -156,12 +170,32 @@ def ui_suites(root=ROOT, rev=None):
      return out
  
  
 -def plan_skipped_suites(suites, rev=None, root=ROOT):
-+def unread_declarations(name, text):
-+    """What a UI test file declares that `ui_suites` cannot place: a class it does not take for a suite (another parent, or a
-+    declaration over two lines), or more tests for a suite of another file. The next tests would count for the wrong suite."""
-+    if not name.endswith("UITests.swift"):
-+        return []  # a shared helper: a change there runs every suite
-+    code = re.sub(r"//.*", "", text)
-+    read = set(re.findall(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b", "\n".join(l for l in code.splitlines() if re.search(r"\bclass\s+\w+\s*:\s*XCTestCase\b", l))))
-+    declared = re.findall(r"\bclass\s+(?!(?:func|var|let|subscript)\b)`?(\w+)", code) + re.findall(r"\bextension\s+`?([\w.]+)", code)
-+    return sorted(set(declared) - read) or ([] if read else ["no suite"])
++SUITE_LINE = r"\bclass\s+(\w+)\s*:\s*XCTestCase\b"
++
++
++def unread_suites(sources):
++    """The UI test files, of (name, text), that declare something `ui_suites` cannot place: a class it does not take for a suite
++    (another parent, or a declaration over two lines), more tests for a suite of another file, or a name declared twice (one
++    per platform, say), of which it keeps one."""
++    found, out = {}, set()
++    for name, text in sources:
++        code = re.sub(r"//.*", "", text)
++        suites = [m for line in code.splitlines() for m in re.findall(SUITE_LINE, line)]
++        for s in suites:
++            found.setdefault(s, []).append(name)
++        if name.endswith("UITests.swift"):  # another file is a shared helper: a change there runs every suite
++            classes = re.findall(r"\bclass\s+(?!(?:func|var|let|subscript)\b)`?\w", code)
++            if not suites or len(classes) != len(suites) or set(re.findall(r"\bextension\s+`?([\w.]+)", code)) - set(suites):
++                out.add(name)
++    return sorted(out.union(*(names for names in found.values() if len(names) > 1)))
 +
 +
 +def plan_skipped_suites(suites, rev=None, root=ROOT, plans=None):
@@ -923,7 +935,7 @@ index 35ff59fa..30282c2a 100644
          try:
              if rev:
                  data = json.loads(git("show", "%s:%s" % (rev, plan_file)))
-@@ -275,6 +300,8 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
+@@ -275,6 +309,8 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
              return full("fixture %s changed (UI suites read fixtures through shared helpers)" % os.path.basename(f))
          if any(re.search(r, f) for r in IGNORED):
              continue
@@ -932,7 +944,7 @@ index 35ff59fa..30282c2a 100644
          if re.match(r"^PigTV/.*\.swift$", f):
              if f in known_here:
                  for s, files in pm["suites"].items():
-@@ -295,7 +322,7 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
+@@ -295,7 +331,7 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
          elif pm["suites"][s] is None:
              why.setdefault(s, []).append("(its recording failed)")
      run = sorted(why)
@@ -941,7 +953,7 @@ index 35ff59fa..30282c2a 100644
              "run": run, "why": why}
  
  
-@@ -326,12 +353,175 @@ def _resume(entry, p, allp, since, mapping, suites, last):
+@@ -326,12 +362,175 @@ def _resume(entry, p, allp, since, mapping, suites, last):
      entry["mode"] = "selected" if keep else "none"
  
  
@@ -1121,7 +1133,7 @@ index 35ff59fa..30282c2a 100644
  
  
  def project_ok(base, worktree, head="HEAD"):
-@@ -341,13 +531,13 @@ def project_ok(base, worktree, head="HEAD"):
+@@ -341,13 +540,13 @@ def project_ok(base, worktree, head="HEAD"):
      return project_change_is_harmless(d)
  
  
@@ -1137,7 +1149,7 @@ index 35ff59fa..30282c2a 100644
          if not project_ok(state["commit"], worktree, head):
              since = None
          return state, since, False
-@@ -365,24 +555,56 @@ def cmd_select(a):
+@@ -365,24 +564,62 @@ def cmd_select(a):
          suites = ui_suites(rev=rev)
      except subprocess.CalledProcessError:
          sys.exit("select: cannot read the UI tests at %s" % head)
@@ -1155,9 +1167,15 @@ index 35ff59fa..30282c2a 100644
 +    excluded = plan_skipped_suites(suites, rev, plans={p: PLATFORM_PLAN["tvos"] for p in PLATFORMS} if a.light else None)
 +    never = never_suites(rev)
 +    # A suite that is not found is judged by nothing, whatever changed: every suite runs until it is written as the others are.
-+    unread = ["PigTVUITests/%s.unknown" % n for n, text in _ui_sources(ROOT, rev) if unread_declarations(n, text)]
-+    # The light level runs no screenshot or speed suite, so a change to one needs the full run.
-+    apart = set(v["file"] for s, v in suites.items() if s in (NEVER if never is None else never)) if a.light else set()
++    unread = ["PigTVUITests/%s.unknown" % n for n in unread_suites(_ui_sources(ROOT, rev))]
++    # The light level runs no screenshot or speed suite, so a change to one, or its removal, needs the full run.
++    apart = set()
++    if a.light:
++        try:
++            for at in {rev, a.base or rev}:
++                apart |= set(v["file"] for s, v in ui_suites(rev=at).items() if s in never_suites(at) | never_suites(rev))
++        except subprocess.CalledProcessError:
++            sys.exit("select: cannot read the UI tests at %s" % a.base)
 +
 +    def judged(files):
 +        return sorted(unread + [f + ".unknown" if f in apart else f for f in files])
@@ -1210,7 +1228,7 @@ index 35ff59fa..30282c2a 100644
      if state_bad:
          # Codex fix check (high): a state file whose run cannot be placed before this commit (history rewritten, a
          # damaged file) may hold failures this selection would drop: run everything rather than guess.
-@@ -408,6 +630,29 @@ def cmd_select(a):
+@@ -408,6 +645,29 @@ def cmd_select(a):
                  print("  reused from the last run: %s" % " ".join(r["reused"]))
  
  
@@ -1240,7 +1258,7 @@ index 35ff59fa..30282c2a 100644
  def env_lines(result):
      out = []
      for p in PLATFORMS:
-@@ -501,6 +746,11 @@ def main(argv=None):
+@@ -501,6 +761,11 @@ def main(argv=None):
      s.add_argument("--worktree", action="store_true")
      s.add_argument("--head", default="HEAD", help="the commit to select for (mac-gate.sh passes the one it tests)")
      s.add_argument("--state")
@@ -1252,7 +1270,7 @@ index 35ff59fa..30282c2a 100644
      s.add_argument("--format", default="text", choices=["text", "env", "json"])
      s.add_argument("--env-out", help="also write the env lines of this same selection to this file")
      s.set_defaults(fn=cmd_select)
-@@ -510,6 +760,12 @@ def main(argv=None):
+@@ -510,6 +775,12 @@ def main(argv=None):
      m.add_argument("--map", default=DEFAULT_MAP)
      m.add_argument("--commit")
      m.set_defaults(fn=cmd_merge)
@@ -1419,7 +1437,7 @@ index dd0cf629..611633d5 100755
  esac
  echo "== $TIER: passed"
 diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
-index 20ac268c..9c9d6e37 100644
+index 20ac268c..89ed567b 100644
 --- a/Tools/test_impact_test.py
 +++ b/Tools/test_impact_test.py
 @@ -4,6 +4,7 @@ sys.dont_write_bytecode = True
@@ -1430,7 +1448,7 @@ index 20ac268c..9c9d6e37 100644
  import unittest
  
  HERE = os.path.dirname(os.path.abspath(__file__))
-@@ -326,5 +327,267 @@ class MergeTests(unittest.TestCase):
+@@ -326,5 +327,268 @@ class MergeTests(unittest.TestCase):
              self.assertIn("PigTV/Guide.swift", m["files"])
  
  
@@ -1643,15 +1661,16 @@ index 20ac268c..9c9d6e37 100644
 +        f = "PigKit/Sources/PigShared/TopShelfSnapshot.swift"
 +        self.assertEqual(ti.area_name(TABLE, None, {f: ["SportUI"]})(f), ti.SHARED + "PigShared")
 +
-+    def test_a_declaration_the_suite_list_cannot_place_is_named(self):
-+        unread = ti.unread_declarations
++    def test_a_file_the_suite_list_cannot_place_is_named(self):
 +        plain = "/// The class that opens Home.\nfinal class AUITests: XCTestCase {\n    override class func setUp() {}\n    func testA() {}\n}\n"
-+        self.assertEqual(unread("AUITests.swift", plain), [])
-+        self.assertEqual(unread("AUITests.swift", plain + "final class B\n    : XCTestCase {}\n"), ["B"])
-+        self.assertEqual(unread("AUITests.swift", plain + "final class B: AUITests {}\n"), ["B"])
-+        self.assertEqual(unread("AUITests.swift", plain + "extension CUITests { func testB() {} }\n"), ["CUITests"])
-+        self.assertEqual(unread("AUITests.swift", "struct A {}\n"), ["no suite"])
-+        self.assertEqual({n: unread(n, t) for n, t in ti._ui_sources(ti.ROOT, None) if unread(n, t)}, {})
++        self.assertEqual(ti.unread_suites([("AUITests.swift", plain), ("Help.swift", "class Marker {}\n")]), [])
++        for more in ("final class B\n    : XCTestCase {}\n", "final class B: AUITests {}\n", "extension CUITests { func testB() {} }\n",
++                     "#if os(tvOS)\nclass B\n    : XCTestCase {}\n#else\nclass B: XCTestCase {}\n#endif\n",
++                     "#if os(tvOS)\nclass B: XCTestCase {}\n#else\nclass B: XCTestCase {}\n#endif\n"):
++            self.assertEqual(ti.unread_suites([("AUITests.swift", plain + more)]), ["AUITests.swift"], more)
++        self.assertEqual(ti.unread_suites([("AUITests.swift", "struct A {}\n")]), ["AUITests.swift"])
++        self.assertEqual(ti.unread_suites([("AUITests.swift", plain), ("Help.swift", plain)]), ["AUITests.swift", "Help.swift"], "one name in two files")
++        self.assertEqual(ti.unread_suites(ti._ui_sources(ti.ROOT, None)), [], "write it as the other suites are")
 +
 +    def test_a_suite_in_a_folder_is_found_there(self):
 +        import tempfile
@@ -1699,7 +1718,7 @@ index 20ac268c..9c9d6e37 100644
  if __name__ == "__main__":
      unittest.main()
 diff --git a/Tools/test_release_gate_test.sh b/Tools/test_release_gate_test.sh
-index e91620d9..9fe845ba 100644
+index e91620d9..a0b15d4c 100644
 --- a/Tools/test_release_gate_test.sh
 +++ b/Tools/test_release_gate_test.sh
 @@ -1,6 +1,6 @@
@@ -1793,7 +1812,7 @@ index e91620d9..9fe845ba 100644
    printf '#if os(tvOS)\nclass RemoteUITests: XCTestCase {\nfunc testA() {}\n}\n#endif\n'; } > PigTVUITests/All.swift
  git init -q . && git add -A && git commit -qm one
  touch "$S/key.p8"; mkdir "$HOOK-media"
-@@ -238,4 +261,51 @@ gate release; hook rerun; accepted "a release run started while sending"
+@@ -238,4 +261,55 @@ gate release; hook rerun; accepted "a release run started while sending"
  mkdir "$HOME/pigtv-build/gate.lock"; refused "a gate run has the Mac" "a gate run has the Mac"; [ -d "$HOME/pigtv-build/gate.lock" ] && ok "its lock is left alone" || bad "its lock was taken"; rm -r "$HOME/pigtv-build/gate.lock"
  gate release && accepted "a clean run after all that" || bad "a clean run after all that"
  
@@ -1828,14 +1847,18 @@ index e91620d9..9fe845ba 100644
 +fix $UI/SportUI/Card.swift 1.24.00; no_light "a patch number of 00" "not a fix-only version"
 +fix Tools/testflight.sh 1.24.1; no_light "the uploader" "needs every suite"
 +fix $UI/SportUI/Card.swift 1.24.1; hook baseline; no_light "the last full run taken back meanwhile" "changed meanwhile"; hook; echo "$FULLRUN" > "$FULL"
-+for line in 'MARKETING_VERSION=1.25.0;' 'MARKETING_VERSION  =  1.25.0 ;' 'MARKETING_VERSION = "1.25.0";' '"MARKETING_VERSION[sdk=*]" = 1.25.0;' 'MARKETING_VERSION = $(OTHER);'; do
-+    fix $UI/SportUI/Card.swift 1.24.1; project 1.24.1 "$line"; git commit -qam other; no_light "one configuration with $line" "not a fix-only version"
++for line in 'MARKETING_VERSION=1.25.0;' 'MARKETING_VERSION  =  1.25.0 ;' 'MARKETING_VERSION = "1.25.0";' '"MARKETING_VERSION[sdk=*]" = 1.25.0;' 'MARKETING_VERSION
++= 1.25.0;'; do
++    fix $UI/SportUI/Card.swift 1.24.1; project 1.24.1 "$line"; git commit -qam other; no_light "one configuration with $line" "cannot read"
 +done
++fix $UI/SportUI/Card.swift 1.24.1; project 1.24.1 'MARKETING_VERSION = 1.25.0;'; git commit -qam other; no_light "one configuration with another version" "not a fix-only version"
 +fix $UI/SportUI/Card.swift 1.24.1; project 1.24.1 ''; git commit -qam none; no_light "one configuration without a version" "lost or gained"
 +two() { fix $UI/SportUI/Card.swift 1.24.1; printf "$1" > PigTVUITests/TwoUITests.swift; git add -A; git commit -qm two; }
 +two 'class TwoUITests: XCTestCase {\nfunc testA() {}\n}\nclass HiddenUITests:\n    XCTestCase {\nfunc testB() {}\n}\n'; no_light "a second suite it cannot see in a file" "needs every suite"
 +two 'class TwoUITests: XCTestCase {\nfunc testA() {}\n}\nextension HomeUITests {\nfunc testB() {}\n}\n'; no_light "more tests for another file's suite" "needs every suite"
 +fix $UI/SportUI/Card.swift 1.24.1; printf 'class BrandSplashUITests: XCTestCase {\nfunc testA() {}\n}\n' > PigTVUITests/BrandSplashUITests.swift; git add -A; git commit -qm splash; no_light "a screenshot suite" "needs every suite"
++git reset -q --hard "$FULLY"; printf 'class TabFlashUITests: XCTestCase {\nfunc testA() {}\n}\n' > PigTVUITests/TabFlashUITests.swift; sed '/class TabFlashUITests/,/^}/d' PigTVUITests/All.swift > "$S/all"; cp "$S/all" PigTVUITests/All.swift; git add -A; git commit -qm flash
++WITH="$(git rev-parse HEAD)"; echo "$WITH Xcode_27.3_Build_version_27D1_" > "$FULL"; git rm -q PigTVUITests/TabFlashUITests.swift; project 1.24.1; git commit -qam gone; no_light "a screenshot suite taken out" "needs every suite"; echo "$FULLRUN" > "$FULL"
 +fix $UI/SportUI/Card.swift 1.24.1; : > "$CALLS"; hook xcode; gate light; RC=$?; hook
 +[ $RC != 0 ] && [ ! -s "$CALLS" ] && grep -q "another Xcode" "$(ls -t .gate-logs/*light.log | head -1)" && ok "light with another Xcode than the full run: nothing tested" || bad "light with another Xcode than the full run"
 +refused "a fix with another Xcode than the full run" "$NOPASS"
