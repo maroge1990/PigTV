@@ -1,0 +1,35 @@
+From a25b0ebdbc4a5ba7a96c211f0f2aeb731ba6f4fe Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 11:07:10 +0000
+Subject: [PATCH] test: the mid-game failure waits until the play has seen its
+ first picture
+
+AVPlayer reports playing before PlaybackModel hears of it, so on a busy Mac the test failed the play while it was still starting,
+and the step-down it says must not happen was then right. The app is unchanged.
+
+Refs maroge1990/PigTV#516
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ PigTVTests/RealPlaybackTests.swift | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
+index 36780625..084ada1a 100644
+--- a/PigTVTests/RealPlaybackTests.swift
++++ b/PigTVTests/RealPlaybackTests.swift
+@@ -1279,7 +1279,9 @@ final class RealPlaybackTests: XCTestCase {
+         playback.recoveryDelays = [] // no automatic reconnect: the failure is shown at once
+         playback.start()
+         try await waitFor("the best feed playing") { isPlaying(playback) }
+-        XCTAssertTrue(playback.stepDown.isEmpty, "cleared at the first picture")
++        // PigTV #516: AVPlayer says it plays before the play has heard of it (its observer comes back through the main actor), so
++        // failing the play at once would fail it before its first picture.
++        try await waitFor("the step-down cleared at the first picture") { playback.stepDown.isEmpty }
+ 
+         failing.value = true
+         playback.playbackFailed(detail: "The stream stopped.", codeName: "StallTimeout")
+-- 
+2.43.0
+
