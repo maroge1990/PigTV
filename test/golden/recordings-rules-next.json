@@ -28,6 +28,7 @@
     "kind": "sport",
     "match": "AFL",
     "newOnly": false,
+    "noFixtures": false,
     "postBufferMin": null,
     "preBufferMin": null,
     "sourceId": null,

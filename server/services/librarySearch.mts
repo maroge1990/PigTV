@@ -128,7 +128,7 @@ async function eventsFor(q: string, userId: number, limit: number, now: number, 
     if (!named.length) return [];
     // #458: a game is one the official fixtures have (fixtureListings, with every listing of those competitions); a guide
     // listing alone, which may be a replay a channel marks live or a show, is only among the programmes
-    // Where no fixtures are read (darts; the switch is off) the listing is all there is, as for a recording rule.
+    // Where no fixtures are read (darts; the switch is off) the listing is all there is.
     const fixtures = lazyRequire('./sportsFixtures.mts'), read: (league: string, at: number) => boolean = fixtures.enabled() ? fixtures.covered() : () => false;
     const leagues = new Set(named.map((ev: any) => ev.league)), official = lazyRequire('./officialGames.mts'), catalogue = official.games(now, EVENT_HOURS * 3600e3);
     const { joined, loose } = await lazyRequire('./fixtureListings.mts').listingsOf(catalogue, events.filter((ev: any) => leagues.has(ev.league)));

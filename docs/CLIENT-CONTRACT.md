@@ -441,9 +441,11 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - `POST /api/recordings/rules` `{kind, match, sourceId?, channelId?, stableId?, channelName?, preBufferMin?, postBufferMin?, newOnly?}`
   → 201 the rule plus `scheduled` (how many it scheduled at once); 200 with the existing rule when the same one exists;
   400 `{error}` when invalid.
-  - `sport`: `match` is a follow keyword (a team, `"NFL: Kansas City Chiefs"`; a league, `"AFL"`; any word). The games
+  - `sport`: `match` is a follow keyword (a team, `"NFL: Kansas City Chiefs"`; a league, `"AFL"`; a team's name alone). Since
+    4.4.0 (#458) 400 `{error}` (a sentence to show) for one PigTV has no fixtures for: darts, a word that is no team's name in the games or teams stored. The games
     of the official fixtures (C-R's) it follows by competition, side or title in the next 8 days (a Test's days: 72 h), once the guide lists them,
-    never a listing no fixture has (#458). Fixtures that cannot be read: those last stored, however old. Only a competition with no fixtures to read (darts) goes by the guide's listings, in the next 72 h. A match played in a day is recorded once, as a `team` rule's (its rows carry the
+    never a listing no fixture has (#458). Fixtures that cannot be read: those last stored, however old. With fixtures off (`PIGTV_SPORT_FIXTURES=0`) no `sport`, `team` or `game` rule books anything; what was booked stays.
+    `noFixtures` (Bool, additive, `sport` rules only): true on an older rule for something with no fixtures, or while they are off: it records nothing, so say so. A match played in a day is recorded once, as a `team` rule's (its rows carry the
     game); a Test, tour event or race weekend on each of its listings until it is over. Before, every Sport event (C-I).
   - `series`: `match` is the programme title, on the channel `sourceId` + `channelId` (bare or composite id; since 1154
     an optional `stableId`, the channel as the client listed it, decides instead of `channelId`; 400 when it is gone). Every airing

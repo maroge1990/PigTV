@@ -167,6 +167,13 @@ function categoryLeagues(db: Db = getDb()) {
     return out;
 }
 
+const asked = new Map<number, Set<string>>(); // by keyword rule; found again by the first pass after a start
+/** #458: the competitions a keyword rule's word was seen in, by a game or a listing: read while the rule is on. */
+function askFor(ruleId: number, leagues: (string | null | undefined)[]): void {
+    for (const league of leagues) if (league && hasFixtures(league)) (asked.get(ruleId) || asked.set(ruleId, new Set()).get(ruleId)!).add(league);
+}
+const askedFor = (ruleId: number): ReadonlySet<string> => asked.get(ruleId) || new Set();
+
 /**
  * 1.4.3 item 19 (Codex round 1, high): the leagues of enabled 'game' rules made from a team schedule (game_league):
  * a followed team's cup tie (an EPL follow's FA Cup game) is in a league nobody follows, and its rule waits for the
@@ -177,9 +184,10 @@ function ruleLeagues(db: Db, now = Date.now()) {
     const out = new Set<string>();
     try {
         // #458: "Record every game" goes by the fixtures, so its league is read though nobody follows it
-        for (const { match } of db.prepare<[], { match: string }>(`SELECT match FROM recording_rules WHERE kind = 'sport' AND enabled = 1`).all()) {
+        for (const { id, match } of db.prepare<[], { id: number; match: string }>(`SELECT id, match FROM recording_rules WHERE kind = 'sport' AND enabled = 1`).all()) {
             const league = sportsClassify.canonicalLeague(match) || sportsClassify.teamFollow(match)?.league;
             if (league) out.add(league);
+            for (const l of askedFor(id)) out.add(l);
         }
         const rows = db.prepare<[], { game_id: string | null; game_league: string }>(`SELECT * FROM recording_rules WHERE kind = 'game' AND enabled = 1
             AND (game_league IS NOT NULL OR (postponed_at IS NOT NULL AND game_id LIKE 'espn:cricket/%'))`).all();
@@ -211,7 +219,7 @@ function neededLeagues(db: Db = getDb(), { rules = true, now = Date.now() }: { r
  * answered, or for a competition without one (sportFeeds, sportIndividual, other cricket) its last answer: the window it
  * reaches, and for a feed up to its last game. By the time asked about, never by the league alone. The stored season says
  * which games there are, never that there is no other: an answer may leave one out. For Search; a recording rule never goes
- * by the guide alone for a league with fixtures (hasFixtures), read or not.
+ * by the guide alone.
  */
 type Covers = (league: string | null | undefined, at: number) => boolean;
 const REACH_MS = 72 * HOUR_MS;
@@ -763,7 +771,7 @@ const teamsOfExport = (...args: Parameters<typeof teamsOf>) => stubs.teamsOf(...
 const rosterForExport = (...args: Parameters<typeof rosterFor>) => stubs.rosterFor(...args);
 export {
     cricketNicknames,
-    enabledExport as enabled, neededLeagues, hasFixtures, covered, categoryLeagues, refreshAll, scheduleRefresh,
+    enabledExport as enabled, neededLeagues, askFor, askedFor, hasFixtures, covered, categoryLeagues, refreshAll, scheduleRefresh,
     refreshPass, startBackgroundRefresh, stopBackgroundRefresh, snapshot, statusSummary, reset, ESPN_LEAGUE_PATHS,
     INTERNATIONAL_PATHS, teamsOfExport as teamsOf, soundTeams, misnamed, rosterForExport as rosterFor, recordFeed, refreshRoster, scheduleGames, seenOver,
     toFixture, cardFixture, teamAliasSides, f1Session

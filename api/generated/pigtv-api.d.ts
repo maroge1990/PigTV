@@ -2775,6 +2775,8 @@ export interface components {
             createdBy?: number | null;
             createdByName?: string | null;
             dormant?: boolean | null;
+            /** @description `sport` rules only (4.4.0): PigTV has no fixtures for it, so it records nothing */
+            noFixtures?: boolean | null;
             enabled?: boolean | null;
             espnId?: unknown;
             espnLeague?: unknown;
