@@ -818,7 +818,7 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
                 const verdict = fixtureVerdict(a, fixturesByLeague.get(a.league), now);
                 // #23: "no such game" is an absence; the guide's explicit live flag outweighs it (rule (a) decides).
                 // A "Live" title does not: a rebroadcast often copies it.
-                if (verdict?.unlisted) a.unlisted = true;
+                if (verdict?.unlisted && (flags & FLAGS.LIVE)) a.unlisted = true; // else it is a replay, and listed as one
                 if (verdict && !(verdict.absence && (flags & FLAGS.LIVE))) {
                     if (verdict.live) { a.why = `${a.why}, ${verdict.why}`; first = a; } else { replay(a, verdict.why); }
                     continue;
@@ -1004,8 +1004,10 @@ function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerd
     const titleDay = multiDaySpan ? matchDay(a.title) : null;
     const otherDay = titleDay !== null && titleDay !== Math.round((a.start - best.start) / DAY_MS) + 1;
     const multiDay = multiDaySpan && ((a.flags! & FLAGS.LIVE) || (dailyPlay && !otherDay));
-    // a one-day match not finished on its day goes on the next (its reserve day): inside ESPN's end, when the guide flags it live
-    const resumed = sportCatalog.isCricket(a.league) && best.days === false && best.end && a.start > best.start && a.start < best.end && (a.flags! & FLAGS.LIVE);
+    // a one-day match not finished on its day goes on the next (its reserve day): inside ESPN's end, when the guide flags it
+    // live and not as shown before; an airing later the same day is a repeat
+    const resumed = sportCatalog.isCricket(a.league) && best.days === false && best.end && a.start >= best.start + DAY_MS / 2 && a.start < best.end
+        && (a.flags! & FLAGS.LIVE) && !(a.flags! & FLAGS.PREVIOUSLY_SHOWN);
     if (!over && (near || multiDay || resumed)) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}` };
     const deltaMs = a.start - best.start;
     const later = deltaMs >= 0;
@@ -1269,7 +1271,7 @@ function finishItem<A extends Airing>(item: MergedItem<A>): MergedItem<A> {
 }
 
 export {
-    LEAGUES, normText, canonicalLeague, detectLeague, teamFollow, parseTitle, parseSession, parseMatchup,
+    ESPN_GRACE_MS, LEAGUES, normText, canonicalLeague, detectLeague, teamFollow, parseTitle, parseSession, parseMatchup,
     parseSide, parseDates, teamMatch, pairMatch, clubNameMatch, classifyKind, channelTokens, loopedProgrammes,
     mergeAirings, cleanTitle, WOMENS_LEAGUES, FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock,
     resolveLive, sessionMatch, locationMatch, fixtureVerdict, espnWhen, fixtureAt, foldText, samePlace,
