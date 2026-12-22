@@ -871,6 +871,31 @@ test('#82: a nickname another football code shares infers no league; full names 
     assert.equal(league('Penrith Panthers v Brisbane Broncos'), null, 'the NRL pairing, as before');
 });
 
+// #524: a nickname two sports share does not hide a game whose other side only one of them has.
+test('#524: one shared nickname is read by the other side; two that the same sports share still name no league', () => {
+    const ev = load('services/sportsEvents.mts');
+    const nick = (...names) => names.map(n => ({ displayName: `Some ${n}`, name: n }));
+    const nfl = ['NFL', nick('Bills', 'Broncos', 'Panthers', 'Packers', 'Bears', 'Jets', 'Lions', 'Giants', 'Cardinals')];
+    const nrl = ['NRL', nick('Broncos', 'Panthers', 'Storm', 'Sharks')];
+    const afl = ['AFL', nick('Lions', 'Giants', 'Swans', 'Tigers')];
+    const league = (title, rosters, follows = rosters) => ev.classify({ title, sportChannel: true }, ev.compileFollow(follows.map(r => r[0]), new Map(rosters)))?.league ?? null;
+    for (const rosters of [[nfl], [nfl, nrl, afl]]) {
+        assert.equal(league('Bills @ Broncos (LIVE)', rosters), 'NFL');
+        assert.equal(league('Packers @ Bears (LIVE)', rosters), 'NFL');
+        assert.equal(league('Broncos v Lions', rosters), 'NFL', 'both shared, but with different sports');
+    }
+    assert.equal(league('Broncos v Storm', [nfl, nrl]), 'NRL');
+    assert.equal(league('Swans v Lions', [nfl, nrl, afl]), 'AFL');
+    // The other sport's roster may not be stored, so these name none however few rosters there are.
+    for (const title of ['Panthers v Broncos', 'Panthers v Bears', 'Panthers v Jets', 'Giants v Cardinals', 'Lions v Giants']) {
+        assert.equal(league(title, [nfl]), 'Sport', title);
+        assert.equal(league(title, [nfl, nrl, afl], [nfl]), 'Sport', title);
+    }
+    assert.equal(league('Panthers v Sharks', [nrl]), 'Sport', 'ice hockey has both too');
+    assert.equal(league('Tigers v Giants', [afl]), 'Sport', 'baseball has both too');
+    assert.equal(league('Broncos v Storm', [nfl]), 'Sport', 'an NRL game is not NFL');
+});
+
 // 0294: the real build loads the persisted roster, independent of fixture coverage.
 test('a build recognises a followed league from its stored ESPN roster', () => {
     const ev = load('services/sportsEvents.mts');

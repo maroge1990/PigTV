@@ -266,9 +266,17 @@ function compileFollow(keywords: readonly string[], rosters: ReadonlyMap<string,
 
 // Inferring a league needs stronger evidence than matching a known fixture. A city is shared
 // across sports, and a subset match (Sydney inside Sydney FC) is not a team identity.
-// #82 (FR-18): nicknames football codes share (NRL and NFL; AFL and NFL): a title of two of them names no league.
-const SHARED_NICKNAMES = new Set(['panthers', 'broncos', 'cowboys', 'titans', 'raiders', 'dolphins', 'lions', 'eagles', 'giants', 'saints']);
-const sharedNickname: (side: Pair[number]) => boolean = side => side.tokens.length === 1 && SHARED_NICKNAMES.has(side.tokens[0]!);
+// #82 (FR-18), #524: the nicknames two sports share. A title of two that the same two sports share names no league, whether
+// or not the other sport's roster is stored ("Panthers v Broncos": NRL or NFL). With one of them, the other side tells.
+const SHARED_NICKNAMES = [
+    ['panthers', 'broncos', 'cowboys', 'titans', 'raiders', 'dolphins', 'eagles', 'bears'], // NFL and NRL
+    ['lions', 'eagles', 'giants', 'saints'], // NFL and AFL
+    ['cardinals', 'giants'], // NFL and MLB
+    ['panthers', 'jets'], // NFL and NHL
+    ['panthers', 'sharks'], // NRL and NHL
+    ['tigers', 'giants'] // AFL and MLB
+].map(names => new Set(names));
+const sharedPairing = (pair: Pair): boolean => SHARED_NICKNAMES.some(names => pair.every(side => side.tokens.length === 1 && names.has(side.tokens[0]!)));
 // #24: a title that names a competition says which one it is, even one PigTV does not know.
 const OTHER_COMPETITION_RE = /\b(?:eredivisie|la ?liga|serie a|bundesliga|ligue 1|mls|a-?league|scottish premiership|carabao cup|league cup|copa|constellation cup)\b/i;
 // #24, #154: a round number with two bare codes ("Round 21 CAR v BRI": AFL's Carlton v Brisbane) is too weak to infer a
@@ -436,7 +444,7 @@ function classify({ title, categories = [], sportChannel = false, channelName = 
     // checked against every stored roster, followed or not; the one league it infers must be followed.
     if (!titleLeague && !OTHER_COMPETITION_RE.test(text) && follow.rosters?.size) {
         const pair = sportsClassify.parseMatchup(text);
-        if (pair && !pair.some(sharedNickname) && !(ROUND_RE.test(text) && pair.every(bareCode))) {
+        if (pair && !sharedPairing(pair) && !(ROUND_RE.test(text) && pair.every(bareCode))) {
             const matches: string[] = [];
             const possible = new Set<string>();
             const keys = pair.map(rosterSideKey);
