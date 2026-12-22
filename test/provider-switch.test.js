@@ -1420,3 +1420,20 @@ test('the guide matches an older version reads change with the guide, not after 
         assert.deepEqual([guideOf(backup.id, 's9101'), inOldTable()], ['Second.uk', []]);
     } finally { sync.mirrorGuideMatches = real; }
 });
+
+test('a guide source of its own takes the old guide\'s place in one write, when the new provider has no guide', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` });
+    await db.sources.update(backup.id, { epgUrl: null });
+    await sync.syncSource(primary.id);
+    const guide = await db.sources.create({ type: 'epg', name: 'A guide', url: `${providerBase}/b.xml` });
+    await stopped(() => putFirst(backup));
+    await takesOver(backup, primary);
+    const shown = () => q('SELECT DISTINCT source_id AS s FROM epg_live').map(r => r.s);
+    assert.deepEqual(shown(), [primary.id], 'the old one stays while there is no other');
+    const real = sync.purgeEpgRows, seen = [];
+    sync.purgeEpgRows = async function (...args) { seen.push(shown()); return real.apply(this, args); };
+    try { await sync.syncSource(guide.id); } finally { sync.purgeEpgRows = real; }
+    assert.ok(seen.length > 1 && seen.every(s => s.length === 1), `never both, never none: ${JSON.stringify(seen)}`);
+    assert.deepEqual([shown(), q('SELECT 1 FROM epg_programs WHERE source_id = ?', primary.id)], [[guide.id], []]);
+});

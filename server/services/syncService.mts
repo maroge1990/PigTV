@@ -842,7 +842,7 @@ class SyncService {
     }
 
     /**
-     * This generation of a source's guide is the one on screen. The primary's own takes the place of the last primary's in
+     * This generation of a source's guide is the one on screen. The primary's own (or a guide source's, when it has none) takes the place of the last primary's in
      * the same write: with both, every programme is there twice, and a rule books it again. Returns whose guide that ended.
      */
     guideGoesLive(sourceId: number, gen: number): number[] {
@@ -852,7 +852,7 @@ class SyncService {
             return db.transaction(() => {
                 show.run(sourceId, gen);
                 let old: number[] = [];
-                if (sources.listParsed().some(s => s.id === sourceId && s.type !== 'epg' && s.role !== 'backup')) {
+                if (this.guideIsTheMains(sourceId)) {
                     old = sources.listParsed().filter(s => s.role === 'backup' && s.type !== 'epg').map(s => s.id)
                         .filter(id => db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(id));
                     for (const id of old) show.run(id, -1);
@@ -864,12 +864,16 @@ class SyncService {
         } finally { epgMapping.reset(); }
     }
 
-    /** Whether the last primary's guide has been replaced: the primary's own is on screen, or it has none and a guide source's is. */
+    /** Whether this source's guide is the primary's: its own, or a guide source's when it has none. */
+    guideIsTheMains(sourceId: number): boolean {
+        const all = sources.listParsed(), source = all.find(s => s.id === sourceId), mains = all.filter(s => s.type !== 'epg' && s.role !== 'backup');
+        if (source?.type !== 'epg') return mains.some(s => s.id === sourceId);
+        return mains.length > 0 && !mains.some(s => s.enabled && (s.epgUrl || s.type === 'xtream'));
+    }
+
+    /** Whether the last primary's guide has been replaced: the primary's (guideIsTheMains) is on screen. */
     primaryGuideIsIn(): boolean {
-        const live = new Set(getDb().prepare<[], { id: number }>('SELECT source_id AS id FROM epg_state WHERE active_gen >= 0').all().map(r => r.id));
-        const all = sources.listParsed(), mains = all.filter(s => s.type !== 'epg' && s.role !== 'backup');
-        if (mains.some(s => live.has(s.id))) return true;
-        return !mains.some(s => s.enabled && (s.epgUrl || s.type === 'xtream')) && all.some(s => s.type === 'epg' && live.has(s.id));
+        return getDb().prepare<[], { id: number }>('SELECT source_id AS id FROM epg_state WHERE active_gen >= 0').all().some(r => this.guideIsTheMains(r.id));
     }
 
     /** 0182: remove a provider's guide (it became a backup, or its guide address was removed). */
