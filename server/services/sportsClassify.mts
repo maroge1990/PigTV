@@ -833,8 +833,11 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
             if (first && a.start - first.start <= FIRST_AIRING_WINDOW_MS) {
                 const gap = a.start - first.start;
                 if (gap <= SAME_AIRING_MS) continue;
-                if (gap >= NEXT_GAME_MS && hours().hours && hours().inside) {
-                    a.why = `${a.why}, a day after the last airing and within ${a.league} hours (the next game)`;
+                // #533: a match of several days is on again the next day, though no title says which; one whose title names a
+                // one-day format is not
+                const nextDay = sportCatalog.isLongCricket(a.league) && !ONE_DAY_RE.test(a.title);
+                if (gap >= NEXT_GAME_MS && (nextDay || (hours().hours && hours().inside))) {
+                    a.why = `${a.why}, a day after the last airing${nextDay ? ' (the next day of play)' : ` and within ${a.league} hours (the next game)`}`;
                     first = a;
                     continue;
                 }
@@ -850,6 +853,8 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
     }
     return airings;
 }
+
+const ONE_DAY_RE = /\b(?:t20i?s?|twenty ?20|odis?|one[- ]day)\b/i;
 
 // ---- merging --------------------------------------------------------------------------------
 
