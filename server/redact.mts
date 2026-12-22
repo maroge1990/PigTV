@@ -34,7 +34,7 @@ export function redact(value: unknown): string | null | undefined {
     // server's own /api/... paths are left alone. A login may contain quotes, so the
     // login segments do not stop at them (a quote that ends a logged URL comes after the id).
     s = s.replace(
-        /(\b[a-z][a-z0-9+.-]*:\/\/[^/\s?#'"]+)\/(?!api\/)[^/\s?#]+\/[^/\s?#]+\/(\d+(?:\.\w+)?)(?=$|[^\w/])/gi,
+        /([a-z][a-z0-9+.-]{0,30}:\/\/[^/\s?#'"]+)\/(?!api\/)[^/\s?#]+\/[^/\s?#]+\/(\d+(?:\.\w+)?)(?=$|[^\w/])/gi,
         '$1/***/***/$2'
     );
     // ?username=..&password=..&token=.. -> secret values replaced with ***. Quotes are part of
@@ -65,12 +65,14 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  * #315: also every bare IPv4 address (with its port), and the host of each address in `known` (the stream or
  * provider address the text is about) wherever it appears without a scheme, as ffmpeg's "Failed to resolve
  * hostname ..." and a socket error's "connect ECONNREFUSED host:port" do.
+ * A file:/// address is this server's own (a line of a stack) and stays, as a path.
+ * The scheme's length is bounded in both: unbounded, a long run of "a.a.a" took seconds to look through.
  */
 export function stripUrls(value: string, known?: unknown): string;
 export function stripUrls(value: unknown, known?: unknown): string | null | undefined;
 export function stripUrls(value: unknown, known?: unknown): string | null | undefined {
     if (value == null) return value;
-    let s = redact(value)!.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url removed]');
+    let s = redact(value)!.replace(/file:\/\/(?=\/)/g, '').replace(/[a-z][a-z0-9+.-]{0,30}:\/\/\S+/gi, '[url removed]');
     for (const host of hostsOf(known)) {
         s = s.replace(new RegExp(`${escapeRe(host)}(?::\\d+)?`, 'gi'), '[host]');
     }

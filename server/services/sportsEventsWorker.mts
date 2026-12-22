@@ -19,6 +19,7 @@
  * admin's EPG mappings, channel health) that the main thread invalidates when IT changes them;
  * this thread cannot see that, so every build starts by dropping them and reading afresh.
  */
+import '../start/logFilter.mts'; // this thread has a console of its own
 import { parentPort } from 'worker_threads';
 import * as sportsEvents from './sportsEvents.mts';
 import * as sportCategories from './sportCategories.mts';
