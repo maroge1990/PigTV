@@ -27,7 +27,7 @@ const SAME_MS = 60e3;
 /** Former starts this close are kept as one (a delay that creeps). */
 const WAS_MS = 15 * 60e3;
 
-/** `startKnown` false: listed, but its time (or a side) is not settled: nothing new is booked from it. `was`: the settled starts it had before this one. */
+/** `startKnown` false: listed, but its time (or a side) is not settled: nothing goes by that time (games()). `was`: the settled starts it had before this one. */
 export interface OfficialGame extends GameMeta { state: string; startKnown: boolean; was: number[] }
 /** What one answer says of a game. `asked`: its request's number; `settled` undefined: it cannot tell (the row's own holds while the start does). */
 export interface Fact { id: string; league: string; asked: number; start?: number; settled?: boolean | undefined; state?: string | undefined; data?: string }
@@ -38,6 +38,8 @@ interface Row {
     state: string; state_asked: number; data: string | null; data_asked: number; seen_at: number;
 }
 
+/** A side no team is known for yet. */
+const undecided = (name: unknown): boolean => /^(?:TB[ACD]|to be (?:announced|confirmed|decided|determined))\b/i.test(String(name ?? '').trim());
 const isOff = (state: string | null | undefined): boolean => state === 'postponed' || state === 'cancelled';
 const isPlayed = (state: string): boolean => !isOff(state) && state !== 'scheduled' && state !== 'unknown';
 
@@ -188,12 +190,15 @@ function stateOf(id: string | null | undefined): string | null {
 /**
  * The games up to `aheadMs` ahead, those of the last days, and any the collector's catalogue holds (a followed team's next
  * one may be months off): what a guide listing is joined to. One that is off is among them, so its listing is not taken for
- * a game nobody knows; one whose time is not settled only with `open`.
+ * a game nobody knows. One whose time is not settled only with `open`, or once it is a match of two known sides within
+ * OFTEN_MS: ESPN says it is played about then, so a listing that names both sides is its own (fixtureListings; a
+ * doubleheader's second game often has no time of its own until the first is over).
  */
 function games(now: number, aheadMs: number, { open = false } = {}): OfficialGame[] {
     const db = getDb(), far = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sports_dashboard_catalog'").get() ? ' OR id IN (SELECT id FROM sports_dashboard_catalog)' : '';
     return db.prepare<[number, number], Row>(`SELECT * FROM sport_games WHERE start > ? AND (start < ?${far}) AND data IS NOT NULL ORDER BY start, id`).all(now - KEEP_MS, now + aheadMs)
-        .map(gameOf).filter(g => open || g.startKnown || isOff(g.state));
+        .map(gameOf).filter(g => open || g.startKnown || isOff(g.state)
+            || (g.start < now + OFTEN_MS && !isPlayed(g.state) && g.competitors.length === 2 && !g.competitors.some(c => undecided(c.name))));
 }
 
 /** Another number each time a game of the days the event list covers appears, changes its start or sides, or goes off or on: a list made from the fixtures is out of date then. */
@@ -201,4 +206,4 @@ function revision(): number {
     try { return getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; }
 }
 
-export { game, stateOf, games, isOff, revision, onChange, tell, take, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };
+export { game, stateOf, games, isOff, undecided, revision, onChange, tell, take, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };

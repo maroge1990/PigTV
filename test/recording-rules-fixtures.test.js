@@ -709,10 +709,10 @@ function seasonGame(n, start, a, b, { settled = 1, state = 'scheduled' } = {}) {
 test('a five-day outage: a game the collector never read is recorded from the stored season', async () => {
     const r = every(), later = NOW + 5 * 24 * H;
     seasonGame(7, later + 10 * H, 'Collingwood', 'Carlton');
-    seasonGame(8, later + 12 * H, 'Sydney', 'Geelong', { settled: 0 });
-    events = [listing('AFL: Collingwood v Carlton', later + 10 * H), listing('AFL: Sydney v Geelong', later + 12 * H, { channel: 'two' })];
+    seasonGame(8, later + 80 * H, 'Sydney', 'Geelong', { settled: 0 });
+    events = [listing('AFL: Collingwood v Carlton', later + 10 * H), listing('AFL: Sydney v Geelong', later + 76 * H, { channel: 'two' })];
     await rules.evaluate({ now: later });
-    assert.deepEqual(booked(r.id).map(s => [s.program_start, s.sport_game_id]), [[later + 10 * H, 'espn:australian-football/afl:7']], 'and not one whose time is not set');
+    assert.deepEqual(booked(r.id).map(s => [s.program_start, s.sport_game_id]), [[later + 10 * H, 'espn:australian-football/afl:7']], 'and not one days off whose time is not set');
 });
 
 test('a listing five days out is booked at once, once, and stays the same booking when the collector reads the game', async () => {
@@ -800,6 +800,47 @@ test('a repeat recorded before the game does not use the game up: its own listin
     events.push(listing('AFL: Collingwood v Carlton', T + H, { channel: 'two' }));
     await rules.evaluate({ now: T, fresh: true });
     assert.deepEqual(starts(r.id), []);
+});
+
+test('a game whose time ESPN has not set takes a listing that names both its sides, within three days', async () => {
+    const both = 'AFL: Collingwood v Carlton', unset = (n, start, a = 'Collingwood', b = 'Carlton', more = {}) => seasonGame(n, start, a, b, { settled: 0, ...more });
+    for (const [what, make] of everyKind) { // a doubleheader: the guess is before the first game, or long after
+        for (const guess of [-1, 0.5, 9]) {
+            clean();
+            fixture(AFL, T, 'Collingwood', 'Carlton'); unset(2, T + guess * H);
+            const r = what === 'one game' ? oneGame(id(2)) : make();
+            events = [listing(both, T), listing(both, T + 4 * H)];
+            await rules.evaluate({ now: NOW, fresh: true });
+            assert.deepEqual(dayBookings(r), [...(what === 'one game' ? [] : [[T, AFL]]), [T + 4 * H, id(2)]], `${what}, guessed ${guess} h on`);
+        }
+    }
+    const none = async (why, now = NOW) => { const r = every(); await rules.evaluate({ now, fresh: true }); assert.deepEqual(booked(r.id).map(s => s.sport_game_id).filter(Boolean), [], why); clean(); };
+    clean(); unset(1, T); events = [listing('AFL: Grand Final', T), listing('AFL: Collingwood v Foo', T)]; await none('both sides, not one or none');
+    unset(1, T, 'TBD', 'Carlton'); events = [listing('AFL: TBD v Carlton', T)]; await none('a side not known');
+    unset(1, T, 'Collingwood', 'Carlton', { state: 'finished' }); events = [listing(both, T + H)]; await none('over: a repeat');
+    unset(1, NOW + 80 * H); events = [listing(both, NOW + 71 * H)]; await none('days off');
+});
+
+test('the guess of a game whose time is not set moves and cancels nothing; the guide does, and the time once set', async () => {
+    const both = 'AFL: Collingwood v Carlton', guess = (h) => seasonGame(1, T + h * H, 'Collingwood', 'Carlton', { settled: 0 });
+    for (const [what, make] of everyKind) for (const channel of ['one', 'two']) {
+        clean();
+        guess(0);
+        const r = make(), late = listing(both, T + 6 * H, { channel });
+        events = [listing(both, T)];
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(starts(r.id), [T], what);
+        events.push(late); guess(6);
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.equal(rules.offBooking(booked(r.id)[0]), null);
+        assert.deepEqual(starts(r.id), [T], `${what}: the guide still has it`);
+        events = [listing(both, T + 2 * H, { channel })];
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(starts(r.id), [T + 2 * H], `${what}: the guide moved it`);
+        events.push(late); seasonGame(1, T + 6 * H, 'Collingwood', 'Carlton');
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(starts(r.id), [T + 6 * H], `${what}: ESPN has set it`);
+    }
 });
 
 test('a game moved to another date is booked there though a viewer had recorded its old slot themselves', async () => {

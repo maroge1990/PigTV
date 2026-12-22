@@ -15,6 +15,9 @@
  * unknown, is `loose`: a game, but not known which.
  * One that names another team, squad or cricket format is no listing of the game.
  *
+ * A game whose time ESPN has not set comes last, when the others have theirs: only a listing naming both its sides, within
+ * SAME_DAY_MS of the time ESPN guesses. That guess decides nothing else.
+ *
  * It works in slices, so thousands of listings never hold the server for long.
  */
 import * as dashboard from './sportsDashboard.mts';
@@ -22,6 +25,7 @@ import type { GuideEvent, JoinCandidate, JoinGame, ParsedEvent, Prepared } from 
 import * as classify from './sportsClassify.mts';
 import * as fixtures from './sportsFixtures.mts';
 import * as catalog from './sportCatalog.mts';
+import { isOff } from './officialGames.mts';
 
 const MIN = 60e3, H = 60 * MIN;
 const SAME_DAY_MS = 8 * H;
@@ -31,6 +35,8 @@ const ONE_SLOT_MS = 2 * H;          // two listings of one game, on two channels
 const SLICE_MS = 8;
 
 type Side = NonNullable<ReturnType<typeof classify.parseSide>>;
+/** A game to find listings for; an official one says whether its time is settled. */
+type Wanted = JoinCandidate & { startKnown?: boolean; state?: string };
 interface Listing<E> { event: E; parsed: ParsedEvent }
 /** `joined`: each game's listings; `loose`: listings that are some game's, not known which. */
 export interface Listings<E> { joined: Map<string, E[]>; loose: Set<E> }
@@ -109,9 +115,11 @@ function sportFits(said: string | null | undefined, league: string): boolean {
     return !word || word === 'sport' || word === sport || (word === 'soccer' && sport === 'football');
 }
 
-async function listingsOf<E extends GuideEvent>(games: JoinCandidate[], events: E[]): Promise<Listings<E>> {
+const isUnset = (g: Wanted): boolean => g.startKnown === false && !isOff(g.state);
+
+async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[]): Promise<Listings<E>> {
     const joined = new Map<string, E[]>(games.map(g => [g.id, []])), loose = new Set<E>(), pause = slicer();
-    const gamesIn = new Map<string, JoinCandidate[]>(), eventsIn = new Map<string, E[]>(), unnamed: E[] = [];
+    const gamesIn = new Map<string, Wanted[]>(), eventsIn = new Map<string, E[]>(), unnamed: E[] = [];
     for (const g of games) if (g.league) (gamesIn.get(g.league) || gamesIn.set(g.league, []).get(g.league)!).push(g);
     for (const e of events) {
         if (e.kind && e.kind !== 'event') continue;
@@ -120,8 +128,8 @@ async function listingsOf<E extends GuideEvent>(games: JoinCandidate[], events: 
     }
     for (const [league, own] of eventsIn) {
         await pause();
-        const named = dashboard.withNicknames(gamesIn.get(league)!);
-        const join = dashboard.guideJoin<E>(named, undefined, undefined, undefined, named), given = new Map<E, Listing<E>>();
+        const named = dashboard.withNicknames(gamesIn.get(league)!), unset = named.filter(isUnset), readied = (of: Wanted[]) => dashboard.guideJoin<E>(of, undefined, undefined, undefined, named);
+        const join = readied(named.filter(g => !isUnset(g))), given = new Map<E, Listing<E>>();
         for (const event of own) {
             const copy = dashboard.withoutDay(event), parsed = dashboard.prepareEvent(copy);
             given.set(copy, { event, parsed });
@@ -129,10 +137,31 @@ async function listingsOf<E extends GuideEvent>(games: JoinCandidate[], events: 
             await pause();
         }
         for (const [id, on] of join.found) for (const copy of on) { joined.get(id)!.push(given.get(copy)!.event); given.delete(copy); }
-        await likely(join.byLeague.get(league)!, [...given.values()], league, joined, loose, pause);
+        const settled = join.byLeague.get(league);
+        if (settled) await likely(settled, [...given.values()], league, joined, loose, pause);
+        if (!unset.length) continue;
+        const taken = new Set([...joined.values()].flat());
+        for (const { games: of, listings } of await bySides([...given.values()].filter(l => !taken.has(l.event)), readied(unset).byLeague.get(league)!, () => true, pause))
+            share(of, listings, (p, l) => { joined.get(p.game.id)!.push(l.event); loose.delete(l.event); });
     }
-    await unnamedListings(games, unnamed, joined, pause);
+    await unnamedListings(games.filter(g => !isUnset(g)), unnamed, joined, pause);
     return { joined, loose };
+}
+
+/** The listings that name both sides of a game within SAME_DAY_MS (and `near`), with the games of those sides; one that fits two pairs of sides is left out. */
+async function bySides<E extends GuideEvent>(from: Listing<E>[], games: Prepared[], near: (p: Prepared, l: Listing<E>) => boolean, pause: () => Promise<void> | undefined): Promise<{ games: Prepared[]; listings: Listing<E>[] }[]> {
+    const sides = new Map<string, { games: Set<Prepared>; listings: Listing<E>[] }>();
+    for (const l of from) {
+        await pause();
+        if (!l.parsed.pairs.length) continue;
+        const fits = games.filter(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && near(p, l)
+            && dashboard.sameGame({ ...p, game: { ...p.game, start: l.event.start } }, l.parsed));
+        if (!fits.length || new Set(fits.map(p => teamKey(p.game))).size > 1) continue;
+        const key = teamKey(fits[0]!.game), group = sides.get(key) || sides.set(key, { games: new Set(), listings: [] }).get(key)!;
+        fits.forEach(p => group.games.add(p));
+        group.listings.push(l);
+    }
+    return [...sides.values()].map(g => ({ games: [...g.games], listings: g.listings }));
 }
 
 async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E>[], league: string, joined: Map<string, E[]>, loose: Set<E>, pause: () => Promise<void> | undefined): Promise<void> {
@@ -157,18 +186,7 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
     let bare = matches.filter(p => !joined.get(p.game.id)!.length);
     if (!bare.length) return;
     const sameSides = async (from: Listing<E>[], games: Prepared[], any: boolean): Promise<void> => {
-        const bySides = new Map<string, { games: Set<Prepared>; listings: Set<Listing<E>> }>();
-        for (const l of from) {
-            await pause();
-            if (!l.parsed.pairs.length) continue;
-            const fits = games.filter(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && (any || (l.event.end > p.game.start && l.event.start <= p.game.start + NEAR_MS))
-                && dashboard.sameGame({ ...p, game: { ...p.game, start: l.event.start } }, l.parsed));
-            if (!fits.length || new Set(fits.map(p => teamKey(p.game))).size > 1) continue;
-            const key = teamKey(fits[0]!.game), group = bySides.get(key) || bySides.set(key, { games: new Set(), listings: new Set() }).get(key)!;
-            fits.forEach(p => group.games.add(p));
-            group.listings.add(l);
-        }
-        for (const group of bySides.values()) share([...group.games], [...group.listings], give);
+        for (const group of await bySides(from, games, (p, l) => any || (l.event.end > p.game.start && l.event.start <= p.game.start + NEAR_MS), pause)) share(group.games, group.listings, give);
         settle();
     };
     await sameSides(listings, bare.filter(p => !early.includes(p)), false);

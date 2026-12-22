@@ -303,15 +303,16 @@ recorder's start, Search and the Guide's live marks (pages and cards read the co
   whether it is settled, the state, the sides. A fact changes only by a higher number, so it does not matter which answer
   comes or is looked at first. What an answer cannot say (no date, a state not readable) leaves the row's own.
 - A game played or over is "scheduled" again only with a new date. A game is its ESPN id: two ids are never merged.
-- A time not settled is never booked from: ESPN's own flag, a side "TBD"/"TBC", or a whole round on one day at three times
+- A time not settled moves and cancels nothing, and is not booked from: a match of two known sides within 72 hours only takes a
+  listing that names both, once the other games have theirs. Not settled: ESPN's own flag, a side "TBD"/"TBC", or a whole round on one day at three times
   or fewer (AFL's unscheduled rounds, which ESPN does not flag; only a season's answer shows it).
 - A game an answer or a team's schedule leaves out stays as it was: rows go by age. So the table says which games there are,
   never that there is no other: whether a listing without a game may be dropped is asked per listing of the collector's
   window alone (`sportsFixtures.covered`).
 - `take()` is where a change is seen: one in the next 8 days is told to the recording rules once written and gives the event
   list another key (`revision`).
-- An upgrade fills it from the catalogue, as the oldest word; a catalogue row newer than its own (an older build ran since a
-  rollback) counts as the newest.
+- An upgrade fills it from the catalogue, as the oldest word. A catalogue row this build did not write (`sport_cards`: an
+  older one ran since a rollback) counts as the newest, though never of whether a start is settled.
 
 `fixtureWatch.mts` sends a notice when a league a recording rule needs has not been read for two days, and one when it is.
 

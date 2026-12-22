@@ -4,6 +4,7 @@ import { f1Session } from './sportsFixtures.mts';
 import { fetchFeed } from './sportFetch.mts';
 import { espnState, edgeKey } from './espnState.mts';
 import { stageOf } from './sportStage.mts';
+import { undecided } from './officialGames.mts';
 import type { Raw } from './sportFetch.mts';
 
 export interface Competitor {
@@ -82,7 +83,6 @@ function offIds(json: Raw, league: string, source: string): Map<string, string> 
     }
     return out;
 }
-const undecided = (name: unknown) => /^(?:TB[ACD]|to be (?:announced|confirmed|decided|determined))\b/i.test(String(name ?? '').trim());
 /** #458: the games of an answer whose time, or a side, ESPN says is not set (timeValid false, "TBD"). */
 function openIds(json: Raw, league: string, source: string): Set<string> {
     const out = new Set<string>();
