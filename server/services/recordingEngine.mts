@@ -30,7 +30,7 @@ import { getFreeSpaceGB, compressionTargetPath, nativePlaybackTargetPath, verifi
 import { processAdDetectionQueue } from './recordingPost.mts';
 import { jobs } from './recordingJobs.mts';
 import * as segments from './recordingSegments.mts';
-import { footageLeft } from './recordingPieces.mts'; // R3: segmented recordings
+import { footageLeft, markEnded } from './recordingPieces.mts'; // R3: segmented recordings
 import * as owners from './recordingOwners.mts'; // R5-D1: recordings being deleted, for every job
 import { recordingWindow, stopOf } from './recordingWindow.mts';
 import { recordingSlots, clashOutcome } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
@@ -1235,6 +1235,7 @@ function endSegmentCapture(scheduleId: number, recordingId: number, opts: Captur
         unended.delete(scheduleId);
     } catch (err) {
         unended.set(scheduleId, { recordingId, opts });
+        markEnded(segments.workDirFor(recordingId), opts.why ?? null); // for a restart before it is saved
         console.error(`[Recordings] The end of recording #${recordingId} could not be saved (${(err as Error).message}); tried again next tick`);
     }
 }
@@ -1769,6 +1770,7 @@ export {
     owners as _owners, // 0270: the deletion's writer wait and the start-up sweep
     active as _active, // #347: a capture in progress, as cancelScheduled stops it
     continuations as _continuations, // #347: what a restart resumes
+    unended as _unended,
     reconcileJobsOnStartup as _reconcileJobsOnStartup,
     reconcileOnStartup as _reconcileOnStartup, // R3: what a restart does to a recording in progress
     failoverTuning as _failoverTuning, heldAgainst as _heldAgainst, slatePart as _slatePart,

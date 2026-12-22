@@ -1537,6 +1537,29 @@ test('nothing is taken out of a part while pieces of it are not listed, or it ca
     recordings.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed' });
 });
 
+// Codex round 3 (high): both rows still said recording, so a restart went on with a capture that had been stopped.
+test('a capture stopped while the database refused its end is finished after a restart, not gone on with', async () => {
+    tuning.endGraceMs = 0;
+    const { s, rec, workDir } = leftByACrash({ windowMs: 20000 });
+    engine._reconcileOnStartup();
+    const accept = refuseWrites('recordings', 'segment_state');
+    try {
+        await db.settings.update({ minFreeSpaceGB: 1e9 });
+        engine._continuations.get(s.id).starting = true; // between its parts, waiting for a provider
+        await engine.tick(); // stopped for low space
+        assert.equal(recordings.getById(rec.id).segment_state, 'capturing');
+        assert.equal(scheduled.getById(s.id).status, 'recording');
+    } finally { accept(); await db.settings.update({ minFreeSpaceGB: 0 }); }
+    assert.ok(fs.existsSync(workDir));
+    const before = captures().length;
+    engine._unended?.clear(); // the restart: what was in memory is gone
+    engine._reconcileOnStartup();
+    assert.ok(!engine._continuations.has(s.id), 'not queued to go on');
+    await until(() => recordings.getById(rec.id).status === 'completed', 'its MP4 is made', 10000);
+    assert.equal(captures().length, before, 'the provider is not opened again');
+    assert.match(scheduled.getById(s.id).error, /^Stopped early: free space in appdata ran low/);
+});
+
 // Codex round 2 (high): an end that could not be saved was kept in memory only, so a restart lost it.
 for (const status of ['cancelled', 'completed', 'failed', null]) {
     test(`a recording still capturing at start-up whose schedule is ${status || 'gone'} is finished with what it has`, async () => {

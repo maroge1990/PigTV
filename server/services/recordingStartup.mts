@@ -12,6 +12,7 @@ import { getDb } from '../db/sqlite.mts';
 import * as shareFs from './shareFs.mts';
 import { compressionTargetPath, nativePlaybackTargetPath, verifiedNativeFiles } from './recordingMedia.mts';
 import * as media from './recordingMedia.mts';
+import { markedEnded } from './recordingPieces.mts';
 import { APPDATA_WAIT } from './recordingsFolder.mts';
 import * as segments from './recordingSegments.mts';
 import * as owners from './recordingOwners.mts';
@@ -154,6 +155,12 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
         } catch (e) { outageSince = lostAt; }
     }
     segments.sealAll(rec.work_dir);
+    const ended = markedEnded(rec.work_dir);
+    if (ended) { // it was stopped, or its time was over, and only the database did not know
+        console.warn(`[Recordings] Schedule #${schedule.id} had ended when the server stopped; making the MP4 of what it recorded`);
+        endSegmentCapture(schedule.id, rec.id, ended.why ? { why: ended.why } : {});
+        return true;
+    }
     const now = Date.now();
     // #217 (0440 Codex round 1, high): its game is checked before its stored stop decides whether it resumes.
     if (followEvent(schedule.id, now)) schedule = scheduledDb.getById(schedule.id) || schedule;

@@ -105,6 +105,21 @@ function inDoubt(epochDir: string): boolean {
     try { return isRelisted(epochDir) || readPart(epochDir).unlisted.length > 0; } catch (e) { return true; }
 }
 
+// The mark in a work folder of a capture that is over though the database could not be told: a restart must not go on with
+// it. Its name alone says so (an empty file needs no room on a full disk); what it holds, if anything, is why.
+const ENDED = 'ended';
+function markEnded(workDir: string, why: string | null): void {
+    try { fs.mkdirSync(workDir, { recursive: true }); fs.writeFileSync(path.join(workDir, ENDED), why || ''); } catch (err) {
+        if (!fs.existsSync(path.join(workDir, ENDED))) console.error(`[Recordings] ${path.basename(workDir)}: that it ended could not be noted (${(err as Error).message})`);
+    }
+}
+/** Was the capture marked as over? -> { why } (null when it was not said), or null. */
+function markedEnded(workDir: string): { why: string | null } | null {
+    const file = path.join(workDir, ENDED);
+    if (!fs.existsSync(file)) return null;
+    try { return { why: fs.readFileSync(file, 'utf8') || null }; } catch (e) { return { why: null }; }
+}
+
 /** True while a work folder may hold footage that no list names, or cannot be read: nothing in it may be deleted then. */
 function footageLeft(workDir: string): boolean {
     try {
@@ -112,4 +127,4 @@ function footageLeft(workDir: string): boolean {
     } catch (err) { return !missing(err); }
 }
 
-export { FINAL, inDoubt, relist, secondsIn, footageLeft };
+export { FINAL, inDoubt, relist, secondsIn, footageLeft, markEnded, markedEnded };
