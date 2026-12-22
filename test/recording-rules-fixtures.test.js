@@ -1030,3 +1030,54 @@ test('F: a missed recording the viewer deleted does not keep its game\'s new dat
         assert.deepEqual(dayBookings(r), [[T + 30 * H, AFL]], `${what}, ${status}`);
     }
 });
+
+// the independent check of round 5's fixes
+test('with one slot, a booking the viewer keeps gives way to its moved game\'s new one, and ends with its own slot', async () => {
+    const clash = load('services/recordingClash.mts'), ends = load('services/recordingGuideEnd.mts'), { scheduled } = load('db/recordingsDb.mts');
+    for (const [what, make] of everyKind) for (const how of ['chosen', 'changed']) {
+        clean(); at(0);
+        const r = make();
+        events = [listing(both, T)];
+        await pass();
+        const [mine] = booked(r.id);
+        touches.changed(mine); // half an hour more: over the new listing's start
+        if (how === 'chosen') touches.chosen(mine);
+        at(3.2);
+        events = [listing(both, T + 3.2 * H, { channel: 'two' })];
+        for (let i = 0; i < 2; i++) await pass();
+        const [next] = booked(r.id), why = `${what}: ${how}`;
+        assert.deepEqual([next.program_start, next.sport_game_id], [T + 3.2 * H, AFL], why);
+        assert.deepEqual([row(mine.id).status, row(mine.id).sport_game_id, row(mine.id).chosen_at], ['scheduled', null, null], why);
+        const { beatenBy } = clash.clashOutcome(scheduled.listUpcoming(), { maxConcurrentRecordings: 1 }, { hard: true });
+        assert.deepEqual([beatenBy.get(mine.id), beatenBy.get(next.id) || []], [[next.id], []], why);
+        fixture(AFL, T + 3.2 * H, 'Collingwood', 'Carlton', { state: 'live' });
+        sqlite.getDb().prepare("UPDATE scheduled_recordings SET status = 'recording' WHERE id = ?").run(mine.id);
+        assert.equal(ends.eventStop(row(mine.id), { now: T + 3.5 * H }), null, `${why}: it does not record on with the game`);
+    }
+});
+
+test('a game a little later than its booking lasts keeps the booking, which waits for it; one later still does not', async () => {
+    for (const [what, make] of everyKind) for (const [late, post, kept] of [[2.3, 0, true], [2.5, 0, true], [2.6, 0, false], [2.9, 30, true], [3.1, 30, false], [-9, 0, false]]) {
+        clean(); at(0);
+        const r = make();
+        events = [listing(both, T, { hours: 2 })];
+        await pass();
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET post_buffer_min = ?').run(post); // (the rule's own Finish late)
+        at(late);
+        await pass(T - H / 2);
+        assert.deepEqual(starts(r.id), kept ? [T] : [], `${what}: ${late} h, finish late ${post}`);
+    }
+});
+
+test('the last look never cancels a booking a viewer chose or changed', async () => {
+    for (const [what, make] of everyKind) for (const [how, by] of Object.entries(touches)) {
+        clean(); at(0);
+        const r = make();
+        events = [listing(both, T)];
+        await pass();
+        const [mine] = booked(r.id);
+        by(mine); at(30);
+        await pass(T - H / 2);
+        assert.deepEqual(booked(r.id).map(s => s.id), [mine.id], `${what}: ${how}`);
+    }
+});
