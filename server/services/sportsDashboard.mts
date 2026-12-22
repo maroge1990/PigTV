@@ -412,6 +412,8 @@ function matchForPages<E extends GuideEvent>(games: JoinCandidate[], events: E[]
     const found = matchBroadcasts(withNicknames(games), read, represented, unresolved, endedAt, known && withNicknames(known));
     return new Map([...found].map(([id, on]) => [id, on.map(e => given.get(e)!)]));
 }
+/** Whether every game is between the same two sides, by their full names. */
+const sameSides = (games: JoinGame[]): boolean => new Set(games.map(g => (g.competitors || []).map(c => classify.normText(c.name || '')).sort().join('|'))).size === 1;
 // `known` (Codex review of #296, high): more games whose teams the nickname join must see, the league's whole catalogue
 // where `games` is a part of it (a team rule's own games, a recording's nearby ones): a name another team shares, or a
 // title that also names another game's teams, must not join just because that game was left out.
@@ -443,6 +445,10 @@ function matchBroadcasts<E extends GuideEvent>(games: JoinCandidate[], events: E
             candidates.sort((a, b) => Math.abs(a.game.start - event.start) - Math.abs(b.game.start - event.start));
             const first = Math.abs(candidates[0]!.game.start - event.start), second = Math.abs(candidates[1]!.game.start - event.start);
             if (second - first >= H) candidates.splice(1);
+            // #458: ESPN lists some matches under two series (two ids, the same sides and start): one match, not two to tell
+            // apart. The same two sides never start two matches within an hour; the lower id is the one, every time.
+            else if (Math.abs(candidates[0]!.game.start - candidates[candidates.length - 1]!.game.start) < H && sameSides(candidates.map(c => c.game)))
+                candidates.sort((a, b) => (a.game.id < b.game.id ? -1 : 1)).splice(1);
         }
         // A later programme can be a new same-team game missing from the partial catalog.
         // Use only eligible delayed completion, never latest/raw completion or endDate. Without an

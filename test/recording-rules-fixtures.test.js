@@ -135,6 +135,17 @@ test('a Test: every day still to play is recorded, and nothing once it is over',
     assert.deepEqual(starts(r.id), [], 'a repeat of a finished Test');
 });
 
+test('a match ESPN lists under two series is one game: recorded once', async () => {
+    const r = every('Cricket');
+    const t20 = { league: 'Cricket', format: 't20' };
+    fixture('espn:cricket/11:7', NOW + 20 * H, 'Thailand', 'Philippines', t20);
+    fixture('espn:cricket/12:7', NOW + 20 * H, 'Thailand', 'Philippines', t20);
+    events = [listing('Cricket: Thailand v Philippines', NOW + 20 * H, { league: 'Cricket' })];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(r.id).map(s => s.sport_game_id), ['espn:cricket/11:7']);
+    assert.deepEqual(await rules.evaluate({ now: NOW }), []);
+});
+
 test('upgrade: a game the viewer cancelled when rules went by the guide\'s listing stays cancelled, and one booked then is not booked twice', async () => {
     const r = every();
     fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
