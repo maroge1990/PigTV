@@ -496,7 +496,7 @@ function arrived(db: Db, sourceId: number | string) {
     const own = change ? ownRecord(db, toId) : old ? old.own === 1 : true;
     const moved: Moved = { visibility: own ? 'own' : 'carried', shown: 0, hidden: 0, numbers: 0, favourites: 0, favouritesLeft: 0, seriesRules: 0, schedules: 0 };
     let fromId = (change || old)?.fromId;
-    db.transaction(() => {
+    try { db.transaction(() => {
         dropLeft(db, 'created_at < ?', Date.now() - LEFT_KEPT_MS);
         if (tableExists(db, 'scheduled_recordings')) db.prepare(`DELETE FROM recording_moves WHERE schedule_id NOT IN (SELECT id FROM scheduled_recordings WHERE status = 'recording')`).run();
         if (change) become(db, change.fromId, change.places, own || !pairs.length);
@@ -515,11 +515,11 @@ function arrived(db: Db, sourceId: number | string) {
             if (r.is_hidden) moved.hidden++; else moved.shown++;
         }
         if (carries || left.showed) hiddenChannels.capture(db, toId);
-    })();
+        epgMapping.reset();
+        if (fromId !== undefined) epgMapping.mirror(); // with the move, or a version put back right after it finds no guide match
+    })(); } finally { epgMapping.reset(); }
     if (fromId === undefined) return null;
     bumpLineupRev(); // 0894: flags and numbers moved mid-sync
-    epgMapping.reset();
-    epgMapping.mirror();
     return { fromSourceId: fromId, switched: !!change, ...moved };
 }
 

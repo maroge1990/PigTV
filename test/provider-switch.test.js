@@ -1064,3 +1064,18 @@ test('two showings of one programme in a row stay two bookings, and a running re
         { id: kept[0], s: backup.id, status: 'scheduled', post: 0 }, { id: kept[1], s: backup.id, status: 'scheduled', post: 0 },
         { id: kept[2], s: primary.id, status: 'recording', post: 15 }, { id: later, s: backup.id, status: 'scheduled', post: 0 }]);
 });
+
+test('what an older version reads of the guide matches is saved with the move, or nothing moves', async () => {
+    const { primary, backup } = await lineup([['s101', '9101']]);
+    await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` }); // where the match has its programmes
+    await sync.syncSource(primary.id);
+    const d = sqlite.getDb(), mirrored = () => q('SELECT tvg_id AS t FROM epg_mappings WHERE source_id = ?', backup.id).map(r => r.t);
+    await stopped(() => putFirst(backup));
+    d.exec(`CREATE TRIGGER full BEFORE INSERT ON epg_mappings BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    const realError = console.error; console.error = () => {};
+    try { await sync.syncSource(backup.id); } finally { console.error = realError; d.exec('DROP TRIGGER full'); }
+    assert.deepEqual([promotion.currentPrimary(), q('SELECT source_id AS s FROM recording_rules'), q('SELECT * FROM epg_inherited')], [primary.id, [{ s: primary.id }], []]);
+    await stopped(() => sync.syncSource(backup.id));
+    assert.deepEqual([promotion.currentPrimary(), mirrored()], [backup.id, ['B.uk']]);
+    assert.equal(guideOf(backup.id, 's9101'), 'B.uk');
+});
