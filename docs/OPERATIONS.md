@@ -38,6 +38,10 @@ banner game weeks ahead), and the older server refuses to make them again. Befor
 `docker exec PigTV node -e "const d=new (require('better-sqlite3'))('/app/data/content.db',{readonly:true});console.table(d.prepare(\"SELECT id,game_id,match,datetime(game_start/1000,'unixepoch') AS start FROM recording_rules WHERE kind='game' AND game_start IS NOT NULL\").all())"`.
 Back on 3.8.0 or later, press Record on each again. On the older server, Record on each only once its game is on the Sport page
 (the catalogue holds it, a week or so ahead).
+Rolling back below the release that keeps the lineup when another provider is put first (`providerPromotion.arrived`, #15): the older
+build can't record a booking left on an M3U provider that is a backup now (#525). Before rolling back, look in Recordings for bookings on
+the old provider's channels and book them again on the main one's, or put the old provider first and wait until it has synced.
+
 Rolling back below server 3.16.2: the older build deletes a postponed game's rule 36 h after its old date and does not record it
 if it is played meanwhile. Nothing to do first: the rule comes back by itself once 3.16.2 or later runs again (table `postponed_rules`).
 

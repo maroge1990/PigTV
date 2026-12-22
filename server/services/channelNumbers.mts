@@ -59,9 +59,12 @@ export const LISTED_SQL = `p.type = 'live' AND p.is_hidden = 0 AND NOT EXISTS (
       AND c.category_id = p.category_id AND c.is_hidden = 1
 )`;
 
-// The provider is switched on. A disabled one's channels are out of every list until it is enabled again (Mark, 21 Dec);
+// A backup's channels are in the library only while it is about to be the primary, or has just been it (providerPromotion.mts).
+const PRIMARY_SQL = `p.source_id NOT IN (SELECT id FROM app_sources WHERE json_extract(data, '$.role') = 'backup')`;
+
+// The provider is the primary, and switched on. A disabled one's channels are out of every list until it is enabled again (Mark, 21 Dec);
 // their favourites, numbers, hidden choices and links stay, so all of it is back at once.
-export const PROVIDER_ON_SQL = `p.source_id NOT IN (SELECT id FROM app_sources WHERE json_extract(data, '$.enabled') = 0)`;
+export const PROVIDER_ON_SQL = `p.source_id NOT IN (SELECT id FROM app_sources WHERE json_extract(data, '$.enabled') = 0) AND ${PRIMARY_SQL}`;
 
 /** The ids of the providers switched off now, ascending. */
 export function disabledProviders(db: Db = getDb()): number[] {
@@ -69,7 +72,7 @@ export function disabledProviders(db: Db = getDb()): number[] {
 }
 
 // A channel that keeps its number: listed, and not a linked sibling, whether or not its provider is on.
-export const NUMBERED_SQL = `${LISTED_SQL} AND NOT ${LINKED_SIBLING_SQL}`;
+export const NUMBERED_SQL = `${LISTED_SQL} AND NOT ${LINKED_SIBLING_SQL} AND ${PRIMARY_SQL}`;
 
 // A visible live channel (guide, channel list, search, sport): one of those whose provider is on.
 export const VISIBLE_SQL = `${NUMBERED_SQL} AND ${PROVIDER_ON_SQL}`;

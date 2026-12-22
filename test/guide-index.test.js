@@ -246,7 +246,7 @@ test('a guide version change rebuilds the index; a row gone before the version m
 // #361 (0894): a playlist sync commits its rows in batches and yields between them, and bumps library_rev only when it
 // has finished. The index must follow every committed batch (the lineup revision), and a row it serves that is no
 // longer visible, in the category or at its sort key sends that request to the SQL (the backstop).
-const sync = load('services/syncService.mts').default;
+const { saveStreams } = load('services/channelWrite.mts');
 function itemFor(id, change = {}) {
     const r = sqlite.getDb().prepare('SELECT item_id, name, category_id, sort_order, tvg_id FROM playlist_items WHERE source_id = ? AND item_id = ?').get(source.id, String(id));
     return { stream_id: Number(r.item_id), name: r.name, category_id: r.category_id, sort_order: r.sort_order, tvgId: r.tvg_id, ...change };
@@ -259,7 +259,7 @@ test('a category move and a hide made by a sync batch, whose sync then fails, sh
     const [moved, hidden] = before.channels.filter(c => /^[A-Za-z ]+\d$/.test(c.name) && Number(c.id) > 30).map(c => c.id);
     assert.ok(moved && hidden);
     // One committed batch, then the sync "fails": no library_rev bump follows.
-    await sync.saveStreams(source.id, 'live', [itemFor(moved, { category_id: 'B' }), itemFor(hidden, { category_id: 'X' })], { skipPurge: true });
+    await saveStreams(source.id, 'live', [itemFor(moved, { category_id: 'B' }), itemFor(hidden, { category_id: 'X' })], { skipPurge: true });
     const { old, now } = await both(routeA());
     assert.equal(body(now.text), body(old.text));
     assert.ok(!ids(now.text).includes(moved), 'moved out of A');
@@ -287,7 +287,7 @@ test('a request between two sync batches answers exactly as the SQL does', async
         if (!held) { held = true; global.setImmediate = realImmediate; reached(); paused.then(() => fn(...a)); return; }
         return realImmediate(fn, ...a);
     };
-    const running = sync.saveStreams(source.id, 'live', items, { skipPurge: true });
+    const running = saveStreams(source.id, 'live', items, { skipPurge: true });
     await atYield; // the first batch is committed, the second is not
     try {
         const { old, now } = await both(routeA());

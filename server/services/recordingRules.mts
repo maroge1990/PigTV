@@ -37,6 +37,7 @@ import * as sportDemand from './sportDemand.mts';
 import * as eventList from './sportsEvents.mts';
 import * as textFold from './textFold.mts';
 import * as recordingRows from './recordingRows.mts';
+import { onNewChannel } from './providerPromotion.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 import type { Flag } from '../db/types.mts';
 import type { Competitor, Game, ScoreStore } from './recordingGuideEnd.mts';
@@ -772,7 +773,7 @@ async function pairGames(rule: Rule, candidates: AiringCandidate[], priorHit: Pr
     for (const c of candidates) {
         const prior = priorHit.get(rule.id, c.identity);
         const s = prior && scheduledDb.getById(prior.schedule_id);
-        if (!s || providerOff(c.sourceId)) continue; // its new channel's provider disabled since this pass read it: nothing to move to
+        if (!s || notListed(c.sourceId)) continue; // its new channel's provider disabled since this pass read it: nothing to move to
         if (['scheduled', 'waiting'].includes(s.status) && s.rule_id === rule.id && !sameChannel(c, s) && !providerOff(s.source_id)) {
             // #377: made again below, or by a later pass should the game be called off before that: no viewer cancelled it, so
             // every rule's hit on it goes with it, in one transaction (a team rule may share a one-game rule's booking)
@@ -819,6 +820,10 @@ const LIVE_OR_RULE = `(status <> 'cancelled' OR rule_id IS NOT NULL)`;
 // D-88: a disabled provider's channels are only out of the lists. What is booked on one stays as it is (the guide no longer
 // says anything about it: it has not moved to the channel that is still listed), and nothing new is booked there.
 const providerOff = (sourceId: number | null | undefined): boolean => disabledProviders(db()).includes(Number(sourceId));
+// Nor is anything new booked on a backup: only the primary's channels are in the lists, and a pass that read them before the backups changed
+// places would put what has just moved back on the old one.
+const notListed = (sourceId: number | null | undefined): boolean => providerOff(sourceId)
+    || !!db().prepare(`SELECT 1 FROM app_sources WHERE id = ? AND json_extract(data, '$.role') = 'backup'`).get(Number(sourceId));
 
 /**
  * R5-F3: a schedule is on a candidate's channel by the channel's stable identity when it has one
@@ -829,6 +834,14 @@ const sameChannel = (c: AiringCandidate, s: OldSchedule): boolean => s.source_id
     (s.channel_stable_id ? s.channel_stable_id === c.stableId : String(s.channel_item_id) === c.channelId);
 
 /**
+ * One recorded on the old provider's channel before its own moved to a new primary (onNewChannel) is the airing in the
+ * new guide it was on together with for more than half of the shorter one: the next short episode also starts within
+ * 15 minutes. (Another episode's schedule is never looked at: resolveEpisodes.)
+ */
+const onTogether = (c: AiringCandidate, s: OldSchedule): boolean =>
+    Math.min(c.end, s.program_end) - Math.max(c.start, s.program_start) > Math.min(c.end - c.start, s.program_end - s.program_start) / 2;
+
+/**
  * A schedule (not cancelled, unless a rule made it) of the same programme within 15 minutes on the
  * same channel. Series airings with an episode key; Sport events and other airings go through pairInstances().
  */
@@ -837,7 +850,7 @@ function alreadyScheduled(c: AiringCandidate, taken: Set<number> = new Set()): O
         WHERE ${LIVE_OR_RULE} AND program_start BETWEEN ? AND ?`).all(c.start - NEAR_MS, c.start + NEAR_MS);
     const titles = new Set((c.titles || [c.title]).map(fold));
     return near.find(s => !taken.has(s.id) && titles.has(fold(s.title)) &&
-        (c.anyChannel || sameChannel(c, s))) || null;
+        (c.anyChannel || sameChannel(c, s) || (sameChannel(c, onNewChannel(s)) && onTogether(c, s)))) || null;
 }
 
 /**
@@ -867,14 +880,16 @@ const MOVABLE = ['scheduled', 'waiting', 'cancelled'];
 function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, maxMoveMs = Infinity, sameGroup = () => true, reserved = new Set() }: PairOptions): Pairing {
     const pairs: Pairing['pairs'] = new Map(), declined: Pairing['declined'] = new Map();
     if (candidates.length === 0) return { pairs, declined };
+    const moved = new Set<number>(); // began before its channel moved to a new primary: that channel's (onTogether)
     const olds = db().prepare<number[], OldSchedule>(`SELECT ${SCHEDULE_COLUMNS} FROM scheduled_recordings
-        WHERE ${LIVE_OR_RULE} AND program_end > ?`).all(now - NEAR_MS).filter(o => !reserved.has(o.id));
+        WHERE ${LIVE_OR_RULE} AND program_end > ?`).all(now - NEAR_MS).filter(o => !reserved.has(o.id))
+        .map(o => { const there = onNewChannel(o); if (there !== o) moved.add(o.id); return there; });
     const titlesOf = (c: AiringCandidate): Set<string> => new Set((c.titles || [c.title]).map(fold));
     const used = new Set();
     // 1. Present. 1.6.1 (Codex check of the [W] split): first on the schedule's own channel, so two same-title airings at
     // one time (a senior game and its "[W]" twin, merged into one event before 1.6.1) each keep their own schedule; then
     // on any channel only where one candidate alone could be that schedule (an ambiguous one is left to step 2).
-    const present = (c: AiringCandidate, o: OldSchedule): boolean => !used.has(o.id) && sameGroup(c, o) && titlesOf(c).has(fold(o.title)) && Math.abs(o.program_start - c.start) <= NEAR_MS;
+    const present = (c: AiringCandidate, o: OldSchedule): boolean => !used.has(o.id) && sameGroup(c, o) && titlesOf(c).has(fold(o.title)) && Math.abs(o.program_start - c.start) <= NEAR_MS && (!moved.has(o.id) || onTogether(c, o));
     // Its own channel goes by the stable id when the schedule has one: line numbers drift between refreshes.
     const onItsChannel = (c: AiringCandidate, o: OldSchedule): boolean => sameChannel(c, o);
     for (const c of candidates) {
@@ -1048,7 +1063,7 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
                 continue;
             }
             // An airing of a provider disabled since the lists were read neither pairs with a booking nor moves it.
-            candidates = candidates.filter(c => !providerOff(c.sourceId));
+            candidates = candidates.filter(c => !notListed(c.sourceId));
             // Episodes first (their identity), then everything else by instance (pairInstances).
             const episodes: Episodes = rule.kind === 'series' ? resolveEpisodes(rule.id, candidates, now) : { resolved: new Map(), taken: new Set(), ownerOf: new Map(), namedBy: new Map() };
             const byEvent = rule.kind === 'sport' || rule.kind === 'team' || rule.kind === 'game';
@@ -1062,7 +1077,7 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
             const eligible = (c: AiringCandidate | null = null): boolean => {
                 const live = db().prepare<[number], Pick<Rule, 'enabled' | 'created_by'>>('SELECT enabled, created_by FROM recording_rules WHERE id = ?').get(rule.id);
                 if (!live || live.enabled !== 1 || (live.created_by ?? null) !== (rule.created_by ?? null)) return false;
-                if (c && providerOff(c.sourceId)) return false; // disabled since this pass read the channels
+                if (c && notListed(c.sourceId)) return false; // disabled since this pass read the channels
                 if (c && c.gameId && calledOff(c.gameId)) return false; // #377: heard since this pass read the game
                 return !(c && rule.kind === 'team' && c.league && !teamLeagues(rule).includes(c.league));
             };
@@ -1090,7 +1105,7 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
                     // #329 (Codex round 1, high): only this rule's own schedule: one it found already set (a viewer's, or
                     // another rule's, by game or programme) is never changed by it.
                     const own = existing.rule_id === rule.id;
-                    if (own && ['scheduled', 'waiting'].includes(existing.status) && !existing.cancelling && !providerOff(existing.source_id) && !providerOff(c.sourceId)
+                    if (own && ['scheduled', 'waiting'].includes(existing.status) && !existing.cancelling && !providerOff(existing.source_id) && !notListed(c.sourceId)
                         && Math.abs(existing.program_start - c.start) > NEAR_MS) {
                         // #347 (Codex sign-off): one game, one active schedule per airing, as every other path: never moved onto
                         // an airing another active schedule of its game overlaps (it stays where it is, still this rule's)

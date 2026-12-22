@@ -8,6 +8,7 @@ import { sources as sourcesDb, getUserAgent } from '../db.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import * as routing from './providerRouting.mts';
 import * as sharedIngest from './ingest.mts';
+import { bookingWaits, followMove } from './providerPromotion.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
 
 // What this module asks of modules not converted yet.
@@ -26,8 +27,10 @@ export interface Router {
     UNRESOLVED: { source: string; channel: string; url: string };
     channelIdentity(sourceId: number | string, channelItemId: string): { stableId?: string | null } | null;
     channelRow(sourceId: number, channelId: string | null, stableId: string | null): { item_id: string } | null | undefined;
+    lists(sourceId: number, stableId: string): boolean;
     streamUrlFor(ask: { sourceId: number; channelId: string; stableId: string | null; buildUnlistedXtream: boolean }): Promise<string>;
     plan(sourceId: number, channelId: string, now: number, opts: { keepTrying: boolean }): Promise<Plan>;
+    lastFailedAt(candidate: Candidate, now: number): number;
     noteSuccess(candidate: Candidate | undefined): void; noteFailure(candidate: Candidate | undefined, primaryKey: string | null): void;
     notePlaceholder(providerId: number | undefined, channelKey: string | null | undefined): void; PLACEHOLDER_MS: number;
     quarantine(providerId: number | undefined, channelKey: string | null | undefined, now?: number, ms?: number): void;
@@ -115,7 +118,25 @@ function currentItemId(source: { type?: string } | null | undefined, schedule: S
  * { candidates: [{ providerId, providerName, role, via, url, channelKey }], primaryKey, multi }.
  * Throws what resolveStreamUrl throws (the schedule then fails, as before).
  */
-async function routeFor(schedule: ScheduledRow): Promise<Route> {
+async function routeFor(row: ScheduledRow): Promise<Route> {
+    const moved = followMove(row); // under way when its channel moved to another provider: it goes on there, unless that one has dropped it
+    if (moved === row || !providerRouting.lists(moved.source_id, moved.channel_stable_id!)) return routeOf(row);
+    let route: Route, own: Candidate;
+    try { route = await routeOf(moved); } catch (e) { return routeOf(row); }
+    // It has not run there yet, so the channel it did run on stays a way to go on: what is not held back first, then the one that failed longest ago.
+    try {
+        const source = await sourcesDb.getById(row.source_id);
+        if (!source?.enabled) return route;
+        const ref = route.candidates[0]!.channelRef;
+        own = { providerId: row.source_id, providerName: source.name, role: 'backup', via: 'backup', channelKey: row.channel_stable_id || row.channel_item_id,
+            ...(ref ? { channelRef: ref } : {}), url: await resolveStreamUrl(row.source_id, row.channel_item_id, row.channel_stable_id || null) };
+    } catch (e) { return route; }
+    if (route.candidates.some(c => c.url === own.url)) return route;
+    const now = Date.now(), failedAt = new Map([...route.candidates, own].map(c => [c, providerRouting.lastFailedAt(c, now)]));
+    return { candidates: [...failedAt.keys()].sort((a, b) => failedAt.get(a)! - failedAt.get(b)!), primaryKey: route.primaryKey ?? moved.channel_stable_id ?? null, multi: true, oneProvider: false };
+}
+
+async function routeOf(schedule: ScheduledRow): Promise<Route> {
     const primaryUrl = await resolveStreamUrl(schedule.source_id, schedule.channel_item_id, schedule.channel_stable_id || null);
     const single: Route = {
         candidates: [{ providerId: schedule.source_id, providerName: null, role: 'primary', via: 'primary', url: primaryUrl, channelKey: null }],
@@ -256,6 +277,6 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 }
 
 export {
-    channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
+    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
     chooseProvider, announceProviderFor, finiteAnswers
 };
