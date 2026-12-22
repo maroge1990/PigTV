@@ -231,7 +231,8 @@ async function scheduleFromProgram({
         const wanted = validGameId(gameId) ? gameId : fixtureId, its = existing && ruleId !== null && wanted ? scheduledDb.gameOf(existing) : null;
         if (its && its !== wanted) throw new SlotTaken();
         // Codex on 1113 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
-        if (existing && !(exclude && exclude.has(existing.id))) return reused(linkGame(existing, gameId));
+        // Codex on 4.4.0 (round 3): a viewer's own that a rule finds is not linked to the game: the link decides when it ends, and that is its maker's to say
+        if (existing && !(exclude && exclude.has(existing.id))) return reused(ruleId !== null && existing.rule_id === null ? existing : linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it
         // has stopped (a replacement made now would race the stop)
         const going = scheduledDb.findCancellingFor({ gameId: validGameId(gameId) ? gameId : null, start: programStart, end: programEnd,

@@ -534,6 +534,18 @@ test('a slot booked for a day of a Test is not given to another game; nor is one
     assert.deepEqual([booked(cricket.id).map(s => s.program_start), booked(afl.id).map(s => s.program_start)], [[T + H], [T]], 'another time');
 });
 
+// Codex on 4.4.0, round 3 (M2)
+test('a viewer\'s own booking a rule finds in the slot stays as they made it: not linked to the game, so it ends as they asked', async () => {
+    fixture(AFL, T, 'Collingwood', 'Carlton');
+    const mine = await engine.scheduleFromProgram({ sourceId: source.id, channelItemId: 'pos_1', title: 'AFL: Collingwood v Carlton', programStart: T, programEnd: T + 3 * H });
+    events = [listing('AFL: Collingwood v Carlton', T)];
+    for (const make of [() => team('Carlton', 'Australian football'), () => oneGame(AFL)]) {
+        const r = make();
+        await rules.evaluate({ now: NOW });
+        assert.deepEqual([booked(r.id), sqlite.getDb().prepare('SELECT id, rule_id, sport_game_id FROM scheduled_recordings').all()], [[], [{ id: mine.id, rule_id: null, sport_game_id: null }]]);
+    }
+});
+
 test('a replay that runs on into the second game of a day does not take it from the listing that starts with it', async () => {
     const mlb = (title, start, channel = 'one') => listing(title, start, { league: 'MLB', channel });
     const at = async (...list) => { const r = every('MLB'); events = [mlb('MLB: Yankees v Red Sox', T), ...list]; await rules.evaluate({ now: NOW }); const out = booked(r.id).map(s => [s.program_start - T, s.sport_game_id]);
