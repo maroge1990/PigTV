@@ -27,6 +27,7 @@ export interface Router {
     UNRESOLVED: { source: string; channel: string; url: string };
     channelIdentity(sourceId: number | string, channelItemId: string): { stableId?: string | null } | null;
     channelRow(sourceId: number, channelId: string | null, stableId: string | null): { item_id: string } | null | undefined;
+    lists(sourceId: number, stableId: string): boolean;
     streamUrlFor(ask: { sourceId: number; channelId: string; stableId: string | null; buildUnlistedXtream: boolean }): Promise<string>;
     plan(sourceId: number, channelId: string, now: number, opts: { keepTrying: boolean }): Promise<Plan>;
     noteSuccess(candidate: Candidate | undefined): void; noteFailure(candidate: Candidate | undefined, primaryKey: string | null): void;
@@ -117,7 +118,8 @@ function currentItemId(source: { type?: string } | null | undefined, schedule: S
  * Throws what resolveStreamUrl throws (the schedule then fails, as before).
  */
 async function routeFor(row: ScheduledRow): Promise<Route> {
-    const schedule = followMove(row); // under way when its channel moved to another provider: it goes on there
+    const moved = followMove(row); // under way when its channel moved to another provider: it goes on there, unless that one has dropped it
+    const schedule = moved !== row && !providerRouting.lists(moved.source_id, moved.channel_stable_id!) ? row : moved;
     const primaryUrl = await resolveStreamUrl(schedule.source_id, schedule.channel_item_id, schedule.channel_stable_id || null);
     const single: Route = {
         candidates: [{ providerId: schedule.source_id, providerName: null, role: 'primary', via: 'primary', url: primaryUrl, channelKey: null }],
