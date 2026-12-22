@@ -123,6 +123,62 @@ function* sameBytes(file: string, sources: string[]): Generator<number, boolean>
     return true;
 }
 
+/**
+ * #514: label the two sound tracks of a finished MP4 (Dolby, then its stereo copy for browsers) in place, a few bytes in
+ * its index. ffmpeg writes two enabled tracks into two alternate groups, and Apple's player then plays both at once
+ * (measured, macOS 27): both go into one group, and the Dolby track names the stereo one as its fallback (`tref`/`fall`),
+ * so Apple shows one choice of sound and plays Dolby where it can. The room for that box is the track's title, which
+ * buildNativeRemuxArgs writes for it, so nothing in the file moves. Throws when the file is not as expected.
+ */
+function labelSound(file: string): true {
+    const fd = fs.openSync(file, 'r+');
+    try {
+        const read = (at: number, length: number): Buffer => {
+            const buf = Buffer.alloc(length);
+            if (fs.readSync(fd, buf, 0, length, at) !== length) throw new Error('the MP4 index is cut short');
+            return buf;
+        };
+        const boxes = (from: number, to: number) => {
+            const found: { type: string; at: number; body: number; end: number }[] = [];
+            for (let at = from; at + 8 <= to;) {
+                const head = read(at, 8);
+                let size = head.readUInt32BE(0), body = at + 8;
+                if (size === 1) { size = Number(read(at + 8, 8).readBigUInt64BE(0)); body += 8; }
+                if (size < body - at || at + size > to) throw new Error('the MP4 index is not readable');
+                found.push({ type: head.toString('latin1', 4), at, body, end: at + size });
+                at += size;
+            }
+            return found;
+        };
+        const inside = (list: ReturnType<typeof boxes>, type: string) => {
+            const box = list.find(b => b.type === type);
+            if (!box) throw new Error(`the MP4 has no ${type}`);
+            return box;
+        };
+        const moov = inside(boxes(0, fs.fstatSync(fd).size), 'moov');
+        const sound = boxes(moov.body, moov.end).filter(b => b.type === 'trak').map(t => boxes(t.body, t.end)).filter((track) => {
+            const mdia = inside(track, 'mdia');
+            return read(inside(boxes(mdia.body, mdia.end), 'hdlr').body + 8, 4).toString('latin1') === 'soun';
+        });
+        const [dolby, stereo] = sound;
+        if (!dolby || !stereo || sound.length !== 2) throw new Error(`${sound.length} sound tracks, not 2`);
+        const room = inside(dolby, 'udta');
+        const left = room.end - room.at - 20;
+        if (left < 8) throw new Error('no room to label the sound tracks');
+        // tkhd: version and flags (4), two times and the track id (4 or 8 bytes each), ..., the alternate group
+        const wide = (tkhd: { body: number }) => read(tkhd.body, 1)[0] === 1;
+        const [a, b] = [inside(dolby, 'tkhd'), inside(stereo, 'tkhd')];
+        const label = Buffer.alloc(room.end - room.at);
+        label.writeUInt32BE(20, 0); label.write('tref', 4, 'latin1');
+        label.writeUInt32BE(12, 8); label.write('fall', 12, 'latin1');
+        read(b.body + (wide(b) ? 20 : 12), 4).copy(label, 16);
+        label.writeUInt32BE(left, 20); label.write('free', 24, 'latin1');
+        fs.writeSync(fd, label, 0, label.length, room.at);
+        for (const tkhd of [a, b]) fs.writeSync(fd, Buffer.from([0, 1]), 0, 2, tkhd.body + (wide(tkhd) ? 46 : 34));
+        return true;
+    } finally { fs.closeSync(fd); }
+}
+
 const LONG: Record<string, (file: string, extra: Extra) => Generator<number, unknown>> = {
     copyInto: (file, extra) => copyInto(file, extra.sources || []),
     sameBytes: (file, extra) => sameBytes(file, extra.sources || [])
@@ -194,6 +250,7 @@ function run(op: string, file: string, extra: Extra = {}): unknown {
             // #289: the names in a folder, or null when it is not there.
             try { return fs.readdirSync(file); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }
         }
+        case 'labelSound': return labelSound(file);
         case 'mkdir': fs.mkdirSync(file); return true;
         case 'writeProbe': {
             const probe = path.join(file, `.pigtv-write-test-${process.pid}-${Date.now()}`);

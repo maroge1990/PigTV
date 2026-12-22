@@ -374,7 +374,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     const outcome = await write(rec.id, async (signal, made) => {
         made(partial);
         try {
-            const result = await media.nativeTools.ffmpeg(media.buildNativeRemuxArgs(stitched.file, partial, codecs), { watchFile: partial, signal, sizeOf: io.sizeOf });
+            const result = await media.makeMp4(stitched.file, partial, codecs, { stereo: attempts <= 1, signal, io });
             let problem: string | null = null;
             let keep: string | null = null;
             if (result.code !== 0 || !(await io.exists(partial))) {
