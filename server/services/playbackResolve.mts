@@ -320,9 +320,10 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                     return conflictAnswer(verdict, { everyProvider: !!routing && routing.providerCount > 1 });
                 }
 
-                // #517: asked before each recording is stopped and each feed closed: nothing more goes for a viewer who left.
+                // #517: asked before each recording is stopped, each feed closed and the start: nothing more goes for a viewer who
+                // left, or whose connection has been given to someone else since.
                 const stillWanted = () => {
-                    if (!left()) return;
+                    if (!left() && (!verdict.lease || coordinator.leaseAlive(verdict.lease))) return;
                     coordinator.releaseUnbound(verdict.lease);
                     throw playbackStrategy.supersededError();
                 };
@@ -348,7 +349,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                 // started as the last one (the full retries).
                 lastTried = first;
                 try {
-                    if (clientGone()) throw playbackStrategy.supersededError();
+                    stillWanted();
                     if (routing && providerRouting.isPlaceholder(first.providerId, first.channelKey)) throw placeholderError(); // #332
                     decision = await playbackStrategy.resolve({
                         url: first.url,

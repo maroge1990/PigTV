@@ -457,6 +457,50 @@ test('#517: leaving while the first of two recordings is stopped keeps the secon
     assert.equal(connections['/1.ts'], 1);
 });
 
+test('#517: leaving while the first of two viewers on one shared feed is ended leaves the other one, and the feed', async () => {
+    for (const device of ['tv', 'ipad']) assert.equal((await play('pos_1', device)).status, 200);
+    assert.equal(sessionsNow().length, 2);
+    assert.equal(open['/1.ts'], 1, 'one connection for both');
+    let it;
+    await at(transcodeSession, 'removeSession', {}, () => it.leave(), async () => { it = forcedPlay(); await settled(it); });
+    assert.equal(sessionsNow().length, 1, 'the other still plays');
+    assert.equal(open['/1.ts'], 1, 'on the same connection');
+    assert.equal(connections['/1.ts'], 1);
+});
+
+test('#517: a forced play whose connection is given to someone else while the first recording is stopped keeps the second', async () => {
+    const both = await recordingsOfChannel1(2);
+    let it;
+    await at(engine, 'stopForViewer', { after: true }, () => { for (const l of viewerLeases()) coordinator.releaseLease(l.id); },
+        async () => { it = forcedPlay(); await settled(it); });
+    assert.equal(it.status, 499);
+    assert.equal(both.filter(running).length, 1, 'one goes on');
+    assert.equal(open['/1.ts'], 1, 'on the same feed');
+});
+
+test('#517: a device that asks for another channel while the last viewer in the way is ended starts nothing on the first', async () => {
+    assert.equal((await play('pos_1', 'tv')).status, 200);
+    let it, other;
+    await at(transcodeSession, 'removeSession', { after: true }, () => { other = play('pos_1', 'phone'); return new Promise(r => setTimeout(r, 200)); },
+        async () => { it = forcedPlay(); await settled(it); });
+    await other;
+    assert.equal(it.status, 499);
+    assert.equal(connections['/2.ts'] || 0, 0, 'the first channel was never opened');
+});
+
+test('#517: a recording not yet started that gives way to a viewer who then leaves is only put off to the next tick', async () => {
+    assert.equal((await play('pos_1', 'tv')).status, 200);
+    const now = Date.now();
+    const rec = scheduled.create({ title: 'Due', description: null, source_id: A.id, channel_item_id: 'pos_1', channel_stable_id: 's1', channel_name: 'Fox Footy',
+        channel_logo: null, program_start: now - 1000, program_end: now + 60000, pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
+    const lease = coordinator.takeLease(A.id, 'recording', { schedule: rec });
+    let it;
+    await at(transcodeSession, 'removeSession', {}, () => it.leave(), async () => { it = forcedPlay(); await settled(it); });
+    coordinator.releaseLease(lease);
+    await engine.tick();
+    await until(() => running(rec), 'it records');
+});
+
 test('#517: another tab of the same browser login does not cancel it', async () => {
     const [rec] = await recordingsOfChannel1();
     const tab = jwt.sign({ id: userId, username: 'owner', role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '1h' });

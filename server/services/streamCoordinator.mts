@@ -793,7 +793,7 @@ function ownerProvider(owner: Owner): number | string | null | undefined {
  * Release these streams, one after the other. Called in the tick of the decision: the shared feeds that go with them are
  * marked before the first release is awaited, so nobody joins one that is going, and no mark outlives this call, however
  * it ends. True only when every connection is gone: a recording let in to a feed just before keeps it open, and then
- * there is no connection to hand to whoever this was for. `cancelled` is asked before each one: true, and the rest stay.
+ * there is no connection to hand to whoever this was for. `cancelled` is asked before each one, each viewer of a shared feed too: true, and the rest stay.
  */
 async function releaseAll(going: ActiveStream[], { giveUpRecordings = false, before = () => {}, cancelled }: { giveUpRecordings?: boolean; before?: (s: ActiveStream) => void; cancelled?: (() => boolean) | undefined } = {}): Promise<boolean> {
     const closes = new Map<string, ActiveStream>(); // each feed that goes, with the last stream of these on it: that one closes it
@@ -808,7 +808,7 @@ async function releaseAll(going: ActiveStream[], { giveUpRecordings = false, bef
             if (cancelled?.()) { freed = false; break; }
             before(s);
             const key = [...closes.keys()].find(k => closes.get(k) === s) ?? null;
-            if (!await releaseOne(s, key, giveUpRecordings)) freed = false;
+            if (!await releaseOne(s, key, giveUpRecordings, cancelled)) freed = false;
         }
     } finally {
         for (const key of closes.keys()) ingest.unretire(key);
@@ -850,11 +850,16 @@ function feedGoingWith(s: ActiveStream, going: ActiveStream[]): string | null {
  * releaseAll's one stream; true when its connection is gone. `feedKey`: the feed that goes with it, as decided (null: it
  * has none, or a later one of these closes it).
  * `giveUpRecordings`: the recordings in this pool are given up too, so one on the feed does not keep it open.
+ * `cancelled`: as releaseAll.
  */
-async function releaseOne(stream: ActiveStream, feedKey: string | null, giveUpRecordings: boolean): Promise<boolean> {
+async function releaseOne(stream: ActiveStream, feedKey: string | null, giveUpRecordings: boolean, cancelled?: () => boolean): Promise<boolean> {
     // Wave 5: one connection shared by sessions: end them all, and the ingest at once (no linger).
     if (stream.type === 'ingest') {
-        for (const m of stream.members || []) await releaseOne(m, null, giveUpRecordings);
+        for (const m of stream.members || []) {
+            if (cancelled?.()) return false;
+            await releaseOne(m, null, giveUpRecordings);
+        }
+        if (cancelled?.()) return false; // the feed too: it lingers and closes by itself, or whoever is left keeps it
         if (!feedKey) return true;
         try { return ingest.closeRetired(feedKey, 'its connection was needed', { force: giveUpRecordings }); } catch (err: any) {
             console.error(`[Coordinator] Could not close the shared feed of ${stream.id}:`, err.message);
