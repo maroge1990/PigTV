@@ -801,3 +801,21 @@ test('a repeat recorded before the game does not use the game up: its own listin
     await rules.evaluate({ now: T, fresh: true });
     assert.deepEqual(starts(r.id), []);
 });
+
+test('a game moved to another date is booked there though a viewer had recorded its old slot themselves', async () => {
+    for (const [what, make] of everyKind) for (const status of ['scheduled', 'completed']) {
+        clean();
+        fixture(AFL, T, 'Collingwood', 'Carlton');
+        const mine = await engine.scheduleFromProgram({ sourceId: source.id, channelItemId: 'pos_1', channelName: 'One', title: 'mine', programStart: T, programEnd: T + 3 * H });
+        const r = make();
+        events = [listing('AFL: Collingwood v Carlton', T)];
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(booked(r.id), []);
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET status = ?').run(status);
+        fixture(AFL, T + 24 * H, 'Collingwood', 'Carlton');
+        events = [listing('AFL: Collingwood v Carlton', T + 24 * H)];
+        for (let i = 0; i < 2; i++) await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(dayBookings(r), [[T + 24 * H, AFL]], `${what}, ${status}`);
+        assert.equal(sqlite.getDb().prepare('SELECT program_start FROM scheduled_recordings WHERE id = ?').get(mine.id).program_start, T, 'theirs stays');
+    }
+});

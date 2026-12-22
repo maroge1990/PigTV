@@ -338,15 +338,17 @@ function restorePostponed(): void {
  */
 const RELEASE_BACK_MS = 14 * 24 * 3600 * 1000; // past the collector's own keeping of an old date
 function releasePostponed(rule: Rule, now: number): void {
-    const hits = db().prepare<[number, number], { identity: string; schedule_id: number; booked: number | null; program_end: number | null; status: string | null }>(`SELECT h.identity, h.schedule_id, f.start AS booked, s.program_end, s.status
+    const hits = db().prepare<[number, number], { identity: string; schedule_id: number; booked: number | null; program_start: number | null; program_end: number | null; status: string | null }>(`SELECT h.identity, h.schedule_id, f.start AS booked, s.program_start, s.program_end, s.status
         FROM recording_rule_hits h LEFT JOIN scheduled_recordings s ON s.id = h.schedule_id LEFT JOIN schedule_fixture f ON f.schedule_id = h.schedule_id
         WHERE h.rule_id = ? AND h.identity LIKE 'game:%' AND h.schedule_id IS NOT NULL
         AND (s.id IS NULL OR (s.status <> 'cancelled' AND (s.status NOT IN ('scheduled', 'waiting') OR s.rule_id IS NULL) AND s.program_end > ?))`).all(rule.id, now - RELEASE_BACK_MS);
     for (const h of hits) {
         let g: officialGames.OfficialGame | null = null;
         try { g = officialGames.game(h.identity.slice(5)); } catch (e) { continue; }
-        // or, never said to be postponed, simply given a later date
-        const later = g?.state === 'scheduled' && g.startKnown && h.booked !== null && g.start > Math.max(now, h.program_end!) && g.start - h.booked > MOVED_MS;
+        // or, never said to be postponed, simply given a later date (a viewer's own booking says nothing of the start its
+        // game had then: that is one of the game's former starts, which its programme fits)
+        const booked = h.booked ?? (h.program_start === null ? undefined : g?.was.find(w => fits(g!, h.program_start!, h.program_end!, w)));
+        const later = g?.state === 'scheduled' && g.startKnown && booked !== undefined && g.start > Math.max(now, h.program_end!) && g.start - booked > MOVED_MS;
         const early = Boolean(g?.startKnown) && !CLOSED.includes(g!.state) && h.status !== null && !['scheduled', 'waiting'].includes(h.status) && h.program_end! <= g!.start;
         if (g?.state !== 'postponed' && !later && !early) continue;
         db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND identity = ? AND schedule_id = ?').run(rule.id, h.identity, h.schedule_id);
