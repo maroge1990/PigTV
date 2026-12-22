@@ -350,6 +350,25 @@ test('a game that changes channel: its booking goes only once the new one is mad
     assert.deepEqual(await rules.evaluate({ now: NOW }), [], 'once');
 });
 
+test('a game that changes channel onto a slot booked for another game, or a channel that is gone, keeps its booking', async () => {
+    fixture(AFL, T, 'Collingwood', 'Carlton');
+    const r = every(), d = sqlite.getDb();
+    events = [listing('AFL: Collingwood v Carlton', T)];
+    await rules.evaluate({ now: NOW });
+    const [first] = booked(r.id), hits = () => d.prepare('SELECT identity, schedule_id FROM recording_rule_hits WHERE rule_id = ?').all(r.id), before = hits();
+    const other = await engine.scheduleFromProgram({ sourceId: source.id, channelItemId: 'pos_2', title: 'Sydney v Geelong', programStart: T, programEnd: T + 3 * H, gameId: 'espn:australian-football/afl:2' });
+    events = [listing('AFL: Collingwood v Carlton', T, { channel: 'two' })];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual([booked(r.id).map(s => s.id), hits()], [[first.id], before], 'the slot is another game\'s');
+    d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(other.id);
+    const row = d.prepare("SELECT * FROM playlist_items WHERE stable_id = 'two'").get();
+    d.prepare("DELETE FROM playlist_items WHERE stable_id = 'two'").run();
+    try { await rules.evaluate({ now: NOW }); } finally { const c = Object.keys(row); d.prepare(`INSERT INTO playlist_items (${c.join()}) VALUES (${c.map(() => '?').join()})`).run(...Object.values(row)); }
+    assert.deepEqual([booked(r.id).map(s => s.id), hits()], [[first.id], before], 'the channel is gone');
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(r.id).map(s => [s.channel_item_id, s.sport_game_id]), [['pos_2', AFL]], 'free again: moved');
+});
+
 test('two teams meet twice: a booked game missing from the guide for a while never gives its booking to the other', async () => {
     real(1, 'MLB', T, 'New York Yankees', 'Boston Red Sox'); real(2, 'MLB', T + 24 * H, 'New York Yankees', 'Boston Red Sox');
     const r = every('MLB'), one = listing('MLB: Yankees v Red Sox', T, { league: 'MLB' }), two = listing('MLB: Yankees v Red Sox', T + 24 * H, { league: 'MLB' });

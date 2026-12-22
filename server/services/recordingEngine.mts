@@ -174,6 +174,9 @@ function listingOf(sourceId: number, itemId: string, stableId: string | null = n
     return at || (rows.length ? { itemId: rows[0]!.itemId, guideId: null } : null);
 }
 
+/** The slot a rule asks for is booked for another game (scheduleFromProgram). */
+class SlotTaken extends Error {}
+
 async function scheduleFromProgram({
     sourceId, channelItemId, channelName, channelLogo: channelLogoUrl,
     title, description, programStart, programEnd,
@@ -194,7 +197,7 @@ async function scheduleFromProgram({
     // #329: the check and the insert are one synchronous transaction (no await in it), so two requests for one game
     // never both insert, whichever path (the route, a rule) makes them.
     let replaced: ScheduledRow | null = null;
-    const answer = getDb().transaction(() => {
+    const write = getDb().transaction((): MadeSchedule => {
         // 1.16.0 (Codex 1100 fix check, high): `guard` (recordingRules: is the rule still eligible?) is asked inside the
         // transaction, after the settings await: false finds and writes nothing
         if (guard && !guard()) return { refused: true } as const;
@@ -220,6 +223,9 @@ async function scheduleFromProgram({
         // By the channel's identity: its list position may hold another channel's booking since a reorder (#377).
         const stableId = channelIdentity(sourceId, channelItemId);
         const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart, stableId);
+        // Codex on 4.4.0 (round 2, high): the slot is another game's: a rule neither counts it as this game's booking nor gives
+        // up the one it has. Thrown, so nothing of this transaction stays
+        if (existing && ruleId !== null && validGameId(gameId) && existing.sport_game_id && existing.sport_game_id !== gameId) throw new SlotTaken();
         // Codex on 1113 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
         if (existing && !(exclude && exclude.has(existing.id))) return reused(linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it
@@ -256,7 +262,12 @@ async function scheduleFromProgram({
             return linkGame(scheduledDb.getById(created.id)!, gameId);
         }
         return linkGame(created, gameId);
-    })();
+    });
+    let answer: MadeSchedule;
+    try { answer = write(); } catch (err) {
+        if (err instanceof SlotTaken) return { refused: true };
+        throw err;
+    }
     if (replaced) saidUnbooked(replaced, ruleId, 'game moved to another channel');
     return answer;
 }
