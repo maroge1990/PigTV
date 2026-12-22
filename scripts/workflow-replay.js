@@ -58,7 +58,7 @@ const RULES = [
     at('time', String.raw`db\.(recording_positions\[\]\.updated_at|recording_rule_hits\[\]\.created_at|recording_rules\[\]\.created_at|scheduled_recordings\[\]\.created_at)`),
     at('time', String.raw`(db\.recordings|body)\[\]\.(started|ended)_at|body\[\]\.created_at|body\.(createdAt|updatedAt|updated_at|created_at)|body\.user\.createdAt`),
     at('time', String.raw`db\.app_sources\[\]\.data\.(created|updated)_at|db\.meta\.(app_data_migrated|segmented_always|films_series_cleanup|hidden_channels_captured:\d+)\.value`),
-    at('time', String.raw`db\.(sport_fixture_teams\[\]\.updated_at|sports_(dashboard_catalog|score_history|score_confirmed|dashboard_coverage)\[\]\.(observed|confirmed)_at|sports_competition_aliases\[\]\.seen_at)`),
+    at('time', String.raw`db\.(sport_fixture_teams\[\]\.updated_at|sport_fixture_reads\[\]\.read_at|sports_(dashboard_catalog|score_history|score_confirmed|dashboard_coverage)\[\]\.(observed|confirmed)_at|sports_competition_aliases\[\]\.seen_at)`),
     at('time', String.raw`db\.sports_dashboard_coverage\[\]\.covered_(from|to)`), // a window around the moment it was asked
     at('near', String.raw`db\.feed_lag\[\]\.live_sec`, 2), at('near', String.raw`db\.feed_lag\[\]\.worst_behind_sec`, 1),
     at('time', String.raw`db\.feed_lag\[\]\.(started|ended)_at`),
