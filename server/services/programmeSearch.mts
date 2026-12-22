@@ -1,6 +1,6 @@
 /**
  * #57: programme search. An FTS5 index (`epg_search`: title, subtitle; rowid = epg_programs.id) over the active
- * guide generations' programmes that have not ended, rebuilt whole when a guide swap lands (syncService calls
+ * guide generations' programmes that have not ended, rebuilt whole when a guide swap lands (guideWrite calls
  * scheduleRebuild) and built on the first search when it is missing or behind.
  *
  * A build writes `epg_search_next` in slices, yielding to the loop between them, then swaps it in with one rename,

@@ -83,7 +83,7 @@ function buildFixture(source, now) {
         }
         // 2,500 guide channels (the 1,250 visible and 1,250 others) x 240 programmes of 20 to 80 minutes from
         // 12 h before now: about 29 programmes per channel in the next 24 h and 600,000 rows in all. Through
-        // the same insert the sync uses (syncService.loadEpgFile), generation 0 = the live one.
+        // the same insert the sync uses (guideWrite.loadEpgFile), generation 0 = the live one.
         for (let c = 0; c < EPG_CHANNELS; c++) {
             let t = now - 12 * HOUR - Math.floor(rnd() * 40) * MIN;
             for (let p = 0; p < PROGRAMMES_PER_CHANNEL; p++) {

@@ -647,8 +647,9 @@ check_absent server/services/streamCoordinator.mts "soft" "no soft mode (0122: i
 
 echo "=== 0056: Atomic EPG swap (P1-5) ==="
 # The bug being fixed: the live guide was deleted before the new feed loaded.
-check_absent server/services/syncService.mts "DELETE FROM epg_programs WHERE source_id = ?').run(sourceId)" "sync no longer empties the live guide up front"
-check_absent server/services/syncService.mts "JSON.stringify(p)" "full programme JSON is no longer stored"
+check_absent server/services/guideWrite.mts "DELETE FROM epg_programs WHERE source_id = ?').run(sourceId)" "sync no longer empties the live guide up front"
+check_absent server/services/syncService.mts "DELETE FROM epg_programs" "nor before the feed is there"
+check_absent server/services/guideWrite.mts "JSON.stringify(p)" "full programme JSON is no longer stored"
 # Every reader must go through the view, or it shows two generations at once.
 for f in server/routes/library.mts server/routes/proxy.mts; do
   check_absent "$f" "FROM epg_programs" "$f reads epg_live, not the raw table"
@@ -1062,6 +1063,8 @@ check_absent server/services/playbackStrategy.mts "ac3: true, eac3: true, flac: 
 
 echo "=== 0134: EPG matching (S4.2) ==="
 check_absent server/services/syncService.mts "epg_mappings" "the sync never touches the mappings"
+check_absent server/services/guideWrite.mts "epg_mappings" "nor does the guide's import"
+check_absent server/services/channelWrite.mts "epg_mappings" "nor does the channels' import"
 
 echo "=== 0135: sources, settings and users in SQLite (S4.3a) ==="
 check_absent server/db.mts "structuredClone" "no clone of the store on reads"
