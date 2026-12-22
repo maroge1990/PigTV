@@ -5,6 +5,7 @@
 class ImportExclusionSettings {
     constructor(page) {
         this.page = page;
+        this._listed = null; // the provider whose groups are on screen; null while they load or after they failed to
     }
 
     /** R8 (pilot): the provider picker and its groups, with what each holds or skipped. */
@@ -31,9 +32,12 @@ class ImportExclusionSettings {
     async renderImportExclusions(sourceId) {
         const list = document.getElementById('import-exclusions-list');
         if (!list || !sourceId) return;
+        const chosen = () => document.getElementById('import-exclusions-provider')?.value === String(sourceId);
+        this._listed = null;
         UI.setState(list, 'loading');
         try {
             const { groups } = await API.sources.importExclusions(sourceId);
+            if (!chosen()) return; // another provider was picked meanwhile: its own groups are on their way
             if (!groups.length) { UI.setState(list, 'empty', { title: 'No live groups yet', detail: 'Sync this provider first (its card, above).' }); return; }
             list.innerHTML = groups.map(g => {
                 const size = g.excluded
@@ -44,8 +48,10 @@ class ImportExclusionSettings {
                     <span>${UI.escape(g.name)}</span> <span class="hint">${UI.escape(size)}</span>
                 </label>`;
             }).join('');
+            this._listed = String(sourceId);
         } catch (err) {
             console.error('Import exclusion groups failed to load:', err);
+            if (!chosen()) return;
             UI.setState(list, 'error', 'The groups could not be loaded.', { run: () => this.renderImportExclusions(sourceId) });
         }
     }
@@ -53,6 +59,11 @@ class ImportExclusionSettings {
     async saveImportExclusions() {
         const select = document.getElementById('import-exclusions-provider');
         const status = document.getElementById('import-exclusions-status');
+        // The ticks on screen are the whole list that is saved: with none loaded, it would clear what is excluded now.
+        if (!select?.value || this._listed !== select.value) {
+            if (status) status.textContent = 'Nothing was saved: this provider’s groups are not loaded.';
+            return;
+        }
         const ids = [...document.querySelectorAll('#import-exclusions-list input[type="checkbox"]:checked')].map(i => i.value);
         try {
             await API.sources.setImportExclusions(select.value, ids);
