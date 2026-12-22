@@ -1383,3 +1383,20 @@ test('an airing recorded or cancelled on the old provider is not booked again wh
         await clean();
     }
 });
+
+test('a running recording can go on with the provider it ran on when the new one cannot play the channel', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const engine = load('services/recordingEngine.mts'), routing = load('services/providerRouting.mts');
+    sqlite.getDb().prepare(`UPDATE scheduled_recordings SET status = 'recording'`).run();
+    const route = async () => (await engine._routeFor(q('SELECT * FROM scheduled_recordings')[0])).candidates;
+    const files = async () => (await route()).map(c => c.url.split('/').pop());
+    await putFirst(backup);
+    await replaced(primary.id);
+    sqlite.getDb().prepare('DELETE FROM channel_links').run(); // no link back
+    assert.deepEqual(await files(), ['9100.ts', '100.ts']);
+    const [there, here] = await route(), later = Date.now() + 1000;
+    routing.noteFailure(there, 's9100');
+    assert.deepEqual(await files(), ['100.ts', '9100.ts'], 'what failed is tried last');
+    routing.noteFailure(here, 's9100', later);
+    assert.deepEqual(await files(), ['9100.ts', '100.ts'], 'both failed: the one longest ago first');
+});
