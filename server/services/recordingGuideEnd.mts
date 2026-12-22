@@ -99,13 +99,8 @@ function tvgIdFor(db: Db, schedule: ScheduledRow): string | null {
 
 /** Apply guideEndFor to every pending/running schedule. Returns [{ id, from, to, guideEnd }]. */
 function apply({ now = Date.now(), db = getDb() }: { now?: number; db?: Db } = {}): GuideMove[] {
-    // The SQL below mirrors recordingWindow().stopsAt (and recordingsDb.mts's copies): change one, change both.
-    const schedules = db.prepare<[number], ScheduledRow>(`
-        SELECT * FROM scheduled_recordings
-        WHERE status IN ('scheduled', 'waiting', 'recording')
-          AND MAX(program_end + post_buffer_min * 60000,
-                  MIN(COALESCE(event_stop, 0), program_end + post_buffer_min * 60000 + ${overrun.OVERRUN_MAX})) > ?
-    `).all(now);
+    const schedules = db.prepare<[], ScheduledRow>("SELECT * FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting', 'recording')")
+        .all().filter(s => recordingWindow(s).stopsAt > now);
     const changes: GuideMove[] = [];
     const update = db.prepare(`UPDATE scheduled_recordings SET program_end = ?, program_end_original = COALESCE(program_end_original, ?) WHERE id = ?`);
     for (const s of schedules) {

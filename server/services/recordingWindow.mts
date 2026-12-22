@@ -25,8 +25,8 @@ function stopOf(s: WindowRow): number {
 
 /**
  * A scheduled recording's time window, the one owner of it in JS: `startsAt` (guide start less the start-early),
- * `floor` (guide end + post-padding) and `stopsAt` (stopOf: the event stop, capped). The SQL copies (recordingsDb.mts,
- * recordingGuideEnd.mts's `apply`) mirror it; change one, change both.
+ * `floor` (guide end + post-padding) and `stopsAt` (stopOf: the event stop, capped). No query repeats
+ * it: a reader lists the schedules (scheduled.listUpcoming) and asks here.
  */
 function recordingWindow(s: WindowRow): { startsAt: number; floor: number; stopsAt: number } {
     return { startsAt: s.program_start - (s.pre_buffer_min || 0) * 60000, floor: floorOf(s), stopsAt: stopOf(s) };

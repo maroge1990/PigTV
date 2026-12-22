@@ -27,6 +27,7 @@ import { bareChannelId } from './channelIds.mts';
 import { disabledProviders } from './channelNumbers.mts';
 import { scheduled as scheduledDb, initSchema } from '../db/recordingsDb.mts';
 import { gameRuleSpent } from './gameRuleLife.mts'; // #234: a game rule is spent 36 h after its game's start
+import { recordingWindow } from './recordingWindow.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
 import * as engine from './recordingEngine.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
@@ -307,9 +308,9 @@ async function followsStopped(userId: number | null | undefined, now = Date.now(
         // Codex on 1113 (high): only a booking this rule made (rule_id: the rule pass never takes one it found, an exact
         // slot's included) under its present maker (created_by); (medium) not started: pending for the recorder (waiting
         // for a provider too) until its recording window has passed, not by its nominal start
-        const pending = db().prepare<[number, number | null, number], ScheduledRow>(`SELECT * FROM scheduled_recordings WHERE rule_id = ? AND created_by IS ? AND EXISTS (SELECT 1 FROM schedule_rule_made m WHERE m.schedule_id = scheduled_recordings.id AND m.rule_id = scheduled_recordings.rule_id)
-            AND status IN ('scheduled', 'waiting') AND COALESCE(cancelling, 0) = 0
-            AND program_end + COALESCE(post_buffer_min, 0) * 60000 >= ?`).all(rule.id, rule.created_by, now);
+        const pending = db().prepare<[number, number | null], ScheduledRow>(`SELECT * FROM scheduled_recordings WHERE rule_id = ? AND created_by IS ? AND EXISTS (SELECT 1 FROM schedule_rule_made m WHERE m.schedule_id = scheduled_recordings.id AND m.rule_id = scheduled_recordings.rule_id)
+            AND status IN ('scheduled', 'waiting') AND COALESCE(cancelling, 0) = 0`)
+            .all(rule.id, rule.created_by).filter(s => recordingWindow(s).floor >= now);
         for (const s of pending) {
             const league = leagueOf(rule, s);
             if (league ? leagues.includes(league) : leagues.length > 0) continue;

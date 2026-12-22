@@ -124,3 +124,21 @@ test('a schedule stops being a rule\'s own making when its rule_id changes or th
     assert.deepEqual([cleared, handed, gone, kept].map(entry), [0, 0, 0, 1]);
     for (const id of [cleared, handed, kept]) scheduled.delete(id);
 });
+
+// 2-RECORDING S4: the tick's two readings of a pending schedule's window, each with what sets it apart.
+test('due counts the start-early and skips one being cancelled; missed is judged to the padded guide end', () => {
+    const T = Date.now() + 80 * 3600000, MIN = 60000;
+    const make = (over = {}) => scheduled.create({ title: 'Edge', description: null, source_id: 1, channel_item_id: `edge_${Math.random()}`, channel_name: 'X',
+        channel_logo: null, program_start: T, program_end: T + 60 * MIN, pre_buffer_min: 5, post_buffer_min: 10, created_by: 1, created_at: Date.now(), ...over }).id;
+    const plain = make(), cancelling = make(), overtime = make(), recording = make();
+    scheduled.setCancelling(cancelling, true);
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET event_stop = ? WHERE id = ?').run(T + 200 * MIN, overtime);
+    scheduled.setStatus(recording, 'recording');
+    const mine = [plain, cancelling, overtime, recording];
+    const ids = (rows) => rows.map(r => r.id).filter(id => mine.includes(id));
+    assert.deepEqual(ids(scheduled.findDueToStart(T - 5 * MIN - 1)), []);
+    assert.deepEqual(ids(scheduled.findDueToStart(T - 5 * MIN)), [plain, overtime]);
+    assert.deepEqual(ids(scheduled.findMissed(T + 70 * MIN)), []);
+    assert.deepEqual(ids(scheduled.findMissed(T + 70 * MIN + 1)), [plain, cancelling, overtime]);
+    for (const id of mine) scheduled.delete(id);
+});
