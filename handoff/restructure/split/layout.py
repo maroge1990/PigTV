@@ -42,6 +42,15 @@ for i,o in enumerate(items):
         if js and declared[w]==len(js):
             for j in js:
                 if j!=i: refs[i].add(j)
+# members of a type's extensions used without a dot: by the type itself, its other extensions, and what conforms to it
+for j,o in enumerate(items):
+    if o['kind']!='extension' or o['name'] not in byname: continue
+    ms=set(re.findall(r'(?m)^    (?:@[\w.]+(?:\([^)]*\))? )*(?:\w+(?:\(\w+\))? )*(?:func|var|let) (\w+)',o['s']))
+    for i,q in enumerate(items):
+        if i==j or j in refs[i]: continue
+        if q['name']!=o['name'] and not re.search(r'\b%s\b'%o['name'],q['s'].split('{')[0]): continue
+        if q['name']!=o['name'] and q['kind'] not in('class','struct','enum','actor','extension','protocol'): continue
+        if any(re.search(r'(?<![.\w])%s\b'%w,q['s']) and not re.search(r'\b(?:func|var|let) %s\b'%w,q['s']) for w in ms): refs[i].add(j)
 # an extension that reads its type's private members stays with the type
 glue={}
 for i,o in enumerate(items):
