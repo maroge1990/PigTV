@@ -59,5 +59,6 @@ for (const [route, name, lookup] of [['categories', 'News', /channel_count/], ['
 
 test('a channel by its position, and what a hide or show writes to a category, are exact matches', () => {
     for (const sql of [`SELECT * FROM playlist_items WHERE source_id = ? AND type = 'live' AND item_id = ?`,
+        `SELECT item_id FROM playlist_items WHERE source_id = ? AND type = 'live' AND stable_id = ? LIMIT 1`,
         `UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND type = ? AND category_id = ?`]) assert.deepEqual(wholeList(sql), [], sql);
 });

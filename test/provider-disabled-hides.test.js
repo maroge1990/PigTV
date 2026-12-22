@@ -154,3 +154,23 @@ test('a number held by a disabled provider\'s channel cannot be given to another
     const put = await call('PUT', '/api/lineup/numbers', { numbers: [{ sourceId: mine.sourceId, id: mine.id, number: held }] });
     assert.deepEqual([put.status, put.body.error], [400, `Duplicate number ${held}`]);
 });
+
+test('Sport never answers with the list from before a provider was switched: not when the rebuild fails, nor when it is switched during a build', async () => {
+    const sport = load('services/sportsEvents.mts');
+    const d = sqlite.getDb();
+    const turn = (on) => d.prepare(`UPDATE app_sources SET data = json_set(data, '$.enabled', json(?))`).run(on ? 'true' : 'false');
+    const titles = async (decorateChannels = () => {}) => (await sport.eventsFor({ hours: 24, decorateChannels })).events.map(e => e.title);
+    turn(true);
+    const shown = await titles();
+    assert.equal(shown.length, 1);
+
+    turn(false);
+    await assert.rejects(titles(() => { throw new Error('no build'); }).then(t => { if (t.length) return t; throw new Error('empty'); }), 'the channels of a disabled provider are not answered');
+    turn(true);
+    assert.deepEqual(await titles(), shown);
+
+    sport.reset();
+    let calls = 0;
+    assert.deepEqual(await titles(() => { if (!calls++) turn(false); }), [], 'switched off while the list was built');
+    turn(true);
+});

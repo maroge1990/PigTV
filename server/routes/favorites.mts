@@ -34,7 +34,7 @@ router.post('/', async (req, res) => {
             const current = favorites.currentItemId(sourceId, identity);
             if (!current) return res.status(409).json({ error: GONE, code: 'channel-identity-gone' });
             // Codex r8: 200 only when the favourite now exists; a rearrangement that cannot be made is rolled back (409)
-            const saved = favorites.addIdentified(userId(req), sourceId, identity, current, itemType);
+            const saved = favorites.addIdentified(userId(req), sourceId, identity, current, itemType, { keepUnlisted: !stableId });
             if (!saved.ok) {
                 return res.status(409).json({ error: saved.error || 'The favourite could not be saved. Try again.', code: 'favourite-not-saved' });
             }

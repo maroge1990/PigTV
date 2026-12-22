@@ -269,3 +269,27 @@ test('starring from an app that sends the bare id only is saved, also where an o
     assert.deepEqual(sqlite.getDb().prepare('SELECT stable_id, item_id FROM favorites ORDER BY stable_id').all(),
         [{ stable_id: 'sA', item_id: 'pos_2' }, { stable_id: 'sB', item_id: 'pos_1' }], 'both are favourites');
 });
+
+test('starring by position never erases another star whose channel is missing for now', async () => {
+    const list = (...rows) => { sqlite.getDb().prepare('DELETE FROM playlist_items').run(); for (const [pos, n] of rows) channel(pos, n, `http://provider.invalid/${n}.ts`, `s${n}`, source.id); };
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    list(['pos_1', 'A']);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 200);
+    list(['pos_1', 'B']); // A is missing from this update
+    const refused = await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' });
+    assert.deepEqual([refused.status, refused.body.code], [409, 'favourite-not-saved']);
+    assert.deepEqual(stars(), ['sA'], 'kept');
+    list(['pos_1', 'B'], ['pos_2', 'A']); // and back
+    assert.deepEqual((await get('/api/library/favourites')).map(c => c.name), ['A']);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 200);
+    assert.deepEqual(stars(), ['sA', 'sB']);
+});
+
+test('a favourite listed twice at the same place in the order is always the same copy', async () => {
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    for (const pos of ['pos_9', 'pos_3']) channel(pos, 'Twice', `http://provider.invalid/t.ts`, 'sT', source.id);
+    sqlite.getDb().prepare('UPDATE playlist_items SET sort_order = 5').run();
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_9', itemType: 'channel' })).status, 200);
+    assert.deepEqual((await get('/api/library/favourites')).map(c => c.id), ['pos_3']);
+});

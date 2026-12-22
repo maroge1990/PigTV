@@ -982,6 +982,8 @@ function evaluate({ now, fresh = false } = {}) {
                 console.warn(`[Rules] Rule #${rule.id} could not be evaluated: ${err.message}`);
                 continue;
             }
+            // An airing of a provider disabled since the lists were read neither pairs with a booking nor moves it.
+            candidates = candidates.filter(c => !providerOff(c.sourceId));
             // Episodes first (their identity), then everything else by instance (pairInstances).
             const episodes = rule.kind === 'series' ? resolveEpisodes(rule.id, candidates, now) : { resolved: new Map(), taken: new Set(), ownerOf: new Map(), namedBy: new Map() };
             const byEvent = rule.kind === 'sport' || rule.kind === 'team' || rule.kind === 'game';
@@ -1023,7 +1025,7 @@ function evaluate({ now, fresh = false } = {}) {
                     // #329 (Codex round 1, high): only this rule's own schedule: one it found already set (a viewer's, or
                     // another rule's, by game or programme) is never changed by it.
                     const own = existing.rule_id === rule.id;
-                    if (own && ['scheduled', 'waiting'].includes(existing.status) && !existing.cancelling && !providerOff(existing.source_id)
+                    if (own && ['scheduled', 'waiting'].includes(existing.status) && !existing.cancelling && !providerOff(existing.source_id) && !providerOff(c.sourceId)
                         && Math.abs(existing.program_start - c.start) > NEAR_MS) {
                         // #347 (Codex sign-off): one game, one active schedule per airing, as every other path: never moved onto
                         // an airing another active schedule of its game overlaps (it stays where it is, still this rule's)

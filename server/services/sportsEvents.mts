@@ -84,6 +84,7 @@ export interface SportEvent {
 /** What a build makes; `rev`, `prep` and `overrun` are added on the serving thread. */
 export interface Built {
     from: number; events: SportEvent[]; channelCount?: number; programmeCount?: number;
+    off?: string; // the providers switched off when it was asked for (providersOff)
     rev?: number; prep?: Prep; overrun?: { minute: number; byDelay: Map<number, Map<SportEvent, number>> };
 }
 /** A channel of an event as C-I answers it. */
@@ -776,7 +777,7 @@ function finishEvent(item: MergedItem<EventAiring>, keywordOrder: Map<string, nu
 // If the worker cannot be used (it will not start or dies) the build
 // runs inline as it did before R09 - correct, but it blocks the loop - and a warning says so.
 
-let cache: { key: string; bucket: number; off: string; built: Built } | null = null; // { key, bucket, off, built }, replaced whole: a reader sees the old result or the new, never a mix
+let cache: { key: string; bucket: number; built: Built } | null = null; // { key, bucket, built }, replaced whole: a reader sees the old result or the new, never a mix
 let running: Job | null = null; // the job being built
 let queued: Job | null = null; // the job waiting for it: only the latest key is kept
 let generation = 0; // bumped by reset(): a result from before it is not published
@@ -793,7 +794,7 @@ const stats = {
 
 function buildKeyFor(now: number) {
     const bucket = Math.floor(now / BUILD_EVERY_MS) * BUILD_EVERY_MS;
-    return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}` };
+    return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}|${providersOff()}` };
 }
 
 /** Which providers are switched off, as one string: a list built with another set shows channels it must not, or lacks some. */
@@ -928,9 +929,10 @@ async function runJob(job: Job) {
     try {
         const { built, buildMs } = await computeBuild(job.bucket, getFollow().slice());
         await decorateBuilt(built, lastDecorateChannels);
+        built.off = job.off;
         await prepareBuilt(built); // after the logos: the serialised channels carry them
         if (job.generation === generation) { // not reset() meanwhile
-            cache = { key: job.key, bucket: job.bucket, off: job.off, built }; // atomically replaces the previous result
+            cache = { key: job.key, bucket: job.bucket, built }; // atomically replaces the previous result
             stats.builds++;
             stats.revision++;
             built.rev = stats.revision;
@@ -991,15 +993,28 @@ function cachedEvents(now: number, decorateChannels?: Decorate): Promise<Built> 
         // #272: the 5-minute timer keeps the served list at most a bucket or two old; after an idle spell (passes
         // skipped) it can be hours old, and a request must not be answered with that as if it were current: wait for
         // the build, as the very first request does (if it fails, the old list is still better than none).
-        // Nor with one from before a provider was disabled or enabled.
-        if ((Number.isFinite(cache.bucket) && buildKeyFor(now).bucket - cache.bucket > STALE_SERVE_MS) || cache.off !== providersOff()) {
-            const old = cache;
-            return buildFor(now).catch((err: any) => { console.error('[Sport] The rebuild a request waited for failed:', err.message); return old.built; });
+        // Nor with one from before a provider was disabled or enabled, not even when the build fails.
+        if ((Number.isFinite(cache.bucket) && buildKeyFor(now).bucket - cache.bucket > STALE_SERVE_MS) || cache.built.off !== providersOff()) {
+            const old = cache.built;
+            return currentBuild(now).catch((err: any) => {
+                console.error('[Sport] The rebuild a request waited for failed:', err.message);
+                if (old.off !== providersOff()) throw err;
+                return old;
+            });
         }
         scheduleRebuild(now);
         return Promise.resolve(cache.built);
     }
-    return buildFor(now);
+    return currentBuild(now);
+}
+
+/** A build made with the providers that are on when it is answered: one switched while it ran means building again. */
+async function currentBuild(now: number): Promise<Built> {
+    for (let tries = 0; tries < 5; tries++) {
+        const built = await buildFor(now);
+        if (built.off === providersOff()) return built;
+    }
+    throw new Error('the providers kept changing while the sport list was built');
 }
 
 /**
@@ -1066,7 +1081,8 @@ function liveEventFor({ sourceId, stableId = null, itemId = null, eventId = null
 
 /** For tests: answer from this build, as if it were the last one. */
 function _useBuilt(built: Built | null) {
-    cache = built ? { key: 'test', bucket: Date.now(), off: providersOff(), built } : null;
+    if (built) built.off = providersOff();
+    cache = built ? { key: 'test', bucket: Date.now(), built } : null;
 }
 
 /** Resolves once no build is running or waiting (tests; a clean shutdown). */

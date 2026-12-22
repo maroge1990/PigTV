@@ -909,7 +909,7 @@ export const favorites = {
 
     /** Codex r7/r8 (#377): where the channel with this identity sits in the lineup now (its bare id), or null. */
     currentItemId(sourceId: Id, stableId: string | number): string | null {
-        const row = getDb().prepare<[Id, string], { item_id: string }>('SELECT item_id FROM playlist_items WHERE source_id = ? AND stable_id = ? LIMIT 1').get(sourceId, String(stableId));
+        const row = getDb().prepare<[Id, string], { item_id: string }>("SELECT item_id FROM playlist_items WHERE source_id = ? AND type = 'live' AND stable_id = ? LIMIT 1").get(sourceId, String(stableId));
         return row ? row.item_id : null;
     },
 
@@ -919,8 +919,10 @@ export const favorites = {
      * that position: it is re-pointed to its own identity's current position first (deleted when that identity has
      * gone). A legacy row at the position with no identity is the same favourite and takes the identity. Existing
      * columns only: no schema change. Returns whether the favourite exists afterwards.
+     * `keepUnlisted` (a client that sent the position only): a favourite in the way whose channel is not listed now is
+     * kept, and the write refused, since the channel may only be missing for a while.
      */
-    addIdentified(userId: Id, sourceId: Id, identity: string | number, itemId: string, itemType = 'channel'): { ok: boolean; error?: string } {
+    addIdentified(userId: Id, sourceId: Id, identity: string | number, itemId: string, itemType = 'channel', { keepUnlisted = false } = {}): { ok: boolean; error?: string } {
         const db = getDb();
         const stableId = String(identity);
         const rowAt = (pos: string) => db.prepare<[Id, Id, string, string], { id: number; stable_id: string | null }>('SELECT id, stable_id FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND item_id = ?')
@@ -946,6 +948,7 @@ export const favorites = {
                     }
                     if (has(row.stable_id, row.id)) { drop(row.id); break; } // a duplicate of a favourite already kept
                     const moved = favorites.currentItemId(sourceId, row.stable_id);
+                    if (!moved && keepUnlisted) throw Object.assign(new Error('Another favourite, missing from the channel list right now, still holds this place. Try again after the next channel update.'), { favouriteConflict: true });
                     if (!moved) { drop(row.id); break; } // its channel is no longer listed: the library cannot show it here
                     if (visited.has(moved)) throw Object.assign(new Error('Your favourites could not be rearranged. Refresh the list and try again.'), { favouriteConflict: true });
                     visited.add(moved);
@@ -978,7 +981,7 @@ export const favorites = {
         db.transaction(() => {
             changes += db.prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id = ?')
                 .run(userId, sourceId, itemType, String(stableId)).changes;
-            const positions = db.prepare<[Id, string], { item_id: string }>('SELECT DISTINCT item_id FROM playlist_items WHERE source_id = ? AND stable_id = ?').all(sourceId, String(stableId));
+            const positions = db.prepare<[Id, string], { item_id: string }>("SELECT DISTINCT item_id FROM playlist_items WHERE source_id = ? AND type = 'live' AND stable_id = ?").all(sourceId, String(stableId));
             const legacy = db.prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id IS NULL AND item_id = ?');
             for (const p of positions) changes += legacy.run(userId, sourceId, itemType, p.item_id).changes;
         })();
