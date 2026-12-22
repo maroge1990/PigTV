@@ -363,6 +363,16 @@ test('two teams meet twice: a booked game missing from the guide for a while nev
     assert.equal(now().length, 2);
 });
 
+test('a replay between two games of a day never takes the second one from the listing on air at its start', async () => {
+    real(1, 'MLB', T, 'New York Yankees', 'Boston Red Sox'); real(2, 'MLB', T + 8 * H, 'New York Yankees', 'Boston Red Sox');
+    const r = every('MLB');
+    events = [listing('MLB: Yankees v Red Sox', T, { league: 'MLB' }), listing('MLB: Yankees v Red Sox', T + 4 * H, { league: 'MLB', channel: 'two' }), listing('MLB: Sunday Night Baseball', T + 7.75 * H, { league: 'MLB' })];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(r.id).map(s => [s.program_start, s.sport_game_id]), [[T, 'espn:x/mlb:1'],
+        [T + 4 * H, null], // the second game's, or a replay: not known, so it is recorded too
+        [T + 7.75 * H, 'espn:x/mlb:2']]);
+});
+
 test('five rules over 3,000 listings and 700 games never hold the server for long', { skip: process.env.PIGTV_SKIP_PERF === '1' }, async () => {
     const leagues = ['AFL', 'NRL', 'EPL', 'NFL', 'MLB'], word = (n) => String.fromCharCode(...[n / 676, n / 26, n].map(x => 97 + Math.floor(x) % 26)) + 'ton';
     const teams = (l, i) => [`${l} ${word(i * 2)}`, `${l} ${word(i * 2 + 1)}`];

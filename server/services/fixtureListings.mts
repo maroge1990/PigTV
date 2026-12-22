@@ -5,8 +5,9 @@
  * The pages' join (sportsDashboard.matchForPages) is strict: both teams by ESPN's names, a start within 90 minutes. It was
  * built for cards, where a missed listing is a missing button; a rule that misses one loses the game ("Spurs v Arsenal", a
  * two-hour pre-game show, "AFL: Grand Final"). So a game that join leaves without a listing takes a likely one:
- *   1. a listing of its two sides starting within SAME_DAY_MS of it (one over before it or long after its start: only after 2 and 3). Two games of the same sides in that time (a
- *      doubleheader, whose second time ESPN often only guesses) take the listings in their order;
+ *   1. a listing of its two sides starting within SAME_DAY_MS of it (one over before it or long after its start: only after
+ *      2 and 3). Two games of the same sides in that time (a doubleheader, whose second time ESPN often only guesses) take
+ *      the listings in their order; one left over when 2 or 3 found the second game's is `loose`;
  *   2. a listing on air at its start that names one of its sides, the other in words no team of the competition is known by;
  *   3. a listing on air at its start that names no sides ("AFL: Qualifying Final").
  * A listing several games fit (in 3, one during which any other game of the competition starts), or whose sides are both
@@ -142,15 +143,15 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
     const settle = (): void => { bare = bare.filter(p => !joined.get(p.game.id)!.length); listings = listings.filter(l => !taken.has(l.event)); };
 
     // 1. both sides named, at another time. One over before the game starts, or starting long after it, may be a repeat:
-    // it waits until 2 and 3 have found no other listing. Not when the two sides meet twice that day (a doubleheader): its
-    // second game's time is often a guess.
+    // it waits until 2 and 3 have found no other listing. When the two sides meet twice that day (a doubleheader) the
+    // second game's time is often a guess, so a listing that names them is kept whatever 2 and 3 find.
     const twin = (p: Prepared): boolean => matches.some(o => o !== p && teamKey(o.game) === teamKey(p.game) && Math.abs(o.game.start - p.game.start) <= 2 * SAME_DAY_MS);
     const sameSides = async (from: Listing<E>[], games: Prepared[], any: boolean): Promise<void> => {
         const bySides = new Map<string, { games: Set<Prepared>; listings: Set<Listing<E>> }>();
         for (const l of from) {
             await pause();
             if (!l.parsed.pairs.length) continue;
-            const fits = games.filter(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && (any || twin(p) || (l.event.end > p.game.start && l.event.start <= p.game.start + NEAR_MS))
+            const fits = games.filter(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && (any || (l.event.end > p.game.start && l.event.start <= p.game.start + NEAR_MS))
                 && dashboard.sameGame({ ...p, game: { ...p.game, start: l.event.start } }, l.parsed));
             if (!fits.length || new Set(fits.map(p => teamKey(p.game))).size > 1) continue;
             const key = teamKey(fits[0]!.game), group = bySides.get(key) || bySides.set(key, { games: new Set(), listings: new Set() }).get(key)!;
@@ -163,6 +164,7 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
     await sameSides(listings, bare, false);
     if (!bare.length || !listings.length) return;
 
+    const asked = bare;
     // 2 and 3. on air at the start (a match of several days: on any of them)
     const reach = (p: Prepared): number => (['test', 'first-class'].includes(p.game.format!) ? catalog.MATCH_HOURS[p.game.format!]! * H : LATE_MS);
     const during = (p: Prepared, e: GuideEvent): boolean => e.start <= p.game.start + reach(p) && e.end > p.game.start;
@@ -188,7 +190,14 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
         else if (open.length) { loose.add(l.event); for (const { p } of open) perhaps.add(p); }
     }
     settle();
-    await sameSides(listings.filter(l => !loose.has(l.event)), bare.filter(p => !perhaps.has(p)), true);
+    const twins = asked.filter(twin);
+    await sameSides(listings.filter(l => !loose.has(l.event)), bare.filter(p => !perhaps.has(p) || twins.includes(p)), true);
+    const open = twins.filter(p => !fixtures.seenOver(p.game.id)); // once it is over, one left is a repeat
+    for (const l of listings) {
+        await pause();
+        if (loose.has(l.event) || !l.parsed.pairs.length) continue;
+        if (open.some(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && dashboard.sameGame({ ...p, game: { ...p.game, start: l.event.start } }, l.parsed))) loose.add(l.event);
+    }
 }
 
 /** A listing that names both sides but no competition ("Football: Arsenal v Chelsea") is the one game it fits, if any. */
