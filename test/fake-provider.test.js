@@ -1,11 +1,10 @@
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { spawnSync } = require('node:child_process');
 const { until } = require('./helpers/wait');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // scripts/fake-provider.js (docs/FAKE-PROVIDER.md): a local Xtream look-alike for end-to-end testing.
 // (a) What it serves goes through the server's OWN ingest: a real syncSource() of an Xtream primary
@@ -14,10 +13,7 @@ const { until } = require('./helpers/wait');
 // the server's probe, shared between readers, stopped when idle, and its failure channels fail the way
 // they say. (b) skips without ffmpeg. Sandbox copy of the server, as in backup-sync.test.js.
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-fake-provider-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('fake-provider');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.env.PIGTV_SPORT_FIXTURES = '0'; // no ESPN: nothing here may leave the machine
 process.chdir(sandbox);
@@ -30,11 +26,11 @@ const xtreamApi = load('services/xtreamApi.mts');
 const m3uParser = load('services/m3uParser.mts');
 const epgParser = load('services/epgParser.mts');
 const providerAccounts = load('services/providerAccounts');
-const providerRouting = load('services/providerRouting');
+const providerRouting = load('services/providerRouting.mts');
 const sportsEvents = load('services/sportsEvents.mts');
 const { providerStreamId } = load('services/stableIds.mts');
-const { probeStream, analyzeProbeResult } = load('services/streamProbe');
-const { adtsObjectType } = load('services/adtsProfile');
+const { probeStream, analyzeProbeResult } = load('services/streamProbe.mts');
+const { adtsObjectType } = load('services/adtsProfile.mts');
 sportsEvents._buildInline(true);
 
 const { createFakeProvider } = require('../scripts/fake-provider');
@@ -95,9 +91,7 @@ after(async () => {
     await fakeB?.close();
     try { await sportsEvents.shutdown?.(); } catch { /* no worker */ }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // ---- (a) the server's own ingest ---------------------------------------------------------------------

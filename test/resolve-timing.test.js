@@ -1,26 +1,22 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Copy the server so its relative data paths never touch real data (same approach as
 // audio-encode.test.js; a junction so it works on Windows without admin rights).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-resolvetiming-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('resolvetiming');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const db = load('db');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const SETTINGS = { userAgentPreset: 'chrome', ffmpegPath: 'ffmpeg' };
@@ -54,12 +50,12 @@ function stubSession(readyAfterMs) {
     const real = transcodeSession.createSession;
     const removed = [];
     const realRemove = transcodeSession.removeSession;
-    transcodeSession.createSession = async () => ({
+    replaceExport(transcodeSession, 'createSession', async () => ({
         id: 'stub', start: async () => {},
         waitForPlaylist: async () => { await new Promise(r => setTimeout(r, Math.abs(readyAfterMs))); return readyAfterMs >= 0; }
-    });
-    transcodeSession.removeSession = async (id) => { removed.push(id); };
-    return { removed, restore() { transcodeSession.createSession = real; transcodeSession.removeSession = realRemove; } };
+    }));
+    replaceExport(transcodeSession, 'removeSession', async (id) => { removed.push(id); });
+    return { removed, restore() { replaceExport(transcodeSession, 'createSession', real); replaceExport(transcodeSession, 'removeSession', realRemove); } };
 }
 
 test('an HLS session resolve says how long the first segment took', async () => {

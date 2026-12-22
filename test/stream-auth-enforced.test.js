@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -162,7 +163,7 @@ before(async () => {
     const db = load('db');
     const auth = load('auth');
     const deviceAuth = load('services/deviceAuth');
-    const transcodeSession = load('services/transcodeSession');
+    const transcodeSession = load('services/transcodeSession.mts');
     owner = await db.users.create({ username: 'owner', role: 'admin' });
     ownerToken = auth.generateToken(owner);
 
@@ -175,15 +176,15 @@ before(async () => {
     const segFile = path.join(sandbox, 'seg0001.m4s');
     fs.writeFileSync(segFile, 'segment-bytes');
     realGetSession.fn = transcodeSession.getSession;
-    transcodeSession.getSession = (id) => (id === 'live1' ? {
+    replaceExport(transcodeSession, 'getSession', (id) => (id === 'live1' ? {
         status: 'ready',
         getPlaylist: async () => PLAYLIST,
         getMasterPlaylist: () => MASTER,
         getSegment: async (name) => (name === 'seg0001.m4s' ? segFile : null)
-    } : realGetSession.fn(id));
+    } : realGetSession.fn(id)));
 
     app = express();
-    app.use('/api/transcode', auth.streamAuth, load('routes/transcode'));
+    app.use('/api/transcode', auth.streamAuth, load('routes/transcode.mts').default);
     app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     appServer = app.listen(0, '127.0.0.1');
     await once(appServer, 'listening');

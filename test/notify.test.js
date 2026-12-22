@@ -20,7 +20,7 @@ const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
 const notify = load('services/notify.mts');
-const routing = load('services/providerRouting');
+const routing = load('services/providerRouting.mts');
 
 const received = [];
 let hookStatus = 200;

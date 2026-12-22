@@ -68,7 +68,7 @@ The full detail, and the lessons from each fault, are in [`architecture/playback
 
 ## Ownership, admission and accounting
 
-**Provider slot** (`streamCoordinator.js`)
+**Provider slot** (`streamCoordinator.mts`)
 - The provider allows **one stream** (`maxProviderStreams`, 1; a recording holds its own slot). To admit a viewer, streams are freed
   in this order: anything idle ≥60 s (`viewerIdleTimeoutSec`), silently → the caller's own earlier stream, silently → another
   owner's live stream, only after a **409** `{conflict:{type:"viewer-in-progress",…}}` that `force:true` overrides (same shape as
@@ -76,7 +76,7 @@ The full detail, and the lessons from each fault, are in [`architecture/playback
   session on that provider even when a connection is free or the play joins the ingest that session reads (FR-11, 0286); a
   `user:` owner (a browser login, maybe in several tabs) keeps it while there is room. (The `soft` mode for the movie/series page's
   `POST /api/transcode/session` went with that route in 0122.)
-- What it counts: transcode sessions, its own leases, the shared ingests (through `ingest.js`'s functions) and the running
+- What it counts: transcode sessions, its own leases, the shared ingests (through `ingest.mts`'s functions) and the running
   recordings. Those come from **one source**, `recordingEngine.listActive`, registered with `setRecordingsSource` when the engine
   loads; no caller hands them in (C-2). If that read throws (a database error) the decision throws too, never counting none: the
   play route fails the request, a relay leg, standby or warm start is not made on that attempt, and the recording tick retries.
@@ -238,7 +238,7 @@ type, status, code, route pattern), never the error itself: a JSON body that did
 ## Status page and channel health
 
 **Status page** (0124): the admin page "Status" = `GET /api/status` (admin): live sessions with channel names, active
-and next 5 recordings, the last 50 plays (first-picture time, cold/warm/profile, failure text; in memory, `playbackEvents.js`),
+and next 5 recordings, the last 50 plays (first-picture time, cold/warm/profile, failure text; in memory, `playbackEvents.mts`),
 sync per source, free disk (transcode tmpfs, recordings), build. Never a URL: fields are whitelisted and the document is
 scrubbed. Look here before `docker logs`. Since 0288 it opens on providers, what is playing and recording, the last 7 days
 (problems only when there are some) and a "Needs attention" box (a failed sync, recordings stuck in appdata); everything else
@@ -248,7 +248,7 @@ categories) is behind "Show details", remembered per browser (`pigtv.statusDetai
 sessions and plays name their device or login (`ownerName`; a device's app build from `X-PigTV-Client`, 0363). Since 0133 it also lists the **least reliable channels** (7 days; since 0142 also
 channels that only stall, ranked by failed starts + stalls per hour watched, hours floored at 30 min; stalls and minutes shown).
 
-**Channel health** (0133, C-G, `channelHealth.js`, table `channel_health`): one row per start attempt per identity, kept 30 days
+**Channel health** (0133, C-G, `channelHealth.mts`, table `channel_health`): one row per start attempt per identity, kept 30 days
 (pruned daily). A failed resolve is a failed start (a 409 is not an attempt); a client `media-error`/`start-timeout` before
 that owner's `play-start` turns its last resolve into a failed start (`player`); `play-start` gives the first-picture time.
 Client events carry no session id, so the mapping is owner → last resolve (as 0124). Since 0142 `play-end` stores
@@ -283,8 +283,8 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
 
 ## Providers, backups and failover
 
-**Providers, backup links and failover** (0168–0181, 0198; `providerAccounts.js`, `channelLinks.mts`, `providerRouting.js`,
-`streamCoordinator.js`; the original design and its decisions D1–D9 are in `docs/archive/MULTI-PROVIDER-BRIEF-2026-09-30.md`)
+**Providers, backup links and failover** (0168–0181, 0198; `providerAccounts.js`, `channelLinks.mts`, `providerRouting.mts`,
+`streamCoordinator.mts`; the original design and its decisions D1–D9 are in `docs/archive/MULTI-PROVIDER-BRIEF-2026-09-30.md`)
 - A provider is a source with `role` `primary` (exactly one with streams) or `backup` (ordered by `priority`), shown as
   cards in Settings → Providers. Account info (`player_api.php`: expiry, connection limit) is read at startup, every 6 h,
   after a sync and on "Check now"; **a failed read keeps the last good values** and never makes a provider look expired.

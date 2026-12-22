@@ -8,7 +8,7 @@ const { once } = require('node:events');
 // design; these are its promises: one connection for any number of subscribers, the provider's own
 // bytes from a PAT, reconnect then give up, eviction of a slow reader, the linger, redirects,
 // MPEG-TS only, a bounded buffer. The old code has no ingest.
-const ingest = require('../server/services/ingest');
+const ingest = require('../server/services/ingest.mts');
 const T = ingest.tuning;
 const TUNING = { ...T };
 
@@ -113,7 +113,8 @@ test('a dropped connection is reconnected and the subscribers carry on', async (
 });
 
 test('a provider that cannot be had back: every subscriber ends with upstream-lost, the provider to blame', async () => {
-    T.reconnectMs = 1500;
+    T.reconnectMs = 400;
+    T.backoffMs = [50, 100, 200];
     const sub = await ingest.subscribe({ pool: 'p', url: `${base}/dead` });
     collect(sub);
     const [end] = await once(sub, 'ingest-end');
@@ -136,17 +137,21 @@ test('a subscriber that does not read is evicted; the others are not slowed', as
     reader.leave();
 });
 
-test('the last subscriber leaving lingers; a rejoin in time reuses the connection, then it closes', async () => {
+test('the last subscriber leaving lingers; a rejoin in time reuses the connection, then it closes', async (t) => {
     T.lingerMs = 2000;
     const first = await ingest.subscribe({ pool: 'p', url: `${base}/ts` });
+    // The lingers run on a clock of our own, so just before and just after their end are both seen.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     first.leave();
-    await sleep(200);
+    t.mock.timers.tick(T.lingerMs - 1);
+    assert.equal(ingest.list().length, 1, 'still lingering');
     const again = await ingest.subscribe({ pool: 'p', url: `${base}/ts` });
     assert.equal(connections['/ts'], 1, 'rejoined within the linger');
     again.leave();
-    await sleep(500);
-    assert.equal(ingest.list().length, 1, 'still lingering');
-    await until(() => ingest.list().length === 0, 'closed after the linger');
+    t.mock.timers.tick(T.lingerMs - 1);
+    assert.equal(ingest.list().length, 1, 'left a second time, it lingers again, to the last moment');
+    t.mock.timers.tick(1);
+    assert.equal(ingest.list().length, 0, 'closed after the linger');
 });
 
 test('a redirect is followed; the buffer stays under its byte cap', async () => {
@@ -178,7 +183,7 @@ const settles = (promise) => promise.then(() => ({ ok: true }), (err) => ({ ok: 
 
 for (const [label, path] of [['headers and then nothing', '/headers'], ['two packets and then nothing', '/partial']]) {
     test(`I1: ${label} - the caller settles at the first-bytes deadline, refused for the provider, nothing left open`, async () => {
-        T.firstBytesMs = 1000;
+        T.firstBytesMs = 200;
         const started = Date.now();
         const result = await settles(ingest.subscribe({ pool: 'p', url: `${base}${path}`, purpose: 'probe' }));
         assert.equal(result.ok, false);
@@ -191,7 +196,8 @@ for (const [label, path] of [['headers and then nothing', '/headers'], ['two pac
 }
 
 test('I1: a reconnect that gets headers but no MPEG-TS gives up at the reconnect bound; subscribers end upstream-lost', async () => {
-    T.reconnectMs = 1500;
+    T.reconnectMs = 400;
+    T.backoffMs = [50, 100, 200];
     const sub = await ingest.subscribe({ pool: 'p', url: `${base}/reheaders` });
     collect(sub);
     const started = Date.now();

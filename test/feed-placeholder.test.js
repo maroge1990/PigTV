@@ -1,38 +1,36 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #332: the provider's placeholder. When a provider has nothing on a stream it sends one still picture at ~193 kbps,
 // closes within about a second, and sends it again on every reconnect, so the shared ingest went back to live each
-// time and nothing ended the play. The rule (feedPlaceholder.js) and the real ingest, route, strategy and sessions
+// time and nothing ended the play. The rule (feedPlaceholder.mts) and the real ingest, route, strategy and sessions
 // against a fake provider over local HTTP (never a real one): a feed whose connections keep ending after a short
 // low-rate burst ends as `placeholder`, quarantined 3 min for the channel only; a viewer gets C-B's "This channel is
 // not available right now" or the next candidate; a real low-bitrate feed is never taken for one.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-placeholder-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('placeholder');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const transcodeSession = load('services/transcodeSession');
-const coordinator = load('services/streamCoordinator');
-const ingest = load('services/ingest');
-const routing = load('services/providerRouting');
-const interruptions = load('services/playbackInterruptions');
-const playbackEvents = load('services/playbackEvents');
-const { ALLOWED_PREFIXES } = load('services/playbackErrors');
-const { probeCache } = load('services/streamProbe');
-const rule = load('services/feedPlaceholder');
+const transcodeSession = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
+const ingest = load('services/ingest.mts');
+const routing = load('services/providerRouting.mts');
+const interruptions = load('services/playbackInterruptions.mts');
+const playbackEvents = load('services/playbackEvents.mts');
+const { ALLOWED_PREFIXES } = load('services/playbackErrors.mts');
+const { probeCache } = load('services/streamProbe.mts');
+const rule = load('services/feedPlaceholder.mts');
+ingest.tuning.backoffMs = [50, 100, 200]; // a reconnect waits 0.5 to 4 s in production: how long is not what these tests check
 const originalTuning = { ...ingest.tuning };
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -168,7 +166,7 @@ before(async () => {
     app.use(express.json());
     app.locals.ffmpegPath = FFMPEG;
     app.locals.ffprobePath = FFPROBE;
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     routeBase = `http://127.0.0.1:${server.address().port}`;
@@ -190,9 +188,7 @@ after(() => {
     server?.closeAllConnections?.(); server?.close();
     provider?.closeAllConnections?.(); provider?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 function captureLog() {
@@ -365,7 +361,7 @@ test('a feed that turns into the placeholder mid-play ends the play: quarantined
     const reasons = playbackEvents.recent().filter(e => e.type === 'relay').map(e => e.reason);
     assert.ok(reasons.includes('placeholder: Strong8K is sending a still placeholder, not the channel'), reasons.join(' | '));
     // The attempt's health row says so (Status: Least reliable channels, "Provider placeholder").
-    await until(() => load('services/channelHealth').leastReliable().some(c => c.name === 'TNT Sports 2' && c.placeholder === true), 'the health row');
+    await until(() => load('services/channelHealth.mts').leastReliable().some(c => c.name === 'TNT Sports 2' && c.placeholder === true), 'the health row');
     // The player's re-resolve is told so.
     const again = await play('pos_3');
     assert.equal(again.status, 503);
@@ -388,7 +384,7 @@ test('a play that started on the placeholder keeps no channel profile and no cac
 });
 
 test('a relay whose first leg was the placeholder ends (the player asks again) rather than splice a feed onto the slate\'s description', async () => {
-    const relay = load('services/streamRelay');
+    const relay = load('services/streamRelay.mts');
     await db.settings.update({ relayEnabled: true });
     try {
         const r = await play('pos_4');
@@ -407,7 +403,7 @@ test('a relay whose first leg was the placeholder ends (the player asks again) r
 });
 
 test('a session is a placeholder suspect once its feed ended as one or had a short low-rate connection', () => {
-    const { placeholderSuspect } = load('services/playbackStrategy');
+    const { placeholderSuspect } = load('services/playbackStrategy.mts');
     assert.equal(placeholderSuspect({ feedLost: { reason: 'placeholder' } }), true);
     assert.equal(placeholderSuspect({ feed: { ingest: { shortLowSeen: true } } }), true);
     assert.equal(placeholderSuspect({ feed: { ingest: { shortLowSeen: false, placeholder: null } } }), false);

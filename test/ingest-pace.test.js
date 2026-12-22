@@ -9,7 +9,7 @@ const { once } = require('node:events');
 //    27 Oct captures, scaled down): healthy, so it must never be reconnected;
 //  - '/trickle' never stops sending but only at half speed: it falls behind and must be.
 // The old rule (no bytes for stallMs) reconnects the first and never notices the second.
-const ingest = require('../server/services/ingest');
+const ingest = require('../server/services/ingest.mts');
 const T = ingest.tuning;
 const TUNING = { ...T };
 

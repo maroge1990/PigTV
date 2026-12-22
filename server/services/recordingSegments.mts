@@ -42,6 +42,7 @@ import * as owners from './recordingOwners.mts';
 import { owned, write } from './recordingOwners.mts'; // R4-D2, 0264: recordings being deleted
 import appRoot from '../appRoot.js'; // stored in recordings.work_dir: must never move
 import streamProbe from './streamProbe.js';
+import type { VideoRange } from './streamProbe.mts';
 import type { ShareError } from './shareFs.mts';
 import type { ChildProcess, ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { FileIo } from './shareFs.mts';
@@ -62,7 +63,7 @@ interface Stitched { file: string; segments: number; durationSec: number }
 interface Follower { proc: ChildProcess | 'starting' | null; failures: number }
 /** Where one part of a watch copy starts: its number, the archive piece, and (a later part) its own list of the rest. */
 interface PartPlan { part: number; from: number; input?: string; mirrorFrom?: number }
-interface VideoInfo { videoRange: string; fps: string | null; width: number | null; height: number | null }
+interface VideoInfo { videoRange: VideoRange | 'SDR'; fps: string | null; width: number | null; height: number | null }
 interface SegmentDeps { recordingsRoot(): Promise<string>; minFreeGB(): Promise<number> }
 /** The next name to try when a name is taken. */
 type Alt = (n: number) => string;

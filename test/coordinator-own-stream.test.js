@@ -1,37 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const { loadCoordinator } = require('./helpers/coordinatorInVm');
 
 // FR-11 (27 Oct): a device watches one thing. Its new play replaced its earlier stream only when the
 // provider's limit forced it; a play that joined the shared ingest the earlier stream was reading
 // (or found a free connection) left that stream running, ffmpeg and relay with it, until the idle
 // sweep. The real streamCoordinator with its registries stubbed, as in coordinator-shared-takeover.
-// The ingest functions the coordinator reads (C-2), over the stubbed ingests, as ingest.js defines them.
-function stubIngest(list) {
-    const open = () => list.filter(i => !i.closed);
-    return {
-        idleInPool: () => [],
-        pinnedInPool: (pool) => open().filter(i => i.pool === pool && i.subs && i.subs.size > 0
-            && [...i.subs].every(s => s.info && s.info.purpose === 'renewal-pin')),
-        holdsConnection: (key, pool) => open().some(i => i.key === key && i.pool === pool && i.state !== 'connecting')
-    };
-}
-function loadCoordinator(sessions, ingests = []) {
-    const mod = { exports: {} };
-    const stubs = {
-        './recordingWindow': require('../server/services/recordingWindow.mts'), // the window's one owner (item 1)
-        './transcodeSession': { getAllSessions: () => sessions, peekSession: () => null },
-        '../db/sqlite': { isOpen: () => false },
-        './ingest': stubIngest(ingests)
-    };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../server/services/streamCoordinator.js'), 'utf8'), {
-        module: mod, require: (name) => { if (stubs[name]) return stubs[name]; throw new Error(name); },
-        console: { log() {}, warn() {}, error() {} }, process, Date, Map, Set, Number, String, Math
-    });
-    return mod.exports;
-}
 const session = (id, extra = {}) => ({ id, owner: 'device:tv', providerId: null, idleMs: 0, startTime: Date.now(), ...extra });
 const live = (key) => ({ closed: false, key, pool: 'primary', state: 'live' });
 const released = (verdict) => JSON.parse(JSON.stringify(verdict.release.map(r => r.stream.id).sort())); // out of the vm's realm

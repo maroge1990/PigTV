@@ -9,8 +9,8 @@ const path = require('node:path');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-coord-'));
 process.chdir(scratch);
 
-const transcodeSession = require('../server/services/transcodeSession');
-const coordinator = require('../server/services/streamCoordinator');
+const transcodeSession = require('../server/services/transcodeSession.mts');
+const coordinator = require('../server/services/streamCoordinator.mts');
 
 const ONE_STREAM = { maxProviderStreams: 1, viewerIdleTimeoutSec: 60 };
 let counter = 0;

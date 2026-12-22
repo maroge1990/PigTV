@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -75,9 +76,9 @@ test('a schedule already at a status is never re-logged for staying there', asyn
     // a declined recording start the moment playback stops), so the guard that only logs
     // the FIRST scheduled -> waiting transition (kept from before 0156) matters: without
     // it, "waiting" would be logged every 15s for as long as the viewer keeps watching.
-    const coordinator = load('services/streamCoordinator');
+    const coordinator = load('services/streamCoordinator.mts');
     const real = coordinator.requestForRecording;
-    coordinator.requestForRecording = async () => ({ allowed: false, reason: 'A viewer is using the provider stream' });
+    replaceExport(coordinator, 'requestForRecording', async () => ({ allowed: false, reason: 'A viewer is using the provider stream' }));
     const now = Date.now();
     const s = await schedule({ programStart: now, programEnd: now + 3600 * 1000, preBufferMin: 0 });
     try {
@@ -90,7 +91,7 @@ test('a schedule already at a status is never re-logged for staying there', asyn
         const repeated = second.filter(l => l.includes(`Schedule #${s.id}`) && l.includes('-> waiting'));
         assert.deepEqual(repeated, [], 'a second tick must not repeat the transition line');
     } finally {
-        coordinator.requestForRecording = real;
+        replaceExport(coordinator, 'requestForRecording', real);
         await engine.cancelScheduled(s.id).catch(() => {});
     }
 });

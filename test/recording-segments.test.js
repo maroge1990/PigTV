@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test: nodeTest, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -28,7 +29,6 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 
-const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 let copies = 0;
 /** A module with fresh state, as at the server's start: a loaded .mts can't be forgotten, so its file is copied beside it. */
@@ -40,11 +40,11 @@ function secondCopy(rel) {
 const db = load('db');
 const sqlite = load('db/sqlite');
 const auth = load('auth');
-const transcodeSession = load('services/transcodeSession');
-const coordinator = load('services/streamCoordinator');
+const transcodeSession = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
-const routing = load('services/providerRouting');
+const routing = load('services/providerRouting.mts');
 const segments = load('services/recordingSegments.mts');
 const recordingsDbModule = load('db/recordingsDb.mts');
 const { scheduled, recordings } = recordingsDbModule;
@@ -1754,10 +1754,10 @@ test('0490: a container stop after the recording\'s time finishes it as before',
 });
 
 test('DVR-4: cancelled while a resumed segmented recording awaits its shared feed - no new epoch, the feed is given back', async () => {
-    const ingest = load('services/ingest');
+    const ingest = load('services/ingest.mts');
     const real = ingest.subscribe;
     const held = {};
-    ingest.subscribe = () => new Promise((resolve) => Object.assign(held, { resolve, asked: true }));
+    replaceExport(ingest, 'subscribe', () => new Promise((resolve) => Object.assign(held, { resolve, asked: true })));
     await db.settings.update({ sharedIngestEnabled: true });
     try {
         tuning.endGraceMs = 0;
@@ -1781,7 +1781,7 @@ test('DVR-4: cancelled while a resumed segmented recording awaits its shared fee
         assert.equal(scheduled.getById(s.id).status, 'cancelled');
         assert.notEqual(recordings.getById(rec.id).segment_state, 'capturing');
     } finally {
-        ingest.subscribe = real;
+        replaceExport(ingest, 'subscribe', real);
         await db.settings.update({ sharedIngestEnabled: false });
     }
 });

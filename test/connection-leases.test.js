@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -17,15 +18,14 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
-const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const db = load('db');
-const transcodeSession = load('services/transcodeSession');
+const transcodeSession = load('services/transcodeSession.mts');
 const recordingEngine = load('services/recordingEngine.mts');
-const playbackStrategy = load('services/playbackStrategy');
-const coordinator = load('services/streamCoordinator');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
+const playbackStrategy = load('services/playbackStrategy.mts');
+const coordinator = load('services/streamCoordinator.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
 
 let server, base;
 // C-2: the coordinator reads the running recordings from its one source (the engine registered listActive).
@@ -41,7 +41,7 @@ let probeDelayMs = 0;
 let createFails = false;
 const realCreate = transcodeSession.createSession;
 let starts = 0;
-transcodeSession.createSession = async (url, opts) => {
+replaceExport(transcodeSession, 'createSession', async (url, opts) => {
     if (probeDelayMs) await sleep(probeDelayMs);
     if (createFails) throw new Error('the stream could not be opened');
     const s = await realCreate(url, opts);
@@ -49,7 +49,7 @@ transcodeSession.createSession = async (url, opts) => {
     s.start = async () => {};
     s.waitForPlaylist = async () => true;
     return s;
-};
+});
 
 function seedProbe(url, caps) {
     return db.settings.get().then(current => {
@@ -103,7 +103,7 @@ before(async () => {
     source = await db.sources.create({ type: 'm3u', name: 'Household', url: 'http://provider.invalid/list.m3u' });
     const app = express();
     app.use(express.json());
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -322,4 +322,36 @@ test('a standby takes the only spare connection from a warm channel; nothing els
     assert.equal(reclaimed, 1);
     assert.equal(await coordinator.reserveTakingWarm(null, 'standby', S), null, 'with no warm channel left, nothing more is taken');
     coordinator.releaseLease(standby);
+});
+
+test('a warm lease that is reading the provider counts until that read has closed, and starts nothing more', async () => {
+    const lease = coordinator.tryReserveFree(null, 'warm', S, { owner: 'device:tv' });
+    const reading = coordinator.beginReading(lease);
+    let admitted = null;
+    const asked = coordinator.admitViewer({ owner: 'device:ipad', settings: S }).then(v => { admitted = v; });
+    assert.equal(reading.signal.aborted, true, 'told to stop at once');
+    assert.equal(coordinator.leaseAlive(lease), false, 'its start may not go on');
+    assert.equal(coordinator.bindLease(lease, 'late'), false);
+    assert.equal(coordinator.beginReading(lease), null, 'nor open anything else');
+    await sleep(50);
+    assert.equal(admitted, null, 'the viewer waits for the connection to close');
+    const two = { ...S, maxProviderStreams: 2 };
+    assert.equal(coordinator.tryReserveFree(null, 'standby', two), null, 'both count meanwhile');
+    reading.done();
+    await asked;
+    assert.equal(admitted.allowed, true);
+    const standby = coordinator.tryReserveFree(null, 'standby', two);
+    assert.ok(standby, 'only the viewer counts now');
+    coordinator.releaseLease(standby);
+    coordinator.releaseLease(admitted.lease);
+});
+
+test('a warm start that got its session while an earlier release was awaited: the session goes, not only the lease', async () => {
+    const two = { ...S, maxProviderStreams: 2 };
+    const lease = coordinator.tryReserveFree(null, 'warm', two, { owner: 'device:tv' });
+    const verdict = coordinator.requestForViewer({ owner: 'device:ipad', settings: S });
+    const session = await transcodeSession.createSession('http://provider.invalid/late.ts', { warm: true, owner: 'device:tv' });
+    assert.equal(coordinator.bindLease(lease, session.id), true);
+    await coordinator.releaseStream(verdict.release[0].stream);
+    assert.equal(transcodeSession.peekSession(session.id) || null, null);
 });

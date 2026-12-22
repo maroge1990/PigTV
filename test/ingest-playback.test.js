@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -25,18 +26,18 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const transcodeSession = load('services/transcodeSession');
-const coordinator = load('services/streamCoordinator');
+const transcodeSession = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
-const ingest = load('services/ingest');
-const relay = load('services/streamRelay');
-const routing = load('services/providerRouting');
-const interruptions = load('services/playbackInterruptions');
+const ingest = load('services/ingest.mts');
+const relay = load('services/streamRelay.mts');
+const routing = load('services/providerRouting.mts');
+const interruptions = load('services/playbackInterruptions.mts');
 const originalTuning = { ...ingest.tuning };
 const originalRelayTuning = { ...relay.tuning };
 const responses = new Map();
-const { probeCache } = load('services/streamProbe');
+const { probeCache } = load('services/streamProbe.mts');
 const { scheduled, recordings } = load('db/recordingsDb.mts');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -144,7 +145,7 @@ before(async () => {
     app.use(express.json());
     app.locals.ffmpegPath = FFMPEG;
     app.locals.ffprobePath = FFPROBE;
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     routeBase = `http://127.0.0.1:${server.address().port}`;
@@ -335,7 +336,7 @@ for (const drops of [1, 3]) test(`FR-22: ${drops} HTTP reconnect(s) renew one vi
     feed.on('reconnected', info => events.push(info));
     let failures = 0;
     const originalFailure = routing.noteFailure;
-    routing.noteFailure = () => { failures++; };
+    replaceExport(routing, 'noteFailure', () => { failures++; });
     const recordBefore = tools().filter(t => t.tool === 'record').length;
     try {
         if (drops === 3) relay.tuning.reconnectSettleMs = originalRelayTuning.reconnectSettleMs;
@@ -366,7 +367,7 @@ for (const drops of [1, 3]) test(`FR-22: ${drops} HTTP reconnect(s) renew one vi
         assert.ok(events[0].gapSec >= 0);
         await sleep(700);
         assert.equal(followed.switches, 1);
-    } finally { routing.noteFailure = originalFailure; }
+    } finally { replaceExport(routing, 'noteFailure', originalFailure); }
 });
 
 test('FR-22: zero linger retains the viewer ingest without a recording; cancelling during settle releases the pin', async () => {
@@ -395,10 +396,10 @@ test('FR-22: a reconnect while the replacement is starting is absorbed before pu
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
     const followed = relay.get(r.body.sessionId);
-    const strategy = load('services/playbackStrategy');
+    const strategy = load('services/playbackStrategy.mts');
     const resolve = strategy.resolve;
     let interrupted = false;
-    strategy.resolve = async opts => {
+    replaceExport(strategy, 'resolve', async opts => {
         const decision = await resolve(opts);
         if (!interrupted && opts.sessionOptions?.relayTimeline) {
             interrupted = true;
@@ -408,7 +409,7 @@ test('FR-22: a reconnect while the replacement is starting is absorbed before pu
             await until(() => ingest.list()[0].state === 'live', 'live again');
         }
         return decision;
-    };
+    });
     try {
         responses.get('/1.ts').destroy();
         await until(() => followed.switches === 1 && !followed.switching, 'one completed renewal', 18000);
@@ -422,7 +423,7 @@ test('FR-22: a reconnect while the replacement is starting is absorbed before pu
         assert.equal(interruptions.summary().count, 0);
         await sleep(700);
         assert.equal(followed.switches, 1);
-    } finally { strategy.resolve = resolve; }
+    } finally { replaceExport(strategy, 'resolve', resolve); }
 });
 
 test('FR-22: bare, warm and standby sessions carry on when a managed viewer renews', async () => {
@@ -484,10 +485,10 @@ for (const cached of [true, false]) test(`0909 (#371): the pin's feed closes aft
     const r = await play('pos_1', 'tv');
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const followed = relay.get(r.body.sessionId);
-    const strategy = load('services/playbackStrategy');
+    const strategy = load('services/playbackStrategy.mts');
     const resolve = strategy.resolve;
     let closedAt = null;
-    strategy.resolve = async opts => {
+    replaceExport(strategy, 'resolve', async opts => {
         if (opts.sessionOptions?.relayTimeline && closedAt === null) {
             // Admitted (a join: no lease); now the feed goes, before the probe and the session read it.
             closedAt = { connections: connections['/1.ts'], leases: coordinator.listLeases().filter(l => l.purpose === 'viewer' && !l.sessionId).length };
@@ -495,7 +496,7 @@ for (const cached of [true, false]) test(`0909 (#371): the pin's feed closes aft
             ingest.closeKey(opts.ingestSource.key, 'test: gone before the renewal read it');
         }
         return resolve(opts);
-    };
+    });
     try {
         responses.get('/1.ts').destroy();
         await until(() => closedAt !== null && !followed.switching, 'the renewal began and finished');
@@ -507,7 +508,7 @@ for (const cached of [true, false]) test(`0909 (#371): the pin's feed closes aft
         assert.equal(coordinator.listLeases().filter(l => l.purpose === 'viewer').length, 0, 'no lease');
         assert.equal(ingest.list().length, 0, 'no ingest open');
         assert.equal(followed.closed, true, 'the play ends with its feed, as when the pin ends during any renewal');
-    } finally { strategy.resolve = resolve; }
+    } finally { replaceExport(strategy, 'resolve', resolve); }
 });
 
 // 0909 (#371, Codex): a finite analysis cached by another resolve would have the session read the URL itself: a renewal fails.
@@ -519,12 +520,12 @@ test('0909 (#371): a renewal meeting a cached finite analysis starts no session 
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const followed = relay.get(r.body.sessionId);
     for (const entry of probeCache.values()) entry.result = { ...entry.result, finite: true }; // as a direct probe of a file would cache
-    const strategy = load('services/playbackStrategy');
+    const strategy = load('services/playbackStrategy.mts');
     const resolve = strategy.resolve;
     const renewal = [];
     const notes = [];
     const note = followed.note.bind(followed); followed.note = (code, ...rest) => { notes.push(code); return note(code, ...rest); };
-    strategy.resolve = async opts => {
+    replaceExport(strategy, 'resolve', async opts => {
         if (!opts.sessionOptions?.relayTimeline) return resolve(opts);
         const before = { sessions: sessionsNow().length, ffmpeg: tools().filter(t => t.tool === 'ffmpeg').length };
         try { return await resolve(opts); } catch (err) {
@@ -532,13 +533,13 @@ test('0909 (#371): a renewal meeting a cached finite analysis starts no session 
                 ffmpeg: tools().filter(t => t.tool === 'ffmpeg').length - before.ffmpeg, connections: connections['/1.ts'] });
             throw err;
         }
-    };
+    });
     try {
         responses.get('/1.ts').destroy();
         await until(() => notes.includes('renewal-failed'), 'the renewal failed');
         assert.deepEqual(renewal, [{ joinGone: true, sessions: 0, ffmpeg: 0, connections: 2 }],
             'refused before any session or ffmpeg (a4c2d90: an ffmpeg reading the provider address)');
-    } finally { strategy.resolve = resolve; }
+    } finally { replaceExport(strategy, 'resolve', resolve); }
 });
 
 test('R1-H3: renewal turned off (on by default since 0924) renews nothing, even with relay recovery and shared ingest on', async () => {
@@ -571,7 +572,7 @@ test('R1-H2: an intentionally closed startup epoch cannot launch a hardware-deco
 test('review L3: resolve removes a pre-ready reconnect epoch whose process hangs after stdin EOF', async () => {
     const create = transcodeSession.createSession;
     let made, child;
-    transcodeSession.createSession = async (url, options) => {
+    replaceExport(transcodeSession, 'createSession', async (url, options) => {
         const s = await create(url, { ...options, ffmpegPath: process.execPath, relayTimeline: true });
         made = s;
         s.buildFFmpegArgs = () => ['-e', 'process.stdin.resume();setInterval(()=>{},1000)'];
@@ -583,14 +584,14 @@ test('review L3: resolve removes a pre-ready reconnect epoch whose process hangs
             return wait(10000, { deadlineAt: Date.now() + 1200 });
         };
         return s;
-    };
+    });
     try {
         const result = await play('pos_1', 'timeout-tv');
         assert.equal(result.status, 499, JSON.stringify(result.body));
         assert.equal(transcodeSession.peekSession(made.id), null);
         assert.equal(made.feed, null, 'subscription released');
         await until(() => child.exitCode !== null || child.signalCode !== null, 'hung process killed', 5000);
-    } finally { transcodeSession.createSession = create; }
+    } finally { replaceExport(transcodeSession, 'createSession', create); }
 });
 
 // #324 (Opus review): the play route hands the channel it plays (channelRef) to the shared feed, so a looping feed can

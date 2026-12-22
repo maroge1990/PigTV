@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -18,16 +19,15 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
-const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const { loadUi } = require('./helpers/webUi');
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const strategy = load('services/playbackStrategy');
+const strategy = load('services/playbackStrategy.mts');
 const recordingEngine = load('services/recordingEngine.mts');
 replaceExport(recordingEngine, 'listActive', () => []);
-load('services/streamCoordinator').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
+load('services/streamCoordinator.mts').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
 
 const DAY = 24 * 60 * 60 * 1000;
 let server, base, adminToken, admin, source, health;
@@ -69,7 +69,7 @@ before(async () => {
                               VALUES (?, ?, ?, 'live', ?, 'News', 0, ?, ?, ?)`);
     channels.forEach(([item, name, stable], i) =>
         insert.run(`${source.id}:${item}`, source.id, item, name, i + 1, stable, `http://provider.invalid/live/u/p/${1001 + i}.ts`));
-    health = load('services/channelHealth');
+    health = load('services/channelHealth.mts');
     load('db/recordingsDb.mts').initSchema(); // the status route reads the recording tables
 
     const app = express();
@@ -77,7 +77,7 @@ before(async () => {
     app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
     app.use('/api/info', load('routes/info'));
     app.use('/api/library', load('routes/library.mts').default);
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     app.use('/api/status', load('routes/status'));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -147,14 +147,14 @@ test('the resolve route records a failed start with its reason category, and a s
     clear();
     const real = strategy.resolve;
     try {
-        strategy.resolve = async () => { throw Object.assign(new Error('The provider refused this channel (HTTP 403). It may be offline.'), { status: 502 }); };
+        replaceExport(strategy, 'resolve', async () => { throw Object.assign(new Error('The provider refused this channel (HTTP 403). It may be offline.'), { status: 502 }); });
         const failed = await call('POST', '/api/playback/resolve', { sourceId: source.id, channelId: 'pos_3', capabilities: {} });
         assert.equal(failed.status, 502);
 
-        strategy.resolve = async () => ({ strategy: 'transcode', reason: 'test', sessionId: 'abc', url: '/api/transcode/abc/stream.m3u8' });
+        replaceExport(strategy, 'resolve', async () => ({ strategy: 'transcode', reason: 'test', sessionId: 'abc', url: '/api/transcode/abc/stream.m3u8' }));
         const ok = await call('POST', '/api/playback/resolve', { sourceId: source.id, channelId: `m3u_${source.id}_pos_3`, capabilities: {} });
         assert.equal(ok.status, 200);
-    } finally { strategy.resolve = real; }
+    } finally { replaceExport(strategy, 'resolve', real); }
 
     const rows = attempts();
     assert.deepEqual(rows.map(r => [r.channel_key, r.ok, r.reason, r.name]), [
@@ -170,7 +170,7 @@ test('the resolve route records a failed start with its reason category, and a s
 test('client events: play-start sets the first-picture time; an error before it is a failed start, after it is not', async () => {
     clear();
     const real = strategy.resolve;
-    strategy.resolve = async () => ({ strategy: 'transcode', reason: 'test', sessionId: 'abc', url: '/api/transcode/abc/stream.m3u8' });
+    replaceExport(strategy, 'resolve', async () => ({ strategy: 'transcode', reason: 'test', sessionId: 'abc', url: '/api/transcode/abc/stream.m3u8' }));
     try {
         // 1: starts, then the picture arrives after 4.2 s; a later media error is a stall, not a failed start.
         await call('POST', '/api/playback/resolve', { sourceId: source.id, channelId: 'pos_1', capabilities: {} });
@@ -179,7 +179,7 @@ test('client events: play-start sets the first-picture time; an error before it 
         // 2: resolves, then the player gives up before any picture.
         await call('POST', '/api/playback/resolve', { sourceId: source.id, channelId: 'pos_2', capabilities: {} });
         await call('POST', '/api/playback/client-event', { event: 'start-timeout', strategy: 'transcode', waitedSec: 20 });
-    } finally { strategy.resolve = real; }
+    } finally { replaceExport(strategy, 'resolve', real); }
 
     assert.deepEqual(attempts().map(r => [r.channel_key, r.ok, r.first_picture_sec, r.reason]), [
         ['s1001', 1, 4.2, null],
@@ -246,14 +246,14 @@ test('the web Status page shows the least reliable channels', () => {
 test('play-end stores watched time and stalls on the owner\'s last attempt, once', async () => {
     clear();
     const real = strategy.resolve;
-    strategy.resolve = async () => ({ strategy: 'transcode', reason: 'test', sessionId: 'abc', url: '/api/transcode/abc/stream.m3u8' });
+    replaceExport(strategy, 'resolve', async () => ({ strategy: 'transcode', reason: 'test', sessionId: 'abc', url: '/api/transcode/abc/stream.m3u8' }));
     try {
         await call('POST', '/api/playback/resolve', { sourceId: source.id, channelId: 'pos_3', capabilities: {} });
         await call('POST', '/api/playback/client-event', { event: 'play-start', strategy: 'transcode', totalMs: 5000 });
         assert.equal((await call('POST', '/api/playback/client-event', { event: 'play-end', strategy: 'transcode', watchedSec: 1800, stalls: 4 })).status, 204);
         // A second play-end with no new resolve is not counted again.
         await call('POST', '/api/playback/client-event', { event: 'play-end', strategy: 'transcode', watchedSec: 60, stalls: 9 });
-    } finally { strategy.resolve = real; }
+    } finally { replaceExport(strategy, 'resolve', real); }
     assert.deepEqual(attempts().map(r => [r.channel_key, r.ok, r.watched_sec, r.stalls]), [['s1003', 1, 1800, 4]]);
 
     load('routes/status')._resetMemo(); // I-6: the Status page memoises leastReliable for 60 s

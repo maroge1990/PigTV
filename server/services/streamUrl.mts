@@ -13,7 +13,7 @@
  */
 const NETWORK_SCHEMES = new Set(['http:', 'https:', 'rtmp:', 'rtmps:', 'rtsp:', 'rtsps:', 'udp:', 'rtp:', 'srt:']);
 
-function isStreamUrl(url) {
+function isStreamUrl(url: unknown): url is string {
     if (typeof url !== 'string' || !url) return false;
     try {
         return NETWORK_SCHEMES.has(new URL(url).protocol);
@@ -24,4 +24,4 @@ function isStreamUrl(url) {
 
 const NOT_A_STREAM_URL = 'Only network stream URLs (http, https, rtmp, rtsp, udp, rtp, srt) can be played';
 
-module.exports = { isStreamUrl, NOT_A_STREAM_URL };
+export { isStreamUrl, NOT_A_STREAM_URL };

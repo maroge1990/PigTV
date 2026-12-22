@@ -1,8 +1,8 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // An HDR channel (Sky Sports Main Event UHD, HDR10) never switched the Apple TV into HDR, in
 // either player. A capture showed the copy path is not the fault: the fMP4 init segment keeps
@@ -11,21 +11,17 @@ const path = require('node:path');
 // players treat as SDR. So an HDR copy session is now fronted by master.m3u8.
 //
 // Sandbox copy of the server, as in hls-finite-source.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-hdr-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('hdr');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult, classifyVideoRange } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult, classifyVideoRange } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const db = load('db');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // The stream fields ffprobe reported for the real capture (pos_31, 23 Sept 2026).
@@ -67,13 +63,13 @@ async function resolveWith(video, url, capabilities = APPLE) {
 
     const real = transcodeSession.createSession;
     const seen = {};
-    transcodeSession.createSession = async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     const lines = [];
     const realLog = console.log;
     console.log = (...a) => { lines.push(a.join(' ')); };
     let decision;
     try { decision = await strategy.resolve({ url, capabilities, settings: SETTINGS }); }
-    finally { console.log = realLog; transcodeSession.createSession = real; }
+    finally { console.log = realLog; replaceExport(transcodeSession, 'createSession', real); }
     return { decision, options: seen.options, line: lines.find(l => l.includes('resolve timing')) };
 }
 
@@ -110,7 +106,7 @@ test('only an HDR session has a master playlist, and it carries the stream token
         assert.equal(sdr.getMasterPlaylist(), null);
 
         // The route: served before the segment route's allow-list could 404 it, with ?token= on the variant.
-        const router = load('routes/transcode');
+        const router = load('routes/transcode.mts').default;
         const layer = router.stack.find(l => l.route && l.route.path === '/:sessionId/master.m3u8');
         assert.ok(layer, 'GET /:sessionId/master.m3u8 exists');
         const segIdx = router.stack.findIndex(l => l.route && l.route.path === '/:sessionId/:segment');

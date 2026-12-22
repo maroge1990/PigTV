@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { FeedPace, pcrOf } = require('../server/services/feedPace');
+const { FeedPace, pcrOf } = require('../server/services/feedPace.mts');
 
 // R7 (FINDINGS FR-8): synthetic MPEG-TS, one PCR-carrying packet per media step.
 function packet(pcrSec, pid = 256) {

@@ -1,24 +1,21 @@
 const { test, before, after, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // R7 data (FR-12, 27 Oct): each shared ingest's worst lag behind real time is kept in the database
 // when it closes, so a later per-channel limit can be set from it. Before, the only record was the
 // close line in the container log (lost on a redeploy), and that figure was reset by every
 // reconnect: an ingest that reached 25 s, reconnected, and peaked at 17 s afterwards logged 17 s.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-feed-lag-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('feed-lag');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
 process.env.PIGTV_DB_BACKUPS = '0';
 const load = (p) => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
-const ingest = load('services/ingest');
+const ingest = load('services/ingest.mts');
 const T = ingest.tuning;
 const TUNING = { ...T };
 
@@ -54,7 +51,7 @@ const media = (from, seconds) => Buffer.concat(Array.from({ length: Math.round(s
 
 let server, base, feedLag;
 before(async () => {
-    feedLag = load('services/feedLag'); // on 0286 there is no such module
+    feedLag = load('services/feedLag.mts'); // on 0286 there is no such module
     server = http.createServer((req, res) => {
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
         let at = 0;
@@ -73,8 +70,7 @@ after(() => {
     server.close();
     mock.timers.reset();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 const quiet = async (fn) => { const log = console.log; console.log = () => {}; try { return await fn(); } finally { console.log = log; } };
 const rows = () => sqlite.getDb().prepare('SELECT * FROM feed_lag ORDER BY id').all();

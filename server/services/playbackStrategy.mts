@@ -24,19 +24,49 @@
  * stream that would have played untouched.
  */
 
-const { probeStream, analyzeProbeResult, probeCache, CACHE_TTL, parseFrameRate } = require('./streamProbe');
-const transcodeSession = require('./transcodeSession');
-const channelProfiles = require('./channelProfiles');
-const channelMeasurements = require('./channelMeasurements');
-const { MESSAGES: FAILURE_TEXT, placeholderError } = require('./playbackErrors');
-const { hasPlaceholderShape } = require('./feedPlaceholder');
-const playbackHandles = require('./playbackHandles');
-const playbackEvents = require('./playbackEvents');
-const { stripUrls } = require('../redact');
-const { providerLabel } = require('../providerLabel');
-const db = require('../db');
+import { probeStream, analyzeProbeResult, probeCache, CACHE_TTL, parseFrameRate } from './streamProbe.mts';
+import * as transcodeSession from './transcodeSession.mts';
+import * as channelProfiles from './channelProfiles.mts';
+import * as channelMeasurements from './channelMeasurements.mts';
+import { MESSAGES as FAILURE_TEXT, placeholderError } from './playbackErrors.mts';
+import { hasPlaceholderShape } from './feedPlaceholder.mts';
+import * as playbackHandles from './playbackHandles.mts';
+import * as playbackEvents from './playbackEvents.mts';
+import { stripUrls } from '../redact.mts';
+import { providerLabel } from '../providerLabel.mts';
+import * as db from '../db.mts';
+import * as ingest from './ingest.mts';
+import * as providerRouting from './providerRouting.mts';
+import * as streamCoordinator from './streamCoordinator.mts';
+import type { Settings } from '../db.mts';
+import type { IngestSource, Subscription } from './ingest.mts';
+import type { ChannelRef as MeasuredChannel } from './channelMeasurements.mts';
+import type { PlaybackError } from './playbackErrors.mts';
+import type { Candidate } from './providerRouting.mts';
+import type { Lease } from './streamCoordinator.mts';
+import type { Capabilities, StreamInfo, VideoRange } from './streamProbe.mts';
+import type { SessionOptions, TranscodeSession } from './transcodeSession.mts';
 
-const DEFAULT_CAPABILITIES = {
+/** What resolve is asked: a stream, for one client. */
+export interface ResolveRequest {
+    url: string; capabilities?: Capabilities; settings: Settings & { ffmpegPath?: string }; ffprobePath: string; owner?: string | null | undefined; live?: boolean;
+    audioEncode?: boolean; providerId?: number | null; refusedRetryDelaysMs?: number[] | undefined; deadlineAt?: number | null; timingNote?: string;
+    sessionOptions?: SessionOptions | null; lease?: Lease | null | undefined; ingestSource?: IngestSource | null; measure?: MeasuredChannel | null;
+    liveChannel?: Pick<Candidate, 'providerId' | 'channelKey'> | null;
+    /** Sent by every caller and read by nobody (#322: a re-encode never goes above 1080p). */
+    upscale?: boolean;
+}
+/** How the client is to play it. */
+export interface Decision {
+    strategy: 'direct' | 'transcode'; url: string; container: string; info: StreamInfo; reason: string;
+    sessionId?: string; videoMode?: string; segmentType?: string;
+}
+interface Analysis { info: StreamInfo; probeNote: string; fromProfile: boolean; probedAt: number; fullWindow?: boolean; placeholderProbe?: boolean }
+interface SessionPlan {
+    options: SessionOptions; videoMode: string; segmentType: string; videoRange: VideoRange | 'SDR'; frameRate: number | null; codecsOk: boolean; canCopyVideo: boolean;
+}
+
+const DEFAULT_CAPABILITIES: Capabilities = {
     hevc: false,
     av1: false,
     ac3: false,
@@ -72,10 +102,10 @@ const DEFAULT_CAPABILITIES = {
  * @returns {Promise<object>} a decision, including a playable URL
  */
 // Where the seconds of a channel change go, for `docker logs | grep "resolve timing"`.
-const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`;
+const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
 
 /** The probe cache key: the same stream resolves differently per capability set. */
-function analysisKey(url, userAgent, caps) {
+function analysisKey(url: string, userAgent: string | null | undefined, caps: Capabilities): string {
     const capKey = Object.keys(caps).filter(k => caps[k]).sort().join(',');
     return `${url}|${userAgent || ''}|${capKey}`;
 }
@@ -84,7 +114,7 @@ function analysisKey(url, userAgent, caps) {
  * The analysis without opening a provider connection: the 5-minute in-memory cache,
  * then the channel's stored profile (0114). Null when only a probe can answer.
  */
-function storedAnalysis(cacheKey) {
+function storedAnalysis(cacheKey: string): Analysis | null {
     const cached = probeCache.get(cacheKey);
     const cacheFresh = !!cached && (Date.now() - cached.timestamp) < CACHE_TTL;
     if (cacheFresh) {
@@ -94,7 +124,7 @@ function storedAnalysis(cacheKey) {
     const profile = channelProfiles.get(cacheKey);
     if (profile) {
         // #240: `fullWindow` is stored beside the analysis, never handed to the client with it.
-        const { fullWindow, ...info } = profile.info || {};
+        const { fullWindow, ...info } = (profile.info || {}) as StreamInfo & { fullWindow?: boolean };
         probeCache.set(cacheKey, { result: info, timestamp: Date.now(), fromProfile: true, probedAt: profile.probedAt, fullWindow: fullWindow === true });
         return { info, probeNote: `profile (age ${profile.ageDays}d)`, fromProfile: true, probedAt: profile.probedAt, fullWindow: fullWindow === true };
     }
@@ -102,18 +132,42 @@ function storedAnalysis(cacheKey) {
 }
 
 /**
+ * probedAnalysis on the caller's connection lease: when the lease is given up to somebody else the probe is cancelled, and
+ * the lease counts until it has let go of the provider, a shared feed that only it was reading included.
+ */
+async function probedOnLease(lease: Lease | null, probe: ProbeRequest): Promise<Analysis> {
+    if (!lease) return probedAnalysis(probe);
+    const feedKey = probe.ingestSource ? ingest.keyOf(probe.ingestSource.pool, probe.ingestSource.url) : null;
+    const reading = streamCoordinator.beginReading(lease, feedKey);
+    if (!reading) throw supersededError();
+    try {
+        return await probedAnalysis({ ...probe, signal: reading.signal });
+    } catch (err) {
+        throw reading.signal.aborted ? supersededError() : err;
+    } finally {
+        if (reading.signal.aborted && feedKey) ingest.closeIfIdle(feedKey, 'its connection was needed');
+        reading.done();
+    }
+}
+
+interface ProbeRequest {
+    url: string; ffprobePath: string; userAgent: string | null | undefined; caps: Capabilities; cacheKey: string; deadlineAt?: number | null;
+    ingestSource?: IngestSource | null; providerId?: number | null; signal?: AbortSignal | null;
+}
+
+/**
  * ffprobe the stream (one provider connection - or, Wave 5, none: through the shared ingest the
  * session will read, when `ingestSource` is given and the ingest takes the stream) and cache it.
  */
-async function probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, deadlineAt = null, ingestSource = null, providerId = null }) {
+async function probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, deadlineAt = null, ingestSource = null, providerId = null, signal = null }: ProbeRequest): Promise<Analysis> {
     const probeStartedAt = Date.now();
-    let feed = null;
+    let feed: Subscription | null = null;
     if (ingestSource) {
         try {
             // Codex (#348): the resolve's deadline bounds the ingest's wait too (its own first-byte budget is 10 s).
             // The wait is cancelled at the deadline: its waiter dropped and an upstream nobody needs closed (ingest.subscribe).
-            feed = await require('./ingest').subscribe({ ...ingestSource, purpose: 'probe', deadlineAt });
-        } catch (err) {
+            feed = await ingest.subscribe({ ...ingestSource, purpose: 'probe', deadlineAt, signal });
+        } catch (err: any) {
             if (err.resolveDeadline) {
                 console.warn(`[Playback] resolve probe on ${providerLabel(providerId)}: the shared ingest had nothing by the resolve's deadline`);
                 throw deadlineSpentError();
@@ -123,6 +177,8 @@ async function probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, dea
             // I1/PB1 (0230): the ingest was closed while it connected (a takeover released it,
             // shutdown): a cancellation - no probe of our own, no provider failure.
             if (err.ingestCancelled) throw supersededError();
+            // Admitted only to join this feed (no lease): never a connection of its own instead.
+            if (ingestSource.joinOnly != null) throw Object.assign(new Error('Shared ingest not used: the feed to join was refused'), { ingestJoinGone: true, providerReason: false });
             // Not MPEG-TS, a file, or refused: today's probe (which meets a refusal itself, with
             // today's C-B text and failover), and the session reads the URL too.
             console.log(`[Playback] shared ingest not used: ${stripUrls(err.message, [url])}`);
@@ -139,8 +195,12 @@ async function probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, dea
     const timeout = deadlineAt ? Math.min(15000, deadlineAt - Date.now()) : undefined;
     let raw;
     try {
-        raw = await probeStream(url, ffprobePath, userAgent, timeout, { feed });
-    } catch (err) {
+        raw = await probeStream(url, ffprobePath, userAgent, timeout, { feed, signal });
+    } catch (err: any) {
+        // Let in to join this feed, which was then taken from under its probe: asked again, and no provider is blamed.
+        if (ingestSource?.joinOnly != null && feed?.endReason && !feed.endReason.providerReason && feed.endReason.reason !== 'left') {
+            throw Object.assign(new Error('Shared ingest not used: the feed to join has gone'), { ingestJoinGone: true, providerReason: false });
+        }
         // 0118 (C-B): ffprobe's error carries its stderr, and with it the stream's
         // (redacted) URL. The log keeps it; the client gets a fixed sentence.
         console.warn(`[Playback] resolve probe failed on ${providerLabel(providerId)}: ${probeFailureClass(err)}`);
@@ -159,17 +219,17 @@ async function probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, dea
 const PROBE_MIN_MS = 500;
 
 /** Codex (#348): the resolve's deadline was reached before the probe could run: the provider did not answer in time. */
-function deadlineSpentError() {
+function deadlineSpentError(): PlaybackError {
     return Object.assign(new Error(FAILURE_TEXT.timeout()), { providerReason: true }); // as a probe timeout's (no status: 500)
 }
 
 /** 0124: how this start was served, for the admin status page. Observation only. */
-function noteStart(owner, analysis) {
+function noteStart(owner: string | null, analysis: Analysis): void {
     playbackEvents.noteResolve(owner, { start: analysis.fromProfile ? 'profile' : (analysis.probeNote === 'cached' ? 'warm' : 'cold') });
 }
 
 /*
- * Failover (0174, routes/playback.js with providerRouting.js) adds three options,
+ * Failover (0174, routes/playback.mts with providerRouting.mts) adds three options,
  * all off by default so a plain resolve is exactly as before:
  *   refusedRetryDelaysMs  the refused-connection retries for this session (a
  *                         candidate that is not the last gets [1000], not 0143's two)
@@ -180,7 +240,7 @@ function noteStart(owner, analysis) {
  */
 async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = null, live = false, audioEncode = false, providerId = null,
     refusedRetryDelaysMs = undefined, deadlineAt = null, timingNote = '', sessionOptions = null, lease = null, ingestSource = null, measure = null,
-    liveChannel = null }) {
+    liveChannel = null }: ResolveRequest): Promise<Decision> {
     const caps = { ...DEFAULT_CAPABILITIES, ...capabilities };
     const userAgent = db.getUserAgent(settings);
 
@@ -194,14 +254,14 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
     // follows a profile through the in-memory cache, so a failed start can drop both.
     // Wave 5 (phase 5b): a live channel play with the shared ingest on (`ingestSource`, from the
     // route) probes through it and its session reads it; one provider connection for both.
-    const analysis = storedAnalysis(cacheKey) || await probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, deadlineAt, ingestSource, providerId });
+    const analysis = storedAnalysis(cacheKey) || await probedOnLease(lease, { url, ffprobePath, userAgent, caps, cacheKey, deadlineAt, ingestSource, providerId });
     const { info, probeNote, fromProfile, probedAt } = analysis;
 
     // #348: a live channel's candidate answered with the provider's placeholder file: never started (no session, no
     // provider connection beyond the probe), its analysis not kept, and the walk tries the next candidate.
     if (liveChannel && isPlaceholderFile(info)) {
         dropPlaceholderAnalysis({ cacheKey, fromProfile, probedAt, measure });
-        try { require('./providerRouting').notePlaceholder(liveChannel.providerId, liveChannel.channelKey); } catch (e) { /* observation only */ }
+        try { providerRouting.notePlaceholder(liveChannel.providerId, liveChannel.channelKey); } catch (e) { /* observation only */ }
         console.warn(`[Playback] ${providerLabel(providerId)} answers this channel with a file` +
             `${info.durationSec ? ` of ${Math.round(info.durationSec / 60)} min` : ''} (${info.width}x${info.height} at ${info.fps ?? '?'} fps, probe ${probeNote}): ` +
             'the provider\'s placeholder, not the channel');
@@ -217,10 +277,10 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
     //    client handles and both codecs are decodable.
     if (info.compatible) return directDecision(url, info, probeNote, timingNote);
 
-    // #371 (Codex): a relay's renewal reads its pinned feed or nothing: a session that would not read it (a finite
+    // #371 (Codex): a start let in only to join a feed (a relay's renewal, a viewer admitted without a lease) reads it or nothing: a session that would not read it (a finite
     // analysis, cached by another resolve) is never created, so no ffmpeg reads the provider's address for it.
     if (ingestSource && ingestSource.joinOnly != null && (ingestSource.refused || info.finite === true)) {
-        throw Object.assign(new Error('Shared ingest not used: a renewal\'s session would not read its feed'), { ingestJoinGone: true, providerReason: false });
+        throw Object.assign(new Error('Shared ingest not used: the session would not read the feed it was to join'), { ingestJoinGone: true, providerReason: false });
     }
 
     // 2. Everything else is an HLS session.
@@ -232,7 +292,7 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
     // arrived and took the connection a standby or warm start was holding) and bound to the
     // session the moment it is registered. A start that fails before then never reaches the
     // bind; the caller releases the lease.
-    const coordinator = lease ? require('./streamCoordinator') : null;
+    const coordinator = lease ? streamCoordinator : null;
     if (coordinator && !coordinator.leaseAlive(lease)) throw supersededError();
     let leaseLost = false;
     const session = await transcodeSession.createSession(url, {
@@ -246,7 +306,7 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
         ...(deadlineAt ? { startDeadlineAt: deadlineAt } : {}),
         // 0189: extra session options from the relay (a standby is marked as one).
         ...(sessionOptions || {}),
-        ...(coordinator ? { onRegistered: (s) => { leaseLost = !coordinator.bindLease(lease, s.id); } } : {})
+        ...(coordinator ? { onRegistered: (s: TranscodeSession) => { leaseLost = !coordinator.bindLease(lease, s.id); } } : {})
     });
     if (leaseLost) {
         // Reclaimed in the instant between the check and the registration: give the session back.
@@ -257,9 +317,9 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
     const sessionStartedAt = Date.now();
     try {
         await session.start();
-    } catch (err) {
+    } catch (err: any) {
         if (err.ingestJoinGone) {
-            // #371: the renewal's feed went before its session read it: the session goes, nothing else is opened.
+            // #371: the feed it was to join went before its session read it: the session goes, nothing else is opened.
             try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
             throw err;
         }
@@ -280,6 +340,11 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
         try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
         throw supersededError();
     }
+    // A retry inside the session found the feed it was let in to join gone: as when its first start does.
+    if (!ready && session.joinGone) {
+        try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
+        throw session.joinGone;
+    }
     await afterStart({ session, ready, info, plan, probeNote, fromProfile, probedAt, cacheKey, sessionStartedAt, note: timingNote, measure,
         placeholderProbe: analysis.placeholderProbe === true || placeholderNoted(ingestSource),
         remove: () => transcodeSession.removeSession(session.id) });
@@ -289,11 +354,11 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
 
 /** The resolve was overtaken (0180): its session was stopped on request, or the owner asked again. */
 const SUPERSEDED_MESSAGE = 'Playback was replaced by a newer request';
-function supersededError() {
+function supersededError(): PlaybackError {
     return Object.assign(new Error(SUPERSEDED_MESSAGE), { superseded: true, status: 499 });
 }
 
-function directDecision(url, info, probeNote, note = '') {
+function directDecision(url: string, info: StreamInfo, probeNote: string, note = ''): Decision {
     console.log(`[Playback] resolve timing: direct, probe ${probeNote}${note}`);
     // 0119 (C-D): an opaque handle, not the provider's URL.
     return {
@@ -310,7 +375,10 @@ function directDecision(url, info, probeNote, note = '') {
  * the client can decode, re-encode only what it cannot. Returns the session
  * options plus the decisions the log and the response report.
  */
-function sessionPlan({ info, caps, settings, userAgent, owner, live, audioEncode, fromProfile = false, fullWindow = false }) {
+function sessionPlan({ info, caps, settings, userAgent, owner, live, audioEncode, fromProfile = false, fullWindow = false }: {
+    info: StreamInfo; caps: Capabilities; settings: Settings & { ffmpegPath?: string }; userAgent: string | null | undefined; owner: string | null; live: boolean;
+    audioEncode: boolean; fromProfile?: boolean; fullWindow?: boolean;
+}): SessionPlan {
     //    Copy what the client can decode (both streams when the codecs are fine, and only the container needs
     //    changing - what /api/remux used to do); re-encode only what it cannot.
     const audioNeedsWork = info.audioOk === false;
@@ -339,7 +407,7 @@ function sessionPlan({ info, caps, settings, userAgent, owner, live, audioEncode
     //    be a lie, and 0100 only verified the HDR tagging through fMP4.
     const hdrCopy = videoMode === 'copy' && !!info.videoRange;
     const frameRate = parseFrameRate(info.fps);
-    let videoRange = null;
+    let videoRange: VideoRange | 'SDR' = null;
     if (hdrCopy && segmentType === 'fmp4') videoRange = info.videoRange;
     else if (!hdrCopy && frameRate !== null) videoRange = 'SDR';
 
@@ -382,7 +450,7 @@ function sessionPlan({ info, caps, settings, userAgent, owner, live, audioEncode
         // it carries, unless that profile is marked as needing the full window (`fullWindow`, kept when
         // a short-window start failed and the full one played).
         analysisWindow: fromProfile && !fullWindow ? 'short' : 'full'
-    };
+    } as SessionOptions;
     return { options, videoMode, segmentType, videoRange, frameRate, codecsOk, canCopyVideo };
 }
 
@@ -391,7 +459,10 @@ function sessionPlan({ info, caps, settings, userAgent, owner, live, audioEncode
  * or drop the channel profile, and on a failure remove the session and throw the
  * client's sentence. `note` is appended to the timing line.
  */
-async function afterStart({ session, ready, info, plan, probeNote, fromProfile, probedAt, cacheKey, sessionStartedAt, remove, note = '', placeholderProbe = false, measure = null }) {
+async function afterStart({ session, ready, info, plan, probeNote, fromProfile, probedAt, cacheKey, sessionStartedAt, remove, note = '', placeholderProbe = false, measure = null }: {
+    session: TranscodeSession; ready: boolean; info: StreamInfo; plan: SessionPlan; probeNote: string; fromProfile: boolean; probedAt: number; cacheKey: string;
+    sessionStartedAt: number; remove: () => Promise<void>; note?: string; placeholderProbe?: boolean; measure?: MeasuredChannel | null;
+}): Promise<void> {
     const { videoMode, videoRange, frameRate } = plan;
     // 0144: after an initial burst, unless PIGTV_READRATE_BURST=0 (plain -re).
     const paceNote = () => { const b = transcodeSession.readrateBurstSec(); return b > 0 ? ` after an initial ${b}s burst` : ''; };
@@ -402,17 +473,17 @@ async function afterStart({ session, ready, info, plan, probeNote, fromProfile, 
         ? `, source timing ${info.dtsUneven === true ? 'uneven - DTS rebuilt' : (info.dtsUneven === false ? 'even - DTS kept' : 'unknown - DTS kept')}`
         : '';
     const range = videoRange === 'SDR'
-        ? `, master playlist (SDR, ${frameRate.toFixed(3)} fps)`
+        ? `, master playlist (SDR, ${frameRate!.toFixed(3)} fps)`
         : (videoRange ? `, HDR ${videoRange} - master playlist` : '');
     // Why it failed, when ffmpeg said (0113): a short, fixed sentence for the client,
     // never the URL or ffmpeg's own words - see transcodeSession.classifyInputFailure.
     const failure = !ready && typeof session.failureReason === 'function' ? session.failureReason() : null;
-    const failureStatus = failure ? (transcodeSession.classifyInputFailure(session.stderrTail) || {}).status : null;
+    const failureStatus = failure ? (transcodeSession.classifyInputFailure(session.stderrTail) || {} as { status?: string }).status : null;
     const ended = !ready && session.timings && session.timings.endedEarly;
     const firstSegment = ready
         ? `after ${seconds(Date.now() - sessionStartedAt)}`
         : (ended
-            ? `NOT produced - ffmpeg ended after ${seconds(session.timings.endedEarly - sessionStartedAt)}${failureStatus ? ` (provider ${failureStatus === 'refused' ? 'refused the connection' : `HTTP ${failureStatus}`})` : ''}`
+            ? `NOT produced - ffmpeg ended after ${seconds(session.timings.endedEarly! - sessionStartedAt)}${failureStatus ? ` (provider ${failureStatus === 'refused' ? 'refused the connection' : `HTTP ${failureStatus}`})` : ''}`
             : 'NOT produced in time');
     // #240: which analysis window ffmpeg ran with (a profile's start is short unless its profile says otherwise).
     const windowNote = plan.options && plan.options.analysisWindow === 'short'
@@ -431,7 +502,7 @@ async function afterStart({ session, ready, info, plan, probeNote, fromProfile, 
         if (fromProfile && session.analysisWindowFellBack === true) {
             // #240: the short analysis window failed and the full one played: this channel keeps the full
             // window from now on (the analysis itself held, so the profile and its age stay).
-            channelProfiles.save(cacheKey, { ...info, fullWindow: true }, probedAt);
+            channelProfiles.save(cacheKey, { ...info, fullWindow: true } as StreamInfo, probedAt);
             const cached = probeCache.get(cacheKey);
             if (cached && cached.fromProfile) cached.fullWindow = true;
             if (measure && typeof session.once === 'function') {
@@ -469,7 +540,7 @@ async function afterStart({ session, ready, info, plan, probeNote, fromProfile, 
         await remove();
         // 0118 (C-B): no clue from ffmpeg - it either ended (the stream could not be
         // opened) or never produced a segment in time (the provider did not respond).
-        const err = new Error(failure || (ended ? FAILURE_TEXT.couldNotOpen() : FAILURE_TEXT.timeout()));
+        const err: PlaybackError & { info?: StreamInfo } = new Error(failure || (ended ? FAILURE_TEXT.couldNotOpen() : FAILURE_TEXT.timeout()));
         err.info = info;
         // 0174: the provider's fault (failover may try the next one) when ffmpeg said
         // so, or when nothing came in time; an unexplained exit (an encoder, GPU or
@@ -488,7 +559,7 @@ const PLACEHOLDER_FILE_MAX_SEC = 15 * 60;
  * probe: a duration or size; for HLS a duration) that has the placeholder's shape (1920x1080 at 30 fps) or
  * lasts at most PLACEHOLDER_FILE_MAX_SEC (the provider's is 10 min; #333). A long real-rate file is not.
  */
-function isPlaceholderFile(info) {
+function isPlaceholderFile(info: Partial<StreamInfo> | null | undefined): boolean {
     if (!info) return false;
     // Codex (high): the media must end, by the probe's own reading. The ingest's `finite` comes from a Content-Length, which
     // for HLS is the manifest's while its media is open-ended: never evidence on its own.
@@ -500,7 +571,7 @@ function isPlaceholderFile(info) {
 }
 
 /** #348: the placeholder file's analysis is the slate's, never the channel's: no profile, cached probe or measurement. */
-function dropPlaceholderAnalysis({ cacheKey, fromProfile, probedAt, measure }) {
+function dropPlaceholderAnalysis({ cacheKey, fromProfile, probedAt, measure }: { cacheKey: string; fromProfile: boolean; probedAt: number; measure: MeasuredChannel | null }): void {
     probeCache.delete(cacheKey);
     if (fromProfile) {
         channelProfiles.remove(cacheKey);
@@ -510,23 +581,23 @@ function dropPlaceholderAnalysis({ cacheKey, fromProfile, probedAt, measure }) {
 }
 
 /** #332: was this candidate's feed found sending the placeholder (providerRouting, 3 min)? */
-function placeholderNoted(ingestSource) {
+function placeholderNoted(ingestSource: IngestSource | null): boolean {
     if (!ingestSource || ingestSource.providerId === null || ingestSource.providerId === undefined || ingestSource.channelKey == null) return false;
-    try { return require('./providerRouting').isPlaceholder(ingestSource.providerId, ingestSource.channelKey); } catch (e) { return false; }
+    try { return providerRouting.isPlaceholder(ingestSource.providerId, ingestSource.channelKey); } catch (e) { return false; }
 }
 
 /**
  * #332: was this session's shared feed the provider's placeholder, or may it have been (a short low-rate connection
  * so far)? Its probe is then the slate's, not the channel's: never kept as a profile.
  */
-function placeholderSuspect(session) {
+function placeholderSuspect(session: Pick<TranscodeSession, 'feed' | 'feedLost'> | null | undefined): boolean {
     if (!session) return false;
     if (session.feedLost && session.feedLost.reason === 'placeholder') return true;
     const ingest = session.feed && session.feed.ingest;
     return !!ingest && (ingest.shortLowSeen === true || !!ingest.placeholder);
 }
 
-function sessionDecision(sessionId, plan, info) {
+function sessionDecision(sessionId: string, plan: SessionPlan, info: StreamInfo): Decision {
     const { videoRange, videoMode, segmentType, codecsOk, canCopyVideo } = plan;
     return {
         strategy: 'transcode',
@@ -553,7 +624,7 @@ function sessionDecision(sessionId, plan, info) {
  * 0174: did ffprobe fail on the provider's stream (a timeout, or ffprobe ran and
  * could not read it) rather than locally (ffprobe missing, unparsable output)?
  */
-function probeFailedForProvider(err) {
+function probeFailedForProvider(err: any): boolean {
     const text = String(err && err.message || '');
     return /Probe timeout/i.test(text) || /^ffprobe exited with code/i.test(text);
 }
@@ -562,21 +633,21 @@ function probeFailedForProvider(err) {
  * #307: a fixed class for a failed probe's log line. ffprobe's own text can carry a bare host
  * ("Failed to resolve hostname x", "Connection to tcp://x:80 failed"), which no URL pattern catches.
  */
-function probeFailureClass(err) {
+function probeFailureClass(err: any): string {
     const text = String(err && err.message || '');
     if (/Probe timeout|timed out/i.test(text)) return 'timed out';
     if (/resolve hostname|Name or service not known|nodename nor servname|getaddrinfo/i.test(text)) return 'could not resolve the host';
     if (/refused/i.test(text)) return 'connection refused';
     const http = /\b(?:Server returned |HTTP error )?([45]\d\d)\b(?=.*(?:Server returned|HTTP error))|Server returned ([45]\d\d|[45]XX)/i.exec(text);
-    if (http) return `HTTP ${(http[1] || http[2]).replace(/XX$/i, 'xx')}`;
+    if (http) return `HTTP ${(http[1] || http[2])!.replace(/XX$/i, 'xx')}`;
     return 'probe failed';
 }
 
-function probeFailureMessage(err) {
+function probeFailureMessage(err: any): string {
     const text = String(err && err.message || '');
     if (/Probe timeout/i.test(text)) return FAILURE_TEXT.timeout();
     const reason = transcodeSession.classifyInputFailure(text.split('\n'));
     return reason ? reason.message : FAILURE_TEXT.couldNotRead();
 }
 
-module.exports = { supersededError, SUPERSEDED_MESSAGE, resolve, DEFAULT_CAPABILITIES, probeFailureMessage, placeholderSuspect, isPlaceholderFile, PLACEHOLDER_FILE_MAX_SEC };
+export { supersededError, SUPERSEDED_MESSAGE, resolve, DEFAULT_CAPABILITIES, probeFailureMessage, placeholderSuspect, isPlaceholderFile, PLACEHOLDER_FILE_MAX_SEC };

@@ -1,22 +1,19 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #307: the log lines for a session start, a failed probe, a guide fetch and a stalled session named the provider
 // by its address (host and port, credentials masked). They name the provider now, never any part of the address.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-provider-logs-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('provider-logs');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const transcodeSession = load('services/transcodeSession');
-const playbackStrategy = load('services/playbackStrategy');
+const transcodeSession = load('services/transcodeSession.mts');
+const playbackStrategy = load('services/playbackStrategy.mts');
 const syncService = load('services/syncService.mts').default;
 
 const HOST = 'hidden-host.invalid';
@@ -28,9 +25,7 @@ before(async () => {
 });
 after(() => {
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 /** Everything console.log/warn/error print while fn runs. */
