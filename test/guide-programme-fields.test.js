@@ -123,6 +123,12 @@ test('#458: a sport listing its channel flags live is not live when it is a repl
     d.prepare("UPDATE epg_programs SET title = 'NBA: Lakers v Green Team' WHERE title = 'NBA: Lakers v Celtics'").run();
     assert.deepEqual(await marks(), [true, false], 'the game in the guide\'s own words');
     assert.equal((await guide()).byName['Entertainment One'][2].live, true, 'the news keeps its own flag');
+    const built = () => events.status().builds;
+    await events.eventsFor({ hours: 72 }); const before = built();
+    store.ingestBatch([{ game: { ...store.game('espn:basketball/nba:1'), snapshot: { state: 'postponed', progress: {}, scores: null, situation: null } }, observedAt: Date.now() + 1000, asked: store.nextRead() }]);
+    await events.eventsFor({ hours: 72 }); await events.idle();
+    assert.equal(built(), before + 1, 'a changed fixture has the list built again');
+    assert.equal((await guide()).byName.ESPN[0].live === true, false, 'called off: not live');
 });
 
 test('#56: episode text from the forms <episode-num> takes', () => {

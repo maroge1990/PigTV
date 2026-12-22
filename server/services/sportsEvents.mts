@@ -47,6 +47,7 @@ import * as sportCategories from './sportCategories.mts';
 import { OVERRUN_MAX, overrunEnd } from './sportOverrun.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
+import * as officialGames from './officialGames.mts';
 import * as sportDemand from './sportDemand.mts';
 import channelQuality from './channelQuality.js';
 import sqlite from '../db/sqlite.js';
@@ -801,7 +802,7 @@ const stats = {
 
 function buildKeyFor(now: number) {
     const bucket = Math.floor(now / BUILD_EVERY_MS) * BUILD_EVERY_MS;
-    return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}|${providersOff()}` };
+    return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}|${providersOff()}|${officialGames.revision()}` };
 }
 
 /** Which providers are switched off, as one string: a list built with another set shows channels it must not, or lacks some. */
@@ -1103,8 +1104,9 @@ async function indexLive(built: Built): Promise<void> {
         const read = sportsFixtures.snapshot(new Set(games.map(ev => ev.league)));
         const asked = games.filter(ev => { const c = read.get(ev.league)?.coverage; return Boolean(c && ev.start >= c.from && ev.start < c.to); });
         if (asked.length) {
-            const { joined, loose } = await fixtureListings.listingsOf(sportsDashboard.store().catalog(), asked);
-            const real = new Set([...joined.values()].flat());
+            // (a fixture changed since this build read them gives the list another key: it is built again)
+            const ahead = officialGames.games(built.from, REACH_HOURS * 3600e3), { joined, loose } = await fixtureListings.listingsOf(ahead, asked);
+            const real = new Set(ahead.filter(g => !officialGames.isOff(g.state)).flatMap(g => joined.get(g.id)!));
             for (const ev of asked) if (!real.has(ev) && !loose.has(ev)) unknown.add(ev);
         }
     } catch { /* the collector's store cannot be read: as listed */ }

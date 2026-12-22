@@ -93,7 +93,7 @@ before(async () => {
         session: null, circuit: null, format: null, competitors: [side('13', 'Los Angeles Lakers'), side('2', 'Boston Celtics')],
         snapshot: { state: 'live', progress: {}, scores: null, situation: null } }], NOW - 1000);
 
-    load('services/sportsDashboard.mts').store().putCoverage('NBA', { from: NOW - 36 * 3600e3, to: NOW + 72 * 3600e3, at: Date.now(), listed: [], teams: [] }); // its fixtures have been read
+    load('services/sportsDashboard.mts').store().putCoverage('NBA', { from: NOW - 36 * 3600e3, to: NOW + 72 * 3600e3, at: Date.now(), listed: ['espn:basketball/nba:1'], teams: [] }); // its fixtures have been read
 
     const recDb = load('db/recordingsDb.mts');
     recDb.initSchema();
@@ -205,7 +205,18 @@ test('#458: with no fixtures read, or fixtures off, a listing alone is a game', 
     try { assert.equal((await search('36ers')).events.length, 1, 'not read');
         load('services/sportsDashboard.mts').store().putCoverage('NBA', { from: 0, to: 1, at: Date.now(), listed: [], teams: [] });
         assert.equal((await search('36ers')).events.length, 1, 'read, but not for then'); }
-    finally { for (const c of kept) load('services/sportsDashboard.mts').store().putCoverage(c.league, { from: c.covered_from, to: c.covered_to, at: c.observed_at, listed: [], teams: [] }); }
+    finally { for (const c of kept) load('services/sportsDashboard.mts').store().putCoverage(c.league, { from: c.covered_from, to: c.covered_to, at: c.observed_at, listed: JSON.parse(c.listed), teams: [] }); }
+});
+
+test('#458: a game called off is no game, whichever store heard it last', async () => {
+    const d = sqlite.getDb(), store = load('services/sportsDashboard.mts').store(), g = store.game('espn:basketball/nba:1'), season = load('services/seasonStore.mts');
+    const say = (name) => { const events = [{ id: '1', date: new Date(g.start).toISOString(), competitions: [{ id: '1', status: { type: { name } } }] }]; season.save({ league: 'NBA', source: 'basketball/nba', dates: '2026' }, { events }, [], NOW, store.nextRead()); };
+    d.prepare("INSERT INTO sport_season_games (id, league, source, dates, start, settled, state, data, asked) VALUES (?, 'NBA', 'basketball/nba', '2026', ?, 1, 'scheduled', ?, 0)").run(g.id, g.start, JSON.stringify({ title: g.title, competitors: g.competitors }));
+    store.ingestBatch([{ game: { ...g, snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } }, observedAt: NOW, asked: store.nextRead() }]);
+    assert.equal((await search('lakers')).events.length, 1);
+    say('STATUS_POSTPONED');
+    assert.deepEqual((await search('lakers')).events, []);
+    d.prepare('DELETE FROM sport_season_games').run();
 });
 
 test('#57: channels by name in guide order, once each; % and _ are literal', async () => {

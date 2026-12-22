@@ -130,9 +130,9 @@ async function eventsFor(q: string, userId: number, limit: number, now: number, 
     // listing alone, which may be a replay a channel marks live or a show, is only among the programmes
     // Where no fixtures are read (darts; the switch is off) the listing is all there is, as for a recording rule.
     const fixtures = lazyRequire('./sportsFixtures.mts'), read: (league: string, at: number) => boolean = fixtures.enabled() ? fixtures.covered() : () => false;
-    const leagues = new Set(named.map((ev: any) => ev.league)), catalogue = lazyRequire('./seasonStore.mts').withSeason(lazyRequire('./sportsDashboard').store().catalog(), now, EVENT_HOURS * 3600e3);
+    const leagues = new Set(named.map((ev: any) => ev.league)), official = lazyRequire('./officialGames.mts'), catalogue = official.games(now, EVENT_HOURS * 3600e3);
     const { joined, loose } = await lazyRequire('./fixtureListings.mts').listingsOf(catalogue, events.filter((ev: any) => leagues.has(ev.league)));
-    const real = new Set([...[...joined.values()].flat(), ...loose]);
+    const real = new Set([...catalogue.filter((g: any) => !official.isOff(g.state)).flatMap((g: any) => joined.get(g.id)), ...loose]);
     return named
         .filter((ev: any) => real.has(ev) || !read(ev.league, ev.start))
         .sort((a: any, b: any) => a.start - b.start || a.title.localeCompare(b.title))
