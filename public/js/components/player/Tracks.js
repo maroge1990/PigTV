@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(VideoPlayer.prototype, {
+/** @satisfies {ThisType<VideoPlayer>} */
+const VideoPlayerTracks = {
     /**
      * Toggle captions menu visibility
      */
@@ -166,4 +167,5 @@ Object.assign(VideoPlayer.prototype, {
         document.getElementById('player-audio-menu')?.classList.add('hidden');
         document.getElementById('btn-audio')?.setAttribute('aria-expanded', 'false');
     }
-});
+};
+Object.assign(VideoPlayer.prototype, VideoPlayerTracks);

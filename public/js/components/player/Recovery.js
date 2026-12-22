@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(VideoPlayer.prototype, {
+/** @satisfies {ThisType<VideoPlayer>} */
+const VideoPlayerRecovery = {
     /**
      * The web player's recovery: ask the server again. A fresh resolve gets a fresh HLS session (the server may pick
      * the standby or a backup), never the dead one, whose session is given back first.
@@ -395,4 +396,5 @@ Object.assign(VideoPlayer.prototype, {
             content.appendChild(button);
         }
     }
-});
+};
+Object.assign(VideoPlayer.prototype, VideoPlayerRecovery);

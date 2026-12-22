@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(VideoPlayer.prototype, {
+/** @satisfies {ThisType<VideoPlayer>} */
+const VideoPlayerNowPlaying = {
     /**
      * Show the now playing overlay briefly
      */
@@ -267,4 +268,5 @@ Object.assign(VideoPlayer.prototype, {
             });
         } catch (err) { /* a lock-screen card is never worth an error */ }
     }
-});
+};
+Object.assign(VideoPlayer.prototype, VideoPlayerNowPlaying);

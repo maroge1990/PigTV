@@ -535,7 +535,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/player/Recovery.js:84"
+        "public/js/components/player/Recovery.js:85"
       ]
     },
     {
@@ -546,7 +546,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/player/Report.js:83"
+        "public/js/components/player/Report.js:84"
       ]
     },
     {
@@ -557,7 +557,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/player/Session.js:205"
+        "public/js/components/player/Session.js:206"
       ]
     },
     {
@@ -568,7 +568,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/player/Session.js:179"
+        "public/js/components/player/Session.js:180"
       ]
     },
     {
@@ -579,7 +579,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/player/Session.js:82"
+        "public/js/components/player/Session.js:83"
       ]
     },
     {
@@ -1295,8 +1295,8 @@
       ],
       "sites": [
         "public/js/api.js:278",
-        "public/js/components/player/Session.js:153",
-        "public/js/components/player/Session.js:275"
+        "public/js/components/player/Session.js:154",
+        "public/js/components/player/Session.js:276"
       ]
     },
     {

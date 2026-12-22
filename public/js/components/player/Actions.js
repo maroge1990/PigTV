@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(VideoPlayer.prototype, {
+/** @satisfies {ThisType<VideoPlayer>} */
+const VideoPlayerActions = {
     // ---- #321: the player's actions (Apple CustomPlayer.swift: Favourite, Record, Audio, Go to live, Last channel) ----
 
     initPlayerActions() {
@@ -249,4 +250,5 @@ Object.assign(VideoPlayer.prototype, {
     cancelPrompt() {
         if (this._prompt) this._prompt.resolve(false);
     }
-});
+};
+Object.assign(VideoPlayer.prototype, VideoPlayerActions);

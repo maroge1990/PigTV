@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(VideoPlayer.prototype, {
+/** @satisfies {ThisType<VideoPlayer>} */
+const VideoPlayerSession = {
     /**
      * What this browser can actually decode, asked directly rather than
      * assumed. Chrome on Windows plays HEVC when the platform has a decoder,
@@ -283,4 +284,5 @@ Object.assign(VideoPlayer.prototype, {
             this.currentSessionId = null;
         }
     }
-});
+};
+Object.assign(VideoPlayer.prototype, VideoPlayerSession);

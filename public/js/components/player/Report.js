@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(VideoPlayer.prototype, {
+/** @satisfies {ThisType<VideoPlayer>} */
+const VideoPlayerReport = {
     armStartWatch() {
         this.clearStartWatch();
         const src = this.video && this.video.currentSrc;
@@ -138,12 +139,15 @@ Object.assign(VideoPlayer.prototype, {
             badge.classList.add('hidden');
         }
     }
-});
+};
+Object.assign(VideoPlayer.prototype, VideoPlayerReport);
 
-Object.assign(VideoPlayer, {
+/** @satisfies {ThisType<typeof VideoPlayer>} */
+const VideoPlayerReportStatics = {
     /** "4K 50", "1080 25", "SD": a channel's measured { label, fps } as the badge says it, or null. */
     measuredBadgeText(measured) {
         if (!measured || typeof measured.label !== 'string' || !measured.label) return null;
         return Number.isFinite(measured.fps) ? `${measured.label} ${measured.fps}` : measured.label;
     }
-});
+};
+Object.assign(VideoPlayer, VideoPlayerReportStatics);

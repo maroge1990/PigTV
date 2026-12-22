@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(VideoPlayer.prototype, {
+/** @satisfies {ThisType<VideoPlayer>} */
+const VideoPlayerControls = {
     /**
      * Initialize custom video controls for mobile
      */
@@ -597,9 +598,11 @@ Object.assign(VideoPlayer.prototype, {
         const nextIdx = currentIdx >= channels.length - 1 ? 0 : currentIdx + 1;
         window.app.channelList.selectChannel({ channelId: channels[nextIdx].id, sourceId: channels[nextIdx].sourceId });
     }
-});
+};
+Object.assign(VideoPlayer.prototype, VideoPlayerControls);
 
-Object.assign(VideoPlayer, {
+/** @satisfies {ThisType<typeof VideoPlayer>} */
+const VideoPlayerControlsStatics = {
     /**
      * D-85 (S1): where playback is against the live edge: 'live' (within ~10s; HLS segments are 4s, so a tighter
      * threshold would flicker on every segment boundary), 'behind', or 'unknown' when the latency is not known yet.
@@ -608,4 +611,5 @@ Object.assign(VideoPlayer, {
         if (typeof latency !== 'number' || !Number.isFinite(latency)) return 'unknown';
         return latency < 10 ? 'live' : 'behind';
     }
-});
+};
+Object.assign(VideoPlayer, VideoPlayerControlsStatics);
