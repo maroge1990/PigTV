@@ -76,11 +76,11 @@ test('0190: looking at a stream on the Status page does not make it look watched
     assert.match(status, /const session = transcodeSession\.peekSession\(summary\.id\);/);
     assert.doesNotMatch(status, /transcodeSession\.getSession\(/, 'nothing on the Status route touches a session');
     assert.match(status, /channel: options\.channelName \|\| channelNameForUrl\(summary\.url\) \|\| 'unknown',/);
-    assert.match(fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8'), /played\.options\.channelName = channelLabel;/);
+    assert.match(fs.readFileSync(path.join(sandbox, 'server/services/playbackResolve.mts'), 'utf8'), /played\.options\.channelName = channelLabel;/);
 });
 
 test('the resolve route records both ends, and Status shows it', () => {
-    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8');
+    const route = fs.readFileSync(path.join(sandbox, 'server/services/playbackResolve.mts'), 'utf8');
     assert.match(route, /interruptions\.noteResolved\(\{ owner, channel: channelLabel, provider: providerLabel \}\)/);
     assert.match(route, /played\.once\('lost',[\s\S]{0,200}interruptions\.noteLost\(/);
     assert.match(fs.readFileSync(path.join(sandbox, 'server/routes/status.mts'), 'utf8'), /interruptionsSummary = memo\(\(\) => lazyRequire\('\.\.\/services\/playbackInterruptions\.mts'\)\.summary\(\)[\s\S]*interruptions: interruptionsSummary\(\)/);

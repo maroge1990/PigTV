@@ -513,7 +513,7 @@ test('the session routes: a relay answers for its id, later legs\' names are all
     for (const bad of ['L1-../x.m4s', 'L-seg0001.ts', 'L1-stream.m3u8', '../seg0001.ts', 'L1234-seg0001.ts']) assert.ok(!allow.test(bad), bad);
     assert.match(route, /if \(!\(await relay\.close\(sessionId\)\)\) await transcodeSession\.removeSession\(sessionId\);/);
     const playback = fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8');
-    assert.match(playback, /streamRelay\.adopt\(played, \{/);
+    assert.match(fs.readFileSync(path.join(sandbox, 'server/services/playbackResolve.mts'), 'utf8'), /streamRelay\.adopt\(played, \{/);
     assert.match(playback, /playingSessionId\(req\.params\.sessionId\)/);
 });
 
