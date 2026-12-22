@@ -298,9 +298,11 @@ states; no claim of production readiness. **Mark has now authorized build; 0309 
 ### Whole seasons (`seasonStore.mts`, #458)
 
 The collector also reads every game still to come of each ESPN competition in use: one answer a pass, each about once a day
-(`sport_season_reads`), by calendar year (NBA, MLB and NHL by month: a year passes ESPN's 1,000 events). Not in it:
-competitions with their own feed, tennis, golf, UFC, IndyCar and NASCAR; an international cricket series joins once the
-daily series list names it (about three days before it starts).
+(`sport_season_reads`), by calendar year (NBA, MLB and NHL by month: a year passes ESPN's 1,000 events). Not in it: competitions with their own feed.
+By month too, ten ahead (`seasonTours.mts`, #530): tennis, golf, UFC, IndyCar and NASCAR, and cricket's internationals and Other
+cricket from the series list (`cricket/scorepanel?dates=YYYYMM&limit=1000`), which names every tour with its matches. ESPN cuts
+that list at 300 matches, so the rest of a busy month is read by day. A race at midnight US Eastern has no hour yet (ESPN calls
+it valid): not settled. ESPN's hours for some far-off Tests are wrong until nearer the day (the 2027 Ashes, by 1 to 4 hours).
 
 **The official games (`officialGames.mts`)** are one table, `sport_games`, a row per ESPN id, written by the collector's
 answers and the season's through `take()` alone. Everything that decides about a game reads it: recording rules, the

@@ -1104,20 +1104,20 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
         async function readSeason() {
             if (!season || stopped || remaining <= 0 || clock() >= deadline || requestPolicy.blocked(clock())) return;
             const sources = new Map(jobs.filter(j => j.date !== 'current' && !individual.has(j.league)).map(j => [`${j.league}|${j.source}`, [j.league, j.source] as [string, string]]));
-            const part = seasonStore.nextPart([...sources.values()], clock());
+            const part = seasonStore.nextPart([...sources.values()], clock(), wanted);
             if (!part) return;
             seasonStore.prune(wanted, clock());
             remaining--;
             const asked = clock(), read = store.nextRead();
             let json: Raw;
             try {
-                json = await fetchJson(`${espn.BASE}${part.source}/scoreboard?dates=${part.dates}&limit=1000`, { signal: controller.signal, maxBytes: seasonStore.MAX_BYTES,
+                json = await fetchJson(seasonStore.urlOf(part), { signal: controller.signal, maxBytes: seasonStore.MAX_BYTES,
                     onParsed: (bytes: number, ms: number) => cost.parsed(counting, bytes, ms) });
             } catch (error: Raw) {
                 if (!error?.hostBackoffRecorded) requestPolicy.observe(error?.status, error?.retryAfter, clock());
                 return;
             }
-            if (!stopped && Array.isArray(json?.events)) seasonStore.save(part, json, espn.normalize(json, part.league, part.source), asked, read);
+            if (!stopped) seasonStore.keep(part, json, asked, read);
         }
         /**
          * #272 (D-1): for each team league and International cricket group whose whole window is answered (every day of every
