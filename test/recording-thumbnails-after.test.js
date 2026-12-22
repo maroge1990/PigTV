@@ -409,6 +409,7 @@ test('stalled source checks on two other files do not block a healthy recording\
         for (const r of [a, b]) await get(`/api/recordings/${r.id}/thumbnails`);
         await wait(800); // both abandoned, never exited
         assert.equal(stall.stuck.length, 2);
+        thumbs.tuning.statTimeoutMs = 5000; // real children from here on, in the tests below too
         assert.equal((await get(`/api/recordings/${ok.id}/thumbnails`)).status, 202, 'not refused as stuck');
         await readyAnswer(ok.id);
     } finally { stall.release(); }
