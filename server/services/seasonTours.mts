@@ -20,7 +20,8 @@ import type { Raw } from './sportFetch.mts';
 import type { CollectorGame } from './sportsScoresEspn.mts';
 
 const PANEL = 'cricket/scorepanel';
-const PANEL_MOST = 300, DAY = 86400e3;
+/** ESPN's limit; and, should it lower it: a list this long that stops days before its month does is taken for cut too. */
+const PANEL_MOST = 300, PANEL_LONG = 200, DAY = 86400e3;
 const EASTERN = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const CRICKET = [...CRICKET_GROUPS, OTHER_CRICKET];
 
@@ -61,27 +62,26 @@ function series(json: Raw, league: string): Answer[] {
     return out;
 }
 
-/** The days (YYYYMMDD) of a month's cricket list that ESPN left out: from the last it lists, itself perhaps cut, to the month's end. */
+/** The days (YYYYMMDD) of a month's cricket list that ESPN left out: from the day before the last it lists (that day may be cut, and may be another one in the United States) to the month's end. */
 function restOf(source: string, dates: string, json: Raw): string[] {
     if (source !== PANEL || dates.length !== 6) return [];
     const events = (json.scores as Raw[]).flatMap(b => (Array.isArray(b?.events) ? b.events as Raw[] : []));
-    if (events.length < PANEL_MOST) return [];
     const from = Date.UTC(+dates.slice(0, 4), +dates.slice(4) - 1, 1), end = Date.UTC(+dates.slice(0, 4), +dates.slice(4), 1);
     const last = Math.max(from, ...events.map(e => Date.parse(e?.date)).filter(t => t < end)), out: string[] = [];
-    for (let day = Math.floor(last / DAY) * DAY; day < end; day += DAY) out.push(new Date(day).toISOString().slice(0, 10).replaceAll('-', ''));
+    if (events.length < PANEL_MOST && (events.length < PANEL_LONG || last > end - 3 * DAY)) return [];
+    for (let day = Math.max(from, (Math.floor(last / DAY) - 1) * DAY); day < end; day += DAY) out.push(new Date(day).toISOString().slice(0, 10).replaceAll('-', ''));
     return out;
 }
 
 /**
  * A race or a fight night whose time is not set: ESPN says so, or it stands at midnight US Eastern (36 of NASCAR's 40 races
- * of 2027 do, called valid). A tournament's start is a day, never an hour, so it is always known.
+ * of 2027 do, called valid). A night starts with its first bout, as its card does; one bout without a time may be that one. A tournament's start is a day, never an hour, so it is always known.
  */
-function unset(json: Raw, league: string, source: string): Set<string> {
-    const out = new Set<string>();
-    if (individual.LEAGUES[league]!.dated) for (const e of json.events as Raw[]) {
-        const c = e?.competitions?.[0], type = (c?.status ?? e?.status)?.type;
-        const start = Date.parse(c?.date || e?.date);
-        if ((c?.timeValid ?? e?.timeValid) === false || (Number.isFinite(start) && EASTERN.format(start) === '00:00') || /\bTB[ACD]\b/.test(`${type?.detail ?? ''} ${type?.shortDetail ?? ''}`)) out.add(`espn:${source}:${e.id}`);
+function unset(json: Raw, league: string, source: string, games: CollectorGame[]): Set<string> {
+    const out = new Set(individual.LEAGUES[league]!.dated ? games.filter(g => EASTERN.format(g.start) === '00:00').map(g => g.id) : []);
+    if (individual.LEAGUES[league]!.dated) for (const e of json.events as Raw[]) for (const c of (Array.isArray(e?.competitions) && e.competitions.length ? e.competitions : [e]) as Raw[]) {
+        const type = (c?.status ?? e?.status)?.type;
+        if ((c?.timeValid ?? e?.timeValid) === false || /\bTB[ACD]\b/.test(`${type?.detail ?? ''} ${type?.shortDetail ?? ''}`)) out.add(`espn:${source}:${e?.id}`);
     }
     return out;
 }
@@ -89,7 +89,7 @@ function unset(json: Raw, league: string, source: string): Set<string> {
 /** What an answer says, for each of the competitions it was asked for. */
 function answersOf(source: string, leagues: string[], json: Raw): Answer[] {
     return leagues.flatMap(league => (source === PANEL ? series(json, league)
-        : individual.has(league) ? [{ league, source, json, games: individual.normalize(json, league, source), open: unset(json, league, source) }]
+        : individual.has(league) ? [individual.normalize(json, league, source)].map(games => ({ league, source, json, games, open: unset(json, league, source, games) }))
             : [{ league, source, json, games: espn.normalize(json, league, source) }]));
 }
 

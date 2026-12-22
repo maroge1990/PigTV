@@ -853,6 +853,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
     const cache = new Map<string, Entry>(), controller = new AbortController(), recordedFeeds = new WeakSet<object>();
     // #458: which answers the official games have already (per league and source they were read for), and a feed's own number
     const told = new WeakMap<object, Set<string>>(), feedAsked = new WeakMap<object, number>();
+    let seasonSources: [string, string][] = []; // the season store's, as the last pass had them (the first one's reads start with the tours')
     const coverageWritten = new Map<string, string>(); // league -> the last coverage row written (#272: written only on a change)
     // ESPN groups scoreboards by US Eastern date, so a game after 00:00Z is listed under the previous
     // UTC date's URL. Remember which query date returned each game and poll that one while it is hot.
@@ -889,7 +890,9 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
     async function collect(): Promise<void> {
         const started = performance.now(), counting = current = cost.tick();
         const now = clock(), days = utcDates(now), wanted = leagues!(), jobs: Job[] = [];
-        remaining = REQUESTS_PER_TICK; coldRequests = 0; deadline = now + 20000;
+        // #530: with many competitions followed the scores alone use every request, so the season store has one of its own
+        const seasonDue = season && seasonStore.isDue(seasonSources, now, wanted);
+        remaining = REQUESTS_PER_TICK - Number(seasonDue); coldRequests = 0; deadline = now + 20000;
         const previous = new Date(now - 24 * H).toISOString().slice(0,10).replaceAll('-', '');
         const queryDays = [days[0]!, previous, ...days.slice(1)];
         // #272 (D-1): the guide's classifier reads ESPN's games from 36 hours back (sportsFixtures.snapshot): before noon UTC
@@ -1100,15 +1103,16 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
                 }
             }
         }
-        // #458: with a request to spare, one answer of the season store a pass (each about once a day; seasonStore.mts). Not
+        // #458: with a request to spare, or the one kept for it, one answer of the season store a pass (each about once a day; seasonStore.mts). Not
         // kept in the cache: it is megabytes, and stored at once.
         async function readSeason() {
-            if (!season || stopped || remaining <= 0 || clock() >= deadline || requestPolicy.blocked(clock())) return;
+            if (!season || stopped || clock() >= deadline || requestPolicy.blocked(clock())) return;
             const sources = new Map(jobs.filter(j => j.date !== 'current' && !individual.has(j.league)).map(j => [`${j.league}|${j.source}`, [j.league, j.source] as [string, string]]));
-            const part = seasonStore.nextPart([...sources.values()], clock(), wanted);
+            seasonSources = [...sources.values()];
+            if (remaining + Number(seasonDue) <= 0) return;
+            const part = seasonStore.nextPart(seasonSources, clock(), wanted);
             if (!part) return;
             seasonStore.prune(wanted, clock());
-            remaining--;
             const asked = clock(), read = store.nextRead();
             let json: Raw;
             try {

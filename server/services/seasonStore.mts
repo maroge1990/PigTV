@@ -51,10 +51,11 @@ function partsOf(league: string, source: string, now: number): Part[] {
 }
 
 /**
- * The part most in need of a read, or null: never read first, then the oldest. `sources`: [league, ESPN path]; `wanted`:
+ * The part most in need of a read, or null: the one longest neither read nor asked for (so one that keeps failing never
+ * holds up the rest), the nearest days first. `sources`: [league, ESPN path]; `wanted`:
  * every competition in use, for the tours (one of them not read yet, newly followed, has its months read again).
  */
-function nextPart(sources: [string, string][], now: number, wanted: Iterable<string> = []): Part | null {
+function pick(sources: [string, string][], now: number, wanted: Iterable<string>): Part | null {
     const read = new Map(sqlite.getDb().prepare<[], { league: string; source: string; dates: string; read_at: number }>(
         'SELECT league, source, dates, read_at FROM sport_season_reads').all().map(r => [partKey(r), r.read_at]));
     let best: Part | null = null, oldest = Infinity;
@@ -67,11 +68,20 @@ function nextPart(sources: [string, string][], now: number, wanted: Iterable<str
     for (const part of parts) {
         const key = partKey(part), at = Math.min(...leaguesOf(part).map(league => read.get(partKey({ ...part, league })) ?? 0));
         if (now - at < READ_EVERY_MS || now - (attempted.get(key) ?? -Infinity) < RETRY_MS) continue;
-        if (at < oldest) { best = part; oldest = at; }
+        const last = Math.max(at, attempted.get(key) ?? 0);
+        if (last < oldest || (last === oldest && daysOf(part) < daysOf(best!))) { best = part; oldest = last; }
     }
-    if (best) attempted.set(partKey(best), now);
     return best;
 }
+const daysOf = (p: Part): string => p.dates.padEnd(8, '0');
+/** The same, noted as asked for now. */
+function nextPart(sources: [string, string][], now: number, wanted: Iterable<string> = []): Part | null {
+    const part = pick(sources, now, wanted);
+    if (part) attempted.set(partKey(part), now);
+    return part;
+}
+/** Whether there is one: the collector then keeps a request of its pass for it. */
+const isDue = (sources: [string, string][], now: number, wanted: Iterable<string>): boolean => pick(sources, now, wanted) !== null;
 
 /**
  * The games of an answer whose time is not settled (full ids). ESPN flags most (openIds). AFL rounds not yet
@@ -140,4 +150,4 @@ function _reset(): void { attempted.clear(); }
 /** The address a part is asked at. */
 const urlOf = (part: Part): string => seasonTours.urlOf(part.source, part.dates);
 
-export { nextPart, partsOf, urlOf, save, keep, prune, MAX_BYTES, _reset };
+export { nextPart, isDue, partsOf, urlOf, save, keep, prune, MAX_BYTES, _reset };

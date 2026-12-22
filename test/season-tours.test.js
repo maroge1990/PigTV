@@ -82,7 +82,7 @@ test('a month ESPN cuts at 300 matches: the days after the cut are read one by o
     const asked = await read(['Cricket'], answers, { passes: 80 });
     assert.deepEqual(stored().map(g => g[1]), ['espn:cricket/24270:77']);
     const days = asked.filter(a => a.startsWith(`cricket/scorepanel|${ym(start)}`) && a.length === 27).map(a => +a.slice(-2)).sort((a, b) => a - b);
-    assert.deepEqual([days[0], days.length], [16, new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate() - 15], 'from the day of the last match listed to the month\'s end, once each');
+    assert.deepEqual([days[0], days.length], [15, new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate() - 14], 'from the day before the last match listed to the month\'s end, once each');
 });
 
 test('tennis, golf, fight nights and races months ahead are stored; a race with no hour yet waits for one', async () => {
@@ -99,6 +99,52 @@ test('tennis, golf, fight nights and races months ahead are stored; a race with 
         ['NASCAR', 'espn:racing/nascar-premier:1', true], ['NASCAR', 'espn:racing/nascar-premier:2', false], ['UFC', 'espn:mma/ufc:6', true]]);
     assert.equal(official.stateOf('espn:mma/ufc:601'), null, 'a bout called off is no game');
     assert.equal(asked.filter(a => a === `tennis/atp|${month}`).length, 1);
+});
+
+// The independent review of #530
+const TEAMS_17 = ['AFL', 'NRL', 'EPL', 'Championship', 'La Liga', 'Bundesliga', 'Serie A', 'Ligue 1', 'MLS', 'Champions League', 'Europa League', 'NBA', 'WNBA', 'NFL', 'MLB', 'NHL', 'Grand Slams'];
+test('with so many competitions followed that scores use every request of a pass, the season is still read', async () => {
+    const games = Object.fromEntries(TEAMS_17.map((l, i) => [l, i])), perPass = [];
+    let n = 0, now = NOW;
+    const c = dashboard.createCollector({ store: dashboard.store(), clock: () => now, enabled: () => true, leagues: () => new Set(Object.keys(games)), followed: () => new Map(), windowDemand: () => false, busy: () => false, season: true,
+        fetchJson: async (url) => { n++; if (/dates=(\d{4}|\d{6})&/.test(url)) seasons.add(url); return { events: [] }; } });
+    const seasons = new Set();
+    for (let i = 0; i < 12 * 12; i++, now += 5 * 60e3) { n = 0; await c.refresh(); perPass.push(n); }
+    c.stop();
+    assert.ok(seasons.size >= 50, `${seasons.size} season answers in 12 hours`);
+    assert.ok(Math.max(...perPass) <= 12, `${Math.max(...perPass)} requests in a pass`);
+});
+
+test('lists that keep failing hold nothing up, and the nearest month comes first', () => {
+    const wanted = ['UFC', 'Cricket', 'LIV', 'NASCAR'], sources = [], order = [], good = new Map();
+    for (let i = 0, now = NOW; i < 12 * 48; i++, now += 5 * 60e3) { // two days, a read every five minutes, LIV and NASCAR never answering
+        const p = season.nextPart(sources, now, wanted);
+        if (!p) continue;
+        order.push(p);
+        if (/liv|nascar/.test(p.source)) continue;
+        season.keep(p, p.source === 'cricket/scorepanel' ? panel() : { events: [] }, now, dashboard.store().nextRead());
+        good.set(`${p.source}|${p.dates}`, (good.get(`${p.source}|${p.dates}`) || 0) + 1);
+    }
+    assert.deepEqual([...new Set(order.slice(0, 4).map(p => p.dates))], [ym(NOW)]);
+    assert.equal(new Set(order.slice(0, 40).map(p => `${p.source}|${p.dates}`)).size, 40, 'every list once before any again');
+    assert.equal(good.size, 20);
+    assert.ok([...good.values()].every(n => n >= 2), 'and each that answers is read again the next day');
+});
+
+test('a fight night is not settled while any bout has no time, or the first one is a stand-in', async () => {
+    const day = Date.parse(`${iso(NOW + 90 * DAY).slice(0, 10)}T00:00Z`), midnight = [4, 5].map(h => day + h * H).find(t => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23' }).format(t) === '00');
+    const bout = (id, at, timeValid = true) => ({ id, date: iso(at), timeValid, status: { type: { name: 'STATUS_SCHEDULED', state: 'pre' } }, competitors: [] });
+    const night = (id, ...bouts) => ({ id, name: `UFC ${id}`, date: bouts[0].date, status: { type: { name: 'STATUS_SCHEDULED', state: 'pre' } }, competitions: bouts });
+    await read(['UFC'], { [`mma/ufc|${ym(midnight)}`]: { events: [night('1', bout('11', midnight + 20 * H), bout('12', midnight)), night('2', bout('21', midnight + 20 * H), bout('22', midnight + 21 * H, false)), night('3', bout('31', midnight + 20 * H), bout('32', midnight + 24 * H))] } }, { passes: 30 });
+    assert.deepEqual(stored().map(g => [g[1].slice(-1), g[2]]).sort(), [['1', false], ['2', false], ['3', true]]);
+});
+
+test('a long cricket list that stops days before its month does is taken for cut, whatever ESPN\'s limit', () => {
+    const tours = load('services/seasonTours.mts');
+    const list = (n, last) => panel(block('900', ...Array.from({ length: n }, (_, i) => match(`m${i}`, i ? last : Date.UTC(2027, 0, 1), 'India', 'England'))));
+    assert.deepEqual(tours.restOf('cricket/scorepanel', '202701', list(250, Date.UTC(2027, 0, 20, 2))), Array.from({ length: 13 }, (_, i) => `202701${19 + i}`));
+    assert.deepEqual(tours.restOf('cricket/scorepanel', '202701', list(277, Date.UTC(2027, 0, 30, 2))), []);
+    assert.deepEqual(tours.restOf('cricket/scorepanel', '202701', list(90, Date.UTC(2027, 0, 12))), []);
 });
 
 test('a competition newly followed has its months read though another of the same list was read today', () => {
