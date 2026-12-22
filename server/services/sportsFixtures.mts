@@ -51,6 +51,8 @@ type F1SessionName = { id: string; label: string };
 /** What sportsClassify.resolveLive's fixture rule reads of one game or session. */
 export interface Fixture {
     start: number; end: number | null; teamsAliases: ParsedSide[][] | null; session: F1SessionName | null; location: string[];
+    /** When the game was seen to be over; `days`: a cricket match of several days (absent: format not known). */
+    over?: number | null; days?: boolean;
 }
 export interface LeagueFixtures {
     fixtures: Fixture[]; teamsAliases: ParsedSide[][];
@@ -535,19 +537,30 @@ function storedLeague(db: Db, league: string): LeagueFixtures | null {
  * own end (`fixture.end`; a card stored before 0550 has only its own), an F1 session by its label, the place from the
  * event's name. Null when it names neither two teams nor an F1 session.
  */
-function cardFixture(card: ScheduleGame): Fixture | null {
+function cardFixture(card: ScheduleGame, over: number | null = null): Fixture | null {
     const facts: Partial<NonNullable<ScheduleGame['fixture']>> = card.fixture || {};
     const end = facts.end !== undefined ? facts.end : (card.end ?? null);
     if (Array.isArray(card.competitors) && card.competitors.length === 2) {
         const teams = card.competitors.map((c, i) => nameSides([c.name, ...(c.aliases || []), facts.locations?.[i]], c.name, card.league));
         if (!teams[0] || !teams[1]) return null;
-        return { start: card.start, end, teamsAliases: teams as ParsedSide[][], session: null, location: [] };
+        return { start: card.start, end, over, teamsAliases: teams as ParsedSide[][], session: null, location: [],
+            ...(card.format ? { days: ['test', 'first-class'].includes(card.format) } : {}) };
     }
     const session = card.league === 'F1' ? Object.values(F1_SESSIONS).find(x => x.label === card.session) || null : null;
     if (!session) return null;
     const name = facts.event || card.title;
-    return { start: card.start, end, teamsAliases: null, session, location: name ? sportsClassify.parseTitle(name).location : [] };
+    return { start: card.start, end, over, teamsAliases: null, session, location: name ? sportsClassify.parseTitle(name).location : [] };
 }
+
+/**
+ * The cards an answer listed, each with when its game was over: the time the collector saw it finish, or, for a game first
+ * seen already final (no finish time is known), the first time it was seen so. Null while its latest state is not final.
+ */
+const CARDS_SQL = `SELECT c.data, COALESCE(c.finished_at, (
+        SELECT CASE WHEN json_extract(h.data, '$.state') = 'finished' THEN (SELECT MIN(f.observed_at) FROM sports_score_history f
+            WHERE f.game_id = c.id AND json_extract(f.data, '$.state') = 'finished') END
+        FROM sports_score_history h WHERE h.game_id = c.id ORDER BY h.observed_at DESC LIMIT 1)) AS over
+    FROM sports_dashboard_catalog c WHERE c.id IN (SELECT value FROM json_each(?)) ORDER BY c.start, c.id`;
 
 /**
  * The pure snapshot resolveLive(airings, fixturesByLeague, now) takes: Map<league, { fixtures,
@@ -573,10 +586,10 @@ function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFi
     if (!enabled() || !leagues || !leagues.size) return new Map();
     const db = getDb();
     const out = new Map<string, LeagueFixtures>();
-    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => { data: string }[] } | null;
+    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => { data: string; over: number | null }[] } | null;
     try {
         coverage = db.prepare<[string], CoverageRow>('SELECT covered_from, covered_to, observed_at, listed FROM sports_dashboard_coverage WHERE league = ?');
-        cards = db.prepare<[string], { data: string }>('SELECT data FROM sports_dashboard_catalog WHERE id IN (SELECT value FROM json_each(?)) ORDER BY start, id');
+        cards = db.prepare<[string], { data: string; over: number | null }>(CARDS_SQL);
     } catch { coverage = { get: () => null as unknown as undefined }; cards = null; } // the collector has not stored anything yet
     for (const league of leagues) {
         if (!ESPN_LEAGUE_PATHS[league] && !CRICKET_GROUPS.includes(league)) continue;
@@ -590,7 +603,7 @@ function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFi
         for (const r of cards!.all(row.listed)) {
             let card;
             try { card = JSON.parse(r.data); } catch { continue; }
-            const fixture = cardFixture(card);
+            const fixture = cardFixture(card, r.over);
             if (fixture) fixtures.push(fixture);
         }
         const teamsAliases = (loadTeams(db, league)?.teams || []).map(t => teamAliasSides(t, league)).filter(Boolean) as ParsedSide[][];
