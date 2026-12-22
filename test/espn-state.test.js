@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-// #272 (D-4a, 0548): ESPN's game status is read once (server/services/espnState.js) into one internal vocabulary, and each
+// #272 (D-4a, 0548): ESPN's game status is read once (server/services/espnState.mts) into one internal vocabulary, and each
 // endpoint translates it to its contract's words at its edge. Every raw status the stored ESPN samples carry (test/fixtures)
 // and every branch the six old copies had, with what each endpoint answers. Columns:
 //   internal | C-O collector (NFL) | C-O collector (a cricket league) | C-V/individual (stateOf) | C-T League | C-Q NFL | C-P F1 | C-S Cricket
@@ -15,13 +15,13 @@ const assert = require('node:assert/strict');
 //   forfeit: League cancelled -> done (ESPN says completed: a result)
 //   completed with no state: NFL scheduled -> done
 //   cricket pause words on the League page (never a cricket league there): live -> break
-const scores = require('../server/services/sportsScoresEspn');
-const individual = require('../server/services/sportIndividual');
-const league = require('../server/services/sportPageLeague');
-const nfl = require('../server/services/sportPageNFL');
-const f1 = require('../server/services/sportPageF1');
-const cricket = require('../server/services/sportPageCricket');
-const { espnState, STATES } = require('../server/services/espnState');
+const scores = require('../server/services/sportsScoresEspn.mts');
+const individual = require('../server/services/sportIndividual.mts');
+const league = require('../server/services/sportPageLeague.mts');
+const nfl = require('../server/services/sportPageNFL.mts');
+const f1 = require('../server/services/sportPageF1.mts');
+const cricket = require('../server/services/sportPageCricket.mts');
+const { espnState, STATES } = require('../server/services/espnState.mts');
 
 const ROWS = [
     ["scheduled", {"type":{"id":"1","name":"STATUS_SCHEDULED","state":"pre","completed":false,"description":"Scheduled","shortDetail":"10/30 - 2:30 PM EDT"}},

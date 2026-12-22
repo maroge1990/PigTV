@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 // #272 (D-3): the five sport pages kept their own copy of the stale-while-refreshing cache and cleared `refreshing` three
 // different ways. NFL and F1 set it to null blindly, so a refresh that outlived a reset() cleared the NEWER refresh's
 // marker and let a third build start while the second was still running; League, Cricket and Events compared by
-// identity or generation. The one cache (server/services/sportPageCache.js) clears by identity, in a finally.
-const { createPageCache } = require('../server/services/sportPageCache');
+// identity or generation. The one cache (server/services/sportPageCache.mts) clears by identity, in a finally.
+const { createPageCache } = require('../server/services/sportPageCache.mts');
 
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const tick = () => new Promise(r => setImmediate(r));
@@ -157,11 +157,11 @@ test('renew(): with an entry, a slow build is never waited for; a failed one kee
 
 // ---- each page: a build that fails clears its marker, and a refresh outliving reset() leaves the newer one alone ----
 
-const nfl = require('../server/services/sportPageNFL');
-const f1 = require('../server/services/sportPageF1');
-const league = require('../server/services/sportPageLeague');
-const cricket = require('../server/services/sportPageCricket');
-const events = require('../server/services/sportPageEvents');
+const nfl = require('../server/services/sportPageNFL.mts');
+const f1 = require('../server/services/sportPageF1.mts');
+const league = require('../server/services/sportPageLeague.mts');
+const cricket = require('../server/services/sportPageCricket.mts');
+const events = require('../server/services/sportPageEvents.mts');
 const NOW = Date.parse('2026-10-30T21:42:00Z');
 const pages = {
     NFL: { mod: nfl, call: () => nfl.page(NOW, {}) },

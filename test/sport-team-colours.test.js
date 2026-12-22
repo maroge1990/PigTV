@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const Database = require('better-sqlite3');
-const espn = require('../server/services/sportsScoresEspn');
-const { createStore } = require('../server/services/sportsDashboardStore');
-const dashboard = require('../server/services/sportsDashboard');
+const espn = require('../server/services/sportsScoresEspn.mts');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
+const dashboard = require('../server/services/sportsDashboard.mts');
 
 // #421 (1.19.0, server part only; the card tint is still being designed): each side of a Sport card carries ESPN's team
 // colours, `color` and `alternateColor` (six lower-case hex digits), from the feed to the C-O/C-R card; absent (no key)
@@ -50,8 +50,8 @@ test('#421: a stored side colour that is not six hex digits never reaches a card
 // Codex R1 (medium): with the score collector off, /front serves ESPN cards from the schedule read (scheduleStore), whose
 // records come through sportsFixturesEspn.teamFields, which dropped the colours. Fails before the fix: no colours there.
 test('#421 Codex R1: the schedule-only cards (collector off) keep ESPN team colours too', () => {
-    const espnFixtures = require('../server/services/sportsFixturesEspn');
-    const fixtures = require('../server/services/sportsFixtures');
+    const espnFixtures = require('../server/services/sportsFixturesEspn.mts');
+    const fixtures = require('../server/services/sportsFixtures.mts');
     const p = structuredClone(sample('NFL-final'));
     const [a, b] = p.events[0].competitions[0].competitors;
     a.team.color = '97233F'; a.team.alternateColor = '#000000'; delete b.team.color; delete b.team.alternateColor;

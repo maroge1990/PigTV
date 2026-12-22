@@ -101,7 +101,7 @@ test("1.3.1: a game recording and its schedule name the game\x27s two sides with
     const { getDb } = load("db/sqlite");
     const db = getDb();
     // TestFlight 1.1.0: recording 214 "Arsenal v Real Madrid" drew no Real Madrid badge (the client found only loaded games)
-    load("services/sportsDashboardStore").initSchema(db);
+    load("services/sportsDashboardStore.mts").initSchema(db);
     const GAME = "espn:soccer/uefa.champions:401915367";
     const side = (id, name) => ({ id, name, aliases: [name], logo: `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png` });
     db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
@@ -126,7 +126,7 @@ test("1.3.1: a game recording and its schedule name the game\x27s two sides with
 test("1.3.1 Codex round 1: a badge that arrives later is taken, kept through a later omission; fixture-only games; a failed save still answers", async () => {
     const { getDb } = load("db/sqlite");
     const db = getDb();
-    load("services/sportsDashboardStore").initSchema(db);
+    load("services/sportsDashboardStore.mts").initSchema(db);
     const GAME = "espn:soccer/eng.1:777", url = id => `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png`;
     const put = (logo86) => db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
         .run(GAME, "EPL", inOneHour, JSON.stringify({ id: GAME, league: "EPL", start: inOneHour,
@@ -164,7 +164,7 @@ test("1.3.1 Codex round 1: a badge that arrives later is taken, kept through a l
 test("1.3.1 Codex fix check: fixtures before a frozen catalogue; badges follow the team through a reorder or rename; one logo write", async () => {
     const { getDb } = load("db/sqlite");
     const db = getDb();
-    load("services/sportsDashboardStore").initSchema(db);
+    load("services/sportsDashboardStore.mts").initSchema(db);
     const url = id => `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png`;
     const put = (game, competitors) => db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
         .run(game, "EPL", inOneHour, JSON.stringify({ id: game, league: "EPL", start: inOneHour, competitors }), Date.now());
@@ -230,7 +230,7 @@ test("1.3.1 Codex fix check: fixtures before a frozen catalogue; badges follow t
 test("#448: a game recording names its league, sport and each side's colours, kept once the catalogue prunes the game", async () => {
     const { getDb } = load("db/sqlite");
     const db = getDb();
-    load("services/sportsDashboardStore").initSchema(db);
+    load("services/sportsDashboardStore.mts").initSchema(db);
     __resetInitForTests(); initSchema(); // a test above recreates sport_game_teams as 1.3.1 made it: the open adds the column
     const GAME = "espn:football/nfl:401873135";
     db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
@@ -256,7 +256,7 @@ test("#448: a game recording names its league, sport and each side's colours, ke
 test("#448: a race with no two sides names its league while the catalogue holds it", async () => {
     const { getDb } = load("db/sqlite");
     const db = getDb();
-    load("services/sportsDashboardStore").initSchema(db);
+    load("services/sportsDashboardStore.mts").initSchema(db);
     const GAME = "espn:racing/f1:401839999";
     db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
         .run(GAME, "F1", inOneHour, JSON.stringify({ id: GAME, league: "F1", start: inOneHour, competitors: [] }), Date.now());
@@ -272,7 +272,7 @@ test("#448: a race with no two sides names its league while the catalogue holds 
 test("#448 (Codex): a rollback that rewrites the sides' saved copy loses neither the league nor the colours", async () => {
     const { getDb } = load("db/sqlite");
     const db = getDb();
-    load("services/sportsDashboardStore").initSchema(db);
+    load("services/sportsDashboardStore.mts").initSchema(db);
     __resetInitForTests(); initSchema();
     const GAME = "espn:football/nfl:401873777";
     db.prepare("INSERT OR REPLACE INTO sports_dashboard_catalog (id, league, start, data, observed_at) VALUES (?, ?, ?, ?, ?)")
@@ -296,7 +296,7 @@ test("#448 (Codex): a rollback that rewrites the sides' saved copy loses neither
 test("#448 (Codex): colours the preferred source lacks are taken from the other, though both badges are known", async () => {
     const { getDb } = load("db/sqlite");
     const db = getDb();
-    load("services/sportsDashboardStore").initSchema(db);
+    load("services/sportsDashboardStore.mts").initSchema(db);
     __resetInitForTests(); initSchema();
     const url = id => `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png`;
     const GAME = "espn:soccer/eng.1:9448";
@@ -317,7 +317,7 @@ test("#448 (Codex): colours the preferred source lacks are taken from the other,
 test("#448 (Codex fix check): a colour corrected in the other source replaces the kept one, and is kept in turn", async () => {
     const { getDb } = load("db/sqlite");
     const db = getDb();
-    load("services/sportsDashboardStore").initSchema(db);
+    load("services/sportsDashboardStore.mts").initSchema(db);
     __resetInitForTests(); initSchema();
     const url = id => `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png`;
     const GAME = "espn:soccer/eng.1:9449";

@@ -18,13 +18,13 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-load('services/sportsEvents')._buildInline(true);
+load('services/sportsEvents.mts')._buildInline(true);
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sportsEvents = load('services/sportsEvents');
-const dashboard = load('services/sportsDashboard');
-const prefs = load('services/sportPagePrefs');
+const sportsEvents = load('services/sportsEvents.mts');
+const dashboard = load('services/sportsDashboard.mts');
+const prefs = load('services/sportPagePrefs.mts');
 const { initSchema } = load('db/recordingsDb');
 const rules = () => load('services/recordingRules');
 
@@ -105,11 +105,11 @@ test('A7: switching a game rule back on waits for an evaluation that reads it, n
     // holds it open while the viewer switches this one back on
     const other = rules().create({ kind: 'sport', match: 'Cricket' }, user.id);
     assert.ok(other.rule, JSON.stringify(other));
-    const real = sportsEvents.eventsFor;
+    const real = sportsEvents.stubs.eventsFor;
     let release;
     const held = new Promise(r => { release = r; });
     let first = true;
-    sportsEvents.eventsFor = async (...args) => { if (first) { first = false; await held; } return real(...args); };
+    sportsEvents.stubs.eventsFor = async (...args) => { if (first) { first = false; await held; } return real(...args); };
     let on;
     try {
         const running = rules().evaluate();
@@ -118,7 +118,7 @@ test('A7: switching a game rule back on waits for an evaluation that reads it, n
         release();
         on = await put;
         await running;
-    } finally { sportsEvents.eventsFor = real; rules().remove(other.rule.id); }
+    } finally { sportsEvents.stubs.eventsFor = real; rules().remove(other.rule.id); }
     assert.equal(on.status, 200);
     assert.equal(on.body.upcoming, 1, 'the answer already shows the game scheduled');
     assert.equal(activeOf(ON).length, 1);

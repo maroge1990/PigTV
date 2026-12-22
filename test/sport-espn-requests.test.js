@@ -19,10 +19,10 @@ delete process.env.PIGTV_SPORT_FIXTURES;
 
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
-const fixtures = load('services/sportsFixtures');
-const dashboard = load('services/sportsDashboard');
-const sportDemand = load('services/sportDemand');
-const requestPolicy = load('services/espnRequestPolicy');
+const fixtures = load('services/sportsFixtures.mts');
+const dashboard = load('services/sportsDashboard.mts');
+const sportDemand = load('services/sportDemand.mts');
+const requestPolicy = load('services/espnRequestPolicy.mts');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
@@ -54,7 +54,7 @@ function reset() {
 /** One simulated day; -> counts by kind of request. */
 async function day({ look = () => false, rule = false, leaguePage = false }) {
     reset();
-    load('services/sportPagePrefs').setFollows(1, { sports: [{ sport: 'American football', leagues: ['NFL'] }, { sport: 'Football', leagues: ['EPL'] }] });
+    load('services/sportPagePrefs.mts').setFollows(1, { sports: [{ sport: 'American football', leagues: ['NFL'] }, { sport: 'Football', leagues: ['EPL'] }] });
     if (rule) sqlite.getDb().prepare(`INSERT INTO recording_rules (kind, match, pre_buffer_min, post_buffer_min, new_only, enabled, created_at, sport)
         VALUES ('team', 'Bills', 0, 0, 0, 1, 0, 'American football')`).run();
     const counts = { scoreboard: 0, teams: 0, other: 0, fixtureScoreboard: 0, pageScoreboard: 0 };
@@ -90,9 +90,9 @@ async function day({ look = () => false, rule = false, leaguePage = false }) {
             beat();
             await c.refresh();
             if (leaguePage && look(clock.now)) { // the Premier League page asked every 30 s, as the route asks it (C-T)
-                const lp = load('services/sportPageLeague');
+                const lp = load('services/sportPageLeague.mts');
                 let deps = {};
-                try { deps = load('services/sportPageState').deps(1, clock.now); } catch { /* before 0557 */ }
+                try { deps = load('services/sportPageState.mts').deps(1, clock.now); } catch { /* before 0557 */ }
                 inPage = true;
                 try { await lp.page('EPL', clock.now, { zone: 'UTC', ...deps }); for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); }
                 finally { inPage = false; }
@@ -113,7 +113,7 @@ async function day({ look = () => false, rule = false, leaguePage = false }) {
 const BEFORE = { idle: { scoreboard: 1048, teams: 0 }, viewer: { scoreboard: 1118, teams: 8 }, rule: { scoreboard: 1576, teams: 49 } };
 
 test('a viewer on the Premier League page 18:00-21:00 UTC (a game 19:00-19:25): the page reads ESPN\'s scoreboard far less', async t => {
-    load('services/sportPageLeague').reset();
+    load('services/sportPageLeague.mts').reset();
     const got = await day({ look: now => now >= DAY + 18 * H && now < DAY + 21 * H, leaguePage: true });
     t.diagnostic(JSON.stringify(got));
     // 0556 (the page on its own cache: 2 min while the game is on, 10 min on the game day): 105 page scoreboard requests,

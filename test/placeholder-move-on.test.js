@@ -30,7 +30,7 @@ const routing = load('services/providerRouting');
 const interruptions = load('services/playbackInterruptions');
 const playbackEvents = load('services/playbackEvents');
 const channelProfiles = load('services/channelProfiles');
-const sportsEvents = load('services/sportsEvents');
+const sportsEvents = load('services/sportsEvents.mts');
 const { ALLOWED_PREFIXES } = load('services/playbackErrors');
 const { probeCache } = load('services/streamProbe');
 

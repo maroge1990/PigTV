@@ -21,17 +21,17 @@ let server, base, token;
 before(async () => {
     const auth = load('auth'), db = load('db');
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
-    load('services/sportsEvents').eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
+    load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
     load('db/recordingsDb').initSchema();
     const app = express(); app.use(express.json());
     app.use('/api/info', load('routes/info'));
-    app.use('/api/sports', load('routes/sports'));
+    app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
 });
 after(async () => {
-    load('services/sportsDashboard').stop();
-    load('services/sportsEvents').shutdown();
+    load('services/sportsDashboard.mts').stop();
+    load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
     load('db/sqlite').getDb().close();
     fs.rmSync(sandbox, { recursive: true, force: true });
@@ -95,7 +95,7 @@ function sources({ games = [], matches = {}, recordings = [], schedule = sixFina
         schedule: async () => scheduleAnswer(schedule), leaguePage: async () => leaguePage(), nflPage: async () => null,
         f1Page: async () => f1Page(), registerImage: (u) => `/api/logo/${encodeURIComponent(u).slice(-8)}`, ...rest };
 }
-const banners = (opts) => load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: sources(opts) });
+const banners = (opts) => load('services/sportFrontBanners.mts').banners({ userId: 1, now: NOW, sources: sources(opts) });
 const arsenal = (out) => out.banners.find(b => b.follow.name === 'Arsenal');
 const id = (n, slug = 'eng.1') => `espn:soccer/${slug}:c${n}`;
 
@@ -227,10 +227,10 @@ test('an F1 driver: the last race with the driver\'s place, the weekend with its
 });
 
 test('no follows: an empty list; the front page failing still answers, from the account\'s follows, without events', async () => {
-    const empty = await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: { ...sources(),
+    const empty = await load('services/sportFrontBanners.mts').banners({ userId: 1, now: NOW, sources: { ...sources(),
         follows: () => ({ spoilerFree: false, sports: [] }), front: async () => ({ scores: 'unavailable', follows: [], games: [] }) } });
     assert.deepEqual(empty, { now: NOW, spoilerFree: false, scores: 'unavailable', banners: [] });
-    const out = await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: { ...sources(),
+    const out = await load('services/sportFrontBanners.mts').banners({ userId: 1, now: NOW, sources: { ...sources(),
         front: async () => { throw new Error('worker gone'); }, schedule: async () => null, leaguePage: async () => null, f1Page: async () => null } });
     assert.equal(out.scores, 'unavailable');
     assert.deepEqual(out.banners.map(b => b.follow.name), ['Arsenal', 'Oscar Piastri', 'Australia']);
@@ -245,7 +245,7 @@ test('a final within 12 hours that C-R does not hold has no result yet (it may b
 });
 
 test('page cache: a call may wait less than the cache\'s cold wait (the banners\' 2 s)', async () => {
-    const { createPageCache } = load('services/sportPageCache');
+    const { createPageCache } = load('services/sportPageCache.mts');
     const cache = createPageCache({ label: 't', ttlOf: () => H, coldWaitMs: 5000 });
     const t0 = Date.now();
     const got = await cache.get('k', NOW, () => new Promise(r => setTimeout(() => r({ v: 1 }), 400)), { waitMs: 20 });
@@ -271,10 +271,10 @@ test('route: 200, private no-store, banners for the account (none followed: []);
 test('route with follows: the real sources answer, one banner per follow, ESPN asked only through the pages\' seams', async () => {
     const asked = [];
     const no = async (url) => { asked.push(url); return { ok: false, error: 'HTTP 400' }; };
-    load('services/sportPageLeague').fetcher.get = no;
-    load('services/sportPageF1').fetcher.get = no;
-    load('services/sportPageNFL').fetcher.get = no;
-    load('services/sportFrontBanners').fetcher.get = no;
+    load('services/sportPageLeague.mts').fetcher.get = no;
+    load('services/sportPageF1.mts').fetcher.get = no;
+    load('services/sportPageNFL.mts').fetcher.get = no;
+    load('services/sportFrontBanners.mts').fetcher.get = no;
     const put = await fetch(`${base}/api/sports/follows`, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }, { sport: 'Motorsport', leagues: ['F1'], teams: ['Oscar Piastri'] }] }) });
     assert.equal(put.status, 200);
@@ -292,7 +292,7 @@ test('route with follows: the real sources answer, one banner per follow, ESPN a
 function realRecordings(opts = {}) {
     const s = sources(opts);
     delete s.recordings;
-    return load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: s });
+    return load('services/sportFrontBanners.mts').banners({ userId: 1, now: NOW, sources: s });
 }
 function insertRecording({ startedAt, gameId = null, scheduledId = null, status = 'completed', title = 'A recording', sourceId = 1, item = 'x', endedAt = null }) {
     const db = load('db/sqlite').getDb();
@@ -405,11 +405,11 @@ test('1.6.1 A8 (#377): a recording naming no game whose title names one club onl
 });
 
 test('Codex medium: a follow whose first league\'s roster lacks the team keeps its schedule, read in the league whose roster holds it', async () => {
-    const fixtures = load('services/sportsFixtures'), mod = load('services/sportFrontBanners');
-    const saved = { enabled: fixtures.enabled, teamsOf: fixtures.teamsOf, get: mod.fetcher.get };
+    const fixtures = load('services/sportsFixtures.mts'), mod = load('services/sportFrontBanners.mts');
+    const saved = { enabled: fixtures.stubs.enabled, teamsOf: fixtures.stubs.teamsOf, get: mod.fetcher.get };
     const asked = [];
-    fixtures.enabled = () => true;
-    fixtures.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', abbreviation: 'ARS' }] : [{ id: '81', displayName: 'Barcelona' }]);
+    fixtures.stubs.enabled = () => true;
+    fixtures.stubs.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', abbreviation: 'ARS' }] : [{ id: '81', displayName: 'Barcelona' }]);
     mod.fetcher.get = async (url) => { asked.push(url); return { ok: true, json: { events: sixFinals() } }; };
     mod.reset();
     try {
@@ -421,16 +421,16 @@ test('Codex medium: a follow whose first league\'s roster lacks the team keeps i
         assert.deepEqual(asked.sort(), ['https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/359/schedule',
             'https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/359/schedule?fixture=true']);
         assert.equal(out.events.filter(e => e.status === 'finished').length, 6, 'nothing ahead: every final (fewer than nine)');
-    } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
+    } finally { Object.assign(fixtures.stubs, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
 });
 
 // 504 (S2): Arsenal's banner showed only Premier League games: the schedule read was soccer/eng.1's (that league's results
 // only). Fails on 1004: no Champions League or FA Cup game, and nothing ahead from the schedule.
 test('504 S2: a football follow\'s banner has its games in every known competition, results and ahead; friendlies left out', async () => {
-    const fixtures = load('services/sportsFixtures'), mod = load('services/sportFrontBanners');
-    const saved = { enabled: fixtures.enabled, teamsOf: fixtures.teamsOf, get: mod.fetcher.get };
-    fixtures.enabled = () => true;
-    fixtures.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', abbreviation: 'ARS' }] : []);
+    const fixtures = load('services/sportsFixtures.mts'), mod = load('services/sportFrontBanners.mts');
+    const saved = { enabled: fixtures.stubs.enabled, teamsOf: fixtures.stubs.teamsOf, get: mod.fetcher.get };
+    fixtures.stubs.enabled = () => true;
+    fixtures.stubs.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', abbreviation: 'ARS' }] : []);
     const results = [schedEvent(1, NOW - 9 * DAY), schedEvent(2, NOW - 6 * DAY, { slug: 'uefa.champions' }),
         schedEvent(3, NOW - 4 * DAY, { slug: 'club.friendly' }), schedEvent(4, NOW - 2 * DAY, { slug: 'eng.charity' })];
     const ahead = [schedEvent(2, NOW - 6 * DAY, { state: 'pre', slug: 'uefa.champions' }), schedEvent(5, NOW + 3 * DAY, { state: 'pre', slug: 'eng.fa' }),
@@ -451,7 +451,7 @@ test('504 S2: a football follow\'s banner has its games in every known competiti
         mod.fetcher.get = async (url) => (url.includes('fixture=true') ? { ok: true, json: { events: ahead } } : { ok: false, error: 'HTTP 500' });
         const unread = (await mod.banners({ userId: 1, now: NOW, sources: s })).banners[0];
         assert.ok(!unread.events.some(e => e.id === 'espn:soccer/eng.fa:c5'));
-    } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
+    } finally { Object.assign(fixtures.stubs, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
 });
 
 test('Codex high: the ladder is judged over the competition, not the five listed finals', async () => {
@@ -459,7 +459,7 @@ test('Codex high: the ladder is judged over the competition, not the five listed
     assert.ok(shown.ladder, 'nothing recorded: shown');
     // the team's schedule unread (timed out, cold): its results are not all known
     const unread = { ...sources(), schedule: async () => null };
-    assert.equal(arsenal(await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: unread })).ladder, null, 'schedule unread');
+    assert.equal(arsenal(await load('services/sportFrontBanners.mts').banners({ userId: 1, now: NOW, sources: unread })).ladder, null, 'schedule unread');
     // the sixth-newest final (not listed: four games ahead leave room for five finals) recorded and unwatched: still in the table
     const aheadCards = [7, 8, 9, 10].map(n => card(id(n), NOW + n * DAY, 'scheduled'));
     let out = arsenal(await banners({ games: aheadCards, matches: Object.fromEntries(aheadCards.map(g => [g.id, [{ name: 'Arsenal', competitor: 0 }]])),
@@ -510,8 +510,8 @@ test('Codex medium: F1, an ESPN final the account\'s delayed C-R card still show
 });
 
 test('Codex medium: F1, the default source lays this account\'s delayed view over the page as C-P does (race behind: no table)', async () => {
-    const f1 = load('services/sportPageF1'), state = load('services/sportPageState'), fixtures = load('services/sportsFixtures');
-    const saved = { get: f1.fetcher.get, deps: state.deps, enabled: fixtures.enabled };
+    const f1 = load('services/sportPageF1.mts'), state = load('services/sportPageState.mts'), fixtures = load('services/sportsFixtures.mts');
+    const saved = { get: f1.fetcher.get, deps: state.stubs.deps, enabled: fixtures.stubs.enabled };
     const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
     const start = NOW - 3 * H;
     const final = { clock: 0, displayClock: '0:00', period: 1, type: { id: '3', name: 'STATUS_FINAL', state: 'post', completed: true, description: 'Final', detail: 'Final', shortDetail: 'Final' } };
@@ -525,15 +525,15 @@ test('Codex medium: F1, the default source lays this account\'s delayed view ove
     const table = { children: [{ name: 'Driver Standings', standings: { entries: drivers.map(([id, name], i) => ({ athlete: { id, displayName: name },
         stats: [{ name: 'rank', value: i + 1 }, { name: 'championshipPts', value: 25 - 7 * i }] })) } }] };
     f1.fetcher.get = async (url) => (url.includes('/racing/f1/scoreboard') ? { ok: true, json: board } : url.includes('/racing/f1/standings') ? { ok: true, json: table } : { ok: false, error: 'HTTP 404' });
-    fixtures.enabled = () => true;
+    fixtures.stubs.enabled = () => true;
     let word = 'live', qualifying = 'finished';
     const words = { 'espn:racing/f1:601': () => word, 'espn:racing/f1:599': () => qualifying };
-    state.deps = () => ({ state: (cardId) => (words[cardId] ? { snapshot: { espn: { key: words[cardId]() } } } : null), delay: 90 });
+    state.stubs.deps = () => ({ state: (cardId) => (words[cardId] ? { snapshot: { espn: { key: words[cardId]() } } } : null), delay: 90 });
     f1.reset();
     try {
         const s = sources({ follows: [{ name: 'Oscar Piastri', league: 'F1', sport: 'Motorsport', logo: null }] });
         delete s.f1Page;
-        const ask = async () => (await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: s })).banners[0];
+        const ask = async () => (await load('services/sportFrontBanners.mts').banners({ userId: 1, now: NOW, sources: s })).banners[0];
         const behind = await ask();
         const ev = behind.events.find(e => e.id === 'espn:racing/f1:601');
         assert.ok(ev, 'the race listed');
@@ -549,7 +549,7 @@ test('Codex medium: F1, the default source lays this account\'s delayed view ove
         const qualifyingBehind = await ask();
         assert.ok(qualifyingBehind.ladder, 'qualifying behind: the table stays');
         assert.equal(qualifyingBehind.events.find(e => e.id === 'espn:racing/f1:601').result, '1');
-    } finally { Object.assign(f1.fetcher, { get: saved.get }); state.deps = saved.deps; fixtures.enabled = saved.enabled; f1.reset(); }
+    } finally { Object.assign(f1.fetcher, { get: saved.get }); state.stubs.deps = saved.deps; fixtures.stubs.enabled = saved.enabled; f1.reset(); }
 });
 
 // ---- Codex sign-off ------------------------------------------------------------------------------------------------------
@@ -669,7 +669,7 @@ test('Codex sign-off round 3 high: an unwatched March guide recording titled "Au
     // round 8 (high): "Brazil Grand Prix" is ESPN's São Paulo Grand Prix, by the guide join's place rule
     const brazil = { ...guide, title: 'Brazil Grand Prix', started_at: Date.UTC(2026, 10, 8, 17), ended_at: Date.UTC(2026, 10, 8, 19) };
     assert.equal((await at({ recordings: [brazil] })).banners[0].ladder, null, 'Brazil: the São Paulo GP');
-    const R = load('services/sportPageRec'), F = load('services/sportPageF1');
+    const R = load('services/sportPageRec.mts'), F = load('services/sportPageF1.mts');
     const pageOf = (row) => R.apply('f1', F.withFacts(f1Page().value, { calendar }), { spoilerFree: false, rows: [row], schedules: [], rules: [] }, NOW);
     assert.deepEqual(pageOf(guide).spoiler, { hidden: true, reason: 'unwatched' }, 'the F1 page alike');
     assert.deepEqual(pageOf(brazil).spoiler, { hidden: true, reason: 'unwatched' }, 'the F1 page: Brazil too');
@@ -870,7 +870,7 @@ test('Mark 9 Dec: an F1 driver\'s bar lists the coming weekends by the calendar;
 });
 
 test('Mark 9 Dec: an NFL follow\'s table, its colour, and a guard that a place name or an earlier season does not trip', async () => {
-    const mod = load('services/sportFrontBanners');
+    const mod = load('services/sportFrontBanners.mts');
     const nfl = { available: true, season: { year: 2026, type: 'regular' }, teams: {
         GB: { abbr: 'GB', name: 'Packers', full: 'Green Bay Packers', location: 'Green Bay', color: '203731' },
         CHI: { abbr: 'CHI', name: 'Bears', full: 'Chicago Bears', location: 'Chicago', color: '0B162A' },
@@ -908,7 +908,7 @@ test('Mark 9 Dec: an NFL follow\'s table, its colour, and a guard that a place n
 });
 
 test('1.4.3 item 16: an NFL division comes in standing order (win %, ties half, then seed, then name), whatever order ESPN lists it in; the banner ladder agrees', async () => {
-    const { standingsOf } = load('services/sportPageNFL');
+    const { standingsOf } = load('services/sportPageNFL.mts');
     const entry = (abbr, name, wins, losses, ties, seed) => ({ team: { abbreviation: abbr, shortDisplayName: name, displayName: name },
         stats: [{ name: 'wins', value: wins }, { name: 'losses', value: losses }, { name: 'ties', value: ties },
             { name: 'playoffSeed', value: seed }, { name: 'overall', displayValue: `${wins}-${losses}${ties ? `-${ties}` : ''}` }] });
@@ -926,7 +926,7 @@ test('1.4.3 item 16: an NFL division comes in standing order (win %, ties half, 
     const s = sources({ follows: [{ name: 'Seahawks', league: 'NFL', sport: 'American Football', logo: null }], nflPage: async () => nfl });
     s.schedule = async () => ({ json: { events: [] }, path: 'football/nfl', teamId: '26', league: 'NFL' });
     s.follows = () => ({ spoilerFree: false, sports: [{ sport: 'American Football', leagues: ['NFL'], teams: ['Seahawks'] }] });
-    const out = (await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: s })).banners[0];
+    const out = (await load('services/sportFrontBanners.mts').banners({ userId: 1, now: NOW, sources: s })).banners[0];
     assert.deepEqual(out.ladder.rows.map(r => [r.pos, r.name, r.value]), [[1, '49ers', '11-1'], [2, 'Seahawks', '7-5'], [3, 'Rams', '7-5']]);
 });
 
@@ -944,7 +944,7 @@ test('Codex round 47 (medium): a coming F1 weekend from the calendar has no watc
 });
 
 test('Codex round 47 (low): ten live events still make a bar of nine', () => {
-    const { pick } = load('services/sportFrontBanners');
+    const { pick } = load('services/sportFrontBanners.mts');
     const live = Array.from({ length: 10 }, (_, i) => ({ id: `l${i}`, start: NOW - i * 60_000, status: 'live' }));
     const finished = [1, 2].map(n => ({ id: `f${n}`, start: NOW - n * DAY, status: 'finished' }));
     const out = pick([...finished, ...live, { id: 'a', start: NOW + DAY, status: 'scheduled' }]);
@@ -1066,12 +1066,12 @@ test('F1: an old MotoGP Grand Prix recording hides neither the banner ladder and
     const out = (await banners({ recordings: [moto] })).banners[0];
     assert.equal(out.events[0].result, '2');
     assert.ok(out.ladder);
-    const page = load('services/sportPageRec').apply('f1', f1Page().value, { spoilerFree: false, rows: [moto], schedules: [], rules: [] }, NOW);
+    const page = load('services/sportPageRec.mts').apply('f1', f1Page().value, { spoilerFree: false, rows: [moto], schedules: [], rules: [] }, NOW);
     assert.equal('spoiler' in page, false);
     // naming F1: both hide
     const f1 = { ...moto, title: 'Formula 1: Qatar Grand Prix - Race' };
     assert.equal((await banners({ recordings: [f1] })).banners[0].ladder, null);
-    assert.deepEqual(load('services/sportPageRec').apply('f1', f1Page().value, { spoilerFree: false, rows: [f1], schedules: [], rules: [] }, NOW).spoiler, { hidden: true, reason: 'unwatched' });
+    assert.deepEqual(load('services/sportPageRec.mts').apply('f1', f1Page().value, { spoilerFree: false, rows: [f1], schedules: [], rules: [] }, NOW).spoiler, { hidden: true, reason: 'unwatched' });
 });
 
 // 504 (S4): an F1 race or weekend with no art of its own (every one but the current weekend's circuit map) drew nothing; the
@@ -1103,7 +1103,7 @@ test('504 S5: a team or F1 follow with nothing ahead this season is offSeason, w
     // a game ahead, or the schedule unread (not known): no off season
     assert.equal('offSeason' in arsenal(await banners({ nextSeason: async () => next })), false);
     const unread = { ...sources({ nextSeason: async () => next, games: [card('x1', NOW - 2 * DAY, 'finished')], matches: { x1: [{ name: 'Arsenal', competitor: 0 }] } }), schedule: async () => null };
-    const noRead = arsenal(await load('services/sportFrontBanners').banners({ userId: 1, now: NOW, sources: unread }));
+    const noRead = arsenal(await load('services/sportFrontBanners.mts').banners({ userId: 1, now: NOW, sources: unread }));
     assert.ok(noRead.events.length && !noRead.events.some(e => e.status !== 'finished'));
     assert.equal('offSeason' in noRead, false);
     // C-R cards only (cricket: 72 hours, not a season): never
@@ -1120,9 +1120,9 @@ test('504 S5: a team or F1 follow with nothing ahead this season is offSeason, w
 });
 
 test('504 S5: next season\'s first game is read from the team\'s ESPN schedule for this year\'s season, else next year\'s', async () => {
-    const fixtures = load('services/sportsFixtures'), mod = load('services/sportFrontBanners');
-    const saved = { enabled: fixtures.enabled, get: mod.fetcher.get };
-    fixtures.enabled = () => true;
+    const fixtures = load('services/sportsFixtures.mts'), mod = load('services/sportFrontBanners.mts');
+    const saved = { enabled: fixtures.stubs.enabled, get: mod.fetcher.get };
+    fixtures.stubs.enabled = () => true;
     const asked = [];
     const year = new Date(NOW).getUTCFullYear();
     const opener = Date.UTC(year + 1, 2, 20, 8, 30);
@@ -1142,7 +1142,7 @@ test('504 S5: next season\'s first game is read from the team\'s ESPN schedule f
         assert.equal(out.offSeason, true);
         assert.equal(out.nextSeasonStart, opener);
         assert.deepEqual(asked, [`australian-football/afl/teams/7/schedule?season=${year}`, `australian-football/afl/teams/7/schedule?season=${year + 1}`]);
-    } finally { Object.assign(fixtures, { enabled: saved.enabled }); mod.fetcher.get = saved.get; mod.reset(); }
+    } finally { Object.assign(fixtures.stubs, { enabled: saved.enabled }); mod.fetcher.get = saved.get; mod.reset(); }
 });
 
 // Codex 504 round 1 (high): a final from a competition not followed (no card) is the all-competition schedule's; an
@@ -1166,10 +1166,10 @@ test('504 S2 Codex: a schedule-only final is hidden by an unwatched recording na
 
 // Codex 504 round 1 (medium): the games ahead unread is not "nothing ahead": no off season said
 test('504 S5 Codex: a football schedule whose games ahead did not answer never says off season', async () => {
-    const fixtures = load('services/sportsFixtures'), mod = load('services/sportFrontBanners');
-    const saved = { enabled: fixtures.enabled, teamsOf: fixtures.teamsOf, get: mod.fetcher.get };
-    fixtures.enabled = () => true;
-    fixtures.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', abbreviation: 'ARS' }] : []);
+    const fixtures = load('services/sportsFixtures.mts'), mod = load('services/sportFrontBanners.mts');
+    const saved = { enabled: fixtures.stubs.enabled, teamsOf: fixtures.stubs.teamsOf, get: mod.fetcher.get };
+    fixtures.stubs.enabled = () => true;
+    fixtures.stubs.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', abbreviation: 'ARS' }] : []);
     const finals = sixFinals().filter(x => x.competitions[0].status.type.state === 'post');
     mod.fetcher.get = async (url) => (url.includes('fixture=true') ? { ok: false, error: 'HTTP 500' } : { ok: true, json: { events: finals } });
     mod.reset();
@@ -1182,7 +1182,7 @@ test('504 S5 Codex: a football schedule whose games ahead did not answer never s
         mod.reset();
         mod.fetcher.get = async (url) => ({ ok: true, json: { events: url.includes('fixture=true') ? [] : finals } });
         assert.equal((await mod.banners({ userId: 1, now: NOW, sources: s })).banners[0].offSeason, true, 'both read: off season');
-    } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
+    } finally { Object.assign(fixtures.stubs, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
 });
 
 // Codex 504 round 2 (high): a guide recording (`guide:` id) of a schedule-only final, and a one-club replay, must hold the
@@ -1252,7 +1252,7 @@ test('1.4.0 (C-Z): an F1 driver\'s events carry opponent, homeAway and stage as 
 });
 
 test('1.4.0 (D3): the stage in ESPN\'s words, by league; never markup or a URL', () => {
-    const { stageOf, homeAwayOf } = load('services/sportStage');
+    const { stageOf, homeAwayOf } = load('services/sportStage.mts');
     assert.equal(stageOf({ week: { number: 20 } }, {}, 'australian-football/afl'), 'Round 20');
     assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, {}, 'football/nfl'), 'Week 5');
     assert.equal(stageOf({ week: { number: 2 }, seasonType: { type: 3 } }, {}, 'football/nfl'), 'Divisional Round');
@@ -1267,7 +1267,7 @@ test('1.4.0 (D3): the stage in ESPN\'s words, by league; never markup or a URL',
 });
 
 test('1.4.0 (C-O additive): a scoreboard game carries its stage on its card, absent when ESPN gives none', () => {
-    const { normalize } = load('services/sportsScoresEspn');
+    const { normalize } = load('services/sportsScoresEspn.mts');
     const ev = (extra) => ({ id: 'e1', date: '2026-12-08T10:00Z', ...extra, competitions: [{ id: '501', date: '2026-12-08T10:00Z', status: { type: { state: 'pre' } },
         competitors: [{ homeAway: 'home', team: { id: '1', displayName: 'Collingwood' } }, { homeAway: 'away', team: { id: '2', displayName: 'North Melbourne' } }] }] });
     const [a] = normalize({ events: [ev({ week: { number: 20 } })] }, 'AFL', 'australian-football/afl');
@@ -1290,7 +1290,7 @@ test('Codex r1 1.4.0 (medium): a card in the other order than the schedule keeps
 });
 
 test('Codex r1 1.4.0 (medium): a scoreboard\'s week at its root names the NFL week and postseason round on its cards', () => {
-    const { normalize } = load('services/sportsScoresEspn');
+    const { normalize } = load('services/sportsScoresEspn.mts');
     const game = { id: 'e1', date: '2026-12-08T10:00Z', competitions: [{ id: '601', date: '2026-12-08T10:00Z', status: { type: { state: 'pre' } },
         competitors: [{ homeAway: 'home', team: { id: '9', displayName: 'Green Bay Packers' } }, { homeAway: 'away', team: { id: '3', displayName: 'Chicago Bears' } }] }] };
     assert.equal(normalize({ week: { number: 8 }, season: { type: 2 }, events: [game] }, 'NFL', 'football/nfl')[0].stage, 'Week 8');
@@ -1300,7 +1300,7 @@ test('Codex r1 1.4.0 (medium): a scoreboard\'s week at its root names the NFL we
 });
 
 test('Codex r1 1.4.0 (medium, low): whole knockout round names; no address of any form', () => {
-    const { stageOf } = load('services/sportStage');
+    const { stageOf } = load('services/sportStage.mts');
     for (const name of ['Semifinals', 'Quarterfinals', 'Quarter-finals', 'Finals', 'Final', 'Round of 16', 'Playoffs'])
         assert.equal(stageOf({ seasonType: { name } }, {}, 'soccer/uefa.champions'), name, name);
     assert.equal(stageOf({ seasonType: { name: 'Regular Season' } }, {}, 'soccer/eng.1'), null);
@@ -1321,7 +1321,7 @@ test('Codex fix check 1.4.0 (medium): with only the follow matched by id, sides 
 });
 
 test('Codex fix check 1.4.0 (low): an address of any suffix is no stage, and the next source still names it', () => {
-    const { stageOf } = load('services/sportStage');
+    const { stageOf } = load('services/sportStage.mts');
     assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, { notes: [{ headline: 'scores.example.dev/playoffs' }] }, 'football/nfl'), 'Week 5');
     assert.equal(stageOf({}, { notes: [{ headline: 'see example.dev' }, { headline: 'Grand Final' }] }, 'australian-football/afl'), 'Grand Final');
 });
@@ -1337,7 +1337,7 @@ test('Codex fix check 2, 1.4.0 (medium): a conflicting opponent id gets nothing 
 });
 
 test('Codex fix check 2, 1.4.0 (low): an IP or a host in any script is no stage; the next source names it', () => {
-    const { stageOf } = load('services/sportStage');
+    const { stageOf } = load('services/sportStage.mts');
     for (const headline of ['192.0.2.1/playoffs', 'scores.公司/playoffs', '10.0.0.1'])
         assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, { notes: [{ headline }] }, 'football/nfl'), 'Week 5', headline);
 });
@@ -1348,7 +1348,7 @@ test('Codex fix check 3, 1.4.0: with the opponent ids in conflict the card\'s sc
         competitors: [{ id: '555', name: 'Someone Else', logo: null }, { id: '359', name: 'Arsenal', logo: '/api/logo/ars' }] };
     const out = arsenal(await banners({ schedule: [...sixFinals().slice(0, 5), won], games: [g], matches: { [g.id]: [{ name: 'Arsenal', competitor: null }] } }));
     assert.equal(out.events.find(x => x.id === g.id).result, 'D');
-    const { stageOf } = load('services/sportStage');
+    const { stageOf } = load('services/sportStage.mts');
     for (const headline of ['[2001:db8::1]', '2001:db8::1', 'scores。公司', 'scores．com'])
         assert.equal(stageOf({ week: { number: 5 }, seasonType: { type: 2 } }, { notes: [{ headline }] }, 'football/nfl'), 'Week 5', headline);
 });
@@ -1363,7 +1363,7 @@ test('1.4.3 item 19: a team schedule\'s game weeks ahead is recordable, and sche
     assert.ok(e, 'listed on the banner');
     assert.equal(e.recordable, true);
     assert.equal(e.name, 'Arsenal v Opponent 8');
-    const { scheduleGame } = load('services/sportFrontBanners');
+    const { scheduleGame } = load('services/sportFrontBanners.mts');
     const s = sources({ schedule: [...sixFinals(), far] });
     assert.deepEqual(await scheduleGame({ userId: 1, gameId: farId, now: NOW, sources: s }),
         { id: farId, league: 'EPL', start: NOW + 20 * DAY, status: 'scheduled', title: 'Arsenal v Opponent 8' });
@@ -1379,7 +1379,7 @@ test('1.4.3 item 19: a team schedule\'s game weeks ahead is recordable, and sche
 // seconds. Now cached schedules first, then at most four reads at once inside one deadline; a deadline that cuts the
 // check short is a retryable error, never "not listed".
 test('Codex round 2: scheduleGame reads cached schedules first, then at most four at once, within one deadline', async () => {
-    const { scheduleGame } = load('services/sportFrontBanners');
+    const { scheduleGame } = load('services/sportFrontBanners.mts');
     const far = schedEvent(8, NOW + 20 * DAY, { state: 'pre' });
     far.competitions[0].id = '7408';
     const farId = 'espn:soccer/eng.1:7408';
@@ -1414,7 +1414,7 @@ test('Codex round 2: scheduleGame reads cached schedules first, then at most fou
 // timer may fire a millisecond or two before Date.now() reaches the deadline. That null was read as "answered, not
 // listed" (a refused rule) instead of retryable.
 test('1.6.1: a read whose wait runs out a little early is still a cut-short check, never "not listed"', async () => {
-    const { scheduleGame } = load('services/sportFrontBanners');
+    const { scheduleGame } = load('services/sportFrontBanners.mts');
     const follows = () => ({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['T1', 'T2'] }] });
     const early = { ...sources(), follows, schedule: (leagues, name, opts) => (opts?.cachedOnly ? null
         : new Promise(r => setTimeout(() => r(name === 'T2' ? null : scheduleAnswer(sixFinals())),
@@ -1426,10 +1426,10 @@ test('1.6.1: a read whose wait runs out a little early is still a cut-short chec
 // #377: a read ESPN failed at once (no deadline involved) was taken as "answered, not listed", so Record on a game weeks
 // ahead was refused as unknown (400). It is retryable, as is a football read that came without its games ahead.
 test('#377: a schedule ESPN fails to answer, or answers without the games ahead, is retryable, never "not listed"', async () => {
-    const mod = load('services/sportFrontBanners'), fixtures = load('services/sportsFixtures');
-    const saved = { enabled: fixtures.enabled, teamsOf: fixtures.teamsOf, get: mod.fetcher.get };
-    fixtures.enabled = () => true;
-    fixtures.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', name: 'Arsenal' }] : []);
+    const mod = load('services/sportFrontBanners.mts'), fixtures = load('services/sportsFixtures.mts');
+    const saved = { enabled: fixtures.stubs.enabled, teamsOf: fixtures.stubs.teamsOf, get: mod.fetcher.get };
+    fixtures.stubs.enabled = () => true;
+    fixtures.stubs.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', name: 'Arsenal' }] : []);
     const far = schedEvent(8, NOW + 20 * DAY, { state: 'pre' });
     far.id = '7408';
     far.competitions[0].id = '7408';
@@ -1459,13 +1459,13 @@ test('#377: a schedule ESPN fails to answer, or answers without the games ahead,
         await assert.rejects(ask('espn:soccer/eng.1:7499', late), pending, 'a stale answer is no "not listed"');
         // everything read in full: not listed is not listed, also beside a follow no roster holds
         assert.equal(await ask('espn:soccer/eng.1:7499', soon, ['Arsenal', 'Nobody Rovers']), null);
-    } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
+    } finally { Object.assign(fixtures.stubs, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
 });
 
 // #380 (1043, Codex round 1 high on Apple 1.4.2): a game ahead with no recording says whether Record can make its rule
 // (the catalogue holds it) and the rule it has; any other event carries neither.
 test('#380: a game ahead says whether Record can save its rule, and the rule it has', () => {
-    const { finish, watchIndex } = load('services/sportFrontBanners');
+    const { finish, watchIndex } = load('services/sportFrontBanners.mts');
     const ev = (n, start, status, extra = {}) => ({ id: `espn:soccer/eng.1:${n}`, name: 'Arsenal v Brentford', start, end: null, status,
         sessions: [], ...extra, match: { id: `espn:soccer/eng.1:${n}`, start, end: null, status, names: [] } });
     const events = [ev(901, NOW + DAY, 'scheduled'), ev(902, NOW + 2 * DAY, 'scheduled'), ev(903, NOW + 3 * DAY, 'scheduled'),

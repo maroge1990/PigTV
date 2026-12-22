@@ -8,9 +8,9 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
-const { createStore } = require('../server/services/sportsDashboardStore');
-const dashboard = require('../server/services/sportsDashboard');
-const { annotateRecordings } = require('../server/services/sportFront');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
+const dashboard = require('../server/services/sportsDashboard.mts');
+const { annotateRecordings } = require('../server/services/sportFront.mts');
 const { browser, answer, NOW, page, stepTo, pressIn } = require('./helpers/sportWeb');
 
 const H = 3600000;

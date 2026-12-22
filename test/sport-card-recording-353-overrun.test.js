@@ -6,9 +6,9 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
-const { createStore } = require('../server/services/sportsDashboardStore');
-const dashboard = require('../server/services/sportsDashboard');
-const { annotateRecordings } = require('../server/services/sportFront');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
+const dashboard = require('../server/services/sportsDashboard.mts');
+const { annotateRecordings } = require('../server/services/sportFront.mts');
 
 const H = 3600000, MIN = 60000, NOW = Date.parse('2026-10-29T01:00Z');
 const databases = [];
@@ -54,7 +54,7 @@ test('#353 r1: an airing starting inside the rolled window is a slot of its own'
 
 test('#353 r1: the front answer keeps `guideEnd` on an overrunning channel and its slot (C-R), and only there', async () => {
     const c = card([airing('ev-2', NOW + 5 * MIN, NOW + 3 * H)]);
-    const sportFront = require('../server/services/sportFront');
+    const sportFront = require('../server/services/sportFront.mts');
     // withRecordings (the settings read fails here, so no database is opened) leaves the field in the answer
     const fakes = { '../server/db': { settings: { get: async () => { throw new Error('no database'); } } },
         '../server/services/logoCache': { applyLogoCache() {} } };

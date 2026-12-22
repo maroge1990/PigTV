@@ -4,9 +4,9 @@ const path = require('node:path');
 
 // #377 (round 50, C-AA): the sport pages' 5-chip period strip, its counts and ?period=, from the ESPN captures the page
 // tests use (31 Oct 2026). The old pages have no `periods`.
-const periods = require('../server/services/sportPeriods');
-const lp = require('../server/services/sportPageLeague');
-const nfl = require('../server/services/sportPageNFL');
+const periods = require('../server/services/sportPeriods.mts');
+const lp = require('../server/services/sportPageLeague.mts');
+const nfl = require('../server/services/sportPageNFL.mts');
 const league = (name) => JSON.parse(JSON.stringify(require(path.join(__dirname, 'fixtures/espn/league', `${name}.json`))));
 const nflFixture = (name) => JSON.parse(JSON.stringify(require(path.join(__dirname, 'fixtures/espn/nfl', `${name}.json`))));
 const NOW = Date.parse('2026-10-31T07:40:00Z'); // 18:40 in Melbourne
@@ -185,7 +185,7 @@ test('F1 sessions, cricket Test days, tennis rounds, golf R1-R4 and UFC card par
 
 test('every match and bout of an events page is on exactly one period, and every F1 session and series match is its own', async () => {
     const fs = require('node:fs');
-    const pe = require('../server/services/sportPageEvents');
+    const pe = require('../server/services/sportPageEvents.mts');
     const fx = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'espn-events', name + '.json'), 'utf8'));
     const routes = [[/tennis\/wta\/scoreboard$/, 'tennis-wta-2026-11-01'], [/tennis\/atp\/scoreboard$/, 'tennis-atp-2026-11-01'],
         [/golf\/pga\/scoreboard$/, 'golf-pga-scoreboard-2026-11-01'], [/golf\/leaderboard\?league=pga$/, 'golf-pga-leaderboard-2026-11-01'],

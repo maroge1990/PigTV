@@ -8,7 +8,7 @@ const express = require('express');
 // ODIs, a tour match and two Tests), the Sheffield Shield's three matches in play, the WBBL's next games, and
 // tomorrow's panel. The fixtures are ESPN's answers with only other series' blocks (and, in the summary, the rosters,
 // news and commentary) left out. The old code has no Cricket page.
-const cricket = require('../server/services/sportPageCricket');
+const cricket = require('../server/services/sportPageCricket.mts');
 const dir = path.join(__dirname, 'fixtures/sport-page-cricket');
 const fixture = (name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
 const NOW = Date.parse('2026-10-31T01:56:00Z');
@@ -222,10 +222,10 @@ test('GET /api/sports/pages/cricket: 401 signed out, the page signed in, /api/in
     delete process.env.PIGTV_SPORT_FIXTURES;
     const auth = load('auth'), db = load('db');
     const token = auth.generateToken(await db.users.create({ username: 'viewer', role: 'viewer' }));
-    const page = load('services/sportPageCricket');
-    const events = load('services/sportsEvents');
+    const page = load('services/sportPageCricket.mts');
+    const events = load('services/sportsEvents.mts');
     const leagues = [];
-    events.leagueEvents = async ({ league }) => { leagues.push(league); return league === 'Cricket'
+    events.stubs.leagueEvents = async ({ league }) => { leagues.push(league); return league === 'Cricket'
         ? [{ league: 'Cricket', kind: 'event', title: 'Test Cricket: South Africa v Australia', start: Date.now() - 3600e3, end: Date.now() + 3600e3, channels: [] }] : []; };
     page.fetcher.get = async (url) => {
         const u = new URL(url);
@@ -236,7 +236,7 @@ test('GET /api/sports/pages/cricket: 401 signed out, the page signed in, /api/in
     };
     const app = express(); app.use(express.json());
     app.use('/api/info', load('routes/info'));
-    app.use('/api/sports', load('routes/sports'));
+    app.use('/api/sports', load('routes/sports.mts').default);
     const server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     t.after(async () => {
         try { events.shutdown(); } catch { /* never started */ }
@@ -264,11 +264,11 @@ test('GET /api/sports/pages/cricket: 401 signed out, the page signed in, /api/in
     assert.ok(leagues.includes('Cricket') && leagues.includes('BBL'), 'the guide is asked for each league cricket is filed under');
     // #193 (0393, Codex round 1): the Cricket sport's followed team, whichever of its leagues come first.
     assert.equal((await call('/api/sports/follows', { body: { sports: [{ sport: 'Cricket', leagues: ['BBL', 'Cricket'], teams: ['Australia'] }] } })).status, 200);
-    load('services/sportPageCricket').reset();
+    load('services/sportPageCricket.mts').reset();
     assert.equal((await call('/api/sports/pages/cricket')).body.lead.id, '1525661', 'the sport\'s followed team, whichever cricket leagues');
     // #195: following the BBL alone, the Test is not on the page at all.
     assert.equal((await call('/api/sports/follows', { body: { sports: [{ sport: 'Cricket', leagues: ['BBL'], teams: ['Australia'] }] } })).status, 200);
-    load('services/sportPageCricket').reset();
+    load('services/sportPageCricket.mts').reset();
     assert.notEqual((await call('/api/sports/pages/cricket')).body.lead?.id, '1525661');
 });
 
@@ -279,7 +279,7 @@ test('#195: following a nation narrows the men\'s internationals to its tours (I
     assert.equal(ours.lead.competition, 'India in New Zealand', 'India follows: their tour leads');
     assert.ok([ours.lead, ...ours.others].every(m => m.teams.some(t => /india/i.test(t.name))), 'and nothing else: no ICC event is on that day');
     assert.ok(all.others.some(m => !m.teams.some(t => /india/i.test(t.name))) || all.lead.teams.every(t => !/india/i.test(t.name)), 'with none followed, other tours too');
-    const { isTournament } = require('../server/services/sportGroups');
+    const { isTournament } = require('../server/services/sportGroups.mts');
     assert.equal(isTournament({ league: 'Cricket', competition: "ICC Men's T20 World Cup" }), true);
     assert.equal(isTournament({ league: 'Cricket', competition: 'Australia tour of India 2026/27' }), false);
     assert.equal(isTournament({ league: 'Internationals', id: 'espn:soccer/fifa.world:1' }), true);

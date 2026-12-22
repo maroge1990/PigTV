@@ -4,7 +4,7 @@ const path = require('node:path');
 
 // #21 (0340, C-P): the Formula 1 page from ESPN's F1 feeds. The answers are real ESPN responses captured on 30 Oct
 // 2026 (between the United States and Mexico City weekends), trimmed: test/fixtures/sport-page-f1.json.
-const f1 = require('../server/services/sportPageF1');
+const f1 = require('../server/services/sportPageF1.mts');
 const { answers } = require('./fixtures/sport-page-f1.json');
 
 const NOW = Date.parse('2026-10-30T12:00:00Z');
@@ -187,7 +187,7 @@ test('rollover: the next season\'s calendar read, its weekend failed: an unwatch
     const row = { id: 1, scheduled_id: null, status: 'completed', part: 1, title: 'Australian GP', duration_sec: 7200, started_at: at, ended_at: at + 7200e3,
         source_id: 7, channel_item_id: '5', gameId: null, channel_stable_id: null, program_start: at, program_end: at + 7200e3,
         program_end_original: null, position_sec: 0, watched: false };
-    const out = require('../server/services/sportPageRec').apply('f1', page, { spoilerFree: false, schedules: [], rules: [], rows: [row] }, NOW + 21 * 60e3);
+    const out = require('../server/services/sportPageRec.mts').apply('f1', page, { spoilerFree: false, schedules: [], rules: [], rows: [row] }, NOW + 21 * 60e3);
     assert.deepEqual(out.spoiler, { hidden: true, reason: 'unwatched' });
     assert.deepEqual(out.standings.drivers, [], 'the standings hidden');
 });
@@ -202,9 +202,9 @@ test('the season guard never drifts from the guide join: the built calendar agai
     const calendar = f1.facts(page).calendar;
     assert.equal(calendar.length, 25);
     assert.ok(calendar.some(c => c.title === 'MSC Cruises Barcelona-Catalunya Grand Prix' && c.name === 'Barcelona-Catalunya Grand Prix'), 'ESPN\'s own title kept');
-    const { f1TitleFits } = require('../server/services/sportDue');
-    const { matchBroadcasts } = require('../server/services/sportsDashboard');
-    const C = require('../server/services/sportsClassify');
+    const { f1TitleFits } = require('../server/services/sportDue.mts');
+    const { matchBroadcasts } = require('../server/services/sportsDashboard.mts');
+    const C = require('../server/services/sportsClassify.mts');
     const titles = [...calendar.flatMap(c => [c.title, c.name, `${C.parseTitle(c.name).location.join(' ')} GP`]),
         'Brazil Grand Prix', 'Interlagos GP', 'Barcelona GP', 'MSC Cruises Barcelona GP', 'Catalunya Grand Prix', 'Melbourne GP',
         'Silverstone Grand Prix', 'Monza GP', 'Austin Grand Prix', 'Vegas GP', 'Spa Grand Prix', 'Suzuka GP', 'Grand Prix Highlights',

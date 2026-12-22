@@ -17,7 +17,7 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-load('services/sportsEvents')._buildInline(true); // this thread's LIVE_HOURS change (below) must apply to the build
+load('services/sportsEvents.mts')._buildInline(true); // this thread's LIVE_HOURS change (below) must apply to the build
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
@@ -76,7 +76,7 @@ before(async () => {
     add.run('espn', NOW - 10 * M, NOW + 2 * H, 'NBA: Lakers v Celtics', JSON.stringify(['Basketball']), null, null, 0);
     add.run('pct', NOW + 1 * H, NOW + 2 * H, 'Top 100% Hits', null, null, null, 0);
     add.run('pct', NOW + 3 * H, NOW + 4 * H, '?! Quiz', null, null, null, 0);
-    const { LIVE_HOURS } = load('services/sportsClassify');
+    const { LIVE_HOURS } = load('services/sportsClassify.mts');
     for (const league of Object.keys(LIVE_HOURS)) delete LIVE_HOURS[league];
 
     d.prepare(`INSERT INTO sport_fixture_teams (league, data, updated_at) VALUES ('NBA', ?, ?)`).run(JSON.stringify([
@@ -85,7 +85,7 @@ before(async () => {
         { id: '5', displayName: 'Cleveland Cavaliers', shortDisplayName: 'Cavaliers', name: 'Cavaliers' },
         { id: '9', displayName: 'Adelaide 36ers', shortDisplayName: '36ers', name: '36ers' }
     ]), NOW);
-    load('services/sportPagePrefs').setFollows(owner.id, { sports: [{ sport: 'Basketball', leagues: ['NBA'], teams: ['Boston Celtics'] }] });
+    load('services/sportPagePrefs.mts').setFollows(owner.id, { sports: [{ sport: 'Basketball', leagues: ['NBA'], teams: ['Boston Celtics'] }] });
 
     const recDb = load('db/recordingsDb');
     recDb.initSchema();
@@ -104,7 +104,7 @@ before(async () => {
 });
 
 after(() => {
-    try { load('services/sportsEvents').shutdown(); } catch { /* never loaded */ }
+    try { load('services/sportsEvents.mts').shutdown(); } catch { /* never loaded */ }
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }

@@ -6,8 +6,8 @@ const Database = require('better-sqlite3');
 // #198 (D-41 point 2): the other competitions a followed team plays in, suggested until the account adds them or says
 // "No thanks". Football from ESPN's schedule of the club across competitions (Arsenal's, captured 1 Nov 2026, trimmed
 // to date, name and league), other sports from the collector's cards. The old code suggests nothing.
-const suggestions = require('../server/services/sportSuggestions');
-const prefs = require('../server/services/sportPagePrefs');
+const suggestions = require('../server/services/sportSuggestions.mts');
+const prefs = require('../server/services/sportPagePrefs.mts');
 const schedule = require(path.join(__dirname, 'fixtures/espn/soccer-all-team-359-schedule.json'));
 const NOW = Date.parse('2026-11-01T06:00Z');
 const databases = [];

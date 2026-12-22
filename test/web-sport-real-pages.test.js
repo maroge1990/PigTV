@@ -10,9 +10,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { browser } = require('./helpers/sportWeb');
-const lp = require('../server/services/sportPageLeague');
-const nfl = require('../server/services/sportPageNFL');
-const pe = require('../server/services/sportPageEvents');
+const lp = require('../server/services/sportPageLeague.mts');
+const nfl = require('../server/services/sportPageNFL.mts');
+const pe = require('../server/services/sportPageEvents.mts');
 
 const read = (...p) => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', ...p), 'utf8'));
 const ROUTES = [

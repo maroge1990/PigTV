@@ -717,7 +717,7 @@ check_absent server/routes/auth.mts "req.ip" "login limit never uses req.ip (spo
 echo "=== 0067: EPG icon fallback in the library API ==="
 # Both places that build channel rows must apply it, or the guide and the channel
 # list disagree about what a channel looks like.
-# Defined once in services/epgLogoFallback.js (so sportsEvents.js need not load the router); the router calls it twice.
+# Defined once in services/epgLogoFallback.js (so sportsEvents.mts need not load the router); the router calls it twice.
 if [ "$(grep -c '^function fillMissingLogos(' server/services/epgLogoFallback.js)" = "1" ] && [ "$(grep -c 'fillMissingLogos(' server/routes/library.js)" = "2" ]; then
   echo "  ✓ decorate() (channels, favourites) and the guide both apply it"
 else
@@ -1109,10 +1109,10 @@ print("  ✓ the column is added, and a stale view dropped, before epg_live is c
 PY2
 
 echo "=== 0148: sport events and the follow list (C-I) ==="
-check_absent server/services/sportsEvents.js "FROM epg_programs" "never the raw table"
+check_absent server/services/sportsEvents.mts "FROM epg_programs" "never the raw table"
 
 echo "=== 0150: sport programme kinds and merging by meaning (C-I) ==="
-check_absent server/services/sportsEvents.js "if (EXCLUDE_RE.test(text) || categories.some" "non-events are classified, not dropped"
+check_absent server/services/sportsEvents.mts "if (EXCLUDE_RE.test(text) || categories.some" "non-events are classified, not dropped"
 
 echo "=== 0152: live or replay from flags, the first airing and league hours (C-I) ==="
 python3 - <<'PY3' || FAIL=1
@@ -1131,7 +1131,7 @@ check_absent server/services/recordingEngine.js "scheduledDb.setStatus(schedule.
 check_absent server/services/recordingStartup.js "scheduledDb.setStatus(" "the start-up's missed and failed paths go through it too (split out of the engine)"
 
 echo "=== 0162: stale/out-of-window ESPN data must never manufacture a replay (C-I) ==="
-check_absent server/services/sportsFixtures.js "function mergeFixtures(" "cricket is a full replace too, so a postponed game does not linger"
+check_absent server/services/sportsFixtures.mts "function mergeFixtures(" "cricket is a full replace too, so a postponed game does not linger"
 
 echo "=== 0171: the channel linker (multi-provider P3) ==="
 check_absent server/services/channelLinks.mts "url_data," "the linker never reads a backup's stream URL"
@@ -1174,7 +1174,7 @@ check_absent server/routes/recordings.js "fs.existsSync(" "no synchronous existe
 check_absent server/routes/recordings.js "fs.readFileSync(" "no synchronous read in a recordings request"
 
 echo "=== 0195: sport events built on a worker thread (audit R09) ==="
-check_absent server/services/sportsEvents.js "runBuild(bucket, key, decorateChannels);" "no synchronous rebuild on the serving loop"
+check_absent server/services/sportsEvents.mts "runBuild(bucket, key, decorateChannels);" "no synchronous rebuild on the serving loop"
 
 echo "=== 0196: media always needs a signed-in user; handles only (audit R01) ==="
 check_absent server/auth.mts "streamAuthFromSettings" "no setting turns it off"

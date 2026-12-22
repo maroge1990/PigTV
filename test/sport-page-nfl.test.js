@@ -5,7 +5,7 @@ const path = require('node:path');
 // #21 (0376, C-Q): the NFL page's data from ESPN's free NFL feeds, as captured on 31 Oct 2026 08:42 (Melbourne): week 8
 // of the 2026 regular season (Thursday's Panthers at Packers final, the rest to come; Saints, Giants, 49ers and Texans
 // on a bye), week 7's finals, and the eight divisions. The old code has no NFL page.
-const nfl = require('../server/services/sportPageNFL');
+const nfl = require('../server/services/sportPageNFL.mts');
 const fixture = (name) => JSON.parse(JSON.stringify(require(path.join(__dirname, 'fixtures/espn/nfl', name))));
 const NOW = Date.parse('2026-10-30T21:42:00Z');
 let asked;

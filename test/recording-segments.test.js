@@ -1391,7 +1391,7 @@ test('#217: server restart after a stored extension has expired, its game still 
     const { s, rec } = leftByACrash({ windowMs: -60000 });
     const now = Date.now();
     sqlite.getDb().prepare('UPDATE scheduled_recordings SET sport_game_id = ?, event_stop = ? WHERE id = ?').run('espn:afl:restart', now - 1000, s.id);
-    load('services/sportsDashboard').store().ingest([{ id: 'espn:afl:restart', league: 'AFL', title: 'Collingwood v Carlton', start: now - 60 * 60000,
+    load('services/sportsDashboard.mts').store().ingest([{ id: 'espn:afl:restart', league: 'AFL', title: 'Collingwood v Carlton', start: now - 60 * 60000,
         end: null, session: null, circuit: null, format: null, competitors: [],
         snapshot: { state: 'live', progress: {}, scores: null, situation: null } }], now);
     engine._reconcileOnStartup();
@@ -1413,7 +1413,7 @@ for (const why of ['its game unknown to the catalogue', 'its scores stale']) {
         const id = why.includes('stale') ? 'espn:afl:stale358' : 'espn:afl:gone358';
         sqlite.getDb().prepare('UPDATE scheduled_recordings SET sport_game_id = ? WHERE id = ?').run(id, s.id);
         if (why.includes('stale')) {
-            load('services/sportsDashboard').store().ingest([{ id, league: 'AFL', title: 'Sydney v Brisbane', start: now - 3 * 60 * 60000,
+            load('services/sportsDashboard.mts').store().ingest([{ id, league: 'AFL', title: 'Sydney v Brisbane', start: now - 3 * 60 * 60000,
                 end: null, session: null, circuit: null, format: null, competitors: [],
                 snapshot: { state: 'live', progress: {}, scores: null, situation: null } }], now - 30 * 60000);
         }
@@ -1436,7 +1436,7 @@ test('#358 control: a restart after a confirmed final (before the guide end), Se
     const { s, rec } = leftByACrash({ windowMs: -7 * 60000 });
     const now = Date.now();
     sqlite.getDb().prepare('UPDATE scheduled_recordings SET sport_game_id = ? WHERE id = ?').run('espn:afl:final358', s.id);
-    const store = load('services/sportsDashboard').store();
+    const store = load('services/sportsDashboard.mts').store();
     const g = { id: 'espn:afl:final358', league: 'AFL', title: 'Geelong v Hawthorn', start: now - 3 * 60 * 60000, end: null, session: null,
         circuit: null, format: null, competitors: [] };
     store.ingest([{ ...g, snapshot: { state: 'live', progress: {}, scores: null, situation: null } }], now - 40 * 60000);

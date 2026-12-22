@@ -7,11 +7,11 @@ const Database = require('better-sqlite3');
 // (a few matches per draw, five golfers, six drivers): ATP's and WTA's feeds this week and on 25 Jan (the Australian
 // Open, in both), PGA Tour's this week and at the Masters, LPGA's, UFC's night of 31 Oct and NASCAR's Martinsville race.
 // The old code has none of these leagues.
-const individual = require('../server/services/sportIndividual');
-const dashboard = require('../server/services/sportsDashboard');
-const classify = require('../server/services/sportsClassify');
-const catalog = require('../server/services/sportCatalog');
-const { createStore } = require('../server/services/sportsDashboardStore');
+const individual = require('../server/services/sportIndividual.mts');
+const dashboard = require('../server/services/sportsDashboard.mts');
+const classify = require('../server/services/sportsClassify.mts');
+const catalog = require('../server/services/sportCatalog.mts');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
 const json = (name) => require(path.join(__dirname, 'fixtures/espn-individual', name));
 const NOW = Date.parse('2026-11-01T06:00Z');
 const H = 3600000;

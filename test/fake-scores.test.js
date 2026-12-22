@@ -6,10 +6,10 @@ const assert = require('node:assert/strict');
 // rig. Its answers go through the server's OWN readers: the score collector's normalize, the fixtures' parser, the
 // recording's game join and its stop rule, so the fake is proven to steer the real code, not a copy of it.
 process.env.PIGTV_SPORT_FIXTURES = '0'; // nothing here leaves the machine
-const espn = require('../server/services/sportsScoresEspn');
-const fixturesEspn = require('../server/services/sportsFixturesEspn');
+const espn = require('../server/services/sportsScoresEspn.mts');
+const fixturesEspn = require('../server/services/sportsFixturesEspn.mts');
 const guideEnd = require('../server/services/recordingGuideEnd');
-const overrun = require('../server/services/sportOverrun');
+const overrun = require('../server/services/sportOverrun.mts');
 const { GAME, TITLES, scriptedGame, scoreboard, createFakeScores } = require('../scripts/fake-scores');
 const { programmesFor, parseArgs } = require('../scripts/fake-provider');
 
@@ -73,7 +73,7 @@ test('--game-lang fr lists the game in French only, and the server still joins i
     const game = scriptedGame({ at: K, guideMin: 10, lang: 'fr' });
     const prog = game.programme();
     assert.equal(prog.title, TITLES.fr);
-    const classify = require('../server/services/sportsClassify');
+    const classify = require('../server/services/sportsClassify.mts');
     assert.equal(classify.detectLeague(prog.title), GAME.league);
     assert.equal(classify.classifyKind({ title: prog.title, categories: prog.categories }).kind, 'event');
     const schedule = { id: 2, title: prog.title, program_start: prog.start, program_end: prog.stop, status: 'scheduled' };

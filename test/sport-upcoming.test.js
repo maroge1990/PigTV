@@ -23,22 +23,22 @@ let server, base, token;
 before(async () => {
     const auth = load('auth'), db = load('db');
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
-    load('services/sportsEvents').eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
+    load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
     load('db/recordingsDb').initSchema();
     const app = express(); app.use(express.json());
     app.use('/api/info', load('routes/info'));
-    app.use('/api/sports', load('routes/sports'));
+    app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
 });
 after(async () => {
-    load('services/sportsDashboard').stop();
-    load('services/sportsEvents').shutdown();
+    load('services/sportsDashboard.mts').stop();
+    load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
     load('db/sqlite').getDb().close();
     fs.rmSync(sandbox, { recursive: true, force: true });
 });
-beforeEach(() => { load('services/sportUpcoming').reset(); });
+beforeEach(() => { load('services/sportUpcoming.mts').reset(); });
 
 // ---- ESPN fixtures ------------------------------------------------------------------------------------------------------
 
@@ -97,8 +97,8 @@ const PREFS = () => ({ spoilerFree: false, sports: [
 
 function espnSeam({ schedule = () => ({ ok: true, json: JETS_SEASON() }), scoreboard } = {}) {
     const asked = [];
-    load('services/sportFrontBanners').fetcher.get = async (url) => { asked.push(url); return schedule(url); };
-    load('services/sportUpcoming').fetcher.get = async (url) => {
+    load('services/sportFrontBanners.mts').fetcher.get = async (url) => { asked.push(url); return schedule(url); };
+    load('services/sportUpcoming.mts').fetcher.get = async (url) => {
         asked.push(url);
         if (scoreboard) return scoreboard(url);
         if (url.endsWith('racing/f1/scoreboard')) return { ok: true, json: F1_SCOREBOARD() };
@@ -108,7 +108,7 @@ function espnSeam({ schedule = () => ({ ok: true, json: JETS_SEASON() }), scoreb
     return asked;
 }
 function upcoming({ query = {}, games = NEAR_GAMES(), matches = NEAR_MATCHES, prefs = PREFS(), front, now = NOW, ...rest } = {}) {
-    const U = load('services/sportUpcoming');
+    const U = load('services/sportUpcoming.mts');
     return U.upcoming({ userId: 1, now, query: U.parseQuery(query), sources: {
         follows: () => prefs,
         front: front || (async (out) => { Object.assign(out, matches); return { now: NOW, timezone: 'Australia/Sydney', spoilerFree: false, games }; }),
@@ -151,7 +151,7 @@ test('merge: the near window\'s scheduled cards first, then the season past the 
 });
 
 test('calendars: F1 (event ids from $ref, the sponsor dropped, a fallback id without one) and golf (the entry\'s own id, majors only under Majors)', async () => {
-    const U = load('services/sportUpcoming');
+    const U = load('services/sportUpcoming.mts');
     const f1 = U.calendarOf(F1_SCOREBOARD());
     assert.deepEqual(f1.map(e => e.espnId), ['600041220', '600052114', null]);
     assert.equal(f1[1].start, Date.parse('2027-03-05T01:00Z'));
@@ -192,7 +192,7 @@ test('paging: the cursor walks every item once, in order; the last page has no c
     assert.equal(pages, Math.ceil(whole.items.length / 3));
     const sorted = [...whole.items].sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1));
     assert.deepEqual(ids(whole), sorted.map(i => i.id));
-    const U = load('services/sportUpcoming');
+    const U = load('services/sportUpcoming.mts');
     assert.equal(U.parseQuery({ limit: '0' }).limit, 1);
     assert.equal(U.parseQuery({ limit: '500' }).limit, 100);
     assert.equal(U.parseQuery({ limit: 'lots' }).limit, 40);
@@ -227,19 +227,19 @@ test('ESPN failing: that follow\'s far items are missing and complete is false; 
     assert.equal(out.complete, false);
     assert.deepEqual(ids(out).filter(id => id.startsWith('espn:')), ['espn:football/nfl:500', 'espn:football/nfl:401']);
     assert.ok(ids(out).includes('cal:F1:600052114'), 'the calendars still answer');
-    load('services/sportUpcoming').reset();
+    load('services/sportUpcoming.mts').reset();
     espnSeam({ scoreboard: () => { throw new Error('socket hang up'); } });
     const cal = await upcoming({ query: { limit: '100' } });
     assert.equal(cal.complete, false);
     assert.ok(ids(cal).includes('espn:football/nfl:402'));
     assert.ok(!ids(cal).some(id => id.startsWith('cal:')));
     // a team whose ESPN id is not known (no teamIds, not in a stored roster) cannot be read: incomplete
-    load('services/sportUpcoming').reset();
+    load('services/sportUpcoming.mts').reset();
     espnSeam();
     const unknown = await upcoming({ prefs: { spoilerFree: false, sports: [{ sport: 'American football', leagues: ['NFL'], teams: ['New York Jets'] }] } });
     assert.equal(unknown.complete, false);
     // fixtures off: the near window alone, nothing asked of ESPN
-    load('services/sportUpcoming').reset();
+    load('services/sportUpcoming.mts').reset();
     const asked = espnSeam();
     const off = await upcoming({ fixturesOn: () => false });
     assert.equal(off.complete, true);
@@ -305,7 +305,7 @@ test('football: a refresh whose games ahead fail keeps the last complete read (a
     assert.deepEqual(ids(kept), ['espn:soccer/eng.1:801', 'espn:soccer/eng.1:802'], 'the last complete read is kept');
     // retried soon, not a day later: the games ahead answer again and a new one shows
     state.ahead = true;
-    load('services/sportFrontBanners').fetcher.get = async (url) => (url.includes('fixture=true')
+    load('services/sportFrontBanners.mts').fetcher.get = async (url) => (url.includes('fixture=true')
         ? { ok: true, json: { events: [arsenalGame(801, NOW + 6 * DAY), arsenalGame(802, NOW + 9 * DAY), arsenalGame(803, NOW + 12 * DAY)] } }
         : { ok: true, json: { events: [] } });
     await arsenal(t + 20 * 60000);
@@ -510,8 +510,8 @@ test('route: signed in only, private no-store, a bad cursor is 400 badCursor, th
 test('route with follows: ESPN failing answers 200 with complete false, ESPN asked only through the seams', async () => {
     const asked = [];
     const no = async (url) => { asked.push(url); return { ok: false, error: 'HTTP 400' }; };
-    load('services/sportFrontBanners').fetcher.get = no;
-    load('services/sportUpcoming').fetcher.get = no;
+    load('services/sportFrontBanners.mts').fetcher.get = no;
+    load('services/sportUpcoming.mts').fetcher.get = no;
     const put = await fetch(`${base}/api/sports/follows`, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ sports: [{ sport: 'American football', leagues: ['NFL'], teams: ['New York Jets'], teamIds: [{ name: 'New York Jets', espnId: '20', league: 'NFL' }] },
             { sport: 'Motorsport', leagues: ['F1'], teams: ['Oscar Piastri'] }] }) });

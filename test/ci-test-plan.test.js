@@ -56,7 +56,7 @@ test('a sport-only or web-only push skips the ffmpeg files and runs the rest', (
 });
 
 test('server code is never safe, even a sport file', () => {
-    for (const f of ['server/services/sportFront.js', 'server/routes/sports.js', 'server/services/sportsEvents.js']) {
+    for (const f of ['server/services/sportFront.mts', 'server/routes/sports.mts', 'server/services/sportsEvents.mts']) {
         assert.equal(plan(['public/js/app.js', f], root, OK).mode, 'full', f);
     }
 });

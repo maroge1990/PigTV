@@ -16,7 +16,7 @@ process.env.PIGTV_DB_BACKUPS = '0';
 delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 const H = 3600000;
-const auth = load('auth'), db = load('db'), dashboard = load('services/sportsDashboard');
+const auth = load('auth'), db = load('db'), dashboard = load('services/sportsDashboard.mts');
 const fx = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'espn', name), 'utf8'));
 let server, base, token;
 
@@ -25,16 +25,16 @@ const AFL_DARK = 'https://a.espncdn.com/i/leaguelogos/australian-football/500-da
 
 before(async () => {
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
-    load('services/sportsEvents').eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
+    load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
     load('db/recordingsDb').initSchema();
     const app = express(); app.use(express.json());
-    app.use('/api/sports', load('routes/sports'));
+    app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
 });
 after(async () => {
     dashboard.stop();
-    load('services/sportsEvents').shutdown();
+    load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
     load('db/sqlite').getDb().close();
     fs.rmSync(sandbox, { recursive: true, force: true });
@@ -47,7 +47,7 @@ async function call(url, body) {
 const scheduled = { state: 'scheduled', progress: {}, scores: null, situation: null };
 
 test('C-R: a card from a scoreboard with leagues[0].logos carries its logo-cache path, one without null, F1 its series logo; no raw address', async () => {
-    const espn = load('services/sportsScoresEspn');
+    const espn = load('services/sportsScoresEspn.mts');
     // ESPN's AFL scoreboard with its league logos (dark first, so the pick is by `rel`, not order)
     const afl = fx('afl-20260926.json');
     afl.leagues = [{ ...(afl.leagues?.[0] || {}), logos: [{ href: AFL_DARK, rel: ['full', 'dark'] }, { href: AFL_DEFAULT, rel: ['full', 'default'] }] }];
@@ -76,7 +76,7 @@ test('C-R: a card from a scoreboard with leagues[0].logos carries its logo-cache
     for (const g of body.games) assert.ok(Object.hasOwn(g, 'competitionLogo'), `${g.id}: competitionLogo on every card`);
     for (const g of byLeague('AFL')) assert.equal(g.competitionLogo, `/api/logo/${keyForUrl(AFL_DEFAULT)}`, 'the default (light) league logo, through the cache');
     for (const g of byLeague('NFL')) assert.equal(g.competitionLogo, null, 'no league logos: null');
-    const { F1_LOGO } = load('services/sportFrontBanners');
+    const { F1_LOGO } = load('services/sportFrontBanners.mts');
     for (const g of byLeague('F1')) assert.equal(g.competitionLogo, `/api/logo/${keyForUrl(F1_LOGO)}`, 'F1: its series logo');
     // the cache serves the registered address
     const row = load('db/sqlite').getDb().prepare('SELECT url FROM logo_cache WHERE key = ?').get(keyForUrl(AFL_DEFAULT));
@@ -84,7 +84,7 @@ test('C-R: a card from a scoreboard with leagues[0].logos carries its logo-cache
 });
 
 test('Codex R1 on 1089 (medium): a newer observation without logos keeps the stored logo; a newer valid logo replaces it', async () => {
-    const espn = load('services/sportsScoresEspn');
+    const espn = load('services/sportsScoresEspn.mts');
     const { keyForUrl } = load('services/logoCache');
     const OTHER = 'https://a.espncdn.com/i/leaguelogos/australian-football/500/afl-2027.png';
     const now = Date.now();
@@ -112,14 +112,14 @@ test('Codex R1 on 1089 (medium): a newer observation without logos keeps the sto
 });
 
 test('leagueLogo: default light first, else the first with an href; only https a.espncdn.com; else null', () => {
-    const { leagueLogo } = load('services/sportsFixturesEspn');
+    const { leagueLogo } = load('services/sportsFixturesEspn.mts');
     assert.equal(leagueLogo({ leagues: [{ logos: [{ href: AFL_DARK, rel: ['full', 'dark'] }, { href: AFL_DEFAULT, rel: ['full', 'default'] }] }] }), AFL_DEFAULT);
     assert.equal(leagueLogo({ leagues: [{ logos: [{ rel: ['default'] }, { href: AFL_DARK, rel: ['full', 'dark'] }] }] }), AFL_DARK);
     assert.equal(leagueLogo({ leagues: [{ logos: [{ href: 'https://evil.example/x.png', rel: ['default'] }] }] }), null);
     assert.equal(leagueLogo({ leagues: [{}] }), null);
     assert.equal(leagueLogo(null), null);
     // the schedule read (#282, collector off) keeps it on each stored record, as the collector's catalogue does
-    const { recordsFromScoreboard } = load('services/sportsFixturesEspn');
+    const { recordsFromScoreboard } = load('services/sportsFixturesEspn.mts');
     const afl = fx('afl-20260926.json');
     assert.ok(recordsFromScoreboard(afl).every(r => !('competitionLogo' in r)));
     afl.leagues = [{ logos: [{ href: AFL_DEFAULT, rel: ['full', 'default'] }] }];
@@ -130,7 +130,7 @@ test('leagueLogo: default light first, else the first with an href; only https a
 // with no badge of its own (an F1 driver) draws the competition's logo rather than line art; null when none is known.
 test('#463: follows carry competitionLogo: F1 its series logo with no race in range, a league from its cards, else null; no raw address', async () => {
     const { keyForUrl } = load('services/logoCache');
-    const { F1_LOGO } = load('services/sportFrontBanners');
+    const { F1_LOGO } = load('services/sportFrontBanners.mts');
     // the earlier test's race is taken out of the store (Codex fix check: a backdated final could come back as a recent
     // result), so only the fallback can give the F1 logo
     const sql = load('db/sqlite').getDb();
@@ -159,9 +159,9 @@ test('#463: follows carry competitionLogo: F1 its series logo with no race in ra
 });
 
 test('#463: leagueLogos: F1 always; else the latest stored game of the league with an ESPN competition logo; never another address', () => {
-    const { leagueLogos } = load('services/sportFront');
+    const { leagueLogos } = load('services/sportFront.mts');
     const { keyForUrl } = load('services/logoCache');
-    const { F1_LOGO } = load('services/sportFrontBanners');
+    const { F1_LOGO } = load('services/sportFrontBanners.mts');
     const OLD = 'https://a.espncdn.com/i/leaguelogos/australian-football/500/afl-old.png';
     const store = { catalog: () => [
         { league: 'AFL', start: 1, competitionLogo: OLD },
@@ -179,7 +179,7 @@ test('#463: leagueLogos: F1 always; else the latest stored game of the league wi
 });
 
 test('#463: arrange: a follow\'s competition logo is its pick\'s, else a card of its league, else competitionLogoFor; only cache paths', () => {
-    const { arrange } = load('services/sportFront');
+    const { arrange } = load('services/sportFront.mts');
     const now = Date.now();
     const card = (id, league, start, competitionLogo) => ({ id, league, title: id, start, end: null, status: 'scheduled', competitors: [],
         channels: [], competitionLogo });
@@ -199,7 +199,7 @@ test('#463: arrange: a follow\'s competition logo is its pick\'s, else a card of
 });
 
 test('#463 Codex R1: a group (Internationals) lends no league-wide logo: only the follow\'s own card\'s', () => {
-    const { arrange } = load('services/sportFront');
+    const { arrange } = load('services/sportFront.mts');
     const now = Date.now();
     const card = (id, start, competitionLogo) => ({ id, league: 'Internationals', title: id, start, end: null, status: 'scheduled',
         competitors: [], channels: [], competitionLogo });

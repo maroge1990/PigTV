@@ -9,8 +9,8 @@ const path = require('node:path');
 // preview export (25 Sept). The old code has no sportsClassify module and no kinds: it listed
 // "NBA 06 :" and the NFL Replay channels as events and kept the four Practice 3 titles apart.
 const load = (p) => require(path.join(__dirname, '../server', p));
-const classify = load('services/sportsClassify');
-const sportsEvents = load('services/sportsEvents');
+const classify = load('services/sportsClassify.mts');
+const sportsEvents = load('services/sportsEvents.mts');
 const { loadExport } = require('./helpers/sportsExport');
 
 const START = Date.parse('2026-09-26T14:30:00+10:00');
@@ -411,7 +411,7 @@ test('category and sport-channel generic broadcasts join one named game but stay
 // #195 (D-41): the curated football competitions are leagues of their own; UEFA is three; the International groups take
 // national-team football, but never cricket's or rugby's World Cups, nor a bare "World Cup".
 test('#195: guide titles name the new football leagues and groups', () => {
-    const { detectLeague, canonicalLeague } = require('../server/services/sportsClassify');
+    const { detectLeague, canonicalLeague } = require('../server/services/sportsClassify.mts');
     for (const [title, league] of [
         ['UEFA Champions League: Arsenal v Bayern Munich', 'Champions League'],
         ['Europa League - Roma v AZ Alkmaar', 'Europa League'],
@@ -435,7 +435,7 @@ test('#195: guide titles name the new football leagues and groups', () => {
 });
 
 test('#195: guide titles name the rugby union competitions; AFL\'s "Premiership" stays AFL', () => {
-    const { detectLeague } = require('../server/services/sportsClassify');
+    const { detectLeague } = require('../server/services/sportsClassify.mts');
     for (const [title, league] of [
         ['Guinness Six Nations: England v France', 'Six Nations'],
         ['The Rugby Championship: Wallabies v All Blacks', 'Rugby Championship'],
@@ -449,7 +449,7 @@ test('#195: guide titles name the rugby union competitions; AFL\'s "Premiership"
 
 // 0400 (0395 Codex round 1, medium): cricket's qualifiers were filed as football's internationals.
 test('0400: a World Cup qualifier that names cricket or rugby is never football\'s', () => {
-    const { detectLeague } = require('../server/services/sportsClassify');
+    const { detectLeague } = require('../server/services/sportsClassify.mts');
     for (const title of ["Cricket: ICC Women's World Cup Qualifier: Scotland v Ireland", "ICC Women's Cricket World Cup Qualifier: Scotland v Ireland",
         'ICC Cricket World Cup Qualifier: Scotland v Netherlands', 'Rugby League World Cup Qualifier: Fiji v Samoa']) {
         assert.ok(!['Internationals', "Women's Internationals"].includes(detectLeague(title)), title);
@@ -459,7 +459,7 @@ test('0400: a World Cup qualifier that names cricket or rugby is never football\
 });
 
 test('#222: slash names, folded letters and a trailing kick-off time still read as the two teams', () => {
-    const { teamAliasSides } = load('services/sportsFixtures');
+    const { teamAliasSides } = load('services/sportsFixtures.mts');
     const espn = (displayName, abbreviation) => teamAliasSides({ displayName, shortDisplayName: displayName, abbreviation });
     const cases = [
         ['UEFA | 06 - Bodo/Glimt vs Lille 8:00pm', ['Bodo/Glimt', 'Lille'], ['Bodø/Glimt', 'BOD'], ['Lille', 'LIL']],
@@ -483,7 +483,7 @@ test('#222: slash names, folded letters and a trailing kick-off time still read 
 });
 
 test('#222: an event slot "UEFA | 06 - Bodo/Glimt vs Lille 8:00pm" gets its league from the roster and joins the ESPN card', () => {
-    const dashboard = load('services/sportsDashboard');
+    const dashboard = load('services/sportsDashboard.mts');
     // ESPN's football clubs: name, display name and location are all the club's name (36 of 36 in uefa.europa, 4 Nov).
     const team = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const rosters = new Map([['Europa League', [team('Bodø/Glimt', 'BOD'), team('Lille', 'LIL'), team('Celtic', 'CEL'),
@@ -533,8 +533,8 @@ test('#222 (0448 Codex round 2): a title or slot that names another code is neve
 // holds only while every catalogue league compiles to a league follow: never a team ("League: Team") or a free keyword,
 // which stay compileFollow's and followedKeyword's for the sport recording rules.
 test('#291: every catalogue league compiles to a league follow, so the event list never meets a team or free keyword', () => {
-    const sportsEvents = load('services/sportsEvents');
-    const leagues = load('services/sportCatalog').publicCatalog().flatMap(s => s.leagues.map(l => l.league));
+    const sportsEvents = load('services/sportsEvents.mts');
+    const leagues = load('services/sportCatalog.mts').publicCatalog().flatMap(s => s.leagues.map(l => l.league));
     assert.ok(leagues.length > 50);
     const { list } = sportsEvents.compileFollow(leagues);
     assert.deepEqual(list.filter(k => !k.league || k.team || k.re).map(k => k.keyword), []);
@@ -570,9 +570,9 @@ test('504 S6: a club\'s long or short name matches ESPN\'s, and a same-league ne
 });
 
 test('504 S6: "UEFA Europa League Soccer - Olympique Lyonnais vs. Union SG" joins ESPN\'s Lyon v Union St.-Gilloise card and is live', () => {
-    const dashboard = load('services/sportsDashboard');
-    const { teamAliases } = load('services/sportsScoresEspn');
-    const { teamAliasSides } = load('services/sportsFixtures');
+    const dashboard = load('services/sportsDashboard.mts');
+    const { teamAliases } = load('services/sportsScoresEspn.mts');
+    const { teamAliasSides } = load('services/sportsFixtures.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const lyon = club('Lyon', 'LYON'), usg = club('Union St.-Gilloise', 'USG');
     const kickOff = Date.parse('2026-12-10T20:00Z');
@@ -599,8 +599,8 @@ test('504 S6: "UEFA Europa League Soccer - Olympique Lyonnais vs. Union SG" join
 // Codex 504 round 1 (high): parseSide drops "Womens" (a league word) before the club-name rule saw it, so a women's listing
 // joined the senior card (and a team recording rule could record it under the senior game's id).
 test('504 S6 Codex: a women\'s, youth or reserve listing never joins the first team\'s card by its long or short name', () => {
-    const dashboard = load('services/sportsDashboard');
-    const { teamAliases } = load('services/sportsScoresEspn');
+    const dashboard = load('services/sportsDashboard.mts');
+    const { teamAliases } = load('services/sportsScoresEspn.mts');
     const side = (n) => classify.parseSide(n);
     for (const [guide, espn] of [['Olympique Lyonnais Womens', 'Lyon'], ['Paris Saint-Germain Womens', 'Paris Saint-Germain'],
         ['Olympique Lyonnais U19', 'Lyon'], ['Olympique Lyonnais Ladies', 'Lyon']]) {
@@ -620,8 +620,8 @@ test('504 S6 Codex: a women\'s, youth or reserve listing never joins the first t
 
 // Codex 504 round 2 (high): a squad the title names outside the match-up ("[Women]", a "Womens Football:" prefix).
 test('504 S6 Codex round 2: a squad named outside the match-up keeps a women\'s listing off the senior card; Serie B is no squad', () => {
-    const dashboard = load('services/sportsDashboard');
-    const { teamAliases } = load('services/sportsScoresEspn');
+    const dashboard = load('services/sportsDashboard.mts');
+    const { teamAliases } = load('services/sportsScoresEspn.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const kickOff = Date.parse('2026-12-10T20:00Z');
     const card = { id: 'espn:soccer/fra.1:1', league: 'Ligue 1', title: 'Lyon v Paris Saint-Germain', start: kickOff, end: null, format: null, session: null,
@@ -640,9 +640,9 @@ test('504 S6 Codex round 2: a squad named outside the match-up keeps a women\'s 
 // Codex fix check of 1015 (high): through the guide pipeline the merged event's display title drops "[W]", so its
 // unmarked pair joined the senior card by the club-name rule; the squad any listing names is now the event's.
 test('504 S6 Codex fix check: a [W] / (W) listing stays off the senior card through eventsFromProgrammes and matchBroadcasts', () => {
-    const dashboard = load('services/sportsDashboard');
-    const sportsEvents = load('services/sportsEvents');
-    const { teamAliases } = load('services/sportsScoresEspn');
+    const dashboard = load('services/sportsDashboard.mts');
+    const sportsEvents = load('services/sportsEvents.mts');
+    const { teamAliases } = load('services/sportsScoresEspn.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const kickOff = Date.parse('2026-12-10T20:00Z');
     const card = { id: 'espn:soccer/fra.1:1', league: 'Ligue 1', title: 'Lyon v Paris Saint-Germain', start: kickOff, end: null, format: null, session: null,
@@ -667,8 +667,8 @@ test('504 S6 Codex fix check: a [W] / (W) listing stays off the senior card thro
 // 1.6.1 A8 (#377): a senior listing and a "[W]" listing of the same clubs at the same time merge into one event; the "[W]"
 // squad was given to every pair, so the senior listing lost its join to the senior card
 test('1.6.1 A8: a senior listing merged with a [W] listing at the same time keeps its join to the senior card', () => {
-    const dashboard = load('services/sportsDashboard');
-    const { teamAliases } = load('services/sportsScoresEspn');
+    const dashboard = load('services/sportsDashboard.mts');
+    const { teamAliases } = load('services/sportsScoresEspn.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const kickOff = Date.parse('2026-12-10T20:00Z');
     const card = { id: 'espn:soccer/fra.1:1', league: 'Ligue 1', title: 'Lyon v Paris Saint-Germain', start: kickOff, end: null, format: null, session: null,
@@ -694,8 +694,8 @@ test('1.6.1 A8: a senior listing merged with a [W] listing at the same time keep
 // 1.6.1 A8 (#377): the exact team-name join never read the title's squad, so "[W] Arsenal v Chelsea" (ESPN's exact names)
 // joined the senior Premier League card at the same time; the game's squad is its league's (WSL: women's) and its names'
 test('1.6.1 A8: the exact-name join keeps a squad\'s listing off another squad\'s card, by the league\'s squad', () => {
-    const dashboard = load('services/sportsDashboard');
-    const { teamAliases } = load('services/sportsScoresEspn');
+    const dashboard = load('services/sportsDashboard.mts');
+    const { teamAliases } = load('services/sportsScoresEspn.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const kickOff = Date.parse('2026-12-10T20:00Z');
     const game = (id, league, a, b) => ({ id, league, title: `${a} v ${b}`, start: kickOff, end: null, format: null, session: null,
@@ -792,7 +792,7 @@ test('1040 #377: a women\'s or other-code channel never joins the "PL:" game, wh
 // the senior game took both channels and its recording rule could pick the "[W]" one
 test('1.6.1 A8 Codex round 1: a [W] listing at the senior game\'s time never lends its channel to the senior card or its rule', async () => {
     const rules = load('services/recordingRules');
-    const dashboard = load('services/sportsDashboard');
+    const dashboard = load('services/sportsDashboard.mts');
     const club = (displayName) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName });
     const follow = sportsEvents.compileFollow(['EPL'], new Map([['EPL', [club('Arsenal'), club('Chelsea')]]]));
     const kickOff = Date.parse('2026-12-12T15:00Z');
@@ -816,8 +816,8 @@ test('1.6.1 A8 Codex round 1: a [W] listing at the senior game\'s time never len
 // 1.6.1 A8 Codex fix check (medium): the senior and "[W]" events split by squad had the same display title and start, so
 // one event id: representing the senior one hid the other, and a rule's hit for one stood for both
 test('1.6.1 A8 Codex fix check: a [W] event split from the senior one has its own id; the senior id is unchanged', () => {
-    const dashboard = load('services/sportsDashboard');
-    const { teamAliases } = load('services/sportsScoresEspn');
+    const dashboard = load('services/sportsDashboard.mts');
+    const { teamAliases } = load('services/sportsScoresEspn.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const kickOff = Date.parse('2026-12-10T20:00Z');
     const card = { id: 'espn:soccer/fra.1:1', league: 'Ligue 1', title: 'Lyon v Paris Saint-Germain', start: kickOff, end: null, format: null, session: null,
@@ -845,7 +845,7 @@ test('1.6.1 A8 Codex fix check: a [W] event split from the senior one has its ow
 // match-up of its session, so the senior card took its channel and the game rule picked it (its start nearer kick-off)
 test('1.6.1 A8 Codex fix check: a [W] session listing with no match-up never joins the senior game\'s event', async () => {
     const rules = load('services/recordingRules');
-    const dashboard = load('services/sportsDashboard');
+    const dashboard = load('services/sportsDashboard.mts');
     const follow = sportsEvents.compileFollow(['AFL']);
     const kickOff = Date.parse('2026-09-26T04:30Z');
     const now = kickOff - 5 * 3600000;
@@ -953,7 +953,7 @@ test('1.6.1 A9: the archive and EFL season checks judge the season at the caller
 });
 
 test('1041 #377: a club pairing two football rosters fit is the league whose ESPN fixture the airing covers live, and only then', () => {
-    const fixturesApi = load('services/sportsFixtures');
+    const fixturesApi = load('services/sportsFixtures.mts');
     const club = (displayName) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName });
     const championship = [club('Lincoln City'), club('Norwich City')];
     const follow = sportsEvents.compileFollow(['Championship', 'FA Cup'], new Map([['Championship', championship], ['FA Cup', [...championship, club('Bolton Wanderers')]]]));

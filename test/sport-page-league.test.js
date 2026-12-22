@@ -7,7 +7,7 @@ const path = require('node:path');
 // Finals) and its ladder; the EPL's Saturday (day mode: ESPN reports no rounds) and table; the NBA's Thursday, Friday and
 // Saturday nights (US) - Melbourne's yesterday, today and tomorrow - and its conferences; the NRL's Grand Final; and an
 // A-League Saturday with a game in its second half. The old code has no such page.
-const lp = require('../server/services/sportPageLeague');
+const lp = require('../server/services/sportPageLeague.mts');
 const fixture = (name) => JSON.parse(JSON.stringify(require(path.join(__dirname, 'fixtures/espn/league', `${name}.json`))));
 const NOW = Date.parse('2026-10-31T07:40:00Z'); // 18:40 in Melbourne
 const ZONE = 'Australia/Melbourne';

@@ -7,8 +7,8 @@ const path = require('node:path');
 // placeholder. The names are the providers' own (test/fixtures/providers), with their time zones:
 // a named zone as given, an unnamed one as North American Eastern with its daylight saving.
 // The old code has no eventChannels module, and Sport never lists these games.
-const { eventFromName, syntheticProgrammes } = require('../server/services/eventChannels');
-const sportsEvents = require('../server/services/sportsEvents');
+const { eventFromName, syntheticProgrammes } = require('../server/services/eventChannels.mts');
+const sportsEvents = require('../server/services/sportsEvents.mts');
 
 const NOW = Date.parse('2026-09-30T12:00:00Z');
 const iso = (ms) => new Date(ms).toISOString().slice(0, 16);

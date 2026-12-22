@@ -18,12 +18,12 @@ before(async () => {
     owner = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     viewer = auth.generateToken(await db.users.create({ username: 'viewer', role: 'viewer' }));
     other = auth.generateToken(await db.users.create({ username: 'other', role: 'viewer' }));
-    const app = express(); app.use(express.json()); app.use('/api/sports', load('routes/sports'));
+    const app = express(); app.use(express.json()); app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
 });
 after(async () => {
-    load('services/sportsEvents').shutdown();
+    load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
     load('db/sqlite').getDb().close();
     fs.rmSync(sandbox, { recursive: true, force: true });
@@ -109,7 +109,7 @@ test('C-U: sports hold their leagues and one list of teams, shown under every le
     assert.equal(catalog.sports.flatMap(s => s.leagues).length, 62, 'every league with a fixture source (#197: tennis, golf, UFC, IndyCar, NASCAR; #230)');
     assert.deepEqual(cricket.at(-1), { league: 'Other cricket', label: 'All other cricket', heading: 'Other' }, '#230: last, under its own heading');
     assert.deepEqual(catalog.sports.find(s => s.sport === 'Netball').leagues.map(l => l.league), ['Super Netball'], '#196');
-    assert.ok(load('services/sportsFixtures').neededLeagues().has('NBA'), 'any account\'s leagues are fetched');
+    assert.ok(load('services/sportsFixtures.mts').neededLeagues().has('NBA'), 'any account\'s leagues are fetched');
 });
 
 test('the owner takes over the household\'s follows once; a corrupt stored value reads as the defaults', async () => {
@@ -129,7 +129,7 @@ test('the owner takes over the household\'s follows once; a corrupt stored value
 
 // #199 (0418, C-U): the names Settings › Sport can follow in a league: its roster and whoever the collector's cards list.
 test('#199: GET /api/sports/names lists a league\'s teams or people for following; a league outside the catalogue is 400', async () => {
-    const store = load('services/sportsDashboard').store();
+    const store = load('services/sportsDashboard.mts').store();
     const snapshot = { state: 'scheduled', progress: {}, scores: null, situation: null };
     const side = (name) => ({ id: name, name, aliases: [name], logo: null });
     const T = Date.now() + 3600000;
@@ -147,40 +147,40 @@ test('#199: GET /api/sports/names lists a league\'s teams or people for followin
 
 // #202: F1's names were only the drivers the collected sessions list; a session before it runs lists none.
 test('#202: GET /api/sports/names?league=F1 lists the F1 page\'s whole grid', async () => {
-    const fixtures = load('services/sportsFixtures'), f1 = load('services/sportPageF1');
-    const realRoster = fixtures.rosterFor, realPage = f1.page;
+    const fixtures = load('services/sportsFixtures.mts'), f1 = load('services/sportPageF1.mts');
+    const realRoster = fixtures.stubs.rosterFor, realPage = f1.stubs.page;
     const grid = Array.from({ length: 22 }, (_, i) => ({ name: `Driver ${String(i + 1).padStart(2, '0')}`, team: `Team ${i % 11}`, teamColor: null }));
-    fixtures.rosterFor = async () => [];
-    f1.page = async (now, deps) => { assert.equal(typeof deps.registerImage, 'function', 'the shared page keeps its maps in the logo cache');
+    fixtures.stubs.rosterFor = async () => [];
+    f1.stubs.page = async (now, deps) => { assert.equal(typeof deps.registerImage, 'function', 'the shared page keeps its maps in the logo cache');
         return { available: true, drivers: grid }; };
     try {
         const got = await call('/api/sports/names?league=F1');
         assert.equal(got.status, 200);
         assert.equal(got.body.kind, 'person');
         assert.deepEqual(got.body.names, grid.map(d => d.name).sort());
-        f1.page = async () => { throw new Error('ESPN down'); };
+        f1.stubs.page = async () => { throw new Error('ESPN down'); };
         assert.equal((await call('/api/sports/names?league=F1')).status, 200, 'without the grid, the names the cards list');
-    } finally { fixtures.rosterFor = realRoster; f1.page = realPage; }
+    } finally { fixtures.stubs.rosterFor = realRoster; f1.stubs.page = realPage; }
 });
 
 // 0420 (0419 Codex round 1, medium): an empty or failed roster was asked of ESPN again on every request.
 test('0420: a league\'s roster is asked once at a time, and an empty answer is not asked again for an hour', async () => {
-    const fixtures = load('services/sportsFixtures');
-    const real = fixtures.rosterFor;
+    const fixtures = load('services/sportsFixtures.mts');
+    const real = fixtures.stubs.rosterFor;
     let asked = 0;
-    fixtures.rosterFor = async () => { asked++; await new Promise(r => setTimeout(r, 50)); return []; };
+    fixtures.stubs.rosterFor = async () => { asked++; await new Promise(r => setTimeout(r, 50)); return []; };
     try {
         await Promise.all([call('/api/sports/names?league=NBA'), call('/api/sports/names?league=NBA'), call('/api/sports/names?league=NBA')]);
         assert.equal(asked, 1, 'one request for three at once');
         assert.equal((await call('/api/sports/names?league=NBA')).status, 200);
         assert.equal(asked, 1, 'an empty answer is kept a while');
-    } finally { fixtures.rosterFor = real; }
+    } finally { fixtures.stubs.rosterFor = real; }
 });
 
 // 0999 (Codex round 2 on 0998, M2): the names route listed every name in a tennis card's current draw whatever the
 // account's spoiler switch or delay, so a tournament listed from its quarter-finals said who had reached them.
 test('0999: GET /api/sports/names, results withheld (a delay or spoilers hidden): a tennis card adds only names known before any result', async () => {
-    const individual = load('services/sportIndividual');
+    const individual = load('services/sportIndividual.mts');
     const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
     const T = Date.now();
     const status = { type: { id: '1', name: 'STATUS_SCHEDULED', state: 'pre', completed: false, description: 'Scheduled', detail: 'Scheduled', shortDetail: 'Scheduled' } };
@@ -190,12 +190,12 @@ test('0999: GET /api/sports/names, results withheld (a delay or spoilers hidden)
         groupings: [{ grouping: { displayName: "Women's Singles" }, competitions: [{ id: '9901', date: iso(T + 3600000), round: { id: '5', displayName: 'Quarterfinal' }, status,
             competitors: [side('Iga Swiatek', 1), side('Coco Gauff', 2)] }] }] }] }, 'WTA Tour', 'tennis/wta');
     assert.deepEqual([card.players, card.safePlayers], [['Coco Gauff', 'Iga Swiatek'], []]);
-    load('services/sportsDashboard').store().ingest([card], T);
+    load('services/sportsDashboard.mts').store().ingest([card], T);
     const user = await db.users.create({ username: 'names-0999', role: 'viewer' });
     const as = auth.generateToken(user);
     const names = async () => (await call('/api/sports/names?league=WTA%20Tour', as)).body.names;
     assert.deepEqual(await names(), [], 'the default 90 s delay: no name from the draw');
-    const store = load('services/sportsDashboard').store();
+    const store = load('services/sportsDashboard.mts').store();
     store.updatePreferences(user.id, { revision: store.preferences(user.id).revision, scoreDelaySeconds: 0 });
     assert.deepEqual(await names(), ['Coco Gauff', 'Iga Swiatek'], 'no delay, spoilers shown: every name');
     assert.equal((await call('/api/sports/follows', as, { spoilerFree: true })).status, 200);

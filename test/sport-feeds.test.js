@@ -8,9 +8,9 @@ const Database = require('better-sqlite3');
 // to a few matches): AFL's API (AFLW, one game live), Champion Data (NRLW, and the competition list with Super
 // Netball), MotoGP's results API (the Qatar weekend's sessions) and supercars.com's calendar page (its event data).
 // The old code has none of these feeds.
-const feeds = require('../server/services/sportFeeds');
-const dashboard = require('../server/services/sportsDashboard');
-const { createStore } = require('../server/services/sportsDashboardStore');
+const feeds = require('../server/services/sportFeeds.mts');
+const dashboard = require('../server/services/sportsDashboard.mts');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
 const dir = path.join(__dirname, 'fixtures/feeds');
 const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
 const json = (name) => JSON.parse(read(name));

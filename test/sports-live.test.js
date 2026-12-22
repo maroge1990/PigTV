@@ -45,8 +45,8 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const sync = load('services/syncService');
 const epgParser = load('services/epgParser');
-const classify = load('services/sportsClassify');
-const sportsEvents = load('services/sportsEvents');
+const classify = load('services/sportsClassify.mts');
+const sportsEvents = load('services/sportsEvents.mts');
 
 const H = 60 * 60 * 1000;
 const M = 60 * 1000;
@@ -58,7 +58,7 @@ const MORNING = NY('2026-09-26T07:00:00');   // the same game again at 7 am
 const YANKEES = 'MLB: New York Yankees v Boston Red Sox';
 
 after(() => {
-    try { load('services/sportsEvents').shutdown(); } catch { /* never loaded */ }
+    try { load('services/sportsEvents.mts').shutdown(); } catch { /* never loaded */ }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
     process.chdir(os.tmpdir());
     try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
@@ -310,7 +310,7 @@ test('Fox Cricket 501 evidence is live during play and replay overnight', () => 
 /** The Day 2 evidence (#22, #23): Fox Cricket 501's rows of 28 Oct against both stored ESPN fixtures, as the build sees them. */
 function foxCricketDay2(issue) {
     const fx = require('./fixtures/sports-export.json').foxCricketDay2;
-    const { toFixture, teamAliasSides } = load('services/sportsFixtures');
+    const { toFixture, teamAliasSides } = load('services/sportsFixtures.mts');
     const fixtures = fx.fixtures.map(f => toFixture({ start: Date.parse(f.start), end: Date.parse(f.end), teams: f.teams }));
     // The league's known teams, as the stored cricket teams gave them: both sides of each fixture.
     const teamsAliases = fx.fixtures.flatMap(f => f.teams).map(teamAliasSides);
@@ -399,7 +399,7 @@ test('#231: a merged game is titled with the team names most of its listings use
 // #338: Sky Sport NZ titles New Zealand's men "Blackcaps" ("Blackcaps v India", Sky Sport 5, 16 Nov 2026 17:00 UTC, a replay
 // of the 5th ODI of 15 Nov). ESPN's aliases are only "New Zealand"/"NZ", so no fixture matched and the airing was a live event.
 test('#338: a cricket nickname ESPN lacks (Blackcaps) matches its nation, so a replay is a replay; other sports keep their names', () => {
-    const { cardFixture } = load('services/sportsFixtures');
+    const { cardFixture } = load('services/sportsFixtures.mts');
     const card = (league, start, a, b) => ({ league, start, fixture: { end: null, locations: [a, b] },
         competitors: [{ name: a, aliases: [a] }, { name: b, aliases: [b] }] });
     const fixtures = [card('Cricket', Date.parse('2026-11-15T02:00Z'), 'New Zealand', 'India'),

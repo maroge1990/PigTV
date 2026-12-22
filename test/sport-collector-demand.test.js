@@ -5,8 +5,8 @@ const Database = require('better-sqlite3');
 // #238: the score collector fetched every 30 s day and night whether or not anyone looked (~1.9 GB a day on
 // production). Now it keeps that pace only while someone looks (or a recording runs), else every 5 minutes. The
 // collector's heartbeat is driven by hand here; each refresh asks the one feed league once, so its calls count fetches.
-const dashboard = require('../server/services/sportsDashboard');
-const { createStore } = require('../server/services/sportsDashboardStore');
+const dashboard = require('../server/services/sportsDashboard.mts');
+const { createStore } = require('../server/services/sportsDashboardStore.mts');
 const databases = [];
 after(() => databases.forEach(db => db.close()));
 
@@ -85,14 +85,14 @@ process.env.PIGTV_DB_BACKUPS = '0';
 const until = async (fn, ms = 5000) => { const end = Date.now() + ms; while (!fn() && Date.now() < end) await new Promise(r => setTimeout(r, 10)); };
 const settle = () => new Promise(r => setTimeout(r, 50)); // for "nothing happened": a false pass at worst, never a false failure
 after(() => {
-    try { load('services/sportsDashboard').stop(); } catch { /* not started */ }
-    try { load('services/sportsEvents').shutdown(); } catch { /* not loaded */ }
+    try { load('services/sportsDashboard.mts').stop(); } catch { /* not started */ }
+    try { load('services/sportsEvents.mts').shutdown(); } catch { /* not loaded */ }
     try { load('db/sqlite').getDb().close(); } catch { /* closed */ }
     fs.rmSync(sandbox, { recursive: true, force: true });
 });
 
 test('the score pages keep the busy pace for 5 minutes and, after a quiet spell, fetch at once; settings do not', async () => {
-    const auth = load('auth'), db = load('db'), sandboxed = load('services/sportsDashboard');
+    const auth = load('auth'), db = load('db'), sandboxed = load('services/sportsDashboard.mts');
     const token = auth.generateToken(await db.users.create({ username: 'viewer', role: 'viewer' }));
     const fetches = [];
     sandboxed.start({ leagues: () => new Set(['AFLW']), fetchJson: async () => ({ events: [] }), recordFeed: () => {},
@@ -102,7 +102,7 @@ test('the score pages keep the busy pace for 5 minutes and, after a quiet spell,
     assert.equal(fetches.length, 1, 'the start-up fetch');
     assert.deepEqual(sandboxed.cadence(), { everySec: 300, why: 'nobody looking' });
 
-    const app = express(); app.use(express.json()); app.use('/api/sports', load('routes/sports'));
+    const app = express(); app.use(express.json()); app.use('/api/sports', load('routes/sports.mts').default);
     const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     const get = (p) => fetch(`http://127.0.0.1:${server.address().port}/api/sports${p}`, { headers: { authorization: `Bearer ${token}` } });
     try {
@@ -124,7 +124,7 @@ test('the score pages keep the busy pace for 5 minutes and, after a quiet spell,
 });
 
 test('a recording running keeps the busy pace (its end can follow the game, #217)', async () => {
-    const sandboxed = load('services/sportsDashboard');
+    const sandboxed = load('services/sportsDashboard.mts');
     const { initSchema, scheduled } = load('db/recordingsDb');
     initSchema();
     const later = Date.now() + 60 * 60000;

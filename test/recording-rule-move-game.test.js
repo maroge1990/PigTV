@@ -18,13 +18,13 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-load('services/sportsEvents')._buildInline(true);
+load('services/sportsEvents.mts')._buildInline(true);
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sportsEvents = load('services/sportsEvents');
-const dashboard = load('services/sportsDashboard');
-const prefs = load('services/sportPagePrefs');
+const sportsEvents = load('services/sportsEvents.mts');
+const dashboard = load('services/sportsDashboard.mts');
+const prefs = load('services/sportPagePrefs.mts');
 const { scheduled, initSchema } = load('db/recordingsDb');
 
 const H = 60 * 60 * 1000;
