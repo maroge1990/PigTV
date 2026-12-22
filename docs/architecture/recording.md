@@ -195,9 +195,11 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   to no other game id, and a slot booked for another game is never given up to this one.
   - One rule says what is not of a game (`fixtureListings.notOf`): for a settled start, a programme over by then, or one at a
     time the game had before it was brought forward. It holds for listings (rules, Search, the Guide's marks) and for bookings.
-  - A game that moved: the pass that hears of it reads the guide as it is now, moves the booking to the new listing, or cancels
-    it when there is none (`cancelMoved`); the pass that sees the new listing books it. Never a booking a viewer made, chose in
-    a clash or changed (`schedule_rule_made.changed`); one whose game is called off is cancelled as before (`checkOffGames`).
+  - A game that moved: the first pass that sees its new listing moves the booking there. Until then the booking stays, so a
+    start ESPN soon corrects costs nothing; in the last hour before it would begin it is cancelled (`cancelMoved`), by the
+    fixtures at that moment and a settled guide (no sync under way or failed, none landed since the pass read it). Never one a viewer
+    made, chose in a clash or changed (`isKept`): that follows its game on its own channel, with its paddings, and is left to
+    the viewer when the new listing is on another. One whose game is called off is cancelled as before (`checkOffGames`).
   - A capture under way is never stopped or shortened. When it is not of its game after all, the game is booked beside it
     (`releaseHits`). Known limit: begun before ESPN corrected the time, it can keep the game waiting when there is one slot.
 

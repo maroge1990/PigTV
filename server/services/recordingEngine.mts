@@ -206,8 +206,8 @@ async function scheduleFromProgram({
         // transaction, after the settings await: false finds and writes nothing
         if (guard && !guard()) return { refused: true } as const;
         // Codex on 4.4.0 (high): the old channel's booking goes only with the new one made: a refusal, a failure or a
-        // restart in between leaves it. One that has started, or is no longer the rule's, stays as it is.
-        if (replaces && !(replaced = unbook(replaces, ruleId))) return { refused: true } as const;
+        // restart in between leaves it. One that has started, is no longer the rule's, or a viewer has just chosen or changed stays as it is.
+        if (replaces && (scheduledDb.isKept(replaces) || !(replaced = unbook(replaces, ruleId)))) return { refused: true } as const;
         // #329: one game, one active schedule (household-wide, as schedules are): a schedule for a fixture game that one
         // already records (or will) answers with that one, marked `alreadyScheduled`, and creates nothing. #347: per
         // airing: an active schedule of the game whose airing overlaps this one (a Test's next day is its own).
@@ -1562,7 +1562,7 @@ async function tick(): Promise<void> {
 
         // #377: a rule's booking of a game now postponed or cancelled goes first: never started at the old time, nor
         // holding back a recording it clashes with
-        try { recordingRules.checkOffGames(); } catch (err) { console.warn('[Recordings] Called-off games not checked:', (err as Error).message); }
+        try { recordingRules.checkOffGames(now, { tick: true }); } catch (err) { console.warn('[Recordings] Called-off games not checked:', (err as Error).message); }
 
         const due = scheduledDb.findDueToStart(now);
         // #12 (D-42): who wins each clash, once per tick (only when something is due).

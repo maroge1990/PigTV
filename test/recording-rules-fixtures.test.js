@@ -98,14 +98,16 @@ test('the fixtures unreachable: a game read before the outage is still recorded,
     assert.deepEqual(starts(r.id), [NOW + 60 * H]);
 });
 
-test('a game that is moved: its booking goes when the guide has no new listing, and the game is booked once it has', async () => {
+test('a game that is moved: with no new listing its booking goes in the last hour before it, and the game is booked once there is one', async () => {
     const r = every();
     fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
     events = [listing('AFL: Collingwood v Carlton', NOW + 30 * H)];
     await rules.evaluate({ now: NOW, fresh: true });
     fixture(AFL, NOW + 50 * H, 'Collingwood', 'Carlton');
     await rules.evaluate({ now: NOW, fresh: true });
-    assert.deepEqual(starts(r.id), [], 'the guide has not moved it yet');
+    assert.deepEqual(starts(r.id), [NOW + 30 * H], 'the guide has not moved it yet');
+    await rules.evaluate({ now: NOW + 29.5 * H, fresh: true });
+    assert.deepEqual(starts(r.id), [], 'nor by now');
     events = [listing('AFL: Collingwood v Carlton', NOW + 50 * H)];
     await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(starts(r.id), [NOW + 50 * H], 'booked again, there');
@@ -393,7 +395,7 @@ test('a game given another date: its old slot goes, the new one is booked; not f
         assert.deepEqual(booked(r.id).map(s => s.id), [first.id], `${why}: a time not settled`);
         seasonGame(1, moved, 'Collingwood', 'Carlton');
         await pass();
-        assert.deepEqual(booked(r.id), [], `${why}: the guide has the old time alone`);
+        assert.deepEqual(booked(r.id).map(s => s.id), [first.id], `${why}: the guide has the old time alone`);
         events.push(listing('AFL: Collingwood v Carlton', moved, { channel: 'two' }));
         await pass();
         assert.deepEqual(dayBookings(r), [[moved, AFL]], why);
@@ -422,7 +424,7 @@ test('a Test put back a day keeps the days its old listings still fit', async ()
     events = [0, 1, 2].map(day);
     await rules.evaluate({ now: NOW, fresh: true });
     at(T + 24 * H);
-    await rules.evaluate({ now: NOW, fresh: true });
+    await rules.evaluate({ now: T - H / 2, fresh: true });
     assert.deepEqual(starts(r.id), [T + 24 * H, T + 48 * H]);
 });
 
@@ -800,10 +802,10 @@ test('a new date the collector cannot vouch for is not gone by', async () => {
     await rules.evaluate({ now: NOW, fresh: true });
     const far = NOW + 7 * 24 * H;
     fixture(AFL, far, 'Collingwood', 'Carlton'); // further ahead than it reads often, so it cannot tell a real time from a stand-in
-    await rules.evaluate({ now: NOW, fresh: true });
+    await rules.evaluate({ now: T - H / 2, fresh: true });
     assert.deepEqual(starts(r.id), [T]);
     seasonGame(1, far, 'Collingwood', 'Carlton'); // the season says it is one
-    await rules.evaluate({ now: NOW, fresh: true });
+    await rules.evaluate({ now: T - H / 2, fresh: true });
     assert.deepEqual(starts(r.id), []);
 });
 
@@ -882,7 +884,7 @@ test('a one-day match booked on its second session is not taken for a moved one'
     for (let i = 0; i < 2; i++) await rules.evaluate({ now: NOW, fresh: true });
     assert.equal(booked(r.id).length, 1);
     at(T + 48 * H);
-    await rules.evaluate({ now: NOW, fresh: true });
+    await rules.evaluate({ now: T + 3.5 * H, fresh: true });
     assert.deepEqual(booked(r.id), [], 'one that is');
 });
 
@@ -894,10 +896,137 @@ test('a moved booking stays while its rule\'s guide cannot be read', async () =>
     guide.eventsFor = async () => { throw new Error('the list was not made'); };
     try {
         fixture(AFL, T + 5 * H, 'Collingwood', 'Carlton');
-        await rules.evaluate({ now: NOW, fresh: true });
+        await rules.evaluate({ now: T - H / 2, fresh: true });
         assert.deepEqual(starts(r.id), [T]);
     } finally { guide.eventsFor = read; }
     events = [listing('AFL: Collingwood v Carlton', T + 5 * H)];
     await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(starts(r.id), [T + 5 * H]);
+});
+
+// Codex on 4.4.0, round 5
+const both = 'AFL: Collingwood v Carlton', at = (h, more) => fixture(AFL, T + h * H, 'Collingwood', 'Carlton', more);
+const row = (id) => sqlite.getDb().prepare('SELECT * FROM scheduled_recordings WHERE id = ?').get(id);
+const pass = (now = NOW) => rules.evaluate({ now, fresh: true });
+
+test('A: a start ESPN gets wrong for a while costs a game nothing: its booking stays, the same one', async () => {
+    for (const [what, make] of everyKind) {
+        clean(); at(0);
+        const r = make();
+        events = [listing(both, T)];
+        await pass();
+        const [first] = booked(r.id);
+        for (const h of [30, 0, 30]) { at(h); await pass(); assert.deepEqual(booked(r.id).map(s => s.id), [first.id], `${what}: ${h} h`); }
+        await pass(T - 1.1 * H);
+        at(0); await pass(T - H / 2);
+        assert.deepEqual(booked(r.id).map(s => s.id), [first.id], `${what}: right again by its last hour`);
+        at(30); await pass(T - H / 2);
+        assert.deepEqual(booked(r.id), [], `${what}: still elsewhere then`);
+    }
+});
+
+test('A: the last look trusts only a guide that is settled: not one being read, one that failed, nor one replaced meanwhile', async () => {
+    const d = sqlite.getDb(), guide = load('services/sportsEvents.mts').stubs, read = guide.eventsFor;
+    const status = (type, s) => d.prepare('INSERT OR REPLACE INTO sync_status (source_id, type, last_sync, status) VALUES (?, ?, 1, ?)').run(source.id, type, s);
+    try {
+        at(0);
+        const r = every(), last = () => pass(T - H / 2);
+        events = [listing(both, T)];
+        await pass(); at(30);
+        for (const [type, s] of [['epg', 'syncing'], ['epg', 'error'], ['epg', 'held'], ['all', 'syncing']]) {
+            status(type, s); await last(); assert.deepEqual(starts(r.id), [T], `${type}: ${s}`);
+            status(type, 'success');
+        }
+        let gen = 1;
+        guide.eventsFor = async () => { d.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, ?)').run(source.id, gen++); return { events }; };
+        await last();
+        assert.deepEqual(starts(r.id), [T], 'a new guide landed during the pass');
+        guide.eventsFor = read;
+        await last();
+        assert.deepEqual(starts(r.id), []);
+    } finally { guide.eventsFor = read; d.exec('DELETE FROM sync_status; DELETE FROM epg_state'); }
+});
+
+const touches = { chosen: (s) => load('db/recordingsDb.mts').scheduled.choose(s.id, NOW), changed: (s) => engine.editScheduled(s.id, { post: 30 }) };
+test('B: a booking a viewer chose or changed stays when the new listing is on another channel, and the rule books that too', async () => {
+    for (const [what, make] of everyKind) for (const [how, by] of Object.entries(touches)) {
+        clean(); at(0);
+        const r = make();
+        events = [listing(both, T)];
+        await pass();
+        const [mine] = booked(r.id);
+        by(mine); at(5);
+        events = [listing(both, T + 5 * H, { channel: 'two' })];
+        for (let i = 0; i < 2; i++) await pass();
+        assert.deepEqual(dayBookings(r), [[T + 5 * H, AFL]], `${what}: ${how}`);
+        assert.deepEqual([row(mine.id).status, row(mine.id).program_start, row(mine.id).rule_id], ['scheduled', T, null], `${what}: ${how}: the viewer's`);
+        await pass(T - H / 2);
+        assert.equal(row(mine.id).status, 'scheduled');
+    }
+});
+
+test('B: a choice made while the pass is about to replace the booking holds', async () => {
+    at(0);
+    const r = every();
+    events = [listing(both, T)];
+    await pass();
+    const [mine] = booked(r.id);
+    touches.changed(mine);
+    const made = await engine.scheduleFromProgram({ sourceId: source.id, channelItemId: 'pos_2', channelName: 'Two', title: both, programStart: T + 5 * H, programEnd: T + 8 * H, gameId: AFL, ruleId: r.id, replaces: mine.id, listedAs: 'two' });
+    assert.equal(made.refused, true);
+    assert.equal(row(mine.id).status, 'scheduled');
+});
+
+test('B: a rule books its game\'s new time though the booking it relied on is another rule\'s that is off', async () => {
+    at(0);
+    const a = every(), b = oneGame(AFL);
+    events = [listing(both, T)];
+    await pass();
+    assert.deepEqual([booked(a.id).length, booked(b.id).length], [1, 0]);
+    rules.update(a.id, { enabled: false });
+    at(5); events = [listing(both, T + 5 * H)];
+    await pass();
+    assert.deepEqual(starts(b.id), [T + 5 * H]);
+});
+
+test('D: a day\'s second game that was put back does not leave its old listing to be recorded', async () => {
+    fixture(id(1), T, 'New York Yankees', 'Boston Red Sox', { league: 'MLB' });
+    for (const h of [4, 10]) fixture(id(2), T + h * H, 'New York Yankees', 'Boston Red Sox', { league: 'MLB' });
+    const r = every('MLB');
+    events = [0, 4].map(h => listing('MLB: New York Yankees v Boston Red Sox', T + h * H, { league: 'MLB' }));
+    await pass();
+    assert.deepEqual(starts(r.id), [T]);
+});
+
+test('E: an end the guide has moved since does not make a booking over by its game\'s start one of it', async () => {
+    for (const status of ['scheduled', 'recording']) for (const [what, make] of everyKind) {
+        clean(); at(0);
+        const r = make();
+        events = [listing(both, T, { hours: 2 })];
+        await pass();
+        const [first] = booked(r.id);
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET status = ?, program_end_original = program_end, program_end = ? WHERE id = ?').run(status, T + 2.5 * H, first.id);
+        at(2);
+        events.push(listing(both, T + 2 * H, { channel: 'two' }));
+        for (let i = 0; i < 2; i++) await pass(status === 'recording' ? T + H : NOW);
+        assert.deepEqual(dayBookings(r), [[T + 2 * H, AFL]], `${what}: ${status}`);
+    }
+});
+
+test('F: a missed recording the viewer deleted does not keep its game\'s new date from being booked; a repeat stays out', async () => {
+    for (const [what, make] of everyKind) for (const status of ['missed', 'failed']) {
+        clean(); at(0);
+        const r = make();
+        events = [listing(both, T)];
+        await pass();
+        const [first] = booked(r.id);
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET status = ? WHERE id = ?').run(status, first.id);
+        await engine.cancelScheduled(first.id);
+        events.push(listing(both, T + 3 * H, { channel: 'two' }));
+        await pass(T + H / 2);
+        assert.deepEqual(booked(r.id), [], `${what}, ${status}: the same date`);
+        at(30); events.push(listing(both, T + 30 * H));
+        await pass(T + H);
+        assert.deepEqual(dayBookings(r), [[T + 30 * H, AFL]], `${what}, ${status}`);
+    }
 });
