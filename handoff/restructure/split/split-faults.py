@@ -15,15 +15,15 @@ FAULTS = [
      {p: "PlayerTuningSportUITests/testAPlayFromSportTunesOnTheGame" for p in ("tvos", "iphone", "ipad")}, "PlayerTuningCardTests"),
     ("player-ui-row", "local", A + "PlayerUI/PlayerButtons.swift",
      "static let rowOrder: [PlayerButton] = [.playPause, .autoSkip,", "static let rowOrder: [PlayerButton] = [.autoSkip, .playPause,",
-     {"tvos": "PlayerButtonsUITests/testSkipBreakAndGoToLiveJoinTheRow"}, "PlayerButtonsTests"),
+     {"tvos": "PlayerButtonsUITests/testSkipBreakAndGoToLiveJoinTheRow"}, "PlayerButtonsTests/testABreakStartingSelectsSkipBreak"),
     ("player-ui-bar", "local, touch", A + "PlayerUI/PlayerButtons.swift",
-     "        case .startOver: return startOver\n", "        case .startOver: return \"Go to live\"\n", {}, "PlayerButtonsTests"),
+     "        case .startOver: return startOver\n", "        case .startOver: return \"Go to live\"\n", {}, "PlayerButtonsTests/testTheProgressBarsButtonsSayWhatTheyDo"),
     ("search-core-count", "local", A + "SearchCore/LibrarySearch.swift",
      "case .teams: teams.count\n", "case .teams: 0\n", {}, "LibrarySearchTests"),
     ("search-ui-pill", "local", A + "SearchUI/SearchTab.swift",
      '{ "\\(filter.title) · \\(count)" }', "{ filter.title }",
      {"tvos": "SearchTabUITests/testTypingShowsCountedPillsAndTeamsShowsOnlyTeams", "ipad": "IPadSearchUITests/testTypingShowsTheFivePillsWithCountsAndNoJumpTo"},
-     "LibrarySearchTests"),
+     None),
     ("guide-in-settings", "cross Guide→Settings→Guide", A + "GuideUI/GuideCategories.swift",
      '.accessibilityValue(category.hidden ? "Off" : "On")', '.accessibilityValue("On")',
      {"tvos": "GuideCategoriesUITests/testEditCategoriesHidesOneAndTheGuideFollows"}, None),
@@ -61,7 +61,7 @@ def choose(root):
             bad += not ok
             if p in ui:
                 print("%s\t%s\t%s\t%d of %d suites\t%s" % ("CHOSEN" if ok else "NOT CHOSEN", name, p, len(r[p]["run"]), len(ti.platform_suites(p, suites, excluded)), ui[p]))
-        u = not unit or os.path.exists(os.path.join(root, "PigTVTests", unit + ".swift"))
+        u = not unit or os.path.exists(os.path.join(root, "PigTVTests", unit.split("/")[0] + ".swift"))
         bad += n != 1 or not u
         if n != 1 or not u:
             print("BAD\t%s\t%d places\t%s" % (name, n, "" if u else "no " + unit))
@@ -110,7 +110,7 @@ def report(device, clean, planted):
     for name, kind, f, old, new, ui, unit in FAULTS:
         if device not in ui and ui:
             continue
-        for want in ([ui[device]] if device in ui else []) + ([unit + "/"] if unit else []):
+        for want in ([ui[device]] if device in ui else []) + ([unit if "/" in unit else unit + "/"] if unit else []):
             hit = [t for t in b if (t == want if not want.endswith("/") else t.startswith(want)) and b[t][0] == "Failed" and a.get(t, ("",))[0] == "Passed"]
             seen = {t: (a.get(t, ("absent",))[0], b.get(t, ("absent",))[0]) for t in ([want] if not want.endswith("/") else [])}
             print("%s\t%s\t%s\t%s" % ("CAUGHT" if hit else "MISSED", name, want, "; ".join("%s: %s" % (t, (b[t][1] or [""])[0]) for t in hit[:3]) or seen))
