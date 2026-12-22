@@ -333,13 +333,14 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   guide, links and recordings. The backup's next sync reads it as a backup (fresh links), then as a primary, its rows on no
   list and unnumbered (`PRIMARY_SQL`), and one transaction (`arrived`) then sets the roles, shows the carried channels, hides every
   other, and moves numbers, favourites, guide matches, series rules and pending recordings. The old one leaves the library after
-  the new one's guide. A list with none of the matched channels is refused and tried again for 30 days (`takingOver: waiting`,
+  the new one's guide. A provider disabled or edited while it is read does not take over from that list. A list with none of the matched channels is refused and tried again for 30 days (`takingOver: waiting`,
   then `failed`). A provider that was the primary before (its own `hidden_channels` record, or the `was_primary` mark of one
   that hid nothing) keeps its own choice instead, so
   moving back restores it; for 30 days no group counts as new and the record of channels not listed is kept (`hiddenChannels.restore`). Links cover shown channels only; sport groups are marked again by hand. Matched
   channels not listed at that import, and a star whose place is taken, wait in `lineup_left` (30 days) for a later one, which
-  only adds. A recording under way keeps its channel and goes on with the new one if its
-  feed ends (`recording_moves`). Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
+  only adds. So does a series rule whose channel is hidden there, for as long as it is: a rule sees no hidden channel. One booking
+  is left of an airing booked on both (`sameAiring`). A recording under way keeps its channel, and goes on with the new one if its
+  feed ends (`recording_moves`), or with the old one while the new list lacks it. Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
   or to come stands in while the channel's own guide id has none (`epgMapping.effectiveTvgId`); one the admin sets or clears
   ends that. The one in use is also written to `epg_mappings` for a version put back (`epgMapping.mirror`; `epg_own` is without them).
   The old primary always stays, as a backup. **Deleting** a provider moves nothing: with the primary gone, the one taking over, else the first backup,
