@@ -74,6 +74,7 @@ before(async () => {
     add.run('dc', NOW + 1 * H, NOW + 2 * H, 'Doctor Foster', null, null, null, 0);
     add.run('hid', NOW + 1 * H, NOW + 2 * H, 'Doctor Who: Hidden', null, null, null, 0);
     add.run('espn', NOW - 10 * M, NOW + 2 * H, 'NBA: Lakers v Celtics', JSON.stringify(['Basketball']), null, null, 0);
+    add.run('espn', NOW + 5 * H, NOW + 7 * H, 'NBA: Cavaliers v 36ers', JSON.stringify(['Basketball']), 8, null, 0); // no fixture has it
     add.run('pct', NOW + 1 * H, NOW + 2 * H, 'Top 100% Hits', null, null, null, 0);
     add.run('pct', NOW + 3 * H, NOW + 4 * H, '?! Quiz', null, null, null, 0);
     const { LIVE_HOURS } = load('services/sportsClassify.mts');
@@ -86,6 +87,11 @@ before(async () => {
         { id: '9', displayName: 'Adelaide 36ers', shortDisplayName: '36ers', name: '36ers' }
     ]), NOW);
     load('services/sportPagePrefs.mts').setFollows(owner.id, { sports: [{ sport: 'Basketball', leagues: ['NBA'], teams: ['Boston Celtics'] }] });
+
+    const side = (id, name) => ({ id, name, aliases: [name, name.split(' ').pop()], logo: null });
+    load('services/sportsDashboard.mts').store().ingest([{ id: 'espn:basketball/nba:1', league: 'NBA', start: NOW - 5 * M, end: null, title: 'Los Angeles Lakers v Boston Celtics',
+        session: null, circuit: null, format: null, competitors: [side('13', 'Los Angeles Lakers'), side('2', 'Boston Celtics')],
+        snapshot: { state: 'live', progress: {}, scores: null, situation: null } }], NOW - 1000);
 
     const recDb = load('db/recordingsDb.mts');
     recDb.initSchema();
@@ -152,6 +158,12 @@ test('#57: programmes on now or later, soonest first, by title or subtitle word 
     const ch = now.channel;
     for (const key of ['id', 'sourceId', 'name', 'logo', 'category', 'tvgId', 'stableId', 'number', 'quality']) assert.ok(key in ch, key);
     assert.ok(!('programmes' in ch));
+});
+
+test('#458: a game no official fixture has is among the programmes only, never the games', async () => {
+    const body = await search('cavaliers');
+    assert.deepEqual(body.programmes.map(p => p.title), ['NBA: Cavaliers v 36ers']);
+    assert.deepEqual(body.events, []);
 });
 
 test('#57: a live game\'s airing is live; events, teams (followed first) and recordings match by title', async () => {

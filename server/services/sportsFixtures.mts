@@ -175,6 +175,11 @@ function categoryLeagues(db: Db = getDb()) {
 function ruleLeagues(db: Db, now = Date.now()) {
     const out = new Set<string>();
     try {
+        // #458: "Record every game" goes by the fixtures, so its league is read though nobody follows it
+        for (const { match } of db.prepare<[], { match: string }>(`SELECT match FROM recording_rules WHERE kind = 'sport' AND enabled = 1`).all()) {
+            const league = sportsClassify.canonicalLeague(match) || sportsClassify.teamFollow(match)?.league;
+            if (league) out.add(league);
+        }
         const rows = db.prepare<[], { game_id: string | null; game_league: string }>(`SELECT * FROM recording_rules WHERE kind = 'game' AND enabled = 1
             AND (game_league IS NOT NULL OR (postponed_at IS NOT NULL AND game_id LIKE 'espn:cricket/%'))`).all();
         if (!rows.length) return out;
