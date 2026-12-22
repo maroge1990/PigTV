@@ -7,7 +7,7 @@
  * which contains the login) is read only by the resolver, through streamUrlData():
  * nothing here returns it to a route.
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 
 const { getDb } = sqlite;
 
@@ -24,7 +24,7 @@ function realTvgId(entry: any) {
 /** The rows a source has, keyed by stream id -> overlay_tvg_id (for keeping the last overlay). */
 function overlayOf(sourceId: number) {
     const map = new Map();
-    const rows = getDb().prepare('SELECT stream_id, overlay_tvg_id FROM backup_channels WHERE source_id = ? AND overlay_tvg_id IS NOT NULL').all(sourceId);
+    const rows = getDb().prepare<unknown[], { stream_id: string; overlay_tvg_id: string }>('SELECT stream_id, overlay_tvg_id FROM backup_channels WHERE source_id = ? AND overlay_tvg_id IS NOT NULL').all(sourceId);
     for (const r of rows) map.set(r.stream_id, r.overlay_tvg_id);
     return map;
 }
@@ -52,7 +52,7 @@ function removeFor(sourceId: number) {
 }
 
 function count(sourceId: number) {
-    return getDb().prepare('SELECT COUNT(*) AS c FROM backup_channels WHERE source_id = ?').get(sourceId).c;
+    return getDb().prepare<unknown[], { c: number }>('SELECT COUNT(*) AS c FROM backup_channels WHERE source_id = ?').get(sourceId)!.c;
 }
 
 /** For the admin manual pick: never url_data. */

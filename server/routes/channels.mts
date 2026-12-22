@@ -1,7 +1,7 @@
 import express from 'express';
 import type { Response } from 'express';
-import auth from '../auth.js';
-import sqlite from '../db/sqlite.js';
+import { requireAdmin } from '../auth.mts';
+import * as sqlite from '../db/sqlite.mts';
 import libraryRev from '../services/libraryRev.js';
 import syncService from '../services/syncService.js';
 import { refreshChannelNumbers } from '../services/channelNumbers.mts';
@@ -11,7 +11,6 @@ import type { Db } from '../db/types.mts';
 const router = express.Router();
 const { getDb } = sqlite;
 const { bumpLibraryRev } = libraryRev;
-const { requireAdmin } = auth;
 
 /** One thing to hide or show, as the web sends it (unchecked: a list may hold anything). */
 interface Item { sourceId: number | string; itemType: string; itemId: string }

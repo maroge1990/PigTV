@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
 const vm = require('node:vm');
+const { pathToFileURL } = require('node:url');
 
 // Restructure plan 3.3 (R2-H2): every data, work, cache and secret root comes from server/appRoot.js, never from a
 // module counting its own folder's steps up from __dirname. Before this, moving a module to another depth would have
@@ -25,9 +26,11 @@ const MOVED = 'moved-depth'; // the folder the copies go under: no root may end 
 after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
 
 let preparing = false;
+let loads = 0;
 
 /** Compiles server/<rel> as if it lived at server/moved-depth/a/b/<name>, requiring from its real place. */
 function loadMoved(rel) {
+    if (rel.endsWith('.mts')) return loadMovedModule(rel);
     const real = path.join(sandbox, 'server', rel);
     const moved = path.join(sandbox, 'server', MOVED, 'a', 'b', path.basename(rel));
     preparing = true; // the copy itself is not a data path
@@ -45,6 +48,24 @@ function loadMoved(rel) {
     return m.exports;
 }
 
+/**
+ * The same for a TypeScript module: it is loaded from the moved copy itself (so import.meta is the new place), with its
+ * relative imports, and the one allowed late require, pointed at the real one.
+ */
+function loadMovedModule(rel) {
+    const real = path.join(sandbox, 'server', rel);
+    const moved = path.join(sandbox, 'server', MOVED, 'a', 'b', `${path.basename(rel, '.mts')}-${++loads}.mts`); // a new name each time: a module is loaded once
+    preparing = true;
+    try {
+        fs.mkdirSync(path.dirname(moved), { recursive: true });
+        fs.writeFileSync(moved, fs.readFileSync(real, 'utf8')
+            .replace(/(\bfrom\s+|^import\s+)'(\.[^']+)'/gm, (_, lead, spec) => `${lead}'${pathToFileURL(path.resolve(path.dirname(real), spec))}'`)
+            .replace('createRequire(import.meta.url)', `createRequire('${pathToFileURL(real)}')`));
+    } finally { preparing = false; }
+    const loaded = require(moved);
+    return loaded.default ?? loaded;
+}
+
 /** Every path the fs calls below were given while fn ran. */
 function pathsTouched(fn) {
     const names = ['existsSync', 'mkdirSync', 'readFileSync', 'writeFileSync', 'appendFileSync', 'openSync', 'renameSync'];
@@ -56,7 +77,7 @@ function pathsTouched(fn) {
 }
 
 function assertNotUnderMoved(seen) {
-    const stray = seen.filter(p => p.includes(`${path.sep}${MOVED}${path.sep}`) && !p.endsWith('.js'));
+    const stray = seen.filter(p => p.includes(`${path.sep}${MOVED}${path.sep}`) && !/\.(js|mts)$/.test(p));
     assert.deepEqual(stray, [], 'a data path followed the module to its new depth');
 }
 
@@ -87,37 +108,37 @@ test('every root resolves to exactly the string it did before (recordings.work_d
     assert.equal(require('../server/db/sqlite').databasePath(), root.DB_FILE);
 });
 
-test('the database stays at data/content.db when db/sqlite.js moves', () => {
+test('the database stays at data/content.db when db/sqlite.mts moves', () => {
     let sqlite;
-    const seen = pathsTouched(() => { sqlite = loadMoved('db/sqlite.js'); });
+    const seen = pathsTouched(() => { sqlite = loadMoved('db/sqlite.mts'); });
     assert.equal(sqlite.databasePath(), path.join(DATA, 'content.db'));
     assertNotUnderMoved(seen);
 });
 
 test('db.js keeps data/ when it moves', () => {
-    const seen = pathsTouched(() => loadMoved('db.js'));
+    const seen = pathsTouched(() => loadMoved('db.mts'));
     assert.ok(seen.includes(DATA), 'db.js ensures data/ exists');
     assertNotUnderMoved(seen);
 });
 
-test('the installation signing key stays data/auth-secret when authSecret.js moves', () => {
+test('the installation signing key stays data/auth-secret when authSecret.mts moves', () => {
     const saved = process.env.JWT_SECRET;
     delete process.env.JWT_SECRET;
     try {
         let secret;
-        const seen = pathsTouched(() => { secret = loadMoved('authSecret.js'); });
+        const seen = pathsTouched(() => { secret = loadMoved('authSecret.mts'); });
         assert.equal(fs.readFileSync(path.join(DATA, 'auth-secret'), 'utf8').trim(), secret);
         assertNotUnderMoved(seen);
         // JWT_SECRET still wins over the file.
         process.env.JWT_SECRET = 'explicit-private-key-for-test-only-12345';
-        assert.equal(loadMoved('authSecret.js'), 'explicit-private-key-for-test-only-12345');
+        assert.equal(loadMoved('authSecret.mts'), 'explicit-private-key-for-test-only-12345');
     } finally {
         if (saved === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = saved;
     }
 });
 
-test('the crash log stays data/crashes.jsonl when crashLog.js moves', () => {
-    const crashLog = loadMoved('services/crashLog.js');
+test('the crash log stays data/crashes.jsonl when crashLog.mts moves', () => {
+    const crashLog = loadMoved('services/crashLog.mts');
     const seen = pathsTouched(() => crashLog.read());
     assert.ok(seen.includes(path.join(DATA, 'crashes.jsonl')), 'reads data/crashes.jsonl');
     assertNotUnderMoved(seen);

@@ -24,7 +24,7 @@
  * normalised match scores 1. Only EPG channels with programmes in the next
  * 24 hours are offered: mapping to one without would not fix anything.
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import channelIdsApi from './channelIds.js';
 import { bumpLibraryRev } from './libraryRev.mts';
 import { VISIBLE_SQL, CHANNEL_KEY_SQL } from './channelNumbers.mts';
@@ -40,7 +40,7 @@ interface Prepared { norm: string; tokens: Set<string>; grams: Map<string, numbe
 /** An EPG channel, prepared. */
 interface EpgChannel extends Prepared { tvgId: string; name: string }
 /** A playlist row, as rowTvgId reads it. */
-interface TvgRow { tvg_id?: string | null; data?: string | null; stable_id?: string | null; item_id: string }
+export interface TvgRow { tvg_id?: string | null; data?: string | null; stable_id?: string | null; item_id: string }
 interface PlanEntry { sourceId: number; id: string; name: string; tvgId: string; epgName: string; score: number }
 
 let cache: Map<string, string> | null = null; // Map "sourceId:channelKey" -> tvgId
@@ -48,7 +48,7 @@ let cache: Map<string, string> | null = null; // Map "sourceId:channelKey" -> tv
 function overrides() {
     if (cache) return cache;
     const map = new Map();
-    for (const r of getDb().prepare('SELECT source_id, channel_key, tvg_id FROM epg_mappings').all()) {
+    for (const r of getDb().prepare<unknown[], { source_id: number; channel_key: string; tvg_id: string }>('SELECT source_id, channel_key, tvg_id FROM epg_mappings').all()) {
         map.set(`${r.source_id}:${r.channel_key}`, r.tvg_id);
     }
     cache = map;
@@ -155,7 +155,7 @@ function channelsWithProgrammes(now = Date.now()) {
 
 /** The EPG's channel list (one row per EPG channel id), prepared for scoring. */
 function epgChannels(withProgrammes: Set<unknown> | null): EpgChannel[] {
-    const rows = getDb().prepare(`
+    const rows = getDb().prepare<unknown[], { item_id: string; name: string | null }>(`
         SELECT item_id, name FROM playlist_items WHERE type = 'epg_channel' ORDER BY source_id, rowid
     `).all();
     const seen = new Set();
@@ -241,7 +241,7 @@ function tokenIndex(pool: EpgChannel[]) {
  * in the next 24 hours, each with its best candidates.
  */
 function unmatched({ now = Date.now(), limit = 500, search = '' } = {}) {
-    const rows = getDb().prepare(`
+    const rows = getDb().prepare<unknown[], { source_id: number; item_id: string; stable_id: string | null; name: string; category_id: string | null; tvg_id: string | null; channel_key: string }>(`
         SELECT p.source_id, p.item_id, p.stable_id, p.name, p.category_id, p.tvg_id, ${CHANNEL_KEY_SQL} AS channel_key
         FROM playlist_items p
         WHERE ${VISIBLE_SQL}
@@ -318,7 +318,7 @@ function listMappings() {
 function setMapping(sourceId: number, channelId: string, tvgId: string | null | undefined) {
     const db = getDb();
     const stripped = bareChannelId(channelId);
-    const row = db.prepare(`
+    const row = db.prepare<unknown[], { channel_key: string }>(`
         SELECT COALESCE(stable_id, item_id) AS channel_key FROM playlist_items
         WHERE source_id = ? AND type = 'live' AND item_id = ? LIMIT 1
     `).get(sourceId, stripped);

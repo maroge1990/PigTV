@@ -1,17 +1,17 @@
 import express from 'express';
 const router = express.Router();
-import dbApi from '../db.js';
-import type { Source, SourceStore } from '../services/providerFields.mts';
-import sqlite from '../db/sqlite.js';
+import * as dbApi from '../db.mts';
+import type { Source } from '../services/providerFields.mts';
+import * as sqlite from '../db/sqlite.mts';
 import syncService from '../services/syncService.mts';
 import * as m3uParser from '../services/m3uParser.mts';
-import auth from '../auth.js';
+import * as auth from '../auth.mts';
 import { bumpLibraryRev } from '../services/libraryRev.mts';
 import { NUMBER_JOIN } from '../services/channelNumbers.mts';
 import sportCategories from '../services/sportCategories.js';
 import * as providerFields from '../services/providerFields.mts';
-import providerAccounts from '../services/providerAccounts.js';
-import redactApi from '../redact.js';
+import * as providerAccounts from '../services/providerAccounts.mts';
+import * as redactApi from '../redact.mts';
 import * as sourceTest from '../services/sourceTest.mts';
 import * as backupChannels from '../services/backupChannels.mts';
 import * as importFilters from '../services/importFilters.mts';
@@ -21,7 +21,7 @@ import * as rawChannels from '../services/rawChannels.mts';
 import * as channelLinks from '../services/channelLinks.mts';
 import { createRequire } from 'node:module';
 
-const { sources } = dbApi as unknown as { sources: SourceStore };
+const { sources } = dbApi;
 const { getDb } = sqlite;
 const { requireAuth, requireAdmin } = auth;
 const { stripUrls } = redactApi;
@@ -96,7 +96,7 @@ router.get('/providers', requireAdmin, async (req, res) => {
 // Get single source
 router.get('/:id', requireAdmin, async (req, res) => {
     try {
-        const source = await sources.getById(req.params.id);
+        const source = await sources.getById(req.params.id as string);
         if (!source) {
             return res.status(404).json({ error: 'Source not found' });
         }
@@ -136,7 +136,7 @@ router.get('/:id/catalogue', async (req, res) => {
         }
         if (type !== 'live') return res.status(400).json({ error: 'type must be live' });
 
-        const sourceId = parseInt(req.params.id, 10);
+        const sourceId = parseInt(req.params.id as string, 10);
         const source = Number.isInteger(sourceId) ? await sources.getById(sourceId) : null;
         if (!source) return res.status(404).json({ error: 'Source not found' });
 
@@ -183,13 +183,13 @@ router.get('/:id/catalogue', async (req, res) => {
  * Takes effect at the next sync. A group with a favourite or a scheduled recording's channel is refused.
  */
 router.get('/:id/import-exclusions', requireAdmin, async (req, res) => {
-    const sourceId = parseInt(req.params.id, 10);
+    const sourceId = parseInt(req.params.id as string, 10);
     if (!Number.isInteger(sourceId) || !(await sources.getById(sourceId))) return res.status(404).json({ error: 'Source not found' });
     res.json({ groups: await importFilters.overview(sourceId) });
 });
 
 router.put('/:id/import-exclusions', requireAdmin, async (req, res) => {
-    const sourceId = parseInt(req.params.id, 10);
+    const sourceId = parseInt(req.params.id as string, 10);
     if (!Number.isInteger(sourceId) || !(await sources.getById(sourceId))) return res.status(404).json({ error: 'Source not found' });
     if (!Array.isArray(req.body?.categoryIds)) return res.status(400).json({ error: 'categoryIds must be a list' });
     const filters = importFilters;
@@ -270,7 +270,7 @@ const inOrder = (providers: Source[]) => [...providers].sort((a, b) =>
  */
 router.get('/:id/promotion-preview', requireAdmin, async (req, res) => {
     try {
-        const target = await sources.getById(req.params.id);
+        const target = await sources.getById(req.params.id as string);
         if (!target || target.type === 'epg') return res.status(404).json({ error: 'Provider not found' });
         if (target.role !== 'backup') return res.status(400).json({ error: 'This provider is already the primary' });
         const promotion = providerPromotion;
@@ -329,7 +329,7 @@ router.put('/order', async (req, res) => {
 // Update source
 router.put('/:id', async (req, res) => {
     try {
-        const existing = await sources.getById(req.params.id);
+        const existing = await sources.getById(req.params.id as string);
         if (!existing) {
             return res.status(404).json({ error: 'Source not found' });
         }
@@ -352,8 +352,8 @@ router.put('/:id', async (req, res) => {
         // backup's sync is a big one.
         const keys = Object.keys(req.body || {});
         const settingsOnly = keys.length > 0 && keys.every(k => k === 'priority');
-        if (!settingsOnly) syncService.syncSource(parseInt(req.params.id)).catch(console.error);
-        res.json(sourceSummary(updated));
+        if (!settingsOnly) syncService.syncSource(parseInt(req.params.id as string)).catch(console.error);
+        res.json(sourceSummary(updated!));
     } catch (err) {
         console.error('Error updating source:', err);
         res.status(500).json({ error: 'Failed to update source' });
@@ -426,7 +426,7 @@ router.post('/:id/toggle', async (req, res) => {
         // If enabled, trigger sync (which bumps the guide version on its own);
         // disabling drops its channels from the guide right away, so bump here.
         if (updated.enabled) {
-            syncService.syncSource(parseInt(req.params.id)).catch(console.error);
+            syncService.syncSource(parseInt(req.params.id as string)).catch(console.error);
         } else {
             bumpLibraryRev();
         }
@@ -451,7 +451,7 @@ router.post('/:id/toggle', async (req, res) => {
  */
 router.get('/:id/backup-channels', async (req, res) => {
     try {
-        const source = await sources.getById(req.params.id);
+        const source = await sources.getById(req.params.id as string);
         if (!source || source.type === 'epg') return res.status(404).json({ error: 'Provider not found' });
         res.json(backupChannels.search(source.id, req.query.search as string, req.query.limit as unknown as number));
     } catch (err) {
@@ -462,7 +462,7 @@ router.get('/:id/backup-channels', async (req, res) => {
 
 router.get('/:id/account', async (req, res) => {
     try {
-        const source = await sources.getById(req.params.id);
+        const source = await sources.getById(req.params.id as string);
         if (!source || source.type === 'epg') return res.status(404).json({ error: 'Provider not found' });
         res.json(providerAccounts.describe(source));
     } catch (err) {
@@ -473,7 +473,7 @@ router.get('/:id/account', async (req, res) => {
 
 router.post('/:id/account/check', async (req, res) => {
     try {
-        const source = await sources.getById(req.params.id);
+        const source = await sources.getById(req.params.id as string);
         if (!source || source.type === 'epg') return res.status(404).json({ error: 'Provider not found' });
         await providerAccounts.refresh(source.id);
         res.json(providerAccounts.describe(source));
@@ -520,11 +520,11 @@ router.post('/test', async (req, res) => {
 // Test source connection
 router.post('/:id/test', async (req, res) => {
     try {
-        const source = await sources.getById(req.params.id);
+        const source = await sources.getById(req.params.id as string);
         if (!source) {
             return res.status(404).json({ error: 'Source not found' });
         }
-        const result = await sourceTest.testSource(source);
+        const result = await sourceTest.testSource(source as Parameters<typeof sourceTest.testSource>[0]);
         if (!result.success && result.error) console.warn(`[Sources] Test of ${source.name} failed: ${result.error}`);
         res.json(result);
     } catch (err) {

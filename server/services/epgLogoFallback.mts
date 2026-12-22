@@ -2,7 +2,7 @@
  * The EPG's channel icons as a logo fallback, moved out of routes/library.mts so a service (sportsEvents.js) can use it
  * without loading the Library router and everything behind it. routes/library.mts re-exports fillMissingLogos.
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 
 const { getDb } = sqlite;
 
@@ -19,7 +19,7 @@ function getEpgIconIndex() {
     if (epgIconIndex && Date.now() - epgIconIndex.builtAt < EPG_ICON_TTL_MS) return epgIconIndex;
     const byId = new Map();
     const byName = new Map();
-    const rows = getDb().prepare(`
+    const rows = getDb().prepare<unknown[], { item_id: string; name: string | null; stream_icon: string }>(`
         SELECT item_id, name, stream_icon FROM playlist_items
         WHERE type = 'epg_channel' AND stream_icon IS NOT NULL AND stream_icon <> ''
         ORDER BY source_id, rowid

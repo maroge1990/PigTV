@@ -70,6 +70,14 @@ function deviceToken(deviceId) {
 const tvToken = () => deviceToken('apple-tv');
 const ipadToken = () => deviceToken('ipad');
 
+// The channel `pos_<n>` of the household's playlist, at `url`.
+let source;
+function putChannel(n, url) {
+    sqlite.getDb().prepare(`INSERT OR IGNORE INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
+        VALUES (?, ?, ?, 'live', ?, 'Sport', ?, ?, ?)`).run(`${source.id}:pos_${n}`, source.id, `pos_${n}`, `Channel ${n}`, n, `s${n}`, url);
+    return { sourceId: source.id, channelId: `pos_${n}` };
+}
+
 const CAPS = { segmentedDelivery: true };
 async function resolve(token, n = 1) {
     const url = `http://provider.invalid/live/u/p/${n}.ts`;
@@ -77,7 +85,7 @@ async function resolve(token, n = 1) {
     const response = await fetch(`${base}/api/playback/resolve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ url, capabilities: CAPS })
+        body: JSON.stringify({ ...putChannel(n, url), capabilities: CAPS })
     });
     return { status: response.status, body: await response.json() };
 }
@@ -91,6 +99,7 @@ const quietly = async (fn) => {
 
 before(async () => {
     await db.users.create({ username: 'owner', role: 'admin' });
+    source = await db.sources.create({ type: 'm3u', name: 'Household', url: 'http://provider.invalid/list.m3u' });
     const app = express();
     app.use(express.json());
     app.use('/api/playback', load('routes/playback'));
@@ -209,7 +218,7 @@ test('a direct play (no session at all) leaves no lease behind', async () => {
     const raw = { streams: [{ codec_type: 'video', codec_name: 'h264', width: 1280, height: 720 }, { codec_type: 'audio', codec_name: 'aac', profile: 'LC', channels: 2 }], format: { format_name: 'hls' } };
     probeCache.set(`${url}|${db.getUserAgent(current) || ''}|${Object.keys(merged).filter(k => merged[k]).sort().join(',')}`, { result: analyzeProbeResult(raw, url, merged), timestamp: Date.now() });
     const response = await fetch(`${base}/api/playback/resolve`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tvToken()}` }, body: JSON.stringify({ url })
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tvToken()}` }, body: JSON.stringify(putChannel(9, url))
     });
     assert.equal((await response.json()).strategy, 'direct');
     assert.equal(coordinator.listLeases().length, 0);

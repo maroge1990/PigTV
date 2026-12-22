@@ -16,7 +16,7 @@
  * always changes epg_state itself, so it can't be missed even if a bump call
  * site is ever forgotten.
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import { createRequire } from 'node:module';
 
 const { getDb } = sqlite;
@@ -47,7 +47,7 @@ function bumpLibraryRev() {
 
 function currentGuideVersion() {
     const db = getDb();
-    const rev = db.prepare(`SELECT value FROM meta WHERE key = 'library_rev'`).get()?.value || '0';
+    const rev = db.prepare<unknown[], { value: string }>(`SELECT value FROM meta WHERE key = 'library_rev'`).get()?.value || '0';
     const gens = db.prepare(`SELECT source_id, active_gen FROM epg_state ORDER BY source_id`).all()
         .map((r: any) => `${r.source_id}:${r.active_gen}`).join(',');
     // The build is part of the version (0140): a deploy can change how rows are

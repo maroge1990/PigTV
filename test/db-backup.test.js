@@ -92,7 +92,7 @@ test('#273 C-3: the nightly check skips while a sync runs, and a failing busy() 
 });
 
 test('the server opens the database through the pre-migration copy and records its build', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../server/db/sqlite.js'), 'utf8');
+    const src = fs.readFileSync(path.join(__dirname, '../server/db/sqlite.mts'), 'utf8');
     const open = src.slice(src.indexOf('function getDb()'), src.indexOf('function databasePath'));
     assert.ok(open.indexOf('beforeMigrations(') > -1 && open.indexOf('beforeMigrations(') < open.indexOf('initSchema()'),
         'the copy is taken before the schema runs');

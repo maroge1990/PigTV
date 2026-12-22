@@ -13,7 +13,7 @@ const { startServer, stopServer } = require('./helpers/server');
 
 const SECRET = 'hunter2secret';
 const LEAKY = `could not open http://viewer:${SECRET}@provider.invalid/live/viewer/${SECRET}/441360.ts?token=${SECRET}`;
-const MODULE = path.join(__dirname, '../server/services/crashLog.js');
+const MODULE = path.join(__dirname, '../server/services/crashLog.mts');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-crash-'));
 
 function run(code, env = {}) {

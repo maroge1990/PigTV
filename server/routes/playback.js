@@ -67,7 +67,7 @@ const providerRouting = require('../services/providerRouting');
 /**
  * POST /api/playback/resolve
  *
- * Body: { sourceId, channelId }  or  { url }
+ * Body: { sourceId, channelId, stableId? }: a play names a channel of the playlist, never an address (1136)
  *       capabilities: { hevc, av1, ac3, eac3, flac, heaac, hls, fmp4 }
  *       upscale: boolean
  *
@@ -85,12 +85,12 @@ router.post('/resolve', requireToken, async (req, res) => {
     // or left untried), and the candidate that sent it: only then is its health row the channel-wide 'placeholder'.
     let requestedVerdict = null;
     try {
-        const { sourceId, url: directUrl, capabilities, upscale, force, audioEncode, stableId } = req.body || {};
+        const { sourceId, capabilities, upscale, force, audioEncode, stableId } = req.body || {};
         let { channelId } = req.body || {};
         // Codex r8 (#377): a channel named with its identity (stableId, optional and additive) plays the channel that has
         // that identity in the server's lineup now (a reorder recycles bare M3U position ids; the client's list may be
         // stale), and is not available when it has gone. Without stableId (the Apple apps) the bare id, unchanged.
-        if (!directUrl && stableId && sourceId !== undefined && channelId !== undefined) {
+        if (stableId && sourceId !== undefined && channelId !== undefined) {
             const current = require('../db/sqlite').favorites.currentItemId(parseInt(sourceId), stableId);
             if (!current) {
                 return res.status(404).json({ error: 'This channel is not available. It is no longer in your channel list.', code: 'channel-identity-gone' });
@@ -99,19 +99,14 @@ router.post('/resolve', requireToken, async (req, res) => {
             channelId = current;
         }
 
-        let url = directUrl;
+        if (sourceId === undefined || channelId === undefined) {
+            return res.status(400).json({ error: 'Provide sourceId and channelId' });
+        }
         // 0174: a channel play has an ordered list of providers to try (primary,
         // sibling, backups).
-        let routing = null;
-        if (!url) {
-            if (sourceId === undefined || channelId === undefined) {
-                return res.status(400).json({ error: 'Provide either url, or sourceId and channelId' });
-            }
-            routing = await providerRouting.plan(parseInt(sourceId), channelId);
-            requestedIdentity = { sourceId: parseInt(sourceId), key: routing.primaryKey, stableId: routing.primaryStableId || null, name: routing.channelName || null };
-            url = routing.candidates[0].url;
-        }
-        if (url && !isStreamUrl(url)) {
+        let routing = await providerRouting.plan(parseInt(sourceId), channelId);
+        requestedIdentity = { sourceId: parseInt(sourceId), key: routing.primaryKey, stableId: routing.primaryStableId || null, name: routing.channelName || null };
+        if (routing.candidates[0].url && !isStreamUrl(routing.candidates[0].url)) {
             return res.status(400).json({ error: NOT_A_STREAM_URL });
         }
 
@@ -133,9 +128,8 @@ router.post('/resolve', requireToken, async (req, res) => {
         const owner = coordinator.ownerKey(req.user);
         const generation = bumpOwnerGeneration(owner);
 
-        // Whose connection this play takes (0173): the candidate's provider. A bare
-        // url names none (null), which counts in the primary's pool.
-        const candidates = routing ? routing.candidates : [{ providerId: null, url }];
+        // Whose connection this play takes (0173): the candidate's provider.
+        const candidates = routing.candidates;
         // 0174: with somewhere to fail over to, the whole resolve has a deadline
         // (the Apple client gives up at 35 s). With one candidate, as before.
         const failoverPossible = candidates.length > 1;
@@ -153,9 +147,9 @@ router.post('/resolve', requireToken, async (req, res) => {
         // One channel's walk (#348: the requested channel, then perhaps another channel of the same live game): its
         // routing plan, the channel it names (`ref`, for the shared ingest), its deadline and its name for the log.
         const walkOf = (plan, ref, walkDeadlineAt, label) => {
-            const list = plan ? plan.candidates : [{ providerId: null, url }];
+            const list = plan.candidates;
             return { routing: plan, ref, candidates: list, deadlineAt: walkDeadlineAt, label,
-                showProvider: !!plan && (plan.backupsConfigured || list.length > 1) };
+                showProvider: (plan.backupsConfigured || list.length > 1) };
         };
         const requested = walkOf(routing, live ? { sourceId: parseInt(sourceId), channelId } : null, deadlineAt,
             eventChannel || (routing && routing.channelName) || null);
@@ -173,8 +167,6 @@ router.post('/resolve', requireToken, async (req, res) => {
                 upscale: upscale === true,
                 audioEncode: audioEncode === true,
                 owner,
-                // A channel is live TV; a bare url could be anything, so leave it
-                // on the longer seekable-session timeout.
                 live,
                 providerId: candidate.providerId,
                 // R11: the connection lease taken when this candidate was admitted.

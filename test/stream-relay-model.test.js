@@ -558,8 +558,8 @@ test('0907: renewal off: the same sequences, invariants held, and no renewal-onl
     if (process.env.PIGTV_MODEL_TRACE_OUT) fs.writeFileSync(process.env.PIGTV_MODEL_TRACE_OUT, JSON.stringify(traces, null, 1));
 });
 
-test('0924 (D-81): renewal is on by default (server/db.js) with no setting stored; the 0907 test above turns it off itself', async () => {
-    const text = fs.readFileSync(path.join(sandbox, 'server/db.js'), 'utf8');
+test('0924 (D-81): renewal is on by default (server/db.mts) with no setting stored; the 0907 test above turns it off itself', async () => {
+    const text = fs.readFileSync(path.join(sandbox, 'server/db.mts'), 'utf8');
     assert.match(text, /ingestReconnectRenewal: true,/);
     assert.equal((await db.settings.get()).ingestReconnectRenewal, true);
     assert.equal(db.getDefaultSettings().ingestReconnectRenewal, true);

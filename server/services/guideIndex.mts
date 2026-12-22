@@ -14,7 +14,7 @@
  * text for name and id, which is UTF-8 byte order). An index holding anything else is marked not `comparable`, and the
  * route pages by cursor in SQL as before.
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import { currentGuideVersion, currentLineupRev } from './libraryRev.mts';
 import { VISIBLE_SQL } from './channelNumbers.mts';
 
@@ -43,7 +43,7 @@ function current() {
     let version;
     try { version = `${currentGuideVersion()}|${currentLineupRev()}`; } catch { return null; }
     if (cache && cache.db === db && cache.version === version) return cache;
-    const rows = db.prepare(`
+    const rows = db.prepare<unknown[], Row>(`
         SELECT p.id, p.name, p.category_id AS category, p.source_id AS source, ${GUIDE_SORT_KEY} AS sk
         FROM playlist_items p
         WHERE ${VISIBLE_SQL}

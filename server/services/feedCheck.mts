@@ -16,7 +16,7 @@ import os from 'os';
 import path from 'path';
 import streamApi from 'stream';
 import streamPromises from 'stream/promises';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import { providerFetch } from './providerFetch.mts';
 
 const { Readable } = streamApi;
@@ -28,7 +28,7 @@ const metaKey = (sourceId: number | string, kind: string) => `feed:${sourceId}:$
 
 function stored(sourceId: number | string, kind: string) {
     try {
-        const row = getDb().prepare('SELECT value FROM meta WHERE key = ?').get(metaKey(sourceId, kind));
+        const row = getDb().prepare<unknown[], { value: string }>('SELECT value FROM meta WHERE key = ?').get(metaKey(sourceId, kind));
         return row ? JSON.parse(row.value) : null;
     } catch { return null; }
 }

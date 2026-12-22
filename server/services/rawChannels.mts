@@ -14,12 +14,12 @@
  * A failed fetch is logged (redacted, never a URL or login) and never fails a sync: the previous
  * rows stay. Rows are replaced in one transaction.
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 
 const SUMMARY_TTL_MS = 3600e3;
 const stats = { summaries: 0 }; // tests: how many times the summary was asked for
 let summaryCache: { at: number; rows: any[] } | null = null; // #129: { at, rows } of archiveSummary
-import redactApi from '../redact.js';
+import * as redactApi from '../redact.mts';
 import { XtreamApi } from './xtreamApi.mts';
 import { createRequire } from 'node:module';
 
@@ -71,13 +71,13 @@ function removeFor(sourceId: number) {
 }
 
 function count(sourceId: number) {
-    return getDb().prepare('SELECT COUNT(*) AS c FROM provider_raw_channels WHERE source_id = ?').get(sourceId).c;
+    return getDb().prepare<unknown[], { c: number }>('SELECT COUNT(*) AS c FROM provider_raw_channels WHERE source_id = ?').get(sourceId)!.c;
 }
 
 /** Map(stream id -> { name, epg, category }) of one source. */
 function loadMap(sourceId: number) {
     const map = new Map();
-    for (const r of getDb().prepare('SELECT stream_id, name, epg_channel_id, category_name FROM provider_raw_channels WHERE source_id = ?').all(sourceId)) {
+    for (const r of getDb().prepare<unknown[], { stream_id: string | number; name: string; epg_channel_id: string | null; category_name: string | null }>('SELECT stream_id, name, epg_channel_id, category_name FROM provider_raw_channels WHERE source_id = ?').all(sourceId)) {
         map.set(String(r.stream_id), { name: r.name, epg: r.epg_channel_id, category: r.category_name });
     }
     return map;

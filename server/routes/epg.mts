@@ -17,7 +17,7 @@
  */
 import express from 'express';
 const router = express.Router();
-import auth from '../auth.js';
+import * as auth from '../auth.mts';
 import * as epgMapping from '../services/epgMapping.mts';
 
 const { requireAuth, requireAdmin } = auth;

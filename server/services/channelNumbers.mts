@@ -20,7 +20,7 @@
  * whose sources are fresh does not sync on startup).
 
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import libraryRev from './libraryRev.js';
 import type { Db } from '../db/types.mts';
 

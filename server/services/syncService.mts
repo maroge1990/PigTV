@@ -1,14 +1,14 @@
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import type { Db } from '../db/types.mts';
 import { stripBadgeSuffix } from './textCleanup.mts';
 import { bumpLibraryRev, bumpLineupRev } from './libraryRev.mts';
 import { refreshChannelNumbers } from './channelNumbers.mts';
 import { stableChannelId, providerStreamId, summarise } from './stableIds.mts';
-import dbApi from '../db.js';
-import type { Source, SourceStore } from './providerFields.mts'; // For source config and settings
+import * as dbApi from '../db.mts';
+import type { Source } from './providerFields.mts'; // For source config and settings
 import * as xtreamApi from './xtreamApi.mts';
-import redactApi from '../redact.js'; // #315: logged error texts carry no host or port
-import providerLabels from '../providerLabel.js';
+import * as redactApi from '../redact.mts'; // #315: logged error texts carry no host or port
+import * as providerLabels from '../providerLabel.mts';
 import * as m3uParser from './m3uParser.mts';
 import * as backupChannels from './backupChannels.mts';
 import * as hiddenChannels from './hiddenChannels.mts';
@@ -23,7 +23,7 @@ import { createRequire } from 'node:module';
 
 const { getDb } = sqlite;
 const { settings } = dbApi;
-const sources = dbApi.sources as unknown as SourceStore;
+const sources = dbApi.sources;
 const { stripUrls } = redactApi;
 const { providerLabel } = providerLabels;
 
@@ -61,7 +61,7 @@ const RELINK_OWED_KEY = 'relink_owed';
 interface RelinkOwed { seq: number; all: number; ids: Record<string, number> }
 function readRelinkOwed(): RelinkOwed {
     try {
-        const row = getDb().prepare('SELECT value FROM meta WHERE key = ?').get(RELINK_OWED_KEY);
+        const row = getDb().prepare<unknown[], { value: string }>('SELECT value FROM meta WHERE key = ?').get(RELINK_OWED_KEY);
         const v = row ? JSON.parse(row.value) : null;
         return v && typeof v === 'object' ? { seq: Number(v.seq) || 0, all: Number(v.all) || 0, ids: v.ids && typeof v.ids === 'object' ? v.ids : {} } : { seq: 0, all: 0, ids: {} };
     } catch { return { seq: 0, all: 0, ids: {} }; }
@@ -411,7 +411,7 @@ class SyncService {
     /** The guide and playlist parsers and the provider's API, asked for at each use; a test puts its own here. */
     _parseGuide(file: string, url: string, contentType?: string) { return epgParser.parseFileStreaming(file, url, contentType); }
     _parsePlaylist(file: string) { return m3uParser.parseFileStreaming(file); }
-    _xtream(source: Source) { return xtreamApi.createFromSource(source as Required<Source>); }
+    _xtream(source: Source) { return xtreamApi.createFromSource(source as { url: string; username: string; password: string }); }
 
     /** The linker, asked for at each relink; a test puts its own here (a TypeScript module's exports can't be replaced). */
     _links() { return channelLinks; }
@@ -1114,7 +1114,7 @@ class SyncService {
         const { blocked } = importFilters.applicable(sourceId, excluded);
         if (blocked.length === 0) return syncedIds;
         const keep = new Set(syncedIds);
-        const rows = getDb().prepare(`SELECT id FROM playlist_items WHERE source_id = ? AND type = 'live' AND category_id = ?`);
+        const rows = getDb().prepare<unknown[], { id: number }>(`SELECT id FROM playlist_items WHERE source_id = ? AND type = 'live' AND category_id = ?`);
         for (const b of blocked) for (const r of rows.all(sourceId, b.id)) keep.add(r.id);
         return keep;
     }

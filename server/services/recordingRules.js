@@ -76,18 +76,110 @@ const OFF = ['cancelled', 'postponed'];
 const gameStateOf = (gameId) => { try { return require('./sportsDashboard').store().latest(gameId)?.data?.state ?? null; } catch (e) { return null; } };
 
 /** Codex round 2 on 1.4.3 (medium): a postponed or cancelled game's pending schedules made by its rule are cancelled. */
-async function cancelOffGame(rule) {
+function cancelOffGame(rule) {
     const pending = db().prepare(`SELECT id FROM scheduled_recordings WHERE rule_id = ? AND status IN ('scheduled', 'waiting')
         AND COALESCE(cancelling, 0) = 0`).all(rule.id);
-    if (!pending.length) return;
-    const engine = require('./recordingEngine');
-    for (const s of pending) {
-        try { await engine.cancelScheduled(s.id); } catch (err) { console.warn(`[Rules] Rule #${rule.id}: schedule #${s.id} not cancelled: ${err.message}`); continue; }
-        db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ? AND status = 'cancelled'`).run(s.id);
-        db().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ? AND NOT EXISTS (SELECT 1 FROM scheduled_recordings WHERE id = ? AND rule_id IS NOT NULL)').run(s.id, s.id);
+    for (const s of pending) require('./recordingEngine').cancelOffBooking(s.id, rule.id);
+}
+
+/**
+ * #377: what the collector last said of the rules' games, acted on as soon as it says one is off (sportsDashboard's store)
+ * and by the recorder's tick before it starts what is due (evaluate() runs only every 15 minutes):
+ *   - a one-game rule notes its game's postponement (notePostponed), and a rule lets go of a recording that had begun
+ *     when its game was postponed (releasePostponed);
+ *   - every booking a rule made (a one-game or a team rule) that has not started and whose game is postponed or
+ *     cancelled is cancelled. Never a viewer's own booking, one a rule only found, or a recording under way.
+ * -> how many it cancelled
+ */
+function checkOffGames(now = Date.now()) {
+    restorePostponed();
+    for (const rule of db().prepare("SELECT * FROM recording_rules WHERE enabled = 1 AND kind IN ('game', 'team')").all()) {
+        if (rule.kind === 'game') notePostponed(rule, now);
+        releasePostponed(rule, now);
     }
-    db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(rule.id);
-    console.log(`[Rules] Rule #${rule.id} ("${rule.match}"): its game is off; ${pending.length} upcoming schedule(s) cancelled`);
+    const pending = db().prepare(`SELECT s.id, s.rule_id, s.sport_game_id FROM scheduled_recordings s
+        JOIN schedule_rule_made m ON m.schedule_id = s.id AND m.rule_id = s.rule_id
+        WHERE s.status IN ('scheduled', 'waiting') AND COALESCE(s.cancelling, 0) = 0 AND s.sport_game_id IS NOT NULL`).all();
+    return pending.filter(s => OFF.includes(gameStateOf(s.sport_game_id)) && require('./recordingEngine').cancelOffBooking(s.id, s.rule_id)).length;
+}
+
+/** #377: a schedule a rule made, whose game is off now: never started (recordingEngine.startStillWanted). */
+function offBooking(s) {
+    return Boolean(s.rule_id && s.sport_game_id && OFF.includes(gameStateOf(s.sport_game_id))
+        && db().prepare('SELECT 1 FROM schedule_rule_made WHERE schedule_id = ? AND rule_id = ?').get(s.id, s.rule_id));
+}
+
+/**
+ * #377: a 'game' rule's postponed_at follows what the collector last said of its game: set when first seen postponed,
+ * cleared once the game is on again (or cancelled). A game the collector no longer holds, or whose state it cannot tell,
+ * leaves it: the old date's row is pruned about a week on, the new date's may come months later.
+ */
+function notePostponed(rule, now) {
+    const state = gameStateOf(rule.game_id);
+    const at = state === 'postponed' ? rule.postponed_at ?? now : state === null || state === 'unknown' ? rule.postponed_at ?? null : null;
+    // already noted: only what is still missing is added (the league, or the copy a rollback needs; Codex's fix check)
+    const kept = at === null || Boolean(db().prepare('SELECT 1 FROM postponed_rules WHERE game_id = ?').get(rule.game_id));
+    if (at === (rule.postponed_at ?? null) && (at === null || rule.game_league) && kept) return;
+    // (Codex round 2, high) its league too: a rule made from the catalogue has none of its own, and once that row is pruned
+    // nothing else may ask for the league the new date will appear in (sportsFixtures.ruleLeagues)
+    let league = rule.game_league ?? null;
+    if (at !== null && !league) { try { league = require('./sportsDashboard').store().game(rule.game_id)?.league ?? null; } catch (e) { league = null; } }
+    if (at === (rule.postponed_at ?? null) && league === (rule.game_league ?? null) && kept) return;
+    db().transaction(() => {
+        db().prepare('UPDATE recording_rules SET postponed_at = ?, game_league = ? WHERE id = ?').run(at, league, rule.id);
+        if (at === null) forgetPostponed(rule.game_id);
+        else db().prepare('INSERT OR REPLACE INTO postponed_rules (game_id, data) VALUES (?, ?)').run(rule.game_id, JSON.stringify({ ...rule, postponed_at: at, game_league: league }));
+    })();
+    rule.postponed_at = at;
+    rule.game_league = league;
+}
+
+const forgetPostponed = (gameId) => { if (gameId) db().prepare('DELETE FROM postponed_rules WHERE game_id = ?').run(gameId); };
+
+/** A rule this build removes, with its copy, in one transaction: a copy left alone reads as an older build's doing. */
+const dropRule = (rule) => db().transaction(() => {
+    forgetPostponed(rule.game_id);
+    db().prepare('DELETE FROM recording_rules WHERE id = ?').run(rule.id);
+})();
+
+/**
+ * #377 (Codex round 2, high): a postponed game's rule that an older build deleted while it ran (a rollback) is put back,
+ * once, when this build runs again. This build drops the copy whenever it removes the rule itself, so what is missing
+ * was dropped by the older one: as spent, or by a viewer there (then it comes back, to be removed again: a recording too
+ * many rather than one lost).
+ */
+let restoredFor = null; // the database handle it was done for
+function restorePostponed() {
+    if (restoredFor === db()) return;
+    restoredFor = db();
+    for (const kept of db().prepare('SELECT * FROM postponed_rules').all()) {
+        try {
+            if (db().prepare("SELECT 1 FROM recording_rules WHERE kind = 'game' AND game_id = ?").get(kept.game_id)) continue;
+            const known = new Set(db().prepare('PRAGMA table_info(recording_rules)').all().map(c => c.name));
+            const { id, ...data } = JSON.parse(kept.data);
+            const cols = Object.keys(data).filter(c => known.has(c));
+            db().prepare(`INSERT INTO recording_rules (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map(c => data[c]));
+            console.log(`[Rules] "${data.match}": the rule of a postponed game, dropped by an older build, is back`);
+        } catch (err) { console.warn('[Rules] a postponed game\'s rule was not put back:', err.message); }
+    }
+}
+
+/**
+ * #377: a game postponed once its recording had begun (or run, or failed): that schedule recorded nothing of the game, so
+ * the rules' hits on it go, and the new date is booked afresh. So do the hits on a viewer's own pending booking (one they
+ * moved to another channel, or made: it stays at the old time, theirs) and on a row since deleted. A cancelled schedule's hit
+ * stays (a viewer said no to the game), as does a rule's own pending one (cancelOffBooking's).
+ */
+const RELEASE_BACK_MS = 14 * 24 * 3600 * 1000; // past the collector's own keeping of an old date
+function releasePostponed(rule, now) {
+    const hits = db().prepare(`SELECT h.identity, h.schedule_id FROM recording_rule_hits h LEFT JOIN scheduled_recordings s ON s.id = h.schedule_id
+        WHERE h.rule_id = ? AND h.identity LIKE 'game:%' AND h.schedule_id IS NOT NULL
+        AND (s.id IS NULL OR (s.status <> 'cancelled' AND (s.status NOT IN ('scheduled', 'waiting') OR s.rule_id IS NULL) AND s.program_end > ?))`).all(rule.id, now - RELEASE_BACK_MS);
+    for (const h of hits) {
+        if (gameStateOf(h.identity.slice(5)) !== 'postponed') continue;
+        db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND identity = ? AND schedule_id = ?').run(rule.id, h.identity, h.schedule_id);
+        console.log(`[Rules] Rule #${rule.id} ("${rule.match}"): a game was postponed after schedule #${h.schedule_id} began; its new date will be booked`);
+    }
 }
 
 /**
@@ -447,7 +539,7 @@ function remove(id) {
     db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'cancelled')`).run(rule.id);
     db().prepare('DELETE FROM schedule_rule_made WHERE rule_id = ? AND schedule_id NOT IN (SELECT id FROM scheduled_recordings WHERE rule_id = ?)').run(rule.id, rule.id);
     db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(rule.id);
-    db().prepare('DELETE FROM recording_rules WHERE id = ?').run(rule.id);
+    dropRule(rule);
     console.log(`[Rules] Rule #${rule.id} deleted; ${pending.length} upcoming schedule(s) cancelled`);
     return { cancelled: pending.length };
 }
@@ -602,6 +694,8 @@ async function pairGames(rule, candidates, priorHit) {
             await require('./recordingEngine').cancelScheduled(s.id).catch(() => {});
             db().prepare('UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ?').run(s.id);
             db().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(s.id);
+            // #377: made again below, or by a later pass should the game be called off before that
+            db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?').run(rule.id, s.id);
             declined.set(c, new Set([s.id]));
             continue;
         }
@@ -828,6 +922,7 @@ function evaluate({ now, fresh = false } = {}) {
     running = (async () => {
         const made = [];
         let rules = [];
+        try { restorePostponed(); } catch (e) { /* no table (a partial test db) */ }
         try { rules = db().prepare('SELECT * FROM recording_rules WHERE enabled = 1 ORDER BY id').all(); } catch (e) { return made; }
         // #234: a game rule is spent once its game is long over (or gone from the catalogue a week on): removed, its
         // recording kept (nothing pending is left by then). 1.4.3 item 19: a rule made from the team schedule, weeks
@@ -835,9 +930,10 @@ function evaluate({ now, fresh = false } = {}) {
         // from its making, which would drop it before the catalogue reaches its game).
         const catalog = new Map(require('./sportsDashboard').store().catalog().map(g => [g.id, g]));
         for (const r of rules.filter(x => x.kind === 'game')) {
+            notePostponed(r, now); // #377: before the check, so a postponed game's rule waits for its new date
             if (gameRuleSpent(r, catalog.get(r.game_id), now)) {
                 db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(r.id);
-                db().prepare('DELETE FROM recording_rules WHERE id = ?').run(r.id);
+                dropRule(r);
                 console.log(`[Rules] Rule #${r.id} (one game, "${r.match}") is spent: removed`);
             }
         }
@@ -849,11 +945,12 @@ function evaluate({ now, fresh = false } = {}) {
         const hit = (ruleId, identity, scheduleId) => hitStmt.run(ruleId, identity, scheduleId, Date.now());
         const priorHit = db().prepare('SELECT schedule_id FROM recording_rule_hits WHERE rule_id = ? AND identity = ?');
         for (const rule of rules) {
+            if (rule.kind === 'game' || rule.kind === 'team') releasePostponed(rule, now);
             // Codex round 2 on 1.4.3 (medium): the collector says the game is postponed or cancelled: what this rule
             // scheduled and has not started is cancelled (never a viewer's, never a recording under way), and left no
             // longer the rule's with its hits cleared, so a confirmed new slot is scheduled afresh once the game is on again
             if (rule.kind === 'game' && OFF.includes(gameStateOf(rule.game_id))) {
-                await cancelOffGame(rule);
+                cancelOffGame(rule);
                 continue;
             }
             let candidates = [];
@@ -877,6 +974,7 @@ function evaluate({ now, fresh = false } = {}) {
             const eligible = (c = null) => {
                 const live = db().prepare('SELECT enabled, created_by FROM recording_rules WHERE id = ?').get(rule.id);
                 if (!live || live.enabled !== 1 || (live.created_by ?? null) !== (rule.created_by ?? null)) return false;
+                if (c && c.gameId && calledOff(c.gameId)) return false; // #377: heard since this pass read the game
                 return !(c && rule.kind === 'team' && c.league && !teamLeagues(rule).includes(c.league));
             };
             if (!eligible()) continue;
@@ -894,6 +992,11 @@ function evaluate({ now, fresh = false } = {}) {
                 // stops a second schedule being made.
                 const existing = paired(c) ? events.get(c) || null : episodes.resolved.get(c) || null;
                 if (existing) {
+                    // #377: cancelled since this pass paired it, its game being off (cancelOffBooking): no hit, so the new date is booked
+                    if (c.gameId && existing.rule_id && existing.status !== 'cancelled') {
+                        const live = scheduledDb.getById(existing.id);
+                        if (!live || (live.status === 'cancelled' && !live.rule_id)) continue;
+                    }
                     // F4: a moved programme's pending schedule follows it (the viewer's cancel just holds).
                     // #329 (Codex round 1, high): only this rule's own schedule: one it found already set (a viewer's, or
                     // another rule's, by game or programme) is never changed by it.
@@ -943,6 +1046,8 @@ function evaluate({ now, fresh = false } = {}) {
                         createdBy: rule.created_by, exclude, gameId: c.gameId || null, guard: () => eligible(c), ruleId: rule.id
                     });
                     if (schedule.refused) continue;
+                    // #377: cancelled before this pass resumed, its game being off: no hit, so the new date is booked
+                    if (c.gameId && scheduledDb.getById(schedule.id)?.status === 'cancelled') continue;
                     // #329: the game already records on another schedule (a viewer's, or another rule's): that one is the
                     // hit, left as it is (adopting it would let this rule move or cancel someone else's pick).
                     if (schedule.alreadyScheduled) {
@@ -983,5 +1088,13 @@ function evaluateIfDue(now = Date.now()) {
 
 // #409: an account that stops following a sport or competition has its team rules' pending bookings there cancelled
 try { require('./sportPagePrefs').onStopped(followsStopped); } catch (e) { /* no follows here (a worker, a sandbox) */ }
+// #377: a game the collector says is postponed or cancelled is acted on then, not only at the recorder's next tick
+// (its booking cancelled then), and one on again is booked at once: its airing may start before the next 15-minute pass
+try {
+    require('./sportsDashboard').onOff(({ resumed } = {}) => {
+        checkOffGames();
+        if (resumed) evaluate({ fresh: true }).catch(err => console.warn('[Rules] a game on again was not looked at:', err.message));
+    });
+} catch (e) { /* no collector here (a sandbox) */ }
 
-module.exports = { followsStopped, teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+module.exports = { followsStopped, checkOffGames, offBooking, teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };

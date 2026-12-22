@@ -24,12 +24,11 @@
  * The manual pick searches a backup's channels with GET /api/sources/:id/backup-channels (0170).
  */
 import express from 'express';
-import auth from '../auth.js';
+import { requireAuth, requireAdmin } from '../auth.mts';
 import * as channelLinks from '../services/channelLinks.mts';
 import type { LinkStatus } from '../services/channelLinks.mts';
 
 const router = express.Router();
-const { requireAuth, requireAdmin } = auth;
 
 router.use(requireAuth, requireAdmin);
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });

@@ -83,7 +83,7 @@ test('a group with a favourite or a scheduled recording cannot be excluded', asy
 });
 
 test('the generic settings write cannot set the list (only the guarded route)', () => {
-    const route = fs.readFileSync(path.join(sandbox, 'server/routes/settings.js'), 'utf8');
+    const route = fs.readFileSync(path.join(sandbox, 'server/routes/settings.mts'), 'utf8');
     assert.match(route, /delete updates\.importExclusions/);
 });
 

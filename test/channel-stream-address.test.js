@@ -76,6 +76,13 @@ test('playback refuses an Xtream id that is not in the channel list (#209), with
     }
 });
 
+test('1141: an unlisted Xtream id that is not an id is refused, without building an address', async () => {
+    for (const id of ['1/2', '../2', '2?x=1', '2#', '%2e%2e', '1.2', '']) {
+        await assert.rejects(routing.streamUrlFor({ sourceId: XT, channelId: id, buildUnlistedXtream: true }), { status: 404 }, id);
+        if (id) await assert.rejects(engine.resolveStreamUrl(XT, `xtream_${XT}_${id}`), undefined, `recording: ${id}`);
+    }
+});
+
 test('recording still builds the address for an Xtream id a sync dropped from the list', async () => {
     assert.equal(streamIdOf(await engine.resolveStreamUrl(XT, '999')), '999.ts');
     assert.equal(streamIdOf(await routing.streamUrlFor({ sourceId: XT, channelId: '999', buildUnlistedXtream: true })), '999.ts');

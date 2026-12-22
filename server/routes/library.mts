@@ -15,8 +15,8 @@ import express from 'express';
 import type { Request } from 'express';
 import type { Db } from '../db/types.mts';
 const router = express.Router();
-import auth from '../auth.js';
-import sqlite from '../db/sqlite.js';
+import * as auth from '../auth.mts';
+import * as sqlite from '../db/sqlite.mts';
 import { currentGuideVersion } from '../services/libraryRev.mts';
 import logoCache from '../services/logoCache.js';
 import * as channelNumbers from '../services/channelNumbers.mts';
@@ -254,7 +254,7 @@ router.get('/channels', (req, res) => {
         if (search) { where.push("p.name LIKE ? ESCAPE '\\'"); params.push(likeAnywhere(search)); }
 
         const clause = where.join(' AND ');
-        const total = db.prepare(`SELECT COUNT(*) n FROM playlist_items p WHERE ${clause}`).get(...params).n;
+        const total = db.prepare<unknown[], { n: number }>(`SELECT COUNT(*) n FROM playlist_items p WHERE ${clause}`).get(...params)!.n;
 
         const rows = db.prepare(`
             SELECT p.item_id, p.source_id, p.name, p.stream_icon, p.category_id, p.sort_order, p.data, p.stable_id,
@@ -274,7 +274,7 @@ router.get('/channels', (req, res) => {
         // on the channel's identity so a favourite still lands after the provider
         // reorders the playlist - and so a channel cross-listed in two categories
         // shows as favourited in both, which is one channel and one star.
-        const favRows = db.prepare(`
+        const favRows = db.prepare<unknown[], { source_id: number; item_id: string; stable_id: string | null }>(`
             SELECT source_id, item_id, stable_id FROM favorites WHERE user_id = ? AND item_type = 'channel'
         `).all(String(req.user!.id));
         const favs = new Set();
@@ -497,7 +497,7 @@ router.get('/guide', (req, res) => {
         const tvgIds = [...new Set(channels.map((c: any) => c.tvgId).filter(Boolean))];
         if (tvgIds.length) {
             const ph = tvgIds.map(() => '?').join(',');
-            const progs = db.prepare(`
+            const progs = db.prepare<unknown[], { channel_id: string; [column: string]: any }>(`
                 SELECT channel_id, title, description, start_time, end_time, flags, data
                 FROM epg_live
                 WHERE channel_id IN (${ph}) AND start_time > ? AND end_time > ? AND start_time < ?

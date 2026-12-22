@@ -30,8 +30,8 @@
  *
  * Nothing here returns a stream URL or a login: `url_data` is never read.
  */
-import dbApi from '../db.js';
-import sqlite from '../db/sqlite.js';
+import * as dbApi from '../db.mts';
+import * as sqlite from '../db/sqlite.mts';
 import channelQuality from './channelQuality.js';
 import epgMapping from './epgMapping.js';
 import libraryRev from './libraryRev.js';

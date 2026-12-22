@@ -253,6 +253,14 @@ function initSchema() {
     for (const col of ['game_start INTEGER', 'game_league TEXT']) {
         try { db.exec(`ALTER TABLE recording_rules ADD COLUMN ${col}`); } catch (e) { /* already present */ }
     }
+    // #377: when a 'game' rule's game was first seen postponed (null: it is not): the rule waits for the new date
+    // (gameRuleLife.gameRuleSpent). Additive: an older build ignores it.
+    try {
+        db.exec('ALTER TABLE recording_rules ADD COLUMN postponed_at INTEGER');
+    } catch (e) { /* already present */ }
+    // #377 (Codex round 2): a copy of each postponed game's rule, which a build before 1147 deletes 36 h after the old
+    // date: put back once this build runs again (recordingRules.restorePostponed). Older builds ignore the table.
+    db.exec('CREATE TABLE IF NOT EXISTS postponed_rules (game_id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     // #12 (D-42): when someone chose this schedule over the ones it clashes with (null: never chosen).
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN chosen_at INTEGER');
@@ -410,13 +418,20 @@ const scheduled = {
         `).all(sinceMs);
     },
 
-    findByProgram(sourceId, channelItemId, programStart) {
+    /**
+     * The active schedule of the programme starting then on this channel, or null. The channel goes by its identity
+     * (`stableId`) when known, its list position only for a row that has none (as findCancellingFor): a provider that
+     * reorders its list gives one channel's old position to another, whose booking is not this one's.
+     */
+    findByProgram(sourceId, channelItemId, programStart, stableId = null) {
         const db = getDb();
         return row(db.prepare(`
             SELECT * FROM scheduled_recordings
-            WHERE source_id = ? AND channel_item_id = ? AND program_start = ?
+            WHERE source_id = ? AND program_start = ?
+              AND ${stableId ? '(channel_stable_id = ? OR (channel_stable_id IS NULL AND channel_item_id = ?))' : 'channel_item_id = ?'}
               AND status IN ('scheduled', 'recording', 'waiting') AND COALESCE(cancelling, 0) = 0
-        `).get(sourceId, channelItemId, programStart));
+            ORDER BY id LIMIT 1
+        `).get(sourceId, programStart, ...(stableId ? [stableId, channelItemId] : [channelItemId])));
     },
 
     /** #329: the active schedule of a fixture game (the oldest, should there ever be two), or null. */

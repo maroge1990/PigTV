@@ -2,11 +2,8 @@
  * Only network sources are ever opened.
  *
  * ffmpeg and ffprobe accept far more than a network URL as an input - file:,
- * concat:, pipe:, data:, subfile:, a bare path - and several routes pass a URL
- * from the request straight through to them (resolve's bare `url`, the session
- * route, /api/probe, /api/subtitle). Without this a caller could have the server
- * read its own files back as a "stream". Access is VPN-only today, which bounds
- * it; this makes it not depend on that.
+ * concat:, pipe:, data:, subfile:, a bare path - and a playlist can name any of
+ * them as a channel's address. No route takes an address from a request (1136).
  *
  * The allowed schemes are the network protocols a playlist can legitimately name
  * (an M3U may carry rtmp/rtsp/udp/srt channels, which ffmpeg plays). A

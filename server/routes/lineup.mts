@@ -15,14 +15,13 @@
  * (that channel gets a fresh number if it comes back).
  */
 import express from 'express';
-import auth from '../auth.js';
-import sqlite from '../db/sqlite.js';
+import { requireAuth, requireAdmin } from '../auth.mts';
+import * as sqlite from '../db/sqlite.mts';
 import libraryRev from '../services/libraryRev.js';
 import { CHANNEL_KEY_SQL, NUMBER_JOIN, VISIBLE_SQL, ensureChannelNumbers } from '../services/channelNumbers.mts';
 import type { Db } from '../db/types.mts';
 
 const router = express.Router();
-const { requireAuth, requireAdmin } = auth;
 const { getDb } = sqlite;
 const { bumpLibraryRev } = libraryRev;
 

@@ -9,12 +9,13 @@
  * Channel objects have the guide's channel-row shape (no `programmes`). Each list holds at most `limit`.
  * The route (routes/library.mts) supplies the guide's own row builder and decorations, so the shapes cannot drift.
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import { foldText, personKey } from './textFold.mts';
 import channelQuality from './channelQuality.js';
 import * as channelNumbers from './channelNumbers.mts';
 import { currentGuideVersion } from './libraryRev.mts';
 import * as epgMapping from './epgMapping.mts';
+import type { TvgRow } from './epgMapping.mts';
 import * as programmeSearch from './programmeSearch.mts';
 import * as programmeFields from './programmeFields.mts';
 import { createRequire } from 'node:module';
@@ -56,7 +57,7 @@ let channelCache: { version: string; list: Entry[]; byTvg: Map<string, Entry[]> 
 function visibleChannels() {
     const version = currentGuideVersion();
     if (channelCache && channelCache.version === version) return channelCache;
-    const rows = getDb().prepare(`
+    const rows = getDb().prepare<unknown[], TvgRow & { source_id: number; channel_key: string }>(`
         SELECT p.item_id, p.source_id, p.name, p.stream_icon, p.category_id, p.sort_order, p.data, p.stable_id, p.tvg_id, p.id,
                ${channelNumbers.CHANNEL_KEY_SQL} AS channel_key, n.number AS channel_number
         FROM playlist_items p
@@ -88,7 +89,7 @@ function visibleChannels() {
 function teamsFor(q: string, userId: number, limit: number) {
     const match = matcher(q);
     let rows = [];
-    try { rows = getDb().prepare('SELECT league, data FROM sport_fixture_teams ORDER BY league').all(); } catch (e) { return []; }
+    try { rows = getDb().prepare<unknown[], { league: string; data: string }>('SELECT league, data FROM sport_fixture_teams ORDER BY league').all(); } catch (e) { return []; }
     const catalog = lazyRequire('./sportCatalog');
     let followed = new Map(); // sport -> Set of personKey
     try {

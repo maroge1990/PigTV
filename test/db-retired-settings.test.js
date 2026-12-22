@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 // 0285: settings left behind by removed features (12 on the live server, 27 Oct) are never saved
 // again. (The start-up delete of stored ones went with D-57: every database still opened has had it.)
@@ -51,9 +52,10 @@ test('shared ingest defaults on and a stored false survives a settings reload', 
     assert.equal(db.getDefaultSettings().sharedIngestEnabled, true);
     assert.equal((await db.settings.get()).sharedIngestEnabled, true);
     await quiet(() => db.settings.update({ sharedIngestEnabled: false }));
-    delete require.cache[require.resolve(path.join(sandbox, 'server', 'db'))];
-    const reloaded = require(path.join(sandbox, 'server', 'db'));
-    assert.equal((await reloaded.settings.get()).sharedIngestEnabled, false);
+    // Another process on the same data, as the next start is: nothing it answers comes from this one's memory.
+    const read = `require(${JSON.stringify(path.join(sandbox, 'server', 'db'))}).settings.get().then(s => { process.stderr.write('stored:' + s.sharedIngestEnabled); process.exit(0); })`;
+    const next = spawnSync(process.execPath, ['-e', read], { cwd: sandbox, encoding: 'utf8' });
+    assert.match(next.stderr, /stored:false$/);
 });
 
 // D-81 (0924, Codex): renewal's new default reaches a database with no stored value only (a new one, or one first

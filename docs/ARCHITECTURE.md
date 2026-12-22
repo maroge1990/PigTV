@@ -51,7 +51,7 @@ never require a router. Sport may reach the core through the recording engine, n
   every 6 h, after a sync), recording scheduler and rules (every 15 min and after each EPG sync), recordings folder health
   (startup and every 15 min), sport events rebuild (worker thread, every 5-minute bucket and after sync/follow changes),
   ESPN fixtures (every 30 min and after a sync), nightly database backup, the idle and stall sweeps of live sessions.
-- **Database backups** (`services/dbBackup.js`, #43): `data/backups/content-<stamp>-<reason>.db.gz` (pre-migration copies
+- **Database backups** (`services/dbBackup.mts`, #43): `data/backups/content-<stamp>-<reason>.db.gz` (pre-migration copies
   stay plain `.db`; a snapshot is written once, fsynced with its folder before pruning, never rewritten); the newest 3 pre-migration + 7 daily + 4 weekly kept (regular files only); the
   nightly copy waits while a viewer's play or a recording is active, at most 6 h after it fell due (newest backup + 1 day,
   so a restart keeps the deadline). `status()` (memory only) feeds Status's `backupState`.
@@ -219,19 +219,19 @@ not the bytes.
 
 ## Log lines and provider addresses
 
-The container log names a provider by its name, never by its address (#307). `redact()` (`server/redact.js`) masks a login
+The container log names a provider by its name, never by its address (#307). `redact()` (`server/redact.mts`) masks a login
 wherever an address is printed or returned; `stripUrls(text, known)` goes further for a log line: every URL, every bare IPv4
 address and the host (with port) of each `known` address are replaced (#315). ffmpeg's command line, its stderr lines and the
 tails a stalled or timed-out session prints, the proxy's lines (it knows no provider, so they name no address at all), a failed
 sync's log line and stored error, and error texts that can quote an address all go through it.
 
-**Crashes** (#44, `services/crashLog.js`): `index.js` installs the `uncaughtException`/`unhandledRejection` handlers first.
+**Crashes** (#44, `services/crashLog.mts`): `index.js` installs the `uncaughtException`/`unhandledRejection` handlers first.
 Each writes one record to `data/crashes.jsonl` (sync, capped at 50, message and frames through `stripUrls()` and
 `secretMask.js` (best effort; message cut at 300), counts of
 active plays and recordings only), logs one line and exits 1; the container restarts it. A corrupt or missing file reads
 as its valid lines. Status carries `crashes` (`last24h`, `lastAt`, `lastName`, `lastKind`; never the message).
 
-**Server errors** (`services/serverErrors.js`): the Express error handler logs one line of allow-listed fields (name,
+**Server errors** (`services/serverErrors.mts`): the Express error handler logs one line of allow-listed fields (name,
 type, status, code, route pattern), never the error itself: a JSON body that did not parse rides on it.
 
 ## Status page and channel health
@@ -270,12 +270,13 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   into `test/helpers/apple-client-routes.js`.**
 - Sources, settings and users live in SQLite since 0135 (`app_sources`, `app_users`, `app_settings`, `meta.next_id`; objects
   kept as JSON). A `db.json` is no longer imported: beside a database it was moved into it is ignored and logged, else
-  the start is refused. **Oldest database (D-57):** `services/dbMinimum.js` reads meta `schema_build` (written at every open
+  the start is refused. **Oldest database (D-57):** `services/dbMinimum.mts` reads meta `schema_build` (written at every open
   since 0213) first thing in `index.js` and in `getDb()`, before the pre-migration copy, and refuses one below 0476, data
   with no build, or an unmoved `db.json`, leaving the folder untouched. `settings.get()` returns one deep-frozen object, rebuilt only after a write: copy
   it before adding to it. A failed write is one rolled-back transaction and a plain "could not save its data" error.
 - Auth is `jsonwebtoken` + `bcryptjs` directly (0136; passport removed): `requireAuth` (bearer, 401 "Unauthorized"),
-  `streamAuth` (bearer or `?token=`), role always from the user store, revoked devices refused.
+  `streamAuth` (bearer or `?token=`), role always from the user store, revoked devices refused;
+  a password change refuses every earlier token of that user (`sessionEpoch`, 1137) and revokes their devices.
 - Express 5 (0137): wildcards are `/{*splat}`; `req.body` is forced to `{}` when absent; query parser `extended`;
   `res.sendFile` needs `dotfiles: 'allow'` for anything under a dot-folder.
 

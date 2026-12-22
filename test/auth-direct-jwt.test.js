@@ -7,13 +7,13 @@ const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 
-// 0136 (roadmap S4.3b): passport, passport-jwt and passport-local are gone; server/auth.js
-// verifies bearer tokens with jsonwebtoken itself and routes/auth.js checks passwords with
+// 0136 (roadmap S4.3b): passport, passport-jwt and passport-local are gone; server/auth.mts
+// verifies bearer tokens with jsonwebtoken itself and routes/auth.mts checks passwords with
 // bcrypt itself. The semantics are passport's: 401 "Unauthorized" (plain) without a valid
 // token, the role taken from the user store rather than the token, revoked devices refused,
 // "Missing credentials" / "Invalid credentials" at sign-in, a failing lookup is a 500.
 // On the old code the packages are still dependencies, auth exports `passport`, and
-// requireAuth on an app that never mounted routes/auth.js throws "Unknown authentication
+// requireAuth on an app that never mounted routes/auth.mts throws "Unknown authentication
 // strategy" (a 500) instead of authenticating.
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-auth-direct-'));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
@@ -40,7 +40,7 @@ before(async () => {
     owner = await db.users.create({ username: 'owner', passwordHash: await auth.hashPassword('correct horse'), role: 'admin' });
     viewer = await db.users.create({ username: 'viewer', passwordHash: await auth.hashPassword('battery staple'), role: 'viewer' });
 
-    // An app with requireAuth but without routes/auth.js mounted: nothing configures anything.
+    // An app with requireAuth but without routes/auth.mts mounted: nothing configures anything.
     const a = express();
     a.get('/me', auth.requireAuth, (req, res) => res.json(req.user));
     a.get('/admin', auth.requireAuth, auth.requireAdmin, (req, res) => res.json({ ok: true }));
@@ -76,7 +76,7 @@ test('passport is gone: not a dependency, not exported', () => {
 test('requireAuth: a valid bearer token passes, with the user as the store has it', async () => {
     const r = await getWith(`${bare.base}/me`, `Bearer ${auth.generateToken(owner)}`);
     assert.equal(r.status, 200);
-    assert.deepEqual(await r.json(), { id: owner.id, username: 'owner', role: 'admin', deviceId: null });
+    assert.deepEqual(await r.json(), { id: owner.id, username: 'owner', role: 'admin', deviceId: null, sessionEpoch: 0 });
 
     const lower = await getWith(`${bare.base}/me`, `bearer ${auth.generateToken(owner)}`);
     assert.equal(lower.status, 200, 'the scheme is case-insensitive, as passport-jwt had it');

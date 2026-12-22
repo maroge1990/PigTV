@@ -11,8 +11,8 @@
 import http from 'node:http';
 import { providerFetch } from './providerFetch.mts';
 import { XtreamApi } from './xtreamApi.mts';
-import providerAccounts from './providerAccounts.js';
-import redactApi from '../redact.js';
+import * as providerAccounts from './providerAccounts.mts';
+import * as redactApi from '../redact.mts';
 
 const { STATUS_CODES } = http;
 const { stripUrls } = redactApi;

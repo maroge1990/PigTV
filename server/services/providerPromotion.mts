@@ -19,7 +19,7 @@
  * A backup channel's key as a primary channel follows stableIds.mts: `s<id>` for a provider stream id, else the
  * hash the backup row was keyed by. Nothing here reads a stream URL.
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import type { Db } from '../db/types.mts';
 import { LISTED_SQL } from './channelNumbers.mts';
 import { bumpLineupRev } from './libraryRev.mts';
@@ -112,7 +112,7 @@ function tableExists(db: Db, name: string) {
 
 /** The current primary provider's id (the first card), or null. */
 function currentPrimary(db = getDb()) {
-    for (const r of db.prepare('SELECT id, data FROM app_sources ORDER BY id').all()) {
+    for (const r of db.prepare<unknown[], { id: number; data: string }>('SELECT id, data FROM app_sources ORDER BY id').all()) {
         try {
             const s = JSON.parse(r.data);
             if (s.type !== 'epg' && s.role !== 'backup') return r.id;
@@ -143,7 +143,7 @@ function store(fromId: number, toId: number, db: Db = getDb()) {
 /** #180: the plan waiting for its new primary's first complete sync, as { fromId, toId }, or null. */
 function pending(db = getDb()) {
     ensure(db);
-    const row = db.prepare('SELECT from_source_id AS fromId, to_source_id AS toId FROM provider_promotions LIMIT 1').get();
+    const row = db.prepare<unknown[], { fromId: number; toId: number }>('SELECT from_source_id AS fromId, to_source_id AS toId FROM provider_promotions LIMIT 1').get();
     return row || null;
 }
 
@@ -159,7 +159,7 @@ function clear(db = getDb()) {
  */
 function applyIfPlanned(db: Db, sourceId: number | string) {
     ensure(db);
-    const row = db.prepare('SELECT from_source_id AS fromId, mapping, own_record AS own FROM provider_promotions WHERE to_source_id = ?').get(Number(sourceId)) as any;
+    const row = db.prepare<unknown[], { fromId: number; toId: number }>('SELECT from_source_id AS fromId, mapping, own_record AS own FROM provider_promotions WHERE to_source_id = ?').get(Number(sourceId)) as any;
     if (!row) return null;
     const toId = Number(sourceId), fromId = row.fromId;
     const mapping = new Map(JSON.parse(row.mapping));

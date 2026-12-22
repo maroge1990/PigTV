@@ -31,7 +31,7 @@ const router = express.Router();
 import fs from 'fs';
 import path from 'path';
 import childProcess from 'child_process';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import logoCache from '../services/logoCache.js';
 
 // data/logos at the repo/image root, not inside server/ (server/appRoot.js).
@@ -105,7 +105,7 @@ let versionChecked = false;
 function ensureCacheVersion() {
     if (versionChecked) return;
     const db = getDb();
-    const stored = db.prepare("SELECT value FROM meta WHERE key = 'logo_cache_version'").get();
+    const stored = db.prepare<unknown[], { value: string }>("SELECT value FROM meta WHERE key = 'logo_cache_version'").get();
     if (!stored || stored.value !== String(LOGO_CACHE_VERSION)) {
         let removed = 0;
         for (const name of fs.readdirSync(LOGOS_DIR)) {
@@ -325,6 +325,11 @@ function startNext() {
  * all gone away is dropped before it starts. `queue` 96: what 6 slots serve in 8 s at about half a second a logo.
  */
 function fetchShared(req: Request, res: Response | null | undefined, row: LogoRow): Promise<unknown> {
+    if (!row.url) { // 1144: waiting to be listed again (sqlite.js relistLogos): not a failure to remember
+        const err: Error & { code?: string } = new Error('this logo has no address yet');
+        err.code = 'RECENT_FAILURE';
+        return Promise.reject(err);
+    }
     const until = failures.get(row.key);
     if (until !== undefined) {
         if (until > Date.now()) {
@@ -427,7 +432,7 @@ async function serveSize(req: Request, res: Response, row: LogoRow, size: string
     const orig = logoFile(row.key, SIZES.full);
     if (!(row.fetched_at && row.original_bytes && fs.existsSync(orig))) {
         await fetchShared(req, res, row);
-        row = db.prepare('SELECT * FROM logo_cache WHERE key = ?').get(row.key);
+        row = db.prepare<unknown[], LogoRow>('SELECT * FROM logo_cache WHERE key = ?').get(row.key)!;
         if (!row || !row.fetched_at || !fs.existsSync(orig)) return res.status(502).json({ error: 'Could not fetch logo' });
     }
     if (size === 'full') {
@@ -472,7 +477,7 @@ router.get('/:key', async (req, res) => {
 
         ensureCacheVersion();
         const db = getDb();
-        const row = db.prepare('SELECT * FROM logo_cache WHERE key = ?').get(key);
+        const row = db.prepare<unknown[], LogoRow>('SELECT * FROM logo_cache WHERE key = ?').get(key);
         if (!row) return res.status(404).json({ error: 'Not found' });
 
         const size = req.query.size;
@@ -489,7 +494,7 @@ router.get('/:key', async (req, res) => {
         }
 
         await fetchShared(req, res, row);
-        const updated = db.prepare('SELECT * FROM logo_cache WHERE key = ?').get(key);
+        const updated = db.prepare<unknown[], LogoRow>('SELECT * FROM logo_cache WHERE key = ?').get(key);
         if (!updated || !updated.fetched_at || !fs.existsSync(file)) {
             return res.status(502).json({ error: 'Could not fetch logo' });
         }

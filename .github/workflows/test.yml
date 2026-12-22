@@ -17,10 +17,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      # One source recipe/release for Linux tests and the production image.
-      - uses: ./.github/actions/setup-media-tools
       - run: npm ci --ignore-scripts
       - run: npm rebuild better-sqlite3
+      # One source recipe/release for Linux tests and the production image. After npm ci: its encoder check loads server
+      # modules, whose imports need node_modules.
+      - uses: ./.github/actions/setup-media-tools
       # Speed budgets are not part of the gate: a slow shared runner must not block an image
       # (test/helpers/perf.js). The perf job below runs them and reports.
       - run: npm test

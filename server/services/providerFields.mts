@@ -16,22 +16,10 @@
  * { error } (a plain sentence for a 400). Nothing here reads the network.
  */
 
+import type { Source } from '../db.mts';
+
 const ROLES = ['primary', 'backup'];
-/** A stored source, as db.js keeps it (db.js is not TypeScript yet, so it cannot say so). */
-export interface Source {
-    id: number; name: string; type: string; enabled: boolean | number; url: string; username?: string; password?: string;
-    role?: string | null; priority?: number | null; epgUrl?: string | null; idOverlayUrl?: string | null;
-}
-/** db.js's `sources`, as far as the sources route and the sync use it. */
-export interface SourceStore {
-    getAll: () => Promise<Source[]>;
-    getById: (id: number | string) => Promise<Source | undefined>;
-    create: (source: Record<string, unknown>) => Promise<Source>;
-    update: (id: number | string, changes: Record<string, unknown>) => Promise<Source>;
-    delete: (id: number | string) => Promise<unknown>;
-    setOrder: (places: { id: number; role: string; priority: number | null }[]) => Promise<unknown>;
-    toggleEnabled: (id: number | string) => Promise<Source>;
-}
+export type { Source };
 interface Fields { role?: string; priority?: number | null; epgUrl?: string | null; idOverlayUrl?: string | null }
 
 const KEYS = ['role', 'priority', 'epgUrl', 'idOverlayUrl'];

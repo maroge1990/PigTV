@@ -72,3 +72,44 @@ test('a schedule takes its programme\'s image; the lists give /api/logo/<key>, n
     assert.equal(row.image, `/api/logo/${keyForUrl(IMG)}`);
     assert.equal('image_url' in row, false);
 });
+
+// 1138: a schedule made or moved over the API keeps a channel logo this server has listed, however the client names it,
+// and no other address: nothing new is registered for /api/logo to fetch.
+test('a schedule\'s channelLogo is one the server has listed, or none', async () => {
+    process.env.JWT_SECRET ||= 'test-only-signing-key-not-used-outside-fixtures-12345';
+    const express = require('express');
+    const { registerLogo } = load('services/logoCache');
+    const LOGO = 'http://provider.invalid/logos/ff.png';
+    const listed = registerLogo(LOGO);
+    const token = load('auth').generateToken(await db.users.create({ username: 'viewer', role: 'viewer' }));
+    const app = express();
+    app.use(express.json());
+    app.use('/api/recordings', load('routes/recordings'));
+    const server = app.listen(0, '127.0.0.1');
+    await require('node:events').once(server, 'listening');
+    const post = async (url, body) => {
+        const r = await fetch(`http://127.0.0.1:${server.address().port}/api/recordings${url}`, { method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+        return { status: r.status, body: await r.json() };
+    };
+    const count = () => sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM logo_cache').get().n;
+    const slot = (i) => ({ sourceId: source.id, channelItemId: 'pos_1', channelName: 'Fox Footy', title: `Show ${i}`,
+        programStart: START + (10 + i) * 3600e3, programEnd: START + (11 + i) * 3600e3 });
+    try {
+        const before = count();
+        const cases = [[listed, listed], [`http://pigtv.invalid:3000${listed}`, listed], [LOGO, listed], ['', null], [undefined, null],
+            ['http://other.invalid/x.png', null], [`http://other.invalid/api/logo/${'0'.repeat(32)}`, null]];
+        for (const [i, [channelLogo, want]] of cases.entries()) {
+            const made = await post('/schedule', { ...slot(i), channelLogo });
+            assert.equal(made.status, 201);
+            assert.equal(made.body.channel_logo, want, String(channelLogo));
+            const moved = await post(`/scheduled/${made.body.id}/move`, { ...slot(i + 20), channelLogo });
+            assert.equal(moved.status, 200);
+            assert.equal(moved.body.channel_logo, want, `moved: ${channelLogo}`);
+        }
+        assert.equal(count(), before, 'nothing new registered');
+    } finally {
+        server.closeAllConnections();
+        server.close();
+    }
+});

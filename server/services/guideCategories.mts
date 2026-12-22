@@ -13,7 +13,7 @@
  *   Guide's All (/api/library/guide and /channels without a category). Search, Sport, Favourites, recordings and rules
  *   ignore it.
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import { LINKED_SIBLING_SQL } from './channelNumbers.mts';
 import type { Db, Flag } from '../db/types.mts';
 
