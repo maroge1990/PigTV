@@ -30,7 +30,7 @@
 const { getDb } = sqlite;
 import * as sportsClassify from './sportsClassify.mts';
 import * as espn from './sportsFixturesEspn.mts';
-import { CRICKET_GROUPS, isCricket } from './sportCatalog.mts';
+import { CRICKET_GROUPS, isCricket, MATCH_HOURS } from './sportCatalog.mts';
 import * as requestPolicy from './espnRequestPolicy.mts';
 import * as sportDemand from './sportDemand.mts';
 import sqlite from '../db/sqlite.js';
@@ -546,7 +546,7 @@ function cardFixture(card: ScheduleGame, over: number | null = null): Fixture | 
         const teams = card.competitors.map((c, i) => nameSides([c.name, ...(c.aliases || []), facts.locations?.[i]], c.name, card.league));
         if (!teams[0] || !teams[1]) return null;
         return { start: card.start, end, over, teamsAliases: teams as ParsedSide[][], session: null, location: [], teamIds: card.competitors.map(c => c.id ?? null),
-            ...(card.format ? { days: ['test', 'first-class'].includes(card.format) } : {}) };
+            ...(card.format ? { days: ['test', 'first-class'].includes(card.format), hours: MATCH_HOURS[card.format] } : {}) };
     }
     const session = card.league === 'F1' ? Object.values(F1_SESSIONS).find(x => x.label === card.session) || null : null;
     if (!session) return null;

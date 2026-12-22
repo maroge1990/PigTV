@@ -5,7 +5,7 @@ import * as espn from './sportsScoresEspn.mts';
 import { createStore } from './sportsDashboardStore.mts';
 import { overrunEnd } from './sportOverrun.mts';
 import * as onAir from './sportOnAir.mts';
-import { isCricket, CRICKET_GROUPS, OTHER_CRICKET } from './sportCatalog.mts';
+import { isCricket, MATCH_HOURS, CRICKET_GROUPS, OTHER_CRICKET } from './sportCatalog.mts';
 import { cricketGroupOf, teamsFromScoreboard } from './sportsFixturesEspn.mts';
 import { isTournament } from './sportGroups.mts';
 import * as individual from './sportIndividual.mts';
@@ -215,7 +215,7 @@ function sameGame(prepared: Prepared, parsed: ParsedEvent): boolean {
     if ((event.kind && event.kind !== 'event') || game.league !== event.league) return false;
     if (!Number.isFinite(event.start) || !Number.isFinite(event.end)) return false;
     if (isCricket(game.league)) {
-        const maximum = ({ t20: 4.5, odi: 9, 'list-a': 9, test: 120, 'first-class': 120 } as Record<string, number>)[game.format!] || 12;
+        const maximum = MATCH_HOURS[game.format!] || 12;
         const limit = game.start + maximum * H;
         const end = limit; // Cricket endDate is an envelope in the captures, not trusted match duration.
         if (event.end <= game.start || event.start >= end) return false;

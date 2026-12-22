@@ -112,7 +112,7 @@ leagues). AFLW has no ESPN feed and stays on the heuristics above. `PIGTV_SPORT_
 (`.env.example`); the web Status page's "Sport fixtures" panel shows per-league last fetch, fixture count and last error.
   Since 4.2.1 (#458): an airing that starts once the collector has seen the game finish, in two answers, is a replay, whatever its flags or
   ESPN's envelope end; only a Test or first-class match has days of play, and one titled with another day ("Day 1" on day
-  four, not flagged live) is a replay; a one-day match not finished goes on the next day (12 hours on or later) when flagged live and not as shown before. A round or final flagged live of a
+  four, not flagged live) is a replay; one-day cricket not finished, flagged live and not as shown before, is live while it can still be on (T20 4.5 h, one-day 9 h) and on the next day (12 hours on or later). A round or final flagged live of a
   competition with no game at all in the window (not cricket) stays an event for recording rules, and is left off a
   viewer's list until it starts (`unlisted`): ESPN may lack a moved final. The G League is `NBA G League`, never the NBA.
 

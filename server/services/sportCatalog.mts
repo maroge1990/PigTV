@@ -54,6 +54,8 @@ function sport(name: unknown): { sport: string; leagues: string[] } | null { ret
 function sportOf(league: string): string | null { return SPORT_OF.get(league) || null; }
 /** #195: a cricket league (its formats, innings and multi-day windows), not only international cricket. */
 function isCricket(league: string): boolean { return SPORT_OF.get(league) === 'Cricket'; }
+/** The most hours after its start a cricket match of each format can still be on (its days, for one of several days). */
+const MATCH_HOURS: Record<string, number> = { t20: 4.5, odi: 9, 'list-a': 9, test: 120, 'first-class': 120 };
 /** #195: the two International cricket groups, filled from ESPN's series list by its international class. */
 const CRICKET_GROUPS = ['Cricket', "Women's Cricket"];
 /** #230: every cricket match of a series no listed league owns whose own class is not international. */
@@ -71,5 +73,5 @@ const PERSON_SPORTS = new Set(['Tennis', 'Golf', 'Combat', 'Motorsport']);
 function followsOf(sportName: string): 'person' | 'team' { return PERSON_SPORTS.has(sportName) ? 'person' : 'team'; }
 
 export {
-    SPORTS, sport, sportOf, isCricket, labelOf, publicCatalog, followsOf, CRICKET_GROUPS, OTHER_CRICKET
+    SPORTS, sport, sportOf, isCricket, MATCH_HOURS, labelOf, publicCatalog, followsOf, CRICKET_GROUPS, OTHER_CRICKET
 };
