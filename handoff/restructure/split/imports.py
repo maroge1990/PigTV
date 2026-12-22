@@ -18,6 +18,13 @@ for p,c in code.items():
         else: mem[m[4]].add(area(p))
         if m[3]=='case':
             for w in re.findall(r'(?:case|,) *(\w+)',c[m.start():c.find('\n',m.end())]): mem[w].add(area(p))
+ext=collections.defaultdict(set)   # (type, member) -> areas, for a type whose extensions sit in several
+for p,c in code.items():
+    cur=None
+    for l in c.split('\n'):
+        m=re.match(r'(?:\w+(?:\(\w+\))? |@\S+ )*(?:extension|struct|enum|class) (\w+)',l)
+        if m: cur=m[1]
+        for m in re.finditer(r'\b(?:func|var|let|case) (\w+)',l): ext[(cur,m[1])].add(area(p))
 extra=json.load(open('/tmp/split/extra.json')) if os.path.exists('/tmp/split/extra.json') else {}
 def wants(p,c,own,test=False):
     low=set(ALL if test else ALL[:ALL.index(own)]); w=set(extra.get(p,[])); up=set()
@@ -28,6 +35,9 @@ def wants(p,c,own,test=False):
     for n in set(re.findall(r'\.(\w+)',c)):
         t=mem.get(n)
         if t and own not in t and len(t)==1: w|=t&low
+    if test:
+        for k in set(re.findall(r'\b([A-Z]\w+)\.(\w+)\b',c)):
+            if len(ext.get(k,()))==1: w|=ext[k]
     return w,up
 def put(s,ls):
     if not ls: return s
