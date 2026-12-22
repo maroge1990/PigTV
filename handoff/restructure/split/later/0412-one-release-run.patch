@@ -1,0 +1,458 @@
+From a85cedf51fa77433d2cd49e2c9b450f5474a46ef Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 19:25:55 +0000
+Subject: [PATCH] Test-only: one full run before a TestFlight, tied to the
+ files it tested
+
+mac-gate.sh release runs every suite on the Apple TV, iPhone and iPad with nothing reused, then the screenshot suites, and
+records the commit and git's fingerprint of the files. testflight.sh uploads only those files. Replaces changed + push + all
+for a TestFlight (Mark, 23 Dec 2026).
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ .gitignore                      |   2 +-
+ AGENTS.md                       |   7 ++-
+ TESTING.md                      |   6 +-
+ Tools/mac-gate.sh               |  36 +++++++++--
+ Tools/test.sh                   |  36 ++++++-----
+ Tools/test_release_gate_test.sh | 107 ++++++++++++++++++++++++++++++++
+ Tools/testflight.sh             |  23 +++++--
+ Tools/tree-id.sh                |  20 ++++++
+ 8 files changed, 205 insertions(+), 32 deletions(-)
+ create mode 100644 Tools/test_release_gate_test.sh
+ create mode 100644 Tools/tree-id.sh
+
+diff --git a/.gitignore b/.gitignore
+index 05c6b018..13111ae7 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -5,7 +5,7 @@ xcuserdata/
+ DerivedData/
+ build/
+ CLAUDE.local.md
+-# Written by Tools/test.sh all; Tools/testflight.sh reads it
++# Left by versions before 1.24 (the upload now reads ~/pigtv-build/release-passed)
+ .ui-full-passed
+ 
+ # Written by Tools/mac-gate.sh
+diff --git a/AGENTS.md b/AGENTS.md
+index 0ba105e9..3b3a0f4a 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -36,7 +36,8 @@ sh Tools/test.sh push      # fast, then the regression UI tests (the changed tie
+ sh Tools/mac-gate.sh changed  # THE push gate (Mark, 19 Dec): contracts, every unit test (Apple TV), then only the UI suites the change touched on Apple TV, iPhone (Cloud's plan) and iPad, no screenshot suites (21 Dec); resumes a failed run
+ sh Tools/mac-gate.sh record   # record the test impact map (Tools/test-impact-map.json; hours, in a free Mac slot); commit it (test-only)
+ sh Tools/test.sh visual    # screenshot/appearance UI tests: before a release or a brand change
+-sh Tools/test.sh all       # fast, regression and visual; a pass on a clean tree writes .ui-full-passed (the commit)
++sh Tools/mac-gate.sh release  # the one full run before a TestFlight (Mark, 23 Dec): every suite on all three devices, nothing reused, then the screenshot suites (~2 h); the only run that unlocks Tools/testflight.sh
++sh Tools/test.sh all       # fast, regression and visual, on the Apple TV only
+ sh Tools/test.sh cloud     # the Xcode Cloud plan on an iPhone, as Cloud's Test - iOS: once before every tf tag (1.16.0)
+ python3 Tools/upgrade-check.py <old> <new>  # the new build installed over the old keeps the sign-in and settings (Apple TV, iPhone, iPad)
+ sh Tools/test.sh perf      # only the speed suites (GuidePerfUITests' GUIDE-SCROLL lines, the 1,000-channel tab switch; TESTING.md)
+@@ -114,7 +115,9 @@ code and change what it does in one commit.
+    iPad; it falls back to a platform's whole set when it can't judge). After a failure, fix and run `changed` again: it
+    reruns the failures and what the fix touched, and reuses what passed. Before a `tf/` tag: `sh Tools/mac-gate.sh cloud`
+    once on the tagged commit (Xcode Cloud's iPhone plan; the full Apple TV run caught none of Cloud's failures, which were
+-   all iPhone). The 45-minute `all` runs only for a Mac upload (`Tools/testflight.sh` needs it) when Cloud can't build.
++   all iPhone). A Mac upload
++   (`Tools/testflight.sh`) needs `sh Tools/mac-gate.sh release` instead, once, on the commit: it replaces `changed`, `push` and `all` there,
++   and the upload is refused unless the clone's files have the fingerprint that run tested.
+    Re-record the map (`mac-gate.sh record`) when `select` says it is too old (60 commits) or a big change lands.
+ 2. A commit that changes app code runs `sh Tools/bump-build.sh` (`CURRENT_PROJECT_VERSION`, both app targets) and its
+    subject starts with the build number (`63: what changed`); Settings → Version identifies the installed copy.
+diff --git a/TESTING.md b/TESTING.md
+index 420eeae1..c538dd6e 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -89,9 +89,9 @@ runs them, Mark 21 Dec); the unit tests run once, on the Apple TV (the cloud tie
+ tag); with no iOS suite selected, one iPhone build for testing still proves the iOS build. A selected suite that leaves no pass (skipped only, unless the map saw it skip on that device, or
+ no result) fails the gate; resume reuses a pass only when no app source changed since it. The selector fails open (no map, a map over 60 commits old, the project file beyond build numbers and file entries, test
+ plans, gate scripts, assets, plists, Shared/Top Shelf, the UI tests' helpers: the whole set) and is tested by
+-`Tools/test_impact_test.py`. TestFlight builds come only
+-from Xcode Cloud `tf/` tags (D-64); `Tools/testflight.sh` is retired and the `.ui-full-passed` marker a clean `all` still writes
+-is only a record. Both CI and the Mac check out the server's `test/golden`, so `GoldenChecks` runs.
++`Tools/test_impact_test.py`. A TestFlight from the
++Mac (`Tools/testflight.sh`) needs one `sh Tools/mac-gate.sh release` pass on its commit (Mark, 23 Dec 2026): every suite on the three
++devices, then the screenshot suites; `Tools/test_release_gate_test.sh` tries what must be refused. Both CI and the Mac check out the server's `test/golden`, so `GoldenChecks` runs.
+ 
+ **Test plans and Xcode Cloud (#351).** The scheme has two test plans. `PigTV.xctestplan` skips nothing; `Tools/test.sh` names it (`-testPlan PigTV`), and in Xcode choose it with Product › Test Plan. `XcodeCloud.xctestplan` is the scheme's Only the cloud plan sets `PIGTV_SOURCES_MAY_BE_ABSENT=1`, so only there does a source scan skip for want of the source tree; under the full plan a missing checkout fails (Codex review of 1.18.1, #411).
+ default because the release workflow's Test actions can only "Use scheme settings" (Xcode 27): Xcode Cloud builds on one
+diff --git a/Tools/mac-gate.sh b/Tools/mac-gate.sh
+index f305b91c..71d848bc 100644
+--- a/Tools/mac-gate.sh
++++ b/Tools/mac-gate.sh
+@@ -1,12 +1,16 @@
+ #!/bin/sh
+ # Push gate for the Apple client (D-77), run on the MacBook from here: Tools/test.sh <tier> there, then clean up.
+ #
+-#   sh Tools/mac-gate.sh [tier]              tier = fast | push (default) | changed | visual | all | perf | profile | ios | cloud | record;
++#   sh Tools/mac-gate.sh [tier]              tier = fast | push (default) | changed | release | visual | all | perf | profile | ios | cloud | record;
+ #                                            tests the commit (HEAD, via git archive)
+ #   sh Tools/mac-gate.sh changed [--worktree]  the changed-area gate before every push (Mark, 19 Dec 2026): the selection
+ #                                    comes from Tools/test-impact.py here (printed into the log), the Mac runs Tools/test.sh
+ #                                    changed. A commit run leaves build/impact-state.json; the next changed run on a
+ #                                    descendant reruns its failures and what changed since, and reuses what passed.
++#   sh Tools/mac-gate.sh release      the one full run before a TestFlight (Mark, 23 Dec 2026): Tools/test.sh release on the
++#                                    commit. The Mac first checks that the files it received are the commit's (git's
++#                                    fingerprint, Tools/tree-id.sh), checks again after the tests, and only then writes
++#                                    ~/pigtv-build/release-passed (commit, fingerprint, time), which Tools/testflight.sh needs.
+ #   sh Tools/mac-gate.sh record       record the test impact map at HEAD (hours; every UI suite alone with coverage on the
+ #                                    Apple TV, the iPhone and the iPad) into Tools/test-impact-map.json, to commit.
+ #   sh Tools/mac-gate.sh [tier] --worktree   test the working tree (tracked + untracked) for a pre-commit run
+@@ -28,11 +32,14 @@ while [ $# -gt 0 ]; do
+         --only) ONLY="${2:-}"; shift ;;
+         --shots) SHOTS="${2:-}"; shift; [ -n "$SHOTS" ] || { echo "mac-gate: --shots needs a folder" >&2; exit 2; } ;;
+         --dest) DEST="${2:-}"; shift ;;
+-        fast|push|changed|visual|all|perf|profile|ios|cloud|record) TIER="$1" ;;
+-        *) echo "usage: sh Tools/mac-gate.sh [fast|push|changed|visual|all|perf|profile|ios|cloud|record] [--worktree] [--only \"Target/Suite ...\"] [--shots <dir>] [--dest \"<destination>\"]" >&2; exit 2 ;;
++        fast|push|changed|release|visual|all|perf|profile|ios|cloud|record) TIER="$1" ;;
++        *) echo "usage: sh Tools/mac-gate.sh [fast|push|changed|release|visual|all|perf|profile|ios|cloud|record] [--worktree] [--only \"Target/Suite ...\"] [--shots <dir>] [--dest \"<destination>\"]" >&2; exit 2 ;;
+     esac
+     shift
+ done
++if [ "$TIER" = release ] && [ "$MODE$ONLY$DEST" != commit ]; then
++    echo "mac-gate: release tests a whole commit on its three devices: no --worktree, --only or --dest" >&2; exit 2
++fi
+ HOST="${PIGTV_MAC_HOST:-mac}"
+ SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=10 ${PIGTV_MAC_SSH_OPTS:-}"
+ # shellcheck disable=SC2086
+@@ -43,6 +50,7 @@ if ! mac true 2>/dev/null; then echo "mac-gate: cannot reach the Mac (host '$HOS
+ # Codex round 1 (high): one commit for the whole run. The selection, the export, the recorded map and the resume state all
+ # name SHA, read once here, so a commit made while the Mac tests cannot take this run's results.
+ SHA="$(git rev-parse HEAD)"
++TREE=""; [ "$TIER" = release ] && TREE="$(git rev-parse "$SHA^{tree}")"
+ if [ "$MODE" = worktree ]; then WHAT="worktree (dirty)"; else WHAT="$(git rev-parse --short "$SHA")"; fi
+ [ "$TIER" = record ] && [ "$MODE" = worktree ] && { echo "mac-gate: record maps a commit: commit first (no --worktree)" >&2; exit 2; }
+ # changed: the selection, made here where the git history is; the state of the last commit run lets this one resume.
+@@ -127,6 +135,17 @@ cd "$REPO_G/src" || exit 1
+ if [ -n "$SHOTS_G" ]; then rm -rf "$SHOTS_G"; mkdir -p "$SHOTS_G"; export TEST_RUNNER_PIGTV_SCREENSHOT_DIR="$SHOTS_G"; fi
+ [ -n "$DEST_G" ] && export PIGTV_TEST_DESTINATION="$DEST_G"
+ RC=0
++# release: the files here must be the commit's before the tests and after them. An earlier pass is withdrawn first.
++RECORD="$HOME/pigtv-build/release-passed"
++same_files() { [ "$(sh Tools/tree-id.sh < "$REPO_G/files.list")" = "$TREE" ]; }
++if [ "$T" = release ]; then
++    rm -f "$RECORD"
++    find . \( -type f -o -type l \) -print0 > "$REPO_G/files.list"
++    if [ -z "$TREE" ] || ! same_files; then
++        echo "== release: the files on the Mac are not the commit's: nothing tested"; echo "GATE-RESULT FAIL"; exit 1
++    fi
++    echo "== release: the files on the Mac are the commit's ($TREE)"
++fi
+ if [ -n "$ONLY" ]; then
+     # same destination and plan as Tools/test.sh, only the named tests
+     ARGS=""; for t in $ONLY; do ARGS="$ARGS -only-testing:$t"; done
+@@ -150,11 +169,18 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None)
+ else
+     sh Tools/test.sh "$T" || RC=1
+ fi
++if [ "$T" = release ] && [ $RC = 0 ]; then
++    if same_files; then
++        echo "$PIGTV_COMMIT $TREE $(date -u +%FT%TZ)" > "$RECORD.new" && mv "$RECORD.new" "$RECORD" || RC=1
++    else
++        echo "== release: a file changed during the run: no pass"; RC=1
++    fi
++fi
+ [ $RC = 0 ] && echo "GATE-RESULT PASS" || echo "GATE-RESULT FAIL"
+ exit $RC
+ REMOTE
+     SHOTS_G=""; [ -n "$SHOTS" ] && SHOTS_G="$G/shots"
+-    mac "$BUDGETS $SEL_ENV PIGTV_COMMIT=$SHA REPO_G=$G ONLY='$ONLY' T='${TIER%%+*}' SHOTS_G=$SHOTS_G DEST_G='$DEST' sh $G/gate-run.sh </dev/null" </dev/null
++    mac "$BUDGETS $SEL_ENV PIGTV_COMMIT=$SHA TREE=$TREE REPO_G=$G ONLY='$ONLY' T='${TIER%%+*}' SHOTS_G=$SHOTS_G DEST_G='$DEST' sh $G/gate-run.sh </dev/null" </dev/null
+ } >"$LOG" 2>&1
+ RC=$?
+ SECS=$(( $(date +%s) - START ))
+@@ -223,7 +249,7 @@ fi
+ # #444: a failed changed run's result bundles (the timed steps, the screenshots at the failure) outlive the cleanup, on the
+ # Mac: ~/pigtv-build/failed-results/<log's name>/. The two newest runs are kept. Before, a random failure left no evidence.
+ FAILED_NOTE=""
+-if [ "${TIER%%+*}" = changed ] && [ -z "$ONLY" ] && [ "$RC" != 0 ]; then
++if { [ "${TIER%%+*}" = changed ] || [ "$TIER" = release ]; } && [ -z "$ONLY" ] && [ "$RC" != 0 ]; then
+     for P in tvos iphone ipad; do
+         grep -Eq "^IMPACT-RESULT $P (fail|unverified|unknown)" "$LOG" || continue
+         KEPT="$B/failed-results/$(basename "${LOG%.log}")"
+diff --git a/Tools/test.sh b/Tools/test.sh
+index 3626f895..f8006a00 100755
+--- a/Tools/test.sh
++++ b/Tools/test.sh
+@@ -19,8 +19,10 @@
+ #   sh Tools/test.sh record   the test impact map: every UI suite alone with code coverage, on each of PIGTV_RECORD_PLATFORMS
+ #                             (default "tvos iphone ipad"), merged into build/impact/map.json (Tools/mac-gate.sh record brings
+ #                             it back as Tools/test-impact-map.json). Hours long; not a gate.
+-#   sh Tools/test.sh all      push, then visual: the full UI run. CI does not run it (D-49); Tools/testflight.sh requires it
+-#                             to have passed for the exact commit it uploads (see the marker below)
++#   sh Tools/test.sh all      push, then visual, on the Apple TV only. CI does not run it (D-49)
++#   sh Tools/test.sh release  the one full run before a TestFlight (Mark, 23 Dec 2026): everything `changed` can run, on the
++#                             Apple TV, the iPhone and the iPad, with no selection and nothing reused, then `visual`. It
++#                             unlocks an upload only through Tools/mac-gate.sh release, which checks the files and keeps the record
+ #   sh Tools/test.sh perf     the speed tests only (#362): GuidePerfUITests and the 1,000-channel tab switch; prints their
+ #                             GUIDE-SCROLL / TABSWITCH lines and the host's facts. In no other tier.
+ #   sh Tools/test.sh profile  #360 (E1): a Time Profiler trace of the app while GuidePerfUITests.testProfileScenarios presses
+@@ -49,10 +51,6 @@ PERF="GuidePerfUITests"
+ # The contract checks run once, in the standalone step below; the unit-test wrapper that runs them again is skipped.
+ UNIT="-only-testing:PigTVTests -skip-testing:PigTVTests/PigTVTests/testServerContracts"
+ 
+-# `all` leaves this marker (the commit it passed on) for Tools/testflight.sh; any other run removes it first.
+-MARKER=".ui-full-passed"
+-rm -f "$MARKER"
+-
+ # -testPlan PigTV: the full plan. The scheme's default is XcodeCloud, which Xcode Cloud's workflow can only take as "Use
+ # scheme settings" (Xcode 27 offers no plan choice there, #351).
+ xc() { xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan PigTV -destination "$DEST" "$@"; }
+@@ -266,13 +264,15 @@ review_media() {
+ changed_tier() {
+     FAILED=0
+     echo "== build for testing"
+-    xc build-for-testing
++    xc build-for-testing || exit 1
+     echo "== contract checks"
+     sh Tools/test-contracts.sh || FAILED=1
+     sh Tools/test_contracts_test.sh || FAILED=1
+     echo "== unit tests"
+     # shellcheck disable=SC2086
+     xc test-without-building $UNIT || FAILED=1
++    echo "== release gate tests"
++    sh Tools/test_release_gate_test.sh || FAILED=1
+     echo "== selector tests"
+     /usr/bin/python3 Tools/test_impact_test.py >/dev/null 2>&1 || { /usr/bin/python3 Tools/test_impact_test.py; FAILED=1; }
+     # The player suites need the local review movie; without it they would only skip (and a selected one fails).
+@@ -372,6 +372,18 @@ if [ "$TIER" = cloud ]; then
+     echo "== cloud: passed (without the source tree, as on Xcode Cloud)"; exit 0
+ fi
+ if [ "$TIER" = changed ]; then changed_tier; exit $?; fi
++if [ "$TIER" = release ]; then
++    # Nothing from outside may narrow this run: no selection, no other device.
++    unset PIGTV_SEL_TVOS PIGTV_SEL_IPHONE PIGTV_SEL_IPAD PIGTV_SKIPOK_TVOS PIGTV_SKIPOK_IPHONE PIGTV_SKIPOK_IPAD
++    [ -z "${PIGTV_TEST_DESTINATION:-}${PIGTV_IPHONE_SIM:-}${PIGTV_IPAD_SIM:-}" ] \
++        || { echo "release: runs on the usual three simulators: unset PIGTV_TEST_DESTINATION, PIGTV_IPHONE_SIM and PIGTV_IPAD_SIM" >&2; exit 2; }
++    review_media || { echo "release: the review movie could not be made, so the player checks would only skip" >&2; exit 1; }
++    RELEASE_RC=0
++    changed_tier || RELEASE_RC=1
++    visual_ui || RELEASE_RC=1
++    [ $RELEASE_RC = 0 ] && echo "== release: passed"
++    exit $RELEASE_RC
++fi
+ if [ "$TIER" = record ]; then record_tier; exit $?; fi
+ echo "== build for testing"
+ xc build-for-testing
+@@ -382,14 +394,6 @@ case "$TIER" in
+     all)    fast; regression_ui; visual_ui ;;
+     perf)   perf_ui ;;
+     profile) profile_ui ;;
+-    *)      echo "usage: sh Tools/test.sh fast|push|changed|visual|all|perf|profile|ios|cloud|record" >&2; exit 2 ;;
++    *)      echo "usage: sh Tools/test.sh fast|push|changed|release|visual|all|perf|profile|ios|cloud|record" >&2; exit 2 ;;
+ esac
+-# The full UI run counts for TestFlight only on a clean, committed tree (tracked files; build/ is ignored).
+-if [ "$TIER" = all ] && command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1 \
+-    && [ -z "$(git status --porcelain --untracked-files=no)" ]; then
+-    git rev-parse HEAD > "$MARKER"
+-    echo "== full UI run recorded for $(git rev-parse --short HEAD)"
+-elif [ "$TIER" = all ]; then
+-    echo "== note: the tree is dirty or not a git checkout, so this run does not unlock Tools/testflight.sh"
+-fi
+ echo "== $TIER: passed"
+diff --git a/Tools/test_release_gate_test.sh b/Tools/test_release_gate_test.sh
+new file mode 100644
+index 00000000..8ca047e8
+--- /dev/null
++++ b/Tools/test_release_gate_test.sh
+@@ -0,0 +1,107 @@
++#!/bin/sh
++# What must unlock a TestFlight upload, and what must not (Tools/mac-gate.sh release, Tools/testflight.sh), with stand-ins
++# for the Mac, Xcode and the tests: sh Tools/test_release_gate_test.sh. Nothing is built or sent.
++set -u
++cd "$(dirname "$0")/.."
++SRC="$(pwd)"
++S="$(mktemp -d "${TMPDIR:-/tmp}/pigtv-release-test.XXXXXX")" || exit 1
++trap 'rm -rf "$S"' EXIT
++FAILS=0
++ok() { echo "ok   $1"; }
++bad() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
++
++mkdir -p "$S/bin" "$S/home/key" "$S/repo/Tools" "$S/repo/PigTV" "$S/repo/PigTV.xcodeproj"
++export HOME="$S/home" PATH="$S/bin:$PATH" UPLOADS="$S/uploads" HOOK="$S/hook"
++export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
++unset PIGTV_MAC_HOST PIGTV_MAC_SSH_OPTS TREE ONLY T
++RECORD="$HOME/pigtv-build/release-passed"
++: > "$UPLOADS"
++# ssh: runs the command here. $S/tamper-send: the files arrive changed.
++cat > "$S/bin/ssh" <<'X'
++#!/bin/sh
++while [ "$1" = -o ]; do shift 2; done
++shift
++unset DEVELOPER_DIR
++sh -c "$*"; RC=$?
++case "$*" in *"tar -x"*) [ -f "$HOOK.send" ] && echo changed >> "$HOME/pigtv-build/gate-apple/src/PigTV/App.swift" ;; esac
++exit $RC
++X
++# xcodebuild: an archive makes a folder and may be told to change the clone; an export is an upload.
++cat > "$S/bin/xcodebuild" <<'X'
++#!/bin/sh
++case " $* " in
++    *" -exportArchive "*) echo upload >> "$UPLOADS" ;;
++    *" archive "*) while [ "$1" != -archivePath ]; do shift; done; mkdir -p "$2"; [ -f "$HOOK.archive" ] && echo changed >> PigTV/App.swift ;;
++esac
++exit 0
++X
++for t in xcrun codesign plistbuddy; do printf '#!/bin/sh\nexit 0\n' > "$S/bin/$t"; done
++chmod +x "$S/bin"/*
++
++cd "$S/repo" || exit 1
++cp "$SRC/Tools/mac-gate.sh" "$SRC/Tools/tree-id.sh" Tools/
++sed 's|/usr/libexec/PlistBuddy|plistbuddy|' "$SRC/Tools/testflight.sh" > Tools/testflight.sh
++cp "$SRC/.gitignore" .
++echo '<plist/>' > Tools/ExportOptions-AppStore.plist
++echo 'CURRENT_PROJECT_VERSION = 789;' > PigTV.xcodeproj/project.pbxproj
++echo 'let a = 1' > PigTV/App.swift
++echo 'let b = 1' > 'PigTV/Name with space é.swift'
++# the tests: a tier that passes or fails, or changes a file, as told
++cat > Tools/test.sh <<'X'
++echo "ran $1" >> "$HOOK.ran"
++mkdir -p build; echo x > build/out
++[ -f "$HOOK.edit" ] && echo changed >> PigTV/App.swift
++[ -f "$HOOK.fail" ] && exit 1
++exit 0
++X
++git init -q . && git add -A && git commit -qm one
++touch "$S/key.p8"
++export PIGTV_TEAM_ID=T PIGTV_ASC_KEY_ID=K PIGTV_ASC_ISSUER_ID=I PIGTV_ASC_KEY_PATH="$S/key.p8"
++
++gate() { sh Tools/mac-gate.sh "$@" >"$S/gate.out" 2>&1; }
++refused() { # $1 = what; the upload must fail, for the reason $2, and send nothing
++    : > "$UPLOADS"
++    if sh Tools/testflight.sh tvos >"$S/up.out" 2>&1; then bad "$1: uploaded"
++    elif [ -s "$UPLOADS" ]; then bad "$1: failed, but only after sending"
++    elif grep -Eq "$2" "$S/up.out"; then ok "$1: refused"
++    else bad "$1: failed for another reason"; tail -3 "$S/up.out"; fi
++}
++accepted() {
++    : > "$UPLOADS"
++    if sh Tools/testflight.sh both >"$S/up.out" 2>&1 && [ "$(grep -c upload "$UPLOADS")" = 2 ]; then ok "$1: uploaded"
++    else bad "$1: refused"; tail -3 "$S/up.out"; fi
++}
++
++[ "$(git ls-files -z | sh Tools/tree-id.sh)" = "$(git rev-parse 'HEAD^{tree}')" ] && ok "the fingerprint is git's" || bad "the fingerprint is not git's"
++
++refused "no run at all" "has not passed"
++for tier in fast push changed visual all; do
++    gate "$tier"; [ -f "$RECORD" ] && bad "$tier left a record" || refused "only a $tier run" "has not passed"
++done
++git rev-parse HEAD > .ui-full-passed; refused "the old marker" "has not passed"; rm -f .ui-full-passed
++
++for args in "release --worktree" "release --only PigTVTests/A" "release --dest x"; do
++    # shellcheck disable=SC2086
++    gate $args; [ $? = 2 ] && [ ! -f "$RECORD" ] && ok "mac-gate $args: refused" || bad "mac-gate $args was taken"
++done
++
++rm -f "$HOOK.ran"; touch "$HOOK.send"; gate release && bad "files changed on the way: passed" || { [ ! -f "$HOOK.ran" ] && [ ! -f "$RECORD" ] && ok "files changed on the way: nothing tested" || bad "files changed on the way: tested or recorded"; }; rm -f "$HOOK.send"
++touch "$HOOK.edit"; gate release && bad "a file changed during the run: passed" || refused "a file changed during the run" "has not passed"; rm -f "$HOOK.edit"
++
++gate release || { bad "a clean release run"; cat .gate-logs/*release.log; }
++grep -q " release PASS " .gate-log && ok "a clean release run is logged" || bad "no release PASS in .gate-log"
++accepted "a clean release run"
++
++echo 'let a = 2' > PigTV/App.swift; refused "an uncommitted edit" "uncommitted changes"
++git update-index --assume-unchanged PigTV/App.swift; refused "an edit git was told to ignore" "not the ones that were tested"
++git update-index --no-assume-unchanged PigTV/App.swift; git checkout -q PigTV/App.swift
++echo 'let c = 1' > PigTV/New.swift; refused "a source file git does not track" "were not tested"; rm PigTV/New.swift
++mkdir PigTV/build; echo 'let c = 1' > PigTV/build/New.swift; refused "a source file git ignores" "were not tested"; rm -r PigTV/build
++touch "$HOOK.archive"; refused "a file changed while archiving" "uncommitted|not the ones that were tested"; rm -f "$HOOK.archive"; git checkout -q PigTV/App.swift
++mkdir -p build PigTV.xcodeproj/xcuserdata; touch build/x PigTV/.DS_Store PigTV.xcodeproj/xcuserdata/u; accepted "the usual build and Finder files"
++
++git commit -q --allow-empty -m two; refused "another commit with the same files" "has not passed"
++git reset -q --hard HEAD~1; accepted "back on the tested commit"
++touch "$HOOK.fail"; gate release && bad "a failed run passed" || refused "a later release run failed" "has not passed"; rm -f "$HOOK.fail"
++
++[ $FAILS = 0 ] && echo "release gate: all as it should be" || { echo "release gate: $FAILS wrong"; exit 1; }
+diff --git a/Tools/testflight.sh b/Tools/testflight.sh
+index 33bd5188..48eda8ac 100644
+--- a/Tools/testflight.sh
++++ b/Tools/testflight.sh
+@@ -11,8 +11,9 @@
+ # Needs an App Store Connect API key with the **Admin** role (an App Manager key fails with "Cloud signing permission
+ # error"), from the environment or ~/.pigtv-testflight.env (chmod 600); the names are in .env.example. The .p8 stays in
+ # ~/.appstoreconnect/private_keys/ on the Mac: never in the repository or a chat.
+-# An upload refuses unless the full UI run (`sh Tools/test.sh all`) passed for exactly this commit on a clean tree
+-# (D-49): it leaves .ui-full-passed holding the commit. There is no bypass; commit first, then run it again.
++# An upload refuses unless the full run (`sh Tools/mac-gate.sh release`, all three devices) passed for exactly this commit
++# and these files: it leaves ~/pigtv-build/release-passed, and the files here must have the fingerprint it tested, with no
++# other file among them. They are checked before each archive and again before it is sent. There is no bypass.
+ # --archive and --export upload nothing, so they need only a clean tree.
+ # The build number is the project's (Tools/bump-build.sh); every upload needs a new one.
+ set -eu
+@@ -20,14 +21,24 @@ cd "$(dirname "$0")/.."
+ WHICH="${1:-both}"
+ MODE="${2:-}"
+ case "$MODE" in ""|--archive|--export) ;; *) echo "usage: sh Tools/testflight.sh tvos|ios|both [--archive|--export]" >&2; exit 2 ;; esac
+-need="run 'sh Tools/test.sh all' on a clean, committed tree, then try again"
++need="run 'sh Tools/mac-gate.sh release' on a clean, committed tree, then try again"
+ command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1 \
+     || { echo "testflight: this is not a git checkout, so the tested commit cannot be known: use the Mac's clone, then $need" >&2; exit 1; }
+ [ -z "$(git status --porcelain --untracked-files=no)" ] \
+     || { echo "testflight: uncommitted changes: commit them, then $need" >&2; exit 1; }
++tested_files() {
++    COMMIT=""; TREE=""
++    [ -f "$HOME/pigtv-build/release-passed" ] && read -r COMMIT TREE _ < "$HOME/pigtv-build/release-passed"
++    [ -n "$COMMIT" ] && [ -n "$TREE" ] && [ "$COMMIT" = "$(git rev-parse HEAD)" ] \
++        || { echo "testflight: the full run has not passed for this commit: $need" >&2; exit 1; }
++    [ "$(git ls-files -z | sh Tools/tree-id.sh)" = "$TREE" ] \
++        || { echo "testflight: the files here are not the ones that were tested: $need" >&2; exit 1; }
++    # Xcode builds every file it finds in the source folders, so one git does not track would go in untested.
++    EXTRA="$(git ls-files --others | grep -Ev '^(build|DerivedData|\.gate-logs|\.claude)/|^(\.gate-log|\.ui-full-passed|CLAUDE\.local\.md)$|(^|/)(\.DS_Store$|xcuserdata/|__pycache__/)|\.xcuserstate$' || true)"
++    [ -z "$EXTRA" ] || { echo "testflight: files that were not tested are in this clone; move them away, then try again:" >&2; echo "$EXTRA" | head -10 >&2; exit 1; }
++}
+ if [ -z "$MODE" ]; then
+-    [ -f .ui-full-passed ] && [ "$(cat .ui-full-passed)" = "$(git rev-parse HEAD)" ] \
+-        || { echo "testflight: the full UI tests have not passed for this commit: $need" >&2; exit 1; }
++    tested_files
+ fi
+ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+ [ -f "$HOME/.pigtv-testflight.env" ] && . "$HOME/.pigtv-testflight.env"
+@@ -45,6 +56,7 @@ cp Tools/ExportOptions-AppStore.plist "$OPTIONS"
+ 
+ one() {
+     platform="$1"; name="$2"
++    [ -n "$MODE" ] || tested_files
+     echo "== archive $name, build $BUILD ($(git rev-parse --short HEAD)), unsigned"
+     rm -rf "$OUT/PigTV-$name.xcarchive" "$OUT/$name"
+     xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -configuration Release -destination "generic/platform=$platform" \
+@@ -58,6 +70,7 @@ one() {
+     done
+     codesign --force --sign - --entitlements PigTV/PigTV.entitlements "$app"
+     [ "$MODE" = "--archive" ] && return 0
++    [ -n "$MODE" ] || tested_files
+     if [ "$MODE" = "--export" ]; then echo "== cloud-sign $name (no upload)"; else echo "== cloud-sign and upload $name"; fi
+     # shellcheck disable=SC2086
+     xcodebuild -exportArchive -archivePath "$OUT/PigTV-$name.xcarchive" -exportOptionsPlist "$OPTIONS" -exportPath "$OUT/$name" $AUTH
+diff --git a/Tools/tree-id.sh b/Tools/tree-id.sh
+new file mode 100644
+index 00000000..e4b257c5
+--- /dev/null
++++ b/Tools/tree-id.sh
+@@ -0,0 +1,20 @@
++#!/bin/sh
++# Git's fingerprint (tree id) of files as they are on disk now, read afresh: nothing is taken from a repository's index, so
++# a stale or doctored one cannot hide a change. Equal to `git rev-parse <commit>^{tree}` only when every byte, name and
++# executable bit is that commit's.
++#
++#   <NUL-separated file list> | sh Tools/tree-id.sh       run in the folder the names are relative to
++#
++# Tools/mac-gate.sh release takes it before and after the tests, Tools/testflight.sh before an upload. Exit 1 when a named
++# file is missing or cannot be read.
++set -eu
++STORE="$(mktemp -d "${TMPDIR:-/tmp}/pigtv-tree.XXXXXX")"
++trap 'rm -rf "$STORE"' EXIT
++unset GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_PREFIX 2>/dev/null || true
++git init -q --bare "$STORE/git"
++g() {
++    GIT_LITERAL_PATHSPECS=1 git --git-dir="$STORE/git" --work-tree=. -c core.bare=false -c core.fileMode=true \
++        -c core.autocrlf=false -c core.safecrlf=false -c core.attributesFile=/dev/null "$@"
++}
++g add -f --pathspec-from-file=- --pathspec-file-nul
++g write-tree
+-- 
+2.43.0
+

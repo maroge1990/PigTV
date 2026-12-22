@@ -28,3 +28,11 @@ So the fixed part is about 10 minutes, not the 25 assumed before. Full build 86-
    shared file counts for the areas that name it: changes that run everything fall from 43 % to 2 %. Moving code out of PigBase or
    SportCore for test time is not worth it.
 6. The fixed 10 minutes: unit tests by area would save up to 4. Last.
+
+## Decided by Mark, 23 Dec 2026 (card): "Same, plus a nightly full run"
+Applies only once the quicker tests are proven and in use. Until then nothing changes.
+- 0.0.1 TestFlight: every unit test, the changed area's screen tests, and the smoke set (/mnt/project-files/test-map/SMOKE.md: open, tabs, sign in, play, record; single tests).
+- Every night: `mac-gate.sh release` on main, on the MacBook. A failure is reported in the morning and gets its own test.
+- 0.1.0 and up, and any change to shared code (PigShared, PigBase, SportCore, PigState, project or gate files): `release` before the upload.
+- To write: a `light` level that leaves its own record, and testflight.sh taking that record only when the version is x.y.z with z > 0 and the picker found no shared file changed since the last full pass.
+- Not covered by either run: signing in to a server and booking a recording for real. All fixtures are offline.

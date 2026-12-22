@@ -1,4 +1,7 @@
-# One full run per TestFlight (proposal for Mark; nothing applied, 22 Dec 2026)
+# One full run per TestFlight (Mark said yes, 23 Dec 2026)
+
+Written as `later/0412-one-release-run.patch` on the split. Starts after 1.23.0, once Codex has reviewed it. Its test, `Tools/test_release_gate_test.sh`, tries each case below with stand-ins and must be refused. It replaces the old marker altogether.
+Left to do on DESKTOP after the review: the wrapper and the push hook accept `release`.
 
 ## What happens now, for one commit
 | Run | Devices | Minutes | Needed by |
