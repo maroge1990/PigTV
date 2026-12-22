@@ -72,7 +72,7 @@ echo "=== Checking version ==="
 check package.json '"version"' "version field exists"
 
 echo "=== 0009: Movies/Series toggle (removed with Movies/Series in 0122) ==="
-check_absent server/db.js "showMovies" "no movies setting left"
+check_absent server/db.mts "showMovies" "no movies setting left"
 
 echo "=== 0011: EPG visible filter (0122: the whole-EPG route is gone; /api/library/guide lists visible channels) ==="
 check_absent server/routes/proxy.js "router.get('/epg/:sourceId'" "no whole-EPG dump"
@@ -190,9 +190,9 @@ PYCHK
 [ $? -eq 0 ] || FAIL=1
 
 echo "=== 0030: guide, stream auth, info ==="
-check_absent server/auth.js "{ enforce" "stream auth has no opt-out (R01: always enforced)"
-check_absent server/auth.js "streamAuthFromSettings" "no settings-driven enforcement"
-check_absent server/db.js "requireStreamAuth" "the stream auth setting is gone from the defaults"
+check_absent server/auth.mts "{ enforce" "stream auth has no opt-out (R01: always enforced)"
+check_absent server/auth.mts "streamAuthFromSettings" "no settings-driven enforcement"
+check_absent server/db.mts "requireStreamAuth" "the stream auth setting is gone from the defaults"
 check_absent server/routes/proxy.js "req.query.url;" "the proxy no longer reads a caller-supplied URL"
 check_absent server/services/playbackHandles.js "handlesEnabled" "playback handles are always on"
 python3 - <<'PYCHK'
@@ -712,7 +712,7 @@ fi
 echo "=== 0063: Body cap + rate limits (P2-7, partial) ==="
 check_absent server/index.js "50mb" "the 50 MB body limit is gone"
 # The key must not come from X-Forwarded-For (client-controlled under 'trust proxy: true').
-check_absent server/routes/auth.js "req.ip" "login limit never uses req.ip (spoofable via X-Forwarded-For)"
+check_absent server/routes/auth.mts "req.ip" "login limit never uses req.ip (spoofable via X-Forwarded-For)"
 
 echo "=== 0067: EPG icon fallback in the library API ==="
 # Both places that build channel rows must apply it, or the guide and the channel
@@ -753,17 +753,17 @@ fi
 
 echo "=== 0077: OIDC / SSO and express-session removed (review P2-1, P1-7) ==="
 check_absent server/index.js "passport.session()" "no passport session middleware"
-check_absent server/auth.js "openidconnect" "auth.js no longer loads the OIDC strategy"
-check_absent server/auth.js "configureSessionSerialization" "or the session (de)serialisation"
-check_absent server/routes/auth.js "oidc" "no OIDC routes"
-check_absent server/db.js "getByOidcId" "no OIDC lookup in the user store"
+check_absent server/auth.mts "openidconnect" "auth.mts no longer loads the OIDC strategy"
+check_absent server/auth.mts "configureSessionSerialization" "or the session (de)serialisation"
+check_absent server/routes/auth.mts "oidc" "no OIDC routes"
+check_absent server/db.mts "getByOidcId" "no OIDC lookup in the user store"
 check_absent package.json "express-session" "express-session is not a dependency"
 check_absent package.json "passport-openidconnect" "nor is passport-openidconnect"
 check_absent package-lock.json "node_modules/express-session" "and the lockfile agrees"
 
-echo "=== 0078: JSON-file hiddenItems / favorites removed from db.js (review P2-1) ==="
-check_absent server/db.js "hiddenItems" "no JSON-file hidden items (they live in SQLite, routes/channels.mts)"
-check_absent server/db.js "db.favorites" "no JSON-file favourites (they live in SQLite, routes/favorites.mts)"
+echo "=== 0078: JSON-file hiddenItems / favorites removed from db.mts (review P2-1) ==="
+check_absent server/db.mts "hiddenItems" "no JSON-file hidden items (they live in SQLite, routes/channels.mts)"
+check_absent server/db.mts "db.favorites" "no JSON-file favourites (they live in SQLite, routes/favorites.mts)"
 
 echo "=== 0079: unknown /api paths return a JSON 404 ==="
 # It must come after every router and before the SPA fallback, or it swallows real routes / never runs.
@@ -775,7 +775,7 @@ fi
 
 echo "=== 0080: a failed db.json write is reported, not swallowed (review §2.14) ==="
 # 0135 moved the store into SQLite: a write is one transaction, rolled back whole on failure.
-check_absent server/db.js "Database write failed" "the old catch-and-continue that reported success is gone"
+check_absent server/db.mts "Database write failed" "the old catch-and-continue that reported success is gone"
 
 echo "=== 0081: playback report script for the HLS trial ==="
 check scripts/playback-report.js "play-start via" "the report reads the play-start line the server writes"
@@ -1008,7 +1008,7 @@ fi
 
 echo "=== 0108: gzip JSON responses, never media ==="
 check package.json '"compression"' "compression package is a dependency"
-check_absent server/services/compressionFilter.js "'video/" "and never allow-lists a video type"
+check_absent server/services/compressionFilter.mts "'video/" "and never allow-lists a video type"
 
 echo "=== 0109: supported runtime and a reproducible image ==="
 check Dockerfile "setup_24.x" "nodesource points at Node 24, not the EOL Node 20"
@@ -1070,7 +1070,7 @@ echo "=== 0124: admin status page (W2.2) ==="
 check_absent server/routes/status.js "url: summary.url" "a session's URL is never passed through"
 
 echo "=== 0128: the tuner model, T3 - timeshift ==="
-check_absent server/services/compressionFilter.js "'video/mp2t'" "never for segments"
+check_absent server/services/compressionFilter.mts "'video/mp2t'" "never for segments"
 
 echo "=== 0130: a recording's own tuner uses the Apple TV's default capabilities ==="
 check_absent server/services/playbackStrategy.js "ac3: true, eac3: true, flac: false, heaac: true" "no heaac in RECORDING_CAPABILITIES"
@@ -1079,7 +1079,7 @@ echo "=== 0134: EPG matching (S4.2) ==="
 check_absent server/services/syncService.js "epg_mappings" "the sync never touches the mappings"
 
 echo "=== 0135: sources, settings and users in SQLite (S4.3a) ==="
-check_absent server/db.js "structuredClone" "no clone of the store on reads"
+check_absent server/db.mts "structuredClone" "no clone of the store on reads"
 check scripts/stream-doctor.js "SELECT value FROM app_settings WHERE key = ?" "stream-doctor reads the user agent from SQLite"
 
 echo "=== 0136: auth without passport (S4.3b) ==="
@@ -1177,7 +1177,7 @@ echo "=== 0195: sport events built on a worker thread (audit R09) ==="
 check_absent server/services/sportsEvents.js "runBuild(bucket, key, decorateChannels);" "no synchronous rebuild on the serving loop"
 
 echo "=== 0196: media always needs a signed-in user; handles only (audit R01) ==="
-check_absent server/auth.js "streamAuthFromSettings" "no setting turns it off"
+check_absent server/auth.mts "streamAuthFromSettings" "no setting turns it off"
 
 echo "=== R17: hardened image ==="
 check Dockerfile "FROM ubuntu:24.04 AS builder" "multi-stage build: compilers live in a builder stage"
@@ -1208,7 +1208,7 @@ echo "=== 0203: TS captures; audio re-encoded and decode-checked ==="
 check_absent server/services/recordingEngine.js "'-f', 'matroska'," "not Matroska (one audio config per file)"
 
 echo "=== simplification build ==="
-check_absent server/routes/info.js "safely(" "no switchable feature flags left to guard"
+check_absent server/routes/info.mts "safely(" "no switchable feature flags left to guard"
 check .github/workflows/test.yml "continue-on-error: true" "and run in their own non-blocking job"
 
 # 0306: placement/build invariants, beyond the executable media-tool tests.
@@ -1245,8 +1245,8 @@ for retired in public/js/auth.js public/js/login.js; do
         echo "  ✓ retired script $retired stays gone"
     fi
 done
-check_absent server/auth.js "verifyToken" "retired verifyToken stays gone"
-check_absent server/auth.js "requireRole" "retired requireRole stays gone"
+check_absent server/auth.mts "verifyToken" "retired verifyToken stays gone"
+check_absent server/auth.mts "requireRole" "retired requireRole stays gone"
 check_absent server/services/epgParser.js "getCurrentAndUpcoming" "retired getCurrentAndUpcoming stays gone"
 check_absent server/services/epgParser.js "getProgrammesForChannel" "retired getProgrammesForChannel stays gone"
 check_absent server/services/streamCoordinator.js "releaseOwnerElsewhere" "retired releaseOwnerElsewhere stays gone"

@@ -29,7 +29,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 
 ---
 
-## 1. `/api/info` flags (`server/routes/info.js`)
+## 1. `/api/info` flags (`server/routes/info.mts`)
 
 | Flag | Since | Means | Apple client |
 |---|---|---|---|

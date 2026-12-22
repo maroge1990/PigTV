@@ -1,12 +1,11 @@
 import express from 'express';
 import type { Request } from 'express';
-import auth from '../auth.js';
+import { requireAuth } from '../auth.mts';
 import sqlite from '../db/sqlite.js';
 import type { Account } from './types.mts';
 
 const router = express.Router();
 const { favorites } = sqlite;
-const { requireAuth } = auth;
 
 /** The signed-in account: requireAuth has set it before any route here runs. */
 const userId = (req: Request): number => (req.user as Account).id;

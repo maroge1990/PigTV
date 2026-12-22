@@ -75,3 +75,4 @@ together roughly **15–20 working days**, domain by domain (plan 3.3 order), ea
 | Area | Modules | Proof |
 |---|---|---|
 | Channels | `stableIds`, `channelNumbers`, `hiddenChannels`, `guideCategories`, `importFilters`, `channelLinks`; routes `channels`, `lineup`, `links`, `favorites` (`channelIds` follows the recording fixes, which touch its callers) | its tests, `verify-build.sh`, the workflow replay (docs/TESTING.md) |
+| Database, sign-in, settings | `db`, `auth`, `authSecret`, `redact`, `providerLabel`, `retiredSettings`; services `deviceAuth`, `providerAccounts`, `accountKey`, `secretMask`, `rateLimit`, `crashLog`, `serverErrors`, `slowRequestLog`, `compressionFilter`, `dbMinimum`, `loopDelay`; routes `auth`, `devices`, `me`, `info`, `providers`, `settings` (the schema, backups, status and start-up follow) | the same |
