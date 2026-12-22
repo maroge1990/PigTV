@@ -37,7 +37,7 @@ class LineupSettings {
         document.getElementById('lineup-save')?.addEventListener('click', () => this.saveLineup());
 
         document.getElementById('lineup-list')?.addEventListener('input', (e) => {
-            const input = e.target;
+            const input = /** @type {any} */ (e.target);
             if (!input?.classList?.contains('lineup-number-input')) return;
             this.editLineupNumber(input.dataset.key, input.value);
             input.closest('tr')?.classList.toggle('changed', this.lineupEdits.has(input.dataset.key));

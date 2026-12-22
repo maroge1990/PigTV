@@ -24,7 +24,7 @@
         "details"
       ],
       "sites": [
-        "public/js/api.js:176"
+        "public/js/api.js:214"
       ],
       "why": "path chosen by a ternary"
     },
@@ -32,7 +32,7 @@
       "method": "DELETE",
       "path": "/api/transcode/sessions/all",
       "sites": [
-        "public/js/api.js:281"
+        "public/js/api.js:360"
       ],
       "why": "the scan files this authFetch as a literal GET"
     },
@@ -43,7 +43,7 @@
         "period"
       ],
       "sites": [
-        "public/js/api.js:123"
+        "public/js/api.js:149"
       ],
       "why": "URL built in a variable (API.sports.page)"
     },
@@ -51,7 +51,7 @@
       "method": "GET",
       "path": "/api/sports/pages/cricket",
       "sites": [
-        "public/js/api.js:123"
+        "public/js/api.js:149"
       ],
       "why": "URL built in a variable (API.sports.page)"
     },
@@ -62,7 +62,7 @@
         "period"
       ],
       "sites": [
-        "public/js/api.js:123"
+        "public/js/api.js:149"
       ],
       "why": "URL built in a variable (API.sports.page)"
     },
@@ -73,7 +73,7 @@
         "period"
       ],
       "sites": [
-        "public/js/api.js:123"
+        "public/js/api.js:149"
       ],
       "why": "URL built in a variable (API.sports.page)"
     },
@@ -85,7 +85,7 @@
         "period"
       ],
       "sites": [
-        "public/js/api.js:123"
+        "public/js/api.js:149"
       ],
       "why": "URL built in a variable (API.sports.page)"
     }
@@ -101,7 +101,7 @@
     {
       "method": "GET",
       "path": "/api/library/channels",
-      "site": "public/js/api.js:146",
+      "site": "public/js/api.js:180",
       "fragment": "params.join('&')",
       "names": [
         "limit",
@@ -114,7 +114,7 @@
     {
       "method": "GET",
       "path": "/api/library/guide",
-      "site": "public/js/api.js:166",
+      "site": "public/js/api.js:202",
       "fragment": "params.join('&')",
       "names": [
         "start",
@@ -128,7 +128,7 @@
     {
       "method": "GET",
       "path": "/api/links",
-      "site": "public/js/api.js:123",
+      "site": "public/js/api.js:149",
       "fragment": "params.join('&')",
       "names": [
         "offset",

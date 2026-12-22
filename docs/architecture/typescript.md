@@ -95,4 +95,8 @@ together roughly **15–20 working days**, domain by domain (plan 3.3 order), ea
 - **State set outside the class's own file** (`this.x =` in a part) is declared in the same `.d.ts`, untyped.
 - **Elements** found by `querySelector`, `getElementById` or `event.target` carry the members listed in
   `types/web/dom.d.ts`, untyped: casting each was not worth the noise.
-- **API answers are not yet typed** from `api/generated/pigtv-api.d.ts`: `API.request` returns `any`.
+- **API answers** are typed by the comment above each method of `api.js`: `@returns {Promise<Answer<'getSources'>>}` (the
+  operation's name in the spec; `types/web/api.d.ts`). A new named call gets one. Where the spec names no fields the answer is `any`. `skipLibCheck` is off so that a broken
+  declaration fails the check instead of quietly turning everything into `any`.
+- **What it does not catch:** an unknown member of a plain object literal (`API.nope`, `UI.nope`) passes, because
+  `tsc` treats such objects in JavaScript as open.

@@ -103,7 +103,7 @@ class App {
         document.addEventListener('keydown', (e) => {
             if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
             const t = e.target;
-            if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || (t.closest && t.closest('dialog')))) return;
+            if (t && (/** @type {any} */ (t).isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || (t.closest && t.closest('dialog')))) return;
             e.preventDefault();
             this.search.open(searchBtn);
         });

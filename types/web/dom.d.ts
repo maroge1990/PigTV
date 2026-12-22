@@ -1,18 +1,16 @@
-// The DOM as this app uses it. The page finds its elements with getElementById, querySelector and event.target, which
-// tsc types as a plain element or target; casting each of the several hundred would be noise. So the members those
+// The DOM as this app uses it. The page finds its elements with getElementById, querySelector and event.target, which tsc
+// types as a plain element or target; casting each of the several hundred would be noise. So the members those
 // elements really have are allowed on them, untyped. Any other name is still an error.
+// What querySelector gives is nearly always an HTML element: dataset, focus, tabIndex and style, with their own types.
+interface Element extends HTMLOrSVGElement, ElementCSSInlineStyle {}
 interface Element {
     checked: any;
     click: any;
-    dataset: any;
     disabled: any;
-    focus: any;
     offsetLeft: any;
     offsetParent: any;
     offsetWidth: any;
     setSelectionRange: any;
-    style: any;
-    tabIndex: any;
     title: any;
     value: any;
     webkitRequestFullscreen: any;
@@ -48,12 +46,8 @@ interface EventTarget {
     checked: any;
     classList: any;
     closest: any;
-    dataset: any;
     getAttribute: any;
-    isContentEditable: any;
     matches: any;
-    replaceWith: any;
-    style: any;
     tagName: any;
     value: any;
 }

@@ -298,9 +298,9 @@ const ChannelListLiveGames = {
                 if (!img || img.tagName !== 'IMG' || !img.classList?.contains('badge') || !img.closest?.('.live-games')) return;
                 const disc = document.createElement('span');
                 disc.className = `disc ${img.getAttribute('data-tone') || ''}`.trim(); disc.setAttribute('aria-hidden', 'true');
-                disc.style.cssText = img.style.cssText;
+                disc.style.cssText = /** @type {any} */ (img).style.cssText;
                 disc.textContent = img.getAttribute('data-mono') || '';
-                img.replaceWith(disc);
+                /** @type {any} */ (img).replaceWith(disc);
             }, true);
         }
     },

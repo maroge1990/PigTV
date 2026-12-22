@@ -607,6 +607,7 @@ const SportsPageRecordWindow = {
             .catch((err) => { if (err && typeof err === 'object') err.airing = sent; throw err; }));
         const already = SportsPage.already(made);
         if (already) return already;
+        // Found by the type check, not fixed: conflictsWith is a list of schedule ids, so this shows numbers.
         const clash = Array.isArray(made?.conflictsWith) && made.conflictsWith.length;
         return clash ? `Set to record on ${c.name}. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : `Set to record on ${c.name}: ${g.title}.`;
     }

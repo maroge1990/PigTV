@@ -318,7 +318,7 @@ const RecordingsPagePlayer = {
         try {
             const [data, settings] = await Promise.all([
                 API.recordings.getMarkers(id),
-                API.settings.get().catch(() => ({}))
+                API.settings.get().catch(() => /** @type {any} */ ({}))
             ]);
             markers = (data.markers || []).map(m => ({ start: m.startMs / 1000, end: m.endMs / 1000 }));
             autoSkip = settings.adAutoSkip === true;

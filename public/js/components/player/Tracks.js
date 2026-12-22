@@ -50,7 +50,7 @@ const VideoPlayerTracks = {
                 btn.className = 'captions-option';
                 btn.setAttribute('aria-pressed', 'false');
                 btn.textContent = track.label || `Track ${i + 1} (${track.language || 'unknown'})`;
-                btn.dataset.index = i;
+                btn.dataset.index = /** @type {any} */ (i);
 
                 if (track.mode === 'showing') {
                     btn.classList.add('active');

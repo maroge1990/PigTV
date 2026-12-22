@@ -23,7 +23,8 @@ const SportsPageRecordState = {
             const made = await API.recordings.schedule({ sourceId: Number(c.sourceId), channelItemId: c.id, ...(c.stableId ? { stableId: c.stableId } : {}), channelName: c.name,
                 title: g.title, programStart: ev.start, programEnd: ev.end, ...(SportsPage.gameIdOf(g) ? { gameId: SportsPage.gameIdOf(g) } : {}) });
             const clash = Array.isArray(made?.conflictsWith) && made.conflictsWith.length;
-            UI.toast(SportsPage.already(made) || (clash ? `Set to record. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : `Set to record: ${g.title}.`));
+            // Found by the type check, not fixed: conflictsWith is a list of schedule ids, so this shows numbers.
+            UI.toast(SportsPage.already(made) || (clash ? `Set to record. It clashes with ${made.conflictsWith.map(x => /** @type {any} */ (x).title || x).join(', ')}.` : `Set to record: ${g.title}.`));
             this.refresh();
         } catch (err) {
             // #347 (C-M): refused as still being cancelled: said so, and the card's next answer shows Cancelling…

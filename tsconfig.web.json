@@ -10,7 +10,7 @@
         "module": "preserve",
         "types": [],
         "strict": false,
-        "skipLibCheck": true
+        "skipLibCheck": false
     },
     "include": ["public/js/**/*.js", "types/web/**/*.d.ts"],
     "exclude": ["public/js/vendor"]
