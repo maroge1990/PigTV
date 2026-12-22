@@ -103,9 +103,9 @@ test('#533: other cricket is read when it is followed, or when a rule records it
     assert.equal(fixtures.hasFixtures('Other cricket'), true);
     setFollow();
     load('db/recordingsDb.mts').initSchema();
-    const { lastInsertRowid } = load('db/sqlite').getDb().prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', 'Other cricket', 1, 1)").run();
+    const { lastInsertRowid } = load('db/sqlite.mts').getDb().prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', 'Other cricket', 1, 1)").run();
     assert.deepEqual([...fixtures.neededLeagues()], ['Other cricket']);
-    load('db/sqlite').getDb().prepare('DELETE FROM recording_rules WHERE id = ?').run(lastInsertRowid);
+    load('db/sqlite.mts').getDb().prepare('DELETE FROM recording_rules WHERE id = ?').run(lastInsertRowid);
 });
 
 test('snapshot() turns an older build\'s stored fixtures and teams into what resolveLive needs', () => {
