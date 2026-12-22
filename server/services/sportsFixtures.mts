@@ -40,6 +40,7 @@ import * as sportsDashboard from './sportsDashboard.mts';
 import * as sportFeeds from './sportFeeds.mts';
 import * as sportIndividual from './sportIndividual.mts';
 import * as textFold from './textFold.mts';
+import * as seasonStore from './seasonStore.mts';
 import * as sportsScoresEspn from './sportsScoresEspn.mts';
 import type { Db } from '../db/types.mts';
 import type { FixtureRecord, TeamFields } from './sportsFixturesEspn.mts';
@@ -186,7 +187,7 @@ function ruleLeagues(db: Db, now = Date.now()) {
         const rules = gameRuleLife;
         let store: ReturnType<typeof sportsDashboard.store> | null = null;
         try { store = sportsDashboard.store(); } catch { store = null; }
-        for (const r of rows) if (!rules.gameRuleSpent(r, store && r.game_id ? store.game(r.game_id) : null, now)) {
+        for (const r of rows) if (!rules.gameRuleSpent(r, seasonStore.withStart(r.game_id, store && r.game_id ? store.game(r.game_id) : null), now)) {
             // #377: a postponed international whose league is not known (its series is found, not fixed): any cricket group's
             for (const l of r.game_league ? [r.game_league] : CRICKET_GROUPS) out.add(l);
         }

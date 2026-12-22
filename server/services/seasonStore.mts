@@ -165,7 +165,7 @@ function withSeason<G extends Held>(catalogue: G[], now: number, aheadMs: number
     const known = new Set<string>(), elsewhere = db.prepare<[string], Pick<Row, 'start' | 'settled' | 'read_at'>>(`SELECT start, settled, read_at FROM sport_season_games WHERE id = ?`);
     for (const g of catalogue) {
         known.add(g.id);
-        const s = g.start > now - 12 * HOUR && g.id.startsWith('espn:') ? season.get(g.id) ?? elsewhere.get(g.id) : undefined;
+        const s = season.get(g.id) ?? (g.start > now - 12 * HOUR && g.id.startsWith('espn:') ? elsewhere.get(g.id) : undefined); // (one long past here may be to come there)
         const newer = s && s.read_at > (g.observedAt ?? 0);
         if (!s || (!newer && g.start <= now + OFTEN_MS)) out.push(g);
         else if (s.settled === OFF && newer) continue;
@@ -184,6 +184,18 @@ function withSeason<G extends Held>(catalogue: G[], now: number, aheadMs: number
     return out;
 }
 
+/**
+ * A game with the start it has now, for whether its one-game rule still waits (gameRuleLife) and what that rule shows: the
+ * collector's (`held`) until the season, read later, says another. The collector finds a moved game again only days before it.
+ */
+function withStart<G extends Held>(id: string | null | undefined, held: G | null | undefined): G | { start: number } | null {
+    try {
+        const s = id ? sqlite.getDb().prepare<[string, number], { start: number }>(`SELECT start FROM sport_season_games WHERE id = ? AND settled <> ${OFF} AND read_at > ?`).get(id, held?.observedAt ?? 0) : null;
+        if (s) return held ? { ...held, start: s.start } : { start: s.start };
+    } catch { /* no season stored */ }
+    return held ?? null;
+}
+
 function _reset(): void { attempted.clear(); }
 
-export { nextPart, partsOf, save, prune, withSeason, MAX_BYTES, _reset };
+export { nextPart, partsOf, save, prune, withSeason, withStart, MAX_BYTES, _reset };

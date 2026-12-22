@@ -134,12 +134,13 @@ function gameState(r: Rule, pending: number, now = Date.now()): { gameStart: num
     let g = null, state = null;
     try {
         const store: ScoreStore | null = dashboard.store();
-        g = r.game_id ? store.game(r.game_id) : null;
-        state = g ? store.latest(r.game_id!)?.data?.state ?? null : null;
+        const held = r.game_id ? store.game(r.game_id) : null;
+        g = seasonStore.withStart(r.game_id, held) as Partial<Game> | null;
+        state = held ? store.latest(r.game_id!)?.data?.state ?? null : null;
     } catch (e) { g = null; }
     // 1.4.3 item 19: a rule made from the team schedule has the schedule's start until the catalogue holds its game
-    const gameStart = Number.isFinite(g?.start) ? g!.start : !g && Number.isFinite(r.game_start) ? r.game_start : null;
-    const gameEnd = Number.isFinite(g?.end) ? g!.end : null;
+    const gameStart = Number.isFinite(g?.start) ? g!.start! : !g && Number.isFinite(r.game_start) ? r.game_start : null;
+    const gameEnd = Number.isFinite(g?.end) && g!.end! > g!.start! ? g!.end! : null;
     const acted = Boolean(db().prepare('SELECT 1 FROM recording_rule_hits WHERE rule_id = ? LIMIT 1').get(r.id));
     const waiting = r.enabled === 1 && pending === 0 && !acted && gameStart !== null && gameStart! > now && !CLOSED.includes(state!);
     return { gameStart: gameStart as number | null, gameEnd: gameEnd as number | null, waiting };
@@ -1143,7 +1144,7 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
         const catalog = new Map(dashboard.store().catalog().map(g => [g.id, g]));
         for (const r of rules.filter(x => x.kind === 'game')) {
             notePostponed(r, now); // #377: before the check, so a postponed game's rule waits for its new date
-            if (gameRuleSpent(r, catalog.get(r.game_id!), now)) {
+            if (gameRuleSpent(r, seasonStore.withStart(r.game_id, catalog.get(r.game_id!)), now)) {
                 db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(r.id);
                 dropRule(r);
                 console.log(`[Rules] Rule #${r.id} (one game, "${r.match}") is spent: removed`);

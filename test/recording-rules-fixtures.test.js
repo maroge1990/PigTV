@@ -35,7 +35,8 @@ before(async () => {
         VALUES (?, ?, ?, 'live', ?, 'Sport', ?, ?, 'http://provider.invalid/1.ts')`);
     item.run(`${source.id}:pos_1`, source.id, 'pos_1', 'One', 1, 'one');
     item.run(`${source.id}:pos_2`, source.id, 'pos_2', 'Two', 2, 'two');
-    load('services/sportsEvents.mts').stubs.eventsFor = async () => ({ events });
+    const guide = load('services/sportsEvents.mts').stubs;
+    guide.eventsFor = guide.dvrEvents = async () => ({ events });
 });
 beforeEach(() => {
     const d = sqlite.getDb();
@@ -420,4 +421,22 @@ test('a listing five days out is booked at once, once, and stays the same bookin
     events = [listing('AFL: Collingwood v Carlton', start + H)];
     await rules.evaluate({ now: NOW + 3 * 24 * H });
     assert.deepEqual(booked(r.id).map(s => s.program_start), [start + H], 'moved with the game, never doubled');
+});
+
+// Codex on 4.4.0, round 1 (high)
+test('a one-game rule whose game only the stored season knows to have moved waits for the new date, and its league stays read', async () => {
+    fixture(AFL, NOW + 2 * H, 'Collingwood', 'Carlton');
+    const r = rules.create({ kind: 'game', gameId: AFL }).rule, moved = NOW + 6 * 24 * H;
+    sqlite.getDb().prepare("UPDATE recording_rules SET game_league = 'AFL', game_start = ? WHERE id = ?").run(NOW + 2 * H, r.id);
+    seasonGame(1, moved, 'Collingwood', 'Carlton', { at: NOW + H });
+    const later = NOW + 3 * 24 * H; // well past a day and a half after the old start
+    await rules.evaluate({ now: later });
+    assert.ok(rules.get(r.id), 'the rule is still there');
+    assert.deepEqual([rules.get(r.id).gameStart, rules.get(r.id).waiting], [moved, true]);
+    assert.ok(load('services/sportsFixtures.mts').neededLeagues(sqlite.getDb(), { now: later }).has('AFL'));
+    events = [listing('AFL: Collingwood v Carlton', moved)];
+    await rules.evaluate({ now: later });
+    assert.deepEqual(booked(r.id).map(s => s.program_start), [moved]);
+    await rules.evaluate({ now: moved + 37 * H });
+    assert.equal(rules.get(r.id), null, 'spent after the new date');
 });

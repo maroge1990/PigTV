@@ -1608,16 +1608,17 @@ function reset() {
 export const responseCacheSize = () => ({ entries: responses.size, bytes: responseBytes });
 export const clearResponses = () => { responses.clear(); responseBytes = 0; };
 /** What a test replaces (a module's own exports cannot be replaced): the exported names call through it. */
-export const stubs = { eventsResponse, eventsFor, followsChanged, endedEvents, leagueEvents };
+export const stubs = { eventsResponse, eventsFor, dvrEvents, followsChanged, endedEvents, leagueEvents };
 const eventsResponseExport = (...args: Parameters<typeof eventsResponse>) => stubs.eventsResponse(...args);
 const eventsForExport = (...args: Parameters<typeof eventsFor>) => stubs.eventsFor(...args);
+const dvrEventsExport = (...args: Parameters<typeof dvrEvents>) => stubs.dvrEvents(...args);
 const followsChangedExport = (...args: Parameters<typeof followsChanged>) => stubs.followsChanged(...args);
 const endedEventsExport = (...args: Parameters<typeof endedEvents>) => stubs.endedEvents(...args);
 const leagueEventsExport = (...args: Parameters<typeof leagueEvents>) => stubs.leagueEvents(...args);
 export {
     categoryCounts, epgGenerations, CATEGORY_LIMIT, classify, compileFollow, followedKeyword, normaliseTitle,
     qualityLabel as qualityFromName, leagueFromCategories, visibleChannels, liveAirings, liveEventFor, _useBuilt,
-    getFollow, followsChangedExport as followsChanged, eventsForExport as eventsFor, dvrEvents, leagueEventsExport as leagueEvents, endedEventsExport as endedEvents, buildEvents, clampHours, stats,
+    getFollow, followsChangedExport as followsChanged, eventsForExport as eventsFor, dvrEventsExport as dvrEvents, leagueEventsExport as leagueEvents, endedEventsExport as endedEvents, buildEvents, clampHours, stats,
     eventsResponseExport as eventsResponse, eventsFromProgrammes, DEFAULT_HOURS, MAX_HOURS, REACH_HOURS, reset, scheduleRebuild,
     startBackgroundRebuilds, stopBackgroundRebuilds, rebuildPass, status, idle, shutdown, stopWorker, _buildInline
 };
