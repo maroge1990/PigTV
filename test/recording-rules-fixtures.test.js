@@ -45,7 +45,7 @@ beforeEach(() => {
     for (const league of ['AFL', 'Cricket', 'NRL', 'EPL', 'BBL', 'NFL', 'MLB']) read(league);
 });
 /** The collector has read a league's days ahead. */
-const read = (league) => dashboard.store().putCoverage(league, { from: 0, to: 1, at: NOW - 1000, listed: [], teams: [] });
+const read = (league) => dashboard.store().putCoverage(league, { from: NOW - 36 * H, to: NOW + 400 * H, at: NOW - 1000, listed: [], teams: [] });
 after(() => {
     console.log = realLog;
     try { sqlite.getDb().close(); } catch { /* closed */ }
@@ -424,6 +424,26 @@ test('a listing five days out is booked at once, once, and stays the same bookin
 });
 
 // Codex on 4.4.0, round 1 (high)
+test('fixtures read for some days decide only for those: past them, or for a part with no games, the guide does', async () => {
+    const at = (d) => NOW + d * 24 * H, d = sqlite.getDb(), league = (name, cover) => { d.prepare('DELETE FROM sports_dashboard_coverage WHERE league = ?').run(name); if (cover) dashboard.store().putCoverage(name, { from: NOW - 36 * H, to: cover, at: NOW - 1000, listed: [], teams: [] }); };
+    const titles = (id) => booked(id).map(s => s.title), forget = () => { for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sport_season_reads', 'sport_season_games']) d.prepare(`DELETE FROM ${t}`).run(); };
+    const run = async () => { const r = every(); await rules.evaluate({ now: NOW }); return titles(r.id); };
+    events = [listing('AFL: Sydney v Richmond', at(1)), listing('AFL: Sydney v Essendon', at(2.5))];
+    league('AFL', at(2));
+    assert.deepEqual(await run(), ['AFL: Sydney v Essendon'], 'past the window: the guide');
+    forget(); league('AFL', null);
+    const part = (dates, starts) => { const json = { events: starts.map((s, i) => ({ id: `${dates}${i}`, date: new Date(s).toISOString(), competitions: [{ id: `${dates}${i}` }] })) };
+        load('services/seasonStore.mts').save({ league: 'AFL', source: 'australian-football/afl', dates }, json, [], NOW); };
+    const year = (ms) => String(new Date(ms).getUTCFullYear());
+    part(year(at(1)), []); if (year(at(3)) !== year(at(1))) part(year(at(3)), []);
+    assert.equal((await run()).length, 2, 'an empty answer decides nothing');
+    forget(); events = [listing('AFL: Sydney v Richmond', at(1))];
+    const covers = () => load('services/sportsFixtures.mts').covered();
+    const mid = Date.UTC(2027, 5, 1);
+    every(); part('2027', [mid]);
+    assert.deepEqual([covers()('AFL', mid - 24 * H), covers()('AFL', mid + 48 * H), covers()('NRL', mid)], [true, false, false], 'up to the last game it lists');
+});
+
 test('a one-game rule whose game only the stored season knows to have moved waits for the new date, and its league stays read', async () => {
     fixture(AFL, NOW + 2 * H, 'Collingwood', 'Carlton');
     const r = rules.create({ kind: 'game', gameId: AFL }).rule, moved = NOW + 6 * 24 * H;

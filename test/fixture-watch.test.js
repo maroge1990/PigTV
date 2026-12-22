@@ -115,12 +115,13 @@ test('the collector reports when each league was last read: never while ESPN fai
 
 test('a league never answered: not counted as read, and the notice says rules go by the guide', async () => {
     rule('NBA');
-    const read = () => load('services/sportsFixtures.mts').readLeagues(undefined, T0);
+    const read = (at = T0 + 2 * H) => load('services/sportsFixtures.mts').covered()('NBA', at);
     await pass(0, 47, () => ({ NBA: null }));
-    dashboard.store().putCoverage('NBA', { from: T0, to: T0 + H, at: T0 - 90 * 24 * H, listed: [], teams: [] }); // left from last season
-    assert.equal(read().has('NBA'), false);
+    dashboard.store().putCoverage('NBA', { from: T0 - 91 * 24 * H, to: T0 - 87 * 24 * H, at: T0 - 90 * 24 * H, listed: [], teams: [] }); // left from last season
+    assert.equal(read(), false);
     await pass(47.5, 50, () => ({ NBA: null }));
     assert.match(hooks[0]?.message || '', /never been read, so recording rules go by the TV guide/);
     await pass(50.5, 50.5, () => ({ NBA: T0 + 50.5 * H }));
-    assert.equal(read().has('NBA'), true);
+    dashboard.store().putCoverage('NBA', { from: T0, to: T0 + 72 * H, at: T0, listed: [], teams: [] });
+    assert.deepEqual([read(), read(T0 + 80 * H)], [true, false], 'for the days it answered, no others');
 });

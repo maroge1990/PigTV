@@ -135,8 +135,19 @@ const save = (part: Part, json: Raw, games: CollectorGame[], now: number): void 
         if (begun.has(r.id)) drop.run(r.id); // playing or over: not to come any more
         else if (named && !named.has(r.id.slice(r.id.lastIndexOf(':') + 1)) && !gone.run(r.id).changes) miss.run(r.id);
     }
-    db.prepare('INSERT OR REPLACE INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, ?)').run(part.league, part.source, part.dates, now);
+    // it says which games there are up to a day after the last one it lists: later rounds and finals may be added yet
+    const last = named ? Math.max(...(json.events as Raw[]).flatMap(e => (e.competitions as Raw[]).map(c => Date.parse(c.date || e.date))).filter(Number.isFinite)) : NaN;
+    db.prepare('INSERT OR REPLACE INTO sport_season_reads (league, source, dates, read_at, covered_to) VALUES (?, ?, ?, ?, ?)').run(part.league, part.source, part.dates, now, Number.isFinite(last) ? last + DAY : null);
 })();
+
+/** The spans the stored answers of an ESPN path speak for: [league, source, from, to]. Not the edges of a year or a month, whose games ESPN files by its own day. */
+function spans(): [string, string, number, number][] {
+    return sqlite.getDb().prepare<[], { league: string; source: string; dates: string; covered_to: number }>('SELECT league, source, dates, covered_to FROM sport_season_reads WHERE covered_to IS NOT NULL').all().map(r => {
+        const year = +r.dates.slice(0, 4), month = r.dates.length > 4 ? +r.dates.slice(4, 6) - 1 : null;
+        const end = month === null ? Date.UTC(year + 1, 0, 1) : Date.UTC(year, month + 1, 1);
+        return [r.league, r.source, Date.UTC(year, month ?? 0, 1) + 12 * HOUR, Math.min(end - DAY, r.covered_to)];
+    });
+}
 
 /** Forget what is over, and the competitions nobody needs any more. */
 function prune(leagues: Set<string>, now: number): void {
@@ -198,4 +209,4 @@ function withStart<G extends Held>(id: string | null | undefined, held: G | null
 
 function _reset(): void { attempted.clear(); }
 
-export { nextPart, partsOf, save, prune, withSeason, withStart, MAX_BYTES, _reset };
+export { nextPart, partsOf, save, prune, withSeason, withStart, spans, MAX_BYTES, _reset };

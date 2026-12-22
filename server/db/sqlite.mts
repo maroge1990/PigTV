@@ -562,11 +562,14 @@ export function initSchema(): void {
             source TEXT NOT NULL,
             dates TEXT NOT NULL,
             read_at INTEGER NOT NULL,
+            covered_to INTEGER,         -- what it says holds up to here; null: it was empty, cut or not all readable
             PRIMARY KEY (league, source, dates)
         );
     `);
     if (!db.prepare<[], { name: string }>('PRAGMA table_info(sport_season_games)').all().some(c => c.name === 'missed')) { // a test build's table
-        db.exec('ALTER TABLE sport_season_games ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0; ALTER TABLE sport_season_games ADD COLUMN missed INTEGER NOT NULL DEFAULT 0');
+        db.exec(`ALTER TABLE sport_season_games ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE sport_season_games ADD COLUMN missed INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE sport_season_reads ADD COLUMN covered_to INTEGER;`);
     }
     // 0162: the [from, to) window the LAST SUCCESSFUL fetch actually covered, so
     // sportsClassify.fixtureVerdict can tell "ESPN checked this exact moment and found no game"

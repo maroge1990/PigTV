@@ -679,10 +679,10 @@ async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<Air
         if (oneMatch(g) || gameClosed(g.id)) continue;
         joined.get(g.id)!.forEach(byListing);
     }
-    const read = sportsFixtures.readLeagues(), taken = new Set([...joined.values()].flat().concat([...loose]).map(ev => ev.id));
+    const read = sportsFixtures.covered(), taken = new Set([...joined.values()].flat().concat([...loose]).map(ev => ev.id));
     const left = events.filter(ev => isGame(ev) && !taken.has(ev.id) && followsListing(ev));
-    const known = left.length > 0 && hasFixtures(follow, read);
-    const guide = (ev: SportEvent): boolean => !read.has(ev.league!) && (!known || Boolean(sportsClassify.canonicalLeague(ev.league) || sportsClassify.parseMatchup(ev.title)));
+    const its = left.length ? fixtureLeagues(follow) : [];
+    const guide = (ev: SportEvent): boolean => !read(ev.league, ev.start) && (!its.some(l => read(l, ev.start)) || Boolean(sportsClassify.canonicalLeague(ev.league) || sportsClassify.parseMatchup(ev.title)));
     left.filter(guide).forEach(byListing);
     sayLeftOut(rule, left.filter(ev => !guide(ev) && ev.start > now));
     return out;
@@ -717,16 +717,18 @@ function sayLeftOut(rule: Rule, events: SportEvent[]): void {
 }
 
 /**
- * Do the official fixtures of the leagues in `read` cover what a keyword rule follows: its league or its team's, or a word
- * that names a team or a game of one? Then a listing that names no competition ("Arsenal: Classic Matches") is no game of
- * it; only one that names two sides, or is of another competition PigTV knows and does not read, is still taken from the guide.
+ * The leagues whose official fixtures have what a keyword rule follows: its league or its team's, or those a word names a
+ * team or a game of. While one of them has been read for the time of a listing (sportsFixtures.covered), a listing that
+ * names no competition ("Arsenal: Classic Matches") is no game of it; only one that names two sides, or is of another
+ * competition PigTV knows and does not read, is still taken from the guide.
  */
-function hasFixtures(follow: eventList.Follow, read: Set<string>): boolean {
+function fixtureLeagues(follow: eventList.Follow): string[] {
     const named = follow.list.map(k => k.league || k.team?.league).filter(Boolean) as string[];
-    if (named.length) return named.some(l => read.has(l));
-    return dashboard.store().catalog().some(g => sportsEvents.followedKeyword(follow, g.title || '', (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])])
-        .filter((x): x is string => typeof x === 'string'), []))
-        || [...read].some(l => sportsFixtures.teamsOf(l).some(t => sportsEvents.followedKeyword(follow, String(t.displayName || t.name || ''), [], [])));
+    if (named.length) return named;
+    const names = (list: (Competitor | null | undefined)[]): string[] => list.flatMap(c => [c?.name, ...(c?.aliases || [])]).filter((x): x is string => typeof x === 'string');
+    const out = new Set(dashboard.store().catalog().filter(g => sportsEvents.followedKeyword(follow, g.title || '', names(g.competitors || []), [])).map(g => g.league));
+    for (const l of sportsFixtures.neededLeagues()) if (!out.has(l) && sportsFixtures.teamsOf(l).some(t => sportsEvents.followedKeyword(follow, String(t.displayName || t.name || ''), [], []))) out.add(l);
+    return [...out];
 }
 
 /** #458: the leagues the enabled rules record from (fixtureWatch: whose fixtures being out of reach matters). */

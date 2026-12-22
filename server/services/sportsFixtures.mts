@@ -207,22 +207,30 @@ function neededLeagues(db: Db = getDb(), { rules = true, now = Date.now() }: { r
 }
 
 /**
- * #458: those of the needed leagues whose fixtures the server has really been given: a season read, the collector's window
- * (one kept from long before is not enough: its league may have been dropped and just been asked for again), or for a
- * competition with neither (sportFeeds, sportIndividual, other cricket) an answer. Until then the guide is all there is.
+ * #458: has the server been told which games of a league there are at a time? By the collector's window as last
+ * answered, the stored season's answers (every ESPN path of the league), or for a competition with neither (sportFeeds,
+ * sportIndividual, other cricket) its last answer: the window it reaches, and for a feed up to its last game. Codex on
+ * 4.4.0 (high): by the time asked about, never by the league alone; a league no longer read says nothing past the days it was. Then the guide is all there is.
  */
-const WINDOW_AGE_MS = 3 * DAY_MS;
-function readLeagues(db: Db = getDb(), now = Date.now()): Set<string> {
-    const list = (sql: string, ...args: number[]) => new Set(db.prepare<number[], { league: string }>(sql).all(...args).map(r => r.league));
-    const answered = list('SELECT league FROM sport_fixture_reads WHERE answered = 1'), season = list('SELECT DISTINCT league FROM sport_season_reads');
-    let recent = new Set<string>(), window = recent, held = recent;
+type Covers = (league: string | null | undefined, at: number) => boolean;
+const REACH_MS = 72 * HOUR_MS;
+function covered(db: Db = getDb()): Covers {
+    const windows = new Map<string, [number, number]>(), held = new Map<string, number>();
+    const answered = new Map(db.prepare<[], { league: string; read_at: number }>('SELECT league, read_at FROM sport_fixture_reads WHERE answered = 1').all().map(r => [r.league, r.read_at]));
     try {
-        window = list('SELECT league FROM sports_dashboard_coverage');
-        recent = list('SELECT league FROM sports_dashboard_coverage WHERE observed_at > ?', now - WINDOW_AGE_MS);
-        held = list('SELECT DISTINCT league FROM sports_dashboard_catalog WHERE start > ?', now);
+        for (const r of db.prepare<[], CoverageRow & { league: string }>('SELECT league, covered_from, covered_to FROM sports_dashboard_coverage').all()) windows.set(r.league, [r.covered_from, r.covered_to]);
+        for (const r of db.prepare<[], { league: string; last: number }>('SELECT league, MAX(start) AS last FROM sports_dashboard_catalog GROUP BY league').all()) held.set(r.league, r.last);
     } catch { /* the collector has stored nothing yet */ }
-    return new Set([...neededLeagues(db, { now })].filter(l => season.has(l) || recent.has(l)
-        || (ESPN_LEAGUE_PATHS[l] || CRICKET_GROUPS.includes(l) ? window.has(l) && answered.has(l) : answered.has(l) || held.has(l))));
+    const seasons = new Map<string, [number, number][]>(); // by ESPN path
+    for (const [league, source, from, to] of seasonStore.spans()) { const key = `${league}|${source}`; seasons.set(key, [...seasons.get(key) || [], [from, to]]); }
+    return (league, at) => {
+        if (!league) return false;
+        const window = windows.get(league), paths = [ESPN_LEAGUE_PATHS[league] ?? []].flat();
+        if (window && at >= window[0] && at < window[1]) return true;
+        if (paths.length) return paths.every(p => seasons.get(`${league}|${p}`)?.some(([from, to]) => at >= from && at < to));
+        if (CRICKET_GROUPS.includes(league) || !answered.has(league)) return false;
+        return at < Math.max(answered.get(league)! + REACH_MS, sportFeeds.has(league) ? held.get(league) ?? 0 : 0);
+    };
 }
 
 // ---- state (for "only log a failure once") ----------------------------------------------------
@@ -746,7 +754,7 @@ const teamsOfExport = (...args: Parameters<typeof teamsOf>) => stubs.teamsOf(...
 const rosterForExport = (...args: Parameters<typeof rosterFor>) => stubs.rosterFor(...args);
 export {
     cricketNicknames,
-    enabledExport as enabled, neededLeagues, readLeagues, categoryLeagues, refreshAll, scheduleRefresh,
+    enabledExport as enabled, neededLeagues, covered, categoryLeagues, refreshAll, scheduleRefresh,
     refreshPass, startBackgroundRefresh, stopBackgroundRefresh, snapshot, statusSummary, reset, ESPN_LEAGUE_PATHS,
     INTERNATIONAL_PATHS, teamsOfExport as teamsOf, soundTeams, misnamed, rosterForExport as rosterFor, recordFeed, refreshRoster, scheduleGames, seenOver,
     toFixture, cardFixture, teamAliasSides, f1Session
