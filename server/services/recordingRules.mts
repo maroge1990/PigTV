@@ -332,12 +332,13 @@ function restorePostponed(): void {
 /**
  * #377: a game postponed once its recording had begun (or run, or failed): that schedule recorded nothing of the game, so
  * the rules' hits on it go, and the new date is booked afresh. So do the hits on a viewer's own pending booking (one they
- * moved to another channel, or made: it stays at the old time, theirs) and on a row since deleted. A cancelled schedule's hit
+ * moved to another channel, or made: it stays at the old time, theirs) and on a row since deleted. So does the hit on a
+ * recording of a programme over before its game starts (a repeat, or a show before it, was all the guide listed then). A cancelled schedule's hit
  * stays (a viewer said no to the game), as does a rule's own pending one (cancelOffBooking's).
  */
 const RELEASE_BACK_MS = 14 * 24 * 3600 * 1000; // past the collector's own keeping of an old date
 function releasePostponed(rule: Rule, now: number): void {
-    const hits = db().prepare<[number, number], { identity: string; schedule_id: number; booked: number | null; program_end: number | null }>(`SELECT h.identity, h.schedule_id, f.start AS booked, s.program_end
+    const hits = db().prepare<[number, number], { identity: string; schedule_id: number; booked: number | null; program_end: number | null; status: string | null }>(`SELECT h.identity, h.schedule_id, f.start AS booked, s.program_end, s.status
         FROM recording_rule_hits h LEFT JOIN scheduled_recordings s ON s.id = h.schedule_id LEFT JOIN schedule_fixture f ON f.schedule_id = h.schedule_id
         WHERE h.rule_id = ? AND h.identity LIKE 'game:%' AND h.schedule_id IS NOT NULL
         AND (s.id IS NULL OR (s.status <> 'cancelled' AND (s.status NOT IN ('scheduled', 'waiting') OR s.rule_id IS NULL) AND s.program_end > ?))`).all(rule.id, now - RELEASE_BACK_MS);
@@ -346,9 +347,10 @@ function releasePostponed(rule: Rule, now: number): void {
         try { g = officialGames.game(h.identity.slice(5)); } catch (e) { continue; }
         // or, never said to be postponed, simply given a later date
         const later = g?.state === 'scheduled' && g.startKnown && h.booked !== null && g.start > Math.max(now, h.program_end!) && g.start - h.booked > MOVED_MS;
-        if (g?.state !== 'postponed' && !later) continue;
+        const early = Boolean(g?.startKnown) && !CLOSED.includes(g!.state) && h.status !== null && !['scheduled', 'waiting'].includes(h.status) && h.program_end! <= g!.start;
+        if (g?.state !== 'postponed' && !later && !early) continue;
         db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ? AND identity = ? AND schedule_id = ?').run(rule.id, h.identity, h.schedule_id);
-        console.log(`[Rules] Rule #${rule.id} ("${rule.match}"): a game was postponed after schedule #${h.schedule_id} began; its new date will be booked`);
+        console.log(`[Rules] Rule #${rule.id} ("${rule.match}"): schedule #${h.schedule_id} is not of its game (${g?.state === 'postponed' || later ? 'postponed since' : 'over before the game starts'}); the game's own listing will be booked`);
     }
 }
 

@@ -776,3 +776,28 @@ test('a second correction of a moved start does not make the first slot bookable
         assert.deepEqual(starts(r.id), [T + steps.at(-1) * H], what);
     }
 });
+
+test('a repeat recorded before the game does not use the game up: its own listing, seen late, is booked', async () => {
+    for (const [what, make] of everyKind) for (const [hours, long] of [[6, 2], [2, 2]]) { // a repeat; a show that ends as it starts
+        clean();
+        fixture(AFL, T, 'Collingwood', 'Carlton');
+        const r = make(), before = listing('AFL: Collingwood v Carlton', T - hours * H, { hours: long });
+        events = [before];
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(starts(r.id), [T - hours * H], `${what}: all the guide has`);
+        sqlite.getDb().prepare("UPDATE scheduled_recordings SET status = 'recording'").run();
+        events = [before, listing('AFL: Collingwood v Carlton', T, { channel: 'two' })];
+        for (let i = 0; i < 2; i++) await rules.evaluate({ now: T - hours * H + 600e3, fresh: true });
+        assert.deepEqual(dayBookings(r), [[T, AFL]], what);
+    }
+    // the game's own recording is still its only one
+    clean();
+    fixture(AFL, T, 'Collingwood', 'Carlton');
+    const r = every();
+    events = [listing('AFL: Collingwood v Carlton', T - H / 2)];
+    await rules.evaluate({ now: NOW, fresh: true });
+    sqlite.getDb().prepare("UPDATE scheduled_recordings SET status = 'recording'").run();
+    events.push(listing('AFL: Collingwood v Carlton', T + H, { channel: 'two' }));
+    await rules.evaluate({ now: T, fresh: true });
+    assert.deepEqual(starts(r.id), []);
+});
