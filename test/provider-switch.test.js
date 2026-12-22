@@ -610,6 +610,29 @@ test('an older version that changed the primary itself: coming forward asks for 
     assert.equal(waiting(), null);
 });
 
+test('an edit on an older version drops the change asked for before the roll back; one made here does not', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const later = () => new Promise(r => setTimeout(r, 5)); // another millisecond for updated_at
+    const asked = [primary.id, backup.id], real = sync.syncSource;
+    sync.syncSource = async () => {}; // each edit starts one
+    try { await stopped(async () => {
+        await putFirst(backup); await later();
+        assert.equal((await api('PUT', `/api/sources/${backup.id}`, { name: 'Renamed' })).status, 200); await later();
+        assert.deepEqual(waiting(), asked, 'renamed');
+        for (const id of [primary.id, primary.id]) { assert.equal((await api('POST', `/api/sources/${id}/toggle`)).status, 200); await later(); }
+        assert.deepEqual(waiting(), asked, 'disabled and enabled');
+        const c = await third(); await later();
+        await api('PUT', '/api/sources/order', { ids: [backup.id, c.id, primary.id] }); await later();
+        assert.deepEqual(waiting(), asked, 'reordered');
+        await api('DELETE', `/api/sources/${c.id}`); await later();
+        assert.deepEqual(waiting(), asked, 'another one deleted');
+    }); } finally { sync.syncSource = real; }
+    await db.sources.update(backup.id, { username: 'changed there' }); // as an older version writes it
+    assert.equal(waiting(), null);
+    await sync.syncSource(backup.id);
+    assert.equal(promotion.currentPrimary(), primary.id);
+});
+
 test('a star whose channel is missing from the first import stays on the old provider, also when another is put first', async () => {
     const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
     const c = await third();

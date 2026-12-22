@@ -160,6 +160,7 @@ const LEFT_KEPT_MS = 30 * 24 * 60 * 60 * 1000; // as long as a channel number is
 /**
  * - provider_switch: the backup that is to be the primary (one row). `places`: the order asked for. `promised`: the
  *   channels matched since it was asked for, old key to new: one that a later list lacks is waited for.
+ *   `seen`: when the two were last edited (`lastEdits`).
  * - lineup_left: matched channels the new primary did not list yet, and (`user_id`) one person's star that found its
  *   place taken, or (RULES, kept for as long as it takes) the series rules on a channel that is hidden there. `show`: the
  *   channel is put on screen when it comes.
@@ -171,7 +172,7 @@ function ensure(db: Db) {
         to_source_id INTEGER PRIMARY KEY, from_source_id INTEGER NOT NULL, mapping TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS provider_switch (
         one INTEGER PRIMARY KEY CHECK (one = 1), from_source_id INTEGER NOT NULL, to_source_id INTEGER NOT NULL, places TEXT NOT NULL,
-        promised TEXT NOT NULL, created_at INTEGER NOT NULL);
+        promised TEXT NOT NULL, created_at INTEGER NOT NULL, seen TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS lineup_left (
         to_source_id INTEGER NOT NULL, from_source_id INTEGER NOT NULL, old_key TEXT NOT NULL, new_key TEXT NOT NULL, user_id INTEGER NOT NULL DEFAULT 0,
         show INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (to_source_id, from_source_id, old_key, user_id));
@@ -186,13 +187,16 @@ type Pairs = [oldKey: string, newKey: string][];
 /** A change of primary that waits for the new one's channel list. `expired`: it was given up, and the primary stays. */
 export interface Switch { fromId: number; toId: number; places: number[]; promised: Record<string, string>; since: number; expired: boolean }
 
+/** When these two were last edited, as `provider_switch.seen` has it: another time is an edit an older version made, which knows nothing of the change asked for. */
+const lastEdits = (db: Db, ...ids: number[]) => JSON.stringify(ids.map(id => db.prepare<[number], { at: string | null }>(`SELECT json_extract(data, '$.updated_at') AS at FROM app_sources WHERE id = ?`).get(id)?.at ?? null));
+
 /** The change of primary asked for, or null. One that no longer fits the providers (an older version changed them) is dropped. */
 function pending(db: Db = getDb()): Switch | null {
     ensure(db);
-    const row = db.prepare<[], { fromId: number; toId: number; places: string; promised: string; since: number }>(
-        'SELECT from_source_id AS fromId, to_source_id AS toId, places, promised, created_at AS since FROM provider_switch').get();
+    const row = db.prepare<[], { fromId: number; toId: number; places: string; promised: string; since: number; seen: string }>(
+        'SELECT from_source_id AS fromId, to_source_id AS toId, places, promised, created_at AS since, seen FROM provider_switch').get();
     if (!row) return null;
-    if (currentPrimary(db) !== row.fromId || !backupIds(db).includes(row.toId)) { clear(db); return null; }
+    if (currentPrimary(db) !== row.fromId || !backupIds(db).includes(row.toId) || row.seen !== lastEdits(db, row.fromId, row.toId)) { clear(db); return null; }
     return { ...row, places: JSON.parse(row.places) as number[], promised: JSON.parse(row.promised) as Record<string, string>, expired: row.since < Date.now() - LEFT_KEPT_MS };
 }
 
@@ -214,6 +218,13 @@ function matched(db: Db, { fromId, toId, promised }: Switch): Pairs {
 }
 
 /** No change of primary is asked for any more. */
+/** An edit of the providers made here, in `work` (which writes before it returns): what is asked for stands. */
+function keeping<T>(work: () => T, db: Db = getDb()): T {
+    const change = pending(db), result = work();
+    if (change) db.prepare('UPDATE provider_switch SET seen = ?').run(lastEdits(db, change.fromId, change.toId));
+    return result;
+}
+
 function clear(db: Db = getDb()) {
     ensure(db);
     db.prepare('DELETE FROM provider_switch').run();
@@ -239,8 +250,8 @@ function request(ids: number[], db: Db = getDb()): Report | null {
     if (fromId === null || fromId === toId || !backupIds(db).includes(toId)) { clear(db); return null; }
     const { report, mapping } = plan(fromId, toId, db), was = pending(db);
     const same = was?.toId === toId && !was.expired;
-    db.prepare('INSERT OR REPLACE INTO provider_switch (one, from_source_id, to_source_id, places, promised, created_at) VALUES (1, ?, ?, ?, ?, ?)')
-        .run(fromId, toId, JSON.stringify(ids), JSON.stringify({ ...(same ? was.promised : {}), ...Object.fromEntries(mapping) }), same ? was.since : Date.now());
+    db.prepare('INSERT OR REPLACE INTO provider_switch (one, from_source_id, to_source_id, places, promised, created_at, seen) VALUES (1, ?, ?, ?, ?, ?, ?)')
+        .run(fromId, toId, JSON.stringify(ids), JSON.stringify({ ...(same ? was.promised : {}), ...Object.fromEntries(mapping) }), same ? was.since : Date.now(), lastEdits(db, fromId, toId));
     return report;
 }
 
@@ -561,4 +572,4 @@ function arrived(db: Db, sourceId: number | string) {
     return { fromSourceId: fromId, switched: !!change, ...moved };
 }
 
-export { plan, preview, ensure, keyOf, currentPrimary, request, clear, pending, arriving, arrived, forget, followMove, bookingWaits };
+export { plan, preview, ensure, keyOf, currentPrimary, request, clear, pending, keeping, arriving, arrived, forget, followMove, bookingWaits };
