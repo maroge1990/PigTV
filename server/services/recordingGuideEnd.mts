@@ -109,7 +109,6 @@ function apply({ now = Date.now(), db = getDb() }: { now?: number; db?: Db } = {
     const changes: GuideMove[] = [];
     const update = db.prepare(`UPDATE scheduled_recordings SET program_end = ?, program_end_original = COALESCE(program_end_original, ?) WHERE id = ?`);
     for (const s of schedules) {
-        if (s.event_stop === 0) continue; // it makes way for its game's own booking (recordingEngine.endRepeat)
         const tvg = tvgIdFor(db, s);
         if (!tvg) continue;
         const programmes = db.prepare<[string, number, number], Programme>(`
@@ -186,7 +185,6 @@ function scheduleLeague(schedule: ScheduledRow, classify: typeof sportsClassify)
  */
 function eventStop(schedule: ScheduledRow, { now = Date.now(), store = null, catalog = null, safetyPostMin = null }: { now?: number; store?: ScoreStore | null; catalog?: Game[] | null; safetyPostMin?: number | null } = {}): number | null {
     const current = Number.isFinite(schedule?.event_stop) ? schedule.event_stop : null;
-    if (current === 0) return 0; // follows no event (recordingEngine.endRepeat)
     try {
         const floor = floorOf(schedule);
         if (current === null && now < floor - EARLY_MS) return null;
@@ -217,7 +215,7 @@ function eventStop(schedule: ScheduledRow, { now = Date.now(), store = null, cat
  */
 function endView(schedule: ScheduledRow, catalog: Game[] | null | undefined, now = Date.now()): EndView {
     let linked = Boolean(schedule.sport_game_id);
-    if (!linked && schedule.event_stop !== 0) { try { linked = Boolean(gameFor(schedule, catalog)); } catch (e) { linked = false; } }
+    if (!linked) { try { linked = Boolean(gameFor(schedule, catalog)); } catch (e) { linked = false; } }
     const stopsAt = stopOf(schedule);
     const extended = schedule.status === 'recording' && stopsAt > floorOf(schedule) && stopsAt > now;
     return { endsWith: linked ? 'event' : 'guide', stopsAt, ...(extended ? { overrun: true } : {}) };

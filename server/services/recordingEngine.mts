@@ -1515,23 +1515,6 @@ function followEvent(scheduleId: number, now = Date.now(), { store = null, catal
     }
 }
 
-/**
- * A rule's recording that is not of its game after all (recordingRules.endRepeats): unlinked from it, here and in the
- * library, and over by `until`, whatever the guide says of its programme. `event_stop` 0: it follows no event again.
- */
-function endRepeat(scheduleId: number, until: number): void {
-    const s = scheduledDb.getById(scheduleId);
-    if (!s || s.status !== 'recording') return;
-    const end = Math.max(Math.min(s.program_end, until), s.program_start + 1000), post = Math.max(0, Math.min(s.post_buffer_min || 0, Math.floor((until - end) / 60000)));
-    getDb().transaction(() => {
-        getDb().prepare('UPDATE scheduled_recordings SET sport_game_id = NULL, event_stop = 0, program_end = ?, post_buffer_min = ? WHERE id = ?').run(end, post, s.id);
-        getDb().prepare('UPDATE recordings SET sport_game_id = NULL WHERE scheduled_id = ?').run(s.id);
-    })();
-    console.log(`[Recordings] Schedule #${s.id} "${s.title}": its game's own listing is booked; it stops by ${new Date(stopTimeOf(scheduledDb.getById(s.id)!)).toISOString()}`);
-    const entry = active.get(s.id);
-    if (entry && !entry.stopRequested) armHardStop(s.id, entry);
-}
-
 /** #217: each tick, every running recording near or past its guide end checks its event (one catalog read). */
 function followEvents(now = Date.now()): void {
     const due = [...active.keys()].map(id => scheduledDb.getById(id)).filter(s => s && s.status === 'recording'
@@ -1803,7 +1786,7 @@ const checkFolderHealthNow = () => folderHealth.check(getSettings);
 export {
     init, followGuide, followEvent, followEvents, shutdown, stopAllActive, scheduleFromProgram,
     linkGame, // tests: a schedule linked to its game
-    listScheduled, chooseScheduled, editScheduled, moveScheduled, cancelOffBooking, endRepeat, listActive, withChannelLogo, withImage,
+    listScheduled, chooseScheduled, editScheduled, moveScheduled, cancelOffBooking, listActive, withChannelLogo, withImage,
     stopForViewer, listRecordings, cancelScheduled, deleteRecording, resolveStreamUrl, tick, checkFolderHealthNow, getRecordingsRoot,
     processAdDetectionQueue, // after a recording (recordingPost.mts)
     segments
