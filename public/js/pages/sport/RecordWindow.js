@@ -162,7 +162,7 @@ Object.assign(SportsPage.prototype, {
      */
     async loadRecordDefaults(w, st) {
         let s;
-        try { s = await API.request('GET', '/settings'); } catch { return; }
+        try { s = await API.settings.get(); } catch { return; }
         if (!s || typeof s !== 'object') return;
         st.defaults = { defaultPreBufferMin: s.defaultPreBufferMin, defaultPostBufferMin: s.defaultPostBufferMin };
         if (this.window === w) w.redraw();
@@ -207,7 +207,7 @@ Object.assign(SportsPage.prototype, {
     /** Change recording's schedule as `GET /recordings/scheduled` lists it: its padding and status (C-M since 0444). */
     async loadSchedule(st, w) {
         try {
-            const rows = await API.request('GET', '/recordings/scheduled');
+            const rows = await API.recordings.getScheduled();
             const row = (Array.isArray(rows) ? rows : []).find(r => r && r.id === st.rec.id);
             if (!row || !['scheduled', 'waiting', 'recording'].includes(row.status)) st.gone = true;
             else {
@@ -446,7 +446,7 @@ Object.assign(SportsPage.prototype, {
         const st = w && w.st, refused = st && st.refused;
         if (!refused) return;
         let rows;
-        try { rows = await API.request('GET', '/recordings/scheduled'); } catch { return; }
+        try { rows = await API.recordings.getScheduled(); } catch { return; }
         if (st.refused !== refused || !Array.isArray(rows)) return;
         if (rows.some(r => r && r.id === refused.scheduleId && r.status === 'cancelling')) return;
         st.refused = null;
@@ -476,7 +476,7 @@ Object.assign(SportsPage.prototype, {
                 // not an error: the page shows what the server holds now.
                 const done = () => { Promise.resolve(this.refresh()).finally(() => this.cancels.delete(id)); };
                 const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
-                entry.sending = API.request('POST', `/recordings/scheduled/${id}/cancel`, null, { keepalive }).then(done,
+                entry.sending = API.recordings.cancelScheduled(id, { keepalive }).then(done,
                     (err) => { if (ended(err)) return done(); restore(); throw err; });
             }
             return entry.sending;
@@ -506,7 +506,7 @@ Object.assign(SportsPage.prototype, {
             // and id kept), or nothing changes (already recording, finished, or the channel refused)
             // 1080 (#329, Codex round 2): with the channel's stable id, so a lineup sync since the page loaded moves it to
             // that channel wherever it is now listed, or refuses (409), never to whatever took its old position
-            moved = await API.request('POST', `/recordings/scheduled/${from.id}/move`, { sourceId: Number(c.sourceId), channelItemId: c.id,
+            moved = await API.recordings.moveScheduled(from.id, { sourceId: Number(c.sourceId), channelItemId: c.id,
                 ...(c.stableId ? { stableId: String(c.stableId) } : {}), channelName: c.name, programStart: to.start, programEnd: to.end });
         } catch (err) {
             st.busy = false;
@@ -555,7 +555,7 @@ Object.assign(SportsPage.prototype, {
         const plain = (message) => Object.assign(new Error(message), { plain: true });
         const failing = (failText, run) => Promise.resolve().then(run).catch((err) => { if (err && !err.plain && !err.failText) err.failText = failText; throw err; });
         const rows = async (unreadText) => {
-            try { const r = await API.request('GET', '/recordings/scheduled'); return Array.isArray(r) ? r : []; }
+            try { const r = await API.recordings.getScheduled(); return Array.isArray(r) ? r : []; }
             catch { throw plain(unreadText); }
         };
         if (st.rec) {
@@ -570,7 +570,7 @@ Object.assign(SportsPage.prototype, {
             const body = SportsPage.change(st);
             if (wanted && wanted.preBufferMin != null && row.status === 'recording') throw plain('It has started recording, so only Finish late can change now. Nothing was changed.');
             if (!body) return null;
-            await failing('The recording could not be changed.', () => API.request('PUT', `/recordings/scheduled/${st.rec.id}`, body));
+            await failing('The recording could not be changed.', () => API.recordings.updateScheduled(st.rec.id, body));
             return 'Recording changed.';
         }
         const what = st.whats[st.what] || { kind: 'this' };
@@ -597,7 +597,7 @@ Object.assign(SportsPage.prototype, {
         const row = this.scheduleForAiring(g, a, listed);
         if (row) {
             const body = SportsPage.change({ schedule: row, pre: st.pre, post: st.post });
-            if (body) await failing('The recording could not be changed.', () => API.request('PUT', `/recordings/scheduled/${row.id}`, body));
+            if (body) await failing('The recording could not be changed.', () => API.recordings.updateScheduled(row.id, body));
             return body ? 'This game was already set to record, so your changes went to that recording.' : 'This game is already set to record.';
         }
         const c = a.c, sent = SportsPage.airingId(st, st.airings.indexOf(a));

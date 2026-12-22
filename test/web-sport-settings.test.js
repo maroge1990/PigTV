@@ -10,6 +10,7 @@ const source = fs.readFileSync(path.join(__dirname, '../public/js/pages/SportSet
 const { loadUi, globalUi } = require('./helpers/webUi');
 globalUi();
 const { SportFollowModel: M } = require('../public/js/pages/SportSettings.js');
+const { nameCalls } = require('./helpers/webApi');
 const catalog = [
     { sport: 'Football', leagues: [{ league: 'EPL', label: 'EPL', heading: 'Domestic leagues' }, { league: 'FA Cup', label: 'FA Cup', heading: 'Domestic cups' },
         { league: 'Champions League', label: 'Champions League', heading: 'European club competitions' }] },
@@ -55,6 +56,7 @@ function panel(responses, { answer = true } = {}) {
             if (r instanceof Error) throw r;
             return JSON.parse(JSON.stringify(r ?? {}));
         } } });
+    nameCalls(ctx);
     loadUi(ctx);
     vm.runInContext(`${source}\nthis.SportFollowSettings = SportFollowSettings;`, ctx);
     const settings = new ctx.SportFollowSettings(root, { currentUser: () => ({ username: 'mark' }) });

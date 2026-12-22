@@ -30,7 +30,7 @@ Object.assign(SettingsPage.prototype, {
         const status = document.getElementById('notify-status');
         if (status) status.textContent = 'Sending…';
         try {
-            const r = await API.request('POST', '/settings/notify-test');
+            const r = await API.settings.testNotification();
             const why = r.skipped === 'no webhook' ? 'save an address first'
                 : r.status ? 'the address answered with an error' : r.error === 'timeout' ? 'no answer in 10 s' : 'could not reach the address';
             if (status) status.textContent = r.sent ? 'Sent' : `Not sent: ${why}`;

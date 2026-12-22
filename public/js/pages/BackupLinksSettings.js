@@ -312,7 +312,7 @@ class BackupLinksSettings {
             // Sent once (UI.undoable), always with keepalive: when the notice ends, or at once if the page goes first.
             commit: async (ctl = {}) => {
                 try {
-                    const res = await API.request('POST', '/links/approve-pending', backupSourceId ? { categoryId: cat.id, backupSourceId } : { categoryId: cat.id }, { keepalive: true });
+                    const res = await API.links.approvePending(cat.id, backupSourceId, { keepalive: true });
                     if (ctl.leaving ?? ctl.keepalive) return;
                     await this.refreshAfterChange();
                     this.setStatus(`Approved ${res.approved ?? 0} link${res.approved === 1 ? '' : 's'}`);

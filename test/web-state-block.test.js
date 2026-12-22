@@ -6,6 +6,7 @@ const UI = require('../public/js/ui.js');
 const { FakeEvent, createDocument } = require('./helpers/fakeDom');
 const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
 const { webSource } = require('./helpers/webSource');
+const { nameCalls } = require('./helpers/webApi');
 
 // #276 (B3): loading, empty and load-error are one set, drawn by UI.stateBlock / UI.setState (public/js/ui.js).
 const ROOT = path.join(__dirname, '../public');
@@ -215,6 +216,7 @@ test('Your sport: a loading block first, and under a load error Try again and no
             if (fail) throw new Error('Server unavailable');
             return url === '/sports/catalog' ? { sports: [] } : url === '/sports/follows' ? { spoilerFree: false, sports: [] } : { suggestions: [], names: [] };
         } } });
+    nameCalls(ctx);
     loadUi(ctx);
     vm.runInContext(`${read('js/pages/SportSettings.js')}\nthis.SportFollowSettings = SportFollowSettings;`, ctx);
     const panel = new ctx.SportFollowSettings(root);

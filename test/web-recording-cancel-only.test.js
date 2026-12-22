@@ -195,10 +195,10 @@ test('no web file sends DELETE /recordings/scheduled/:id except Recent problems\
         if (e.isDirectory()) { if (e.name !== 'vendor') walk(path.join(d, e.name)); } else if (e.name.endsWith('.js')) files.push(path.join(d, e.name));
     } };
     walk(dir);
-    const hits = files.filter(f => /'DELETE',\s*`\/recordings\/scheduled\/\$\{/.test(fs.readFileSync(f, 'utf8')));
-    assert.deepEqual(hits.map(f => path.relative(root, f)), []);
+    const hits = files.filter(f => !/api\.js$/.test(f)).flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/deleteScheduled\(|'DELETE',\s*`\/recordings\/scheduled\/\$\{/g)].map(() => f));
+    assert.deepEqual(hits.map(f => path.relative(root, f)), [path.join('public', 'js', 'pages', 'recordings', 'Undo.js')]);
     const recordings = webSource('js/pages/RecordingsPage.js');
     const del = recordings.match(/\n    deleteProblem\(id\) \{([\s\S]*?)\n    \}/);
-    assert.ok(del && del[1].includes('path: `/recordings/scheduled/${id}` })') && !del[1].includes('cancel:'),
+    assert.ok(del && del[1].includes('send: (options) => API.recordings.deleteScheduled(id, options) })') && !del[1].includes('cancel:'),
         'the explicit Delete keeps the DELETE (a defer with no cancel)');
 });

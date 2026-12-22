@@ -27,7 +27,7 @@ Object.assign(SportsPage.prototype, {
         this.closeMenu();
         const token = this.lookup;
         let rows;
-        try { rows = await API.request('GET', '/recordings'); } catch (err) { return undefined; }
+        try { rows = await API.recordings.getAll(); } catch (err) { return undefined; }
         if (token !== this.lookup || !this.active) return undefined; // an older answer never plays over a newer press
         const rec = SportsPage.recordingFor(rows, g);
         const recordings = this.app && this.app.pages && this.app.pages.recordings;

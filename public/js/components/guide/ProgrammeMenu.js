@@ -79,7 +79,7 @@ Object.assign(EpgGuide.prototype, {
                         failText: 'Could not stop the recording.',
                         undo: () => { this.schedules = [...this.schedules, scheduled]; this.syncRecordingMarks?.(); },
                         commit: async () => {
-                            try { await API.request('POST', `/recordings/scheduled/${scheduled.id}/cancel`, null, { keepalive: true }); }
+                            try { await API.recordings.cancelScheduled(scheduled.id, { keepalive: true }); }
                             catch (err) { if (!ended(err)) throw err; UI.toast(endedText); }
                             finally { await this.loadSchedules(); this.syncRecordingMarks?.(); }
                         }

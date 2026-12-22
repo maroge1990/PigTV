@@ -11,9 +11,9 @@ Object.assign(RecordingsPage.prototype, {
      * The item leaves the page now; the request goes when the notice ends without Undo, or with keepalive when the
      * page is left, hidden or signed out of first (UI.undoable sends it exactly once, never after Undo).
      */
-    defer({ key, message, failText, path, cancel = null }) {
+    defer({ key, message, failText, send, cancel = null }) {
         const near = this.neighbour(key);
-        this.pending.set(key, { key, failText, path, committing: false, cancel: !!cancel, id: cancel && cancel.id, title: cancel && cancel.title });
+        this.pending.set(key, { key, failText, send, committing: false, cancel: !!cancel, id: cancel && cancel.id, title: cancel && cancel.title });
         this.draw();
         UI.undoable(message, {
             undo: () => this.undo(key),
@@ -93,7 +93,7 @@ Object.assign(RecordingsPage.prototype, {
         }
         // #417: a cancel goes to the cancel-only route (POST), never the DELETE: one that failed or was missed during the
         // Undo would otherwise be deleted with its failed recordings and their files. Only deletes send the DELETE.
-        const request = API.request(entry.cancel ? 'POST' : 'DELETE', entry.path, null, { keepalive: true });
+        const request = entry.send({ keepalive: true });
         ctl.dispatched?.();
         try {
             await request;
@@ -150,7 +150,7 @@ Object.assign(RecordingsPage.prototype, {
 
     deleteRecording(id) {
         this.defer({ key: `recording:${id}`, message: 'Recording deleted', failText: 'Could not delete it',
-            path: `/recordings/${id}` });
+            send: (options) => API.recordings.delete(id, options) });
     },
 
     /**
@@ -170,7 +170,7 @@ Object.assign(RecordingsPage.prototype, {
     deleteRecordings(ids) {
         const keys = ids.map(id => `recording:${id}`);
         const near = this.neighbour(keys[keys.length - 1]);
-        ids.forEach((id, i) => this.pending.set(keys[i], { key: keys[i], failText: 'Could not delete it', path: `/recordings/${id}`, committing: false, cancel: false }));
+        ids.forEach((id, i) => this.pending.set(keys[i], { key: keys[i], failText: 'Could not delete it', send: (options) => API.recordings.delete(id, options), committing: false, cancel: false }));
         this.draw();
         const survivor = () => { const k = near && !this.pending.has(near) ? near : null; return k ? this.controlOf(k) : null; };
         UI.undoable(ids.length === 1 ? 'Recording deleted' : `${ids.length} recordings deleted`, {
@@ -193,14 +193,14 @@ Object.assign(RecordingsPage.prototype, {
         const n = Number(rule && rule.upcoming) || 0;
         const message = n > 0 ? `Rule deleted. Its ${n} scheduled ${n === 1 ? 'recording is' : 'recordings are'} cancelled.` : 'Rule deleted';
         this.defer({ key: `rule:${id}`, message, failText: 'Could not delete the rule',
-            path: `/recordings/rules/${id}` });
+            send: (options) => API.recordings.deleteRule(id, options) });
     },
 
     // 0207: a failed or missed schedule from "Recent problems": the server deletes it along
     // with its failed recordings and their files, so the library is refreshed as well.
     deleteProblem(id) {
         this.defer({ key: `schedule:${id}`, message: 'Failed recording deleted', failText: 'Could not delete it',
-            path: `/recordings/scheduled/${id}` });
+            send: (options) => API.recordings.deleteScheduled(id, options) });
     },
 
     // #417: a cancel or stop that found nothing left to cancel (409 `ended`, 410 `gone`): said plainly, not as an error.
@@ -227,6 +227,6 @@ Object.assign(RecordingsPage.prototype, {
             return;
         }
         this.defer({ key: `schedule:${id}`, message: 'Recording cancelled', failText: 'Could not cancel it',
-            path: `/recordings/scheduled/${id}/cancel`, cancel: { id, title: item && item.title } });
+            send: (options) => API.recordings.cancelScheduled(id, options), cancel: { id, title: item && item.title } });
     }
 });

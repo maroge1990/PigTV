@@ -248,7 +248,7 @@ class App {
         banner.style.display = 'none';
         if (R.dismissedToday(localStorage)) return;
         try {
-            const reminders = await API.request('GET', '/providers/reminders');
+            const reminders = await API.sources.reminders();
             if (!Array.isArray(reminders) || reminders.length === 0) return;
             text.innerHTML = R.lines(reminders).map(l => `<div>${UI.escape(l)}</div>`).join('');
             // Assigned, not added: a second sign-in must not stack listeners.

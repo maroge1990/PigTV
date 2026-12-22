@@ -25,7 +25,7 @@ Object.assign(SettingsPage.prototype, {
         if (!status) return;
         if (code.length < 6) { status.textContent = ''; return; }
         try {
-            const p = await API.request('GET', `/devices/pair/pending?code=${encodeURIComponent(code)}`);
+            const p = await API.devices.pending(code);
             if (((input?.value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')) !== code) return; // typed on since
             const mins = Math.max(0, Math.round((Date.now() - p.askedAt) / 60000));
             status.textContent = `Asking: ${p.name} · ${SettingsPage.deviceLine(p.app, p.platform)} · ${mins < 1 ? 'just now' : `${mins} min ago`}`;
@@ -41,7 +41,7 @@ Object.assign(SettingsPage.prototype, {
         if (!code) return;
 
         try {
-            const result = await API.request('POST', '/devices/pair/approve', { code });
+            const result = await API.devices.approve(code);
             if (status) status.textContent = `Paired ${result.device.name}`;
             if (input) input.value = '';
             await this.loadDevices();
@@ -55,7 +55,7 @@ Object.assign(SettingsPage.prototype, {
         const list = document.getElementById('devices-list');
         if (!list) return;
         try {
-            const devices = await API.request('GET', '/devices');
+            const devices = await API.devices.getAll();
             const active = devices.filter(d => !d.revoked_at);
             if (active.length === 0) {
                 UI.setState(list, 'empty', { title: 'No devices signed in yet', detail: 'Enter the code a TV app shows to pair it.' });
@@ -79,7 +79,7 @@ Object.assign(SettingsPage.prototype, {
                     if (!confirm('Sign this device out? It will need to sign in again.')) return;
                     b.disabled = true;
                     try {
-                        await API.request('DELETE', `/devices/${b.dataset.revoke}`);
+                        await API.devices.revoke(b.dataset.revoke);
                         await this.loadDevices();
                     } catch (err) {
                         b.disabled = false;

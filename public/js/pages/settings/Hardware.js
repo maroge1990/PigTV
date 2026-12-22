@@ -87,7 +87,7 @@ Object.assign(SettingsPage.prototype, {
 
         try {
             // #61 (0367): "Re-detect GPU" probes again (a device passed through after the container started).
-            const hwInfo = await API.request(redetect ? 'POST' : 'GET', redetect ? '/settings/hw-info/refresh' : '/settings/hw-info');
+            const hwInfo = await (redetect ? API.settings.detectHardware() : API.settings.hardware());
             const e = (v) => UI.escape(v);
 
             const detected = [];

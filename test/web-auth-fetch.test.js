@@ -29,6 +29,22 @@ test('only api.js builds the sign-in header or calls fetch for /api (the version
     assert.doesNotMatch(read('js/api.js'), /streamFetch/, 'one name for it');
 });
 
+test('no page writes the address of a request itself: each is a named call in api.js', () => {
+    const hits = [];
+    for (const f of walk('js').filter((f) => f !== 'js/api.js')) {
+        fs.readFileSync(path.join(PUBLIC, f), 'utf8').split('\n').forEach((line, i) => { if (/\bAPI\.request\(/.test(line)) hits.push(`${f}:${i + 1} ${line.trim()}`); });
+    }
+    assert.deepEqual(hits, []);
+});
+
+test('every named call is used by some page', () => {
+    const { ctx } = context();
+    const pages = ['index.html', ...walk('js')].map((f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8')).join('\n');
+    const names = Object.entries(vm.runInContext('API', ctx)).flatMap(([group, calls]) => (typeof calls === 'object' ? Object.keys(calls).map((c) => `${group}.${c}`) : []));
+    assert.ok(names.length > 60, `${names.length} calls`);
+    assert.deepEqual(names.filter((n) => !new RegExp(`\\bAPI\\.${n.replace('.', '\\.')}\\b`).test(pages)), []);
+});
+
 function context(extra = {}) {
     const calls = [];
     const ctx = vm.createContext({

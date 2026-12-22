@@ -4,6 +4,7 @@ const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { createDocument } = require('./helpers/fakeDom');
 const { webSource } = require('./helpers/webSource');
+const { nameCalls } = require('./helpers/webApi');
 
 // #321 (4): the guide's programme menu follows Apple's: Watch now when the programme is on air, Record or Cancel
 // recording as it already is or not, Record every episode, and the buffers under an Options disclosure. One rose
@@ -125,6 +126,8 @@ test('a recording in progress says Stop recording and waits 10 s behind an Undo 
     const { document, guide, calls, context } = browser();
     const requests = [];
     context.API.request = async (...a) => { requests.push(a.slice(0, 2)); return {}; };
+    delete context.API.recordings.cancelScheduled; // the real call, so the route itself is seen
+    nameCalls(context);
     const undoables = [];
     context.UI.undoable = (message, opts) => { undoables.push({ message, ...opts }); };
     const p = programme();
@@ -152,7 +155,8 @@ test('a stop or cancel that finds the recording already ended sends nothing more
     const { document, guide, calls, context } = browser();
     const requests = [];
     context.API.request = async (...a) => { requests.push(a.slice(0, 2)); throw ended(); };
-    context.API.recordings.cancelScheduled = async (id) => { calls.push(['cancel', id]); throw ended(); };
+    delete context.API.recordings.cancelScheduled; // the real call, so the route itself is seen
+    nameCalls(context);
     const undoables = [];
     context.UI.undoable = (message, opts) => { undoables.push({ message, ...opts }); };
     const p = programme();
@@ -167,11 +171,11 @@ test('a stop or cancel that finds the recording already ended sends nothing more
     guide.schedules = [{ id: 42, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) }];
     await guide.showProgramDetails(p);
     await button(document, 'modal-cancel-recording').onclick({});
-    assert.deepEqual(calls, [['cancel', 42]]);
+    assert.deepEqual(calls, []);
     const [message, options] = context.toasts.at(-1);
     assert.equal(message, 'Evening News had already ended, so there was nothing to cancel.');
     assert.notEqual(options && options.kind, 'error');
-    assert.deepEqual(requests, [['POST', '/recordings/scheduled/41/cancel']], 'no DELETE after the refusal');
+    assert.deepEqual(requests, [['POST', '/recordings/scheduled/41/cancel'], ['POST', '/recordings/scheduled/42/cancel']], 'no DELETE after a refusal');
 });
 
 test('after a reorder the menu never cancels another channel\'s recording, and Record names the channel by its identity', async () => {

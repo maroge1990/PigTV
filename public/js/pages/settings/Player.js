@@ -80,7 +80,7 @@ Object.assign(SettingsPage.prototype, {
             return hours < 24 ? `${hours} hour${hours === 1 ? '' : 's'} ago` : UI.dateTime(ms);
         };
         try {
-            const data = await API.request('GET', '/settings/sync-status');
+            const data = await API.settings.syncStatus();
             // #61 (0368): per source, from what the server keeps (a restart no longer reads as "Just now"). A source
             // is as current as its oldest feed; a failed or held feed is named.
             if (Array.isArray(data.sources)) {

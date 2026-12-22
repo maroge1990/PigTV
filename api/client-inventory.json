@@ -24,31 +24,15 @@
         "details"
       ],
       "sites": [
-        "public/js/api.js:172"
+        "public/js/api.js:174"
       ],
       "why": "path chosen by a ternary"
-    },
-    {
-      "method": "GET",
-      "path": "/api/settings/hw-info",
-      "sites": [
-        "public/js/pages/settings/Hardware.js:90"
-      ],
-      "why": "method and path chosen by a ternary"
-    },
-    {
-      "method": "POST",
-      "path": "/api/settings/hw-info/refresh",
-      "sites": [
-        "public/js/pages/settings/Hardware.js:90"
-      ],
-      "why": "method and path chosen by a ternary"
     },
     {
       "method": "DELETE",
       "path": "/api/transcode/sessions/all",
       "sites": [
-        "public/js/api.js:245"
+        "public/js/api.js:278"
       ],
       "why": "the scan files this authFetch as a literal GET"
     },
@@ -59,17 +43,17 @@
         "period"
       ],
       "sites": [
-        "public/js/pages/sport/LeaguePages.js:51"
+        "public/js/api.js:122"
       ],
-      "why": "URL built in a variable (askLeague)"
+      "why": "URL built in a variable (API.sports.page)"
     },
     {
       "method": "GET",
       "path": "/api/sports/pages/cricket",
       "sites": [
-        "public/js/pages/sport/LeaguePages.js:51"
+        "public/js/api.js:122"
       ],
-      "why": "URL built in a variable (askLeague)"
+      "why": "URL built in a variable (API.sports.page)"
     },
     {
       "method": "GET",
@@ -78,9 +62,9 @@
         "period"
       ],
       "sites": [
-        "public/js/pages/sport/LeaguePages.js:51"
+        "public/js/api.js:122"
       ],
-      "why": "URL built in a variable (askLeague)"
+      "why": "URL built in a variable (API.sports.page)"
     },
     {
       "method": "GET",
@@ -89,9 +73,9 @@
         "period"
       ],
       "sites": [
-        "public/js/pages/sport/LeaguePages.js:51"
+        "public/js/api.js:122"
       ],
-      "why": "URL built in a variable (askLeague)"
+      "why": "URL built in a variable (API.sports.page)"
     },
     {
       "method": "GET",
@@ -101,33 +85,9 @@
         "period"
       ],
       "sites": [
-        "public/js/pages/sport/LeaguePages.js:51"
+        "public/js/api.js:122"
       ],
-      "why": "URL built in a variable (askLeague)"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/recordings/rules/{id}",
-      "sites": [
-        "public/js/pages/recordings/Undo.js:96"
-      ],
-      "why": "method and path from the pending Undo entry"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/recordings/scheduled/{id}",
-      "sites": [
-        "public/js/pages/recordings/Undo.js:96"
-      ],
-      "why": "method and path from the pending Undo entry"
-    },
-    {
-      "method": "POST",
-      "path": "/api/recordings/scheduled/{id}/cancel",
-      "sites": [
-        "public/js/pages/recordings/Undo.js:96"
-      ],
-      "why": "method and path from the pending Undo entry"
+      "why": "URL built in a variable (API.sports.page)"
     }
   ],
   "webIgnore": [
@@ -141,7 +101,7 @@
     {
       "method": "GET",
       "path": "/api/library/channels",
-      "site": "public/js/api.js:143",
+      "site": "public/js/api.js:145",
       "fragment": "params.join('&')",
       "names": [
         "limit",
@@ -154,7 +114,7 @@
     {
       "method": "GET",
       "path": "/api/library/guide",
-      "site": "public/js/api.js:162",
+      "site": "public/js/api.js:164",
       "fragment": "params.join('&')",
       "names": [
         "start",
@@ -168,7 +128,7 @@
     {
       "method": "GET",
       "path": "/api/links",
-      "site": "public/js/api.js:120",
+      "site": "public/js/api.js:122",
       "fragment": "params.join('&')",
       "names": [
         "offset",

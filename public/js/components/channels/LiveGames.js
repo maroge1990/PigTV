@@ -361,7 +361,7 @@ Object.assign(ChannelList.prototype, {
             if (this.games !== g) return;
             if (this._epgRefreshWanted !== false) {
                 try {
-                    const answer = await API.request('GET', '/sports/front');
+                    const answer = await API.sports.front();
                     if (this.games === g && answer && Array.isArray(answer.games)) { g.front = answer; g.received = Date.now(); g.dropped.clear(); this.renderGames(); }
                 } catch { /* the last answer stays */ }
             }

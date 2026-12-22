@@ -138,7 +138,7 @@ class SportsPage {
         // the choice not known (a first visit, a return, the tab shown again): what is on the page is hidden now
         if (!this.prefs.known) this.conceal();
         try {
-            const prefs = await API.request('GET', '/sports/pages/preferences');
+            const prefs = await API.sports.pagePreferences();
             if (serial !== this.serial) return;
             this.prefs = { known: typeof prefs?.spoilerFree === 'boolean', spoilerFree: prefs?.spoilerFree !== false };
             this.prefsAnswer = prefs && typeof prefs === 'object' ? prefs : null;
@@ -152,7 +152,7 @@ class SportsPage {
         this.loadFeatures();
         let answered = false;
         try {
-            const answer = await API.request('GET', '/sports/front');
+            const answer = await API.sports.front();
             if (serial !== this.serial || !this.active) return;
             if (!answer || typeof answer !== 'object') throw new Error('Invalid sport answer');
             this.apply(answer);
@@ -192,7 +192,7 @@ class SportsPage {
         if (this.labelsLoaded) return;
         this.labelsLoaded = true;
         try {
-            const catalog = await API.request('GET', '/sports/catalog');
+            const catalog = await API.sports.catalog();
             const labels = {}, sports = {}, leagues = {};
             for (const s of catalog?.sports || []) {
                 for (const l of s.leagues || []) {
@@ -211,7 +211,7 @@ class SportsPage {
         if (this.features) return this.featuresAsked;
         this.features = {};
         this.featuresAsked = (async () => {
-            try { this.features = (await API.request('GET', '/info'))?.features || {}; } catch { this.features = null; }
+            try { this.features = (await API.info())?.features || {}; } catch { this.features = null; }
             this.featuresLoaded = true;
             this.render();
         })();

@@ -4,6 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { loadUi } = require('./webUi');
+const { nameCalls } = require('./webApi');
 const { createDocument } = require('./fakeDom');
 const { webSource } = require('./webSource');
 const root = path.join(__dirname, '..', '..');
@@ -16,6 +17,7 @@ function browser(api = {}) {
     const context = vm.createContext({ console: { ...console, log() {}, warn() {}, error() {} }, document, setTimeout: later, clearTimeout, Date,
         localStorage: { getItem: () => 'tok' }, API: api });
     context.window = context;
+    nameCalls(context);
     loadUi(context);
     vm.runInContext(webSource('js/pages/SportView.js'), context);
     vm.runInContext(webSource('js/pages/SportsPage.js'), context);

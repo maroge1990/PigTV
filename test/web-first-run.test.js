@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { webSource } = require('./helpers/webSource');
+const { nameCalls } = require('./helpers/webApi');
 
 // #63: first run. With no channels, Live TV said only "Add a provider in Settings to get started" (to everyone), and
 // nothing led on to testing the provider, its first sync, guide matching or pairing. An admin now gets a checklist
@@ -43,6 +44,7 @@ function setup({ role = 'admin', replies = {}, stored = null, username = 'mark' 
         setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
         clearTimeout: () => {}
     });
+    nameCalls(context);
     loadUi(context);
     for (const f of ['js/pages/ProvidersSettings.js', 'js/components/FirstRun.js', 'js/components/ChannelList.js']) vm.runInContext(read(f), context);
     const ChannelList = vm.runInContext('ChannelList', context);

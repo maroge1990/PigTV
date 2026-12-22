@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
 const { createDocument, FakeEvent } = require('./helpers/fakeDom');
 const { webSource } = require('./helpers/webSource');
+const { nameCalls } = require('./helpers/webApi');
 
 // #57 (D-66): Search from the magnifier in the top bar of every page: one window, the query left and the results right
 // (stacked when narrow), grouped Teams, Games, Programmes (LIVE / NEW, the episode), Channels, Recordings, with Follow,
@@ -36,6 +37,7 @@ function browser({ store = {}, storageThrows = false } = {}) {
         document, setTimeout, clearTimeout, setInterval: () => 7, clearInterval() {}, API, localStorage, Date, Promise
     });
     context.window = context;
+    nameCalls(context);
     loadUi(context);
     vm.runInContext(read('js/components/SearchPanel.js'), context);
     const played = [], menus = [], recordings = [];

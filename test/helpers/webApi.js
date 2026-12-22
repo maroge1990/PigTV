@@ -8,11 +8,26 @@ const vm = require('node:vm');
 // gains the real authFetch.
 const SOURCE = fs.readFileSync(path.join(__dirname, '../../public/js/api.js'), 'utf8');
 
+const realApi = (context) => vm.runInContext(`(() => { const window = {};\n${SOURCE}\nreturn API; })()`, context);
 function loadApi(context) {
-    const real = vm.runInContext(`(() => { const window = {};\n${SOURCE}\nreturn API; })()`, context);
+    const real = realApi(context);
     if (context.API) context.API.authFetch = real.authFetch;
     else context.API = real;
     return context;
 }
 
-module.exports = { loadApi };
+/**
+ * A stub that only answers `request(method, path, body, options)` gains every named call (API.sports.front() and the like),
+ * each making the request the real one makes. What the stub has itself stays its own.
+ */
+function nameCalls(context) {
+    const real = realApi(context), stub = context.API;
+    real.request = (...args) => stub.request(...args);
+    for (const [name, value] of Object.entries(real)) {
+        if (!(name in stub)) { if (name !== 'request') stub[name] = value; continue; }
+        if (typeof value === 'object') for (const [call, fn] of Object.entries(value)) if (!(call in stub[name])) stub[name][call] = fn;
+    }
+    return context;
+}
+
+module.exports = { loadApi, nameCalls };

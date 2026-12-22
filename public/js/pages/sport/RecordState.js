@@ -15,7 +15,7 @@ Object.assign(SportsPage.prototype, {
         // #353 (D-72): a cancel of this airing begun since the card was read waits too (the list read at the press, as
         // More options does); a list that cannot be read records nothing
         let listed;
-        try { listed = await API.request('GET', '/recordings/scheduled'); } catch { UI.toast(SportsPage.UNCHECKED, { kind: 'error' }); return; }
+        try { listed = await API.recordings.getScheduled(); } catch { UI.toast(SportsPage.UNCHECKED, { kind: 'error' }); return; }
         if (this.cancellingRow(g, { c: ev.channel, start: ev.start, end: ev.end }, Array.isArray(listed) ? listed : [])) { UI.toast(SportsPage.CANCELLING); return; }
         try {
             const c = ev.channel;

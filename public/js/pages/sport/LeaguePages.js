@@ -42,13 +42,10 @@ Object.assign(SportsPage.prototype, {
     },
 
     async askLeague(key, league, lp) {
-        let url = ['nfl', 'f1', 'cricket'].includes(key) ? `/sports/pages/${key}`
-            : key.startsWith('events:') ? `/sports/pages/events?league=${encodeURIComponent(league)}` : `/sports/pages/league/${encodeURIComponent(league)}`;
         // round 50 (C-X): a period chosen on the strip is asked for by key, once the server has shown it sends periods
         const period = SportsPage.periodToAsk(key, lp, this.fixtureChoice[key]);
-        if (period) url += `${url.includes('?') ? '&' : '?'}period=${encodeURIComponent(period)}`;
         try {
-            const answer = await API.request('GET', url);
+            const answer = await API.sports.page(key, { league, period });
             if (!answer || typeof answer !== 'object') throw new Error('Invalid league answer');
             // "not ready yet" keeps a page already shown
             if (answer.available === false && lp.answer && lp.answer.available !== false) lp.stale = true;
@@ -77,7 +74,7 @@ Object.assign(SportsPage.prototype, {
         if (!g || g.league !== 'F1' || this.f1Asked) return;
         this.f1Asked = true;
         try {
-            const page = await API.request('GET', '/sports/pages/f1');
+            const page = await API.sports.page('f1');
             const info = page?.weekend?.info;
             const dark = typeof document !== 'undefined' && document.documentElement?.getAttribute?.('data-theme') === 'dark';
             const pick = (dark && info?.mapDark) || info?.map;
