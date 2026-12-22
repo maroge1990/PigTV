@@ -25,12 +25,11 @@
  * 24 hours are offered: mapping to one without would not fix anything.
  */
 import * as sqlite from '../db/sqlite.mts';
-import channelIdsApi from './channelIds.js';
+import { bareChannelId } from './channelIds.mts';
 import { bumpLibraryRev } from './libraryRev.mts';
 import { VISIBLE_SQL, CHANNEL_KEY_SQL } from './channelNumbers.mts';
 
 const { getDb } = sqlite;
-const { bareChannelId } = channelIdsApi;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_TVG_ID = 200;

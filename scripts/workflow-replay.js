@@ -33,7 +33,7 @@
  */
 'use strict';
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFileSync, spawnSync } = require('node:child_process');
 const { startServer, stopServer, freePort } = require('../test/helpers/server');
 
 const REPO = path.join(__dirname, '..');
@@ -60,6 +60,7 @@ const RULES = [
     at('time', String.raw`db\.app_sources\[\]\.data\.(created|updated)_at|db\.meta\.(app_data_migrated|segmented_always|films_series_cleanup|hidden_channels_captured:\d+)\.value`),
     at('time', String.raw`db\.(sport_fixture_teams\[\]\.updated_at|sports_(dashboard_catalog|score_history|score_confirmed|dashboard_coverage)\[\]\.(observed|confirmed)_at|sports_competition_aliases\[\]\.seen_at)`),
     at('time', String.raw`db\.sports_dashboard_coverage\[\]\.covered_(from|to)`), // a window around the moment it was asked
+    at('near', String.raw`db\.feed_lag\[\]\.live_sec`, 2), at('near', String.raw`db\.feed_lag\[\]\.worst_behind_sec`, 1),
     at('time', String.raw`db\.feed_lag\[\]\.(started|ended)_at`),
     at('time', String.raw`body\.(start|end|now|horizon)`), // a guide's or Upcoming's own window, from the clock
     at('time', String.raw`body\.channels\[\]\.links\[\]\.updatedAt`),
@@ -260,7 +261,12 @@ class Side {
         for (const s of [this.server.child.stdout, this.server.child.stderr]) s.on('data', d => chunks.push(String(d)));
         this.logs.push(chunks);
     }
-    async stop() { await stopServer(this.server); this.server = null; }
+    /** Stopped as a container is: whatever the server started ends with it (a watch copy left running would race the next start). */
+    async stop() {
+        await stopServer(this.server);
+        this.server = null;
+        spawnSync('pkill', ['-9', '-f', `${this.dir}/`]);
+    }
 
     async request(method, url, { body, as = 'admin', raw = false, range } = {}) {
         const r = await fetch(this.server.base + url, { method, redirect: 'manual', headers: {

@@ -1252,11 +1252,11 @@ fi
 
 echo "=== D-6: one composite-id strip (#274) ==="
 # Playback and recording each stripped the web's composite id (m3u_<source>_<item>) with their own inline copy of the
-# regex, which is how they came to disagree about a channel. services/channelIds.js (bareChannelId) is the one copy.
-if grep -rnF "m3u|xtream)_" server --include=*.js --include=*.mts --include=*.ts --include=*.cts | grep -v "^server/services/channelIds.js:" | grep -q .; then
-    echo "  ✗ STILL PRESENT: an inline composite-id regex under server/ (use bareChannelId from services/channelIds.js)"; FAIL=1
+# regex, which is how they came to disagree about a channel. services/channelIds.mts (bareChannelId) is the one copy.
+if grep -rnF "m3u|xtream)_" server --include=*.js --include=*.mts --include=*.ts --include=*.cts | grep -v "^server/services/channelIds.mts:" | grep -q .; then
+    echo "  ✗ STILL PRESENT: an inline composite-id regex under server/ (use bareChannelId from services/channelIds.mts)"; FAIL=1
 else
-    echo "  ✓ the composite-id prefix is written only in services/channelIds.js"
+    echo "  ✓ the composite-id prefix is written only in services/channelIds.mts"
 fi
 
 echo "=== C-2: one source for the running recordings, ingest read through its functions (#274) ==="

@@ -3,13 +3,12 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { isMainThread, workerData } from 'node:worker_threads';
 import roots from '../appRoot.js';
-import channelIds from '../services/channelIds.js';
+import { bareChannelId, COMPOSITE } from '../services/channelIds.mts';
 import * as dbBackup from '../services/dbBackup.mts';
 import * as minimum from '../services/dbMinimum.mts';
 import { stableChannelId } from '../services/stableIds.mts';
 import type { Db } from './types.mts';
 
-const { bareChannelId, COMPOSITE } = channelIds;
 const { DATA_DIR: dataDir, DB_FILE: dbPath } = roots;
 const lazyRequire = createRequire(import.meta.url);
 
