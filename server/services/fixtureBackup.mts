@@ -21,9 +21,10 @@ import * as officialGames from './officialGames.mts';
 import { personKey } from './textFold.mts';
 import { fetchFeed } from './sportFetch.mts';
 import type { Raw } from './sportFetch.mts';
-import type { GuideEvent } from './sportsDashboard.mts';
+import type { GuideEvent } from './gameJoin.mts';
 
-const lazyRequire = createRequire(import.meta.url); // the guide and the join load this one's callers
+// the guide and the join load this one's callers
+const lazyRequire = createRequire(import.meta.url);
 
 const MIN = 60e3, H = 60 * MIN, DAY = 24 * H;
 /** ESPN has been silent this long about the competition, and about the game itself (its season is read once a day). */
@@ -35,7 +36,7 @@ const SAME_MS = 5 * MIN;
 const PAIR_MS = 4 * DAY, MOVE_MS = 10 * DAY;
 /** The recorder and the event list look this far ahead: a time beyond it is nothing the guide can confirm yet. */
 const AHEAD_MS = 8 * DAY;
-/** As the strict join (sportsDashboard): a listing of the game starts this near it. */
+/** As the strict join (gameJoin): a listing of the game starts this near it. */
 const LISTED_MS = 90 * MIN;
 const KEEP_MS = 8 * DAY, UNREAD_KEEP_MS = 30 * DAY;
 /** More than a season of any of these, and further ahead: not a list to work through. */
@@ -221,7 +222,7 @@ const airings = (e: GuideEvent): { start: number; end: number }[] => (e.channels
  */
 async function confirmed(moved: Moved[], now: number, guide: Guide): Promise<Moved[]> {
     const { listingsOf } = lazyRequire('./fixtureListings.mts') as typeof import('./fixtureListings.mts');
-    const join = lazyRequire('./sportsDashboard.mts') as typeof import('./sportsDashboard.mts');
+    const join = lazyRequire('./gameJoin.mts') as typeof import('./gameJoin.mts');
     const names = (game: officialGames.OfficialGame, e: GuideEvent): boolean => join.sameGame(join.prepareGame({ ...game, start: e.start }), join.prepareEvent(join.withoutDay(e)));
     const newer = ({ row, held: { game } }: Moved, a: { start: number }): boolean => Math.abs(a.start - row.start) < Math.abs(a.start - game.start);
     const inPlace = ({ row, held: { game } }: Moved): boolean => same(row.start, game.start);
