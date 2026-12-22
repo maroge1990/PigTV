@@ -20,3 +20,11 @@ Counted read-only on production's names: 16 of 3,970 copy pairs and 13 of 1,395 
 | 2 | High: "US : …" (a spaced prefix) read as an event slot, so its feed was unknown | Fixed: asked without the prefix |
 | Fix check | Medium: "ESPN+ \| …" lost its event marker with the label | Fixed: that label stays |
 | Fix check 2 | Medium: that exception also kept other labels starting with ESPN ("ESPN2+ : …") | Fixed: ESPN+ exactly |
+
+## Codex on 1157 and 1158: 2 high, 2 medium, fixed in 1159
+- High: Live TV could save one listing's programme under another's guide id once two listings of a stream swapped places. The
+  player now reads the listing by guide id, and sends the id of the row the programme came from.
+- High: a pruned international's rule could lose its league (its series is found, not fixed). Both cricket groups are read
+  while it waits. Only a rule marked by build 1149, never on `main`, can be in that state.
+- Medium: a first look at a returning game with no state used up the immediate booking. The first confirmed one books too.
+- Medium: a booking moved to another channel was cancelled before its hits were cleared. Now one transaction.

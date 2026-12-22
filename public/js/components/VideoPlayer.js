@@ -1495,9 +1495,9 @@ class VideoPlayer {
         const now = Date.now();
         const guide = window.app && window.app.epgGuide;
         const p = guide && typeof guide.getCurrentProgramFor === 'function' ? guide.getCurrentProgramFor(channel) : null;
-        if (p && p.startMs <= now && p.stopMs > now) return { title: p.title, description: p.description || '', start: p.startMs, stop: p.stopMs };
+        if (p && p.startMs <= now && p.stopMs > now) return { title: p.title, description: p.description || '', start: p.startMs, stop: p.stopMs, guideId: guide.guideIdFor ? guide.guideIdFor(channel) : null };
         const n = channel.now;
-        if (n && n.title && n.startTime <= now && n.endTime > now) return { title: n.title, description: n.description || '', start: n.startTime, stop: n.endTime };
+        if (n && n.title && n.startTime <= now && n.endTime > now) return { title: n.title, description: n.description || '', start: n.startTime, stop: n.endTime, guideId: channel.tvgId || null };
         return null;
     }
 
@@ -1517,7 +1517,7 @@ class VideoPlayer {
                 sourceId: Number(channel.sourceId),
                 channelItemId: channel.id,
                 ...(channel.stableId ? { stableId: channel.stableId } : {}),
-                ...(channel.tvgId ? { guideId: channel.tvgId } : {}),
+                ...(programme.guideId ? { guideId: programme.guideId } : {}), // the listing the programme came from
                 channelName: channel.name || channel.tvgName || '',
                 channelLogo: channel.tvgLogo || '',
                 title: programme.title,

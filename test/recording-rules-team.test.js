@@ -695,7 +695,7 @@ test('#377: a postponed game pruned meanwhile keeps its league, and is booked as
     const rules = load('services/recordingRules'), scheduled = load('db/recordingsDb').scheduled, d = sqlite.getDb();
     const gid = 'espn:australian-football/afl:740025', start = Date.now() + 40 * 60000;
     let at = Date.now() - 60000;
-    const say = (state) => { const x = game(gid, 'AFL', start, 'Claremont', 'Subiaco'); x.snapshot.state = state; dashboard.store().ingest([x], at += 10); };
+    const say = (state) => { const x = game(gid, 'AFL', start, 'Sturt', 'Woodville'); x.snapshot.state = state; dashboard.store().ingest([x], at += 10); };
     say('scheduled');
     const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
     d.prepare('UPDATE recording_rules SET postponed_at = ?, game_league = NULL WHERE id = ?').run(Date.now() - 10 * 24 * H, rule.id);
@@ -705,13 +705,32 @@ test('#377: a postponed game pruned meanwhile keeps its league, and is booked as
     rules.checkOffGames();
     assert.equal(d.prepare('SELECT game_league FROM recording_rules WHERE id = ?').get(rule.id).game_league, 'AFL', 'by its id: no row is left to say');
     d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run('ff', source.id, start, start + 2 * H, 'AFL: Claremont v Subiaco', '["Sport"]', 8, null);
+        .run('ff', source.id, start, start + 2 * H, 'AFL: Sturt v Woodville', '["Sport"]', 8, null);
     sportsEvents.reset();
-    say('scheduled'); // back, and no pass is asked for here
+    d.prepare("UPDATE epg_programs SET title = 'Not listed yet' WHERE title = 'AFL: Sturt v Woodville'").run(); sportsEvents.reset();
+    say('unknown'); // back, its state not told yet, and its slot not listed yet
+    await rules.evaluate({ fresh: true });
+    d.prepare("UPDATE epg_programs SET title = 'AFL: Sturt v Woodville' WHERE title = 'Not listed yet'").run(); sportsEvents.reset();
+    say('scheduled'); // confirmed, and no pass is asked for here
     const pending = () => scheduled.listUpcoming().filter(s => s.sport_game_id === gid);
     for (const end = Date.now() + 5000; !pending().length && Date.now() < end;) await new Promise(r => setTimeout(r, 20));
     assert.deepEqual(pending().map(s => [s.program_start, s.rule_id]), [[start, rule.id]]);
     rules.remove(rule.id);
+});
+
+test('#377: a postponed international pruned meanwhile keeps the cricket groups read: its series is found, not fixed', () => {
+    const rules = load('services/recordingRules'), fixtures = load('services/sportsFixtures'), d = sqlite.getDb();
+    const gid = 'espn:cricket/1491234:740027', x = game(gid, 'Cricket', Date.now() + 30 * H, 'Nepal', 'Oman');
+    dashboard.store().ingest([x], Date.now() - 1000);
+    const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
+    const read = () => fixtures.neededLeagues(d).has('Cricket');
+    const before = read();
+    d.prepare('UPDATE recording_rules SET postponed_at = ?, game_league = NULL WHERE id = ?').run(Date.now() - 10 * 24 * H, rule.id);
+    for (const [t, c] of [['sports_dashboard_catalog', 'id'], ['sports_score_history', 'game_id']]) d.prepare(`DELETE FROM ${t} WHERE ${c} = ?`).run(gid);
+    rules.checkOffGames();
+    assert.deepEqual([before, read()], [false, true]);
+    rules.remove(rule.id);
+    assert.equal(read(), false);
 });
 
 // A one-game rule and a team rule share one booking; it is cancelled to change channel while the game is called off.
@@ -735,6 +754,10 @@ test('#377: a booking cancelled to change channel holds no other rule back from 
     const hits = () => d.prepare('SELECT rule_id FROM recording_rule_hits WHERE schedule_id = ? ORDER BY rule_id').all(first.id).map(h => h.rule_id);
     assert.deepEqual(hits(), [one.id, team.id], 'both rules hold it');
     list('ff2');
+    // cut off half way: the booking and every hit stay
+    d.exec("CREATE TRIGGER stop_hits BEFORE DELETE ON recording_rule_hits BEGIN SELECT RAISE(ABORT, 'cut off'); END");
+    try { await rules.evaluate({ fresh: true }).catch(() => {}); } finally { d.exec('DROP TRIGGER stop_hits'); }
+    assert.deepEqual([scheduled.getById(first.id).status, hits()], ['scheduled', [one.id, team.id]]);
     const engine = load('services/recordingEngine'), real = engine.scheduleFromProgram;
     engine.scheduleFromProgram = async () => ({ refused: true }); // called off before the replacement was made
     try { await rules.evaluate({ fresh: true }); } finally { engine.scheduleFromProgram = real; }
