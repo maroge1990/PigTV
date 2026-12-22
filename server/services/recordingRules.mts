@@ -34,6 +34,7 @@ import * as fixtureListings from './fixtureListings.mts';
 import * as officialGames from './officialGames.mts';
 import * as pagePrefs from './sportPagePrefs.mts';
 import * as sportsCatalogue from './sportCatalog.mts';
+import { MATCH_HOURS } from './sportCatalog.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as sportDemand from './sportDemand.mts';
 import * as eventList from './sportsEvents.mts';
@@ -179,6 +180,19 @@ const pendingMade = (): MadeBooking[] => db().prepare<[], MadeBooking>(`${MADE} 
 
 /** A game's start this far from the one a booking was made from is another date, not a delay (the guide join's own reach). */
 const MOVED_MS = 90 * 60 * 1000;
+/** Until when after its start a listing may still be of a game: a match's own evening, or every day of one played over several. */
+const lasts = (g: officialGames.OfficialGame): number => (oneMatch(g) ? MOVED_MS : Math.max((g.end ?? g.start) - g.start, (MATCH_HOURS[g.format!] || 0) * 3600e3, 4 * 24 * 3600e3));
+const fits = (g: officialGames.OfficialGame, start: number, end: number, from = g.start): boolean => end > from && start <= from + lasts(g);
+/**
+ * Codex on 4.4.0 (round 3, high): a listing of the time a game had before it was given another date, which the guide still
+ * carries: by the start the fixtures had before, or one a booking of it was made from. Never booked: the sides are right
+ * and the time is not.
+ */
+function oldSlots(): (g: officialGames.OfficialGame, start: number, end: number) => boolean {
+    const from = new Map<string, number[]>();
+    for (const f of db().prepare<[], { game_id: string; start: number }>('SELECT DISTINCT game_id, start FROM schedule_fixture').all()) from.set(f.game_id, [...(from.get(f.game_id) || []), f.start]);
+    return (g, start, end) => !fits(g, start, end) && [g.was, ...(from.get(g.id) || [])].some(b => b !== null && Math.abs(g.start - b) > MOVED_MS && fits(g, start, end, b));
+}
 /**
  * #458 (Codex on 4.4.0): a booking whose game the official fixtures have given another date: a settled start, far from the
  * one it was booked from and not while its programme is on (a rain delay). One whose new time is not settled is kept.
@@ -187,7 +201,7 @@ function movedAway(s: Omit<MadeBooking, 'id' | 'rule_id' | 'pre_buffer_min'>): b
     if (s.booked === null) return false;
     let g: officialGames.OfficialGame | null = null;
     try { g = officialGames.game(s.game); } catch (e) { return false; }
-    return Boolean(g?.startKnown) && Math.abs(g!.start - s.booked) > MOVED_MS && (g!.start < s.program_start - MOVED_MS || g!.start >= s.program_end);
+    return Boolean(g?.startKnown) && Math.abs(g!.start - s.booked) > MOVED_MS && !fits(g!, s.program_start, s.program_end);
 }
 /** Such a booking waits for the guide to list the new time, and moves there (evaluate). None by the time it would start: cancelled, as one whose game is off, so the new date is booked afresh. */
 function dropMoved(now: number): number {
@@ -681,8 +695,9 @@ async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<Air
     const out: AiringCandidate[] = [];
     // by the listing alone: as far as pairEvents looks. #207 (as gameAirings): the best channel whose own airing is still
     // to start, on that airing's times
-    const byListing = (ev: SportEvent, game: Game | null = null): void => {
-        const pick = (ev.channels || []).map(ch => airingOf(ev, ch)).find(a => a.start > now && a.end > a.start);
+    const old = oldSlots();
+    const byListing = (ev: SportEvent, game: officialGames.OfficialGame | null = null): void => {
+        const pick = (ev.channels || []).map(ch => airingOf(ev, ch)).find(a => a.start > now && a.end > a.start && !(game && old(game, a.start, a.end)));
         if (!pick || pick.start > now + SPORT_HOURS * 3600 * 1000) return;
         const { ch } = pick;
         out.push({ identity: `event:${ev.id}`, title: ev.title, titles: [ev.title, ...(ev.aliases || [])], anyChannel: true, start: pick.start, end: pick.end,
@@ -874,8 +889,8 @@ async function teamCandidates(rule: Rule, now: number, { games = null, events = 
  * team's or one game's rule never takes a `loose` listing: several games fit it, so it may be another team's, or a
  * round-up of them all.
  */
-function gameAirings(games: Game[], joined: Map<string, SportEvent[]>, now: number): AiringCandidate[] {
-    const out: AiringCandidate[] = [];
+function gameAirings(games: officialGames.OfficialGame[], joined: Map<string, SportEvent[]>, now: number): AiringCandidate[] {
+    const out: AiringCandidate[] = [], old = oldSlots();
     for (const g of games) {
         // 1.6.1 (A6, Codex fix check on 1045): a game the collector says is cancelled or postponed is never scheduled
         // or moved by a rule, whatever an older guide listing still says (a finished one still records a later airing:
@@ -883,7 +898,7 @@ function gameAirings(games: Game[], joined: Map<string, SportEvent[]>, now: numb
         if (calledOff(g.id)) continue;
         // 0417 (0416 Codex round 2, high): each channel by its own airing (C-I merges overlapping broadcasts into one
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
-        const pick = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => a.start > now)
+        const pick = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => a.start > now && !old(g, a.start, a.end))
             .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start))[0];
         if (!pick) continue;
         const { e, ch } = pick;

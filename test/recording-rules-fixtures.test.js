@@ -331,6 +331,9 @@ test('a booked game whose listing shifts stays one booking: fixtures switched of
     }
 });
 
+const team = (match, sport) => ({ id: Number(sqlite.getDb().prepare("INSERT INTO recording_rules (kind, match, sport, enabled, created_at) VALUES ('team', ?, ?, 1, 1)").run(match, sport).lastInsertRowid) });
+const oneGame = (id) => rules.create({ kind: 'game', gameId: id }).rule;
+const forget = () => { for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run(); };
 // Codex on 4.4.0, round 2: one official answer, and a game missing from one changes nothing
 const id = n => `espn:australian-football/afl:${n}`;
 const dayBookings = (r) => booked(r.id).map(s => [s.program_start, s.sport_game_id]);
@@ -393,6 +396,39 @@ test('a game given another date: its old slot never starts, the new one is booke
         await rules.evaluate({ now: NOW });
         assert.deepEqual(dayBookings(r), [[moved, AFL]], what);
     }
+});
+
+// Codex on 4.4.0, round 3 (H1)
+test('a game moved later that day while the guide still lists its old time: the old slot is not booked again, nor taken for the new time', async () => {
+    const old = listing('AFL: Collingwood v Carlton', T), now = listing('AFL: Collingwood v Carlton', T + 4 * H, { channel: 'two' });
+    for (const [what, make] of [['every game', () => every()], ['a team', () => team('Carlton', 'Australian football')], ['one game', () => oneGame(AFL)]]) {
+        sqlite.getDb().prepare('DELETE FROM sport_games').run(); forget();
+        fixture(AFL, T, 'Collingwood', 'Carlton');
+        const r = make();
+        events = [old];
+        await rules.evaluate({ now: NOW });
+        fixture(AFL, T + 4 * H, 'Collingwood', 'Carlton');
+        for (let i = 0; i < 2; i++) await rules.evaluate({ now: NOW });
+        assert.equal(rules.offBooking(booked(r.id)[0]), true, `${what}: still known to have moved`);
+        forget(); // (or no rule yet when it moved)
+        const next = make();
+        await rules.evaluate({ now: NOW });
+        assert.deepEqual(booked(next.id), [], `${what}: the old time alone`);
+        events = [old, now];
+        await rules.evaluate({ now: NOW });
+        assert.deepEqual(dayBookings(next), [[T + 4 * H, AFL]], what);
+    }
+});
+
+test('a Test put back a day keeps the days its old listings still fit', async () => {
+    const day = (d) => listing(`Test Cricket: Australia v South Africa, Day ${d + 1}`, T + d * 24 * H, { league: 'Cricket', hours: 7 }), at = (start) => fixture('espn:cricket/1:9', start, 'Australia', 'South Africa', { league: 'Cricket', format: 'test' });
+    at(T);
+    const r = every('Cricket');
+    events = [0, 1, 2].map(day);
+    await rules.evaluate({ now: NOW });
+    at(T + 24 * H);
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(r.id).map(s => rules.offBooking(s)), [true, false, false]);
 });
 
 test('a recording under way when its game is given another date is left alone, and the new date is booked', async () => {
@@ -500,9 +536,6 @@ test('a replay between two games of a day never takes the second one from the li
 });
 
 // The same join for "record my team" and "record this game" rules (team rule: no maker, so every competition of its sport).
-const team = (match, sport) => ({ id: Number(sqlite.getDb().prepare("INSERT INTO recording_rules (kind, match, sport, enabled, created_at) VALUES ('team', ?, ?, 1, 1)").run(match, sport).lastInsertRowid) });
-const oneGame = (id) => rules.create({ kind: 'game', gameId: id }).rule;
-const forget = () => { for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run(); };
 for (const [name, league, sport, sides, title, before] of [
     ['a nickname', 'EPL', 'Football', ['Tottenham Hotspur', 'Arsenal'], 'Premier League: Spurs v Arsenal', 0],
     ['two hours of pre-game', 'AFL', 'Australian football', ['Collingwood', 'Carlton'], 'AFL: Collingwood v Carlton', 2],
