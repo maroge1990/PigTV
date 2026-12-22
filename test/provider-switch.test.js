@@ -1496,3 +1496,34 @@ test('syncs asked for while another provider takes over are one, with the most a
         assert.deepEqual(ran, [[primary.id, false, true, 'ended']]);
     } finally { sync._syncSource = real; }
 });
+
+test('a channel that has the id of the one that was matched, under another name, is another channel: the match waits', async () => {
+    const other = list(entry(9100, 'Somebody else', 'Intl'), entry(9101, 'Second', 'Intl'));
+    const real = playlists['/b.m3u'];
+    const place = (b) => [promotion.currentPrimary() === b.id, stars(b.id)]; // the old provider keeps its own star too
+    // It is there at the first of the two reads that make it the primary, and another has its id at the second.
+    let { backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    let reads = 0;
+    playlists['/b.m3u'] = () => (++reads === 1 ? real() : other());
+    try {
+        await stopped(() => putFirst(backup));
+        await stopped(() => sync.syncSource(backup.id));
+        assert.deepEqual(place(backup), [true, []]);
+        assert.equal(q(`SELECT is_hidden AS h FROM playlist_items WHERE source_id = ? AND stable_id = 's9100'`, backup.id)[0].h, 1, 'nor is it shown');
+        playlists['/b.m3u'] = real;
+        await sync.syncSource(backup.id);
+        assert.deepEqual(place(backup), [true, ['s9100']], 'it is back');
+        await clean();
+        // It is missing at first, and another has its id later.
+        ({ backup } = await lineup([['s100', '9100'], ['s101', '9101']]));
+        await stopped(() => putFirst(backup));
+        playlists['/b.m3u'] = list(entry(9101, 'Second', 'Intl'));
+        await stopped(() => sync.syncSource(backup.id));
+        playlists['/b.m3u'] = other;
+        await sync.syncSource(backup.id);
+        assert.deepEqual(place(backup), [true, []]);
+        playlists['/b.m3u'] = real;
+        await sync.syncSource(backup.id);
+        assert.deepEqual(place(backup), [true, ['s9100']]);
+    } finally { playlists['/b.m3u'] = real; }
+});
