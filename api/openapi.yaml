@@ -4598,6 +4598,8 @@ components:
         - seriesRules
         - bookings
         - channels
+        - unsure
+        - takingOver
         - guide
         - clear
         - token
@@ -4631,6 +4633,12 @@ components:
           $ref: "#/components/schemas/ProviderRemovalItems"
         channels:
           $ref: "#/components/schemas/ProviderRemovalItems"
+        unsure:
+          type: boolean
+        takingOver:
+          type:
+            - integer
+            - "null"
         guide:
           type: boolean
         clear:

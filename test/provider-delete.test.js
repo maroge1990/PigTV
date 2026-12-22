@@ -136,6 +136,65 @@ test('a favourite counts as carried by its match, either way round, or by its na
     assert.deepEqual((await preview(old.id)).favourites, { count: 1, names: ['News HD'] });
 });
 
+test('a rule on the old provider goes; what it had booked on the primary still records', async () => {
+    const { main, old } = await changedOver();
+    const series = rule(old.id, 'A series');
+    run('UPDATE recording_rules SET created_by = ?', viewer.id);
+    const moved = book(main.id, 'A series', 'scheduled', series);
+    const report = await preview(old.id);
+    assert.deepEqual([report.seriesRules.count, report.bookings.count], [1, 0]);
+    assert.equal((await api('DELETE', `${old.id}?losing=${report.token}`)).status, 200);
+    assert.deepEqual(q('SELECT id, status, rule_id, created_by FROM scheduled_recordings'), [{ id: moved, status: 'scheduled', rule_id: null, created_by: viewer.id }]);
+    assert.deepEqual(q('SELECT * FROM recording_rules'), []);
+});
+
+test('a booking of a rule that stays is cancelled so that the rule can book the game again', async () => {
+    const { main, old } = await changedOver();
+    const stays = rule(main.id, 'Every game'), b = book(old.id, 'The derby', 'scheduled', stays);
+    run(`INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, 'game:1', ?, 1)`, stays, b);
+    assert.equal((await api('DELETE', `${old.id}?losing=${(await preview(old.id)).token}`)).status, 200);
+    assert.deepEqual([q('SELECT status, rule_id FROM scheduled_recordings'), q('SELECT * FROM recording_rule_hits')], [[{ status: 'cancelled', rule_id: null }], []]);
+});
+
+test('a delete that fails half-way changes nothing, and the next one still asks', async () => {
+    const { main, old } = await changedOver();
+    book(old.id, 'The final');
+    const { remove } = load('services/providerRemoval.mts');
+    const token = (await preview(old.id)).token;
+    assert.throws(() => remove(old.id, token, () => { throw new Error('disk full'); }), /disk full/);
+    assert.deepEqual([db.sources.listParsed().map(s => s.id), (await preview(old.id)).bookings.count], [[main.id, old.id], 1]);
+    assert.equal((await api('DELETE', `${old.id}`)).status, 409);
+});
+
+test('what moved is known by its note, also when no channels are matched any more; without it the admin is told it is unsure', async () => {
+    const { main, old } = await changedOver();
+    run('DELETE FROM channel_links'); run('DELETE FROM favorites');
+    star(old.id, 's102'); star(old.id, 's101'); star(old.id, 's101', viewer.id);
+    let report = await preview(old.id);
+    assert.deepEqual([report.favourites.count, report.unsure], [3, true]);
+    run('INSERT INTO meta (key, value) VALUES (?, ?)', `stars_moved:${old.id}`, JSON.stringify([`${admin.id}|s101`]));
+    report = await preview(old.id);
+    assert.deepEqual([report.favourites, report.unsure], [{ count: 2, names: ['Darts', 'News HD'] }, false], 'the viewer\'s did not move');
+    assert.equal(main.id, promotion.currentPrimary());
+});
+
+test('deleting the one that is taking over is asked about', async () => {
+    const { main, old } = await changedOver();
+    run('DELETE FROM favorites');
+    promotion.request([old.id, main.id]);
+    const report = await preview(old.id);
+    assert.deepEqual([report.takingOver, report.clear], [old.id, false]);
+    assert.equal((await api('DELETE', `${old.id}`)).status, 409);
+});
+
+test('a booking whose programme has changed since is another booking', async () => {
+    const { old } = await changedOver();
+    book(old.id, 'The final');
+    const { token: was } = await preview(old.id);
+    run('UPDATE scheduled_recordings SET program_start = program_start + 60000');
+    assert.equal((await api('DELETE', `${old.id}?losing=${was}`)).status, 409);
+});
+
 test('a provider that records is not deleted, whatever is sent', async () => {
     const { main, old } = await changedOver();
     const own = book(old.id, 'The final', 'recording');
@@ -190,6 +249,7 @@ test('the only provider goes unasked while nothing is on it; a guide source as b
     const only = await db.sources.create({ type: 'xtream', name: 'Only', url: 'http://only.invalid', username: 'u', password: 'p' });
     const guide = await db.sources.create({ type: 'epg', name: 'Guide', url: 'http://guide.invalid' });
     assert.equal((await api('GET', `${only.id}/delete-preview`, viewerToken)).status, 403);
+    assert.equal((await api('DELETE', `${only.id}`, viewerToken)).status, 403);
     assert.equal((await api('GET', `${guide.id}/delete-preview`)).status, 404);
     assert.equal((await api('GET', '999/delete-preview')).status, 404);
     assert.equal((await api('DELETE', `${guide.id}`)).status, 200);

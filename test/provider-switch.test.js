@@ -1614,3 +1614,24 @@ test('the guide matches an older version reads change with an old guide that is 
         assert.deepEqual(then, ['Second.uk']);
     } finally { delete playlists['/own.xml']; }
 });
+
+test('the old primary after a move: nothing is on it alone, also when a favourite is taken off on the new one and nothing is matched any more', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    await stopped(() => putFirst(backup));
+    await takesOver(backup, primary);
+    const preview = async (id) => (await api('GET', `/api/sources/${id}/delete-preview`)).body;
+    sqlite.getDb().prepare('DELETE FROM channel_links').run();
+    sqlite.getDb().prepare('DELETE FROM favorites WHERE source_id = ?').run(backup.id);
+    const report = await preview(primary.id);
+    assert.deepEqual([stars(primary.id), report.favourites.count, report.unsure], [['s100'], 0, false]);
+    // The primary again: what it noted then says nothing about the next move.
+    link(backup.id, 's9100', primary.id, '100');
+    await stopped(() => putFirst(primary));
+    await takesOver(primary, backup);
+    sqlite.getDb().prepare('DELETE FROM channel_links').run();
+    assert.equal((await preview(primary.id)).favourites.count, 1, 'the primary has it');
+    link(primary.id, 's102', backup.id, '9200');
+    await stopped(() => putFirst(backup));
+    await takesOver(backup, primary);
+    assert.deepEqual((await preview(primary.id)).favourites.count, 1, 'it had no match this time');
+});

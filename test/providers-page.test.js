@@ -335,7 +335,7 @@ test('Providers: making a backup the primary first shows what of the lineup carr
 
 // A provider is deleted after the admin has been told what is on it and nowhere else (#15), and nothing more is lost than that.
 const none = { count: 0, names: [] };
-const onlyOn = (more = {}) => ({ role: 'backup', next: null, recording: [], favourites: none, seriesRules: none, bookings: none, channels: none, guide: false, clear: true, token: 'tok1', ...more });
+const onlyOn = (more = {}) => ({ role: 'backup', next: null, recording: [], favourites: none, seriesRules: none, bookings: none, channels: none, unsure: false, takingOver: null, guide: false, clear: true, token: 'tok1', ...more });
 function deleting(replies, answers = []) {
     const asked = [], h = harness({ 'GET /api/sources/providers': [], ...replies });
     h.context.confirm = (m) => { asked.push(m); return answers.shift() ?? false; };
@@ -349,7 +349,7 @@ function deleting(replies, answers = []) {
 test('Providers: deleting a backup with nothing of its own says so, and one press deletes it', async () => {
     const t = deleting({ 'GET /api/sources/4/delete-preview': onlyOn(), 'DELETE /api/sources/4': { success: true } }, [true]);
     await t.panel.remove(t.panel.providers[1], {});
-    assert.equal(t.asked[0], "Delete Dream4K? This can't be undone.\n\nNothing is on Dream4K alone. What you have on Strong8K stays as it is.\n\nStrong8K's channels lose Dream4K as a backup.");
+    assert.equal(t.asked[0], "Delete Dream4K? This can't be undone.\n\nNothing is on Dream4K alone. What you have on Strong8K stays as it is.\n\nStrong8K's channels lose Dream4K as a backup, and Dream4K's own channel numbers, guide matches and hidden channels are forgotten.");
     assert.deepEqual(t.sent(), ['DELETE /api/sources/4']);
 });
 
@@ -362,7 +362,7 @@ test('Providers: what only the backup has is named; declined, nothing is sent; w
     await t.panel.remove(t.panel.providers[1], button);
     assert.equal(button.disabled, false);
     assert.deepEqual(t.sent(), []);
-    assert.match(t.asked[0], /Only on Dream4K, and deleted with it:\n• 1 favourite: Darts\n• 7 scheduled recordings: A, B, C, D, E and 2 more\n• 2 channels Strong8K has not listed yet, with their numbers: Golf and Tennis\n/);
+    assert.match(t.asked[0], /Only on Dream4K, and deleted with it:\n• 1 favourite: Darts\n• 7 scheduled recordings: A, B, C, D, E and 1 more\n• 2 channels Strong8K has not listed yet, with their numbers: Golf and Tennis\n/);
     assert.match(t.asked[0], /The guide will be empty until there is\.\n\nTo keep the scheduled recordings, cancel/);
     assert.doesNotMatch(t.asked[0], /Nothing is on/);
     await t.panel.remove(t.panel.providers[1], button);
@@ -383,9 +383,12 @@ test('Providers: one that records, or whose things could not be checked, is not 
 test('Providers: deleting the primary says to put another provider first to keep what is on its channels', async () => {
     const t = deleting({ 'GET /api/sources/1/delete-preview': onlyOn({ role: 'primary', next: { id: 4, name: 'Dream4K' }, clear: false, favourites: { count: 9, names: ['News'] } }) });
     await t.panel.remove(t.panel.providers[0], {});
-    assert.match(t.asked[0], /nothing moves to it\.\n\nDeleted with it:\n• 9 favourites: News and 8 more\n\nTo keep what has a match on Dream4K, cancel, move Dream4K to the top, and delete Strong8K once Dream4K is the primary\.$/);
+    assert.match(t.asked[0], /nothing moves to it\.\n\nDeleted with it:\n• 9 favourites: News\n\nTo keep what has a match on Dream4K, cancel, move Dream4K to the top, and delete Strong8K once Dream4K is the primary\.$/);
     assert.deepEqual(t.sent(), []);
     assert.match(t.text({ name: 'Strong8K' }, 'Strong8K', onlyOn({ role: 'primary' })), /It is your only provider/);
+    assert.match(t.text({ id: 1, name: 'Strong8K' }, 'Strong8K', onlyOn({ role: 'primary', next: { id: 4, name: 'Dream4K' }, takingOver: 4, clear: false })), /cancel, and wait: it is taking over/);
+    assert.match(t.text({ id: 4, name: 'Dream4K' }, 'Strong8K', onlyOn({ takingOver: 4, clear: false })), /Dream4K is taking over as the primary\. Deleted, it does not/);
+    assert.match(t.text({ id: 4, name: 'Dream4K' }, 'Strong8K', onlyOn({ unsure: true, clear: false, favourites: { count: 30, names: Array.from({ length: 20 }, (_, i) => `C${i}`) } })), /C4 and others[^]*may be on Strong8K too/);
 });
 
 test('Providers: the one taking over is the first card, and says who is the primary until then', async () => {

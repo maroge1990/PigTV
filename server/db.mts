@@ -250,7 +250,8 @@ export const sources = {
       if (s) list.push(s);
     }
     deepFreeze(list);
-    if (!db.readonly) { sourceList = list; sourceListDb = db; }
+    // Not from inside a transaction: rolled back, what it wrote was never there.
+    if (!db.readonly && !db.inTransaction) { sourceList = list; sourceListDb = db; }
     return list;
   },
 

@@ -2170,6 +2170,8 @@ export interface components {
             seriesRules: components["schemas"]["ProviderRemovalItems"];
             bookings: components["schemas"]["ProviderRemovalItems"];
             channels: components["schemas"]["ProviderRemovalItems"];
+            unsure: boolean;
+            takingOver: number | null;
             guide: boolean;
             clear: boolean;
             token: string;

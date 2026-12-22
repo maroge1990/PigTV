@@ -401,6 +401,8 @@ router.delete('/:id', async (req, res) => {
         // Its channels are gone from the guide too, and nothing else here
         // triggers a sync (which would otherwise bump this on its own).
         bumpLibraryRev();
+        // A game that was to record on it may be on a channel that is left.
+        try { lazyRequire('../services/recordingRules.mts').evaluate({ fresh: true }).catch(() => {}); } catch { /* best-effort */ }
         res.json({ success: true });
     } catch (err) {
         console.error('Error deleting source:', err);
