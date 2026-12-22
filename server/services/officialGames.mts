@@ -31,7 +31,7 @@ const WAS_MS = 15 * 60e3;
 export interface OfficialGame extends GameMeta { state: string; startKnown: boolean; was: number[] }
 /** What one answer says of a game. `asked`: its request's number; `settled` undefined: it cannot tell (the row's own holds while the start does; another start is not settled). */
 export interface Fact { id: string; league: string; asked: number; start?: number; settled?: boolean | undefined; state?: string | undefined; data?: string }
-/** What changed: `on`: a game known before is on again, or has another start, or sides; `off`: one is off now; `appeared`: ids not known before. */
+/** What changed, among the games near enough: `on`: a new game, or one on again, or with another start, or sides; `off`: one is off now; `appeared`: ids not known before, however far ahead. */
 export interface News { on: boolean; off: boolean; appeared: string[] }
 interface Row {
     id: string; league: string; start: number | null; settled: number; was: string; start_asked: number;
@@ -148,7 +148,7 @@ function take(db: Db, facts: Fact[], now: number): News {
             if (Math.min(row.start ?? now, old?.start ?? Infinity) >= now + NEAR_MS) continue;
             if ((whole && (!had || moved || sides)) || wasOff !== off) changed = true;
             if (off && old?.state !== row.state) news.off = true;
-            if (!off && (wasOff || (!isPlayed(row.state) && (moved || sides)))) news.on = true;
+            if (!off && (wasOff || (!isPlayed(row.state) && whole && (!had || moved || sides)))) news.on = true;
         }
         if (changed) count(db, 'revision');
         return news;

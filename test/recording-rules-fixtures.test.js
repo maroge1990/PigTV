@@ -807,6 +807,15 @@ test('a new date the collector cannot vouch for is not gone by', async () => {
     assert.deepEqual(starts(r.id), []);
 });
 
+// Codex on 4.4.0, round 4 (11)
+test('a game not known before is looked for in the guide at once', async () => {
+    const r = every();
+    events = [listing('AFL: Collingwood v Carlton', T)];
+    fixture(AFL, T, 'Collingwood', 'Carlton');
+    for (const end = Date.now() + 5000; !booked(r.id).length && Date.now() < end;) await new Promise(done => setTimeout(done, 20)); // (no pass asked for here)
+    assert.deepEqual(starts(r.id), [T]);
+});
+
 test('a game whose time ESPN has not set takes a listing that names both its sides, within three days', async () => {
     const both = 'AFL: Collingwood v Carlton', unset = (n, start, a = 'Collingwood', b = 'Carlton', more = {}) => seasonGame(n, start, a, b, { settled: 0, ...more });
     for (const [what, make] of everyKind) { // a doubleheader: the guess is before the first game, or long after

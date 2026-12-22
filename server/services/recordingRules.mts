@@ -1351,7 +1351,7 @@ try { sportPagePrefs.onStopped(followsStopped); } catch (e) { /* no follows here
 // (its booking cancelled then), and one on again, or at another time, is booked at once: its airing may start before the next 15-minute pass
 try {
     officialGames.onChange(({ on, appeared }) => {
-        // a postponed game whose old date was pruned comes back as a new one, and the rule's own mark says it is on again
+        // one further ahead than `on` tells of: a postponed game whose old date was pruned comes back as a new one, and the rule's own mark says it is on again
         if (appeared.length) {
             const waiting = db().prepare<[], { game_id: string }>("SELECT game_id FROM recording_rules WHERE enabled = 1 AND kind = 'game' AND postponed_at IS NOT NULL").all();
             const ids = new Set(appeared);
