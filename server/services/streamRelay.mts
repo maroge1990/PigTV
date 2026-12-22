@@ -875,23 +875,27 @@ class Relay {
         // arriving while the standby probes counts it (and, as it is only a standby, takes it).
         // A free connection anywhere first; failing that, one a warm channel holds (continuity of the
         // channel being watched comes before a guess at the next one: coordinator.reserveTakingWarm).
-        let lease: Lease | null = null;
-        const usable = candidates.filter(c => c.providerId !== null && c.providerId !== undefined
-            && !this.unusable.has(c.providerId)
-            && !routing.isPlaceholder(c.providerId, c.channelKey) // #332: a still slate is no standby
-            && !coordinator.samePool(c.providerId, playingOn));
         const opts = { owner: `standby:${this.id}` };
-        // C-2: when the running recordings cannot be read these throw before any lease is taken;
-        // tendStandby logs it and tries again after STANDBY_RETRY_MS.
-        let candidate = usable.find(c => (lease = coordinator.tryReserveFree(c.providerId, 'standby', ctx.settings, opts)));
-        for (const c of candidate ? [] : usable) {
-            if (this.closed || this.standby) return;
-            if ((lease = await coordinator.reserveTakingWarm(c.providerId, 'standby', ctx.settings, opts))) { candidate = c; break; }
+        let candidate: Candidate | undefined, leg: Leg | null;
+        // #497: one that turns out to be the placeholder as it starts is given back, and the next is tried at once.
+        for (const asked = new Set<Candidate>(); ; asked.add(candidate)) {
+            let lease: Lease | null = null;
+            const usable = candidates.filter(c => c.providerId !== null && c.providerId !== undefined
+                && !asked.has(c) && !this.unusable.has(c.providerId)
+                && !routing.isPlaceholder(c.providerId, c.channelKey) // #332: a still slate is no standby
+                && !coordinator.samePool(c.providerId, playingOn));
+            // C-2: when the running recordings cannot be read these throw before any lease is taken;
+            // tendStandby logs it and tries again after STANDBY_RETRY_MS.
+            candidate = usable.find(c => (lease = coordinator.tryReserveFree(c.providerId, 'standby', ctx.settings, opts)));
+            for (const c of candidate ? [] : usable) {
+                if (this.closed || this.standby) return;
+                if ((lease = await coordinator.reserveTakingWarm(c.providerId, 'standby', ctx.settings, opts))) { candidate = c; break; }
+            }
+            if (!candidate) return;
+            try { leg = await this.startLeg(candidate, { owner: `standby:${this.id}`, standby: true, lease }); } finally { coordinator.releaseUnbound(lease); }
+            if (leg) break;
+            if (this.closed || this.standby || !routing.isPlaceholder(candidate.providerId, candidate.channelKey)) return;
         }
-        if (!candidate) return;
-        let leg: Leg | null;
-        try { leg = await this.startLeg(candidate, { owner: `standby:${this.id}`, standby: true, lease }); } finally { coordinator.releaseUnbound(lease); }
-        if (!leg) return;
         if (this.closed || this.standby) {
             await this.retire(leg, true);
             return;
@@ -906,7 +910,8 @@ class Relay {
         this.standby = null;
         this.note(code, `standby on ${this.providerOf(s)} gone: ${why}`,
             { state: code === 'standby-reclaimed' ? 'reclaimed' : 'failed', provider: this.providerOf(s) });
-        this.standbyAt = Date.now() + STANDBY_RETRY_MS;
+        // #497: found to be the placeholder: another provider may have the channel now, and this one is passed over.
+        this.standbyAt = Date.now() + (routing.isPlaceholder(s.candidate.providerId, s.candidate.channelKey) ? 0 : STANDBY_RETRY_MS);
         this.log(`standby on ${this.providerOf(s)} gone: ${why}`);
         await this.retire(s, true);
     }
