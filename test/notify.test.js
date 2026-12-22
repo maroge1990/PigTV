@@ -109,8 +109,8 @@ test('a provider tripping its breaker sends "provider down"; recordings and lice
     assert.equal(body.event, 'provider-down');
     assert.match(body.title, /Strong8K is down/);
 
-    const engine = fs.readFileSync(path.join(sandbox, 'server/services/recordingEngine.mts'), 'utf8');
-    assert.match(engine.slice(engine.indexOf('function setScheduleStatus')), /status === 'failed'[\s\S]{0,120}\bnotify\.recordingFailed/);
+    const schedules = fs.readFileSync(path.join(sandbox, 'server/services/recordingSchedules.mts'), 'utf8');
+    assert.match(schedules.slice(schedules.indexOf('function setScheduleStatus')), /status === 'failed'[\s\S]{0,120}\bnotify\.recordingFailed/);
     const accounts = fs.readFileSync(path.join(sandbox, 'server/services/providerAccounts.mts'), 'utf8');
     assert.match(accounts.slice(accounts.indexOf('async function refreshAll')), /notify\.mts'\)\.licencesExpiring\(reminders\(/);
 });
