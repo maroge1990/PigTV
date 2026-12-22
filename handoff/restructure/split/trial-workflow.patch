@@ -1,0 +1,57 @@
+From f1e4da1579599e25f460c3aa89b08ef2553bae73 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:16:50 +0000
+Subject: [PATCH] ci: a compile trial that does not compile ends green with a
+ clear warning (trial branches only)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ .github/workflows/compile.yml | 22 +++++++++++++++++++---
+ 1 file changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/.github/workflows/compile.yml b/.github/workflows/compile.yml
+index 4cfe40d..f24946f 100644
+--- a/.github/workflows/compile.yml
++++ b/.github/workflows/compile.yml
+@@ -1,6 +1,8 @@
+ # Advisory: compiles the app, the Top Shelf extension and both test targets on a GitHub runner, for a branch the MacBook is
+ # too busy for. No simulator runs, no signing, nothing published; the MacBook's gate (Tools/mac-gate.sh) stays the only gate.
+-# Push a commit to compile/<name> to run it.
++# Push a commit to compile/<name> to run it. A trial that does not compile ends GREEN with a "DOES NOT COMPILE" warning and
++# the errors in the run's summary (Mark, 22 Dec: no red runs for trials), so read the warning, not the colour. Anything
++# else (checkout, no Xcode, a timeout, a build that failed without a compiler error) stays red.
+ name: Compile
+ 
+ on:
+@@ -27,11 +29,25 @@ jobs:
+         platform: [tvOS, iOS]
+     steps:
+       - uses: actions/checkout@v5
++      - name: Xcode
++        run: xcodebuild -version
+       - name: Build the app and its tests
++        id: build
++        continue-on-error: true
+         run: |
+-          set -o pipefail
+-          xcodebuild -version
+           xcodebuild build-for-testing -project PigTV.xcodeproj -scheme PigTV -testPlan PigTV \
+             -destination 'generic/platform=${{ matrix.platform }} Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
+             > build.log 2>&1 || { grep -E "error:" build.log | sort -u | head -100; tail -30 build.log; exit 1; }
+           grep -E "warning:" build.log | grep -v "appintentsmetadataprocessor" | sort -u | head -40 || true
++      - name: Say whether it compiles
++        if: always() && steps.build.outcome != 'cancelled' && steps.build.outcome != 'skipped'
++        run: |
++          if [ "${{ steps.build.outcome }}" = success ]; then
++            echo "COMPILES (${{ matrix.platform }})" | tee -a "$GITHUB_STEP_SUMMARY"
++            exit 0
++          fi
++          grep -E "error:" build.log | sort -u > errors.txt || true
++          n=$(wc -l < errors.txt | tr -d ' ')
++          [ "$n" -gt 0 ] || { echo "::error::the build failed with no compiler error (${{ matrix.platform }})"; exit 1; }
++          { echo "## DOES NOT COMPILE (${{ matrix.platform }}): $n errors"; echo '```'; head -100 errors.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
++          echo "::warning title=DOES NOT COMPILE (${{ matrix.platform }})::$n errors, listed in the run's summary"
+-- 
+2.43.0
+
