@@ -551,6 +551,8 @@ export function initSchema(): void {
             fixture_count INTEGER
         );
     `);
+    // #458: the competitions a keyword recording rule was seen in (sportsFixtures.askFor): read while the rule is on
+    db.exec('CREATE TABLE IF NOT EXISTS rule_leagues (rule_id INTEGER NOT NULL, league TEXT NOT NULL, PRIMARY KEY (rule_id, league)) WITHOUT ROWID');
     // #458: when each league's days ahead were last read, and when their being out of reach was last told (fixtureWatch.mts)
     db.exec(`
         CREATE TABLE IF NOT EXISTS sport_fixture_reads (

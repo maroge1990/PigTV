@@ -40,7 +40,7 @@ before(async () => {
 });
 beforeEach(() => {
     const d = sqlite.getDb();
-    for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_games', 'sport_season_reads', 'sports_dashboard_coverage', 'schedule_fixture']) d.prepare(`DELETE FROM ${t}`).run();
+    for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_games', 'sport_season_reads', 'sports_dashboard_coverage', 'schedule_fixture', 'rule_leagues']) d.prepare(`DELETE FROM ${t}`).run();
     events = [];
     for (const league of ['AFL', 'Cricket', 'NRL', 'EPL', 'BBL', 'NFL', 'MLB']) read(league);
 });
@@ -1106,7 +1106,7 @@ test('the last look never cancels a booking a viewer chose or changed', async ()
     }
 });
 
-test('#533: other cricket is recorded by its fixtures, though the guide calls its listings only cricket', async () => {
+test('#533: other cricket is recorded by its fixtures, and an international\'s rule leaves it alone, though the guide calls its listings only cricket', async () => {
     const OTHER = 'espn:cricket/8880:1550287', T20 = 'espn:cricket/1:1';
     for (const league of ['Other cricket', 'Cricket', 'Sport']) {
         forget();
@@ -1116,5 +1116,39 @@ test('#533: other cricket is recorded by its fixtures, though the guide calls it
         events = [listing('Cricket: Auckland v Wellington', T, { league }), listing('Cricket: Australia v India', T + H, { league: 'Cricket', channel: 'two' })];
         await rules.evaluate({ now: NOW, fresh: true });
         assert.deepEqual(dayBookings(r), [[T, OTHER]], league);
+        forget();
+        const intl = every('Cricket');
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(dayBookings(intl), [[T + H, T20]], league);
     }
+});
+
+// independent check, round 9 (medium)
+test('#533: every day of a match of several days in other cricket is recorded, with the day in the title or without', async () => {
+    fixture('espn:cricket/8052:1', T, 'Surrey', 'Essex', { league: 'Other cricket', format: 'first-class', end: T + 80 * H });
+    for (const day of [(n) => `, Day ${n}`, () => '']) {
+        forget();
+        const r = every('All other cricket'), days = [0, 1, 2].map(n => T + n * 24 * H);
+        events = days.map((at, n) => listing(`Cricket: Surrey v Essex${day(n + 1)}`, at, { league: 'Cricket', hours: 7 }));
+        for (const at of [0, 24, 48]) await rules.evaluate({ now: NOW + at * H, fresh: true });
+        assert.deepEqual(starts(r.id), days);
+    }
+    forget();
+    fixture('espn:cricket/8052:2', T, 'Kent', 'Sussex', { league: 'Other cricket', format: 'list-a' });
+    const r = every('All other cricket');
+    events = [listing('Cricket: Kent v Sussex', T - 2 * H, { league: 'Cricket', hours: 9 })];
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(starts(r.id), [T - 2 * H], 'two hours of pre-game');
+});
+
+// independent check, round 9 (low)
+test('PIGTV_SPORT_FIXTURES=0: the booking of a game moved just before the switch is not cancelled', async () => {
+    const r = every();
+    fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
+    events = [listing('AFL: Collingwood v Carlton', NOW + 30 * H)];
+    await rules.evaluate({ now: NOW, fresh: true });
+    fixture(AFL, NOW + 50 * H, 'Collingwood', 'Carlton');
+    process.env.PIGTV_SPORT_FIXTURES = '0';
+    try { await rules.evaluate({ now: NOW + 29.5 * H, fresh: true }); } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
+    assert.deepEqual(starts(r.id), [NOW + 30 * H]);
 });

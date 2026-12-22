@@ -112,7 +112,6 @@ function share<E extends GuideEvent>(games: Prepared[], listings: Listing<E>[], 
 
 /** The sport a listing with no competition says it is, for a game of `league`: its guide category names that sport, or none. */
 function sportFits(said: string | null | undefined, league: string): boolean {
-    if (league === catalog.OTHER_CRICKET && catalog.CRICKET_GROUPS.includes(said!)) return true;
     const word = classify.normText(said), sport = classify.normText(catalog.sportOf(league) || '');
     return !word || word === 'sport' || word === sport || (word === 'soccer' && sport === 'football');
 }
@@ -175,8 +174,16 @@ async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[]): P
     const other = (gamesIn.get(catalog.OTHER_CRICKET) || []).filter(g => !isUnset(g));
     if (other.length) {
         const taken = new Set([...joined.values()].flat());
-        await unnamedListings(other, events.filter(e => (!e.kind || e.kind === 'event') && catalog.CRICKET_GROUPS.includes(e.league) && !taken.has(e)), joined, pause);
-        for (const g of other) for (const e of joined.get(g.id)!) loose.delete(e);
+        const join = dashboard.guideJoin<E>(dashboard.withNicknames(other)), given = new Map<E, E>(), of = new Map(other.map(g => [g.id, g]));
+        for (const event of events) {
+            if ((event.kind && event.kind !== 'event') || !catalog.CRICKET_GROUPS.includes(event.league) || taken.has(event)) continue;
+            // as its own competition's listings are: without the day, on any day of the match
+            const copy = { ...dashboard.withoutDay(event), league: catalog.OTHER_CRICKET };
+            given.set(copy, event);
+            join.take(copy);
+            await pause();
+        }
+        for (const [id, on] of join.found) for (const copy of on) if (!notOf(of.get(id)!, copy.start, copy.end)) { joined.get(id)!.push(given.get(copy)!); loose.delete(given.get(copy)!); }
     }
     await unnamedListings(games.filter(g => !isUnset(g)), unnamed, joined, pause);
     return { joined, loose };

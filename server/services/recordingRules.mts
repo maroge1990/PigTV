@@ -221,7 +221,7 @@ const LAST_LOOK_MS = 60 * 60 * 1000;
  * it (its end, Finish late and sportOverrun's lead): it records on until the game ends.
  */
 function cancelMoved(now: number, guide: string | null, found: Set<number>, failed: Set<number>): void {
-    if (guide === null || guide !== settledGuide()) return;
+    if (!sportsFixtures.enabled() || guide === null || guide !== settledGuide()) return; // off: what is stored says nothing about today
     for (const s of pendingMade()) {
         if (found.has(s.id) || failed.has(s.rule_id) || s.program_start - s.pre_buffer_min * 60e3 - now > LAST_LOOK_MS) continue;
         const start = officialGames.game(s.game)?.start ?? 0;
@@ -277,6 +277,7 @@ const forgetPostponed = (gameId: string | null): void => { if (gameId) db().prep
 /** A rule this build removes, with its copy, in one transaction: a copy left alone reads as an older build's doing. */
 const dropRule = (rule: Rule): void => db().transaction(() => {
     forgetPostponed(rule.game_id);
+    db().prepare('DELETE FROM rule_leagues WHERE rule_id = ?').run(rule.id);
     db().prepare('DELETE FROM recording_rules WHERE id = ?').run(rule.id);
 })();
 
@@ -465,7 +466,7 @@ function shape(r: Rule, catalogue: (() => officialGames.OfficialGame[]) | null =
         // #450 (3.15.0, additive): the team's next game and whether anything books it (nextTeamGame)
         ...(r.kind === 'team' ? { nextGame: nextTeamGame(r, catalogue) } : {}),
         // 4.4.0 (additive): a keyword rule made before such rules were refused, for something PigTV has no fixtures for: it records nothing
-        ...(r.kind === 'sport' ? { noFixtures: !sportsFixtures.enabled() || !(sportsFixtures.askedFor(r.id).size || supported(r.match, Date.now())) } : {}),
+        ...(r.kind === 'sport' ? { noFixtures: !sportsFixtures.enabled() || !(sportsFixtures.askedFor(r.id).length || supported(r.match, Date.now())) } : {}),
         // #234 (additive): a 'game' rule's game (the C-R card id); #380 (additive): its start and end, and whether it is
         // waiting for its listing, so the app's Coming up lists it at the game's time as "Waiting for a channel"
         ...(r.kind === 'game' ? { gameId: r.game_id ?? null, ...gameState(r, pending) } : {})
@@ -738,8 +739,10 @@ async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<Air
     const followsListing = (ev: SportEvent): boolean => follows(ev.title, ev.aliases || [], ev.league);
     const isGame = (ev: SportEvent): boolean => !ev.kind || ev.kind === 'event';
     const { joined, loose } = listings;
+    // by a listing's words only for a rule that is words: a competition's has its own games, not other cricket the guide calls "cricket"
+    const words = follow.list.some(k => !k.league);
     const wanted = catalogue.filter(g => joined.get(g.id)?.length && (follows(g.title || '', (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])]), g.league)
-        || joined.get(g.id)!.some(followsListing)));
+        || (words && joined.get(g.id)!.some(followsListing))));
     out.push(...gameAirings(wanted.filter(g => oneMatch(g) && g.start > now - 12 * 3600 * 1000), listings, now));
     events.filter(ev => loose.has(ev) && followsListing(ev)).forEach(ev => byListing(ev));
     for (const g of wanted) {
@@ -748,8 +751,10 @@ async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<Air
     }
     const taken = new Set([...joined.values()].flat().concat([...loose]).map(ev => ev.id));
     const left = events.filter(ev => isGame(ev) && !taken.has(ev.id) && ev.start > now && followsListing(ev));
-    // a word ("Broncos") names no competition: the ones it was seen in are read for it, though nobody follows them
-    sportsFixtures.askFor(rule.id, [...wanted.map(g => g.league), ...left.map(ev => ev.league)]);
+    // a word ("Broncos") names no competition: the ones it was seen in are read for it, though nobody follows them. In a
+    // replay too: without its fixtures a real game at an unusual hour is taken for one
+    if (words) sportsFixtures.askFor(rule.id, [...wanted.map(g => g.league), ...events.filter(ev => ev.start > now && followsListing(ev))
+        .flatMap(ev => [ev.league, ...(ev.aliases || []).map(sportsClassify.detectLeague)])]); // the event of a competition nobody follows is only "Sport"
     sayLeftOut(rule, left);
     return out;
 }
