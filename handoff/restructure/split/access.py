@@ -219,6 +219,7 @@ def memberwise(m,src,path,warn,tv):
             q=src.find(b'{',s,end); 
             if q>=0 and src.count(b'{',s,end)>src.count(b'}',s,end): end=min(max(end,close(src,q)+1),m['range']['end'])
         txt=src[s:end].decode()
+        if ';' in txt and '"' not in txt.split(';')[0] and '{' not in txt.split(';')[0]: txt=txt.split(';')[0]
         # drop a trailing comment
         txt=re.sub(r'\s*//[^\n]*$','',txt)
         attrs=[src[r['start']:].decode()[:80] for r in al]
