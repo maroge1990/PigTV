@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(ChannelList.prototype, {
+/** @satisfies {ThisType<ChannelList>} */
+const ChannelListFavourites = {
     /**
      * #276 (no Home page): with no favourites there is no Favourites group, so one hint above the groups says how
      * to get one. Empty once a favourite is in the list.
@@ -184,7 +185,7 @@ Object.assign(ChannelList.prototype, {
         this.markPlayingRow(); // reconciled with the rows now on screen
 
         // Update count
-        if (countSpan) countSpan.textContent = favArray.length;
+        if (countSpan) countSpan.textContent = /** @type {any} */ (favArray.length);
 
         if (favArray.length === 0) {
             // The last favourite: redraw, so the hint takes the group's place.
@@ -194,4 +195,5 @@ Object.assign(ChannelList.prototype, {
             groupHeader.style.display = '';
         }
     }
-});
+};
+Object.assign(ChannelList.prototype, ChannelListFavourites);

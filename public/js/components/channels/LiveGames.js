@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(ChannelList.prototype, {
+/** @satisfies {ThisType<ChannelList>} */
+const ChannelListLiveGames = {
     /** Codex r5: Try again on a failed game: the same game is pending again (Watching follows on `playing`). */
     resumeGame(ended, channel) {
         const g = this.games;
@@ -368,13 +369,16 @@ Object.assign(ChannelList.prototype, {
             this.scheduleGamesRefresh();
         }, 60000);
     }
-});
+};
+Object.assign(ChannelList.prototype, ChannelListLiveGames);
 
-Object.assign(ChannelList, {
+/** @satisfies {ThisType<typeof ChannelList>} */
+const ChannelListLiveGamesStatics = {
     /** What is kept of the game watched: who and what, never its scores, status or clock. */
     gameSnapshot(game) {
         return { id: game.id, title: game.title, league: game.league, sport: game.sport, session: game.session || null,
             followed: game.followed === true, competitors: (game.competitors || []).map(c => ({ name: c.name, logo: c.logo || null })),
             channels: (game.channels || []).map(c => ({ ...c })) };
     }
-});
+};
+Object.assign(ChannelList, ChannelListLiveGamesStatics);

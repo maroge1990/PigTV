@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(ChannelList.prototype, {
+/** @satisfies {ThisType<ChannelList>} */
+const ChannelListContextMenu = {
     /**
      * Show context menu
      */
@@ -89,4 +90,5 @@ Object.assign(ChannelList.prototype, {
             }
         } } });
     }
-});
+};
+Object.assign(ChannelList.prototype, ChannelListContextMenu);
