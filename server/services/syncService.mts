@@ -648,6 +648,8 @@ class SyncService {
                     // Read as a backup first, so its channels are matched as they are now.
                     await holding(() => this.syncBackup(source, options));
                     if (!held && relinkIsOwed()) await this.relink(null, { now: true }); // also within withOneRelink
+                    // Not matched is not the same as nothing matched: it would take over with none of the lineup.
+                    if (!held && relinkIsOwed()) held = 'Its channels could not be matched with the primary provider\'s: that one stays as it is, and the next sync tries again';
                     if (!held) await holding(() => { const whole = { ...options, ifChanged: false }; return source.type === 'xtream' ? this.syncXtream(source, whole) : this.syncM3u(source, whole); });
                 } finally {
                     if (!isPrimary()) { outgoing = null; this.dropLibraryRows(source.id); }

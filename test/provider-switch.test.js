@@ -1183,3 +1183,18 @@ test('the old guide leaves in the write that puts the new one on screen, also wh
     assert.ok(seen.every(s => s.length === 1), `never both, never none: ${JSON.stringify(seen)}`);
     assert.deepEqual([shows(), q('SELECT COUNT(*) AS n FROM epg_programs WHERE source_id = ?', primary.id)[0].n], [[backup.id], 0]);
 });
+
+test('a matching step that fails holds the change: it is not the same as nothing matched', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const real = sync._links, fails = async () => { throw new Error('disk full'); };
+    await stopped(() => putFirst(backup));
+    sync._links = () => ({ ...real.call(sync), relinkAll: fails, relinkSource: fails });
+    sqlite.getDb().prepare('DELETE FROM channel_links').run();
+    sqlite.getDb().prepare(`UPDATE provider_switch SET promised = '{}'`).run(); // never read before it was put first
+    try { await sync.syncSource(backup.id); } finally { sync._links = real; }
+    assert.deepEqual([promotion.currentPrimary(), stars(primary.id), waiting()], [primary.id, ['s100'], [primary.id, backup.id]]);
+    assert.match(q(`SELECT error FROM sync_status WHERE source_id = ? AND type = 'all'`, backup.id)[0].error, /could not be matched/);
+    link(primary.id, 's100', backup.id, '9100');
+    await sync.syncSource(backup.id);
+    assert.deepEqual([promotion.currentPrimary(), stars(backup.id)], [backup.id, ['s9100']]);
+});
