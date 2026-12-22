@@ -32,6 +32,7 @@ export function recordingSendLog(req: Request<{ id: string }>, res: Response, ne
     const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
     let first: number | null = null, sent = 0, refusal = '';
     const seen = (chunk: unknown): void => {
+        if (res.destroyed) return; // the player left already: this answer reaches nobody, and its leaving has its line
         const isBytes = typeof chunk === 'string' || chunk instanceof Uint8Array;
         if (first === null) {
             first = clock();
@@ -50,7 +51,13 @@ export function recordingSendLog(req: Request<{ id: string }>, res: Response, ne
     res.end = function (this: typeof res, ...args: unknown[]) { seen(args[0]); return end.apply(this, args); } as typeof res.end;
     let cut = false;
     // Destroyed while the player is still there: the server's doing. A player that left has destroyed it already.
-    res.destroy = function (this: typeof res, ...args: unknown[]) { if (!res.destroyed && !res.writableEnded) cut = true; return destroy.apply(this, args); } as typeof res.destroy;
+    res.destroy = function (this: typeof res, ...args: unknown[]) {
+        if (!res.destroyed && !res.writableEnded) {
+            cut = true;
+            if (args[0]) note.cut ??= `the read failed (${(args[0] as NodeJS.ErrnoException).code || 'no code'})`; // never its message: it can hold the path
+        }
+        return destroy.apply(this, args);
+    } as typeof res.destroy;
     res.once('close', () => {
         const took = clock() - began;
         if (cut) say(`cut by the server after ${seconds(took)}, ${sent} bytes sent${note.cut ? `: ${note.cut}` : ''}`);

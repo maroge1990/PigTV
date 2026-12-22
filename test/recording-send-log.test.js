@@ -136,3 +136,29 @@ test('#542: no line holds the token, the title or the path', async () => {
     await until(() => about('media.mp4').length > 0);
     for (const line of about('media.mp4')) assert.doesNotMatch(line, /SECRETTOKEN|A title|Send-Log/);
 });
+
+/** The lines of one request to a route of its own behind the log: `handler` answers it, `leave` cuts it from the player's side. */
+async function onItsOwn(handler, leave = false) {
+    const app = express();
+    app.get('/:id/media.mp4', sendLog.recordingSendLog, handler);
+    const own = app.listen(0, '127.0.0.1');
+    await once(own, 'listening');
+    const req = http.get(`http://127.0.0.1:${own.address().port}/7/media.mp4`, { agent: false }, res => { res.on('error', () => {}); res.resume(); });
+    req.on('error', () => {});
+    if (leave) setTimeout(() => req.destroy(), 1200);
+    await until(() => lines.some(l => l.includes('media.mp4 of #7')));
+    await new Promise(r => setTimeout(r, 600));
+    own.close();
+    return lines.filter(l => l.includes('media.mp4 of #7'));
+}
+
+test('#542: a player that left has one line, though the route still answers it; a read that fails in the pipe says so, without the path', async () => {
+    const late = await onItsOwn((req, res) => { res.on('error', () => {}); setTimeout(() => res.status(404).json({ error: 'gone' }), 1500); }, true);
+    assert.equal(late.length, 1, late.join('\n'));
+    assert.match(late[0], /the player left after .* with nothing sent$/);
+
+    lines = [];
+    const cut = await onItsOwn((req, res) => { res.on('error', () => {}); res.write('abc'); setTimeout(() => res.destroy(Object.assign(new Error("EIO: read '/data/a secret title.mkv'"), { code: 'EIO' })), 50); });
+    assert.equal(cut.length, 1, cut.join('\n'));
+    assert.match(cut[0], /cut by the server after .*, 3 bytes sent: the read failed \(EIO\)$/);
+});
