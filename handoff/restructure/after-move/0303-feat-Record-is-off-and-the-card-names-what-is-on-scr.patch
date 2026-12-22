@@ -1,0 +1,407 @@
+From 4865729bacfdd8d2ad4ccf99528a3e8a8258b321 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 00:11:36 +0000
+Subject: [PATCH] feat: Record is off, and the card names what is on screen,
+ while live TV is rewound into an earlier programme
+
+Mark, 22 Dec 2026: "Copy the iPad: turn Record off". On Apple TV and iPhone the player named the programme on air after a
+rewind into the one before it, and Record took the programme on air. Both now follow the iPad through one rule
+(LiveViewing): Record comes back once the picture is in the programme on air. While it waits it is drawn faint, on the iPad
+too, where it was off but looked the same. Last channel, the skip lengths and the remembered feed are unchanged.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ PigKit/Sources/PigKit/CustomPlayer.swift    | 21 ++++---
+ PigKit/Sources/PigKit/PadPlayerChrome.swift | 11 ++--
+ PigKit/Sources/PigKit/PlayerButtons.swift   | 17 ++++--
+ PigKit/Sources/PigKit/PlayerExtras.swift    | 28 +++++----
+ PigKit/Sources/PigKit/PlayerShared.swift    | 29 +++++++++
+ PigKit/Sources/PigKit/PlayerTVViews.swift   |  3 +
+ PigTVTests/LiveViewingTests.swift           | 65 +++++++++++++++++++++
+ docs/ARCHITECTURE.md                        |  3 +
+ 8 files changed, 146 insertions(+), 31 deletions(-)
+ create mode 100644 PigTVTests/LiveViewingTests.swift
+
+diff --git a/PigKit/Sources/PigKit/CustomPlayer.swift b/PigKit/Sources/PigKit/CustomPlayer.swift
+index 73135da..732b8ed 100644
+--- a/PigKit/Sources/PigKit/CustomPlayer.swift
++++ b/PigKit/Sources/PigKit/CustomPlayer.swift
+@@ -123,10 +123,11 @@ struct CustomPlayerView: View {
+             // 1.18.1 (#399 item 4, Q6 A): a single feed's Quality shows its quality only: no focus, no list.
+             return PlayerButtons.liveSport(startOver: startOver, goLive: goLive, tracks: playback.hasTrackChoice,
+                                            lastChannel: lastChannel, syncMarker: syncMarker,
+-                                           qualityChoice: PlayerQualityList.isChoice(qualityFeeds))
++                                           qualityChoice: PlayerQualityList.isChoice(qualityFeeds),
++                                           canRecord: playback.canRecord(at: now))
+         }
+         return PlayerButtons.live(startOver: startOver, goLive: goLive, tracks: playback.hasTrackChoice,
+-                                  lastChannel: lastChannel, syncMarker: syncMarker)
++                                  lastChannel: lastChannel, syncMarker: syncMarker, canRecord: playback.canRecord(at: now))
+     }
+     /// #308: the recording being made of the programme on this channel now, when it can be watched from its start.
+     private func startOverRecording(at now: Date) -> Recording? {
+@@ -549,6 +550,7 @@ struct CustomPlayerView: View {
+                 touch()
+             }
+         case .record:
++            guard playback.canRecord() else { return } // rewound into an earlier programme (`LiveViewing`)
+             guard let browse, !busy else { notice = "No programme information to record"; return }
+             busy = true
+             Task {
+@@ -570,6 +572,7 @@ struct CustomPlayerView: View {
+         return ZStack(alignment: .topLeading) {
+             PlayerInfoCard(buttons: shown.row.map { (icon($0), label($0)) },
+                            selected: at.line == .row && !listOpen ? at.index : nil,
++                           waiting: shown.inert.contains(.record) ? shown.row.firstIndex(of: .record) : nil,
+                            discs: quality.map { [$0: qualityDisc] } ?? [:], open: listOpen ? quality : nil) {
+                 lead(now: now)
+             } progress: {
+@@ -606,7 +609,7 @@ struct CustomPlayerView: View {
+             }
+         } else {
+             // C-E: once rewound, describe what is on screen, not what is live.
+-            let programme = playback.programme(at: now)
++            let programme = playback.programme(at: playback.viewing(now))
+             PlayerGeneralLead(artwork: programme?.image, logo: browse?.logo(for: playback.channel) ?? playback.channel.logo,
+                               channelName: playback.channel.name, client: browse?.client,
+                               title: programme?.title ?? "No programme information",
+@@ -660,8 +663,9 @@ struct CustomPlayerView: View {
+     /// 1.12.0 (item 5, T6; Q9 C): the live sport card's progress row: start time, the bar, and at the right "● Live" and the
+     /// clock (how far behind once rewound; Start over and Go to live while they apply). No "Next".
+     private func sportProgress(now: Date, shown: PlayerButtons) -> some View {
+-        let programme = playback.programme(at: now)
+-        let programmeProgress = programme.map { PlayerTimeMath.fraction(of: now, from: $0.start, to: $0.end) } ?? 0
++        let watched = playback.viewing(now)
++        let programme = playback.programme(at: watched)
++        let programmeProgress = programme.map { PlayerTimeMath.fraction(of: watched, from: $0.start, to: $0.end) } ?? 0
+         let scrubbing = playback.behindLive
+         let fraction = !scrubbing ? programmeProgress : (playback.bufferPosition() ?? programmeProgress)
+         return PlayerSportProgress(start: programme?.start.formatted(date: .omitted, time: .shortened) ?? "",
+@@ -687,9 +691,10 @@ struct CustomPlayerView: View {
+     /// is a recording to start over from, else Live and the clock, or how far behind), the Next slot (Go to live when
+     /// behind or paused, else the next programme).
+     private func progress(now: Date, shown: PlayerButtons) -> some View {
+-        let programme = playback.programme(at: now)
+-        let next = playback.nextProgramme(after: now)
+-        let programmeProgress = programme.map { PlayerTimeMath.fraction(of: now, from: $0.start, to: $0.end) } ?? 0
++        let watched = playback.viewing(now)
++        let programme = playback.programme(at: watched)
++        let next = playback.nextProgramme(after: watched)
++        let programmeProgress = programme.map { PlayerTimeMath.fraction(of: watched, from: $0.start, to: $0.end) } ?? 0
+         let scrubbing = playback.behindLive
+         let fraction = !scrubbing ? programmeProgress : (playback.bufferPosition() ?? programmeProgress)
+         return PlayerLiveProgress(start: programme?.start.formatted(date: .omitted, time: .shortened) ?? "",
+diff --git a/PigKit/Sources/PigKit/PadPlayerChrome.swift b/PigKit/Sources/PigKit/PadPlayerChrome.swift
+index 30ceff6..bceb35d 100644
+--- a/PigKit/Sources/PigKit/PadPlayerChrome.swift
++++ b/PigKit/Sources/PigKit/PadPlayerChrome.swift
+@@ -174,10 +174,7 @@ struct PadLivePlayerChrome: View {
+ 
+     /// Codex 1.10.0 (C-E): the time on screen: once behind live, the playhead's, so a rewind across a programme boundary
+     /// shows the programme being watched, its start and what follows it.
+-    private func viewing(_ now: Date) -> Date {
+-        guard let window = playback.seekWindow(), !window.isLive(at: window.fraction) else { return now }
+-        return now.addingTimeInterval(-window.behindLive(at: window.fraction))
+-    }
++    private func viewing(_ now: Date) -> Date { playback.viewing(now) }
+ 
+     private var hasLastChannel: Bool { app.previousChannel.map { $0.id != playback.channel.id } ?? false }
+ 
+@@ -299,8 +296,7 @@ struct PadLivePlayerChrome: View {
+         case .record:
+             PadCardButton(button: button, accessibility: "Record this programme") {
+                 touch()
+-                let at = Date()
+-                guard playback.programme(at: viewing(at))?.start == playback.programme(at: at)?.start else { return }
++                guard playback.canRecord() else { return }
+                 busy = true
+                 Task {
+                     notice = await PlayerCommands.recordNow(playback: playback, browse: browse)
+@@ -308,7 +304,8 @@ struct PadLivePlayerChrome: View {
+                 }
+             }
+             // Codex round 2: Record takes the programme on air; rewound into an earlier one (shown on the card), it waits.
+-            .disabled(busy || playback.programme(at: viewing(now))?.start != playback.programme(at: now)?.start)
++            .disabled(busy || !playback.canRecord(at: now))
++            .opacity(playback.canRecord(at: now) ? 1 : LiveViewing.waitingOpacity)
+         case .lastChannel:
+             PadCardButton(button: button, accessibility: "Last channel, \(app.previousChannel?.name ?? "")") {
+                 touch(); app.returnToPreviousChannelWithItsGame()
+diff --git a/PigKit/Sources/PigKit/PlayerButtons.swift b/PigKit/Sources/PigKit/PlayerButtons.swift
+index f54352e..8213604 100644
+--- a/PigKit/Sources/PigKit/PlayerButtons.swift
++++ b/PigKit/Sources/PigKit/PlayerButtons.swift
+@@ -27,7 +27,8 @@ nonisolated struct PlayerButtons: Equatable, Sendable {
+     /// Empty cells kept after the row's last button (item 30: Go to live's place, held while it is not offered).
+     var trailingGap = 0
+     /// 1.18.1 (#399 item 4, Q6 A): buttons drawn in their place that take no focus (the remote passes over them, Select
+-    /// never runs them): the live sport card's Quality with a single feed, which shows that feed's quality only.
++    /// never runs them): the live sport card's Quality with a single feed, which shows that feed's quality only, and live
++    /// TV's Record while the picture is in an earlier programme than the one on air (`LiveViewing`).
+     var inert: Set<PlayerButton> = []
+ 
+     init(_ shown: Set<PlayerButton>) {
+@@ -61,7 +62,7 @@ nonisolated struct PlayerButtons: Equatable, Sendable {
+     /// `lastChannel`: a remembered channel other than this one; `syncMarker`: Labs › Sync marker (Apple TV: last in the row).
+     /// `pause`: Pause is a row button (the Apple TV); on iPad and iPhone it is the big centre button instead.
+     static func live(startOver: Bool, goLive: Bool, tracks: Bool, lastChannel: Bool, syncMarker: Bool,
+-                     pause: Bool = true) -> PlayerButtons {
++                     pause: Bool = true, canRecord: Bool = true) -> PlayerButtons {
+         var shown: Set<PlayerButton> = [.favourite, .record]
+         if pause { shown.insert(.playPause) }
+         if startOver { shown.insert(.startOver) }
+@@ -69,7 +70,9 @@ nonisolated struct PlayerButtons: Equatable, Sendable {
+         if tracks { shown.insert(.tracks) }
+         if lastChannel { shown.insert(.lastChannel) }
+         if syncMarker { shown.insert(.syncMarker) }
+-        return PlayerButtons(shown)
++        var buttons = PlayerButtons(shown)
++        if !canRecord { buttons.inert = [.record] }
++        return buttons
+     }
+ 
+     /// 1.12.0 (item 5, T5; Q9 C): a live play from Sport on the Apple TV. Pause, Record and Quality always (Quality opens
+@@ -78,16 +81,18 @@ nonisolated struct PlayerButtons: Equatable, Sendable {
+     /// `qualityChoice` false (a single feed, `PlayerQualityList.isChoice`): Quality stays in its place showing the feed's
+     /// quality, but is inert: no focus, no list.
+     static func liveSport(startOver: Bool, goLive: Bool, tracks: Bool, lastChannel: Bool, syncMarker: Bool,
+-                          qualityChoice: Bool = true) -> PlayerButtons {
++                          qualityChoice: Bool = true, canRecord: Bool = true) -> PlayerButtons {
+         var shown: Set<PlayerButton> = [.playPause, .record, .quality]
+         if startOver { shown.insert(.startOver) }
+         if goLive { shown.insert(.goLive) }
+         if tracks { shown.insert(.tracks) }
+         if lastChannel { shown.insert(.lastChannel) }
+         if syncMarker { shown.insert(.syncMarker) }
++        var inert: Set<PlayerButton> = []
++        if !qualityChoice { inert.insert(.quality) }
++        if !canRecord { inert.insert(.record) }
+         return PlayerButtons(row: PlayerButton.liveSportOrder.filter(shown.contains),
+-                             bar: PlayerButton.barOrder.filter(shown.contains),
+-                             inert: qualityChoice ? [] : [.quality])
++                             bar: PlayerButton.barOrder.filter(shown.contains), inert: inert)
+     }
+ 
+     /// A recording (still being made, or finished). `inBreak`: the playhead is in a break found in it; `hasBreaks`: any
+diff --git a/PigKit/Sources/PigKit/PlayerExtras.swift b/PigKit/Sources/PigKit/PlayerExtras.swift
+index 812497a..d13063f 100644
+--- a/PigKit/Sources/PigKit/PlayerExtras.swift
++++ b/PigKit/Sources/PigKit/PlayerExtras.swift
+@@ -463,25 +463,27 @@ struct TouchPlayerChrome: View {
+     // MARK: Bottom panel
+ 
+     private func bottomPanel(now: Date, window: PlayerSeekWindow?) -> some View {
+-        let programme = playback.programme(at: now)
+-        let next = playback.nextProgramme(after: now)
++        // Once rewound, what is on screen, not what is live (as the Apple TV and the iPad).
++        let watched = LiveViewing.date(now: now, window: window)
++        let programme = playback.programme(at: watched)
++        let next = playback.nextProgramme(after: watched)
+         return VStack(alignment: .leading, spacing: regular ? PigSpacing.m : PigSpacing.s) {
+             // iPad landscape: the actions beside the programme; otherwise
+             // (iPad upright, iPhone) on their own row below it.
+             ViewThatFits(in: .horizontal) {
+                 HStack(alignment: .center, spacing: PigSpacing.l) {
+-                    programmeInfo(programme: programme, next: next, watching: now)
++                    programmeInfo(programme: programme, next: next, watching: watched)
+                     Spacer(minLength: 12)
+-                    if regular { actions }
++                    if regular { actions(now: now) }
+                 }
+                 VStack(alignment: .leading, spacing: regular ? PigSpacing.m : PigSpacing.s) {
+-                    programmeInfo(programme: programme, next: next, watching: now)
+-                    if regular { ScrollView(.horizontal) { actions }.scrollIndicators(.hidden) }
++                    programmeInfo(programme: programme, next: next, watching: watched)
++                    if regular { ScrollView(.horizontal) { actions(now: now) }.scrollIndicators(.hidden) }
+                 }
+             }
+-            scrubRow(now: now, window: window, programme: programme, watching: now)
++            scrubRow(now: now, window: window, programme: programme, watching: watched)
+             if !regular {
+-                ScrollView(.horizontal) { actions }.scrollIndicators(.hidden)
++                ScrollView(.horizontal) { actions(now: now) }.scrollIndicators(.hidden)
+             }
+             if let notice {
+                 Text(notice).font(.footnote.weight(.semibold)).foregroundStyle(Color.pigMediaAccent)
+@@ -579,8 +581,9 @@ struct TouchPlayerChrome: View {
+         }
+     }
+ 
+-    private var actions: some View {
++    private func actions(now: Date) -> some View {
+         let favourite = browse.isFavourite(playback.channel)
++        let canRecord = playback.canRecord(at: now)
+         return HStack(spacing: PigSpacing.m) {
+             PlayerPillButton(title: favourite ? "In favourites" : "Favourite", icon: favourite ? "heart.fill" : "heart",
+                              iconOnly: !regular, accessibility: favourite ? "Remove from favourites" : "Add to favourites") {
+@@ -592,12 +595,17 @@ struct TouchPlayerChrome: View {
+                 }
+             }
+             PlayerPillButton(title: "Record", icon: "record.circle", iconOnly: !regular, accessibility: "Record this programme") {
+-                touch(); busy = true
++                touch()
++                guard playback.canRecord() else { return }
++                busy = true
+                 Task {
+                     notice = await PlayerCommands.recordNow(playback: playback, browse: browse)
+                     busy = false
+                 }
+             }
++            // Record takes the programme on air; rewound into an earlier one, it waits (`LiveViewing`).
++            .disabled(!canRecord)
++            .opacity(canRecord ? 1 : LiveViewing.waitingOpacity)
+             if let previous = app.previousChannel, previous.id != playback.channel.id {
+                 PlayerPillButton(title: "Last channel", icon: "arrow.uturn.backward", iconOnly: !regular,
+                                  accessibility: "Last channel, \(previous.name)") {
+diff --git a/PigKit/Sources/PigKit/PlayerShared.swift b/PigKit/Sources/PigKit/PlayerShared.swift
+index c5a3658..9349a81 100644
+--- a/PigKit/Sources/PigKit/PlayerShared.swift
++++ b/PigKit/Sources/PigKit/PlayerShared.swift
+@@ -971,6 +971,35 @@ extension AppModel {
+     }
+ }
+ 
++/// What a live play has on screen (Mark, 22 Dec 2026: every device as the iPad): once behind live the card names the
++/// programme of the picture, not the one on air, and Record, which takes the programme on air, waits until the picture is
++/// back in it. Pure (tests `LiveViewingTests`).
++nonisolated enum LiveViewing {
++    /// Record's look while it waits.
++    static let waitingOpacity: Double = 0.4
++
++    /// The picture's time: now at the live edge (or with nothing to rewind), else as far back as the play is.
++    static func date(now: Date, window: PlayerSeekWindow?) -> Date {
++        guard let window, !window.isLive(at: window.fraction) else { return now }
++        return now.addingTimeInterval(-window.behindLive(at: window.fraction))
++    }
++
++    /// Whether the picture is in the programme on air (or neither is known: Record then says so).
++    static func isInProgrammeOnAir(_ programmes: [GuideProgramme], now: Date, window: PlayerSeekWindow?) -> Bool {
++        GuideNavigation.programme(in: programmes, at: date(now: now, window: window))?.start
++            == GuideNavigation.programme(in: programmes, at: now)?.start
++    }
++}
++
++extension PlaybackModel {
++    /// The time on screen (`LiveViewing.date`).
++    func viewing(_ now: Date) -> Date { LiveViewing.date(now: now, window: seekWindow()) }
++    /// Record is offered: the picture is in the programme on air.
++    func canRecord(at now: Date = Date()) -> Bool {
++        LiveViewing.isInProgrammeOnAir(programmes, now: now, window: seekWindow())
++    }
++}
++
+ /// iOS/iPadOS player chrome visibility (build 31: PigTV's controls are the
+ /// only ones; AVKit's are off). A tap on the picture toggles the controls;
+ /// they hide after 4 idle seconds unless playback is paused or a panel (the
+diff --git a/PigKit/Sources/PigKit/PlayerTVViews.swift b/PigKit/Sources/PigKit/PlayerTVViews.swift
+index b45072c..e1ac2a0 100644
+--- a/PigKit/Sources/PigKit/PlayerTVViews.swift
++++ b/PigKit/Sources/PigKit/PlayerTVViews.swift
+@@ -134,6 +134,8 @@ struct PlayerInfoCard<Lead: View, Progress: View>: View {
+     var tones: [PlayerCardButton.Tone] = []
+     /// Empty cells held after the last button (item 30: a recording's Go to live place), so the others never move.
+     var trailingGap = 0
++    /// The button drawn faint because it cannot be used now (Record while rewound into an earlier programme).
++    var waiting: Int? = nil
+     /// 1.12.0 (item 5): words drawn in a button's disc instead of its icon, by position (the Quality button's feed).
+     var discs: [Int: String] = [:]
+     /// 1.12.0 (item 5): the button whose list is open above the card (tinted).
+@@ -149,6 +151,7 @@ struct PlayerInfoCard<Lead: View, Progress: View>: View {
+                 PlayerCardButton(icon: item.icon, label: item.label, selected: index == selected,
+                                  tone: tones.indices.contains(index) ? tones[index] : .plain,
+                                  disc: discs[index], open: index == open)
++                    .opacity(index == waiting ? LiveViewing.waitingOpacity : 1)
+                     .cardPlaced(x: grid.buttonLeft(index, of: buttons.count + trailingGap),
+                                 y: grid.centreLine - grid.buttonCircle / 2, width: grid.buttonCell,
+                                 height: grid.card.maxY - (grid.centreLine - grid.buttonCircle / 2) - PigSpacing.xl,
+diff --git a/PigTVTests/LiveViewingTests.swift b/PigTVTests/LiveViewingTests.swift
+new file mode 100644
+index 0000000..51374b3
+--- /dev/null
++++ b/PigTVTests/LiveViewingTests.swift
+@@ -0,0 +1,65 @@
++import XCTest
++@testable import PigKit
++
++/// Mark, 22 Dec 2026 ("Copy the iPad: turn Record off"): live TV rewound into an earlier programme names that programme and
++/// Record waits, on the Apple TV and iPhone as on the iPad. Before, both named the programme on air, and Record, pressed
++/// over the earlier one, recorded the one on air.
++final class LiveViewingTests: XCTestCase {
++    private let now = Date(timeIntervalSince1970: 1_800_000_000)
++
++    private func programme(_ title: String, from start: TimeInterval, to end: TimeInterval) -> GuideProgramme {
++        GuideProgramme(title: title, description: nil, startTime: (now.timeIntervalSince1970 + start) * 1000,
++                       endTime: (now.timeIntervalSince1970 + end) * 1000)
++    }
++
++    /// A 10-minute window with the picture `behind` seconds from its end.
++    private func window(behind: Double) -> PlayerSeekWindow? { PlayerSeekWindow(start: 0, end: 600, current: 600 - behind) }
++
++    func testRewoundThePictureIsInTheEarlierProgrammeAndRecordWaits() throws {
++        let programmes = [programme("News", from: -3600, to: -120), programme("Film", from: -120, to: 5400)]
++        func shown(_ behind: Double) -> String? {
++            GuideNavigation.programme(in: programmes, at: LiveViewing.date(now: now, window: window(behind: behind)))?.title
++        }
++        func records(_ behind: Double) -> Bool {
++            LiveViewing.isInProgrammeOnAir(programmes, now: now, window: window(behind: behind))
++        }
++        XCTAssertEqual(shown(30), "Film", "the hold every live play keeps is live")
++        XCTAssertTrue(records(30))
++        XCTAssertEqual(shown(90), "Film", "rewound inside the programme on air")
++        XCTAssertTrue(records(90))
++        XCTAssertEqual(shown(300), "News")
++        XCTAssertFalse(records(300), "Record would take Film")
++        XCTAssertEqual(LiveViewing.date(now: now, window: nil), now, "nothing to rewind")
++        XCTAssertTrue(LiveViewing.isInProgrammeOnAir(programmes, now: now, window: nil))
++        XCTAssertTrue(LiveViewing.isInProgrammeOnAir([], now: now, window: window(behind: 300)),
++                      "no guide: Record stays and says there is nothing to record")
++    }
++
++    /// The Apple TV's row keeps Record in its place, but the remote passes over it; it is back at the programme on air.
++    func testTheTVRemotePassesOverRecordWhileItWaits() {
++        let general = PlayerButtons.live(startOver: false, goLive: true, tracks: false, lastChannel: false, syncMarker: false,
++                                         canRecord: false)
++        XCTAssertEqual(general.row, [.playPause, .favourite, .record], "Record keeps its place")
++        XCTAssertEqual(general.inert, [.record])
++        let sport = PlayerButtons.liveSport(startOver: false, goLive: true, tracks: true, lastChannel: false, syncMarker: false,
++                                            qualityChoice: false, canRecord: false)
++        XCTAssertEqual(sport.inert, [.quality, .record])
++        var cursor = PlayerCursor()
++        cursor.open(in: sport)
++        XCTAssertTrue(cursor.move(.right, in: sport))
++        XCTAssertEqual(cursor.current(in: sport), .tracks, "over Record and Quality")
++        XCTAssertEqual(PlayerButtons.live(startOver: false, goLive: false, tracks: false, lastChannel: false,
++                                          syncMarker: false).inert, [])
++    }
++
++    /// Every live player asks the one rule: for the programme it names, for Record's look and again at the press.
++    func testEveryLivePlayerAsksTheOneRule() throws {
++        for (file, names) in [("CustomPlayer.swift", "playback.viewing(now)"), ("PadPlayerChrome.swift", "playback.viewing(now)"),
++                              ("PlayerExtras.swift", "LiveViewing.date(now: now, window: window)")] {
++            let text = try SourceFiles.text(file)
++            XCTAssertTrue(text.contains(names), "\(file) names the programme on air, not the one on screen")
++            XCTAssertTrue(text.contains("playback.canRecord(at: now)"), "\(file): Record's look")
++            XCTAssertTrue(text.contains("guard playback.canRecord() else"), "\(file): the press")
++        }
++    }
++}
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index fe142a7..eb97f4c 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -344,6 +344,9 @@ controls are not used for live play.
+   background while `AppModel.endPlayback` awaits release; clearing `ready` during exit cannot show the tuning card again.
+ - **Player layering:** conflict/error/reconnecting states replace the player. **tvOS:** `CustomPlayerView` (`CustomPlayer.swift`) is the only player — `PlayerLayerView` video + one chrome layer switching between hidden / info / scrub / switcher (`channels`) / tracks, driven by in-view remote handlers and `PlayerRemoteInput` (1.3.0, above), no AVKit. **iOS/iPadOS:** `NativePlayer` (AVPlayerViewController with **`showsPlaybackControls = false`** since build 31, so it only draws the picture) + PigTV's touch controls (`TouchPlayerChrome`, below). A1.2: the "Preparing…"/reconnecting states in `ContentView.swift`'s `PlayerScreen` show a `TuningCard` (channel `LogoTile`, name, current/next programme from cached guide data, a "Tuning…"/"Reconnecting…" spinner), not a bare `ProgressView` — **on iOS too since build 29**. Since 1.12.0 (item 4, T17, TC1-TC4; `TuningCardContent`, pure) the card has two contents with its rows in one order (identity, middle, timing, grey line, Tuning…, the slow-start line) and never "Next": a play from Sport whose game is in the cached Sport answer shows the competition badge and round, the teams' logos and names with the score (only where Live games would show it) or "v" (or an event and session), the live state in red (`TuningCardContent.isLive`: in play, at a break or on air before play) and the channel as the grey line; every other play shows the channel, the programme's art, title, start · bar · end and the episode. On the Apple TV nothing sits under the card: it holds the focus and Menu closes the player (`TuningCardContent.showsClose`); touch keeps Close. Tests `PlayerTuningCardTests`, `PlayerTuningSportUITests` (fixture `player-tuning` with `PIGTV_UI_TEST_TUNING_SPORT=1`).
+ - **iPhone/iPad player parity (build 29; Mark on iPad: no "Tuning…", the old channel sheet). The AVKit-controls and `TouchInfoOverlay` parts of this paragraph are superseded by build 31's touch controls (next bullet); the shared pieces remain.** Shared pieces live in `PlayerShared.swift` (both platforms, sizes in `PlayerMetrics`): `LogoTile` and `TuningCard` (moved out of `CustomPlayer.swift`/`ContentView.swift`), `PlayerChannelRow` (the TV side list's row: logo tile, name + muted number, now title, progress, pink outline on the current channel — the tvOS `channelRow` now draws it), `PlayerCommands` (Favourite and Record-now with their notices, used by the TV action row and iOS), `PlayerInfoText` (time range, progress, minutes left, "Next: …"; pure) and `AppModel.playerChannels` (zap list, else the guide). iOS-only in `PlayerExtras.swift` (the old `QuickGuidePanel` sheet is gone): `PlayerChannelPanel` (current channel highlighted and scrolled to; a tap calls `switchPlayback`), shown as `PlayerSidePanel` on iPad (regular width: 420 pt translucent panel from the leading edge, header with close, tap beside it closes) or as a bottom sheet on iPhone (`.medium`/`.large` detents, ultra-thin material, dark); and `TouchInfoOverlay` (logo, channel and muted number, programme, times · minutes left, progress with LIVE/BEHIND LIVE, next, **Favourite**, **Record**, **Last channel**), bottom-leading above AVKit's transport bar. **Chrome visibility:** AVKit has no public signal for its controls' visibility on iOS, so the top controls and the info overlay show/hide together on the same taps: `NativePlayer` adds an observe-only tap recogniser (`cancelsTouchesInView = false`, simultaneous) reporting whether the touch landed on a `UIControl` (AVKit's buttons/scrubber → keep up) or the picture (toggle), and they hide after 4 idle seconds unless paused, the panel or Go to number is open, or VoiceOver is running (`PlayerChromeTimer`, pure; the first tap after a channel starts keeps them up, since AVKit's controls are hidden then). The top row no longer repeats the channel name (the overlay has it). Tests `PlayerSharedTests`. **Fixture:** `PIGTV_UI_TEST_SCREEN=player` (with `PIGTV_UI_TEST_MEDIA=<local movie path>`, played via the DEBUG `PlaybackModel.playFixtureMedia`) · `player-channels` (panel open) · `player-tuning` (resolve to TEST-NET 192.0.2.1, so it stays on the card); `AppModel.injectPlayerFixture`. Screenshots `docs/evidence/2026-09-25-b29-{ipad,iphone}-*.jpg`.
++- **Rewound live TV (Mark, 22 Dec 2026; `LiveViewing`)**: on every device the live player names the programme on screen,
++  not the one on air, and Record (which takes the programme on air) is off, drawn faint, until the picture is back in it;
++  the Apple TV remote passes over it (`PlayerButtons.inert`). Tests `LiveViewingTests`.
+ - **iOS/iPadOS touch controls (build 31; Mark: "clashing between the new player and avkit, there are controls for both on screen … the new player controls are a bit small … (tv guide in particular)").** AVKit's controls are off; `TouchPlayerChrome` (`PlayerExtras.swift`) is the only control layer, shown and hidden as a whole: a tap on the picture (a clear tap layer under the controls in `PlayerScreen.touchPlayer`) toggles it, and it hides after 4 idle seconds unless paused, the channel panel or Go to number is open, or VoiceOver runs (`PlayerChromeTimer`, simplified to `afterTap(visible:)` = toggle; the old AVKit tap watcher is gone). Layout: **top bar** — Close (44 pt circle), channel name and muted number (own line on an upright iPhone), and a prominent labelled pill **Channels** (the channel panel: side panel on iPad, sheet on iPhone; build 46 removed the **TV Guide** pill beside it: it only closed the player onto the Guide tab, which Close already does); **centre** — −15 s / play-pause (92 pt on iPad) / +15 s circles (the skips only when there is a seekable window); **bottom panel** (replaces the separate floating `TouchInfoOverlay`, deleted) — logo, programme, times · minutes left, Next, a **draggable scrub bar** (`TouchScrubBar`: 44 pt touch height, 6 pt track, 22 pt knob; drag follows the finger and seeks on release via `PlaybackModel.seek(toFraction:)`; VoiceOver adjusts ±15 s) over the seekable window (`PlaybackModel.seekWindow()` → `PlayerSeekWindow`, pure: fraction ↔ time, behind-live, "LIVE" within 20 s (40 s since build 56), readout "30:00 behind live"), a left readout (clock time when live; else "−2:15"), LIVE or a **Go to live** pill; without a window, the programme's progress with LIVE. Actions: Favourite, Record, Last channel, channel down/up, Go to number (labels on iPad, 44 pt icon circles on iPhone; beside the programme on iPad landscape, their own row otherwise via `ViewThatFits`). White glyphs on dark translucent circles/pills, gradient shades top and bottom, opaque with Reduce Transparency. AirPlay/PiP stay out of scope. Tests: `testSeekWindowMapsPositionsFractionsAndReadouts`, updated `testChromeFollowsTapsAndHidesWhenIdle`. Screenshots `docs/evidence/2026-09-25-b31-{ipad-player-landscape,ipad-player-portrait,ipad-player-channels,iphone-player-portrait,iphone-player-landscape}.jpg` (fixture `player` with a local 5-minute test movie, so the window reads "−4:57 · Go to live"; the "Recording notifications are temporarily unavailable" line is the fixture's offline coordination warning).
+ 
+ - **The players' buttons (#58 option B, #308, #369; Apple 406).** One rule for live TV, a recording still being made
+-- 
+2.43.0
+

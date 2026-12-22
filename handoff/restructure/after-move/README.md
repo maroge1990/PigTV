@@ -7,3 +7,5 @@
   On the Mac: run `PhoneUprightUITests` on a Pro Max as well as the gate's iPhone, and `SportPhoneFrontUITests` (new league states test).
   When it ships, PigTV docs: PRODUCT.md (sport pages: iPhone and web only), PARITY.md (C1-C8, F6, T1, T8, T9, "What the iPad
   draws today": the TV and iPad sport pages are retired). Re-record `Tools/test-impact-map.json` after it.
+- 0303: Record off after rewinding into an earlier programme, and the programme on screen named, on Apple TV and iPhone (Mark
+  21 Dec 23:48Z "Copy the iPad: turn Record off"). It also draws the waiting Record faint, on the iPad too. Parsed only.

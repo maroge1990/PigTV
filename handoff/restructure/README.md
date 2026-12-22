@@ -4,6 +4,7 @@ Apply 0200 to 0215 in order with `git am -3` on PigTV-Swift main 8687124.
 
 - 0200 to 0205: snapshot harness, dead-code sweep, iOS 26.5 minimum, two test fixes, failed result bundles kept. One full
   `changed` gate on 0205 is reliability run 2.
+- 0211a: corrects a test that counted a button row 0202 removed (run 2's only failure). It goes between 0211 and 0212; run 3 is on it.
 - 0206 to 0211: the gate reads either source layout, and the move's checks. One full gate on 0211 is reliability run 3.
 - 0212 and 0213: the move itself, then its follow-ups. After 0211's gate passes, on 0213:
   - `python3 Tools/move-check.py <0211> <0212>` says mechanical (12 allowlisted).
