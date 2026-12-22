@@ -167,12 +167,16 @@ function categoryLeagues(db: Db = getDb()) {
     return out;
 }
 
-const asked = new Map<number, Set<string>>(); // by keyword rule; found again by the first pass after a start
-/** #458: the competitions a keyword rule's word was seen in, by a game or a listing: read while the rule is on. */
+/**
+ * #458: the competitions a keyword rule's word was seen in, by a game or a listing: read while the rule is on. Stored: the
+ * event list is built on a worker, and the first collector pass after a start prunes what nobody needs.
+ */
 function askFor(ruleId: number, leagues: (string | null | undefined)[]): void {
-    for (const league of leagues) if (league && hasFixtures(league)) (asked.get(ruleId) || asked.set(ruleId, new Set()).get(ruleId)!).add(league);
+    const add = getDb().prepare('INSERT OR IGNORE INTO rule_leagues (rule_id, league) VALUES (?, ?)');
+    const held = new Set(askedFor(ruleId));
+    for (const league of new Set(leagues)) if (league && hasFixtures(league) && !held.has(league)) add.run(ruleId, league);
 }
-const askedFor = (ruleId: number): ReadonlySet<string> => asked.get(ruleId) || new Set();
+const askedFor = (ruleId: number, db: Db = getDb()): string[] => db.prepare<[number], { league: string }>('SELECT league FROM rule_leagues WHERE rule_id = ?').all(ruleId).map(r => r.league);
 
 /**
  * 1.4.3 item 19 (Codex round 1, high): the leagues of enabled 'game' rules made from a team schedule (game_league):
@@ -187,7 +191,7 @@ function ruleLeagues(db: Db, now = Date.now()) {
         for (const { id, match } of db.prepare<[], { id: number; match: string }>(`SELECT id, match FROM recording_rules WHERE kind = 'sport' AND enabled = 1`).all()) {
             const league = sportsClassify.canonicalLeague(match) || sportsClassify.teamFollow(match)?.league;
             if (league) out.add(league);
-            for (const l of askedFor(id)) out.add(l);
+            for (const l of askedFor(id, db)) out.add(l);
         }
         const rows = db.prepare<[], { game_id: string | null; game_league: string }>(`SELECT * FROM recording_rules WHERE kind = 'game' AND enabled = 1
             AND (game_league IS NOT NULL OR (postponed_at IS NOT NULL AND game_id LIKE 'espn:cricket/%'))`).all();
