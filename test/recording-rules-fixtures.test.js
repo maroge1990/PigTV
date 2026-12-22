@@ -328,6 +328,7 @@ test('a booked game whose listing shifts stays one booking: fixtures switched of
             await rules.evaluate({ now: NOW });
         } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
         assert.deepEqual(starts(r.id), [T + H / 3], what);
+        if (what === 'a new id') assert.equal(booked(r.id)[0].sport_game_id, 'espn:australian-football/afl:77', 'and is that game\'s');
     }
 });
 
@@ -346,6 +347,20 @@ test('a game that changes channel: its booking goes only once the new one is mad
     await rules.evaluate({ now: NOW });
     assert.deepEqual(rowsOf(r.id), [['pos_1', 'cancelled'], ['pos_2', 'scheduled']]);
     assert.deepEqual(await rules.evaluate({ now: NOW }), [], 'once');
+});
+
+test('two teams meet twice: a booked game missing from the guide for a while never gives its booking to the other', async () => {
+    real(1, 'MLB', T, 'New York Yankees', 'Boston Red Sox'); real(2, 'MLB', T + 24 * H, 'New York Yankees', 'Boston Red Sox');
+    const r = every('MLB'), one = listing('MLB: Yankees v Red Sox', T, { league: 'MLB' }), two = listing('MLB: Yankees v Red Sox', T + 24 * H, { league: 'MLB' });
+    const now = () => booked(r.id).map(s => [s.program_start, s.sport_game_id]);
+    events = [one];
+    await rules.evaluate({ now: NOW });
+    events = [two];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(now(), [[T, 'espn:x/mlb:1'], [T + 24 * H, 'espn:x/mlb:2']]);
+    events = [one, two];
+    await rules.evaluate({ now: NOW });
+    assert.equal(now().length, 2);
 });
 
 test('five rules over 3,000 listings and 700 games never hold the server for long', { skip: process.env.PIGTV_SKIP_PERF === '1' }, async () => {

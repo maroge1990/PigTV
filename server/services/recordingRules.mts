@@ -890,15 +890,23 @@ async function pairGames(rule: Rule, candidates: AiringCandidate[], priorHit: Pr
 /**
  * A keyword rule's candidates: a game by its identity (pairGames), its first time and every other listing by the instance
  * (pairEvents): a booking or a cancel made before games had identities here is still that game's. Never a schedule the
- * hit of another of these games names.
+ * hit of another of these games names, nor one linked to another game the fixtures still have (`catalogue`): its listing
+ * may be gone from the guide for a while only. The same game under a new ESPN id has its start and its sides.
  */
-async function pairSport(rule: Rule, candidates: AiringCandidate[], now: number, priorHit: PriorHit): Promise<Pairing> {
+async function pairSport(rule: Rule, candidates: AiringCandidate[], now: number, priorHit: PriorHit, catalogue: Game[]): Promise<Pairing> {
     const games = await pairGames(rule, candidates.filter(c => c.gameId), priorHit);
     const ahead = new Set(candidates.filter(c => c.gameId).map(c => c.identity));
     const named = db().prepare<[number], { identity: string; schedule_id: number }>("SELECT identity, schedule_id FROM recording_rule_hits WHERE rule_id = ? AND identity LIKE 'game:%' AND schedule_id IS NOT NULL").all(rule.id)
         .filter(h => ahead.has(h.identity)); // a game no longer among them (its new id, fixtures off) leaves its booking to the listing
     const rest = candidates.filter(c => !(c.gameId && priorHit.get(rule.id, c.identity)));
-    const events = pairEvents(rest, now, new Set(named.map(h => h.schedule_id)));
+    const held = new Map(catalogue.map(g => [g.id, g])), names = (g: Game): string => (g.competitors || []).map(c => textFold.personKey(c.name)).sort().join('|');
+    const sameGame = (c: AiringCandidate, o: OldSchedule): boolean => {
+        const its = o.sport_game_id && o.sport_game_id !== c.gameId ? held.get(o.sport_game_id) : null;
+        if (!its) return true;
+        const g = c.gameId ? held.get(c.gameId) : null;
+        return g ? g.start === its.start && names(g) === names(its) : Math.abs(c.start - its.start) <= LISTED_NEAR_MS;
+    };
+    const events = pairEvents(rest, now, new Set(named.map(h => h.schedule_id)), sameGame);
     return { pairs: new Map([...games.pairs, ...events.pairs]), declined: new Map([...games.declined, ...events.declined]), replaces: games.replaces! };
 }
 
@@ -1034,7 +1042,10 @@ function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, 
 }
 
 /** Sport: any channel, within the 72 hours the guide shows, a move of any size inside them. */
-const pairEvents = (candidates: AiringCandidate[], now: number, reserved: Set<number> = new Set()): Pairing => pairInstances(candidates, now, { horizonMs: SPORT_HOURS * 3600 * 1000, reserved });
+const pairEvents = (candidates: AiringCandidate[], now: number, reserved: Set<number> = new Set(), sameGroup?: PairOptions['sameGroup']): Pairing =>
+    pairInstances(candidates, now, { horizonMs: SPORT_HOURS * 3600 * 1000, reserved, ...(sameGroup ? { sameGroup } : {}) });
+/** A listing that names no game of its own this near a game's start may still be that game's. */
+const LISTED_NEAR_MS = 8 * 3600 * 1000;
 
 /**
  * Which schedule each series airing WITH episode data already is, decided before anything is
@@ -1186,7 +1197,7 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
                 candidates = candidates.filter(c => !c.league || now2.includes(c.league));
             }
             const { pairs: events, declined, replaces }: Pairing = rule.kind === 'team' || rule.kind === 'game' ? await pairGames(rule, candidates, priorHit)
-                : rule.kind === 'sport' ? await pairSport(rule, candidates, now, priorHit) : pairAirings(candidates, now, episodes.taken);
+                : rule.kind === 'sport' ? await pairSport(rule, candidates, now, priorHit, (await pass.guide!).catalogue) : pairAirings(candidates, now, episodes.taken);
             const paired = (c: AiringCandidate): boolean => (byEvent || !c.episode);
             if (!eligible()) continue;
             for (const c of candidates) {
@@ -1223,6 +1234,11 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
                     if (own && c.gameId && !existing.sport_game_id && ['scheduled', 'waiting', 'recording'].includes(existing.status)) {
                         db().prepare('UPDATE scheduled_recordings SET sport_game_id = ? WHERE id = ? AND sport_game_id IS NULL').run(c.gameId, existing.id);
                         recordingRows.saveGameTeams(c.gameId); // Codex fix check on 1.4.3 (high)
+                    }
+                    // the same game under a new ESPN id (pairSport)
+                    if (own && c.gameId && existing.sport_game_id && existing.sport_game_id !== c.gameId && ['scheduled', 'waiting'].includes(existing.status)) {
+                        db().prepare("UPDATE scheduled_recordings SET sport_game_id = ? WHERE id = ? AND status IN ('scheduled', 'waiting')").run(c.gameId, existing.id);
+                        recordingRows.saveGameTeams(c.gameId);
                     }
                     hit(rule.id, c.identity, existing.id);
                     continue;
