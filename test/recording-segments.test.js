@@ -1513,6 +1513,26 @@ test('a share that fills up during the remux, or during the last-resort copy, do
     assert.equal(recordings.getById(rec.id).file_path, mp4.replace(/mp4$/, 'ts'));
 });
 
+// #514, Codex round 1 (high): where only the Dolby file fits, every try was the bigger one again, for ever.
+test('a share with room for a Dolby recording but not for its stereo track too finishes it without that track', async () => {
+    const { rec, mp4 } = finishingRow();
+    const runs = [];
+    await withTools({
+        codecs: async () => ({ video: 'h264', audio: 'eac3', audioChannels: 6 }),
+        ffmpeg: async (args) => {
+            const stereo = args.includes('-c:a:1');
+            runs.push(stereo);
+            fs.writeFileSync(args.at(-1), stereo ? 'cut off' : 'whole');
+            return stereo ? { code: 1, tail: ['av_interleaved_write_frame(): No space left on device'] } : { code: 0, tail: [] };
+        }
+    }, () => segments.finishOne(recordings.getById(rec.id)));
+    assert.deepEqual(runs, [true, false]);
+    const row = recordings.getById(rec.id);
+    assert.equal(row.status, 'completed');
+    assert.equal(row.file_path, mp4);
+    assert.equal(fs.readFileSync(mp4, 'utf8'), 'whole');
+});
+
 // Codex round 3: a list that could not be made again, but a shorter one could: the placeholder clean-up marked that one final.
 test('nothing is taken out of a part while pieces of it are not listed, or it cannot be read', () => {
     const { rec, workDir } = withLostList({ list: CUT_LIST.replace(/#EXTINF:4\.0$/, '#EXTINF:4.000000,\na000001.ts\n') });

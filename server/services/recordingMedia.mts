@@ -374,7 +374,8 @@ async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo,
     const opts = { watchFile: partial, signal: signal ?? null, sizeOf: io.sizeOf };
     if (stereo && isDolby(codecs.audio)) {
         const made = await nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { stereo: true }), opts);
-        if (signal?.aborted || made.tail.some(line => /no space left|disk quota|did not grow/i.test(line))) return made; // not the stereo track's doing
+        // Not the stereo track's doing. A full disk may be: the Dolby sound alone can still fit (ffmpeg empties the partial first).
+        if (signal?.aborted || made.tail.some(line => /did not grow/i.test(line))) return made;
         let why = made.tail.slice(-1)[0] || `ffmpeg exited with code ${made.code}`;
         if (made.code === 0) {
             try { await io.labelSound(partial); return made; } catch (err) {
