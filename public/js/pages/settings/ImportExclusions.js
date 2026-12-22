@@ -6,6 +6,7 @@ class ImportExclusionSettings {
     constructor(page) {
         this.page = page;
         this._listed = null; // the provider whose groups are on screen; null while they load or after they failed to
+        this._asked = null; // the newest request for groups
     }
 
     /** R8 (pilot): the provider picker and its groups, with what each holds or skipped. */
@@ -17,6 +18,8 @@ class ImportExclusionSettings {
             select.addEventListener('change', () => this.renderImportExclusions(select.value));
             document.getElementById('import-exclusions-save')?.addEventListener('click', () => this.saveImportExclusions());
         }
+        this._listed = null; // opened again: what is on screen may be replaced by an error, and an answer on its way is out of date
+        this._asked = null;
         try {
             const providers = await API.sources.providers();
             const current = select.value;
@@ -32,12 +35,13 @@ class ImportExclusionSettings {
     async renderImportExclusions(sourceId) {
         const list = document.getElementById('import-exclusions-list');
         if (!list || !sourceId) return;
-        const chosen = () => document.getElementById('import-exclusions-provider')?.value === String(sourceId);
+        const asked = this._asked = {}; // only the newest request may draw: two for one provider can overlap
+        const chosen = () => this._asked === asked && document.getElementById('import-exclusions-provider')?.value === String(sourceId);
         this._listed = null;
         UI.setState(list, 'loading');
         try {
             const { groups } = await API.sources.importExclusions(sourceId);
-            if (!chosen()) return; // another provider was picked meanwhile: its own groups are on their way
+            if (!chosen()) return; // another provider was picked, or the groups asked for again: that answer is on its way
             if (!groups.length) { UI.setState(list, 'empty', { title: 'No live groups yet', detail: 'Sync this provider first (its card, above).' }); return; }
             list.innerHTML = groups.map(g => {
                 const size = g.excluded

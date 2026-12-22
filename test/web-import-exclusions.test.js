@@ -9,7 +9,7 @@ const { settingsSource, newSettingsPage } = require('./helpers/settingsPage');
 // before; with a slow answer, one provider's groups could be shown, and saved, under another.
 const settled = () => new Promise(resolve => setImmediate(resolve));
 
-function panel({ groups }) {
+function panel({ groups, providers = async () => [{ id: 1, name: 'Main' }, { id: 2, name: 'Backup' }] }) {
     const els = {};
     const el = (id) => (els[id] ||= {
         id, value: '', textContent: '', innerHTML: '', listeners: {}, style: {}, classList: { toggle() {}, add() {}, remove() {} },
@@ -24,7 +24,7 @@ function panel({ groups }) {
                 ? [...el('import-exclusions-list').innerHTML.matchAll(/value="([^"]+)" checked/g)].map(m => ({ value: m[1] })) : [])
         },
         API: { sources: {
-            providers: async () => [{ id: 1, name: 'Main' }, { id: 2, name: 'Backup' }],
+            providers,
             importExclusions: groups,
             setImportExclusions: async (id, ids) => { saved.push([String(id), [...ids]]); return { ok: true }; }
         } }
@@ -71,4 +71,42 @@ test('a slow answer for the provider picked before is not shown under the one pi
     assert.match(el('import-exclusions-list').innerHTML, /Group 20/);
     await settings.saveImportExclusions();
     assert.deepEqual(saved, [['2', ['20']]]);
+});
+
+test('the panel opened again while the server restarts: nothing is saved from the error on screen', async () => {
+    let up = true;
+    const { settings, saved } = panel({
+        groups: async () => ({ groups: [group('10')] }),
+        providers: async () => { if (!up) throw new Error('no answer'); return [{ id: 1, name: 'Main' }]; }
+    });
+    await settings.loadImportExclusions();
+    up = false;
+    await settings.loadImportExclusions();
+    await settings.saveImportExclusions();
+    assert.deepEqual(saved, []);
+    up = true;
+    await settings.loadImportExclusions();
+    await settings.saveImportExclusions();
+    assert.deepEqual(saved, [['1', ['10']]]);
+});
+
+test('two requests for one provider overlap: only the newest draws, and an older failure changes nothing', async () => {
+    const asked = [];
+    const { settings, el, saved } = panel({ groups: () => new Promise((resolve, reject) => { asked.push({ resolve, reject }); }) });
+    const older = settings.renderImportExclusions('1'), newer = settings.renderImportExclusions('1');
+    asked[0].resolve({ groups: [group('10')] });
+    await older;
+    asked[1].reject(new Error('no answer'));
+    await newer;
+    await settings.saveImportExclusions();
+    assert.deepEqual(saved, [], 'the error is on screen, not the older answer');
+
+    const slow = settings.renderImportExclusions('1'), last = settings.renderImportExclusions('1');
+    asked[3].resolve({ groups: [group('11')] });
+    await last;
+    asked[2].reject(new Error('no answer'));
+    await slow;
+    assert.match(el('import-exclusions-list').innerHTML, /Group 11/);
+    await settings.saveImportExclusions();
+    assert.deepEqual(saved, [['1', ['11']]]);
 });
