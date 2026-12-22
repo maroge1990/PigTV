@@ -851,11 +851,12 @@ function waitForSlot(schedule: ScheduledRow, reason = SLOT_REASON, winnerId: num
         setScheduleStatus(now, 'waiting', { error: reason, clash_winner: winnerId }, { pendingOnly: true });
     }
 }
-/** Can appdata take a recording now? If not, the schedule waits and is asked again each tick (told once). */
+/** Can appdata take a recording now (its folders too, tried before any feed is opened)? If not, the schedule waits and is asked again each tick (told once). */
 function appdataReady(schedule: ScheduledRow, settings: Settings): boolean {
     const minFreeGB = Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10;
     try { fs.mkdirSync(segments.workRoot(), { recursive: true }); } catch (e) { /* reported by the check */ }
     const check = checkRecordingsFolder(segments.workRoot(), minFreeGB);
+    if (check.ok && !segments.canMakeFolder()) Object.assign(check, { ok: false, problem: 'not-writable' });
     if (check.ok) return true;
     const why = appdataWait(check, minFreeGB);
     const now = stillPending(schedule.id);

@@ -177,6 +177,17 @@ async function whileNoEpochFolder(run) {
     try { await run(() => refused); } finally { fs.mkdirSync = real; }
 }
 
+// Codex round 3 (medium): a first start still opened the feed before it knew that its folder could be made.
+test('a recording whose folders cannot be made waits without opening the provider, and starts once they can', async () => {
+    const s = schedule();
+    const real = fs.mkdirSync;
+    fs.mkdirSync = (p, ...a) => { if (/[\\/]e1$/.test(p)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return real(p, ...a); };
+    try { await engine.tick(); await engine.tick(); } finally { fs.mkdirSync = real; }
+    assert.equal(connections['/ff.ts'] || 0, 0, 'the provider is not opened');
+    assert.equal(scheduled.getById(s.id).error, 'Appdata cannot be written to.');
+    await until(() => engine._activeEntry(s.id), 'it starts');
+});
+
 test('a first part that could not start is tried again in a later tick, its folder made before its feed is opened', async () => {
     const one = schedule();
     await whileNoEpochFolder(async (refused) => {
