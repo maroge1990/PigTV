@@ -112,9 +112,29 @@ test('#514: ?audio=1 adds the sound of the file that plays; without it, and when
         fs.utimesSync(r.file.replace(/mkv$/, 'native.mp4'), 2, 2);
         sound = async () => { throw new Error('the MP4 index is not readable'); };
         assert.deepEqual(await ask('&audio=1'), plain);
-        sound = async () => { throw Object.assign(new Error('hung'), { code: 'SHARE_UNRESPONSIVE' }); };
-        assert.deepEqual(await ask('&audio=1'), { status: 'preparing', retryAfterSec: 3 }, 'not known yet: ask again');
+        // A slow index: asked again, the same read, and an error once it has failed; never "no sound tracks", which plays silently.
+        const file = r.file.replace(/mkv$/, 'native.mp4'), media = load('services/recordingMedia.mts');
+        let version = 2, reads = 0, end;
+        const next = (work) => { version++; fs.utimesSync(file, version, version); reads = 0; sound = () => { reads++; return work(); }; };
+        const full = async (q) => get(`/api/recordings/${r.id}/playback?async=1${q}`);
+        media.limits.soundWaitMs = 50;
+        for (const [ends, status] of [[(ok) => ok({ codecs: ['eac3'], stereo: null }), 200], [(ok, no) => no(Object.assign(new Error('late'), { code: 'SHARE_UNRESPONSIVE' })), 503]]) {
+            next(() => new Promise((ok, no) => { end = () => ends(ok, no); }));
+            for (let i = 0; i < 2; i++) {
+                const res = await full('&audio=1');
+                assert.deepEqual([res.status, res.retryAfter, res.body], [202, '3', { status: 'preparing', retryAfterSec: 3 }]);
+            }
+            end();
+            await wait(20); // it ended between two asks
+            assert.equal((await full('&audio=1')).status, status);
+            assert.equal(reads, 1);
+        }
+        next(async () => { throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }); });
+        assert.deepEqual([(await full('&audio=1')).status, (await full('&audio=1')).body], [503, { error: 'The recordings folder is not responding' }]);
         assert.deepEqual(await ask(''), plain);
+        const version0 = shareFs.version;
+        replaceExport(shareFs, 'version', async () => { throw Object.assign(new Error('hung'), { code: 'SHARE_UNRESPONSIVE' }); });
+        try { assert.equal((await full('&audio=1')).status, 503, 'a share that is down is said at once'); } finally { replaceExport(shareFs, 'version', version0); media.limits.soundWaitMs = 5000; }
     } finally { replaceExport(shareFs, 'soundOf', real); }
 });
 

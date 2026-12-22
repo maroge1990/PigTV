@@ -101,7 +101,8 @@ function compressionTargetPath(originalPath: string): string {
 }
 
 /** How long an ffprobe may take, and how long the decode check may go without getting further (tests shorten them). */
-const limits = { probeMs: 30 * 1000, decodeStallMs: 10 * 60 * 1000 };
+// soundWaitMs (#514): how long /playback waits for a slow index before it says to ask again; soundFailedMs: how long a failed read answers for.
+const limits = { soundWaitMs: 5000, soundFailedMs: 5000, probeMs: 30 * 1000, decodeStallMs: 10 * 60 * 1000 };
 
 /** A file's length in seconds, or null when it cannot be read (or not within `limits.probeMs`). */
 function probeDuration(filePath: string, { signal = null }: Signal = {}): Promise<number | null> {
@@ -527,30 +528,35 @@ async function pollNativePlayback(rec: RecordingRow): Promise<NativeState> {
 
 // #514: what fileSound read, by file version (a seek asks again); the newest few.
 const sounds: Map<string, Promise<Sound>> = new Map();
-/** The sound of the MP4 `file` whose version (shareFs.version) is `version`. A read that fails is not kept. */
+/** The sound of the MP4 `file` whose version (shareFs.version) is `version`. A failed read is kept only for the next ask of a client told to ask again. */
 function fileSound(file: string, version: string): Promise<Sound> {
     const known = sounds.get(version);
     if (known) return known;
     const read = ioFor(file).soundOf(file);
     sounds.set(version, read);
     if (sounds.size > 50) sounds.delete(sounds.keys().next().value!);
-    read.catch(() => { if (sounds.get(version) === read) sounds.delete(version); });
+    read.catch(() => setTimeout(() => { if (sounds.get(version) === read) sounds.delete(version); }, limits.soundFailedMs).unref());
     return read;
 }
 
 /**
- * #514: the sound of the MP4 this recording plays from: its tracks, and a hidden stereo copy. Null when it has no readable
- * index; a share that does not answer in time rejects (SHARE_UNRESPONSIVE): that is not an answer about the file.
+ * #514: the sound of the MP4 this recording plays from: its tracks, and a hidden stereo copy. Null when the file is not a readable
+ * MP4; 'reading' while a slow share still reads its index (ask again: the read goes on, and ends within shareFs.tuning.soundMs).
+ * Rejects when the share does not answer or cannot read it (SHARE_UNRESPONSIVE): that says nothing about the file.
  */
-async function playableSound(rec: RecordingRow): Promise<Sound | null> {
+async function playableSound(rec: RecordingRow): Promise<Sound | null | 'reading'> {
+    let timer: NodeJS.Timeout | undefined;
     try {
         const file = await readyNativePlaybackPath(rec) || nativePlaybackTargetPath(rec.file_path);
         const version = await ioFor(file).version(file);
-        return version ? await fileSound(file, version) : null;
+        if (!version) return null;
+        return await Promise.race([fileSound(file, version), new Promise<'reading'>((resolve) => { timer = setTimeout(() => resolve('reading'), limits.soundWaitMs); })]);
     } catch (err) {
-        if (unresponsive(err)) throw err;
-        return null;
-    }
+        const { code, message } = err as ShareError;
+        if (!code || code === 'SHARE_ERROR') return null; // read, and not an MP4 as expected
+        console.error(`[Recordings] The sound tracks of #${rec.id} could not be read: ${message}`);
+        throw Object.assign(new Error('The recordings folder is not responding'), { code: 'SHARE_UNRESPONSIVE' });
+    } finally { clearTimeout(timer); }
 }
 
 /**

@@ -268,7 +268,7 @@ Object.assign(RecordingsPage.prototype, {
      */
     async resolvePlayback(overlay, id, watch) {
         const maxWaitMs = 15 * 60 * 1000;
-        let waited = 0;
+        const started = Date.now(); // the time a slow answer takes counts too
         let useWatch = watch;
         for (;;) {
             let answer;
@@ -284,8 +284,7 @@ Object.assign(RecordingsPage.prototype, {
             if (answer && answer.url) return { url: answer.url, container: answer.container, live: useWatch && answer.recording !== false, audioCodecs: answer.audioCodecs, stereoUrl: answer.stereoUrl };
             if (!answer || answer.status !== 'preparing') throw new Error('The server did not say how to play this recording');
             const delay = Math.min(10, Math.max(1, Number(answer.retryAfterSec) || 3)) * 1000;
-            waited += delay;
-            if (waited > maxWaitMs) throw new Error('Preparing this recording is taking too long');
+            if (Date.now() - started + delay > maxWaitMs) throw new Error('Preparing this recording is taking too long');
             await new Promise(resolve => setTimeout(resolve, delay));
             if (this._playerOverlay !== overlay) return null;
         }

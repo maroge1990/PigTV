@@ -88,6 +88,15 @@ test('#62: Play resolves through /playback?async=1, says Preparing while the ser
     assert.equal(t.status().hidden, true, 'the status is gone once it plays');
 });
 
+test('#514: "Preparing" ends after 15 minutes of real time, slow answers included', async () => {
+    let now = 0;
+    const t = make((url) => { if (url.includes('/playback')) now += 60 * 1000; return url.includes('/position') ? json({}) : json({ status: 'preparing', retryAfterSec: 3 }, 202); });
+    t.context.Date = { now: () => now };
+    await t.page.play(7);
+    assert.equal(t.requests.filter(u => u.includes('/playback')).length, 15);
+    assert.match(t.status().innerHTML, /Try again/);
+});
+
 test('#62: while the server prepares, the player says "Preparing…"', async () => {
     let release;
     const gate = new Promise(r => { release = r; });

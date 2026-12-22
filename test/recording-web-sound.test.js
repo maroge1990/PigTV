@@ -159,16 +159,29 @@ test('a stereo copy that is cut short is not kept', { skip }, async () => {
     await assert.rejects(io.hideStereo(out), /the stereo copy is 6\.\d s long/);
 });
 
-test('a share too slow for the index is "no answer", and no other call is lost with it', { skip: process.platform === 'win32' && 'no FIFO' }, async () => {
+test('a share too slow for the index is "no answer", and no other call is lost with it', { skip: skip || (process.platform === 'win32' && 'no FIFO') }, async () => {
     const slow = path.join(sandbox, 'slow.mp4'); // opening a FIFO nobody writes to never returns
     assert.equal(spawnSync('mkfifo', [slow]).status, 0);
     const { soundMs, timeoutMs } = shareFs.tuning;
     Object.assign(shareFs.tuning, { soundMs: 1500, timeoutMs: 1500 });
     try {
+        process.env.PIGTV_TEST_SHARE_HANG = path.join(sandbox, 'hung');
+        const hiding = assert.rejects(shareFs.hideStereo(path.join(sandbox, 'hung', 'a.partial')), { code: 'SHARE_UNRESPONSIVE', sent: true });
+        delete process.env.PIGTV_TEST_SHARE_HANG; // its helper has started with it
         const reading = assert.rejects(shareFs.soundOf(slow), { code: 'SHARE_UNRESPONSIVE' });
         assert.equal(await shareFs.exists(sandbox), true, 'a call made meanwhile is answered');
-        await reading;
+        await Promise.all([reading, hiding]);
         assert.equal(await shareFs.exists(sandbox), true);
+        // Many reads at once, two of them stuck: Settings' folder checks keep their places, and the others wait, none refused.
+        const more = ['slow2.mp4', 'slow3.mp4'].map(n => path.join(sandbox, n));
+        assert.equal(spawnSync('mkfifo', more).status, 0);
+        const fine = path.join(sandbox, 'fine.mp4');
+        await make(dolby, fine);
+        const stuck = more.map(f => assert.rejects(shareFs.soundOf(f), { code: 'SHARE_UNRESPONSIVE' }));
+        const waiting = Array.from({ length: 6 }, () => shareFs.soundOf(fine));
+        assert.equal(await shareFs.withOwnHelper((own) => own.exists(sandbox), { path: sandbox, timeoutMs: 5000 }), true);
+        await Promise.all(stuck);
+        for (const s of await Promise.all(waiting)) assert.deepEqual(s.codecs, ['eac3']);
     } finally { Object.assign(shareFs.tuning, { soundMs, timeoutMs }); }
 });
 
