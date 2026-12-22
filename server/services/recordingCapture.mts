@@ -7,6 +7,7 @@ import { stripUrls } from '../redact.mts';
 import providerRouting from './providerRouting.js';
 import * as shareFs from './shareFs.mts';
 import * as segments from './recordingSegments.mts';
+import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import stallWatchdog from './stallWatchdog.js';
 import feedPlaceholder from './feedPlaceholder.js';
 import type { ChildProcess } from 'node:child_process';
@@ -333,7 +334,20 @@ function slatePart(entry: CaptureEntry): boolean {
     return Number.isFinite(kbps) && kbps! < feedPlaceholder.destructiveKbps();
 }
 
+/**
+ * R3: a note on a segmented recording for each gap a failover or restart left. #302 (Opus L3): `newGap` false (the part
+ * before wrote nothing: the same outage) adds to the total without counting another gap.
+ */
+function noteSegmentGap(recordingId: number, gapMs: number, why: string, { newGap = true }: { newGap?: boolean } = {}): void {
+    const rec = recordingsDb.getById(recordingId);
+    if (!rec) return;
+    const prior = /^Gaps: (\d+), (\d+) s in all/.exec(rec.error || '');
+    const count = (prior ? Number(prior[1]) : 0) + (newGap || !prior ? 1 : 0);
+    const total = (prior ? Number(prior[2]) : 0) + Math.round(gapMs / 1000);
+    recordingsDb.markEndedEarly(recordingId, `Gaps: ${count}, ${total} s in all (the last: ${why}).`);
+}
+
 export {
     failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
-    checkFastRead, closeCapture, exitHandled, captureEndWhy, heldAgainst, dropFileTail, slatePart
+    checkFastRead, closeCapture, exitHandled, captureEndWhy, heldAgainst, dropFileTail, slatePart, noteSegmentGap
 };

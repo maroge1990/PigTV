@@ -44,7 +44,7 @@ import { channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf
     announceProviderFor, finiteAnswers } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
-    captureEndWhy, heldAgainst, dropFileTail, slatePart } from './recordingCapture.mts';
+    captureEndWhy, heldAgainst, dropFileTail, slatePart, noteSegmentGap } from './recordingCapture.mts';
 import * as startup from './recordingStartup.mts';
 import { reconcileOnStartup, reconcileJobsOnStartup } from './recordingStartup.mts';
 import * as epgMapping from './epgMapping.mts';
@@ -1262,19 +1262,6 @@ function writeCaptureEnd(scheduleId: number, recordingId: number, { exitCode = n
     });
     segments.removeWork(rec).catch(() => {});
     console.log(`[Recordings] Recording #${recordingId} finished (failed), nothing recorded`);
-}
-
-/**
- * R3: a note on a segmented recording for each gap a failover or restart left. #302 (Opus L3): `newGap` false (the part
- * before wrote nothing: the same outage) adds to the total without counting another gap.
- */
-function noteSegmentGap(recordingId: number, gapMs: number, why: string, { newGap = true }: { newGap?: boolean } = {}): void {
-    const rec = recordingsDb.getById(recordingId);
-    if (!rec) return;
-    const prior = /^Gaps: (\d+), (\d+) s in all/.exec(rec.error || '');
-    const count = (prior ? Number(prior[1]) : 0) + (newGap || !prior ? 1 : 0);
-    const total = (prior ? Number(prior[2]) : 0) + Math.round(gapMs / 1000);
-    recordingsDb.markEndedEarly(recordingId, `Gaps: ${count}, ${total} s in all (the last: ${why}).`);
 }
 
 /** An epoch folder made for a part that did not start: only ever an empty one. */
