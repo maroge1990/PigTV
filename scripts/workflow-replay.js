@@ -37,6 +37,7 @@ const { spawn, execFileSync, spawnSync } = require('node:child_process');
 const { startServer, stopServer, freePort } = require('../test/helpers/server');
 
 const REPO = path.join(__dirname, '..');
+const REPLAY_START = Date.now(); // both sides' games are placed from here (workflow-replay-net.js)
 const SETTLE_MS = 15000;
 const TIME_MS = 3000; // both sides do the same thing at the same moment (measured: 25 ms apart)
 const BIG = 20000; // a table with more rows is compared after each job, not after each step
@@ -254,7 +255,7 @@ class Side {
     async start() {
         this.server = await startServer({ cwd: this.dir, env: {
             PATH: `${path.join(this.dir, 'bin')}${path.delimiter}${process.env.PATH}`, REPLAY_TOOL_LOG: this.toolLog,
-            NODE_OPTIONS: `--require ${path.join(REPO, 'scripts/workflow-replay-net.js')}`, REPLAY_NET_LOG: this.netLog, REPLAY_FIXTURES: path.join(REPO, 'test/fixtures'),
+            NODE_OPTIONS: `--require ${path.join(REPO, 'scripts/workflow-replay-net.js')}`, REPLAY_NET_LOG: this.netLog, REPLAY_START: String(REPLAY_START), REPLAY_FIXTURES: path.join(REPO, 'test/fixtures'),
             JWT_SECRET: 'workflow-replay-only-secret-32-characters', TZ: 'Australia/Melbourne',
             PIGTV_DB_BACKUPS: this.backups } });
         const chunks = [this.server.output()];
