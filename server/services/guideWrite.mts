@@ -1,0 +1,303 @@
+// A guide written as a new generation and swapped in, and an old one taken off (syncService.mts downloads it).
+import { getDb } from '../db/sqlite.mts';
+import type { Db } from '../db/types.mts';
+import { sources } from '../db.mts';
+import type * as epgParser from './epgParser.mts';
+import * as feedCheck from './feedCheck.mts';
+import * as programmeSearch from './programmeSearch.mts';
+import * as epgMapping from './epgMapping.mts';
+import { SHRINK, heldError, debugSync, logMemory } from './syncChecks.mts';
+import { createRequire } from 'node:module';
+
+// Modules loaded when first needed, not at start-up.
+const lazyRequire = createRequire(import.meta.url);
+
+// 0147: a programme's XMLTV <category> values as stored in epg_programs.categories:
+// a JSON array of the provider's strings, trimmed and de-duplicated (case aside),
+// at most 12 of up to 100 characters; NULL when there are none.
+/**
+ * R5: what else the guide says about a programme, kept in epg_programs.data as JSON - `sub` (its
+ * <sub-title>) and `ep` (its <episode-num>) - for series rules to tell episodes apart, and (R6)
+ * `img`, its <icon>, for a recording's artwork. NULL when it has none of them.
+ */
+export function programmeData(p: any) {
+    const clip = (v: unknown) => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, 200) : null);
+    const out: { sub?: string | null; ep?: string | null; img?: string } = {};
+    if (clip(p.subtitle)) out.sub = clip(p.subtitle);
+    if (clip(p.episodeNum)) out.ep = clip(p.episodeNum);
+    // R6: the programme's image (<icon src>), http(s) only; served through the logo cache, never as is.
+    if (typeof p.icon === 'string' && /^https?:\/\//i.test(p.icon.trim()) && p.icon.trim().length <= 500) out.img = p.icon.trim();
+    return Object.keys(out).length ? JSON.stringify(out) : null;
+}
+
+function categoriesJson(list: unknown) {
+    if (!Array.isArray(list) || !list.length) return null;
+    const seen = new Set();
+    const out = [];
+    for (const raw of list) {
+        const text = String(raw ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
+        const key = text.toLowerCase();
+        if (!text || seen.has(key)) continue;
+        seen.add(key);
+        out.push(text);
+        if (out.length >= 12) break;
+    }
+    return out.length ? JSON.stringify(out) : null;
+}
+
+/**
+ * 0153: one log line saying how far ahead a synced guide reaches. The sync stores whatever the
+ * feed carries (nothing is trimmed by time); the Sport list (C-I) looks up to 72 h ahead, so a
+ * shorter feed is called out.
+ */
+export function epgCoverageLine(lastStop: number, now = Date.now()) {
+    if (!lastStop) return '[Sync] EPG coverage: no programme has an end time';
+    const ahead = Math.round((lastStop - now) / 3600000);
+    const short = ahead < 72 ? ' (less than the 72 h the Sport list looks ahead)' : '';
+    return `[Sync] EPG covers until ${new Date(lastStop).toISOString()}, ${ahead} h ahead${short}`;
+}
+
+/**
+ * This generation of a source's guide is the one on screen. The primary's own (or a guide source's, when it has none) takes the place of the last primary's in
+ * the same write: with both, every programme is there twice, and a rule books it again. Returns whose guide that ended.
+ */
+export function guideGoesLive(sourceId: number, gen: number): number[] {
+    const db: Db = getDb();
+    const show = db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, ?)');
+    return withGuideMatches(() => {
+        show.run(sourceId, gen);
+        if (!guideIsTheMains(sourceId)) return [];
+        const old = sources.listParsed().filter(s => s.role === 'backup' && s.type !== 'epg').map(s => s.id)
+            .filter(id => db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(id));
+        for (const id of old) show.run(id, -1);
+        return old;
+    });
+}
+
+/** Change which guides are on screen (`work`), and in the same write the guide matches they decide: a version put back right after it would look in the old one. */
+function withGuideMatches<T>(work: () => T): T {
+    try {
+        return getDb().transaction(() => {
+            const result = work();
+            epgMapping.reset(); // which guide ids have programmes
+            epgMapping.mirror();
+            return result;
+        })();
+    } finally { epgMapping.reset(); }
+}
+
+/** Whether this source's guide is the primary's: its own, or a guide source's when it has none. */
+export function guideIsTheMains(sourceId: number): boolean {
+    const all = sources.listParsed(), source = all.find(s => s.id === sourceId), mains = all.filter(s => s.type !== 'epg' && s.role !== 'backup');
+    if (source?.type !== 'epg') return mains.some(s => s.id === sourceId);
+    return mains.length > 0 && !mains.some(s => s.enabled && (s.epgUrl || s.type === 'xtream'));
+}
+
+/** Whether the last primary's guide has been replaced: the primary's (guideIsTheMains) is on screen. */
+export function primaryGuideIsIn(): boolean {
+    return getDb().prepare<[], { id: number }>('SELECT source_id AS id FROM epg_state WHERE active_gen >= 0').all().some(r => guideIsTheMains(r.id));
+}
+
+/** 0182: remove a provider's guide (it became a backup, or its guide address was removed). */
+export async function dropGuide(sourceId: number) {
+    const db: Db = getDb();
+    const had = db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(sourceId);
+    db.prepare(`DELETE FROM sync_status WHERE source_id = ? AND type = 'epg'`).run(sourceId);
+    feedCheck.forget(sourceId, 'guide');
+    if (!had) { db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId); return; }
+    withGuideMatches(() => db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, -1)').run(sourceId)); // off the lists at once
+    const removed = await purgeEpgRows(sourceId, '<>', -1);
+    db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId);
+    epgMapping.reset();
+    console.log(`[Sync] Removed ${removed} guide programmes of source ${sourceId}`);
+    try { lazyRequire('./sportsEvents.mts').scheduleRebuild(); } catch (e) { /* best-effort */ }
+}
+
+/**
+ * Delete a source's programmes whose generation is (op '=') or is not
+ * (op '<>') the given one, in slices that yield between them.
+ */
+export async function purgeEpgRows(sourceId: number, op: string, gen: number) {
+    const db: Db = getDb();
+    const stmt = db.prepare(`
+        DELETE FROM epg_programs WHERE id IN (
+            SELECT id FROM epg_programs WHERE source_id = ? AND gen ${op === '=' ? '=' : '<>'} ? LIMIT 20000
+        )
+    `);
+    let total = 0;
+    for (;;) {
+        const { changes } = stmt.run(sourceId, gen);
+        if (!changes) return total;
+        total += changes;
+        await new Promise(resolve => setImmediate(resolve));
+    }
+}
+
+/** The guide `feed` (downloaded by feedCheck) written as the next generation, then swapped in. */
+export async function loadEpgFile(sourceId: number, url: string, feed: any, activeGen: number, parse: typeof epgParser.parseFileStreaming, { acceptSmaller = false } = {}) {
+    const db: Db = getDb();
+    let allChannels = [];
+    let totalProgrammes = 0;
+    let batchCount = 0;
+    let lastStop = 0; // 0153: how far ahead the feed reaches (the Sport list looks 72 h ahead)
+    const newGen = activeGen + 1;
+    let retired: number[] = []; // the backups whose guide this one replaces
+    // Anything not live at this point is debris from an interrupted sync.
+    await purgeEpgRows(sourceId, '<>', activeGen);
+
+    const programmeStmt = db.prepare(`
+        INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, description, gen, categories, flags, data)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const insertProgrammes = db.transaction((progs: any[]) => {
+        for (const p of progs) {
+            programmeStmt.run(
+                p.channelId,
+                sourceId,
+                p.start ? p.start.getTime() : 0,
+                p.stop ? p.stop.getTime() : 0,
+                p.title,
+                p.description || p.desc,
+                newGen,
+                categoriesJson(p.category),
+                p.flags || null, // 0152: <previously-shown/>, <premiere/>, <new/>, <live/> (epgParser.PROGRAMME_FLAGS)
+                programmeData(p) // R5: subtitle and episode number
+            );
+        }
+    });
+
+    // Stream and process in batches (default 1000 programmes per batch)
+    try {
+        for await (const batch of parse(feed.file, url, feed.contentType)) {
+            batchCount++;
+
+            // Collect channels from first batch
+            if (batch.channels) {
+                allChannels = batch.channels;
+            }
+
+            // Save this batch of programmes immediately
+            if (batch.programmes.length > 0) {
+                for (const p of batch.programmes) {
+                    const stop = p.stop ? p.stop.getTime() : 0;
+                    if (stop > lastStop) lastStop = stop;
+                }
+                insertProgrammes(batch.programmes);
+                totalProgrammes += batch.programmes.length;
+            }
+
+            // Log progress every 10 batches
+            if (batchCount % 10 === 0 && debugSync()) {
+                console.log(`[Sync] Processed ${totalProgrammes} programmes so far...`);
+                logMemory();
+            }
+
+            // Yield to event loop
+            await new Promise(resolve => setImmediate(resolve));
+        }
+
+        console.log(`[Sync] EPG Parsed: ${allChannels.length} channels, ${totalProgrammes} programmes`);
+        console.log(epgCoverageLine(lastStop));
+        logMemory();
+
+        // A feed with no programmes at all is a broken feed, not a guide
+        // that has genuinely become empty. Keep what we have.
+        if (totalProgrammes === 0) {
+            console.warn('[Sync] EPG feed contained no programmes; keeping the existing guide');
+            await purgeEpgRows(sourceId, '=', newGen);
+            return false;
+        }
+
+        // #42: a guide much smaller, or reaching much less far ahead, than the one on screen is held.
+        if (!acceptSmaller) {
+            const prev = db.prepare(`SELECT COUNT(*) AS n, MAX(end_time) AS stop FROM epg_programs
+                WHERE source_id = ? AND gen = ?`).get(sourceId, activeGen) as any;
+            const now = Date.now();
+            const prevAhead = (prev.stop || 0) - now;
+            const shrunk = prev.n >= SHRINK.minGuide && totalProgrammes < prev.n * SHRINK.guide;
+            const shorter = prevAhead > SHRINK.guideHorizonMs && (lastStop - now) < prevAhead * SHRINK.guide;
+            if (shrunk || shorter) {
+                await purgeEpgRows(sourceId, '=', newGen);
+                const hours = (ms: number) => Math.max(0, Math.round(ms / 3600e3));
+                throw heldError(shrunk
+                    ? `Held: the guide had ${totalProgrammes.toLocaleString('en-AU')} programmes against `
+                      + `${prev.n.toLocaleString('en-AU')} last time; the last good guide is kept`
+                    : `Held: the guide reached ${hours(lastStop - now)} h ahead against ${hours(prevAhead)} h; the last good guide is kept`);
+            }
+        }
+
+        // The swap: one small write, so readers see the old guide or
+        // the new one and never a mixture or an empty table.
+        retired = guideGoesLive(sourceId, newGen);
+
+        epgMapping.reset(); // which guide ids have programmes, before anything below reads the new guide
+        // 0159: the Sport tab's event list is keyed on the guide version (among
+        // other things), which just moved - rebuild it now in the background
+        // rather than leaving the first request after this sync to pay for a
+        // synchronous build inline.
+        // R5: recording rules act on the guide that just landed: once that list is made from it (until then a pass reads
+        // the list before it), and in a pass of their own, never one already under way. A game first listed minutes
+        // before it starts has no later chance.
+        try {
+            lazyRequire('./sportsEvents.mts').afterGuide(async () => { try { await lazyRequire('./recordingRules.mts').evaluate({ fresh: true }); } catch { /* best-effort */ } });
+        } catch (e) { /* best-effort */ }
+        // #57: the programme search index follows the guide that just landed (built in the background, swapped whole).
+        try { programmeSearch.scheduleRebuild(); } catch (e) { /* best-effort */ }
+        // R4: a recording's end follows the guide that just landed.
+        try { lazyRequire('./recordingEngine.mts').followGuide(); } catch (e) { /* best-effort */ }
+        // 0161: an EPG sync landing is also one of the three fixture-refresh triggers
+        // (services/sportsFixtures.js) - a newly-synced guide may sport-recognise a league
+        // for the first time, and its fixtures should not wait up to 30 minutes for it.
+        try { lazyRequire('./sportsFixtures.mts').scheduleRefresh(); } catch (e) { /* best-effort */ }
+    } catch (err) {
+        // The live guide was never touched; just discard the half-loaded one.
+        await purgeEpgRows(sourceId, '=', newGen).catch(e =>
+            console.warn('[Sync] Could not discard partial EPG load:', e.message));
+        throw err;
+    }
+
+    // The previous generation is now unreachable. Delete it in slices so a
+    // large guide does not hold the event loop (and every stream) hostage.
+    const purged = await purgeEpgRows(sourceId, '<>', newGen);
+    if (purged > 0) console.log(`[Sync] Removed ${purged} superseded programmes`);
+    for (const id of retired) await dropGuide(id);
+
+    // Save EPG Channels
+    if (allChannels.length > 0) {
+        const channelStmt = db.prepare(`
+            INSERT INTO playlist_items (
+                id, source_id, item_id, type, name, stream_icon, 
+                stream_url, category_id, data
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                stream_icon = excluded.stream_icon,
+                data = excluded.data
+        `);
+
+        const insertChannels = db.transaction((chanList: any[]) => {
+            for (const ch of chanList) {
+                const id = `${sourceId}:${ch.id}`;
+                channelStmt.run(
+                    id,
+                    sourceId,
+                    ch.id,
+                    'epg_channel',
+                    ch.name,
+                    ch.icon || null,
+                    null,
+                    null,
+                    JSON.stringify(ch)
+                );
+            }
+        });
+
+        insertChannels(allChannels);
+        console.log(`[Sync] Saved ${allChannels.length} EPG channels`);
+    }
+
+    console.log(`[Sync] Saved ${totalProgrammes} programmes`);
+    return true;
+}

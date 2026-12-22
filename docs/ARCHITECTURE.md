@@ -27,7 +27,7 @@ Decisions behind the shape are numbered in [`DECISIONS.md`](DECISIONS.md); what 
   `pages/recordings/`, `SportView.js` and `SportsPage.js` + `pages/sport/`, `Settings.js` + `pages/settings/`, `main.css` +
   the sheets after it. Each Settings panel is a class of its own, made by `Settings.js`; every request is a named call in
   `api.js`. A new part is linked in `index.html` with its own `?v=`, and listed in `App.FILES` (`app.js`: if one did
-  not arrive, the app says so and offers Reload) and in `test/helpers/webSource.js`,
+  not arrive, the app names it and offers Reload) and in `test/helpers/webSource.js`,
   which the tests read whole pages through (`test/web-parts.test.js` holds the two together).
 - **Apple client** (tvOS first, iPad, iPhone; [PigTV-Swift](https://github.com/maroge1990/PigTV-Swift)): SwiftUI with a
   UIKit guide grid, AVFoundation playback and a Top Shelf extension. Everything it may rely on is in
@@ -305,10 +305,10 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   linker reads `LISTED_SQL` (it must see linked siblings); the guide reads `VISIBLE_SQL`, which hides them (0204/0205).
 - **Resolve** walks candidates: the primary (unless down, expired or this channel is quarantined there), its sibling, one
   same-provider **copy** (#332), then each backup in order. A copy is another live listing of the channel on the same
-  source with a different identity and the same normalised name (`channelLinks.copyName`: small capitals and
+  source with a different identity and the same normalised name (`channelCopies.copyName`: small capitals and
   superscripts folded, lower case, "(backup)" and quality words such as FHD, UHD, 4K, HDR, 1080p50 removed, punctuation
   gone); not when both have a guide id (the admin's mapping, else the row's own) and they differ (a regional variant),
-  and a shared guide id alone never makes one; hidden ones too (`channelLinks.copiesOf`, rebuilt
+  and a shared guide id alone never makes one; hidden ones too (`channelCopies.copiesOf`, rebuilt
   when the library changes); the first in playlist order that is not held back, on a sibling's terms (no profile is keyed
   by channel, so measured quality cannot order them yet). Admission is per provider (free, idle reclaim, own replacement); with none admitted the 409 is the
   first candidate's. A start that fails for a provider reason goes to the next candidate; anything else is returned. The
@@ -349,5 +349,8 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   feed ends (`recording_moves`), or with the old one while the new list lacks it or cannot play it. Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
   or to come stands in while the channel's own guide id has none (`epgMapping.effectiveTvgId`); one the admin sets or clears
   ends that. The one in use is also written to `epg_mappings` for a version put back (`epgMapping.mirror`; `epg_own` is without them).
-  The old primary always stays, as a backup. **Deleting** a provider moves nothing: with the primary gone, the one taking over, else the first backup,
-  is the primary at once, and what is still on the deleted one goes (the web question says to put another first).
+  The old primary always stays, as a backup, until the admin deletes it. **Deleting** a provider moves nothing (`providerRemoval.mts`): it says what is on that one and nowhere else, and does
+  not delete it without the answer to exactly that (`token`), nor while it records. A carried favourite is still on the old one as well, so what moved, and where to, is noted (`meta` `stars_moved:<id>`, begun anew at each move from it, followed on or dropped when that provider is deleted); without
+  the note (a move by 4.3.9 or 4.4.0) it counts only when its owner has none for the matched, or same-named, channel on the primary. Everything goes in one transaction. What its series rules had booked on another
+  provider still records; its own bookings are cancelled, a team, sport or game rule's so that the game can be booked again elsewhere. A sync of it still running then removes what it wrote. With the primary gone, the one taking over, else the first backup, is the primary at once.
+  Favourites left by a provider deleted before this version stay as they are: never counted, moved or removed.

@@ -1,7 +1,7 @@
 /**
  * One fold for people's and teams' names (D-5, #222): lower case, accents stripped, and the letters that carry no combining
  * mark folded by hand ("Højgaard" ~ "Hojgaard", "Bodø/Glimt" ~ "Bodo/Glimt").
- * NOT for stored keys: sportsClassify.normText and channelLinks.nameKey feed hashed or saved keys and must not change.
+ * NOT for stored keys: sportsClassify.normText and channelMatch.nameKey feed hashed or saved keys and must not change.
  *
  * The TypeScript pilot (restructure phase 0, docs/architecture/typescript.md): an ES module run by Node's type
  * stripping, which CommonJS callers load as require('./textFold.mts').

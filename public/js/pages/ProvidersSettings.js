@@ -655,20 +655,21 @@ class ProvidersSettings {
     }
 
     async remove(p, button) {
-        const next = p.role === 'backup' ? null : ProviderFormat.order(this.providers).find(x => x.id !== p.id);
-        if (!confirm(`Delete ${p.name}? Its channels, guide and backup links are removed, with the favourites, channel numbers and scheduled recordings on its channels.`
-            + (next ? `\n\n${next.name} becomes the primary provider, but nothing moves to it. To keep what has a match on ${next.name}, cancel, `
-                + `move ${next.name} to the top, and delete ${p.name} once ${next.name} is the primary.` : ''))) return;
         button.disabled = true;
+        const stop = (text) => { button.disabled = false; this.cardStatus(p.id, text, true); };
+        let report;
+        try { report = await API.sources.deletePreview(p.id); } catch (err) { return stop(UI.errorText(err, `${p.name} was not deleted: what is on it could not be checked.`)); }
+        if (report.recording.length) return stop(ProvidersSettings.recordingText(p.name, report));
+        if (!confirm(ProvidersSettings.removalText(p, this.primary()?.name, report))) { button.disabled = false; return; }
         try {
-            await API.sources.delete(p.id);
-            this.open.delete(p.id);
-            await this.load();
-            this.refreshChannels();
+            await API.sources.delete(p.id, report.clear ? '' : report.token);
         } catch (err) {
-            button.disabled = false;
-            this.cardStatus(p.id, UI.errorText(err, 'The provider was not deleted.'), true);
+            if (err?.code === 'still_on_it') return this.remove(p, button); // more is on it than was asked about: ask again
+            return stop(UI.errorText(err, 'The provider was not deleted.'));
         }
+        this.open.delete(p.id);
+        await this.load();
+        this.refreshChannels();
     }
 
     async guideAct(action, id, button) {
@@ -780,6 +781,43 @@ ProvidersSettings.carriedText = (r) => {
         part('series rules', r.seriesRules), part('scheduled recordings', r.schedules)].filter(Boolean);
     if (!carried.length) return '';
     return `Carried over: ${carried.join(', ')}.${r.guideMatches?.total ? ' A guide match counts only where the new guide has its programmes.' : ''}`;
+};
+
+/** Some of the names, each once, and how many more: "Darts, News HD and 3 more". The server sends 20 at most. */
+ProvidersSettings.someOf = (names) => {
+    const shown = names.slice(0, 5), more = names.length - shown.length;
+    if (more > 0) return `${shown.join(', ')} and ${names.length >= 20 ? 'others' : `${more} more`}`;
+    return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0];
+};
+
+/** It records now, so it can't be deleted yet. */
+ProvidersSettings.recordingText = (name, r) => `${name} is recording ${ProvidersSettings.someOf(r.recording)}. `
+    + 'Stop the recording, or wait until it ends, then delete it.';
+
+/** The question before a provider is deleted, from what is only on it (GET /api/sources/:id/delete-preview). */
+ProvidersSettings.removalText = (p, primary, r) => {
+    const lines = [`Delete ${p.name}? This can't be undone.`];
+    const line = (one, many, x) => (x.count ? `• ${x.count.toLocaleString()} ${x.count === 1 ? one : many}: ${ProvidersSettings.someOf(x.names)}` : null);
+    const lost = [line('favourite', 'favourites', r.favourites), line('series rule', 'series rules', r.seriesRules), line('scheduled recording', 'scheduled recordings', r.bookings),
+        line(`channel ${primary} has not listed yet, with its number`, `channels ${primary} has not listed yet, with their numbers`, r.channels)].filter(Boolean);
+    if (r.next) {
+        lines.push(`It is the primary provider: its channels, their numbers and its guide go. ${r.next.name} becomes the primary, but nothing moves to it.`);
+        if (lost.length) lines.push(`Deleted with it:\n${lost.join('\n')}`);
+        if (r.takingOver === r.next.id) lines.push(`To keep what has a match on ${r.next.name}, cancel, and wait: it is taking over, and becomes the primary once its channels are in.`);
+        else lines.push(`To keep what has a match on ${r.next.name}, cancel, move ${r.next.name} to the top, and delete ${p.name} once ${r.next.name} is the primary.`);
+        return lines.join('\n\n');
+    }
+    if (r.role === 'primary') lines.push('It is your only provider: its channels, their numbers and its guide go.');
+    if (lost.length) lines.push(`${r.role === 'primary' ? 'Deleted with it' : `Only on ${p.name}, and deleted with it`}:\n${lost.join('\n')}`);
+    if (r.unsure) lines.push(`Some of these favourites may be on ${primary} too, under another name: the channels of the two are not matched now.`);
+    if (r.takingOver === p.id) lines.push(`${p.name} is taking over as the primary. Deleted, it does not, and ${primary} stays the primary.`);
+    if (r.guide) lines.push(`The guide on screen is still ${p.name}'s, as there is none from ${primary} yet. The guide will be empty until there is.`);
+    if (r.role === 'backup') {
+        if (r.clear) lines.push(`Nothing is on ${p.name} alone. What you have on ${primary} stays as it is.`);
+        else if (r.bookings.count) lines.push(`To keep the scheduled recordings, cancel, and delete ${p.name} once they have been made.`);
+        lines.push(`${primary}'s channels lose ${p.name} as a backup, and ${p.name}'s own channel numbers, guide matches and hidden channels are forgotten.`);
+    }
+    return lines.join('\n\n');
 };
 
 /** The provider that is to be the primary, while its channels are not in (GET /api/sources/providers `takingOver`). */

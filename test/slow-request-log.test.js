@@ -87,7 +87,7 @@ test('a streaming route is slow by design and logs nothing', async () => {
         await hit(s.base, '/api/transcode/SECRET2/seg0001.ts?token=SECRET');
         assert.deepEqual(s.lines, []);
     } finally { s.close(); }
-    for (const r of ['/api/proxy/stream', '/api/recordings/:id/media.mp4', '/api/recordings/:id/download']) assert.ok(EXCLUDED_ROUTES.has(r), r);
+    for (const r of ['/api/proxy/stream', '/api/recordings/:id/media.mp4', '/api/recordings/:id/stereo.mp4', '/api/recordings/:id/download']) assert.ok(EXCLUDED_ROUTES.has(r), r);
 });
 
 test('server/index.mts mounts it before the routes', () => {

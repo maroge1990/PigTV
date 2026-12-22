@@ -24,7 +24,7 @@ exists, not built).
 | Live TV | One playback path: the server probes a channel and starts an HLS session that copies what the client can decode and re-encodes only what it cannot; HDR and frame rate declared so an Apple TV switches mode | ✓ | ✓ | ✓ | shipped |
 | Guide | XMLTV guide in the provider's channel order, with channel numbers as labels, logos, channel health and EPG matching; categories each person shows, hides and orders, synced across devices (tvOS since 1.2.0) | ✓ | ✓ (UIKit grid) | ✓ (grid on iPad, On now list on iPhone) | shipped |
 | Home | Continue watching, favourites on now, starting soon, sport now and next | — (the web has no Home: it opens on Live TV, favourites first in the channel list; the Guide's group menu has Favourites) | ✓ (opens first) | ✓ | shipped |
-| Providers and failover | A primary provider with ordered backups, cross-provider channel links, failover at start; a new provider's details are tested before it is saved and synced ("Save anyway" after a failed test); disabling the primary hides its channels until it is enabled, what is booked still records (D-88) | admin | — | — | shipped |
+| Providers and failover | A primary provider with ordered backups, cross-provider channel links, failover at start; a new provider's details are tested before it is saved and synced ("Save anyway" after a failed test); disabling the primary hides its channels until it is enabled, what is booked still records (D-88); before a provider is deleted, what only it has is named, and one that records is not deleted | admin | — | — | shipped |
 | Shared provider connection | One connection per stream, shared by viewers, recordings, the probe, relay legs and standbys | — | — | — | shipped (on by default) |
 | In-stream recovery and hot standby | A relay that splices a new leg or a ready standby into a play when the feed stops | — | ✓ | ✓ | gated (Settings → Playback) |
 | Relay timeline renewal | A fresh leg after a shared-connection reconnect | — | — | — | on by default since 0924 when in-stream recovery is on (D-81) |
@@ -39,7 +39,7 @@ exists, not built).
 | Status page | What is playing and recording, providers, the last 7 days, "Needs attention", details on demand | admin | — | — | shipped |
 | Top Shelf | Favourites as rendered cards with play links | — | ✓ | — | shipped |
 | Device pairing | Pair an Apple device by approving a code in the web app | admin | ✓ | ✓ | shipped |
-| Backups and webhook | Nightly database backup; one webhook URL for provider down, recording failed, licence expiring, guide running out, recordings stopped for low disk space | admin | — | — | shipped |
+| Backups and webhook | Nightly database backup; one webhook URL for provider down, recording failed, licence expiring, guide running out, recordings stopped for low disk space, sport fixtures unreadable for two days and back | admin | — | — | shipped |
 
 ## Sport
 
@@ -220,11 +220,18 @@ Problems a user would notice. Technical limits are on each area's page under ARC
 
 ### Recordings
 
+- While ESPN cannot be read, rules record the games last stored, never a guide listing alone: a game moved or added since is
+  missed. PigTV warns after 12 hours and calls it critical after three days, if a notification address is set. Past the days last
+  read, Search and the Guide's live marks still take a listing as it is, so a replay may show as live (#458).
+- A game ESPN gives a new id may be recorded twice (#458).
+- When ESPN lists a day's second game hours too late, with a time it calls certain, a team's or one-game recording rule waits
+  until ESPN corrects it; "Record every game" records it by its listing (#458).
 - Segmented recordings (R3) need room in appdata for the longest recording (twice that while someone watches an HEVC one
   from the start). Ad breaks are detected after the recording finishes, from its MP4.
 - Rules (R5) see as far as the guide does (sport 72 h, series 7 days); a series rule is per channel.
 - When the main provider changes, a programme booked on both is one recording only when that is certain: the same title (or game), at nearly
   the same time, not known as two episodes. Guides that name it differently leave two bookings, and both record.
+- A favourite taken off on the main provider that took over with server 4.3.9 or 4.4.0 still counts as being on the old one when that is deleted; those versions did not note what moved.
 - The recordings folder must be on a volume Docker sees live (§1 Deployment). The server checks it at startup and every
   15 min and warns on Status, but it can't fix a Docker mapping.
 - A viewer who chose "Keep watching" blocks a due recording for the whole programme (an unanswered prompt hands over after

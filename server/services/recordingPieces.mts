@@ -129,6 +129,15 @@ function markedEnded(workDir: string): { why: string | null } | null {
     try { return { why: fs.readFileSync(file, 'utf8') || null }; } catch (e) { return { why: null }; }
 }
 
+/**
+ * #514: may the recording's MP4 be made with its stereo track for browsers? Once only: the mark is made before the first try and
+ * outlives a restart, so whatever went wrong (a full disk, a share that hangs, a crash) the next try has the Dolby sound alone.
+ * The attempt count cannot say it: those give it back. No mark, no stereo track (a full appdata).
+ */
+function firstStereoTry(workDir: string): boolean {
+    try { fs.closeSync(fs.openSync(path.join(workDir, 'stereo-tried'), 'wx')); return true; } catch (e) { return false; }
+}
+
 /** True while a work folder may hold footage that no list names, or cannot be read: nothing in it may be deleted then. */
 function footageLeft(workDir: string): boolean {
     try {
@@ -136,4 +145,4 @@ function footageLeft(workDir: string): boolean {
     } catch (err) { return !missing(err); }
 }
 
-export { FINAL, inDoubt, relist, secondsIn, footageLeft, markRunning, markEnded, markedEnded };
+export { FINAL, inDoubt, relist, secondsIn, footageLeft, markRunning, markEnded, markedEnded, firstStereoTry };

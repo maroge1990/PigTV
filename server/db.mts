@@ -250,7 +250,8 @@ export const sources = {
       if (s) list.push(s);
     }
     deepFreeze(list);
-    if (!db.readonly) { sourceList = list; sourceListDb = db; }
+    // Not from inside a transaction: rolled back, what it wrote was never there.
+    if (!db.readonly && !db.inTransaction) { sourceList = list; sourceListDb = db; }
     return list;
   },
 
@@ -287,7 +288,8 @@ export const sources = {
     });
   },
 
-  async delete(id: Id): Promise<void> {
+  /** Synchronous, so it can be part of a larger transaction. */
+  delete(id: Id): void {
     writeSources((db) => { db.prepare('DELETE FROM app_sources WHERE id = ?').run(parseInt(id as string)); });
   },
 

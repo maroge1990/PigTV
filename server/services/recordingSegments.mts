@@ -211,6 +211,15 @@ async function joinSegments(rec: RecordingRow, dir: string, first: string, alt: 
     }
 }
 
+/** A call the share did not answer may still write `partial`: it is held until that can no longer happen, then removed. One never sent stays journalled. */
+function goesOnceSettled(partial: string, err: ShareError, until: Until): void {
+    if (err.sent === false) return;
+    owners.hold(partial);
+    until((err.settled || new Promise(() => {})).then(async () => {
+        try { await removeMade(partial); } finally { owners.release(partial); }
+    }));
+}
+
 /**
  * #289 (Codex review of Server 3): `sources` copied into `partial` on the share (shareFs.copyInto). A copy the share
  * stalled may still create or write the partial until its helper has exited (`settled`): the writer lasts until then
@@ -221,12 +230,7 @@ async function copyToShare(partial: string, sources: string[], signal: AbortSign
     try {
         return await shareFs.copyInto(partial, sources, { signal });
     } catch (err) {
-        if (unresponsive(err) && (err as ShareError).sent !== false) {
-            owners.hold(partial);
-            until(((err as ShareError).settled || new Promise(() => {})).then(async () => {
-                try { await removeMade(partial); } finally { owners.release(partial); }
-            }));
-        }
+        if (unresponsive(err)) goesOnceSettled(partial, err as ShareError, until);
         throw err;
     }
 }
@@ -353,6 +357,14 @@ function hasRoom(dir: string, need: number): boolean {
     try { const st = fs.statfsSync(dir); return st.bavail * st.bsize >= need; } catch (e) { return true; }
 }
 
+/** Is the recordings folder on another disk than the captures? False when that cannot be told: it is then taken to be theirs. */
+async function apartFromCaptures(dir: string, workDir: string): Promise<boolean> {
+    try {
+        const [there, here] = await Promise.all([shareFs.device(dir), shareFs.local.device(workDir)]);
+        return Boolean(there && here && there !== here);
+    } catch (e) { return false; }
+}
+
 async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: number): Promise<void> {
     const need = piecesSize(rec);
     const { dir, problem: shareProblem } = await shareFolderCheck(rec, need);
@@ -371,10 +383,16 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     // 0264: the remux, its check and (#287) the publication are a writer of the recording: a deletion stops it and waits
     // until it has ended - its partial removed (a problem, or deleted meanwhile) or its MP4 published or withdrawn.
     const mp4Name = path.basename(target, '.mp4');
-    const outcome = await write(rec.id, async (signal, made) => {
+    // #514: the stereo track is an extra: tried once, and never on the captures' own disk, whose space the recordings running now need.
+    const apart = Boolean(dir) && media.isDolby(codecs.audio) && await apartFromCaptures(dir!, rec.work_dir!);
+    const stereo = apart && pieces.firstStereoTry(rec.work_dir!);
+    if (media.isDolby(codecs.audio) && !stereo) {
+        console.log(`[Recordings] #${rec.id}: no stereo copy of its Dolby sound for the web (${apart ? 'it was tried before' : 'the recordings folder is not known to be on another disk than the captures'})`);
+    }
+    const outcome = await write(rec.id, async (signal, made, until) => {
         made(partial);
         try {
-            const result = await media.nativeTools.ffmpeg(media.buildNativeRemuxArgs(stitched.file, partial, codecs), { watchFile: partial, signal, sizeOf: io.sizeOf });
+            const result = await media.makeMp4(stitched.file, partial, codecs, { stereo, signal, io });
             let problem: string | null = null;
             let keep: string | null = null;
             if (result.code !== 0 || !(await io.exists(partial))) {
@@ -399,7 +417,8 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
             return { target: published, size, keep };
         } catch (err) {
             // A stall keeps it (taken back by the next attempt); any other failure removes it before the writer ends.
-            if (!(err as ShareError).keepPartial && !unresponsive(err)) await removeMade(partial);
+            if ((err as ShareError).hidingStereo) goesOnceSettled(partial, err as ShareError, until);
+            else if (!(err as ShareError).keepPartial && !unresponsive(err)) await removeMade(partial);
             throw err;
         }
     });

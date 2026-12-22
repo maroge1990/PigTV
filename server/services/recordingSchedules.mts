@@ -28,6 +28,12 @@ export interface ProgramAsk {
     sourceId: number; channelItemId: string; channelName?: string | null | undefined; channelLogo?: string | null | undefined; title?: string | null | undefined; description?: string | null | undefined;
     programStart: number; programEnd: number; preBufferMin?: number | undefined; postBufferMin?: number | undefined; createdBy?: number | null | undefined;
     exclude?: Set<number> | null; gameId?: string | null | undefined; guard?: (() => boolean) | null; ruleId?: number | null; listedAs?: string | null; guideId?: string | null;
+    /** A rule's own pending booking of this game, on the channel the guide showed before: this one takes its place. */
+    replaces?: number | null;
+    /** The official game this is for when it is not linked to one (`gameId`): a Test's day. */
+    fixtureId?: string | null;
+    /** Whether a programme at a time is not of a game, by the start that has now (recordingRules): what records it is no booking of the game. */
+    notOf?: ((gameId: string, start: number, end: number) => boolean) | null;
 }
 /** A schedule made or found for an ask: `reused` and `alreadyScheduled` were there already; `refused` alone is a rule's no longer eligible. */
 export type MadeSchedule = (ScheduledRow & { reused?: true; alreadyScheduled?: true; refused?: never }) | { refused: true };
@@ -64,10 +70,13 @@ function listingOf(sourceId: number, itemId: string, stableId: string | null = n
     return at || (rows.length ? { itemId: rows[0]!.itemId, guideId: null } : null);
 }
 
+/** The slot a rule asks for is booked for another game (scheduleFromProgram). */
+class SlotTaken extends Error {}
+
 async function scheduleFromProgram({
     sourceId, channelItemId, channelName, channelLogo: channelLogoUrl,
     title, description, programStart, programEnd,
-    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null, guideId = null
+    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null, guideId = null, replaces = null, fixtureId = null, notOf = null
 }: ProgramAsk): Promise<MadeSchedule> {
     if (!sourceId || !channelItemId) throw new Error('sourceId and channelItemId are required');
     // Store the bare item_id, not the client's composite m3u_<source>_<item>
@@ -83,14 +92,19 @@ async function scheduleFromProgram({
 
     // #329: the check and the insert are one synchronous transaction (no await in it), so two requests for one game
     // never both insert, whichever path (the route, a rule) makes them.
-    return getDb().transaction(() => {
+    let replaced: ScheduledRow | null = null;
+    const write = getDb().transaction((): MadeSchedule => {
         // 1.16.0 (Codex 1100 fix check, high): `guard` (recordingRules: is the rule still eligible?) is asked inside the
         // transaction, after the settings await: false finds and writes nothing
-        if (guard && !guard()) return { refused: true } as const;
+        // Nor is anything booked for a rule on a provider that was deleted since it read the channels.
+        if (guard && (!getDb().prepare('SELECT 1 FROM app_sources WHERE id = ?').get(Number(sourceId)) || !guard())) return { refused: true } as const;
+        // Codex on 4.4.0 (high): the old channel's booking goes only with the new one made: a refusal, a failure or a
+        // restart in between leaves it. One that has started, is no longer the rule's, or a viewer has just chosen or changed stays as it is.
+        if (replaces && (scheduledDb.isKept(replaces) || !(replaced = unbook(replaces, ruleId)))) return { refused: true } as const;
         // #329: one game, one active schedule (household-wide, as schedules are): a schedule for a fixture game that one
         // already records (or will) answers with that one, marked `alreadyScheduled`, and creates nothing. #347: per
         // airing: an active schedule of the game whose airing overlaps this one (a Test's next day is its own).
-        const sameGame = validGameId(gameId) ? scheduledDb.findActiveByGame(gameId, programStart, programEnd) : null;
+        const sameGame = validGameId(gameId) ? scheduledDb.findActiveByGame(gameId, programStart, programEnd, null, notOf) : null;
         if (sameGame) return { ...sameGame, alreadyScheduled: true } as const;
 
         // `listedAs`: the channel's stable id as the client listed it: a sync since may have put it at another position
@@ -106,8 +120,14 @@ async function scheduleFromProgram({
         // By the channel's identity: its list position may hold another channel's booking since a reorder (#377).
         const stableId = channelIdentity(sourceId, channelItemId);
         const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart, stableId);
+        // Codex on 4.4.0 (round 2, high): the slot is another game's: a rule neither counts it as this game's booking nor gives
+        // up the one it has. Thrown, so nothing of this transaction stays
+        // (round 3: also one booked for a Test's day, whose game is in schedule_fixture alone, and one asked for by such a day: `fixtureId`)
+        const wanted = validGameId(gameId) ? gameId : fixtureId, its = existing && ruleId !== null && wanted ? scheduledDb.gameOf(existing) : null;
+        if (its && its !== wanted) throw new SlotTaken();
         // Codex on 1113 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
-        if (existing && !(exclude && exclude.has(existing.id))) return reused(linkGame(existing, gameId));
+        // Codex on 4.4.0 (round 3): a viewer's own that a rule finds is not linked to the game: the link decides when it ends, and that is its maker's to say
+        if (existing && !(exclude && exclude.has(existing.id))) return reused(ruleId !== null && existing.rule_id === null ? existing : linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it
         // has stopped (a replacement made now would race the stop)
         const going = scheduledDb.findCancellingFor({ gameId: validGameId(gameId) ? gameId : null, start: programStart, end: programEnd,
@@ -142,7 +162,28 @@ async function scheduleFromProgram({
             return linkGame(scheduledDb.getById(created.id)!, gameId);
         }
         return linkGame(created, gameId);
-    })();
+    });
+    let answer: MadeSchedule;
+    try { answer = write(); } catch (err) {
+        if (err instanceof SlotTaken) return { refused: true };
+        throw err;
+    }
+    if (replaced) saidUnbooked(replaced, ruleId, 'game moved to another channel');
+    return answer;
+}
+
+/** Cancels a rule's booking that has not started, and clears every rule's hit on it (no viewer cancelled it); its caller says so once that is written (saidUnbooked). -> the booking as it was, or null (started, or not the rule's). */
+const unbook = (id: number, ruleId: number | null): ScheduledRow | null => getDb().transaction(() => {
+    const live = stillPending(id);
+    if (!live || live.rule_id !== ruleId) return null;
+    getDb().prepare("UPDATE scheduled_recordings SET status = 'cancelled', rule_id = NULL WHERE id = ?").run(id);
+    getDb().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(id);
+    getDb().prepare('DELETE FROM recording_rule_hits WHERE schedule_id = ?').run(id);
+    return live;
+})();
+function saidUnbooked(row: ScheduledRow, ruleId: number | null, why: string): void {
+    coordinator.clearPrompt(row.id);
+    console.log(`[Recordings] Schedule #${row.id} "${row.title}" (${row.channel_name || '?'}): ${row.status} -> cancelled: rule #${ruleId}'s ${why}`);
 }
 
 /** Codex on 1113: a schedule that was already there (found, not made). */
@@ -236,6 +277,7 @@ function editScheduled(id: number, { pre = null, post = null }: { pre?: number |
     }
     getDb().prepare('UPDATE scheduled_recordings SET pre_buffer_min = ?, post_buffer_min = ? WHERE id = ?')
         .run(next.pre_buffer_min, next.post_buffer_min, id);
+    getDb().prepare('UPDATE schedule_rule_made SET changed = 1 WHERE schedule_id = ?').run(id);
     choiceEpoch++; // 0445 (Codex 0444 round 1, high): new times can change who wins a clash; a start under way re-checks
     console.log(`[Recordings] Schedule #${id} "${schedule.title}": start early ${next.pre_buffer_min} min, finish late ${next.post_buffer_min} min`);
     const entry = active.get(id);
@@ -394,6 +436,7 @@ function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null 
 }
 
 export {
+    unbook, saidUnbooked,
     wire, scheduleFromProgram, linkGame, chooseScheduled, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
     clashReason, CLASH_PREFIX, choiceEpoch, holds, holderOf
 };

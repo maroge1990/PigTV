@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import * as segments from './recordingSegments.mts';
 import * as shareFs from './shareFs.mts';
 import * as recordingReader from './recordingReader.mts';
+import { fileSound } from './recordingMedia.mts';
 import { sameVersion } from './shareFsWorker.mts';
 import type { Request, Response } from 'express';
 import type { Readable } from 'node:stream';
@@ -16,6 +17,21 @@ import type { Readable } from 'node:stream';
 type RouteError = Error & { code?: string };
 /** An HTTP-date's fields in one order: weekday, year, month, day, hour, minute, second. */
 type DateParts = [string, string, string, string, string, string, string];
+
+/** Other bytes sent in place of the file's at `at` (a whole-file offset), the same number of them. */
+interface Edit { at: number; bytes: Buffer }
+/** The chunks of a read that began at `start`, with `edits` put in wherever they fall, also across two chunks. */
+function editor(edits: Edit[], start: number): (chunk: Buffer) => Buffer {
+    let at = start;
+    return (chunk) => {
+        for (const e of edits) {
+            const from = Math.max(e.at, at), to = Math.min(e.at + e.bytes.length, at + chunk.length);
+            if (from < to) e.bytes.copy(chunk, from - at, from - e.at, to - e.at);
+        }
+        at += chunk.length;
+        return chunk;
+    };
+}
 
 const isUnresponsive = (err: unknown): boolean => Boolean(err && (err as RouteError).code === 'SHARE_UNRESPONSIVE');
 const answerMoved = (res: Response) => res.status(503).set('Retry-After', '1').json({ error: 'The recording moved while it was read. Try again.' });
@@ -37,11 +53,11 @@ async function sendFileRange(stream: Readable, res: Response): Promise<void> {
  * by a child process (recordingReader), so a share that hangs mid-stream holds none of libuv's pool threads; in
  * appdata, which never hangs, as before. A HEAD request (or an empty file) gets the headers alone, as it always did.
  */
-async function sendBytes(req: Request, res: Response, filePath: string, start: number, end: number, identity: string | null = null): Promise<unknown> {
+async function sendBytes(req: Request, res: Response, filePath: string, start: number, end: number, identity: string | null = null, edits: Edit[] = []): Promise<unknown> {
     if (req.method === 'HEAD' || end < start) return res.end();
     if (segments.ioFor(filePath) !== shareFs.local) {
         try {
-            return await recordingReader.pipeRange(filePath, start, end, res, identity);
+            return await recordingReader.pipeRange(filePath, start, end, res, identity, edits.length ? editor(edits, start) : null);
         } catch (err) { // nothing sent: the caller answers 503 or 500, without this file's headers
             for (const name of ['Content-Disposition', 'Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'Cache-Control',
                 'Last-Modified', 'ETag']) res.removeHeader(name);
@@ -70,7 +86,7 @@ async function sendBytes(req: Request, res: Response, filePath: string, start: n
     // Nothing sent yet (the range was one chunk): FILE_CHANGED goes to the caller, which answers 503.
     try {
         await sendChecked(handle.createReadStream({ start, end, autoClose: false }), res,
-            async () => sameVersion(await handle.stat({ bigint: true }), identity));
+            async () => sameVersion(await handle.stat({ bigint: true }), identity), edits.length ? editor(edits, start) : null);
     } catch (err) {
         for (const name of ['Content-Disposition', 'Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'Cache-Control',
             'Last-Modified', 'ETag']) res.removeHeader(name);
@@ -92,7 +108,7 @@ const drainedOrClosed = (res: Response): Promise<void> => new Promise((resolve) 
  * `stream` to `res` one chunk behind; the last goes only once `stillSame()` says the file was not changed meanwhile. A
  * change (or a read error) once bytes are out cuts the response; before any are, it rejects, with the response untouched.
  */
-async function sendChecked(stream: Readable, res: Response, stillSame: () => Promise<boolean>): Promise<void> {
+async function sendChecked(stream: Readable, res: Response, stillSame: () => Promise<boolean>, edit: ((chunk: Buffer) => Buffer) | null = null): Promise<void> {
     let held: Buffer | null = null, sentAny = false;
     try {
         for await (const chunk of stream) {
@@ -102,7 +118,7 @@ async function sendChecked(stream: Readable, res: Response, stillSame: () => Pro
                 if (!res.write(held)) await drainedOrClosed(res);
                 if (res.destroyed) return; // the client went (a seek): ordinary
             }
-            held = chunk;
+            held = edit ? edit(chunk) : chunk;
         }
         if (!(await stillSame())) throw Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' });
         if (res.destroyed) return;
@@ -204,8 +220,9 @@ function preconditionStatus(req: Request, etag: string, lastModifiedMs: number):
 // /:id/stream (the original .mkv) and /:id/media.mp4 (the native-playback
 // remux) — the byte-range mechanics are identical, only the content type
 // and which file differ. Async to avoid blocking the event loop on slow
-// network shares (SMB); callers must await it.
-async function serveWithRangeSupport(req: Request, res: Response, filePath: string, contentType: string, { finished = true, movedAway = () => false }: { finished?: boolean; movedAway?: () => boolean } = {}): Promise<unknown> {
+// network shares (SMB); callers must await it. #514: `stereo` sends the file as the web plays it: the hidden stereo copy
+// shown and the Dolby track hidden, by the names of two boxes in its index. Another file to HTTP, so with an ETag of its own.
+async function serveWithRangeSupport(req: Request, res: Response, filePath: string, contentType: string, { finished = true, movedAway = () => false, stereo = false }: { finished?: boolean; movedAway?: () => boolean; stereo?: boolean } = {}): Promise<unknown> {
     // #289: bounded for a file on the share. #374: which file it is (device, inode, size, times), not only its size: the
     // validators below come from it, and the bytes are read only from that very file (sendBytes).
     // D-83: a finished recording is never written in place (every writer makes a new file and renames it into place); its
@@ -215,6 +232,12 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
     // its modification time put back, is another version too.
     const identity = await segments.ioFor(filePath).version(filePath);
     if (!identity) return movedAway() ? answerMoved(res) : res.status(404).json({ error: 'Recording file not found' });
+    // Read after the identity: a file replaced since is refused by sendBytes, so these offsets are always that very file's.
+    const sound = stereo ? (await fileSound(filePath, identity).catch((err) => {
+        throw err.code === 'ENOENT' ? Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' }) : err; // gone since the look
+    })).stereo : null;
+    if (stereo && !sound) return res.status(404).json({ error: 'This recording has no stereo sound track' });
+    const edits: Edit[] = sound ? [{ at: sound.dolbyAt, bytes: Buffer.from('free') }, { at: sound.stereoAt, bytes: Buffer.from('trak') }] : [];
     const [, , size, mtimeNs] = identity.split(':');
     const fileSize = Number(size);
     // Validators, so a client can resume an interrupted download (iPad offline downloads: URLSession keeps resume data
@@ -223,7 +246,7 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
     // A file still being written gets a weak ETag: no If-Range ever matches it, so a resume gets the whole file.
     // A file moved to the share (the share was down when it was finished) is another file with another ETag: a download
     // that started before the move starts again from the beginning, never joins two files.
-    const strong = strongEtag(identity);
+    const strong = strongEtag(stereo ? `${identity}:stereo` : identity);
     const etag = finished ? strong : `W/${strong}`;
     res.set({ ETag: etag, 'Last-Modified': new Date(lastModifiedMs).toUTCString() });
     const condition = preconditionStatus(req, etag, lastModifiedMs);
@@ -262,14 +285,14 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
             'Content-Length': end - start + 1,
             'Content-Type': contentType
         });
-        await sendBytes(req, res, filePath, start, end, identity);
+        await sendBytes(req, res, filePath, start, end, identity, edits);
     } else {
         res.set({
             'Content-Length': fileSize,
             'Content-Type': contentType,
             'Accept-Ranges': 'bytes'
         });
-        await sendBytes(req, res, filePath, 0, fileSize - 1, identity);
+        await sendBytes(req, res, filePath, 0, fileSize - 1, identity, edits);
     }
 }
 
@@ -317,4 +340,4 @@ async function serveDownload(req: Request, res: Response, filePath: string, down
     await sendBytes(req, res, filePath, start, end);
 }
 
-export { isUnresponsive, answerMoved, serveWithRangeSupport, serveDownload, httpDate, entityTags, sendChecked };
+export { isUnresponsive, answerMoved, serveWithRangeSupport, serveDownload, httpDate, entityTags, sendChecked, editor };

@@ -29,6 +29,11 @@ const M = 60 * 1000;
 const D = 24 * H;
 const NOW = Date.now();
 let source, server, base, token;
+/** #458: a sport rule records only games of the official fixture: the collector's catalogue holds (or moves) one. */
+const side = (name) => ({ id: name.toLowerCase(), name, aliases: [name], logo: null });
+const fixture = (n, start, a, b) => load('services/sportsDashboard.mts').store().ingest([{ id: `espn:australian-football/afl:${n}`, league: 'AFL', start, end: null,
+    title: `${a} v ${b}`, session: null, circuit: null, format: null, competitors: [side(a), side(b)],
+    snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } }], Date.now());
 
 before(async () => {
     initSchema();
@@ -52,6 +57,9 @@ before(async () => {
     prog.run('abc', source.id, NOW + 3 * D, NOW + 3 * D + 30 * M, garden, null, 0, programmeData({ subtitle: 'Natives', episodeNum: 'S35E02' }));
     prog.run('abc', source.id, NOW + 4 * D, NOW + 4 * D + 30 * M, garden, null, 1, null); // no episode data: a repeat by its flag only
     prog.run('abc', source.id, NOW + 1 * D + H, NOW + 1 * D + 2 * H, 'Gardening Australia Extra', null, 0, null);
+
+    fixture('1', NOW + 2 * H, 'Collingwood', 'Carlton');
+    fixture('2', NOW + 50 * H, 'Richmond', 'Geelong');
 
     const user = await db.users.create({ username: 'owner', role: 'admin' });
     token = auth.generateToken(user);
@@ -148,6 +156,7 @@ test('DVR-3: a cancelled Sport recording stays cancelled when the guide moves th
     for (const shift of [20 * M, 2 * H]) {
         sqlite.getDb().prepare(`UPDATE epg_programs SET start_time = start_time + ?, end_time = end_time + ? WHERE title = 'AFL: Collingwood v Carlton' AND start_time < ?`)
             .run(shift, shift, NOW + 24 * H);
+        fixture('1', NOW + 2 * H + 10 * M + shift, 'Collingwood', 'Carlton');
         sportsEvents.reset();
         assert.deepEqual((await rules.evaluate()).filter(m => /Collingwood/.test(m.title)), [], `still cancelled after a further ${shift / M} min`);
     }
@@ -158,11 +167,12 @@ test('DVR-3: the same teams\' next match (a later day) is still recorded', async
     const d = sqlite.getDb();
     d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data)
                VALUES ('ff', ?, ?, ?, 'AFL: Collingwood v Carlton', '["Sport","AFL"]', 8, null)`).run(source.id, NOW + 60 * H, NOW + 63 * H);
+    fixture('3', NOW + 60 * H, 'Collingwood', 'Carlton');
     sportsEvents.reset();
     const made = (await rules.evaluate()).filter(m => /Collingwood/.test(m.title));
-    // F4 policy (A2) with R5-F1: the cancel (stored at 2 h) could now be either game inside the 72-hour
-    // horizon, so both are recorded - the earlier, clear pairing with the moved game no longer decides it.
-    assert.deepEqual(made.map(m => m.start), [NOW + 4.5 * H, NOW + 60 * H], 'the rematch is a new game; the unsure one is recorded too');
+    // #458: each game goes by its own fixture, so the cancel is still the first game's and only the rematch is new (F4's
+    // policy recorded both: the listings alone could not say which one the viewer had cancelled)
+    assert.deepEqual(made.map(m => m.start), [NOW + 60 * H], 'the rematch is a new game');
     assert.deepEqual((await rules.evaluate()).filter(m => /Collingwood/.test(m.title)), [], 'once');
 });
 

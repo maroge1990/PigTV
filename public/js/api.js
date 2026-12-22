@@ -87,7 +87,8 @@ const API = {
         getById: (id) => API.request('GET', `/sources/${id}`),
         create: (data) => API.request('POST', '/sources', data),
         update: (id, data) => API.request('PUT', `/sources/${id}`, data),
-        delete: (id) => API.request('DELETE', `/sources/${id}`),
+        delete: (id, losing = '') => (losing ? API.request('DELETE', `/sources/${id}?losing=${encodeURIComponent(losing)}`) : API.request('DELETE', `/sources/${id}`)),
+        deletePreview: (id) => API.request('GET', `/sources/${encodeURIComponent(id)}/delete-preview`), // #15: what is only on it
         toggle: (id) => API.request('POST', `/sources/${id}/toggle`),
         test: (id) => API.request('POST', `/sources/${id}/test`),
         testDetails: (details) => API.request('POST', '/sources/test', details), // #330: before a provider is saved
@@ -313,7 +314,7 @@ const API = {
         deleteRule: (id, { keepalive = false } = {}) => API.request('DELETE', `/recordings/rules/${id}`, null, { keepalive }),
         delete: (id, { keepalive = false } = {}) => API.request('DELETE', `/recordings/${id}`, null, { keepalive }),
         // #62: the address to play, asking again while it says {status: 'preparing'}; 'watch' for one still recording.
-        playback: (id) => API.request('GET', `/recordings/${id}/playback?async=1`),
+        playback: (id) => API.request('GET', `/recordings/${id}/playback?async=1&audio=1`),
         watch: (id) => API.request('GET', `/recordings/${id}/watch`),
         downloadUrl: (id) => API.withStreamToken(`/api/recordings/${id}/download`)
     },

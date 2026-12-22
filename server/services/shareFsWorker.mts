@@ -123,6 +123,97 @@ function* sameBytes(file: string, sources: string[]): Generator<number, boolean>
     return true;
 }
 
+/** A sound track in an MP4's index: where its box's type is written, whether it is hidden, its codec (ffprobe's name), its length. */
+interface SoundTrack { at: number; hidden: boolean; codec: string; seconds: number }
+/** What an MP4 offers as sound: the codecs a player sees, and where the two types to switch are when a stereo copy is hidden. */
+export interface Sound { codecs: string[]; stereo: { dolbyAt: number; stereoAt: number } | null }
+/** How much longer or shorter than its Dolby track a stereo copy may be: more, and part of the sound is missing. */
+const STEREO_OFF_SEC = 2;
+const CODECS: Record<string, string> = { 'ec-3': 'eac3', 'ac-3': 'ac3', mp4a: 'aac' };
+
+/**
+ * #514: the sound tracks in an open MP4's index, in order. A hidden one is a whole track whose box is called `free` (space a
+ * player skips) instead of `trak`. Throws when the index cannot be read.
+ */
+function soundTracksOf(fd: number): SoundTrack[] {
+    const read = (at: number, length: number): Buffer => {
+        const buf = Buffer.alloc(length);
+        if (fs.readSync(fd, buf, 0, length, at) !== length) throw new Error('the MP4 index is cut short');
+        return buf;
+    };
+    const boxes = (from: number, to: number) => {
+        const found: { type: string; at: number; body: number; end: number }[] = [];
+        for (let at = from; at + 8 <= to;) {
+            const head = read(at, 8);
+            let size = head.readUInt32BE(0), body = at + 8;
+            if (size === 1) { size = Number(read(at + 8, 8).readBigUInt64BE(0)); body += 8; }
+            if (size < body - at || at + size > to) throw new Error('the MP4 index is not readable');
+            found.push({ type: head.toString('latin1', 4), at, body, end: at + size });
+            at += size;
+        }
+        return found;
+    };
+    const inside = (list: ReturnType<typeof boxes>, ...types: string[]) => types.reduce((from, type) => {
+        const box = from.find(b => b.type === type);
+        if (!box) throw new Error(`the MP4 has no ${type}`);
+        return type === types.at(-1) ? [box] : boxes(box.body, box.end);
+    }, list)[0]!;
+    const moov = inside(boxes(0, fs.fstatSync(fd).size), 'moov');
+    const tracks: SoundTrack[] = [];
+    for (const box of boxes(moov.body, moov.end)) {
+        const hidden = box.type === 'free';
+        if (hidden ? box.end - box.body < 8 || read(box.body + 4, 4).toString('latin1') !== 'tkhd' : box.type !== 'trak') continue;
+        const mdia = inside(boxes(box.body, box.end), 'mdia');
+        if (read(inside(boxes(mdia.body, mdia.end), 'hdlr').body + 8, 4).toString('latin1') !== 'soun') continue;
+        // stsd: version, flags and the count (8 bytes), then the first entry's size and codec
+        const codec = read(inside(boxes(mdia.body, mdia.end), 'minf', 'stbl', 'stsd').body + 12, 4).toString('latin1');
+        // mdhd: version and flags (4), two times (4 or 8 bytes each), the ticks a second (4), the length in them (4 or 8)
+        const mdhd = inside(boxes(mdia.body, mdia.end), 'mdhd').body, wide = read(mdhd, 1)[0] === 1;
+        const perSecond = read(mdhd + (wide ? 20 : 12), 4).readUInt32BE(0);
+        const length = wide ? Number(read(mdhd + 24, 8).readBigUInt64BE(0)) : read(mdhd + 16, 4).readUInt32BE(0);
+        tracks.push({ at: box.at + 4, hidden, codec: CODECS[codec] || codec, seconds: length / perSecond });
+    }
+    return tracks;
+}
+
+/**
+ * #514: hide the stereo copy in a new MP4 (its Dolby track, then the copy for browsers): its box is renamed `free`, so every
+ * player finds the Dolby track alone, as before. Which of two tracks Apple's player picks differs by device, whatever the
+ * file says (measured), so it is never given the choice. Four bytes in place, nothing moves. Throws when the file is not as expected.
+ */
+function hideStereo(file: string): true {
+    const fd = fs.openSync(file, 'r+');
+    try {
+        const [dolby, stereo, ...more] = soundTracksOf(fd);
+        if (!dolby || !stereo || more.length || dolby.hidden || stereo.hidden || !['ac3', 'eac3'].includes(dolby.codec) || stereo.codec !== 'aac') {
+            throw new Error('its sound is not one Dolby track and one stereo copy');
+        }
+        if (!(Math.abs(dolby.seconds - stereo.seconds) <= STEREO_OFF_SEC)) throw new Error(`the stereo copy is ${stereo.seconds.toFixed(1)} s long, the Dolby track ${dolby.seconds.toFixed(1)} s`);
+        const name = Buffer.from('free', 'latin1'), back = Buffer.alloc(4);
+        // A write may take fewer bytes than it was given; then what is there is read back before it counts.
+        for (let done = 0; done < name.length;) {
+            const n = fs.writeSync(fd, name, done, name.length - done, stereo.at + done);
+            if (n <= 0) throw new Error('the stereo copy could not be hidden');
+            done += n;
+        }
+        fs.readSync(fd, back, 0, 4, stereo.at);
+        if (!back.equals(name)) throw new Error('the stereo copy was not hidden as written');
+        return true;
+    } finally { fs.closeSync(fd); }
+}
+
+/** #514: the sound an MP4 has: see Sound. */
+function soundOf(file: string): Sound {
+    const fd = fs.openSync(file, 'r');
+    try {
+        const tracks = soundTracksOf(fd), seen = tracks.filter(t => !t.hidden), hidden = tracks.filter(t => t.hidden);
+        return {
+            codecs: seen.map(t => t.codec),
+            stereo: seen.length === 1 && hidden.length === 1 && hidden[0]!.codec === 'aac' ? { dolbyAt: seen[0]!.at, stereoAt: hidden[0]!.at } : null
+        };
+    } finally { fs.closeSync(fd); }
+}
+
 const LONG: Record<string, (file: string, extra: Extra) => Generator<number, unknown>> = {
     copyInto: (file, extra) => copyInto(file, extra.sources || []),
     sameBytes: (file, extra) => sameBytes(file, extra.sources || [])
@@ -166,6 +257,10 @@ function run(op: string, file: string, extra: Extra = {}): unknown {
             // #141: null when nothing is there; any other error is the caller's to see.
             try { return identityOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }
         }
+        // #514: which file system it is on; null when nothing is there. Two bind mounts of one disk give the same answer.
+        case 'device': {
+            try { return String(fs.statSync(file, { bigint: true }).dev); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }
+        }
         case 'version': {
             // #374: as identity, with the change time (versionOfStat); null when nothing is there.
             try { return versionOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }
@@ -194,6 +289,8 @@ function run(op: string, file: string, extra: Extra = {}): unknown {
             // #289: the names in a folder, or null when it is not there.
             try { return fs.readdirSync(file); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }
         }
+        case 'hideStereo': return hideStereo(file);
+        case 'soundOf': return soundOf(file);
         case 'mkdir': fs.mkdirSync(file); return true;
         case 'writeProbe': {
             const probe = path.join(file, `.pigtv-write-test-${process.pid}-${Date.now()}`);

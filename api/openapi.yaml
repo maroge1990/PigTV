@@ -2152,6 +2152,45 @@ paths:
         "503":
           description: Headers only (HEAD sends no body)
           x-pigtv-no-body: true
+  /api/recordings/{id}/stereo.mp4:
+    get:
+      operationId: getRecordingsStereoMp4
+      summary: A finished recording as MP4 with stereo AAC sound in place of its Dolby track, for browsers (the stereoUrl of playback?audio=1; 404 when it has none)
+      tags:
+        - Recordings
+      x-pigtv-clients:
+        - media
+      x-pigtv-caller: The web player's video element, at the stereoUrl of playback?audio=1
+      security:
+        - bearer: []
+        - tokenQuery: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The file (ranges supported)
+          content:
+            video/mp4:
+              schema: {}
+        "206":
+          description: A range
+          content:
+            video/mp4:
+              schema: {}
+        "401":
+          $ref: "#/components/responses/StreamUnauthorized"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
   /api/recordings/{id}/playback:
     get:
       operationId: getRecordingsPlayback
@@ -2174,6 +2213,13 @@ paths:
             enum:
               - "1"
           description: Answer 202 while preparing instead of waiting
+        - name: audio
+          in: query
+          schema:
+            type: string
+            enum:
+              - "1"
+          description: Add audioCodecs and stereoUrl, the sound of the file (the web app)
       responses:
         "200":
           description: OK
@@ -2194,6 +2240,8 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
         "500":
+          $ref: "#/components/responses/Error"
+        "503":
           $ref: "#/components/responses/Error"
   /api/recordings/{id}/position:
     get:
@@ -3199,6 +3247,11 @@ paths:
           required: true
           schema:
             type: string
+        - name: losing
+          in: query
+          description: The `token` of the delete preview, once the admin has agreed to lose what it lists.
+          schema:
+            type: string
       responses:
         "200":
           description: OK
@@ -3211,6 +3264,26 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+        "409":
+          description: It is recording now (`recording`), or something is only on it that `losing` does not stand for (`still_on_it`)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - error
+                  - code
+                  - report
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                    enum:
+                      - recording
+                      - still_on_it
+                  report:
+                    $ref: "#/components/schemas/ProviderRemoval"
         "500":
           $ref: "#/components/responses/Error"
   /api/sources/{id}/account:
@@ -3400,6 +3473,35 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
+          $ref: "#/components/responses/Error"
+  /api/sources/{id}/delete-preview:
+    get:
+      operationId: getSourcesDeletePreview
+      tags:
+        - Admin
+      x-pigtv-clients:
+        - web
+      x-pigtv-admin: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderRemoval"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "500":
           $ref: "#/components/responses/Error"
   /api/sources/{id}/disable-preview:
     get:
@@ -4472,6 +4574,77 @@ paths:
                 $ref: "#/components/schemas/Version"
 components:
   schemas:
+    ProviderRemovalItems:
+      type: object
+      required:
+        - count
+        - names
+      properties:
+        count:
+          type: integer
+        names:
+          type: array
+          description: The first 20 different names.
+          items:
+            type: string
+    ProviderRemoval:
+      type: object
+      description: What is on a provider and nowhere else.
+      required:
+        - role
+        - next
+        - recording
+        - favourites
+        - seriesRules
+        - bookings
+        - channels
+        - unsure
+        - takingOver
+        - guide
+        - clear
+        - token
+      properties:
+        role:
+          type: string
+          enum:
+            - primary
+            - backup
+        next:
+          type:
+            - object
+            - "null"
+          required:
+            - id
+            - name
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+        recording:
+          type: array
+          items:
+            type: string
+        favourites:
+          $ref: "#/components/schemas/ProviderRemovalItems"
+        seriesRules:
+          $ref: "#/components/schemas/ProviderRemovalItems"
+        bookings:
+          $ref: "#/components/schemas/ProviderRemovalItems"
+        channels:
+          $ref: "#/components/schemas/ProviderRemovalItems"
+        unsure:
+          type: boolean
+        takingOver:
+          type:
+            - integer
+            - "null"
+        guide:
+          type: boolean
+        clear:
+          type: boolean
+        token:
+          type: string
     Category:
       type: object
       properties:
@@ -7061,6 +7234,14 @@ components:
           type:
             - integer
             - "null"
+        audioCodecs:
+          type: array
+          description: Only with audio=1, and only when it could be read. The codec of each sound track at url, in file order (ffprobe names, such as eac3, aac)
+          items:
+            type: string
+        stereoUrl:
+          type: string
+          description: Only with audio=1, and only when url has Dolby sound and the file also holds a stereo copy. The same recording with stereo AAC sound, for a player without Dolby
       required:
         - url
     RecordingPosition:

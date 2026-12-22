@@ -13,7 +13,7 @@ import * as owners from './recordingOwners.mts'; // R5-D1: recordings being dele
 import { withImage } from './recordingRows.mts';
 import { active } from './recordingCapture.mts';
 import * as recordingThumbs from './recordingThumbs.mts';
-import { setScheduleStatus, stillPending } from './recordingSchedules.mts';
+import { setScheduleStatus, unbook, saidUnbooked } from './recordingSchedules.mts';
 import type { ShareError } from './shareFs.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 import type { CaptureEnd, Continuation } from './recordingCapture.mts';
@@ -61,24 +61,14 @@ async function cancelScheduled(id: number, { cancelOnly = false }: { cancelOnly?
 }
 
 /**
- * #377: a rule's booking, not started, whose game is off, or that is to be made again on another channel (`why`;
- * recordingRules): cancelled, no longer the rule's, and every rule's hit on it cleared (no viewer cancelled it), so the
+ * #377: a rule's booking, not started, whose game is off, or is played at another time (`why`; recordingRules): cancelled, no longer the rule's, and every rule's hit on it cleared (no viewer cancelled it), so the
  * game is booked afresh. One transaction (Codex round 1): a
  * restart between a cancel and its clean-up would leave it looking like a viewer's no to the game. -> whether it was
  */
 function cancelOffBooking(id: number, ruleId: number | null, why = 'game is off'): boolean {
-    const row = getDb().transaction(() => {
-        const live = stillPending(id);
-        if (!live || live.rule_id !== ruleId) return null;
-        getDb().prepare("UPDATE scheduled_recordings SET status = 'cancelled', rule_id = NULL WHERE id = ?").run(id);
-        getDb().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(id);
-        getDb().prepare('DELETE FROM recording_rule_hits WHERE schedule_id = ?').run(id);
-        return live;
-    })();
-    if (!row) return false;
-    coordinator.clearPrompt(id);
-    console.log(`[Recordings] Schedule #${id} "${row.title}" (${row.channel_name || '?'}): ${row.status} -> cancelled: rule #${ruleId}'s ${why}`);
-    return true;
+    const row = unbook(id, ruleId);
+    if (row) saidUnbooked(row, ruleId, why);
+    return Boolean(row);
 }
 
 async function cancelMarked(id: number, schedule: ScheduledRow) {

@@ -197,6 +197,7 @@ export function refresh(sourceId: number | string): Promise<AccountRow | null> {
         try {
             if (!login) throw new Error('No login could be found for this provider (no Xtream address in its playlist)');
             const a = await fetchAccount(login, getUserAgent(await settings.get()));
+            if (!await sources.getById(id)) return null; // deleted meanwhile
             db.prepare(`INSERT INTO provider_accounts (source_id, status, exp_date, max_connections, active_cons, is_trial, checked_at, ok, error)
                         VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL)
                         ON CONFLICT(source_id) DO UPDATE SET status = excluded.status, exp_date = excluded.exp_date,
@@ -204,6 +205,7 @@ export function refresh(sourceId: number | string): Promise<AccountRow | null> {
                             is_trial = excluded.is_trial, checked_at = excluded.checked_at, ok = 1, error = NULL`)
                 .run(id, a.status, a.exp_date, a.max_connections, a.active_cons, a.is_trial, now);
         } catch (err) {
+            if (!await sources.getById(id)) return null;
             const message = String(redact((err as Error).message)).slice(0, 200);
             db.prepare(`INSERT INTO provider_accounts (source_id, checked_at, ok, error) VALUES (?, ?, 0, ?)
                         ON CONFLICT(source_id) DO UPDATE SET checked_at = excluded.checked_at, ok = 0, error = excluded.error`)

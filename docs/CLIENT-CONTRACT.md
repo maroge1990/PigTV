@@ -13,6 +13,12 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
   channel missing from the lists is not deleted: keep what is stored for it. Its recordings and its bookings stay in
   `recordings*`, still record, and can be cancelled. `GET /api/sources/:id/disable-preview` (admin) counts the bookings still to
   come plus what is recording now, cancelled ones left out.
+- **Deleting a provider (admin).** `GET /api/sources/:id/delete-preview` lists what is on it and nowhere else (favourites, series
+  rules, bookings, channels still to come, the guide on screen), what records from it now, and who is the primary `next`. `DELETE
+  /api/sources/:id` deletes it when `clear`; else 409 `still_on_it` with that report, until `?losing=` is the `token` of the present
+  one. 409 `recording` while it records. Its bookings are then `cancelled`, and its
+  series rules and favourites gone; what such a rule had booked on another provider still records, as a viewer's own, and a team, sport or game rule
+  may book a cancelled game again on another provider. `unsure`: some favourites may be on the primary too; `takingOver`: the backup about to be the primary.
 - **Pairing (since 4.1.0, D-89).** `pairing` (an integer, `1` now; a server that does not send it is `0`) also answers in the fallback.
   It moves only when the app and the server need each other's newer build. An app built for a higher number says to update the
   server, one built for a lower number says to update the app; nothing is inferred from version numbers.
@@ -96,7 +102,8 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   additive `stableId`, `number`, `health`, and `nextCursor` on the page.
 - `library/guide` programmes (#56, additive, no flag: each key is present only when known): `live: true` when the guide
   flags the airing live (XMLTV `<live/>`) or it is a live sport game's airing (a C-I event of kind `event` on that
-  channel, from the server's last built event list; never a replay); `new`: `true` when flagged new or a premiere,
+  channel, from the server's last built event list). Never a replay, nor (#458) a listing in a competition and at a time
+  whose official fixtures have been read and have no such game, even when the guide flags it live; `new`: `true` when flagged new or a premiere,
   `false` when flagged previously shown (the flag C-M `newOnly` skips), absent when the guide says neither; `subtitle`
   (the episode's title, `<sub-title>`); `episode`: `"S2 E5"`, or `"E5"` with no season, read from `<episode-num>`
   (on-screen `S02E05` or xmltv_ns `1.4.0/1`; anything else is left out); `image`: the programme's artwork as
@@ -127,6 +134,11 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   200). A file replaced, rewritten or moved between the look and the read is a 503 with nothing sent (ask again). The iPad's offline
   downloads fetch `media.mp4` in a background URLSession with the Bearer header and resume with these; the server answers `media.mp4` itself and never redirects it (a background transfer follows a redirect without asking the app, so a proxy in front must not redirect it either; the app checks with a one-byte request that refuses redirects before it starts). `media.mp4`,
   `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have; both answer 409 for a segmented recording whose MP4 is not made yet.
+  Since 1183 (#514) a new recording with Dolby sound (AC-3/E-AC-3) may also hold a stereo copy of it, hidden: `media.mp4`, `/stream` and
+  `/download` show every player the Dolby track alone, as before. With `?audio=1` (the web) `/playback` adds `audioCodecs`, the
+  tracks at `url`, when they could be read, and `stereoUrl` (`/api/recordings/{id}/stereo.mp4`) when there is a copy: the same
+  file with AAC-LC stereo in place of the Dolby track, with ranges and an ETag of its own. With `audio=1` it also answers 202 `preparing` for up to about 20 s
+  while a slow share is read, then 503, and 503 at once when the share does not answer. Without `audio=1` the answer is unchanged.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
   Since #377 (Codex r7) the body may also carry the channel's `stableId` (optional, additive). With it the server writes
   the channel that has that identity **now** (a reorder recycles bare M3U position ids, so the bare id a client holds may
@@ -440,8 +452,10 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - `POST /api/recordings/rules` `{kind, match, sourceId?, channelId?, stableId?, channelName?, preBufferMin?, postBufferMin?, newOnly?}`
   → 201 the rule plus `scheduled` (how many it scheduled at once); 200 with the existing rule when the same one exists;
   400 `{error}` when invalid.
-  - `sport`: `match` is a follow keyword (a team, `"NFL: Kansas City Chiefs"`; a league, `"AFL"`; any word). Every Sport
-    event (C-I) it follows in the next 72 h, never a replay, on the event's best channel.
+  - `sport`: `match` is a follow keyword (a team, `"NFL: Kansas City Chiefs"`; a league, `"AFL"`; any word). The games
+    of the official fixtures (C-R's) it follows by competition, side or title in the next 8 days (a Test's days: 72 h), once the guide lists them,
+    never a listing no fixture has (#458). Fixtures that cannot be read: those last stored, however old. Only a competition with no fixtures to read (darts) goes by the guide's listings, in the next 72 h. A match played in a day is recorded once, as a `team` rule's (its rows carry the
+    game); a Test, tour event or race weekend on each of its listings until it is over. Before, every Sport event (C-I).
   - `series`: `match` is the programme title, on the channel `sourceId` + `channelId` (bare or composite id; since 1154
     an optional `stableId`, the channel as the client listed it, decides instead of `channelId`; 400 when it is gone). Every airing
     in the guide (7 days); `newOnly` skips airings the guide flags as previously shown. Episodes are told apart by the
@@ -450,7 +464,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     sport (required; 400 otherwise). Records the team's games from the fixture (never guide titles, never a replay),
     in the leagues of that sport the rule's maker follows (since 1.16.0 none while they follow none: the rule waits
     until they follow one again; every league for a rule with no maker), each on the channel the guide airs it
-    on, once it appears in the next 72 h. Recordings are kept until deleted (D-42). Rules add `sport`, `createdBy` and
+    on (since #458 also when the guide uses a nickname, starts it hours early with the pre-game, or lists the only game on
+    then without its teams, "AFL: Grand Final"; `game` rules too), once it appears in the next 8 days (72 h before #458). Recordings are kept until deleted (D-42). Rules add `sport`, `createdBy` and
     `createdByName` (who set it, for Recordings). Unfollowing a team does not remove its rule: ask whether to keep it,
     then `DELETE` it if not. Since #409 (no flag), when an account stops following a competition or a whole sport
     (C-U, C-P), the not-yet-started bookings its own team rules made there are cancelled (as Cancel only: never a
@@ -461,7 +476,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     older build after a rollback, record as before. A booking whose padding was edited, or that won a clash, is still
     cancelled when it is the rule's own; one moved to another channel or programme is no longer the rule's.
   - `game` (0465, #234): `gameId` a C-R card's `id` (400 if malformed or not a known game); records that one game, as
-    `team` does its games, once a listing joins it (the next 72 h): Record on a card with no `channels` yet. `match` is
+    `team` does its games, once a listing joins it (the next 8 days): Record on a card with no `channels` yet. `match` is
     the game's title from the catalogue (what older clients show; a sent `match` is ignored); the rule carries `gameId`
     and its game's `sport`. One rule per game: a second POST for it answers 200 with the same rule. Its listing is
     judged against the league's whole catalogue (0467). It removes itself 36 h after the game's start (its recording
@@ -1553,8 +1568,8 @@ be 2–100 characters, else 400 `{ error }`; `limit` 1–50, default 20, applies
   that shows it (quality UHD, FHD, HD, untagged, SD, then guide order); a programme no visible channel shows is left
   out. `subtitle`, `episode`, `live`, `new` and `image` are the #56 fields (§2, `library/guide` programmes), each absent
   when unknown; `image` is always `/api/logo/<key>`.
-- `events`: C-I event objects (the `GET /api/sports/events` shape, channels best first) of kind `event` (no replays) in
-  the next 72 h and not yet over, whose `title` or one of its `aliases` has every word of `q`; soonest `start` first.
+- `events`: C-I event objects (the `GET /api/sports/events` shape, channels best first) of kind `event` (no replays) that
+  an official fixture has (#458; a listing alone is only in `programmes`, unless its competition's fixtures are not read for that day), in the next 72 h and not yet over, whose `title` or one of its `aliases` has every word of `q`; soonest `start` first.
 - `teams`: `[{ id, name, league, logo?, followed }]` from the leagues' rosters the server keeps (C-U `names`' teams):
   `id` the roster's id (a string), `name` its display name, `league` the canonical league, `logo` `/api/logo/<key>` when
   it has one, `followed` whether the asking account follows that name in the league's sport (C-U). Followed first, then

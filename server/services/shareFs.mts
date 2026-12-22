@@ -25,9 +25,10 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import * as shareFsWorker from './shareFsWorker.mts';
 import type { ChildProcess } from 'node:child_process';
+import type { Sound } from './shareFsWorker.mts';
 
 /** A failed file call: an errno code, or SHARE_UNRESPONSIVE with whether it was `sent` and, if so, when it can no longer land. */
-export interface ShareError extends Error { code?: string; sent?: boolean; settled?: Promise<void>; /** the failed call was the unlink itself (recordingOwners) */ fromUnlink?: boolean; /** the partial it was made from stays for the next attempt (recordingSegments) */ keepPartial?: boolean }
+export interface ShareError extends Error { code?: string; sent?: boolean; settled?: Promise<void>; /** the failed call was the unlink itself (recordingOwners) */ fromUnlink?: boolean; /** the failed call was hiding an MP4's stereo copy (recordingMedia.makeMp4) */ hidingStereo?: boolean; /** the partial it was made from stays for the next attempt (recordingSegments) */ keepPartial?: boolean }
 export interface Space { freeBytes: number; totalBytes: number }
 export interface FileSize { size: number; mtimeMs: number }
 interface CallOptions { timeoutMs?: number }
@@ -44,15 +45,17 @@ export interface FileIo {
     identity(file: string): Promise<string | null>; version(file: string): Promise<string | null>; protect(file: string): Promise<boolean>;
     unlink(file: string): Promise<boolean>; link(file: string, to: string): Promise<true>; nlink(file: string): Promise<number | null>;
     rename(file: string, to: string): Promise<true>; readdir(file: string): Promise<string[] | null>; sizeOf(file: string): Promise<number | null>;
+    hideStereo(file: string): Promise<true>; soundOf(file: string): Promise<Sound>; device(file: string): Promise<string | null>;
 }
-export interface OwnIo extends Pick<FileIo, 'exists' | 'stat' | 'statfs'> { writeProbe(file: string): Promise<boolean> }
+export interface OwnIo extends Pick<FileIo, 'exists' | 'stat' | 'statfs' | 'soundOf' | 'hideStereo'> { writeProbe(file: string): Promise<boolean> }
 
 const lazyRequire = createRequire(import.meta.url);
 const WORKER = lazyRequire.resolve('./shareFsWorker.mts'); // the share's helper process (resolved like a require: a move that separates them fails at load)
 
 // How long a call may take before the share counts as unresponsive (a test may shorten it).
 // copyStallMs (#289): how long a long call may go without progress.
-const tuning: { timeoutMs: number; copyStallMs: number } = { timeoutMs: 5000, copyStallMs: 30000 };
+// soundMs (#514): an MP4's index is some sixty small reads, slow on a slow share.
+const tuning: { timeoutMs: number; copyStallMs: number; soundMs: number } = { timeoutMs: 5000, copyStallMs: 30000, soundMs: 20000 };
 
 let child: ChildProcess | null = null;
 let nextId = 1;
@@ -65,6 +68,12 @@ const stuck: Set<ChildProcess> = new Set();
 // MAX_OWN_HELPERS live or stuck ones exist at a time. They leave on the child's exit.
 const MAX_OWN_HELPERS = 4;
 const ownHelpers: Set<OwnHelper> = new Set();
+// #514: the same for reading an MP4's index and for hiding its stereo copy, apart: none takes another's places.
+const soundHelpers: Set<OwnHelper> = new Set();
+const hideHelpers: Set<OwnHelper> = new Set();
+const MAX_SOUND_READS = 2;
+let soundReads = 0;
+const soundQueue: (() => void)[] = [];
 const spawner: { fork: (file: string) => ChildProcess } = { fork: (file) => fork(file, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], serialization: 'json' }) };
 const pending: Map<number, Waiting & { child: ChildProcess }> = new Map(); // id -> { resolve, reject, timer }
 let unresponsiveSince: number | null = null;
@@ -262,6 +271,21 @@ const unlink = (file: string, opts?: CallOptions): Promise<boolean> => call('unl
 const link = (file: string, to: string, opts?: CallOptions): Promise<true> => call('link', file, opts, { to: String(to) });
 const nlink = (file: string, opts?: CallOptions): Promise<number | null> => call('nlink', file, opts);
 const rename = (file: string, to: string, opts?: CallOptions): Promise<true> => call('rename', file, opts, { to: String(to) });
+/** #514: a new MP4's stereo copy hidden from every player but the web's (shareFsWorker.hideStereo). */
+const hideStereo = (file: string): Promise<true> => withOwnHelper((io) => io.hideStereo(file), { timeoutMs: tuning.soundMs, path: file, helpers: hideHelpers });
+/** #514: the sound tracks an MP4 has, a hidden stereo copy too. On a helper of its own: no other call waits behind it or is lost with it. MAX_SOUND_READS at a time, the others wait. */
+async function soundOf(file: string): Promise<Sound> {
+    if (soundReads < MAX_SOUND_READS) soundReads++;
+    else await new Promise<void>((resolve) => soundQueue.push(resolve)); // it is handed the place of one that ended
+    try {
+        return await withOwnHelper((io) => io.soundOf(file), { timeoutMs: tuning.soundMs, path: file, helpers: soundHelpers });
+    } finally {
+        const next = soundQueue.shift();
+        if (next) next(); else soundReads--;
+    }
+}
+/** #514: which file system a path is on, or null when nothing is there. */
+const device = (file: string, opts?: CallOptions): Promise<string | null> => call('device', file, opts);
 /** #289: the names in a folder, or null when it is not there. */
 const readdir = (file: string, opts?: CallOptions): Promise<string[] | null> => call('readdir', file, opts);
 /**
@@ -281,26 +305,26 @@ const local: FileIo = {
     exists: (f) => runHere('exists', f), stat: (f) => runHere('stat', f), statfs: (f) => runHere('statfs', f), identity: (f) => runHere('identity', f), version: (f) => runHere('version', f),
     protect: (f) => runHere('protect', f),
     unlink: (f) => runHere('unlink', f), link: (f, to) => runHere('link', f, { to: String(to) }), nlink: (f) => runHere('nlink', f),
-    rename: (f, to) => runHere('rename', f, { to: String(to) }), readdir: (f) => runHere('readdir', f),
+    rename: (f, to) => runHere('rename', f, { to: String(to) }), readdir: (f) => runHere('readdir', f), hideStereo: (f) => runHere('hideStereo', f), soundOf: (f) => runHere('soundOf', f), device: (f) => runHere('device', f),
     async sizeOf(f: string): Promise<number | null> { try { const s = await runHere<FileSize | null>('stat', f); return s ? s.size : 0; } catch (e) { return null; } }
 };
 
 /**
- * M2 (review of 0568): `work(io)` with calls (exists, stat, statfs, writeProbe) on a helper of its own: a fresh one,
+ * M2 (review of 0568): `work(io)` with calls (exists, stat, statfs, writeProbe, soundOf, hideStereo) on a helper of its own: a fresh one,
  * forked for it, each call with its own deadline, killed once `work` has settled. For a path an admin typed (Settings): it
  * never waits behind the shared helper's calls, nor counts toward its stuck set or its unresponsive state, so a local path
  * is answered while the share hangs. A missed deadline rejects with SHARE_UNRESPONSIVE (as `call`), and later calls fail at once.
  * `path`: the typed path; while a helper killed for it (or a path under or over it) has not exited, a request fails at once
- * without forking, as does any request while MAX_OWN_HELPERS helpers have not exited.
+ * without forking, as does any request while MAX_OWN_HELPERS of its `helpers` have not exited.
  */
-async function withOwnHelper<T>(work: (io: OwnIo) => Promise<T>, { timeoutMs = tuning.timeoutMs, path: typed = null }: { timeoutMs?: number; path?: string | null } = {}): Promise<T> {
+async function withOwnHelper<T>(work: (io: OwnIo) => Promise<T>, { timeoutMs = tuning.timeoutMs, path: typed = null, helpers = ownHelpers }: { timeoutMs?: number; path?: string | null; helpers?: Set<OwnHelper> } = {}): Promise<T> {
     const resolved = typed ? path.resolve(String(typed)) : null;
     const nested = (a: string, b: string): boolean => { const r = path.relative(a, b); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
     if (!inProcess) {
-        if (resolved && [...ownHelpers].some(h => h.killed && h.path && (nested(h.path, resolved) || nested(resolved, h.path)))) {
+        if (resolved && [...helpers].some(h => h.killed && h.path && (nested(h.path, resolved) || nested(resolved, h.path)))) {
             throw unanswered('The folder is not answering (an earlier check of it is still stuck)', null);
         }
-        if (ownHelpers.size >= MAX_OWN_HELPERS) {
+        if (helpers.size >= MAX_OWN_HELPERS) {
             throw unanswered('Folder checks are not answering (earlier ones are still stuck)', null);
         }
     }
@@ -317,7 +341,7 @@ async function withOwnHelper<T>(work: (io: OwnIo) => Promise<T>, { timeoutMs = t
             helper = spawner.fork(WORKER);
             const mine = helper;
             entry = { path: resolved, helper: mine, killed: false };
-            ownHelpers.add(entry);
+            helpers.add(entry);
             const mineEntry = entry;
             mine.on('message', (msg: Answer) => {
                 const w = waiting.get(msg && msg.id);
@@ -328,9 +352,9 @@ async function withOwnHelper<T>(work: (io: OwnIo) => Promise<T>, { timeoutMs = t
                 else w.resolve(msg.result);
             });
             const gone = () => { lost = lost || 'The folder check stopped'; fail(unanswered(lost, exitOf(mine))); };
-            mine.on('exit', () => { ownHelpers.delete(mineEntry); gone(); });
+            mine.on('exit', () => { helpers.delete(mineEntry); gone(); });
             // A child that failed to spawn emits 'error' and 'close' but never 'exit': it has no pid and cannot be stuck.
-            const leave = () => ownHelpers.delete(mineEntry);
+            const leave = () => helpers.delete(mineEntry);
             mine.on('error', () => { if (!mine.pid) leave(); gone(); });
             mine.on('close', leave);
         }
@@ -354,7 +378,7 @@ async function withOwnHelper<T>(work: (io: OwnIo) => Promise<T>, { timeoutMs = t
             }
         });
     };
-    const io: OwnIo = { exists: (f) => ask('exists', f), stat: (f) => ask('stat', f), statfs: (f) => ask('statfs', f), writeProbe: (f) => ask('writeProbe', f) };
+    const io: OwnIo = { exists: (f) => ask('exists', f), stat: (f) => ask('stat', f), statfs: (f) => ask('statfs', f), writeProbe: (f) => ask('writeProbe', f), soundOf: (f) => ask('soundOf', f), hideStereo: (f) => ask('hideStereo', f) };
     try {
         return await work(io);
     } finally {
@@ -413,6 +437,6 @@ function _inProcess(on: boolean): void { inProcess = !!on; }
 
 export {
     _inProcess, spawner as _spawner, stuck as _stuck, ownHelpers as _ownHelpers, call, copyInto, sameBytes, exists, stat, statfs,
-    mkdir, writeProbe, identity, version, protect, unlink, link, nlink, rename, readdir, sizeOf, local, withOwnHelper, diskInfo,
+    mkdir, writeProbe, identity, version, protect, unlink, link, nlink, rename, readdir, sizeOf, hideStereo, soundOf, device, local, withOwnHelper, diskInfo,
     unresponsive, reset, tuning
 };
