@@ -792,6 +792,21 @@ test('a booking a viewer chose or changed is not cancelled for its game\'s new t
     }
 });
 
+// Codex on 4.4.0, round 4 (9)
+test('a new date the collector cannot vouch for is not gone by', async () => {
+    fixture(AFL, T, 'Collingwood', 'Carlton');
+    const r = every();
+    events = [listing('AFL: Collingwood v Carlton', T)];
+    await rules.evaluate({ now: NOW, fresh: true });
+    const far = NOW + 7 * 24 * H;
+    fixture(AFL, far, 'Collingwood', 'Carlton'); // further ahead than it reads often, so it cannot tell a real time from a stand-in
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(starts(r.id), [T]);
+    seasonGame(1, far, 'Collingwood', 'Carlton'); // the season says it is one
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(starts(r.id), []);
+});
+
 test('a game whose time ESPN has not set takes a listing that names both its sides, within three days', async () => {
     const both = 'AFL: Collingwood v Carlton', unset = (n, start, a = 'Collingwood', b = 'Carlton', more = {}) => seasonGame(n, start, a, b, { settled: 0, ...more });
     for (const [what, make] of everyKind) { // a doubleheader: the guess is before the first game, or long after

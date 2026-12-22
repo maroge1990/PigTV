@@ -305,7 +305,8 @@ recorder's start, Search, the Guide's live marks and which listing is a replay (
 - A game played or over is "scheduled" again only with a new date. A game is its ESPN id: two ids are never merged.
 - A time not settled moves and cancels nothing, and is not booked from: a match of two known sides within 72 hours only takes a
   listing that names both, once the other games have theirs. Not settled: ESPN's own flag, a side "TBD"/"TBC", or a whole round on one day at three times
-  or fewer (AFL's unscheduled rounds, which ESPN does not flag; only a season's answer shows it).
+  or fewer (AFL's unscheduled rounds, which ESPN does not flag; only a season's answer shows it), or a new date over 72 hours
+  ahead that only the collector gave (the season's next answer settles it).
 - A game an answer or a team's schedule leaves out stays as it was: rows go by age. So the table says which games there are,
   never that there is no other: whether a listing without a game may be dropped is asked per listing of the collector's
   window alone (`sportsFixtures.covered`).

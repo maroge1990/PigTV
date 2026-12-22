@@ -29,7 +29,7 @@ const WAS_MS = 15 * 60e3;
 
 /** `startKnown` false: listed, but its time (or a side) is not settled: nothing goes by that time (games()). `was`: the settled starts it had before this one. */
 export interface OfficialGame extends GameMeta { state: string; startKnown: boolean; was: number[] }
-/** What one answer says of a game. `asked`: its request's number; `settled` undefined: it cannot tell (the row's own holds while the start does). */
+/** What one answer says of a game. `asked`: its request's number; `settled` undefined: it cannot tell (the row's own holds while the start does; another start is not settled). */
 export interface Fact { id: string; league: string; asked: number; start?: number; settled?: boolean | undefined; state?: string | undefined; data?: string }
 /** What changed: `on`: a game known before is on again, or has another start, or sides; `off`: one is off now; `appeared`: ids not known before. */
 export interface News { on: boolean; off: boolean; appeared: string[] }
@@ -128,7 +128,7 @@ function take(db: Db, facts: Fact[], now: number): News {
                     const was = JSON.parse(row.was) as number[]; // all of them: a second correction must not make the first slot bookable again
                     if (!was.some(w => Math.abs(w - row.start!) < WAS_MS)) row.was = JSON.stringify([...was, row.start]);
                 }
-                row.settled = Number(f.settled ?? (same ? Boolean(row.settled) : true));
+                row.settled = Number(f.settled ?? (same && Boolean(row.settled))); // (a new date nothing vouches for is not one to go by)
                 row.start = f.start;
                 row.start_asked = f.asked;
             }
