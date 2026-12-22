@@ -191,13 +191,15 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   series pair by the channel's stable identity.
   A name-derived event-slot programme belongs to its slot only (0247).
 
-- **A rule's booking is its official game's for good** (#458): `schedule_fixture` keeps the game (a Test's day too) and the
-  start it was booked from (an older build's booking: its own time). It passes to no other game id, and goes only when
-  `officialGames` says the game is off or has another date (`movedAway`: a settled start over 90 minutes away that its
-  programme does not fit). A moved one moves to the new listing; until the guide has it the booking is held where it is, never
-  started (`offBooking`), and two minutes before it would start the guide is read once more: moved, or cancelled then
-  (`settleMoved`). A listing that fits only a former time is never taken (`oldSlots`). A look whose guide could not be read is taken again. A capture under way is left alone and the
-  new date booked beside it; so is the game's own listing after a recording of a repeat that was over before the game starts. A slot booked for another game, a Test's day too, is never given up to this one.
+- **A rule's booking is its official game's** (#458): linked by `sport_game_id` (a Test's day: by `schedule_fixture`), it passes
+  to no other game id, and a slot booked for another game is never given up to this one.
+  - One rule says what is not of a game (`fixtureListings.notOf`): for a settled start, a programme over by then, or one at a
+    time the game had before it was brought forward. It holds for listings (rules, Search, the Guide's marks) and for bookings.
+  - A game that moved: the pass that hears of it reads the guide as it is now, moves the booking to the new listing, or cancels
+    it when there is none (`cancelMoved`); the pass that sees the new listing books it. Never a booking a viewer made, chose in
+    a clash or changed (`schedule_rule_made.changed`); one whose game is called off is cancelled as before (`checkOffGames`).
+  - A capture under way is never stopped or shortened. When it is not of its game after all, the game is booked beside it
+    (`releaseHits`). Known limit: begun before ESPN corrected the time, it can keep the game waiting when there is one slot.
 
 - **One game, one active schedule** (#329; C-M). `scheduleFromProgram`, which the route and every rule use, checks for an
   active schedule of the same `gameId` (household-wide) and inserts in one synchronous SQLite transaction; a hit is

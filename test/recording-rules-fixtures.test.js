@@ -70,16 +70,16 @@ test('a listing no fixture has (a replay marked live, a show) is not recorded; t
     const r = every();
     fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
     events = [listing('AFL: Sydney v Richmond', NOW + 20 * H), listing('AFL: The Grand Final', NOW + 40 * H), listing('AFL: Collingwood v Carlton', NOW + 29.5 * H)];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(booked(r.id).map(s => [s.title, s.program_start, s.sport_game_id]), [['AFL: Collingwood v Carlton', NOW + 29.5 * H, AFL]]);
-    assert.deepEqual(await rules.evaluate({ now: NOW + H }), [], 'once');
+    assert.deepEqual(await rules.evaluate({ now: NOW + H, fresh: true }), [], 'once');
 });
 
 test('a repeat of the same game later is not a second recording', async () => {
     const r = every();
     fixture(AFL, NOW + 2 * H, 'Collingwood', 'Carlton');
     events = [listing('AFL: Collingwood v Carlton', NOW + 2 * H), listing('AFL: Collingwood v Carlton', NOW + 3 * H, { channel: 'two' }), listing('AFL: Collingwood v Carlton', NOW + 26 * H)];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(starts(r.id), [NOW + 2 * H]);
 });
 
@@ -87,28 +87,28 @@ test('the fixtures unreachable: a game read before the outage is still recorded,
     const r = every();
     fixture(AFL, NOW + 60 * H, 'Collingwood', 'Carlton');
     // nothing more is read; the guide lists the game two days later
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(starts(r.id), []);
     events = [listing('AFL: Collingwood v Carlton', NOW + 60 * H)];
-    await rules.evaluate({ now: NOW + 50 * H });
+    await rules.evaluate({ now: NOW + 50 * H, fresh: true });
     assert.deepEqual(starts(r.id), [NOW + 60 * H]);
     // even with the game gone from what the server holds, no booking is cancelled for it
     sqlite.getDb().prepare('DELETE FROM sports_dashboard_catalog').run();
-    await rules.evaluate({ now: NOW + 51 * H });
+    await rules.evaluate({ now: NOW + 51 * H, fresh: true });
     assert.deepEqual(starts(r.id), [NOW + 60 * H]);
 });
 
-test('a game that is moved: its booking follows the new listing, and waits where it is until the guide has one', async () => {
+test('a game that is moved: its booking goes when the guide has no new listing, and the game is booked once it has', async () => {
     const r = every();
     fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
     events = [listing('AFL: Collingwood v Carlton', NOW + 30 * H)];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     fixture(AFL, NOW + 50 * H, 'Collingwood', 'Carlton');
-    await rules.evaluate({ now: NOW });
-    assert.deepEqual(starts(r.id), [NOW + 30 * H], 'the guide has not moved it yet');
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(starts(r.id), [], 'the guide has not moved it yet');
     events = [listing('AFL: Collingwood v Carlton', NOW + 50 * H)];
-    await rules.evaluate({ now: NOW });
-    assert.deepEqual(starts(r.id), [NOW + 50 * H], 'one booking, moved');
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(starts(r.id), [NOW + 50 * H], 'booked again, there');
     fixture(AFL, NOW + 50 * H, 'Collingwood', 'Carlton', { state: 'postponed' });
     rules.checkOffGames(NOW);
     assert.deepEqual(starts(r.id), [], 'postponed: cancelled');
@@ -118,10 +118,10 @@ test('a fixture with a placeholder time takes no listing; once its time is known
     const r = every();
     events = [listing('AFL: Collingwood v Carlton', NOW + 30 * H)];
     fixture(AFL, NOW + 60 * H, 'Collingwood', 'Carlton');
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(starts(r.id), []);
     fixture(AFL, NOW + 30 * H + 600000, 'Collingwood', 'Carlton');
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(starts(r.id), [NOW + 30 * H]);
 });
 
@@ -130,12 +130,12 @@ test('a Test: every day still to play is recorded, and nothing once it is over',
     const test1 = { league: 'Cricket', format: 'test', end: NOW + 60 * H };
     fixture('espn:cricket/1:1', NOW - 40 * H, 'Australia', 'New Zealand', { ...test1, state: 'live' });
     events = [listing('Cricket: Australia v New Zealand', NOW + 8 * H, { league: 'Cricket', hours: 7 }), listing('Cricket: Australia v New Zealand', NOW + 32 * H, { league: 'Cricket', hours: 7 })];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(starts(r.id), [NOW + 8 * H, NOW + 32 * H]);
     sqlite.getDb().prepare('DELETE FROM recording_rule_hits').run();
     sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run();
     fixture('espn:cricket/1:1', NOW - 40 * H, 'Australia', 'New Zealand', { ...test1, state: 'finished' });
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(starts(r.id), [], 'a repeat of a finished Test');
 });
 
@@ -145,9 +145,9 @@ test('a match ESPN lists under two series is one game: recorded once', async () 
     fixture('espn:cricket/11:7', NOW + 20 * H, 'Thailand', 'Philippines', t20);
     fixture('espn:cricket/12:7', NOW + 20 * H, 'Thailand', 'Philippines', t20);
     events = [listing('Cricket: Thailand v Philippines', NOW + 20 * H, { league: 'Cricket' })];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(booked(r.id).map(s => s.sport_game_id), ['espn:cricket/11:7']);
-    assert.deepEqual(await rules.evaluate({ now: NOW }), []);
+    assert.deepEqual(await rules.evaluate({ now: NOW, fresh: true }), []);
 });
 
 test('upgrade: a game the viewer cancelled when rules went by the guide\'s listing stays cancelled, and one booked then is not booked twice', async () => {
@@ -161,13 +161,13 @@ test('upgrade: a game the viewer cancelled when rules went by the guide\'s listi
         const id = old.run(ev.title, source.id, ev.start, ev.end, status, r.id, NOW).lastInsertRowid;
         sqlite.getDb().prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, ?)').run(r.id, `event:${ev.id}`, id, NOW);
     }
-    assert.deepEqual(await rules.evaluate({ now: NOW }), []);
+    assert.deepEqual(await rules.evaluate({ now: NOW, fresh: true }), []);
     assert.deepEqual(starts(r.id), [NOW + 50 * H]);
     assert.equal(booked(r.id)[0].sport_game_id, 'espn:australian-football/afl:2', 'linked, so it stops with its game');
-    assert.deepEqual(await rules.evaluate({ now: NOW }), []);
+    assert.deepEqual(await rules.evaluate({ now: NOW, fresh: true }), []);
 });
 
-const booking = async (match, list, at = NOW) => { const r = every(match); events = list; await rules.evaluate({ now: at }); return booked(r.id).map(s => s.title); };
+const booking = async (match, list, at = NOW) => { const r = every(match); events = list; await rules.evaluate({ now: at, fresh: true }); return booked(r.id).map(s => s.title); };
 
 test('a sport no fixtures are read for goes by the guide, as before: darts, and never a replay', async () => {
     fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
@@ -179,11 +179,11 @@ test('PIGTV_SPORT_FIXTURES=0: every rule goes by the guide, and a game booked be
     const r = every(), list = [listing('AFL: Collingwood v Carlton', NOW + 30 * H), listing('AFL: Essendon v Richmond', NOW + 50 * H)];
     fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
     events = list;
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(starts(r.id), [NOW + 30 * H], 'with fixtures, only the game they have');
     process.env.PIGTV_SPORT_FIXTURES = '0';
     try {
-        await rules.evaluate({ now: NOW });
+        await rules.evaluate({ now: NOW, fresh: true });
         assert.deepEqual(starts(r.id), [NOW + 30 * H, NOW + 50 * H]);
     } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
 });
@@ -228,10 +228,10 @@ for (const [name, league, fixtures, listed] of [
     fixtures.forEach(([start, a, b, more], i) => real(i + 1, league, start, a, b, more));
     const r = every(league);
     events = listed.map(([title, start]) => listing(title, start, { league }));
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(starts(r.id), listed.map(([, start]) => start));
     if (league !== 'Cricket') assert.equal(new Set(booked(r.id).map(s => s.sport_game_id)).size, fixtures.length === 1 || league === 'EPL' ? 1 : 2, 'each linked to its game');
-    assert.deepEqual(await rules.evaluate({ now: NOW }), [], 'once');
+    assert.deepEqual(await rules.evaluate({ now: NOW, fresh: true }), [], 'once');
 });
 
 test('not taken for a game: other teams, a women\'s side, a show, the same sides next day, a repeat once it is over', async () => {
@@ -264,11 +264,11 @@ test('a repeat over before the game starts never takes it from its own listing, 
     const repeat = listing('AFL: Collingwood v Carlton', T - 6 * H, { channel: 'two' });
     const r = every();
     events = [repeat, listing('AFL: Grand Final', T - H / 2)];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(booked(r.id).map(s => [s.title, s.sport_game_id]), [['AFL: Grand Final', 'espn:x/afl:1']]);
     real(2, 'AFL', T + H, 'Sydney', 'Geelong'); // and with a second final on, when the listing is linked to neither
     for (const t of ['recording_rule_hits', 'scheduled_recordings']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(booked(r.id).map(s => s.title), ['AFL: Grand Final']);
 });
 
@@ -276,7 +276,7 @@ test('a repeat hours after the start never takes the game from its own listing',
     real(1, 'AFL', T, 'Collingwood', 'Carlton');
     const r = every();
     events = [listing('AFL: Grand Final', T - H / 2), listing('AFL: Collingwood v Carlton', T + 5 * H, { channel: 'two' })];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(booked(r.id).map(s => [s.title, s.sport_game_id]), [['AFL: Grand Final', 'espn:x/afl:1']]);
 });
 
@@ -284,16 +284,16 @@ test('a doubleheader\'s second game, hours before ESPN\'s time, is not lost to a
     real(1, 'MLB', T, 'New York Yankees', 'Boston Red Sox'); real(2, 'MLB', T + 10 * H, 'New York Yankees', 'Boston Red Sox'); real(3, 'MLB', T + 10 * H, 'Kansas City Royals', 'Seattle Mariners');
     const r = every('MLB');
     events = [listing('MLB: Yankees v Red Sox', T, { league: 'MLB' }), listing('MLB: Yankees v Red Sox', T + 3.5 * H, { league: 'MLB' }), listing('MLB: Sunday Night Baseball', T + 10 * H, { league: 'MLB' })];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(starts(r.id).slice(0, 2), [T, T + 3.5 * H]);
-    assert.equal(booked(r.id)[1].sport_game_id, 'espn:x/mlb:2');
+    assert.equal(booked(r.id)[1].sport_game_id, null, 'over before ESPN has the second one start: a game, not known which');
 });
 
 test('sides no team is known by, with several games on: recorded by the listing, linked to none', async () => {
     real(1, 'EPL', T, 'Tottenham Hotspur', 'Arsenal'); real(2, 'EPL', T, 'Manchester United', 'Everton');
     const r = every('EPL');
     events = [listing('Premier League: Spurs v Gunners', T, { league: 'EPL' })];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(booked(r.id).map(s => [s.title, s.sport_game_id]), [['Premier League: Spurs v Gunners', null]]);
 });
 
@@ -321,11 +321,11 @@ test('a booked game whose listing shifts stays one booking: fixtures switched of
         fixture(AFL, T, 'Collingwood', 'Carlton');
         const r = every();
         events = [listing('AFL: Collingwood v Carlton', T)];
-        await rules.evaluate({ now: NOW });
+        await rules.evaluate({ now: NOW, fresh: true });
         try {
             change();
             events = later;
-            await rules.evaluate({ now: NOW });
+            await rules.evaluate({ now: NOW, fresh: true });
         } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
         assert.deepEqual(starts(r.id), [T + H / 3], what);
     }
@@ -343,16 +343,16 @@ test('a booking is its own game\'s for good: the same sides again, or a new ESPN
         const r = every();
         fixture(id(1), T, 'Collingwood', 'Carlton');
         events = [listing('AFL: Collingwood v Carlton', T)];
-        await rules.evaluate({ now: NOW });
+        await rules.evaluate({ now: NOW, fresh: true });
         sqlite.getDb().prepare('DELETE FROM sport_games').run(); // left out of an answer
         fixture(id(2), T + gap, 'Collingwood', 'Carlton');
         events = [listing('AFL: Collingwood v Carlton', T + gap, { channel: 'two' })];
-        await rules.evaluate({ now: NOW });
+        await rules.evaluate({ now: NOW, fresh: true });
         assert.deepEqual(dayBookings(r), [[T, id(1)], [T + gap, id(2)]], `${gap / H} hours`);
         if (!back) continue;
         fixture(id(1), T, 'Collingwood', 'Carlton');
         events.push(listing('AFL: Collingwood v Carlton', T));
-        await rules.evaluate({ now: NOW });
+        await rules.evaluate({ now: NOW, fresh: true });
         assert.deepEqual(dayBookings(r), [[T, id(1)], [T + gap, id(2)]], 'and back');
     }
 });
@@ -361,104 +361,44 @@ test('the season and the collector: the one asked last says whether a booked gam
     const r = every(), off = () => { const s = booked(r.id)[0]; return s ? rules.offBooking(s) : 'no booking'; };
     const card = (state) => fixture(AFL, T, 'Collingwood', 'Carlton', { state }), season = (state) => seasonGame(1, T, 'Collingwood', 'Carlton', { state });
     events = [listing('AFL: Collingwood v Carlton', T)];
-    card('scheduled'); await rules.evaluate({ now: NOW });
-    assert.equal(off(), null);
+    card('scheduled'); await rules.evaluate({ now: NOW, fresh: true });
+    assert.equal(off(), false);
     season('postponed'); // (heard at once, as the collector's)
     assert.deepEqual(booked(r.id), []);
-    season('scheduled'); await rules.evaluate({ now: NOW });
-    assert.equal(off(), null, 'booked again');
+    season('scheduled'); await rules.evaluate({ now: NOW, fresh: true });
+    assert.equal(off(), false, 'booked again');
     card('cancelled'); // (heard at once)
     assert.deepEqual(booked(r.id), []);
-    season('unknown'); await rules.evaluate({ now: NOW });
+    season('unknown'); await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(booked(r.id), [], 'a state nobody could read puts nothing back');
-    season('scheduled'); await rules.evaluate({ now: NOW });
+    season('scheduled'); await rules.evaluate({ now: NOW, fresh: true });
     assert.equal(booked(r.id).length, 1);
 });
 
-test('a game given another date: its old slot never starts, the new one is booked; not for a delay, nor a time not settled', async () => {
-    const one = (r) => booked(r.id)[0];
-    for (const [what, days] of [['later', 2], ['earlier', -0.5]]) {
-        sqlite.getDb().prepare('DELETE FROM recording_rules').run();
-        for (const t of ['recording_rule_hits', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
-        const r = every(), start = NOW + 40 * H, moved = start + days * 24 * H;
+test('a game given another date: its old slot goes, the new one is booked; not for a delay, nor a time not settled', async () => {
+    for (const [what, days] of [['later', 2], ['earlier', -0.5]]) for (const [kind, make] of everyKind) {
+        clean();
+        const start = NOW + 40 * H, moved = start + days * 24 * H, pass = () => rules.evaluate({ now: NOW, fresh: true }), why = `${kind}, ${what}`;
         fixture(AFL, start, 'Collingwood', 'Carlton');
-        events = [listing('AFL: Collingwood v Carlton', start)];
-        await rules.evaluate({ now: NOW });
-        fixture(AFL, start + 2 * H, 'Collingwood', 'Carlton');
-        assert.equal(rules.offBooking(one(r)), null, `${what}: two hours late, still on this programme`);
-        seasonGame(1, moved, 'Collingwood', 'Carlton', { settled: 0 });
-        assert.equal(rules.offBooking(one(r)), null, `${what}: a time not settled`);
-        seasonGame(1, moved, 'Collingwood', 'Carlton');
-        assert.equal(rules.offBooking(one(r)), 'moved', what);
-        assert.equal(rules.checkOffGames(NOW), 0, 'it waits for the new listing');
-        const due = one(r).program_start - one(r).pre_buffer_min * 60e3, idle = async () => { await rules.evaluate({ now: NOW, fresh: true }); await new Promise(setImmediate); };
-        assert.equal(rules.checkOffGames(due - 60e3), 0, 'a last look at the guide first');
-        await idle();
-        assert.equal(rules.checkOffGames(due - 1), 0, 'not a moment before it would start');
-        assert.equal(rules.checkOffGames(due), 1, 'then it goes');
-        events = [listing('AFL: Collingwood v Carlton', moved)];
-        await rules.evaluate({ now: NOW });
-        assert.deepEqual(dayBookings(r), [[moved, AFL]], what);
-    }
-});
-
-// Codex on 4.4.0, round 3 (H1)
-test('a game moved later that day while the guide still lists its old time: the old slot is not booked again, nor taken for the new time', async () => {
-    const old = listing('AFL: Collingwood v Carlton', T), now = listing('AFL: Collingwood v Carlton', T + 4 * H, { channel: 'two' });
-    for (const [what, make] of [['every game', () => every()], ['a team', () => team('Carlton', 'Australian football')], ['one game', () => oneGame(AFL)]]) {
-        sqlite.getDb().prepare('DELETE FROM sport_games').run(); forget();
-        fixture(AFL, T, 'Collingwood', 'Carlton');
         const r = make();
-        events = [old];
-        await rules.evaluate({ now: NOW });
-        fixture(AFL, T + 4 * H, 'Collingwood', 'Carlton');
-        for (let i = 0; i < 2; i++) await rules.evaluate({ now: NOW });
-        assert.equal(rules.offBooking(booked(r.id)[0]), 'moved', `${what}: still known to have moved`);
-        forget(); // (or no rule yet when it moved)
-        const next = make();
-        await rules.evaluate({ now: NOW });
-        assert.deepEqual(booked(next.id), [], `${what}: the old time alone`);
-        events = [old, now];
-        await rules.evaluate({ now: NOW });
-        assert.deepEqual(dayBookings(next), [[T + 4 * H, AFL]], what);
+        events = [listing('AFL: Collingwood v Carlton', start)];
+        await pass();
+        const [first] = booked(r.id);
+        fixture(AFL, start + 2 * H, 'Collingwood', 'Carlton');
+        await pass();
+        assert.deepEqual(booked(r.id).map(s => s.id), [first.id], `${why}: two hours late, still on this programme`);
+        fixture(AFL, start, 'Collingwood', 'Carlton');
+        seasonGame(1, moved, 'Collingwood', 'Carlton', { settled: 0 });
+        await pass();
+        assert.deepEqual(booked(r.id).map(s => s.id), [first.id], `${why}: a time not settled`);
+        seasonGame(1, moved, 'Collingwood', 'Carlton');
+        await pass();
+        assert.deepEqual(booked(r.id), [], `${why}: the guide has the old time alone`);
+        events.push(listing('AFL: Collingwood v Carlton', moved, { channel: 'two' }));
+        await pass();
+        assert.deepEqual(dayBookings(r), [[moved, AFL]], why);
+        assert.deepEqual(await pass(), [], 'once');
     }
-});
-
-// Codex on 4.4.0, round 3 (H2)
-test('a moved game whose new time the guide lists at the last moment: its booking moves there and is never cancelled', async () => {
-    fixture(AFL, T, 'Collingwood', 'Carlton');
-    const r = every();
-    events = [listing('AFL: Collingwood v Carlton', T)];
-    await rules.evaluate({ now: NOW });
-    const [first] = booked(r.id), due = first.program_start - first.pre_buffer_min * 60e3;
-    fixture(AFL, T + 5 * H, 'Collingwood', 'Carlton');
-    await rules.evaluate({ now: NOW, fresh: true });
-    events = [listing('AFL: Collingwood v Carlton', T + 5 * H)]; // listed since the last pass
-    assert.equal(rules.checkOffGames(due), 0, 'due, and held: not started, not cancelled');
-    assert.equal(engine._startStillWanted(first), false);
-    assert.equal(booked(r.id).length, 1);
-    await rules.evaluate({ now: NOW, fresh: true }); await new Promise(setImmediate);
-    assert.equal(rules.checkOffGames(due), 0);
-    assert.deepEqual(booked(r.id).map(s => [s.id, s.program_start]), [[first.id, T + 5 * H]]);
-});
-
-// Codex on 4.4.0, round 3 (M3)
-test('a booking an older build made is held too when its game has moved; before a rollback the held ones are cancelled', async () => {
-    const d = sqlite.getDb(), hold = async () => { forget(); d.prepare('DELETE FROM sport_games').run();
-        fixture(AFL, T, 'Collingwood', 'Carlton');
-        const r = every(); events = [listing('AFL: Collingwood v Carlton', T)];
-        await rules.evaluate({ now: NOW });
-        return r; };
-    const r = await hold();
-    d.prepare('DELETE FROM schedule_fixture').run(); // as the older build leaves it
-    fixture(AFL, T + 48 * H, 'Collingwood', 'Carlton');
-    await rules.evaluate({ now: NOW, fresh: true });
-    assert.equal(rules.offBooking(booked(r.id)[0]), 'moved');
-    assert.equal(rules.settleForRollback(), 1);
-    assert.deepEqual(booked(r.id), []);
-    const still = await hold();
-    assert.equal(rules.settleForRollback(), 0, 'one whose game is on stays');
-    assert.equal(booked(still.id).length, 1);
 });
 
 // Codex on 4.4.0, round 3 (H10)
@@ -467,7 +407,7 @@ test('a rule whose guide could not be read is tried again within a minute, not a
     const r = oneGame(AFL), guide = load('services/sportsEvents.mts').stubs, read = guide.dvrEvents;
     events = [listing('AFL: Collingwood v Carlton', T)];
     guide.dvrEvents = async () => { throw new Error('the list was not made'); };
-    try { await rules.evaluate({ now: NOW }); } finally { guide.dvrEvents = read; }
+    try { await rules.evaluate({ now: NOW, fresh: true }); } finally { guide.dvrEvents = read; }
     assert.deepEqual(booked(r.id), []);
     assert.equal(rules.evaluateIfDue(Date.now() + 30e3), null);
     await rules.evaluateIfDue(Date.now() + 61e3);
@@ -480,22 +420,22 @@ test('a Test put back a day keeps the days its old listings still fit', async ()
     at(T);
     const r = every('Cricket');
     events = [0, 1, 2].map(day);
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     at(T + 24 * H);
-    await rules.evaluate({ now: NOW });
-    assert.deepEqual(booked(r.id).map(s => rules.offBooking(s)), ['moved', null, null]);
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(starts(r.id), [T + 24 * H, T + 48 * H]);
 });
 
 test('a recording under way when its game is given another date is left alone, and the new date is booked', async () => {
     const r = every();
     fixture(AFL, NOW + H, 'Collingwood', 'Carlton');
     events = [listing('AFL: Collingwood v Carlton', NOW + H)];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     const [first] = booked(r.id);
     sqlite.getDb().prepare("UPDATE scheduled_recordings SET status = 'recording' WHERE id = ?").run(first.id);
     seasonGame(1, NOW + 50 * H, 'Collingwood', 'Carlton');
     events = [listing('AFL: Collingwood v Carlton', NOW + 50 * H)];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(dayBookings(r), [[NOW + 50 * H, AFL]]);
     assert.equal(sqlite.getDb().prepare('SELECT status FROM scheduled_recordings WHERE id = ?').get(first.id).status, 'recording');
 });
@@ -504,7 +444,7 @@ test('a Test day\'s booking goes with its Test', async () => {
     const r = every('Cricket'), test = (state) => fixture('espn:cricket/1:9', NOW + 5 * H, 'Australia', 'New Zealand', { league: 'Cricket', format: 'test', state });
     test('scheduled');
     events = [listing('Cricket: Australia v New Zealand', NOW + 5 * H, { league: 'Cricket' }), listing('Cricket: Australia v New Zealand', NOW + 29 * H, { league: 'Cricket' })];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.equal(booked(r.id).length, 2);
     test('postponed');
     assert.deepEqual(booked(r.id), []);
@@ -516,33 +456,33 @@ test('a game that changes channel: its booking goes only once the new one is mad
     fixture(AFL, T, 'Collingwood', 'Carlton');
     const r = every();
     events = [listing('AFL: Collingwood v Carlton', T)];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     events = [listing('AFL: Collingwood v Carlton', T, { channel: 'two' })];
     const recordings = load('db/recordingsDb.mts').scheduled, create = recordings.create;
     recordings.create = () => { throw new Error('disk full'); };
-    try { await rules.evaluate({ now: NOW }); } finally { recordings.create = create; }
+    try { await rules.evaluate({ now: NOW, fresh: true }); } finally { recordings.create = create; }
     assert.deepEqual(rowsOf(r.id), [['pos_1', 'scheduled']], 'the new one could not be made: the old one stays');
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(rowsOf(r.id), [['pos_1', 'cancelled'], ['pos_2', 'scheduled']]);
-    assert.deepEqual(await rules.evaluate({ now: NOW }), [], 'once');
+    assert.deepEqual(await rules.evaluate({ now: NOW, fresh: true }), [], 'once');
 });
 
 test('a game that changes channel onto a slot booked for another game, or a channel that is gone, keeps its booking', async () => {
     fixture(AFL, T, 'Collingwood', 'Carlton');
     const r = every(), d = sqlite.getDb();
     events = [listing('AFL: Collingwood v Carlton', T)];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     const [first] = booked(r.id), hits = () => d.prepare('SELECT identity, schedule_id FROM recording_rule_hits WHERE rule_id = ?').all(r.id), before = hits();
     const other = await engine.scheduleFromProgram({ sourceId: source.id, channelItemId: 'pos_2', title: 'Sydney v Geelong', programStart: T, programEnd: T + 3 * H, gameId: 'espn:australian-football/afl:2' });
     events = [listing('AFL: Collingwood v Carlton', T, { channel: 'two' })];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual([booked(r.id).map(s => s.id), hits()], [[first.id], before], 'the slot is another game\'s');
     d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(other.id);
     const row = d.prepare("SELECT * FROM playlist_items WHERE stable_id = 'two'").get();
     d.prepare("DELETE FROM playlist_items WHERE stable_id = 'two'").run();
-    try { await rules.evaluate({ now: NOW }); } finally { const c = Object.keys(row); d.prepare(`INSERT INTO playlist_items (${c.join()}) VALUES (${c.map(() => '?').join()})`).run(...Object.values(row)); }
+    try { await rules.evaluate({ now: NOW, fresh: true }); } finally { const c = Object.keys(row); d.prepare(`INSERT INTO playlist_items (${c.join()}) VALUES (${c.map(() => '?').join()})`).run(...Object.values(row)); }
     assert.deepEqual([booked(r.id).map(s => s.id), hits()], [[first.id], before], 'the channel is gone');
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(booked(r.id).map(s => [s.channel_item_id, s.sport_game_id]), [['pos_2', AFL]], 'free again: moved');
 });
 
@@ -553,17 +493,17 @@ test('a slot booked for a day of a Test is not given to another game; nor is one
     fixture(AFL, T, 'Collingwood', 'Carlton');
     const cricket = every('Cricket'), afl = every();
     events = [listing('Cricket: Australia v New Zealand', T, { league: 'Cricket', channel: 'two' }), listing('AFL: Collingwood v Carlton', T)];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     const day = booked(cricket.id)[0], [match] = booked(afl.id);
     assert.equal(day.sport_game_id, null);
     events = [events[0], listing('AFL: Collingwood v Carlton', T, { channel: 'two' })];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual([booked(cricket.id).map(s => s.id), booked(afl.id).map(s => [s.id, s.channel_item_id])], [[day.id], [[match.id, 'pos_1']]], 'another channel');
     // in time, on its own channel: the Test's day is there
     d.prepare("UPDATE scheduled_recordings SET channel_item_id = 'pos_1', channel_stable_id = 'one', program_start = ?, program_end = ? WHERE id = ?").run(T + H, T + 4 * H, day.id);
     events = [listing('Cricket: Australia v New Zealand', T + H, { league: 'Cricket' }), listing('AFL: Collingwood v Carlton', T + H)];
     fixture(AFL, T + H, 'Collingwood', 'Carlton');
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual([booked(cricket.id).map(s => s.program_start), booked(afl.id).map(s => s.program_start)], [[T + H], [T]], 'another time');
 });
 
@@ -574,14 +514,14 @@ test('a viewer\'s own booking a rule finds in the slot stays as they made it: no
     events = [listing('AFL: Collingwood v Carlton', T)];
     for (const make of [() => team('Carlton', 'Australian football'), () => oneGame(AFL)]) {
         const r = make();
-        await rules.evaluate({ now: NOW });
+        await rules.evaluate({ now: NOW, fresh: true });
         assert.deepEqual([booked(r.id), sqlite.getDb().prepare('SELECT id, rule_id, sport_game_id FROM scheduled_recordings').all()], [[], [{ id: mine.id, rule_id: null, sport_game_id: null }]]);
     }
 });
 
 test('a replay that runs on into the second game of a day does not take it from the listing that starts with it', async () => {
     const mlb = (title, start, channel = 'one') => listing(title, start, { league: 'MLB', channel });
-    const at = async (...list) => { const r = every('MLB'); events = [mlb('MLB: Yankees v Red Sox', T), ...list]; await rules.evaluate({ now: NOW }); const out = booked(r.id).map(s => [s.program_start - T, s.sport_game_id]);
+    const at = async (...list) => { const r = every('MLB'); events = [mlb('MLB: Yankees v Red Sox', T), ...list]; await rules.evaluate({ now: NOW, fresh: true }); const out = booked(r.id).map(s => [s.program_start - T, s.sport_game_id]);
         for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run(); return out; };
     real(1, 'MLB', T, 'New York Yankees', 'Boston Red Sox'); real(2, 'MLB', T + 8 * H, 'New York Yankees', 'Boston Red Sox');
     const early = mlb('MLB: Yankees v Red Sox', T + 6.75 * H, 'two'), night = mlb('MLB: Sunday Night Baseball', T + 7.75 * H);
@@ -595,7 +535,7 @@ test('what a rule leaves out is logged by rule, count and time', async () => {
     const r = every(), lines = [], start = NOW + 21 * H;
     events = [listing('AFL: Sydney v Richmond', start)];
     console.log = (...a) => lines.push(a.join(' '));
-    try { await rules.evaluate({ now: NOW }); await rules.evaluate({ now: NOW }); } finally { console.log = () => {}; }
+    try { await rules.evaluate({ now: NOW, fresh: true }); await rules.evaluate({ now: NOW, fresh: true }); } finally { console.log = () => {}; }
     assert.deepEqual(lines.filter(l => l.includes('not recorded')), [`[Rules] Rule #${r.id}: 1 listing(s) not recorded, no official game of their own, starting ${new Date(start).toISOString().slice(0, 16)}Z`]);
 });
 
@@ -604,12 +544,12 @@ test('two teams meet twice: a booked game missing from the guide for a while nev
     const r = every('MLB'), one = listing('MLB: Yankees v Red Sox', T, { league: 'MLB' }), two = listing('MLB: Yankees v Red Sox', T + 24 * H, { league: 'MLB' });
     const now = () => booked(r.id).map(s => [s.program_start, s.sport_game_id]);
     events = [one];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     events = [two];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(now(), [[T, 'espn:x/mlb:1'], [T + 24 * H, 'espn:x/mlb:2']]);
     events = [one, two];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.equal(now().length, 2);
 });
 
@@ -617,7 +557,7 @@ test('a replay between two games of a day never takes the second one from the li
     real(1, 'MLB', T, 'New York Yankees', 'Boston Red Sox'); real(2, 'MLB', T + 8 * H, 'New York Yankees', 'Boston Red Sox');
     const r = every('MLB');
     events = [listing('MLB: Yankees v Red Sox', T, { league: 'MLB' }), listing('MLB: Yankees v Red Sox', T + 4 * H, { league: 'MLB', channel: 'two' }), listing('MLB: Sunday Night Baseball', T + 7.75 * H, { league: 'MLB' })];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(booked(r.id).map(s => [s.program_start, s.sport_game_id]), [[T, 'espn:x/mlb:1'],
         [T + 4 * H, null], // the second game's, or a replay: not known, so it is recorded too
         [T + 7.75 * H, 'espn:x/mlb:2']]);
@@ -634,9 +574,9 @@ for (const [name, league, sport, sides, title, before] of [
     const id = `espn:x/${league.toLowerCase()}:1`;
     for (const make of [() => team(sides[1], sport), () => oneGame(id)]) {
         const r = make();
-        await rules.evaluate({ now: NOW });
+        await rules.evaluate({ now: NOW, fresh: true });
         assert.deepEqual(booked(r.id).map(s => [s.program_start, s.sport_game_id]), [[T - before * H, id]]);
-        assert.deepEqual(await rules.evaluate({ now: NOW }), [], 'once');
+        assert.deepEqual(await rules.evaluate({ now: NOW, fresh: true }), [], 'once');
         forget();
     }
 });
@@ -646,7 +586,7 @@ test('a team\'s rule and a one-game rule take no listing that may be another gam
     events = [listing('AFL: Qualifying Final', T - H / 2), listing('AFL: Sydney v Geelong', T + H, { channel: 'two' })];
     for (const make of [() => team('Collingwood', 'Australian football'), () => oneGame('espn:x/afl:1')]) {
         const r = make();
-        await rules.evaluate({ now: NOW });
+        await rules.evaluate({ now: NOW, fresh: true });
         assert.deepEqual(booked(r.id), []);
         forget();
     }
@@ -659,7 +599,7 @@ test('a team\'s rule and a one-game rule: a replay that runs on into a day\'s se
     events = [mlb('MLB: Yankees v Red Sox', T), mlb('MLB: Yankees v Red Sox', T + 6.75 * H, 'two'), mlb('MLB: Sunday Night Baseball', T + 7.75 * H)];
     for (const [make, want] of [[() => team('Boston Red Sox', 'Baseball'), [[0, 'espn:x/mlb:1'], [7.75 * H, 'espn:x/mlb:2']]], [() => oneGame('espn:x/mlb:2'), [[7.75 * H, 'espn:x/mlb:2']]]]) {
         const r = make();
-        await rules.evaluate({ now: NOW });
+        await rules.evaluate({ now: NOW, fresh: true });
         assert.deepEqual(booked(r.id).map(s => [s.program_start - T, s.sport_game_id]), want);
         forget();
     }
@@ -669,11 +609,11 @@ test('a team\'s rule on a Test: the days after the first never move or repeat it
     real(1, 'Cricket', T, 'Australia', 'South Africa', { format: 'test', end: T + 104 * H });
     events = [1, 2, 3].map(d => listing(`Test Cricket: Australia v South Africa, Day ${d}`, T + (d - 1) * 24 * H, { league: 'Cricket', hours: 7 }));
     const r = team('Australia', 'Cricket'), all = () => sqlite.getDb().prepare('SELECT program_start, status FROM scheduled_recordings WHERE rule_id = ?').all(r.id).map(s => [s.program_start, s.status]);
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     assert.deepEqual(all(), [[T, 'scheduled']]);
     for (const status of ['recording', 'completed']) {
         sqlite.getDb().prepare('UPDATE scheduled_recordings SET status = ?').run(status);
-        await rules.evaluate({ now: T + 8 * H });
+        await rules.evaluate({ now: T + 8 * H, fresh: true });
         assert.deepEqual(all(), [[T, status]]);
     }
 });
@@ -690,7 +630,7 @@ test('five rules of each kind over 3,000 listings and 700 games never hold the s
     let last = began, worst = 0, on = true;
     const tick = () => { const at = performance.now(); worst = Math.max(worst, at - last); last = at; if (on) setImmediate(tick); };
     setImmediate(tick);
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     on = false;
     worst = Math.max(worst, performance.now() - last);
     realLog(`# longest hold: ${worst.toFixed(0)} ms, ${(performance.now() - began).toFixed(0)} ms in all`);
@@ -711,7 +651,7 @@ test('a five-day outage: a game the collector never read is recorded from the st
     seasonGame(7, later + 10 * H, 'Collingwood', 'Carlton');
     seasonGame(8, later + 80 * H, 'Sydney', 'Geelong', { settled: 0 });
     events = [listing('AFL: Collingwood v Carlton', later + 10 * H), listing('AFL: Sydney v Geelong', later + 76 * H, { channel: 'two' })];
-    await rules.evaluate({ now: later });
+    await rules.evaluate({ now: later, fresh: true });
     assert.deepEqual(booked(r.id).map(s => [s.program_start, s.sport_game_id]), [[later + 10 * H, 'espn:australian-football/afl:7']], 'and not one days off whose time is not set');
 });
 
@@ -719,12 +659,12 @@ test('a listing five days out is booked at once, once, and stays the same bookin
     const r = every(), start = NOW + 5 * 24 * H;
     seasonGame(1, start, 'Collingwood', 'Carlton');
     events = [listing('AFL: Collingwood v Carlton', start)];
-    await rules.evaluate({ now: NOW });
+    await rules.evaluate({ now: NOW, fresh: true });
     const [first] = booked(r.id);
     assert.equal(first?.program_start, start);
     fixture(AFL, start + H, 'Collingwood', 'Carlton');
     events = [listing('AFL: Collingwood v Carlton', start + H)];
-    await rules.evaluate({ now: NOW + 3 * 24 * H });
+    await rules.evaluate({ now: NOW + 3 * 24 * H, fresh: true });
     assert.deepEqual(booked(r.id).map(s => s.program_start), [start + H], 'moved with the game, never doubled');
 });
 
@@ -732,7 +672,7 @@ test('a listing five days out is booked at once, once, and stays the same bookin
 test('fixtures read for some days decide only for those: past them the guide does, whatever the stored season has', async () => {
     const at = (d) => NOW + d * 24 * H, d = sqlite.getDb(), league = (name, cover) => { d.prepare('DELETE FROM sports_dashboard_coverage WHERE league = ?').run(name); if (cover) dashboard.store().putCoverage(name, { from: NOW - 36 * H, to: cover, at: NOW - 1000, listed: [], teams: [] }); };
     const titles = (id) => booked(id).map(s => s.title), forget = () => { for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sport_season_reads', 'sport_games']) d.prepare(`DELETE FROM ${t}`).run(); };
-    const run = async () => { const r = every(); await rules.evaluate({ now: NOW }); return titles(r.id); };
+    const run = async () => { const r = every(); await rules.evaluate({ now: NOW, fresh: true }); return titles(r.id); };
     events = [listing('AFL: Sydney v Richmond', at(1)), listing('AFL: Sydney v Essendon', at(2.5))];
     league('AFL', at(2));
     assert.deepEqual(await run(), ['AFL: Sydney v Essendon'], 'past the window: the guide');
@@ -747,14 +687,14 @@ test('a one-game rule whose game only the stored season knows to have moved wait
     sqlite.getDb().prepare("UPDATE recording_rules SET game_league = 'AFL', game_start = ? WHERE id = ?").run(NOW + 2 * H, r.id);
     seasonGame(1, moved, 'Collingwood', 'Carlton');
     const later = NOW + 3 * 24 * H; // well past a day and a half after the old start
-    await rules.evaluate({ now: later });
+    await rules.evaluate({ now: later, fresh: true });
     assert.ok(rules.get(r.id), 'the rule is still there');
     assert.deepEqual([rules.get(r.id).gameStart, rules.get(r.id).waiting], [moved, true]);
     assert.ok(load('services/sportsFixtures.mts').neededLeagues(sqlite.getDb(), { now: later }).has('AFL'));
     events = [listing('AFL: Collingwood v Carlton', moved)];
-    await rules.evaluate({ now: later });
+    await rules.evaluate({ now: later, fresh: true });
     assert.deepEqual(booked(r.id).map(s => s.program_start), [moved]);
-    await rules.evaluate({ now: moved + 37 * H });
+    await rules.evaluate({ now: moved + 37 * H, fresh: true });
     assert.equal(rules.get(r.id), null, 'spent after the new date');
 });
 
@@ -777,20 +717,38 @@ test('a second correction of a moved start does not make the first slot bookable
     }
 });
 
-test('a repeat recorded before the game does not use the game up: its own listing, seen late, is booked', async () => {
+test('a listing over by the start of its game is never booked for it, nor does it keep a later one from being booked', async () => {
     for (const [what, make] of everyKind) for (const [hours, long] of [[6, 2], [2, 2]]) { // a repeat; a show that ends as it starts
         clean();
         fixture(AFL, T, 'Collingwood', 'Carlton');
         const r = make(), before = listing('AFL: Collingwood v Carlton', T - hours * H, { hours: long });
         events = [before];
         await rules.evaluate({ now: NOW, fresh: true });
-        assert.deepEqual(starts(r.id), [T - hours * H], `${what}: all the guide has`);
-        sqlite.getDb().prepare("UPDATE scheduled_recordings SET status = 'recording'").run();
+        assert.deepEqual(booked(r.id), [], `${what}: all the guide has`);
         events = [before, listing('AFL: Collingwood v Carlton', T, { channel: 'two' })];
-        for (let i = 0; i < 2; i++) await rules.evaluate({ now: T - hours * H + 600e3, fresh: true });
+        await rules.evaluate({ now: NOW, fresh: true });
         assert.deepEqual(dayBookings(r), [[T, AFL]], what);
     }
-    // the game's own recording is still its only one
+});
+
+// Codex on 4.4.0, round 4 (3)
+test('a recording begun at a time ESPN has since put back leaves the game its own listing, though the two overlap', async () => {
+    for (const [what, make] of everyKind) {
+        clean();
+        fixture(AFL, T, 'Collingwood', 'Carlton');
+        const r = make();
+        events = [listing('AFL: Collingwood v Carlton', T, { hours: 2 })];
+        await rules.evaluate({ now: NOW, fresh: true });
+        const [first] = booked(r.id);
+        sqlite.getDb().prepare("UPDATE scheduled_recordings SET status = 'recording'").run();
+        fixture(AFL, T + 2 * H, 'Collingwood', 'Carlton');
+        events.push(listing('AFL: Collingwood v Carlton', T + 2 * H - 600e3, { channel: 'two' }));
+        for (let i = 0; i < 2; i++) await rules.evaluate({ now: T + H, fresh: true });
+        assert.deepEqual(dayBookings(r), [[T + 2 * H - 600e3, AFL]], what);
+        const old = sqlite.getDb().prepare('SELECT status, program_end FROM scheduled_recordings WHERE id = ?').get(first.id);
+        assert.deepEqual(old, { status: 'recording', program_end: T + 2 * H }, 'the one under way is left alone');
+    }
+    // one still of its game is its only one
     clean();
     fixture(AFL, T, 'Collingwood', 'Carlton');
     const r = every();
@@ -800,6 +758,38 @@ test('a repeat recorded before the game does not use the game up: its own listin
     events.push(listing('AFL: Collingwood v Carlton', T + H, { channel: 'two' }));
     await rules.evaluate({ now: T, fresh: true });
     assert.deepEqual(starts(r.id), []);
+});
+
+// Codex on 4.4.0, round 4 (7)
+test('a game brought forward: a listing that fitted the start it had is not taken for a late showing', async () => {
+    for (const [what, make] of everyKind) for (const [at, hours] of [[-3, 3], [-3, 2.8], [0, 3]]) { // over as it was to start, or just before; at that start
+        clean();
+        fixture(AFL, T, 'Collingwood', 'Carlton');
+        fixture(AFL, T - 8 * H, 'Collingwood', 'Carlton');
+        const r = make();
+        events = [listing('AFL: Collingwood v Carlton', T + at * H, { hours })];
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(booked(r.id), [], `${what}, ${at} h`);
+    }
+});
+
+test('a booking a viewer chose or changed is not cancelled for its game\'s new time, and the game is booked when it has begun', async () => {
+    const touch = { chosen: (s) => load('db/recordingsDb.mts').scheduled.choose(s.id, NOW), changed: (s) => engine.editScheduled(s.id, { post: 30 }) };
+    for (const [what, make] of everyKind) for (const [how, by] of Object.entries(touch)) {
+        clean();
+        fixture(AFL, T, 'Collingwood', 'Carlton');
+        const r = make();
+        events = [listing('AFL: Collingwood v Carlton', T)];
+        await rules.evaluate({ now: NOW, fresh: true });
+        by(booked(r.id)[0]);
+        fixture(AFL, T + 5 * H, 'Collingwood', 'Carlton');
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(starts(r.id), [T], `${what}: ${how}`);
+        sqlite.getDb().prepare("UPDATE scheduled_recordings SET status = 'recording'").run();
+        events.push(listing('AFL: Collingwood v Carlton', T + 5 * H, { channel: 'two' }));
+        await rules.evaluate({ now: T + H, fresh: true });
+        assert.deepEqual(starts(r.id), [T + 5 * H], `${what}: ${how}`);
+    }
 });
 
 test('a game whose time ESPN has not set takes a listing that names both its sides, within three days', async () => {
@@ -832,7 +822,6 @@ test('the guess of a game whose time is not set moves and cancels nothing; the g
         assert.deepEqual(starts(r.id), [T], what);
         events.push(late); guess(6);
         await rules.evaluate({ now: NOW, fresh: true });
-        assert.equal(rules.offBooking(booked(r.id)[0]), null);
         assert.deepEqual(starts(r.id), [T], `${what}: the guide still has it`);
         events = [listing(both, T + 2 * H, { channel })];
         await rules.evaluate({ now: NOW, fresh: true });
@@ -861,36 +850,30 @@ test('a game moved to another date is booked there though a viewer had recorded 
     }
 });
 
-test('a one-day match booked on its second session by an older build is not taken for a moved one', async () => {
-    const ODI = 'espn:cricket/1:7';
-    fixture(ODI, T, 'Australia', 'New Zealand', { league: 'Cricket', format: 'odi' });
+test('a one-day match booked on its second session is not taken for a moved one', async () => {
+    const ODI = 'espn:cricket/1:7', at = (start) => fixture(ODI, start, 'Australia', 'New Zealand', { league: 'Cricket', format: 'odi' });
+    at(T);
     const r = every('Cricket');
     events = [listing('Cricket: Australia v New Zealand', T + 4 * H, { league: 'Cricket', hours: 4 })];
-    await rules.evaluate({ now: NOW, fresh: true });
+    for (let i = 0; i < 2; i++) await rules.evaluate({ now: NOW, fresh: true });
     assert.equal(booked(r.id).length, 1);
-    sqlite.getDb().prepare('DELETE FROM schedule_fixture').run(); // as the older build leaves it
-    assert.equal(rules.checkOffGames(T + 4 * H), 0);
-    assert.equal(rules.offBooking(booked(r.id)[0]), null);
-    fixture(ODI, T + 48 * H, 'Australia', 'New Zealand', { league: 'Cricket', format: 'odi' });
-    assert.equal(rules.offBooking(booked(r.id)[0]), 'moved', 'one that is');
-    await rules.evaluate({ now: NOW, fresh: true }); // (the pass that change asked for)
+    at(T + 48 * H);
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(booked(r.id), [], 'one that is');
 });
 
-test('a last look that could not read the guide is no look: the moved booking is held, and looked for again', async () => {
+test('a moved booking stays while its rule\'s guide cannot be read', async () => {
     fixture(AFL, T, 'Collingwood', 'Carlton');
-    const r = every(), guide = load('services/sportsEvents.mts').stubs, read = guide.eventsFor, idle = async () => { await rules.evaluate({ now: NOW, fresh: true }); await new Promise(setImmediate); };
+    const r = every(), guide = load('services/sportsEvents.mts').stubs, read = guide.eventsFor;
     events = [listing('AFL: Collingwood v Carlton', T)];
-    await rules.evaluate({ now: NOW, fresh: true });
-    const [first] = booked(r.id), due = first.program_start - first.pre_buffer_min * 60e3;
-    fixture(AFL, T + 5 * H, 'Collingwood', 'Carlton');
     await rules.evaluate({ now: NOW, fresh: true });
     guide.eventsFor = async () => { throw new Error('the list was not made'); };
     try {
-        for (const at of [due - 90e3, due, due + 60e3]) { assert.equal(rules.checkOffGames(at), 0); await idle(); }
-        assert.equal(rules.checkOffGames(due + 61e3), 0);
-        assert.equal(rules.offBooking(booked(r.id)[0]), 'moved');
+        fixture(AFL, T + 5 * H, 'Collingwood', 'Carlton');
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(starts(r.id), [T]);
     } finally { guide.eventsFor = read; }
     events = [listing('AFL: Collingwood v Carlton', T + 5 * H)];
-    assert.equal(rules.checkOffGames(due + 125e3), 0); await idle();
-    assert.deepEqual(booked(r.id).map(s => [s.id, s.program_start]), [[first.id, T + 5 * H]]);
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(starts(r.id), [T + 5 * H]);
 });

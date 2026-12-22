@@ -264,16 +264,18 @@ function initSchema() {
             BEGIN DELETE FROM schedule_rule_made WHERE schedule_id = OLD.id; END;
         `);
     } catch (e) { /* a partial test db: with no entries an unfollow cancels nothing */ }
-    // #458: the official game a rule's booking is of (a Test's day too, which has no sport_game_id) and the start that game
-    // had when the booking was last made from it: a game given another date is told by it (recordingRules.movedAway).
+    // #458: the official game of a rule's booking that has no sport_game_id: a Test's day (recordingRules.noteFixture).
     // A table of its own, so an older build after a rollback ignores it.
     db.exec(`
         CREATE TABLE IF NOT EXISTS schedule_fixture (
             schedule_id INTEGER PRIMARY KEY,
-            game_id TEXT NOT NULL,
-            start INTEGER NOT NULL
+            game_id TEXT NOT NULL
         );
     `);
+    // ... and whether a viewer has changed a rule's booking since (its start early or finish late): then no rule cancels it for its game's new date
+    try {
+        db.exec('ALTER TABLE schedule_rule_made ADD COLUMN changed INTEGER NOT NULL DEFAULT 0');
+    } catch (e) { /* already present */ }
     try {
         db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_fixture_gone AFTER DELETE ON scheduled_recordings
             BEGIN DELETE FROM schedule_fixture WHERE schedule_id = OLD.id; END;`);
@@ -521,7 +523,7 @@ const scheduled = {
      * once recordingGuideEnd has moved the end; an event stop is never part of it), so a recording's extension does not
      * swallow a separately listed airing that starts inside it.
      */
-    findActiveByGame(gameId: string, start: number | null = null, end: number | null = null, excludeId: number | null = null): ScheduledRow | null {
+    findActiveByGame(gameId: string, start: number | null = null, end: number | null = null, excludeId: number | null = null, notOf: ((gameId: string, start: number, end: number) => boolean) | null = null): ScheduledRow | null {
         initSchema();
         const windowed = Number.isFinite(start) && Number.isFinite(end) && end! > start!;
         const params = [gameId, ...(windowed ? [end, start] : []), ...(excludeId != null ? [excludeId] : [])];
@@ -530,8 +532,8 @@ const scheduled = {
             WHERE sport_game_id = ? AND status IN ('scheduled', 'recording', 'waiting') AND COALESCE(cancelling, 0) = 0
               ${windowed ? 'AND program_start < ? AND COALESCE(program_end_original, program_end) > ?' : ''}
               ${excludeId != null ? 'AND id != ?' : ''}
-            ORDER BY id LIMIT 1
-        `).get(...params));
+            ORDER BY id
+        `).all(...params).find(s => !notOf?.(gameId, s.program_start, s.program_end)));
     },
 
     /**

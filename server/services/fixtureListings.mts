@@ -5,7 +5,7 @@
  * The pages' join (sportsDashboard.matchForPages) is strict: both teams by ESPN's names, a start within 90 minutes. It was
  * built for cards, where a missed listing is a missing button; a rule that misses one loses the game ("Spurs v Arsenal", a
  * two-hour pre-game show, "AFL: Grand Final"). So a game that join leaves without a listing takes a likely one:
- *   1. a listing of its two sides starting within SAME_DAY_MS of it (one over before it or long after its start: only after
+ *   1. a listing of its two sides starting within SAME_DAY_MS of it (one long after its start: only after
  *      2 and 3). Two games of the same sides in that time (a doubleheader, whose second time ESPN often only guesses) take
  *      the listings in their order; one left over when 2 or 3 found the second game's is `loose`. So is one the strict join
  *      gave such a game when it starts long before it and 2 or 3 find one that starts with it: it may be a replay running on;
@@ -13,7 +13,8 @@
  *   3. a listing on air at its start that names no sides ("AFL: Qualifying Final").
  * A listing several games fit (in 3, one during which any other game of the competition starts), or whose sides are both
  * unknown, is `loose`: a game, but not known which.
- * One that names another team, squad or cricket format is no listing of the game.
+ * One that names another team, squad or cricket format is no listing of the game, and nor is one at a time it is not played
+ * (notOf): over by the start ESPN has settled, or at a time the game had before.
  *
  * A game whose time ESPN has not set comes last, when the others have theirs: only a listing naming both its sides, within
  * SAME_DAY_MS of the time ESPN guesses. That guess decides nothing else.
@@ -25,7 +26,7 @@ import type { GuideEvent, JoinCandidate, JoinGame, ParsedEvent, Prepared } from 
 import * as classify from './sportsClassify.mts';
 import * as fixtures from './sportsFixtures.mts';
 import * as catalog from './sportCatalog.mts';
-import { isOff } from './officialGames.mts';
+import { isOff, WAS_MS } from './officialGames.mts';
 
 const MIN = 60e3, H = 60 * MIN;
 const SAME_DAY_MS = 8 * H;
@@ -36,7 +37,7 @@ const SLICE_MS = 8;
 
 type Side = NonNullable<ReturnType<typeof classify.parseSide>>;
 /** A game to find listings for; an official one says whether its time is settled. */
-type Wanted = JoinCandidate & { startKnown?: boolean; state?: string };
+type Wanted = JoinCandidate & { startKnown?: boolean; state?: string; was?: number[] };
 interface Listing<E> { event: E; parsed: ParsedEvent }
 /** `joined`: each game's listings; `loose`: listings that are some game's, not known which. */
 export interface Listings<E> { joined: Map<string, E[]>; loose: Set<E> }
@@ -115,6 +116,28 @@ function sportFits(said: string | null | undefined, league: string): boolean {
     return !word || word === 'sport' || word === sport || (word === 'soccer' && sport === 'football');
 }
 
+/** What tells when a game is played. */
+type Played = { league: string | null; start: number; end?: number | null | undefined; format?: string | null | undefined; competitors?: unknown[] | undefined; startKnown?: boolean | undefined; was?: number[] | undefined };
+/** A match between two sides played in one day (not a Test or a first-class match, whose days are listings of their own). */
+const DAY_CRICKET = ['t20', 'odi', 'list-a'];
+const oneMatch = (g: Pick<Played, 'league' | 'competitors' | 'format'>): boolean => (g.competitors || []).length === 2 && !(catalog.isCricket(g.league!) && !DAY_CRICKET.includes(g.format as string));
+/** Until when after its start a listing may still be of a game: a match's own evening (a day's cricket: its later session too), or every day of one played over several. */
+const lasts = (g: Played): number => {
+    const hours = catalog.isCricket(g.league!) ? (catalog.MATCH_HOURS[g.format!] || 0) * H : 0;
+    return oneMatch(g) ? Math.max(NEAR_MS, hours) : Math.max((g.end ?? g.start) - g.start, hours, 96 * H);
+};
+/**
+ * #458: a programme that is not of a game, though it names it, by the game's settled start: one over by then (a repeat, a
+ * show before it, or the time it was first given), or one at a time it had before it was brought forward. So for a
+ * listing, and for a booking or a recording made from one. Former starts are kept to within WAS_MS, so they are told to within it.
+ */
+function notOf(g: Played, start: number, end: number): boolean {
+    if (g.startKnown === false) return false;
+    if (end <= g.start) return true;
+    const last = lasts(g);
+    return start > g.start + last && Boolean(g.was?.some(w => w - g.start > NEAR_MS && end > w - WAS_MS && start <= w + last + WAS_MS));
+}
+
 const isUnset = (g: Wanted): boolean => g.startKnown === false && !isOff(g.state);
 
 async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[]): Promise<Listings<E>> {
@@ -136,7 +159,8 @@ async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[]): P
             join.take(copy, parsed);
             await pause();
         }
-        for (const [id, on] of join.found) for (const copy of on) { joined.get(id)!.push(given.get(copy)!.event); given.delete(copy); }
+        const of = new Map(named.map(g => [g.id, g]));
+        for (const [id, on] of join.found) for (const copy of on) if (!notOf(of.get(id)!, copy.start, copy.end)) { joined.get(id)!.push(given.get(copy)!.event); given.delete(copy); }
         const settled = join.byLeague.get(league);
         if (settled) await likely(settled, [...given.values()], league, joined, loose, pause);
         if (!unset.length) continue;
@@ -154,7 +178,7 @@ async function bySides<E extends GuideEvent>(from: Listing<E>[], games: Prepared
     for (const l of from) {
         await pause();
         if (!l.parsed.pairs.length) continue;
-        const fits = games.filter(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && near(p, l)
+        const fits = games.filter(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && near(p, l) && !notOf(p.game, l.event.start, l.event.end)
             && dashboard.sameGame({ ...p, game: { ...p.game, start: l.event.start } }, l.parsed));
         if (!fits.length || new Set(fits.map(p => teamKey(p.game))).size > 1) continue;
         const key = teamKey(fits[0]!.game), group = sides.get(key) || sides.set(key, { games: new Set(), listings: [] }).get(key)!;
@@ -171,12 +195,12 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
     const settle = (): void => { bare = bare.filter(p => !joined.get(p.game.id)!.length); listings = listings.filter(l => !taken.has(l.event)); };
 
     if (!listings.length) return;
-    // 1. both sides named, at another time. One over before the game starts, or starting long after it, may be a repeat:
+    // 1. both sides named, at another time. One starting long after the game may be a repeat:
     // it waits until 2 and 3 have found no other listing. When the two sides meet twice that day (a doubleheader) the
     // second game's time is often a guess, so a listing that names them is kept whatever 2 and 3 find.
     const twin = (p: Prepared): boolean => matches.some(o => o !== p && teamKey(o.game) === teamKey(p.game) && Math.abs(o.game.start - p.game.start) <= 2 * SAME_DAY_MS);
     const reach = (p: Prepared): number => (['test', 'first-class'].includes(p.game.format!) ? catalog.MATCH_HOURS[p.game.format!]! * H : LATE_MS);
-    const during = (p: Prepared, e: GuideEvent): boolean => e.start <= p.game.start + reach(p) && e.end > p.game.start;
+    const during = (p: Prepared, e: GuideEvent): boolean => e.start <= p.game.start + reach(p) && e.end > p.game.start && !notOf(p.game, e.start, e.end);
     const early = matches.filter(p => { const on = joined.get(p.game.id)!; return on.length > 0 && on.every(e => e.start < p.game.start - LATE_MS); })
         .filter(p => twin(p) && listings.some(l => l.event.start >= p.game.start - LATE_MS && during(p, l.event)));
     for (const p of early) {
@@ -186,7 +210,7 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
     let bare = matches.filter(p => !joined.get(p.game.id)!.length);
     if (!bare.length) return;
     const sameSides = async (from: Listing<E>[], games: Prepared[], any: boolean): Promise<void> => {
-        for (const group of await bySides(from, games, (p, l) => any || (l.event.end > p.game.start && l.event.start <= p.game.start + NEAR_MS), pause)) share(group.games, group.listings, give);
+        for (const group of await bySides(from, games, (p, l) => any || l.event.start <= p.game.start + NEAR_MS, pause)) share(group.games, group.listings, give);
         settle();
     };
     await sameSides(listings, bare.filter(p => !early.includes(p)), false);
@@ -240,7 +264,7 @@ async function unnamedListings<E extends GuideEvent>(games: JoinCandidate[], eve
         if (!parsed.pairs.length) continue;
         const hour = Math.floor(event.start / H), near = [-2, -1, 0, 1, 2].flatMap(d => byHour.get(hour + d) || []);
         const fits = near.filter(g => {
-            if (Math.abs(g.start - event.start) > NEAR_MS || !sportFits(event.league, g.league)) return false;
+            if (Math.abs(g.start - event.start) > NEAR_MS || notOf(g, event.start, event.end) || !sportFits(event.league, g.league)) return false;
             if (!ready.has(g.id)) ready.set(g.id, dashboard.prepareGame(g));
             return dashboard.sameGame(ready.get(g.id)!, { ...parsed, event: { ...event, league: g.league } });
         });
@@ -248,4 +272,4 @@ async function unnamedListings<E extends GuideEvent>(games: JoinCandidate[], eve
     }
 }
 
-export { listingsOf, slicer };
+export { listingsOf, slicer, notOf, oneMatch };

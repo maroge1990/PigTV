@@ -44,6 +44,7 @@ const isOff = (state: string | null | undefined): boolean => state === 'postpone
 const isPlayed = (state: string): boolean => !isOff(state) && state !== 'scheduled' && state !== 'unknown';
 
 const ready = new WeakSet<Db>();
+/** The database, with the tables here ready: for a query that joins them to another module's. */
 function getDb(): Db {
     const db = sqlite.getDb();
     if (!ready.has(db)) prepare(db);
@@ -206,4 +207,4 @@ function revision(): number {
     try { return getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; }
 }
 
-export { game, stateOf, games, isOff, undecided, revision, onChange, tell, take, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };
+export { WAS_MS, getDb, game, stateOf, games, isOff, undecided, revision, onChange, tell, take, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };

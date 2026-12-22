@@ -71,6 +71,8 @@ export interface ProgramAsk {
     replaces?: number | null;
     /** The official game this is for when it is not linked to one (`gameId`): a Test's day. */
     fixtureId?: string | null;
+    /** Whether a programme at a time is not of a game, by the start that has now (recordingRules): what records it is no booking of the game. */
+    notOf?: ((gameId: string, start: number, end: number) => boolean) | null;
 }
 /** A schedule made or found for an ask: `reused` and `alreadyScheduled` were there already; `refused` alone is a rule's no longer eligible. */
 export type MadeSchedule = (ScheduledRow & { reused?: true; alreadyScheduled?: true; refused?: never }) | { refused: true };
@@ -182,7 +184,7 @@ class SlotTaken extends Error {}
 async function scheduleFromProgram({
     sourceId, channelItemId, channelName, channelLogo: channelLogoUrl,
     title, description, programStart, programEnd,
-    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null, guideId = null, replaces = null, fixtureId = null
+    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null, guideId = null, replaces = null, fixtureId = null, notOf = null
 }: ProgramAsk): Promise<MadeSchedule> {
     if (!sourceId || !channelItemId) throw new Error('sourceId and channelItemId are required');
     // Store the bare item_id, not the client's composite m3u_<source>_<item>
@@ -209,7 +211,7 @@ async function scheduleFromProgram({
         // #329: one game, one active schedule (household-wide, as schedules are): a schedule for a fixture game that one
         // already records (or will) answers with that one, marked `alreadyScheduled`, and creates nothing. #347: per
         // airing: an active schedule of the game whose airing overlaps this one (a Test's next day is its own).
-        const sameGame = validGameId(gameId) ? scheduledDb.findActiveByGame(gameId, programStart, programEnd) : null;
+        const sameGame = validGameId(gameId) ? scheduledDb.findActiveByGame(gameId, programStart, programEnd, null, notOf) : null;
         if (sameGame) return { ...sameGame, alreadyScheduled: true } as const;
 
         // `listedAs`: the channel's stable id as the client listed it: a sync since may have put it at another position
@@ -401,6 +403,7 @@ function editScheduled(id: number, { pre = null, post = null }: { pre?: number |
     }
     getDb().prepare('UPDATE scheduled_recordings SET pre_buffer_min = ?, post_buffer_min = ? WHERE id = ?')
         .run(next.pre_buffer_min, next.post_buffer_min, id);
+    getDb().prepare('UPDATE schedule_rule_made SET changed = 1 WHERE schedule_id = ?').run(id);
     choiceEpoch++; // 0445 (Codex 0444 round 1, high): new times can change who wins a clash; a start under way re-checks
     console.log(`[Recordings] Schedule #${id} "${schedule.title}": start early ${next.pre_buffer_min} min, finish late ${next.post_buffer_min} min`);
     const entry = active.get(id);
@@ -603,13 +606,13 @@ async function cancelScheduled(id: number, { cancelOnly = false }: { cancelOnly?
 }
 
 /**
- * #377: a rule's booking, not started, whose game is off (recordingRules): cancelled, no longer the rule's, and every rule's hit on it cleared (no viewer cancelled it), so the
+ * #377: a rule's booking, not started, whose game is off, or is played at another time (`why`; recordingRules): cancelled, no longer the rule's, and every rule's hit on it cleared (no viewer cancelled it), so the
  * game is booked afresh. One transaction (Codex round 1): a
  * restart between a cancel and its clean-up would leave it looking like a viewer's no to the game. -> whether it was
  */
-function cancelOffBooking(id: number, ruleId: number | null): boolean {
+function cancelOffBooking(id: number, ruleId: number | null, why = 'game is off'): boolean {
     const row = unbook(id, ruleId);
-    if (row) saidUnbooked(row, ruleId, 'game is off');
+    if (row) saidUnbooked(row, ruleId, why);
     return Boolean(row);
 }
 
@@ -841,9 +844,7 @@ function startStillWanted(schedule: ScheduledRow, owner: StartOwner): boolean {
         return false;
     }
     // #377 (Codex round 1, high): its game was postponed while it got ready: cancelled here and now (round 2, high)
-    const off = recordingRules.offBooking(now);
-    if (off === 'moved') return false; // its game has another date: held while the guide is looked at for it (settleMoved)
-    if (off) {
+    if (recordingRules.offBooking(now)) {
         try { cancelOffBooking(now.id, now.rule_id); } catch (err) { console.warn(`[Recordings] Schedule #${now.id} not cancelled:`, (err as Error).message); }
         console.log(`[Recordings] Schedule #${schedule.id}: its game was called off while it got ready; not started`);
         return false;
@@ -1571,7 +1572,6 @@ async function tick(): Promise<void> {
             // this tick were awaited: one moved meanwhile is admitted on its new channel (or not yet, if no longer due).
             const schedule = stillPending(listed.id);
             if (!schedule || recordingWindow(schedule).startsAt > Date.now()) continue;
-            if (recordingRules.offBooking(schedule)) continue; // #458: its game has another date: held, asking nobody for a connection
             try {
                 // Skip if its window already fully passed (findMissed handles the log/status)
                 if (recordingWindow(schedule).stopsAt < now) continue;
@@ -1652,7 +1652,7 @@ async function tick(): Promise<void> {
         for (const schedule of scheduledDb.listUpcoming()) {
             if (schedule.status !== 'scheduled' && schedule.status !== 'waiting') continue;
             const { startsAt } = recordingWindow(schedule);
-            if (startsAt - now <= leadMs && startsAt > now && !recordingRules.offBooking(schedule)) {
+            if (startsAt - now <= leadMs && startsAt > now) {
                 // 0177: no warning when a provider has a free connection for it.
                 const providerId = await announceProviderFor(schedule, settingsForLead);
                 if (providerId !== undefined) coordinator.announceUpcoming(schedule, settingsForLead, providerId);
