@@ -6369,10 +6369,7 @@ export interface operations {
     };
     deleteSources: {
         parameters: {
-            query?: {
-                /** @description `1` gives up a deleted provider's lineup that is still waiting to move to this one (409 `lineup-moving`). */
-                abandon?: string;
-            };
+            query?: never;
             header?: never;
             path: {
                 id: string;
@@ -6393,7 +6390,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
-            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };
@@ -6745,7 +6741,6 @@ export interface operations {
             content: {
                 "application/json": {
                     ids?: unknown;
-                    abandon?: boolean;
                 };
             };
         };
