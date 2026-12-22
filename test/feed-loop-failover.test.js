@@ -2,11 +2,11 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const { haveFfmpeg, makeFeeds } = require('./helpers/loopFeeds');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #324: a provider feed that loops the same clip with fresh timestamps is a feed failure. The real shared
 // ingest reads an HTTP provider that serves a clip looped by ffmpeg (fresh timestamps, the same payloads);
@@ -16,10 +16,7 @@ const { haveFfmpeg, makeFeeds } = require('./helpers/loopFeeds');
 // say why - by the provider's name, never its address. A reconnect's resend is never compared with what
 // came before it, and PIGTV_INGEST_LOOP_CHECK=0 turns the check off. Skips without ffmpeg (libx264).
 const skip = !haveFfmpeg && 'ffmpeg with libx264 is not installed here';
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-feed-loop-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('feed-loop');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -153,9 +150,7 @@ after(() => {
     replaceExport(routing, 'plan', realPlan);
     provider?.closeAllConnections?.(); provider?.close();
     try { load('db/sqlite').getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 const settingsNow = async () => ({ ...(await db.settings.get()), ffmpegPath: FFMPEG });

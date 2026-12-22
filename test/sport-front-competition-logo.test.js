@@ -2,14 +2,12 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 1.14.0 (C-R additive): every card of GET /api/sports/front carries `competitionLogo`, the competition's logo from the
 // ESPN scoreboard it came from (`leagues[0].logos`, the default light one) or F1's series logo, as an opaque logo-cache
 // path (`/api/logo/<key>`), null when none is known; never the ESPN address itself. C-O (/dashboard) stays without it.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sport-competition-logo-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sport-competition-logo');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-competition-logo-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
@@ -36,7 +34,7 @@ after(async () => {
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
     load('db/sqlite').getDb().close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 async function call(url, body) {
     const r = await fetch(base + url, { method: body ? 'PUT' : 'GET',

@@ -1,15 +1,13 @@
 const { test, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Break detection after a recording finishes, with a fake Comskip standing in for the binary.
 // Same sandbox as recording-prepare.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-addetect-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('addetect');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -48,9 +46,7 @@ beforeEach(async () => {
 
 after(() => {
     adDetect._setForTests();
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 let n = 0;

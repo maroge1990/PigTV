@@ -2,11 +2,11 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test: nodeTest, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue, until: untilWith } = require('./helpers/fakeSegmentFfmpeg');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // R3 (Wave 4): segmented recordings in the real engine, coordinator and routing over a sandboxed
 // database. ffmpeg is a node script: as a capture (-f hls) it writes MPEG-TS segments and an
@@ -22,10 +22,7 @@ let section = 'main';
 const part = (name) => { section = name; };
 const test = (...args) => (section === PART ? nodeTest(...args) : undefined);
 
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-rec-segments-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('rec-segments');
 process.chdir(sandbox);
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 
@@ -119,9 +116,7 @@ after(() => {
     // The share helper's last call can hold the process for its whole deadline after the tests (~9 s a part): ended here.
     try { load('services/shareFs.mts').reset(); } catch { /* none started */ }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 let n = 0;

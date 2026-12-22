@@ -2,12 +2,12 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Wave 5 (R2, phase 5b): live channel plays read the shared ingest - the probe and the session
 // both, so a cold play is ONE provider connection - and the coordinator counts one connection per
@@ -16,10 +16,7 @@ const jwt = require('jsonwebtoken');
 // is reclaimed for somebody else. The real route, strategy, sessions, coordinator and engine over a
 // sandboxed database and a fake MPEG-TS provider; ffmpeg and ffprobe are scripts that read stdin
 // when given pipe:0. With the switch off nothing changes.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-ingest-play-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('ingest-play');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -172,9 +169,7 @@ after(() => {
     server?.closeAllConnections?.(); server?.close();
     provider?.closeAllConnections?.(); provider?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 test('a cold play: the probe and the session both read the ingest - one provider connection', async () => {

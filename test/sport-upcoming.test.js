@@ -2,14 +2,12 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #437 (C-AC): GET /api/sports/upcoming, the account's coming games to the end of each followed season, paged: the near
 // window (C-R's own cards) merged with each followed team's ESPN season schedule and each followed driver's or player's
 // series calendar, the cursor, the filters, ESPN failing, and the contract's shapes. ESPN only through the fetcher seams.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sport-upcoming-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sport-upcoming');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-upcoming-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
@@ -35,7 +33,7 @@ after(async () => {
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
     load('db/sqlite').getDb().close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 beforeEach(() => { load('services/sportUpcoming.mts').reset(); });
 

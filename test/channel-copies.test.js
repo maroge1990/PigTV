@@ -1,8 +1,7 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #332: same-provider copies. A provider often lists one channel more than once with no "(Backup)" marker; when one
 // sends the provider's placeholder another often plays, but nothing linked them. A copy is another live item of the
@@ -10,10 +9,7 @@ const path = require('node:path');
 // regional variant); a shared guide id alone never makes one;
 // it is a candidate after the siblings and before the backups, for plays and for recordings (a channel with a copy is
 // no longer a recording's 'single' route). The real plan over a sandboxed database; no provider is opened.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-copies-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('copies');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -55,9 +51,7 @@ afterEach(() => routing.reset());
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 test('the normalised name: superscript and small capitals folded, "(backup)" and quality words gone, punctuation and spaces tidied', () => {

@@ -1,19 +1,15 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 1.6.1 (Codex fix check 2 on server 1045, two mediums). A6: a game rule made while its game was on could still schedule
 // it from an older guide listing once the collector said it was postponed or cancelled (gameCandidates checked catalogue
 // presence and age only). A7: switching a game rule back on joined an evaluation already running, whose rules were read
 // before the switch, so its airing waited for the next 15-minute pass. Setup as recording-rule-move-game.test.js.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-rule-closed-game-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('rule-closed-game');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -69,9 +65,7 @@ after(() => {
     server?.close();
     try { sportsEvents.shutdown(); } catch { /* never started */ }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 async function call(method, route, body) {

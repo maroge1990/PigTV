@@ -1,20 +1,16 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // R5 (Wave 4): recording rules. "Record my team" (a follow keyword over Sport's events, never a
 // replay, on the event's best channel) and "record this series" (a title on one channel, episodes
 // told apart by the guide's episode number or subtitle, now kept at ingest). De-duplicated by
 // identity, by an existing schedule within 15 minutes, and by hits: a cancelled one never comes
 // back, not even after the guide nudges its time. The old code has no rules at all.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-rules-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('rules');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -74,9 +70,7 @@ after(() => {
     server?.close();
     try { sportsEvents.shutdown(); } catch { /* never started */ }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 async function call(method, route, body, { withToken = true } = {}) {

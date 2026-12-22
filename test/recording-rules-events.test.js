@@ -1,18 +1,14 @@
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // F4 (23 Oct fix review, 0245; DVR-3): which Sport event a rule's schedule is. A Sport event's id
 // changes with its time, so 0237 matched by title within six hours - which merged two real matches
 // three hours apart and let a cancelled one moved seven hours come back. The real rule service and
 // engine over a sandboxed database; Sport's events are given directly (sportsEvents.eventsFor), as
 // the guide would produce them, with the ids changing as their times do.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-rule-events-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('rule-events');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
@@ -46,9 +42,7 @@ beforeEach(() => {
 after(() => {
     console.log = realLog;
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 // Sport's id is a hash of title and start: a moved event is a new id, as here.

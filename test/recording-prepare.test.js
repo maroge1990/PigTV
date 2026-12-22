@@ -1,15 +1,13 @@
 const { test, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0192 (audit R06/R08): recordings are prepared for the Apple client when they
 // finish, and the MP4 replaces the .mkv once checked.
 // Same sandbox and ffmpeg/ffprobe stand-ins as native-playback.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-prepare-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('prepare');
 process.chdir(sandbox);
 
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
@@ -39,9 +37,7 @@ beforeEach(() => {
 });
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 let n = 0;

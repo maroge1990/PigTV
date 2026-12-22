@@ -1,22 +1,18 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0119 (roadmap S2.1 / P1-4, contract C-D): a `direct` resolve used to answer
 // `/api/proxy/stream?url=<the provider's URL, credentials and all>`. It now
 // answers `?h=<32 hex>`, an in-memory handle the proxy maps back to the URL.
 // On the old code the resolve JSON carries the provider URL and the proxy
 // answers `?h=` with 400 "URL required".
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-handles-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('handles');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -64,9 +60,7 @@ before(async () => {
 
 after(() => {
     for (const s of [upstream, server]) { s?.closeAllConnections?.(); s?.close(); }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 async function primeDirectProbe(url, capabilities) {

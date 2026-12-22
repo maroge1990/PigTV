@@ -1,18 +1,14 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #49 (0444, C-M): "Change recording": PUT /api/recordings/scheduled/:id changes a schedule's start-early / finish-late
 // minutes. The real engine and routes over a sandboxed database; ffmpeg is a node script that writes until told "q".
 // On 0443 there was no such route: a second POST /recordings/schedule answered the existing schedule unchanged.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sched-edit-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sched-edit');
 process.chdir(sandbox);
 
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
@@ -95,9 +91,7 @@ after(async () => {
     if (server) { server.closeAllConnections(); await new Promise(r => server.close(r)); }
     Object.assign(console, realConsole);
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 let n = 0;

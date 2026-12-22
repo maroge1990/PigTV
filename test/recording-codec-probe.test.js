@@ -1,9 +1,9 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Runs the real ffmpeg/ffprobe against tiny generated files. The native-playback
 // tests substitute the codec probe, so they cannot notice if the probe's own
@@ -11,9 +11,7 @@ const { spawnSync } = require('node:child_process');
 //
 // Same sandbox approach as native-playback.test.js so the server's relative
 // data paths never touch real data.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-probe-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('probe');
 process.chdir(sandbox);
 
 // recordingEngine spawns plain 'ffmpeg' / 'ffprobe' until init() overrides them,
@@ -69,9 +67,7 @@ before(() => {
 });
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* still open on Windows; leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('probeCodecs reads H.264 + AAC', { skip: skipReason }, async () => {

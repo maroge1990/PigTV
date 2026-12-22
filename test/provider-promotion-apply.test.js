@@ -1,20 +1,16 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #15 (0374): moving a backup to the top of the provider order makes it the primary, and the old primary's lineup
 // comes with it: the shown channels (and only those), their numbers, favourites, guide matches, series rules and
 // pending recordings. On 0373 the new primary showed all of its channels, freshly numbered, with nothing carried.
 // Two fake M3U providers over HTTP, the real order route and the real syncs.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-promotion-apply-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('promotion-apply');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.env.PIGTV_DB_BACKUPS = '0';
 const load = p => require(path.join(sandbox, 'server', p));
@@ -86,7 +82,7 @@ after(async () => {
     server.closeAllConnections(); await new Promise(r => server.close(r));
     provider.closeAllConnections(); await new Promise(r => provider.close(r));
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 const order = (ids) => fetch(`${base}/api/sources/order`, {

@@ -5,6 +5,7 @@ const { once } = require('node:events');
 const { spawnSync } = require('node:child_process');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #52: golden answers from the real handlers, so the Apple client's contract checks decode what the server really
 // emits (test/golden/README.md). The real routers on a sandboxed database, a real Xtream sync of the fake provider
@@ -16,10 +17,7 @@ const UPDATE = process.env.GOLDEN_UPDATE === '1';
 const GOLDEN = path.join(__dirname, 'golden');
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0 && spawnSync('ffprobe', ['-version']).status === 0;
 
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-golden-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('golden');
 process.env.JWT_SECRET = 'test-only-golden-signing-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
 delete process.env.PIGTV_SPORT_FIXTURES;
@@ -127,9 +125,7 @@ after(async () => {
     try { sqlite.getDb().close(); } catch { /* closed */ }
     globalThis.fetch = realFetch;
     globalThis.Date = RealDate;
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 async function call(method, route, { body, token = tokenA } = {}) {

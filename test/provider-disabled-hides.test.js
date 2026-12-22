@@ -1,18 +1,14 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Mark, 21 Dec: disabling the main provider takes its channels out of the guide, the lists, search and sport until it is
 // enabled again; favourites, numbers and hidden choices are kept, so everything is back at once. Before this the switch
 // only stopped the syncs: every channel stayed listed.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-provider-off-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('provider-off');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.env.PIGTV_DB_BACKUPS = '0';
 process.chdir(sandbox);
@@ -70,8 +66,7 @@ after(async () => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 test('a disabled provider\'s channels leave every list, and all of it is back when it is enabled', async () => {

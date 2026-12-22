@@ -2,10 +2,10 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Wave 5 (R2, phase 5a): recordings are the shared ingest's first consumer, behind
 // `sharedIngestEnabled`. The real engine, coordinator and ingest over a sandboxed database and a
@@ -15,10 +15,7 @@ const { once } = require('node:events');
 // the provider's own bytes, two recordings of one channel share ONE connection (even at a limit of
 // 1), a different channel still waits, a stream that is not MPEG-TS falls back to its own
 // connection. With it off: its own connection, no ingest.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-ingest-rec-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('ingest-rec');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -155,9 +152,7 @@ afterEach(async () => {
 after(() => {
     server?.closeAllConnections?.(); server?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 let n = 0;

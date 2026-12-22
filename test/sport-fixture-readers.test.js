@@ -1,8 +1,8 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #272 (D-1): ESPN's scoreboards were fetched and stored twice, by the fixture refresh (sport_fixtures, read by the
 // guide's live/replay classification through sportsFixtures.snapshot) and by the score collector
@@ -11,10 +11,7 @@ const path = require('node:path');
 // reads, the live/replay verdict of a set of airings, the collector's catalogue, and the games a sport rule and a team
 // rule would schedule. The answers are kept in test/golden/sport-fixture-readers.json (GOLDEN_UPDATE=1 rewrites it);
 // a change that moves any of them must say so in its commit message.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-fixture-readers-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('fixture-readers');
 process.chdir(sandbox);
 delete process.env.PIGTV_SPORT_FIXTURES;
 
@@ -30,9 +27,7 @@ const sportCatalog = load('services/sportCatalog.mts');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const GOLDEN = path.join(__dirname, 'golden/sport-fixture-readers.json');

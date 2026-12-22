@@ -4,13 +4,10 @@
 // never reaches the Xtream address.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-chaddr-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('chaddr');
 process.chdir(sandbox);
 const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
 const { sources } = require(path.join(sandbox, 'server/db'));
@@ -20,9 +17,7 @@ const { bareChannelId } = require(path.join(sandbox, 'server/services/channelIds
 const { MESSAGES: FAILURE_TEXT } = require(path.join(sandbox, 'server/services/playbackErrors.mts'));
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // Fake hosts only (provider.invalid): no real-looking address is built or printed.

@@ -2,17 +2,14 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #315: after #307 named the provider in three lines, other log lines could still carry its host and port (with the
 // login masked by redact()): ffmpeg's command line, its stderr lines and the stderr tails of a stalled or timed-out
 // session, and error texts that quote an address. Each family is driven with a URL-bearing input here and its
 // output must carry no host and no port. No provider is contacted: the "ffmpeg" is a shell script.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-log-hosts-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('log-hosts');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
@@ -35,9 +32,7 @@ const LOUD = [`[tcp @ 0x1] Failed to resolve hostname ${HOST}: Name or service n
 before(() => {});
 after(() => {
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 async function captured(fn) {
