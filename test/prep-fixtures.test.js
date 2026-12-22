@@ -25,7 +25,8 @@ test('generator keeps shape and drops what is not allowlisted or real', () => {
     assert.equal(j[0].status, 'finished');
     assert.equal(j[0].id, 1);
     assert.ok(!('password' in j[0]) && !('host' in j[0]) && !('stream' in j[0]));
-    for (const s of ['Rogers', 'Secret', 'Collingwood', '7731', 'hunter2', 'provider', '192.168']) assert.ok(!text.includes(s), s);
+    for (const s of ['Rogers', 'Secret', 'Collingwood', 'hunter2', 'provider', '192.168']) assert.ok(!text.includes(s), s);
+    assert.doesNotMatch(text, /\b7731\b/); // as a whole number: a randomly shifted time may hold these digits
     assert.equal(j[0].image, '/api/logo/00000000000000000000000000000002', 'an /api/ path keeps its leading slash');
     assert.match(j[0].title, /\s$/, 'trailing-space edge case kept');
     // shifted to the fixture timeline, then back a further random 30-366 days (per file)
