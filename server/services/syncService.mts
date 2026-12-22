@@ -1311,7 +1311,7 @@ class SyncService {
             // the list before it), and in a pass of their own, never one already under way. A game first listed minutes
             // before it starts has no later chance.
             try {
-                lazyRequire('./sportsEvents').afterGuide(() => { lazyRequire('./recordingRules').evaluate({ fresh: true }).catch(() => {}); });
+                lazyRequire('./sportsEvents').afterGuide(async () => { try { await lazyRequire('./recordingRules').evaluate({ fresh: true }); } catch { /* best-effort */ } });
             } catch (e) { /* best-effort */ }
             // #57: the programme search index follows the guide that just landed (built in the background, swapped whole).
             try { programmeSearch.scheduleRebuild(); } catch (e) { /* best-effort */ }
