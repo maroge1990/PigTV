@@ -53,3 +53,12 @@ SportHomeRules/RecordedRules cycle is cut by sinking the small shared types.
   AppPresenter used by SportFollowSettingsModel and RecordingDownloads; GuidePerf counters; GuideFixtures; AppPresenter's pages (RecordPage,
   RecordingView, ChannelPageView, RecordingPlayerScreen, SportGamePress, Guide card hosts), which belong in the app target; PlaybackModel in AppModel.
 - Step 1 (package access and 186 written initialisers, by access.py) = patch 0400, on GitHub branch compile/split-1.
+
+## Simulation (try.py, 22 Dec, after the plan went to Codex)
+If areas may import each other one way only (Recordings, Sport -> Player; Guide -> Recordings, Player; Search -> Sport, Guide, Recordings;
+Settings -> all), the split closes with about 16 seams instead of about 25, 235 types (about 18,000 lines) moving as whole pieces and nothing
+left pointing the wrong way. Cost: a change in the players also reaches the areas above them, so those edges stay narrow and are named in the
+selector (which screens cross), not treated as "run everything above".
+Seams: PageWords, RecordingSides, PigLogoContrast, LinkGate, ChannelArtwork->GuidePerf, SportFollowSettingsModel and RecordingDownloads ->
+AppPresenter, RecordingRuleOwner, SportHomeRules <-> RecordedRules, SportCardRules->SportHoldMenu, AppModel->LibraryView, AppPopUp->SportGamePress,
+AppModel/BrowseModel -> GuideFixtures, BrowseModel->GuidePerf. The pop-up hosts and page presenting move to the app target.

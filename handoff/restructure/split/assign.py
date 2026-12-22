@@ -2,9 +2,10 @@ import sys,collections; sys.path.insert(0,'/tmp/split')
 import names as N, cores as C, tgraph as T
 CO=['Base','SportCore','RecordingsCore','PlayerCore','GuideCore','SearchCore','State']
 FE=['Sport','Recordings','Player','Guide','Search','Settings']
+FD={'Recordings':{'Player'},'Guide':{'Recordings','Player'},'Sport':{'Player'},'Search':{'Sport','Guide','Recordings','Player'},'Settings':{'Sport','Guide','Recordings','Player','Search'}}
 def deps(x):
   if x in CO: return set(CO[:CO.index(x)])
-  if x in FE: return set(CO)
+  if x in FE: return set(CO)|FD.get(x,set())
   return set(CO)|set(FE)
 APPT={'AppModel':'State','AppPresenter':'State'}
 def start():
@@ -26,7 +27,7 @@ def solve(cuts=set(),forced={}):
         if Y==X or Y in deps(X) or (n,r) in cuts or r in cuts or n in cuts: continue
         # target for r: X if X is lower than Y, else the common lower level
         if X in CO and (Y in FE or Y=='App' or (Y in CO and CO.index(Y)>CO.index(X))): to=X
-        elif X in FE and (Y in FE or Y=='App'): to='State' if any(t[q]=='State' for q in T.refs[r]) else 'Base'
+        elif X in FE and (Y in FE or Y=='App'): to=CO[max([0]+[CO.index(t[q]) for q in T.refs[r] if t[q] in CO])]
         else: continue
         t[r]=to; why[r]=(n,X,Y); ch=True
   return t,why
