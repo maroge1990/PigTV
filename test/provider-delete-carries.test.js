@@ -1071,3 +1071,17 @@ test('a former primary: a channel hidden in one group and shown in another keeps
     }
     hidden.restore(d, src, false);
 });
+
+test('the record of what is hidden is saved with the move, or nothing moves', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const d = sqlite.getDb();
+    await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
+    d.exec(`CREATE TRIGGER full BEFORE INSERT ON hidden_channels BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    const realError = console.error; console.error = () => {};
+    try { await sync.syncSource(backup.id); } finally { console.error = realError; d.exec('DROP TRIGGER full'); }
+    assert.deepEqual([promotion.currentPrimary(), stars(primary.id), onScreen(primary.id).length], [primary.id, ['s100'], 3]);
+    await sync.syncSource(backup.id);
+    assert.deepEqual([stars(backup.id), onScreen(backup.id)], [['s9100'], ['s9100']]);
+    await sync.syncSource(backup.id);
+    assert.deepEqual(onScreen(backup.id), ['s9100'], 'and stays so');
+});
