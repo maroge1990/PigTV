@@ -1198,3 +1198,24 @@ test('a matching step that fails holds the change: it is not the same as nothing
     await sync.syncSource(backup.id);
     assert.deepEqual([promotion.currentPrimary(), stars(backup.id)], [backup.id, ['s9100']]);
 });
+
+test('what still waits for one primary goes on to the next where its channel is matched, and is counted in the question where not', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101'], ['s102', '9102']]);
+    const d = sqlite.getDb(), c = await third();
+    await sync.syncSource(c.id);
+    // The star's place is taken on the first one; the rule's channel is not in its list.
+    spare = list(entry(9100, 'First', 'Intl'), entry(9200, 'Something else', 'Other'));
+    for (const pos of ['pos_0', 'pos_1', 'pos_2', 'pos_3']) d.prepare(`INSERT INTO favorites (user_id, source_id, item_id, item_type, stable_id) VALUES (?, ?, ?, 'channel', ?)`).run(admin.id, backup.id, pos, `s77${pos.at(-1)}`);
+    await stopped(() => putFirst(backup));
+    await takesOver(backup, primary);
+    assert.deepEqual([stars(backup.id).includes('s9100'), q('SELECT source_id AS s FROM recording_rules')], [false, [{ s: primary.id }]]);
+    spare = null;
+    const { body } = await api('GET', `/api/sources/${c.id}/promotion-preview`);
+    assert.deepEqual(body.waiting, { favourites: 1, seriesRules: 1, schedules: 0 }, 'nothing of it is matched on the third');
+    d.prepare('DELETE FROM channel_links WHERE primary_source_id = ?').run(backup.id);
+    link(backup.id, 's9100', c.id, '9100');
+    assert.deepEqual((await api('GET', `/api/sources/${c.id}/promotion-preview`)).body.waiting, { favourites: 0, seriesRules: 1, schedules: 0 });
+    await stopped(() => putFirst(c));
+    await takesOver(c, backup);
+    assert.deepEqual([stars(c.id), q('SELECT source_id AS s FROM recording_rules')], [['s9100'], [{ s: primary.id }]]);
+});
