@@ -98,12 +98,13 @@ const ProviderFormat = {
     },
 
     roleLabel(provider, backupIndex) {
+        if (provider.takingOver === 'waiting') return 'Taking over';
         return provider.role === 'backup' ? `Backup ${backupIndex}` : 'Primary';
     },
 
-    /** Primary first, then backups by priority (empty last) then id. */
+    /** The one taking over first, then the primary, then backups by priority (empty last) then id. */
     order(list) {
-        const rank = p => (p.role === 'backup' ? 1 : 0);
+        const rank = p => (p.takingOver === 'waiting' ? -1 : p.role === 'backup' ? 1 : 0);
         return [...list].sort((a, b) => rank(a) - rank(b)
             || (a.role === 'backup' ? (a.priority ?? 999) - (b.priority ?? 999) : 0) || a.id - b.id);
     },
@@ -354,6 +355,7 @@ class ProvidersSettings {
                 </div>
             </div>
             ${this.sharedAccountHtml(p)}
+            ${p.takingOver ? `<p class="setting-hint">${e(ProvidersSettings.takingOverText(p.name, this.primary()?.name, p.takingOver))}</p>` : ''}
             <div class="provider-body">
                 <div class="provider-info" id="provider-info-${p.id}">${this.infoHtml(p)}</div>
                 ${editing ? this.formHtml(p.id, this.open.get(p.id)) : `<span class="lineup-status" id="provider-status-${p.id}"></span>`}
@@ -550,22 +552,26 @@ class ProvidersSettings {
         }
     }
 
+    /** The provider whose channels are shown now (the first card, unless that one is still taking over). */
+    primary() { return this.providers.find(x => x.role !== 'backup'); }
+
     async move(p, direction) {
         const ids = ProviderFormat.moved(this.providers, p.id, direction);
         if (!ids) return;
         const first = ProviderFormat.order(this.providers)[0];
-        if (ids[0] !== first.id) {
+        const primary = this.primary() || first;
+        if (ids[0] !== first.id && ids[0] !== primary.id) {
             const next = this.providers.find(x => x.id === ids[0]);
             // #15 (0375): say what of the lineup carries over (the server's dry run) before anything changes.
             let report = null;
             try { report = await API.sources.promotionPreview(next.id); } catch (e) { /* the general wording */ }
-            if (!confirm(ProvidersSettings.promotionText(next.name, first.name, report))) return;
+            if (!confirm(ProvidersSettings.promotionText(next.name, primary.name, report))) return;
         }
         this.setStatus('Saving the order…');
         try {
             const result = await API.sources.setOrder(ids);
             await this.load();
-            this.setStatus(result?.primaryChanged ? 'Order saved. Syncing the providers that changed…' : 'Order saved');
+            this.setStatus(result?.primaryChanged ? `Order saved. ${this.providers.find(x => x.id === ids[0])?.name || 'The first provider'} takes over once its channels are in…` : 'Order saved');
             if (result?.primaryChanged) for (const id of ids.slice(0, 2)) this.pollSync(id);
             this.refreshChannels();
         } catch (err) {
@@ -649,11 +655,10 @@ class ProvidersSettings {
     }
 
     async remove(p, button) {
-        const ordered = ProviderFormat.order(this.providers);
-        const next = ordered[0].id === p.id ? ordered[1] : null;
+        const next = p.role === 'backup' ? null : ProviderFormat.order(this.providers).find(x => x.id !== p.id);
         if (!confirm(`Delete ${p.name}? Its channels, guide and backup links are removed, with the favourites, channel numbers and scheduled recordings on its channels.`
             + (next ? `\n\n${next.name} becomes the primary provider, but nothing moves to it. To keep what has a match on ${next.name}, cancel, `
-                + `move ${next.name} to the top, and delete ${p.name} once ${next.name} has synced.` : ''))) return;
+                + `move ${next.name} to the top, and delete ${p.name} once ${next.name} is the primary.` : ''))) return;
         button.disabled = true;
         try {
             await API.sources.delete(p.id);
@@ -705,9 +710,12 @@ class ProvidersSettings {
                 const rows = await API.sources.getStatus();
                 this.setSyncRows(rows);
                 const mine = this.syncRows.get(id) || {};
-                const [p, detail, list] = [this.providers.find(x => x.id === id), await API.sources.account(id).catch(() => null),
-                    await API.sources.providers().catch(() => null)];
+                const [detail, list] = [await API.sources.account(id).catch(() => null), await API.sources.providers().catch(() => null)];
                 if (detail) this.accounts.set(id, detail);
+                // The new primary has taken over, or not after all.
+                const roles = (rows) => (rows || []).map(x => `${x.id}:${x.role}:${x.takingOver || ''}`).sort().join();
+                if (list && roles(list) !== roles(this.providers) && !this.open.size) await this.load();
+                const p = this.providers.find(x => x.id === id);
                 if (list) { const fresh = list.find(x => x.id === id); if (fresh && p) p.backupChannels = fresh.backupChannels; }
                 const info = document.getElementById(`provider-info-${id}`);
                 if (info && p) info.innerHTML = this.infoHtml(p);
@@ -740,11 +748,13 @@ ProvidersSettings.disableText = (name, bookings) => {
 ProvidersSettings.promotionText = (next, first, r) => {
     const n = (v) => Number(v || 0).toLocaleString();
     const head = `Make ${next} the primary provider?\n\nIts channels and guide replace ${first}'s, and ${first} becomes a backup; `
-        + `${first}'s own choices are kept for if you move it back. Both are synced again, which can take a few minutes.`;
+        + `${first}'s own choices are kept for if you move it back. ${first} stays the primary until ${next}'s channels are in, which can take a few minutes.`;
     if (!r || !r.shown) return `${head}\n\nFavourites, channel numbers and scheduled recordings belong to the current primary's channels.`;
     const lines = [head, ''];
     if (r.visibility === 'own') {
         lines.push(`${next} shows the channels you chose when it was the primary before.`);
+    } else if (!r.shown.carried) {
+        lines.push(`No channel on ${next} is matched yet, so all of its channels are shown and none of ${first}'s choices move to it.`);
     } else {
         lines.push(`Of ${first}'s ${n(r.shown.total)} shown channels, ${n(r.shown.carried)} have a match on ${next} and stay shown; `
             + `every other ${next} channel starts hidden.`);
@@ -753,12 +763,25 @@ ProvidersSettings.promotionText = (next, first, r) => {
         lines.push(`${n(r.missing.count)} have no usable match${r.missing.withPendingMatch ? ` (${n(r.missing.withPendingMatch)} have one waiting for approval under Backup links)` : ''}`
             + `${r.missing.names && r.missing.names.length ? `, for example: ${r.missing.names.slice(0, 8).join(', ')}` : ''}.`);
     }
-    const part = (label, x) => (x && x.total ? `${n(x.carried)} of ${n(x.total)} ${label}` : null);
-    const carried = [part('channel numbers', r.numbers), part('favourites', r.favourites), part('guide matches', r.guideMatches),
-        part('series rules', r.seriesRules), part('scheduled recordings', r.schedules)].filter(Boolean);
-    if (carried.length) lines.push(`Carried over: ${carried.join(', ')}.`);
+    const carried = ProvidersSettings.carriedText(r);
+    if (carried) lines.push(carried);
     if (r.listingUnknown) lines.push(`${next} has not synced since this update, so a few of these may turn out not to be in its channel list.`);
     return lines.join('\n');
 };
+
+/** The report's "Carried over: 6 of 7 favourites, ..." line, or '' when there is nothing to carry. */
+ProvidersSettings.carriedText = (r) => {
+    const n = (v) => Number(v || 0).toLocaleString();
+    const part = (label, x) => (x && x.total ? `${n(x.carried)} of ${n(x.total)} ${label}` : null);
+    const carried = [part('channel numbers', r.numbers), part('favourites', r.favourites), part('guide matches', r.guideMatches),
+        part('series rules', r.seriesRules), part('scheduled recordings', r.schedules)].filter(Boolean);
+    if (!carried.length) return '';
+    return `Carried over: ${carried.join(', ')}.${r.guideMatches?.total ? ' A guide match counts only where the new guide has its programmes.' : ''}`;
+};
+
+/** The provider that is to be the primary, while its channels are not in (GET /api/sources/providers `takingOver`). */
+ProvidersSettings.takingOverText = (name, primary, state) => state === 'failed'
+    ? `${name} did not become the primary: for 30 days its channel list could not be read, or had none of the channels matched for it. ${primary || 'The primary'} stays as it is. Move ${name} to the top to try again.`
+    : `Becomes the primary once its channels are in. Until then ${primary || 'the present one'} stays the primary.`;
 
 window.ProvidersSettings = ProvidersSettings;

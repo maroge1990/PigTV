@@ -19,6 +19,7 @@ import * as importFilters from './importFilters.mts';
 import * as rawChannels from './rawChannels.mts';
 import * as programmeSearch from './programmeSearch.mts';
 import * as providerPromotion from './providerPromotion.mts';
+import * as epgMapping from './epgMapping.mts';
 import { createRequire } from 'node:module';
 
 const { getDb } = sqlite;
@@ -40,6 +41,7 @@ const UNCHANGED = Object.freeze({ unchanged: true });
 
 // Sync tracking
 const activeSyncs = new Set(); // sourceId
+const syncEnds = new Map<number, Promise<void>>(); // sourceId -> its running sync, ended or not
 
 // I-7 (#273): mixed into the result fingerprints (a backup's rows, an Xtream primary's answers). Bump it when the way
 // channel rows are derived from a provider's answer changes (names, stream ids, guide ids...), so the next scheduled
@@ -155,7 +157,9 @@ function heldError(message: string) {
 
 /** Throws a held error when `count` lines is a shrink against the last good sync's; remembers nothing itself. */
 function checkPlaylistSize(db: Db, sourceId: number, count: number, { acceptSmaller = false }: SyncOptions = {}) {
-    const previous = Number((db.prepare('SELECT value FROM meta WHERE key = ?').get(linesKey(sourceId)) as any)?.value) || storedLines(db, sourceId);
+    const previous = Number((db.prepare('SELECT value FROM meta WHERE key = ?').get(linesKey(sourceId)) as any)?.value) || storedLines(db, sourceId)
+        // about to be the primary for the first time: against its list as a backup
+        || (db.prepare('SELECT COUNT(*) AS n FROM backup_channels WHERE source_id = ? AND COALESCE(listed, 1) = 1').get(sourceId) as { n: number }).n;
     shrinkCheck(previous, count, acceptSmaller);
 }
 
@@ -321,6 +325,7 @@ class SyncService {
     async syncWithRetry(sourceId: number, attempt = 0, options: SyncOptions = {}): Promise<void> {
         const pending = this._retries.get(sourceId);
         if (pending) { clearTimeout(pending.timer); this._retries.delete(sourceId); }
+        if (!await sources.getById(sourceId)) return; // deleted while it waited to be tried again
         await this.syncSource(sourceId, options);
         const failed = this.failedFeeds(sourceId);
         if (!failed.length || attempt >= SCHEDULE.retriesMs.length) return;
@@ -363,6 +368,7 @@ class SyncService {
     startGuideWatch() {
         if (this._guideTimer) return;
         this.checkGuide().catch(() => {});
+        this.mirrorGuideMatches();
         this._guideTimer = setInterval(() => this.checkGuide().catch(() => {}), SCHEDULE.guideCheckMs);
         if (this._guideTimer.unref) this._guideTimer.unref();
     }
@@ -398,6 +404,13 @@ class SyncService {
         } finally {
             this._batchDepth--;
         }
+    }
+
+    /** Links made in `work` are made then, also within withOneRelink. */
+    async relinkingNow(work: () => Promise<unknown>) {
+        const deferred = this._relinkDeferred;
+        this._relinkDeferred = null;
+        try { return await work(); } finally { this._relinkDeferred = deferred; }
     }
 
     /** #273 C-3: true while any sync runs: a multi-source run (gaps and final relink included) or a single source. */
@@ -498,8 +511,8 @@ class SyncService {
                     ? { c: backupChannels.count(source.id) }
                     : db.prepare('SELECT COUNT(*) as c FROM playlist_items WHERE source_id = ?').get(source.id);
 
-                if (!hasData || (hasData as any).c === 0) {
-                    console.log(`[Sync] Source "${source.name}" has no data, syncing...`);
+                if (!hasData || (hasData as any).c === 0 || providerPromotion.arriving(db) === source.id) {
+                    console.log(`[Sync] Source "${source.name}" ${(hasData as any)?.c ? 'is to be the primary' : 'has no data'}, syncing...`);
                     await this.syncWithRetry(source.id, 0, { ifChanged: true });
                     synced++;
                     continue;
@@ -541,9 +554,27 @@ class SyncService {
             console.log(`[Sync] Source ${sourceId} is already syncing`);
             return;
         }
+        const run = this._syncSource(sourceId, options);
+        syncEnds.set(sourceId, run);
+        try { await run; } finally { if (syncEnds.get(sourceId) === run) syncEnds.delete(sourceId); }
+    }
+
+    /** Sync a provider whose role has just changed: after a sync already running, which read the role before, and again later if it fails. */
+    async syncSwitched(sourceId: number) {
+        while (activeSyncs.has(sourceId)) await syncEnds.get(sourceId);
+        await this.syncWithRetry(sourceId);
+    }
+
+    /** Keep what an older version would read of the inherited guide matches in step (epgMapping.mirror). */
+    mirrorGuideMatches() {
+        try { epgMapping.mirror(); } catch (e) { console.warn('[Sync] The inherited guide matches were not written for an older version:', (e as Error).message); }
+    }
+
+    async _syncSource(sourceId: number, options: SyncOptions) {
 
         activeSyncs.add(sourceId);
         const relinkRunsBefore = this._relinkRuns;
+        let outgoing: number | null = null; // the primary this one has taken over from
         let ran = false; // I-7: the sync got past its checks (a missing or disabled source settles nothing)
         let known: (string | null | undefined)[] = []; // #315: the source's addresses, whose hosts a logged or stored error never shows
 
@@ -568,15 +599,31 @@ class SyncService {
             this.updateSyncStatus(sourceId, 'all', 'syncing');
             ran = true;
 
-            const isBackup = source.role === 'backup' && source.type !== 'epg';
+            // A backup that is to be the primary: its list is read as a primary's, and is out again unless that makes it the primary.
+            const arriving = providerPromotion.arriving(db) === sourceId;
+            const isPrimary = () => providerPromotion.currentPrimary(db) === sourceId;
+            const isBackup = source.role === 'backup' && source.type !== 'epg' && !arriving;
             // #42: a held playlist keeps the last good one; the rest of the sync (the guide) still runs.
-            let held = null;
+            let held: string | null = null;
             let unchanged = false; // #237: an M3U playlist or a guide source found as it was: nothing moved
             const holding = async (work: () => Promise<unknown>) => {
                 try { unchanged = (await work()) === UNCHANGED; } catch (e) { if (!e || !(e as Held).held) throw e; held = (e as Error).message; }
             };
             if (isBackup) {
                 await holding(() => this.syncBackup(source, options));
+            } else if (arriving) {
+                outgoing = providerPromotion.currentPrimary(db);
+                try {
+                    // Read as a backup first, so its channels are matched as they are now.
+                    await holding(() => this.relinkingNow(() => this.syncBackup(source, options)));
+                    if (!held) await holding(() => { const whole = { ...options, ifChanged: false }; return source.type === 'xtream' ? this.syncXtream(source, whole) : this.syncM3u(source, whole); });
+                } finally {
+                    if (!isPrimary()) { outgoing = null; this.dropLibraryRows(source.id); }
+                }
+                if (isPrimary()) {
+                    this.dropBackupRows(source.id);
+                    if (source.type === 'm3u') await this.syncProviderGuide(source, null, options);
+                }
             } else if (source.type === 'xtream') {
                 this.dropBackupRows(source.id);
                 await holding(() => this.syncXtream(source, options));
@@ -617,13 +664,16 @@ class SyncService {
         } catch (err) {
             // #315: a fetch error can quote the provider's address: the log and the stored status carry none of it.
             console.error(`[Sync] Failed sync for source ${sourceId}: ${stripUrls(err && ((err as Error).stack || (err as Error).message), known)}`);
-            this.updateSyncStatus(sourceId, 'all', 'error', stripUrls(err && (err as Error).message, known));
+            if (await sources.getById(sourceId)) this.updateSyncStatus(sourceId, 'all', 'error', stripUrls(err && (err as Error).message, known));
         } finally {
             // I-7: a relink owed from an earlier sync runs now if this one relinked nothing (held, failed or unchanged).
             if (ran) {
                 try { await this.settleRelinkDebt(relinkRunsBefore); } catch (e) { console.warn('[Sync] Owed relink failed:', stripUrls(e && (e as Error).message)); }
             }
             activeSyncs.delete(sourceId);
+            if (ran) this.mirrorGuideMatches();
+            // The old primary leaves the library last, once the new one and its guide are in.
+            if (outgoing !== null) this.syncSwitched(outgoing).catch(console.error);
         }
     }
 
@@ -687,6 +737,7 @@ class SyncService {
                 if ((liveStreams || []).length > 0) feedCheck.remember(source.id, 'playlist', hash);
             }
         }
+        if (held && providerPromotion.arriving(db) === source.id) throw held; // the primary stays: no guide to read
         publish(!held); // #173: hidden channels and new groups settled before the rest downloads (#181: a held list is not new)
         await this.syncXtreamRest(source, api, options);
         if (held) throw held;
@@ -760,6 +811,7 @@ class SyncService {
         if (!had) return;
         const removed = await this.purgeEpgRows(sourceId, '<>', -1);
         db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId);
+        epgMapping.reset();
         console.log(`[Sync] Removed ${removed} guide programmes of source ${sourceId}`);
         try { lazyRequire('./sportsEvents.mts').scheduleRebuild(); } catch (e) { /* best-effort */ }
     }
@@ -815,11 +867,16 @@ class SyncService {
      * so a failed fetch leaves the previous rows. Then the optional id overlay, then the linker.
      */
     async syncBackup(source: Source, options: SyncOptions = {}) {
-        await this.dropGuide(source.id); // 0182: only the primary's guide is shown
-        if (this.dropLibraryRows(source.id)) {
+        // 0182: only the primary's guide is shown; the last one's stays while the primary has none yet.
+        const others = getDb().prepare(`SELECT 1 FROM epg_state e JOIN app_sources s ON s.id = e.source_id
+            WHERE e.source_id <> ? AND COALESCE(json_extract(s.data, '$.role'), '') <> 'backup' LIMIT 1`).get(source.id);
+        if (others) await this.dropGuide(source.id);
+        // Its library rows go once its list as a backup is in: no list shows them, and a recording booked on one finds it.
+        const leaveLibrary = () => {
+            if (!this.dropLibraryRows(source.id)) return;
             refreshChannelNumbers();
             bumpLibraryRev();
-        }
+        };
 
         const rows = [];
         let rawList = null;
@@ -884,6 +941,7 @@ class SyncService {
         const hash = this.resultFingerprint({ rows, overlay: overlay ? [...overlay.entries()].sort() : null, rawList });
         if (options.ifChanged && backupChannels.count(source.id) > 0 && feedCheck.matches(source.id, 'backup', hash)) {
             console.log(`[Sync] Backup ${source.name} unchanged (the same ${rows.length} channels as the last good sync): nothing rewritten`);
+            leaveLibrary();
             return UNCHANGED;
         }
         checkBackupSize(db, source.id, rows.length, options); // held: the last good rows stay, nothing is relinked
@@ -891,6 +949,7 @@ class SyncService {
         oweRelink(source.id); // I-7: owed until this backup's relink runs to the end (a restart before it included)
         try { backupChannels.replaceAll(source.id, rows, overlay); }
         finally { oweRelink(source.id); } // again after the write, thrown or not: a relink that started during it does not pay for it
+        leaveLibrary();
         rememberBackupSize(db, source.id, rows.length);
         console.log(`[Sync] Backup ${source.name}: ${rows.length} channels${overlay ? `, ${overlay.size} overlay ids` : ''}`);
 
@@ -1303,6 +1362,7 @@ class SyncService {
                 ON CONFLICT(source_id) DO UPDATE SET active_gen = excluded.active_gen
             `).run(sourceId, newGen);
 
+            epgMapping.reset(); // which guide ids have programmes, before anything below reads the new guide
             // 0159: the Sport tab's event list is keyed on the guide version (among
             // other things), which just moved - rebuild it now in the background
             // rather than leaving the first request after this sync to pay for a
@@ -1313,7 +1373,7 @@ class SyncService {
             // R4: a recording's end follows the guide that just landed.
             try { lazyRequire('./recordingEngine.mts').followGuide(); } catch (e) { /* best-effort */ }
             // R5: recording rules act on the guide that just landed.
-            try { lazyRequire('./recordingRules.mts').evaluate().catch(() => {}); } catch (e) { /* best-effort */ }
+            try { lazyRequire('./recordingRules.mts').evaluate({ fresh: true }).catch(() => {}); } catch (e) { /* best-effort */ }
             // 0161: an EPG sync landing is also one of the three fixture-refresh triggers
             // (services/sportsFixtures.js) - a newly-synced guide may sport-recognise a league
             // for the first time, and its fixtures should not wait up to 30 minutes for it.
@@ -1380,6 +1440,7 @@ class SyncService {
     async withHiddenChannels(source: Source, work: (publish: Publish) => Promise<unknown>) {
         const db: Db = getDb();
         const state = hiddenChannels.before(db, source.id);
+        const arriving = providerPromotion.arriving(db) === source.id;
         let published = false;
         // #173: run as soon as the live rows are written (Xtream calls it before films, series and the guide), and
         // with the pre-sync snapshot even when the sync fails later, so a new group is never left on screen.
@@ -1391,13 +1452,22 @@ class SyncService {
             const listed = hiddenChannels.after(db, source.id, state);
             if (listed.length) console.log(`[Sync] ${listed.length} new group(s) on ${source.name} arrive hidden, listed for review: ${listed.map(g => g.name).join(', ')}`);
             if (!complete) return;
-            // #15 (0374): a backup just made the primary takes over the old primary's lineup through its links.
+            // #15 (0374): the backup that is to be the primary is it from here on, with the old one's lineup through its links.
             try {
-                const carried = providerPromotion.applyIfPlanned(db, source.id);
-                if (carried) console.log(`[Sync] ${source.name} is the primary now: ${carried.shown} channels shown (${carried.visibility === 'own' ? 'its own earlier choice' : 'as on the old primary'}; ${carried.hidden} hidden), ${carried.numbers} numbers, ${carried.favourites} favourites, ${carried.guideMatches} guide matches, ${carried.seriesRules} series rules and ${carried.schedules} recordings carried over`);
+                const carried = providerPromotion.arrived(db, source.id);
+                if (carried && 'unmatched' in carried) {
+                    if (arriving) throw heldError(`None of the ${carried.unmatched} channels matched for it is in its list: the primary provider stays as it is, and the next sync tries again`);
+                    console.warn(`[Sync] ${source.name}: none of the ${carried.unmatched} channels matched for it is in its list: nothing is hidden or carried over yet, and the next sync tries again`);
+                } else if (carried) {
+                    console.log(`[Sync] ${source.name} ${carried.switched ? 'is the primary now' : 'has more of the lineup'}: ${carried.shown} channels shown (${carried.visibility === 'own' ? 'its own choice' : 'as on the old primary'}; ${carried.hidden} hidden), ${carried.numbers} numbers, ${carried.favourites} favourites${carried.favouritesLeft ? ` (${carried.favouritesLeft} tried again at the next sync: another favourite holds the place)` : ''}, ${carried.seriesRules} series rules and ${carried.schedules} recordings carried over`);
+                    // A pass that began before the move read the rules on their old channels: an airing about to start needs one after it.
+                    try { lazyRequire('./recordingRules.mts').evaluate({ fresh: true }).catch(() => {}); } catch (e) { /* best-effort */ }
+                }
             } catch (e) {
+                if (arriving) throw e; // nothing was switched
                 console.error(`[Sync] Carrying the lineup over to ${source.name} failed (kept for the next sync): ${(e as Error).message}`);
             }
+            if (arriving && providerPromotion.currentPrimary(db) !== source.id) throw heldError('It is not to be the primary any more: its channels are not shown');
         };
         let ok = false;
         try {

@@ -8,6 +8,7 @@ import { sources as sourcesDb, getUserAgent } from '../db.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import * as routing from './providerRouting.mts';
 import * as sharedIngest from './ingest.mts';
+import { bookingWaits, followMove } from './providerPromotion.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
 
 // What this module asks of modules not converted yet.
@@ -115,7 +116,8 @@ function currentItemId(source: { type?: string } | null | undefined, schedule: S
  * { candidates: [{ providerId, providerName, role, via, url, channelKey }], primaryKey, multi }.
  * Throws what resolveStreamUrl throws (the schedule then fails, as before).
  */
-async function routeFor(schedule: ScheduledRow): Promise<Route> {
+async function routeFor(row: ScheduledRow): Promise<Route> {
+    const schedule = followMove(row); // under way when its channel moved to another provider: it goes on there
     const primaryUrl = await resolveStreamUrl(schedule.source_id, schedule.channel_item_id, schedule.channel_stable_id || null);
     const single: Route = {
         candidates: [{ providerId: schedule.source_id, providerName: null, role: 'primary', via: 'primary', url: primaryUrl, channelKey: null }],
@@ -256,6 +258,6 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 }
 
 export {
-    channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
+    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
     chooseProvider, announceProviderFor, finiteAnswers
 };

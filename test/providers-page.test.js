@@ -328,6 +328,7 @@ test('Providers: making a backup the primary first shows what of the lineup carr
 
     assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', { ...report, visibility: 'own' }), /Dream4K shows the channels you chose when it was the primary before/);
     assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', null), /belong to the current primary's channels/, 'no report: the general wording');
+    assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', { ...report, shown: { total: 5, carried: 0 } }), /No channel on Dream4K is matched yet, so all of its channels are shown/);
 });
 
 // Deleting the primary makes the next provider the primary, and nothing on the old one's channels moves to it: only a
@@ -339,10 +340,22 @@ test('Providers: deleting the primary says to put another provider first to keep
     const panel = new context.ProvidersSettings();
     panel.providers = [{ id: 1, role: 'primary', name: 'Strong8K' }, { id: 4, role: 'backup', priority: 1, name: 'Dream4K' }];
     await panel.remove(panel.providers[0], {});
-    assert.match(asked[0], /nothing moves to it\. To keep what has a match on Dream4K, cancel, move Dream4K to the top, and delete Strong8K once Dream4K has synced\./);
+    assert.match(asked[0], /nothing moves to it\. To keep what has a match on Dream4K, cancel, move Dream4K to the top, and delete Strong8K once Dream4K is the primary\./);
     await panel.remove(panel.providers[1], {});
     assert.doesNotMatch(asked[1], /primary/, 'a backup is deleted without it');
     assert.equal(requests.length, 0, 'declined: nothing is sent');
+});
+
+test('Providers: the one taking over is the first card, and says who is the primary until then', async () => {
+    const { context } = harness();
+    const panel = new context.ProvidersSettings(), F = context.ProviderFormat;
+    panel.providers = [{ id: 1, role: 'primary', name: 'Strong8K', enabled: true }, { id: 4, role: 'backup', priority: 1, name: 'Dream4K', enabled: true, takingOver: 'waiting' }];
+    assert.deepEqual(plain(F.order(panel.providers).map(p => p.id)), [4, 1]);
+    assert.match(panel.cardHtml(panel.providers[1], 0, 2), /Taking over[\s\S]*Becomes the primary once its channels are in\. Until then Strong8K stays the primary/);
+    assert.match(panel.cardHtml(panel.providers[0], 1, 2), />Primary</);
+    panel.providers[1].takingOver = 'failed';
+    assert.deepEqual(plain(F.order(panel.providers).map(p => p.id)), [1, 4]);
+    assert.match(panel.cardHtml(panel.providers[1], 1, 2), /Backup 1[\s\S]*did not become the primary: for 30 days/);
 });
 
 test('link helpers: status badges, decision buttons, paging, filters', () => {

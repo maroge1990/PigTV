@@ -328,9 +328,19 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   primary's identities, so the links carry it: per shown channel the best usable link to a channel in the backup's own
   playlist (`backup_channels.listed`: not the extra channels an M3U backup takes from the provider's whole list) gives
   its key as a primary channel (`s<stream id>`, else the hash). `GET /api/sources/:id/promotion-preview` is the dry run
-  the web shows before the order changes. `PUT /order` stores the plan (`provider_promotions`, one at a time; until it is
-  used only the old primary back first, which drops it, may change the primary: 409 otherwise), and the new primary's
-  first **complete** live import applies it before numbers are refreshed: carried channels shown, every other hidden,
-  numbers moved, favourites, guide matches, series rules and pending recordings re-pointed. A provider that was the
-  primary before (its own `hidden_channels` record, judged when the plan is stored) keeps its own choice instead, so
-  moving back restores it. Links cover shown channels only; sport groups are marked again by hand.
+  the web shows before the order changes. **The channels come in first, then the switch:** `PUT /order` only notes the wish
+  (`provider_switch`; roles as they were, so an older version finds nothing to act on), and the primary keeps its channels,
+  guide, links and recordings. The backup's next sync reads it as a backup (fresh links), then as a primary, its rows on no
+  list and unnumbered (`PRIMARY_SQL`), and one transaction (`arrived`) then sets the roles, shows the carried channels, hides every
+  other, and moves numbers, favourites, guide matches, series rules and pending recordings. The old one leaves the library after
+  the new one's guide. A list with none of the matched channels is refused and tried again for 30 days (`takingOver: waiting`,
+  then `failed`). A provider that was the primary before (its own `hidden_channels` record, or the `was_primary` mark of one
+  that hid nothing) keeps its own choice instead, so
+  moving back restores it; for 30 days no group counts as new and the record of channels not listed is kept (`hiddenChannels.restore`). Links cover shown channels only; sport groups are marked again by hand. Matched
+  channels not listed at that import, and a star whose place is taken, wait in `lineup_left` (30 days) for a later one, which
+  only adds. A recording under way keeps its channel and goes on with the new one if its
+  feed ends (`recording_moves`). Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
+  or to come stands in while the channel's own guide id has none (`epgMapping.effectiveTvgId`); one the admin sets or clears
+  ends that. The one in use is also written to `epg_mappings` for a version put back (`epgMapping.mirror`; `epg_own` is without them).
+  The old primary always stays, as a backup. **Deleting** a provider moves nothing: with the primary gone, the one taking over, else the first backup,
+  is the primary at once, and what is still on the deleted one goes (the web question says to put another first).

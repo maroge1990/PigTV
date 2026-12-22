@@ -6,11 +6,15 @@
  * went, ~1,100 chosen channels, their numbers and the rest had to be rebuilt by hand. The linker (channelLinks.mts)
  * already knows, for each shown primary channel, the same channel at each backup. `plan` turns those links into a
  * mapping from the old primary's keys to the keys the backup's channels will have once it is the primary, and
- * reports what would and would not carry over (the dry run). 0374: `store` keeps that mapping when the order makes
- * the backup the primary, and `applyIfPlanned` uses it the moment the new primary's channel list is written
- * (syncService, before channel numbers are refreshed): the carried channels are shown and every other one hidden,
- * and the numbers, favourites, guide matches, series rules and pending recordings move to the new keys. The old
- * primary keeps its own record of hidden channels (hiddenChannels.mts), so moving back restores it.
+ * reports what would and would not carry over (the dry run).
+ *
+ * Import first, then switch: `request` only notes which backup is to be the primary. Until that one's channel list is in,
+ * the primary stays the primary, with its channels, guide, links and recordings; the backup's sync writes its channels
+ * where no list shows them (channelNumbers.PROVIDER_ON_SQL). `arrived` then does all of it in one transaction (syncService,
+ * before channel numbers are refreshed): the roles, the carried channels shown and every other one hidden, and the numbers,
+ * favourites, guide matches, series rules and pending recordings moved to the new keys. A list with none of the channels
+ * matched for it is refused, and the next sync tries again, for 30 days. The old primary keeps its own record of hidden
+ * channels (hiddenChannels.mts), so moving back restores it.
  *
  * Only a usable link (auto, approved or manual) carries a channel, best rank first, and only to a channel in the
  * backup's own playlist (backup_channels.listed): the channels an M3U backup adds from the provider's whole list
@@ -20,6 +24,7 @@
  * hash the backup row was keyed by. Nothing here reads a stream URL.
  */
 import * as sqlite from '../db/sqlite.mts';
+import { sources } from '../db.mts';
 import type { Db } from '../db/types.mts';
 import { LISTED_SQL } from './channelNumbers.mts';
 import { bumpLineupRev } from './libraryRev.mts';
@@ -71,7 +76,7 @@ function plan(fromId: number, toId: number, db: Db = getDb()) {
 
     const numbered = db.prepare('SELECT channel_key AS k FROM channel_numbers WHERE source_id = ?').all(fromId).map((r: any) => r.k);
     const favourites = db.prepare(`SELECT COALESCE(stable_id, item_id) AS k FROM favorites WHERE source_id = ? AND item_type = 'channel'`).all(fromId).map((r: any) => r.k);
-    const guideMatches = db.prepare('SELECT channel_key AS k FROM epg_mappings WHERE source_id = ?').all(fromId).map((r: any) => r.k);
+    const guideMatches = db.prepare('SELECT channel_key AS k FROM epg_own WHERE source_id = ?').all(fromId).map((r: any) => r.k);
     const rules = tableExists(db, 'recording_rules')
         ? db.prepare(`SELECT COALESCE(channel_stable_id, channel_item_id) AS k FROM recording_rules
             WHERE kind = 'series' AND source_id = ?`).all(fromId).map((r: any) => r.k) : [];
@@ -100,8 +105,14 @@ function plan(fromId: number, toId: number, db: Db = getDb()) {
     return { report, mapping };
 }
 
-/** Whether `sourceId` has its own record of hidden channels from an earlier time as the primary (hiddenChannels.mts). */
+const wasPrimaryKey = (sourceId: number) => `was_primary:${sourceId}`;
+
+/**
+ * Whether `sourceId` has its own record of what it showed, from an earlier time as the primary (hiddenChannels.mts): one
+ * that hid nothing has an empty one. Its hidden rows count for a time before the mark was kept.
+ */
 function ownRecord(db: Db, sourceId: number) {
+    if (db.prepare('SELECT 1 FROM meta WHERE key = ?').get(wasPrimaryKey(Number(sourceId)))) return true;
     return tableExists(db, 'hidden_channels')
         && !!db.prepare('SELECT 1 FROM hidden_channels WHERE source_id = ? LIMIT 1').get(Number(sourceId));
 }
@@ -109,6 +120,9 @@ function ownRecord(db: Db, sourceId: number) {
 function tableExists(db: Db, name: string) {
     return !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name);
 }
+
+const backupIds = (db: Db): number[] => db.prepare<[], { id: number }>(`SELECT id FROM app_sources
+    WHERE json_extract(data, '$.role') = 'backup' AND json_extract(data, '$.type') <> 'epg' ORDER BY id`).all().map(r => r.id);
 
 /** The current primary provider's id (the first card), or null. */
 function currentPrimary(db = getDb()) {
@@ -121,121 +135,373 @@ function currentPrimary(db = getDb()) {
     return null;
 }
 
+const LEFT_KEPT_MS = 30 * 24 * 60 * 60 * 1000; // as long as a channel number is kept for a channel that is gone
+
+/**
+ * - provider_switch: the backup that is to be the primary (one row). `places`: the order asked for. `promised`: the
+ *   channels matched since it was asked for, old key to new: one that a later list lacks is waited for.
+ * - lineup_left: matched channels the new primary did not list yet, and (`user_id`) one person's star that found its
+ *   place taken. `show`: the channel is put on screen when it comes.
+ * - recording_moves: where a recording that was running at the move can carry on.
+ * - provider_promotions: written by versions before this one, for a primary that has not imported yet; only read here.
+ */
 function ensure(db: Db) {
     db.exec(`CREATE TABLE IF NOT EXISTS provider_promotions (
-        to_source_id INTEGER PRIMARY KEY, from_source_id INTEGER NOT NULL, mapping TEXT NOT NULL, created_at INTEGER NOT NULL)`);
+        to_source_id INTEGER PRIMARY KEY, from_source_id INTEGER NOT NULL, mapping TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS provider_switch (
+        one INTEGER PRIMARY KEY CHECK (one = 1), from_source_id INTEGER NOT NULL, to_source_id INTEGER NOT NULL, places TEXT NOT NULL,
+        promised TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS lineup_left (
+        to_source_id INTEGER NOT NULL, from_source_id INTEGER NOT NULL, old_key TEXT NOT NULL, new_key TEXT NOT NULL, user_id INTEGER NOT NULL DEFAULT 0,
+        show INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (to_source_id, from_source_id, old_key, user_id));
+    CREATE TABLE IF NOT EXISTS recording_moves (
+        schedule_id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, stable_id TEXT NOT NULL, item_id TEXT NOT NULL)`);
     // #182: whether the target had its own earlier lineup, decided when the plan is stored (an import can make a record).
     try { db.exec('ALTER TABLE provider_promotions ADD COLUMN own_record INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* present */ }
 }
 
-/** 0374: keep the plan for making `toId` the primary in place of `fromId` (one at a time). Returns the report. */
-function store(fromId: number, toId: number, db: Db = getDb()) {
+type Pairs = [oldKey: string, newKey: string][];
+
+/** A change of primary that waits for the new one's channel list. `expired`: it was given up, and the primary stays. */
+export interface Switch { fromId: number; toId: number; places: number[]; promised: Record<string, string>; since: number; expired: boolean }
+
+/** The change of primary asked for, or null. One that no longer fits the providers (an older version changed them) is dropped. */
+function pending(db: Db = getDb()): Switch | null {
     ensure(db);
-    const { report, mapping } = plan(fromId, toId, db);
-    db.transaction(() => {
-        db.prepare('DELETE FROM provider_promotions').run();
-        db.prepare('INSERT INTO provider_promotions (to_source_id, from_source_id, mapping, created_at, own_record) VALUES (?, ?, ?, ?, ?)')
-            .run(Number(toId), Number(fromId), JSON.stringify([...mapping.entries()]), Date.now(), report.visibility === 'own' ? 1 : 0);
-    })();
-    return report;
+    const row = db.prepare<[], { fromId: number; toId: number; places: string; promised: string; since: number }>(
+        'SELECT from_source_id AS fromId, to_source_id AS toId, places, promised, created_at AS since FROM provider_switch').get();
+    if (!row) return null;
+    if (currentPrimary(db) !== row.fromId || !backupIds(db).includes(row.toId)) { clear(db); return null; }
+    return { ...row, places: JSON.parse(row.places) as number[], promised: JSON.parse(row.promised) as Record<string, string>, expired: row.since < Date.now() - LEFT_KEPT_MS };
 }
 
-/** #180: the plan waiting for its new primary's first complete sync, as { fromId, toId }, or null. */
-function pending(db = getDb()) {
-    ensure(db);
-    const row = db.prepare<unknown[], { fromId: number; toId: number }>('SELECT from_source_id AS fromId, to_source_id AS toId FROM provider_promotions LIMIT 1').get();
-    return row || null;
+/** The backup whose next complete channel list makes it the primary, or null. */
+function arriving(db: Db = getDb()): number | null {
+    const change = pending(db);
+    return change && !change.expired ? change.toId : null;
 }
 
-/** 0374: drop a stored plan (the old primary was put back first before the new one was synced). */
-function clear(db = getDb()) {
+/** What is matched for the change: as the links are now, and what they were since it was asked for where the new list has lost the channel. */
+function matched(db: Db, { fromId, toId, promised }: Switch): Pairs {
+    const { mapping } = plan(fromId, toId, db);
+    const settled = new Set([ // hidden, or the match turned down, since
+        ...db.prepare<[number], { k: string }>(`SELECT p.stable_id AS k FROM playlist_items p WHERE p.source_id = ? AND p.type = 'live' AND p.stable_id IS NOT NULL AND NOT (${LISTED_SQL})`).all(fromId),
+        ...db.prepare<[number, number], { k: string }>(`SELECT primary_key AS k FROM channel_links WHERE primary_source_id = ? AND backup_source_id = ? AND status = 'rejected'`).all(fromId, toId)
+    ].map(r => r.k));
+    for (const [from, to] of Object.entries(promised)) if (!mapping.has(from) && !settled.has(from)) mapping.set(from, to);
+    return [...mapping.entries()];
+}
+
+/** No change of primary is asked for any more. */
+function clear(db: Db = getDb()) {
     ensure(db);
-    db.prepare('DELETE FROM provider_promotions').run();
+    db.prepare('DELETE FROM provider_switch').run();
+}
+
+type Report = ReturnType<typeof plan>['report'];
+
+/** The dry run of making `toId` the primary: its report, changing nothing. Null when it is, or there is none. */
+function preview(toId: number, db: Db = getDb()): Report | null {
+    const fromId = currentPrimary(db);
+    if (fromId === null || fromId === toId) return null;
+    return plan(fromId, toId, db).report;
 }
 
 /**
- * 0374: once `sourceId`'s live channels are written as the primary, carry the old primary's lineup over (see the top).
- * Kept for the next sync when no live channel was written. Returns what moved, or null when there was no plan.
+ * The providers are to be in this order: when the first is a backup, it becomes the primary once its channel list is in
+ * (`arrived`), and nothing changes until then. The present primary first: no change is wanted any more. Returns the dry
+ * run, or null when the primary stays.
  */
-function applyIfPlanned(db: Db, sourceId: number | string) {
+function request(ids: number[], db: Db = getDb()): Report | null {
     ensure(db);
-    const row = db.prepare<unknown[], { fromId: number; toId: number }>('SELECT from_source_id AS fromId, mapping, own_record AS own FROM provider_promotions WHERE to_source_id = ?').get(Number(sourceId)) as any;
-    if (!row) return null;
-    const toId = Number(sourceId), fromId = row.fromId;
-    const mapping = new Map(JSON.parse(row.mapping));
-    const rows = db.prepare(`SELECT id, item_id, COALESCE(stable_id, item_id) AS k, is_hidden FROM playlist_items
-        WHERE source_id = ? AND type = 'live' ORDER BY COALESCE(sort_order, 999999999), id`).all(toId) as any[];
-    if (!rows.length) return null;
-    const itemOf = new Map();
-    for (const r of rows) if (!itemOf.has(r.k)) itemOf.set(r.k, r.item_id);
-    const shown = new Set([...mapping.values()].filter(k => itemOf.has(k)));
-    // Its own record (already re-applied by hiddenChannels.after) decides what a former primary shows: moving back
-    // restores it exactly. Otherwise the carried channels are shown and every other one is hidden. #182: decided when
-    // the plan was stored, never now: a failed import's retry can have made a record of its own.
-    const own = row.own === 1;
-    const moved = { visibility: own ? 'own' : 'carried', shown: 0, hidden: 0, numbers: 0, favourites: 0, guideMatches: 0, seriesRules: 0, schedules: 0 };
-    const now = Date.now();
-    db.transaction(() => {
-        if (!own) {
-            const setFlag = db.prepare('UPDATE playlist_items SET is_hidden = ? WHERE id = ?');
-            for (const r of rows) {
-                const hidden = shown.has(r.k) ? 0 : 1;
-                if (hidden !== r.is_hidden) setFlag.run(hidden, r.id);
-            }
-            db.prepare(`UPDATE categories SET is_hidden = CASE WHEN EXISTS (SELECT 1 FROM playlist_items p
-                    WHERE p.source_id = categories.source_id AND p.type = 'live' AND p.category_id = categories.category_id
-                    AND p.is_hidden = 0) THEN 0 ELSE 1 END
-                WHERE source_id = ? AND type = 'live'`).run(toId);
-        }
-        for (const r of db.prepare(`SELECT is_hidden FROM playlist_items WHERE source_id = ? AND type = 'live'`).all(toId) as any[]) {
-            if (r.is_hidden) moved.hidden++; else moved.shown++;
-        }
-
-        const pairs = [...mapping.entries()].filter(([, k]) => itemOf.has(k));
-        // Numbers: the old channel's number moves; a key that already took one keeps it (two channels linked to one).
-        const taken = new Set();
-        const oldNumber = db.prepare('SELECT number FROM channel_numbers WHERE source_id = ? AND channel_key = ?');
-        const dropStale = db.prepare('DELETE FROM channel_numbers WHERE source_id = ? AND channel_key = ?');
-        const moveNumber = db.prepare(`UPDATE channel_numbers SET source_id = ?, channel_key = ?, item_id = ?, last_seen = ?
-            WHERE source_id = ? AND channel_key = ?`);
-        for (const [from, to] of [...pairs].sort((a, b) => ((oldNumber.get(fromId, a[0]) as any)?.number ?? 1e9) - ((oldNumber.get(fromId, b[0]) as any)?.number ?? 1e9))) {
-            if (taken.has(to) || !oldNumber.get(fromId, from)) continue;
-            dropStale.run(toId, to);
-            moved.numbers += moveNumber.run(toId, to, itemOf.get(to), now, fromId, from).changes;
-            taken.add(to);
-        }
-        // A favourite keeps its identity in stable_id and the row it was made on in item_id (favorites.js).
-        const favourites = db.prepare(`SELECT user_id, COALESCE(stable_id, item_id) AS k FROM favorites WHERE source_id = ? AND item_type = 'channel'`).all(fromId) as any[];
-        const addFavourite = db.prepare(`INSERT OR IGNORE INTO favorites (user_id, source_id, item_id, item_type, stable_id) VALUES (?, ?, ?, 'channel', ?)`);
-        for (const f of favourites) {
-            const to = mapping.get(f.k);
-            if (to && itemOf.has(to)) moved.favourites += addFavourite.run(f.user_id, toId, itemOf.get(to), to).changes;
-        }
-        const matches = db.prepare('SELECT channel_key, tvg_id, batch FROM epg_mappings WHERE source_id = ?').all(fromId) as any[];
-        const addMatch = db.prepare(`INSERT INTO epg_mappings (source_id, channel_key, tvg_id, updated_at, batch) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(source_id, channel_key) DO UPDATE SET tvg_id = excluded.tvg_id, updated_at = excluded.updated_at, batch = excluded.batch`);
-        for (const m of matches) if (mapping.has(m.channel_key) && itemOf.has(mapping.get(m.channel_key))) {
-            moved.guideMatches += addMatch.run(toId, mapping.get(m.channel_key), m.tvg_id, now, m.batch ?? null).changes;
-        }
-        const repoint = (table: string, where: string) => {
-            if (!tableExists(db, table)) return 0;
-            let n = 0;
-            const update = db.prepare(`UPDATE ${table} SET source_id = ?, channel_stable_id = ?, channel_item_id = ? WHERE id = ?`);
-            for (const r of db.prepare(`SELECT id, COALESCE(channel_stable_id, channel_item_id) AS k FROM ${table} WHERE source_id = ? AND ${where}`).all(fromId) as any[]) {
-                const to = mapping.get(r.k);
-                if (to && itemOf.has(to)) n += update.run(toId, to, itemOf.get(to), r.id).changes;
-            }
-            return n;
-        };
-        moved.seriesRules = repoint('recording_rules', "kind = 'series'");
-        moved.schedules = repoint('scheduled_recordings', "status IN ('scheduled', 'waiting')");
-        db.prepare('DELETE FROM provider_promotions').run();
-        db.prepare('DELETE FROM new_channel_groups WHERE source_id = ?').run(toId);
-    })();
-    bumpLineupRev(); // 0894: flags and numbers moved mid-sync
-    if (!own) hiddenChannels.capture(db, toId);
-    try { epgMapping.reset(); } catch (e) { /* re-read on its own */ }
-    return { fromSourceId: fromId, ...moved };
+    const fromId = currentPrimary(db), toId = ids[0]!;
+    if (fromId === null || fromId === toId || !backupIds(db).includes(toId)) { clear(db); return null; }
+    const { report, mapping } = plan(fromId, toId, db), was = pending(db);
+    const same = was?.toId === toId && !was.expired;
+    db.prepare('INSERT OR REPLACE INTO provider_switch (one, from_source_id, to_source_id, places, promised, created_at) VALUES (1, ?, ?, ?, ?, ?)')
+        .run(fromId, toId, JSON.stringify(ids), JSON.stringify({ ...(same ? was.promised : {}), ...Object.fromEntries(mapping) }), same ? was.since : Date.now());
+    return report;
 }
 
-export { plan, keyOf, currentPrimary, store, clear, pending, applyIfPlanned };
+/** The roles, in the order asked for. `restore`: the new primary goes by its own record, or shows all of its channels. */
+function become(db: Db, fromId: number, ids: number[], restore: boolean) {
+    const known = [...backupIds(db), fromId], places = ids.filter(id => known.includes(id));
+    places.push(...known.filter(id => !places.includes(id))); // added since
+    sources.setOrder(places.map((id, i) => ({ id, role: i === 0 ? 'primary' : 'backup', priority: i === 0 ? null : i })));
+    if (hasChannels(db, fromId)) db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(wasPrimaryKey(fromId), String(Date.now()));
+    hiddenChannels.restore(db, fromId, false);
+    if (restore) hiddenChannels.restore(db, ids[0]!);
+    clear(db);
+}
+
+const hasChannels = (db: Db, sourceId: number) => !!db.prepare(`SELECT 1 FROM playlist_items WHERE source_id = ? AND type = 'live' LIMIT 1`).get(sourceId);
+
+/** Keep matches for a later import of `toId`; `userId`: only that person's star. */
+function leave(db: Db, toId: number, fromId: number, pairs: Pairs, show: boolean, userId = 0, since = Date.now()) {
+    const insert = db.prepare('INSERT OR REPLACE INTO lineup_left (to_source_id, from_source_id, old_key, new_key, user_id, show, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    for (const [from, to] of pairs) insert.run(toId, fromId, from, to, userId, show ? 1 : 0, since);
+}
+
+/** Matches that move no more. */
+const dropLeft = (db: Db, where: string, ...args: (string | number)[]) => { db.prepare(`DELETE FROM lineup_left WHERE ${where}`).run(...args); };
+
+/** A provider is deleted: nothing moves to it or from it any more. */
+function forget(db: Db, sourceId: number) {
+    ensure(db);
+    db.transaction(() => {
+        db.prepare('DELETE FROM provider_switch WHERE ? IN (from_source_id, to_source_id)').run(sourceId);
+        db.prepare('DELETE FROM lineup_left WHERE ? IN (from_source_id, to_source_id)').run(sourceId);
+        db.prepare('DELETE FROM recording_moves WHERE source_id = ?').run(sourceId);
+        db.prepare('DELETE FROM epg_mappings WHERE source_id = ? AND mirrored = updated_at').run(sourceId);
+        db.prepare('DELETE FROM epg_inherited WHERE source_id = ?').run(sourceId);
+        db.prepare('DELETE FROM meta WHERE key = ?').run(wasPrimaryKey(sourceId));
+        hiddenChannels.restore(db, sourceId, false);
+    })();
+}
+
+/** The channel a running recording goes on with once its feed ends: where its channel moved to, or the schedule as it is. */
+function followMove<T extends { id: number; source_id: number; channel_item_id: string; channel_stable_id?: string | null }>(schedule: T): T {
+    try {
+        const db = getDb();
+        if (!tableExists(db, 'recording_moves')) return schedule;
+        const m = db.prepare<[number], { source_id: number; stable_id: string; item_id: string }>(`SELECT m.source_id, m.stable_id, m.item_id FROM recording_moves m
+            JOIN scheduled_recordings s ON s.id = m.schedule_id AND s.status = 'recording' JOIN app_sources p ON p.id = m.source_id WHERE m.schedule_id = ?`).get(schedule.id);
+        return m ? { ...schedule, source_id: m.source_id, channel_item_id: m.item_id, channel_stable_id: m.stable_id } : schedule;
+    } catch (e) { return schedule; }
+}
+
+/** Whether this booking's channel is out of the lists only until an import of the new primary, which moves the booking. */
+function bookingWaits(schedule: { source_id: number; channel_item_id: string; channel_stable_id?: string | null }): boolean {
+    const db = getDb(), main = currentPrimary(db);
+    ensure(db);
+    return main !== null && !!db.prepare('SELECT 1 FROM lineup_left WHERE to_source_id = ? AND from_source_id = ? AND old_key = ? AND user_id = 0 AND created_at >= ?')
+        .get(main, schedule.source_id, schedule.channel_stable_id || schedule.channel_item_id, Date.now() - LEFT_KEPT_MS);
+}
+
+/** What a move did. */
+interface Moved { visibility: 'own' | 'carried'; shown: number; hidden: number; numbers: number; favourites: number; favouritesLeft: number; seriesRules: number; schedules: number }
+
+/** The new primary's live channels as an import left them. */
+interface Listed { toId: number; rows: { id: string; k: string; category_id: string | null; is_hidden: number }[]; itemOf: Map<string, string> }
+
+function listedNow(db: Db, toId: number): Listed {
+    const rows = db.prepare<[number], { id: string; item_id: string; k: string; category_id: string | null; is_hidden: number }>(`SELECT id, item_id, COALESCE(stable_id, item_id) AS k, category_id, is_hidden FROM playlist_items
+        WHERE source_id = ? AND type = 'live' ORDER BY COALESCE(sort_order, 999999999), id`).all(toId);
+    const itemOf = new Map<string, string>();
+    for (const r of rows) if (!itemOf.has(r.k)) itemOf.set(r.k, r.item_id);
+    return { toId, rows, itemOf };
+}
+
+/**
+ * Move what belongs to these channels (all listed now). `late`: the new primary has been in use since, so this only adds: a
+ * channel that has a number keeps it.
+ */
+function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs: Pairs, moved: Moved, { late, show, since }: { late: boolean; show: boolean; since?: Map<string, number> }) {
+    const now = Date.now();
+    const mapping = new Map(pairs);
+    // Numbers: the old channel's number moves; a key that already took one keeps it (two channels linked to one).
+    const taken = new Set<string>();
+    const numberOf = (sourceId: number, key: string) => db.prepare<[number, string], { number: number }>('SELECT number FROM channel_numbers WHERE source_id = ? AND channel_key = ?').get(sourceId, key)?.number;
+    const dropStale = db.prepare('DELETE FROM channel_numbers WHERE source_id = ? AND channel_key = ?');
+    const moveNumber = db.prepare(`UPDATE channel_numbers SET source_id = ?, channel_key = ?, item_id = ?, last_seen = ?
+        WHERE source_id = ? AND channel_key = ?`);
+    for (const { from, to, number } of pairs.map(([from, to]) => ({ from, to, number: numberOf(fromId, from) })).sort((a, b) => (a.number ?? 1e9) - (b.number ?? 1e9))) {
+        if (taken.has(to) || number === undefined || (late && numberOf(toId, to) !== undefined)) continue;
+        dropStale.run(toId, to);
+        moved.numbers += moveNumber.run(toId, to, itemOf.get(to), now, fromId, from).changes;
+        taken.add(to);
+    }
+    for (const f of db.prepare<[number], { user_id: number; k: string }>(`SELECT user_id, COALESCE(stable_id, item_id) AS k FROM favorites WHERE source_id = ? AND item_type = 'channel'`).all(fromId)) {
+        if (mapping.has(f.k)) moveStar(db, fromId, { toId, itemOf }, [f.k, mapping.get(f.k)!], f.user_id, moved, since?.get(f.k));
+    }
+    // Its guide matches, then those it had itself taken over, then any already here: the first with programmes stands in
+    // where the new primary's own guide id has none (epgMapping.effectiveTvgId), so nothing here waits for its guide.
+    interface Match { tvg_id: string; batch: string | null }
+    const matches = (table: string, order: string, sourceId: number, key: string) => db.prepare<[number, string], Match>(`SELECT tvg_id, batch FROM ${table} WHERE source_id = ? AND channel_key = ? ${order}`).all(sourceId, key);
+    const inherit = db.prepare('INSERT OR IGNORE INTO epg_inherited (source_id, channel_key, tvg_id, place, updated_at, batch) VALUES (?, ?, ?, ?, ?, ?)');
+    for (const [from, to] of pairs) {
+        const list = [...matches('epg_own', '', fromId, from), ...matches('epg_inherited', 'ORDER BY place', fromId, from)];
+        if (!list.length) continue;
+        list.push(...matches('epg_inherited', 'ORDER BY place', toId, to));
+        db.prepare('DELETE FROM epg_inherited WHERE source_id = ? AND channel_key = ?').run(toId, to);
+        list.forEach((m, i) => inherit.run(toId, to, m.tvg_id, i, now, m.batch));
+    }
+    const repoint = (table: string, where: string) => {
+        if (!tableExists(db, table)) return 0;
+        let n = 0;
+        const update = db.prepare(`UPDATE ${table} SET source_id = ?, channel_stable_id = ?, channel_item_id = ? WHERE id = ?`);
+        for (const r of db.prepare<[number], { id: number; k: string }>(`SELECT id, COALESCE(channel_stable_id, channel_item_id) AS k FROM ${table} WHERE source_id = ? AND ${where}`).all(fromId)) {
+            const to = mapping.get(r.k);
+            if (to) n += update.run(toId, to, itemOf.get(to), r.id).changes;
+        }
+        return n;
+    };
+    moved.seriesRules += repoint('recording_rules', "kind = 'series'");
+    if (tableExists(db, 'scheduled_recordings')) {
+        // A recording under way keeps its own channel; if its feed ends, it goes on with the new one (followMove).
+        const goOn = db.prepare('INSERT OR REPLACE INTO recording_moves (schedule_id, source_id, stable_id, item_id) VALUES (?, ?, ?, ?)');
+        for (const r of db.prepare<[number], { id: number; k: string }>(`SELECT s.id, COALESCE(m.stable_id, s.channel_stable_id, s.channel_item_id) AS k FROM scheduled_recordings s
+                LEFT JOIN recording_moves m ON m.schedule_id = s.id WHERE s.status = 'recording' AND COALESCE(m.source_id, s.source_id) = ?`).all(fromId)) {
+            const to = mapping.get(r.k);
+            if (to) goOn.run(r.id, toId, to, itemOf.get(to));
+        }
+    }
+    moved.schedules += moveBookings(db, fromId, { toId, itemOf }, mapping);
+    if (show) {
+        // New here, so hidden by nobody. A hidden group is opened for it, with the group's other channels hidden one by one.
+        const targets = new Set(mapping.values()), groups = new Set<string>();
+        for (const row of rows) if (targets.has(row.k) && row.category_id !== null) groups.add(row.category_id);
+        const open = new Set<string | null>();
+        for (const group of groups) {
+            if (db.prepare(`UPDATE categories SET is_hidden = 0 WHERE source_id = ? AND type = 'live' AND category_id = ? AND is_hidden = 1`).run(toId, group).changes) open.add(group);
+            db.prepare('DELETE FROM new_channel_groups WHERE source_id = ? AND category_id = ?').run(toId, group);
+        }
+        const setFlag = db.prepare('UPDATE playlist_items SET is_hidden = ? WHERE id = ?');
+        for (const row of rows) {
+            const hidden = targets.has(row.k) ? 0 : open.has(row.category_id) ? 1 : row.is_hidden;
+            if (hidden !== row.is_hidden) setFlag.run(hidden, row.id);
+            row.is_hidden = hidden;
+        }
+    }
+}
+
+const SAME_AIRING_MS = 15 * 60 * 1000; // recordingRules.NEAR_MS
+
+/**
+ * The pending bookings, and what a viewer cancelled of a rule's, so it is not booked again on the new channel. One already
+ * set to record there is that airing: one booking is left, with the longer buffers, and a viewer's own stays a viewer's. What
+ * a series rule has acted on follows its channel too (recording_rule_hits names it `air:<provider>:<channel>|<time>`).
+ */
+function moveBookings(db: Db, fromId: number, { toId, itemOf }: Pick<Listed, 'toId' | 'itemOf'>, mapping: Map<string, string>): number {
+    if (!tableExists(db, 'scheduled_recordings')) return 0;
+    interface Booking { id: number; k: string; status: string; title: string; start: number; pre: number; post: number; rule_id: number | null; created_by: number | null; sport_game_id: string | null; cancelling: number | null }
+    const update = db.prepare('UPDATE scheduled_recordings SET source_id = ?, channel_stable_id = ?, channel_item_id = ? WHERE id = ?');
+    const twin = db.prepare<unknown[], { id: number }>(`SELECT id FROM scheduled_recordings WHERE source_id = ? AND COALESCE(channel_stable_id, channel_item_id) = ? AND id <> ?
+        AND status IN ('scheduled', 'waiting', 'recording') AND COALESCE(cancelling, 0) = 0
+        AND (program_start = ? OR (ABS(program_start - ?) <= ${SAME_AIRING_MS} AND lower(trim(title)) = lower(trim(?)))) ORDER BY ABS(program_start - ?), id LIMIT 1`);
+    let n = 0;
+    for (const b of db.prepare<[number, number], Booking>(`SELECT id, COALESCE(channel_stable_id, channel_item_id) AS k, status, title, program_start AS start, pre_buffer_min AS pre, post_buffer_min AS post,
+            rule_id, created_by, sport_game_id, cancelling FROM scheduled_recordings
+            WHERE source_id = ? AND (status IN ('scheduled', 'waiting') OR (status = 'cancelled' AND rule_id IS NOT NULL AND program_end > ?)) ORDER BY id`).all(fromId, Date.now())) {
+        const to = mapping.get(b.k);
+        if (!to) continue;
+        const same = b.status !== 'cancelled' && !b.cancelling ? twin.get(toId, to, b.id, b.start, b.start, b.title, b.start) : undefined;
+        if (!same) {
+            update.run(toId, to, itemOf.get(to), b.id);
+        } else {
+            db.prepare(`UPDATE scheduled_recordings SET pre_buffer_min = MAX(pre_buffer_min, ?), post_buffer_min = MAX(post_buffer_min, ?), sport_game_id = COALESCE(sport_game_id, ?) WHERE id = ?`).run(b.pre, b.post, b.sport_game_id, same.id);
+            if (b.rule_id === null) db.prepare('UPDATE scheduled_recordings SET rule_id = NULL, created_by = ? WHERE id = ? AND rule_id IS NOT NULL').run(b.created_by, same.id);
+            db.prepare('UPDATE recording_rule_hits SET schedule_id = ? WHERE schedule_id = ?').run(same.id, b.id);
+            db.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(b.id);
+        }
+        if (b.status !== 'cancelled') n++;
+    }
+    const own = `air:${fromId}:`;
+    const rename = db.prepare('UPDATE OR IGNORE recording_rule_hits SET identity = ? WHERE rule_id = ? AND identity = ?');
+    for (const h of db.prepare<[number, string], { rule_id: number; identity: string }>('SELECT rule_id, identity FROM recording_rule_hits WHERE substr(identity, 1, ?) = ?').all(own.length, own)) {
+        const slot = h.identity.lastIndexOf('|'), to = mapping.get(h.identity.slice(own.length, slot));
+        if (to) rename.run(`air:${toId}:${to}${h.identity.slice(slot)}`, h.rule_id, h.identity);
+    }
+    return n;
+}
+
+/** One person's star, by identity (another may still be stored at that position from before a reorder); kept for later when its place is taken. */
+function moveStar(db: Db, fromId: number, { toId, itemOf }: Pick<Listed, 'toId' | 'itemOf'>, pair: Pairs[number], userId: number, moved: Moved, since?: number) {
+    if (sqlite.favorites.addIdentified(userId, toId, pair[1], itemOf.get(pair[1])!, 'channel', { keepUnlisted: true }).ok) { moved.favourites++; return; }
+    moved.favouritesLeft++;
+    leave(db, toId, fromId, [pair], false, userId, since);
+}
+
+/** Show these channels of the new primary (`shown`) and hide every other. */
+function showOnly(db: Db, { toId, rows }: Listed, shown: Set<string>) {
+    const setFlag = db.prepare('UPDATE playlist_items SET is_hidden = ? WHERE id = ?');
+    for (const r of rows) {
+        const hidden = shown.has(r.k) ? 0 : 1;
+        if (hidden !== r.is_hidden) setFlag.run(hidden, r.id);
+        r.is_hidden = hidden;
+    }
+    db.prepare(`UPDATE categories SET is_hidden = CASE WHEN EXISTS (SELECT 1 FROM playlist_items p
+            WHERE p.source_id = categories.source_id AND p.type = 'live' AND p.category_id = categories.category_id
+            AND p.is_hidden = 0) THEN 0 ELSE 1 END
+        WHERE source_id = ? AND type = 'live'`).run(toId);
+    db.prepare('DELETE FROM new_channel_groups WHERE source_id = ?').run(toId);
+}
+
+/** What waited in lineup_left for channels that are listed now. Returns the first provider something moved from. */
+function moveLeft(db: Db, listed: Listed, moved: Moved): { fromId: number | undefined; showed: boolean } {
+    const { toId, itemOf } = listed;
+    let fromId: number | undefined, showed = false;
+    interface Left { fromId: number; old_key: string; new_key: string; user_id: number; show: number; since: number }
+    const left = db.prepare<[number], Left>('SELECT from_source_id AS fromId, old_key, new_key, user_id, show, created_at AS since FROM lineup_left WHERE to_source_id = ?').all(toId).filter(l => itemOf.has(l.new_key));
+    const channels = new Map<string, { fromId: number; show: boolean; pairs: Pairs; since: Map<string, number> }>(); // moved together: each move reads the whole list
+    for (const l of left) {
+        if (!l.user_id) {
+            const key = `${l.fromId}:${l.show}`;
+            if (!channels.has(key)) channels.set(key, { fromId: l.fromId, show: l.show === 1, pairs: [], since: new Map() });
+            channels.get(key)!.pairs.push([l.old_key, l.new_key]);
+            channels.get(key)!.since.set(l.old_key, l.since);
+            continue;
+        }
+        dropLeft(db, 'to_source_id = ? AND from_source_id = ? AND old_key = ? AND user_id = ?', toId, l.fromId, l.old_key, l.user_id);
+        const before = moved.favourites;
+        const kept = db.prepare(`SELECT 1 FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = 'channel' AND COALESCE(stable_id, item_id) = ?`).get(l.user_id, l.fromId, l.old_key);
+        if (kept) moveStar(db, l.fromId, listed, [l.old_key, l.new_key], l.user_id, moved, l.since); // its 30 days go on
+        if (moved.favourites > before) fromId ??= l.fromId;
+    }
+    for (const c of channels.values()) {
+        movePairs(db, c.fromId, listed, c.pairs, moved, { late: true, show: c.show, since: c.since });
+        for (const [key] of c.pairs) dropLeft(db, 'to_source_id = ? AND from_source_id = ? AND old_key = ? AND user_id = 0', toId, c.fromId, key);
+        showed ||= c.show;
+        fromId ??= c.fromId;
+    }
+    return { fromId, showed };
+}
+
+/**
+ * `sourceId`'s live channels have been written whole. When it is the backup that is to be the primary, it is now, with the
+ * lineup; a primary gets what an earlier import left (lineup_left). Returns { fromSourceId, switched, ...what moved }, or
+ * null when nothing changed, or { unmatched } when the list is refused: channels were matched for it and none is listed.
+ */
+function arrived(db: Db, sourceId: number | string) {
+    const listed = listedNow(db, Number(sourceId));
+    const { toId, rows, itemOf } = listed;
+    if (!rows.length) return null;
+    const change = arriving(db) === toId ? pending(db) : null;
+    if (!change && currentPrimary(db) !== toId) return null;
+    const old = change ? undefined : db.prepare<[number], { fromId: number; mapping: string; own: number }>('SELECT from_source_id AS fromId, mapping, own_record AS own FROM provider_promotions WHERE to_source_id = ?').get(toId);
+    const pairs: Pairs = change ? matched(db, change) : old ? JSON.parse(old.mapping) : [];
+    const isListed = ([, to]: Pairs[number]) => itemOf.has(to);
+    if (pairs.length && !pairs.some(isListed)) return { fromSourceId: (change || old)!.fromId, unmatched: pairs.length };
+    // Its own record (already re-applied by hiddenChannels.after) decides what a former primary shows: moving back
+    // restores it exactly. Otherwise the carried channels are shown and every other one is hidden.
+    const own = change ? ownRecord(db, toId) : old ? old.own === 1 : true;
+    const moved: Moved = { visibility: own ? 'own' : 'carried', shown: 0, hidden: 0, numbers: 0, favourites: 0, favouritesLeft: 0, seriesRules: 0, schedules: 0 };
+    let fromId = (change || old)?.fromId;
+    db.transaction(() => {
+        dropLeft(db, 'created_at < ?', Date.now() - LEFT_KEPT_MS);
+        if (tableExists(db, 'scheduled_recordings')) db.prepare(`DELETE FROM recording_moves WHERE schedule_id NOT IN (SELECT id FROM scheduled_recordings WHERE status = 'recording')`).run();
+        if (change) become(db, change.fromId, change.places, own || !pairs.length);
+        db.prepare('DELETE FROM provider_promotions').run();
+        // It has a lineup of its own from now on, for when it is put first again.
+        db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(wasPrimaryKey(toId), String(Date.now()));
+        const carries = pairs.length > 0 && !own;
+        if (carries) showOnly(db, listed, new Set(pairs.map(([, to]) => to)));
+        const left = moveLeft(db, listed, moved); // before this one's: what this import leaves is for the next
+        if (pairs.length) {
+            movePairs(db, fromId!, listed, pairs.filter(isListed), moved, { late: false, show: false });
+            leave(db, toId, fromId!, pairs.filter(p => !isListed(p)), !own);
+        }
+        fromId ??= left.fromId;
+        for (const r of db.prepare<[number], { is_hidden: number }>(`SELECT is_hidden FROM playlist_items WHERE source_id = ? AND type = 'live'`).all(toId)) {
+            if (r.is_hidden) moved.hidden++; else moved.shown++;
+        }
+        if (carries || left.showed) hiddenChannels.capture(db, toId);
+    })();
+    if (fromId === undefined) return null;
+    bumpLineupRev(); // 0894: flags and numbers moved mid-sync
+    epgMapping.reset();
+    epgMapping.mirror();
+    return { fromSourceId: fromId, switched: !!change, ...moved };
+}
+
+export { plan, preview, ensure, keyOf, currentPrimary, request, clear, pending, arriving, arrived, forget, followMove, bookingWaits };
