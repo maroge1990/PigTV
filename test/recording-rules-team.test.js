@@ -927,3 +927,29 @@ for (const kind of ['game', 'team']) test(`a ${kind} rule leaves a booking on th
         await db.sources.delete(next.id);
     }
 });
+
+// Last here: it deletes the provider the tests above use.
+test('a pass under way when the provider is deleted books nothing on it', async () => {
+    const rules = load('services/recordingRules.mts'), engine = load('services/recordingEngine.mts'), d = sqlite.getDb(), removal = load('services/providerRemoval.mts');
+    const { bumpLibraryRev } = load('services/libraryRev.mts');
+    for (const r of rules.list()) rules.remove(r.id);
+    await db.sources.create({ type: 'm3u', name: 'Second', url: 'http://provider.invalid/second.m3u', role: 'backup', priority: 1 });
+    const air = (channel, start, title) => d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data)
+        VALUES (?, ?, ?, ?, ?, '["Sport"]', 8, NULL)`).run(channel, source.id, start, start + 2 * H, title);
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Port Adelaide'] }] });
+    // deleted after the pass read the channels, before the booking is written
+    const start = NOW + 15 * H;
+    dashboard.store().ingest([game('espn:australian-football/afl:890', 'AFL', start, 'Port Adelaide', 'Gold Coast')], Date.now() - 100);
+    air('ff', start, 'AFL: Port Adelaide v Gold Coast');
+    sportsEvents.reset();
+    const { rule } = rules.create({ kind: 'team', match: 'Port Adelaide', sport: 'Australian football' }, user.id);
+    const real = engine.scheduleFromProgram;
+    let off = false;
+    replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', async (o) => {
+        if (!off) { off = true; removal.remove(source.id, removal.report(source.id).token, () => {}); bumpLibraryRev(); }
+        return real(o);
+    });
+    try { await rules.evaluate({ fresh: true }); } finally { replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', real); }
+    assert.ok(off, 'the rule had something to book');
+    assert.deepEqual(scheduled.listUpcoming().filter(s => s.rule_id === rule.id && s.title.includes('Gold Coast')), []);
+});

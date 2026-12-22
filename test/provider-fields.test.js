@@ -25,6 +25,8 @@ const GUIDE = 'http://epgenius.invalid/guide.xml?user=SECRETUSER&pass=SECRETPASS
 const OVERLAY = 'http://epgenius.invalid/list.m3u?user=SECRETUSER&pass=SECRETPASS';
 let server, base, adminToken, viewerToken;
 
+/** Deleted, with all that is still on it: the answer to the question about it. */
+const removed = async (id) => call('DELETE', `/api/sources/${id}?losing=${(await call('GET', `/api/sources/${id}/delete-preview`)).body.token}`);
 async function call(method, route, body, token = adminToken) {
     const response = await fetch(`${base}${route}`, {
         method,
@@ -99,7 +101,7 @@ test('POST stores valid provider fields; PUT keeps what it does not mention; the
     assert.equal(cleared.status, 200);
     const after = (await call('GET', `/api/sources/${id}`)).body;
     assert.equal(after.epgUrl, null); assert.equal(after.idOverlayUrl, null);
-    await call('DELETE', `/api/sources/${id}`);
+    await removed(id);
 });
 
 test('bad input is a 400 with a plain sentence', async () => {
@@ -124,7 +126,7 @@ test('bad input is a 400 with a plain sentence', async () => {
     // 0182: every card is the same, so the primary may keep an overlay address too.
     const primary = await call('POST', '/api/sources', { ...good, role: 'primary', idOverlayUrl: OVERLAY });
     assert.equal(primary.status, 201, primary.text);
-    await call('DELETE', `/api/sources/${primary.body.id}`);
+    await removed(primary.body.id);
 });
 
 test('a second enabled primary that has streams is refused; a backup, or a primary without streams, is not', async () => {
@@ -132,7 +134,7 @@ test('a second enabled primary that has streams is refused; a backup, or a prima
     // The first primary has no streams yet, so a second is allowed (nothing to conflict with).
     const b = await call('POST', '/api/sources', { type: 'xtream', name: 'Other', url: 'http://o.invalid', username: 'u', password: 'p', role: 'primary' });
     assert.equal(b.status, 201);
-    await call('DELETE', `/api/sources/${b.body.id}`);
+    await removed(b.body.id);
     addLive(a.id);
     const refused = await call('POST', '/api/sources', { type: 'xtream', name: 'Other', url: 'http://o.invalid', username: 'u', password: 'p', role: 'primary' });
     assert.equal(refused.status, 400);
@@ -144,7 +146,7 @@ test('a second enabled primary that has streams is refused; a backup, or a prima
     // Making the first a backup frees the slot.
     assert.equal((await call('PUT', `/api/sources/${a.id}`, { role: 'backup' })).status, 200);
     assert.equal((await call('PUT', `/api/sources/${backup.body.id}`, { role: 'primary' })).status, 200);
-    for (const s of (await call('GET', '/api/sources')).body) await call('DELETE', `/api/sources/${s.id}`);
+    for (const s of (await call('GET', '/api/sources')).body) await removed(s.id);
 });
 
 test('0182: the first provider added is the primary; later ones are backups at the end of the order', async () => {
@@ -158,11 +160,11 @@ test('0182: the first provider added is the primary; later ones are backups at t
     assert.deepEqual([of(b.body.id).role, of(b.body.id).priority], ['backup', 1]);
     assert.deepEqual([of(c.body.id).role, of(c.body.id).priority], ['backup', 2]);
     // An EPG source is not a provider and does not make the next one a backup.
-    for (const s of list) await call('DELETE', `/api/sources/${s.id}`);
+    for (const s of list) await removed(s.id);
     await call('POST', '/api/sources', { type: 'epg', name: 'G', url: 'http://g.invalid/x.xml' });
     const first = await call('POST', '/api/sources', { type: 'm3u', name: 'First', url: 'http://one.invalid/a.m3u' });
     assert.equal((await db.sources.getById(first.body.id)).role, 'primary');
-    for (const s of (await call('GET', '/api/sources')).body) await call('DELETE', `/api/sources/${s.id}`);
+    for (const s of (await call('GET', '/api/sources')).body) await removed(s.id);
 });
 
 test('0182: PUT /api/sources/order makes the first the primary, once its channels are in, and numbers the backups; only the new primary syncs', async () => {
@@ -198,12 +200,12 @@ test('0182: PUT /api/sources/order makes the first the primary, once its channel
     assert.equal(syncs, 1, 'the new primary is synced');
 
     // Deleting the one that was to take over closes the cards up, and the primary stays.
-    assert.equal((await call('DELETE', `/api/sources/${c}`)).status, 200);
+    assert.equal((await removed(c)).status, 200);
     assert.deepEqual(await roles(), { [a]: ['primary', null], [b]: ['backup', 1] });
     assert.equal(syncs, 1);
-    assert.equal((await call('DELETE', `/api/sources/${b}`)).status, 200);
+    assert.equal((await removed(b)).status, 200);
     assert.deepEqual(await roles(), { [a]: ['primary', null] });
-    await call('DELETE', `/api/sources/${a}`);
+    await removed(a);
 });
 
 test('a non-admin sees only id, type, name and enabled; no provider field, login, overlay address or password', async () => {
@@ -235,7 +237,7 @@ test('a non-admin sees only id, type, name and enabled; no provider field, login
     for (const secret of ['SECRETUSER', 'SECRETPASS', 'secret-pass']) assert.ok(!list.text.includes(secret), `admin list leaks ${secret}`);
     const created = await call('PUT', `/api/sources/${id}`, { name: 'Trex 2' });
     assert.ok(!created.text.includes('SECRETPASS') && !created.text.includes('secret-pass'));
-    await call('DELETE', `/api/sources/${id}`);
+    await removed(id);
 });
 
 test('0172: changing only the order does not start a sync; any other change still does', async () => {

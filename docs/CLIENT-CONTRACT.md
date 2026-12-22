@@ -13,6 +13,12 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
   channel missing from the lists is not deleted: keep what is stored for it. Its recordings and its bookings stay in
   `recordings*`, still record, and can be cancelled. `GET /api/sources/:id/disable-preview` (admin) counts the bookings still to
   come plus what is recording now, cancelled ones left out.
+- **Deleting a provider (admin).** `GET /api/sources/:id/delete-preview` lists what is on it and nowhere else (favourites, series
+  rules, bookings, channels still to come, the guide on screen), what records from it now, and who is the primary `next`. `DELETE
+  /api/sources/:id` deletes it when `clear`; else 409 `still_on_it` with that report, until `?losing=` is the `token` of the present
+  one. 409 `recording` while it records. Its bookings are then `cancelled`, and its
+  series rules and favourites gone; what such a rule had booked on another provider still records, as a viewer's own, and a team, sport or game rule
+  may book a cancelled game again on another provider. `unsure`: some favourites may be on the primary too; `takingOver`: the backup about to be the primary.
 - **Pairing (since 4.1.0, D-89).** `pairing` (an integer, `1` now; a server that does not send it is `0`) also answers in the fallback.
   It moves only when the app and the server need each other's newer build. An app built for a higher number says to update the
   server, one built for a lower number says to update the app; nothing is inferred from version numbers.
