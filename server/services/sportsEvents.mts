@@ -84,7 +84,7 @@ export interface SportEvent {
 /** What a build makes; `rev`, `prep` and `overrun` are added on the serving thread. */
 export interface Built {
     from: number; events: SportEvent[]; channelCount?: number; programmeCount?: number;
-    off?: string; // the providers switched off when it was asked for (providersOff)
+    off?: string; // the providers switched off when its channels were read (providersOff)
     rev?: number; prep?: Prep; overrun?: { minute: number; byDelay: Map<number, Map<SportEvent, number>> };
 }
 /** A channel of an event as C-I answers it. */
@@ -129,7 +129,7 @@ export interface WorkerRequest { id: number; from: number; follow: string[] }
 type WireEvent = Omit<SportEvent, 'channels'> & { channels: Array<EventChannel | string> };
 interface WorkerReply {
     id: number; channels?: EventChannel[]; events?: WireEvent[]; error?: string;
-    done?: { from: number; channelCount: number; programmeCount: number; buildMs: number };
+    done?: { from: number; channelCount: number; programmeCount: number; off: string; buildMs: number };
 }
 interface BuildResult { built: Built; buildMs: number }
 interface Pending {
@@ -620,7 +620,8 @@ function buildEvents({ from, follow: keywords, decorateChannels } = {} as { from
     const rosterLeagues = new Set([...wanted.map(sportsClassify.canonicalLeague).filter(Boolean) as string[], ...stored]);
     const rosters = new Map([...rosterLeagues].map(league => [league, sportsFixtures.teamsOf(league, db)]));
     const follow = compileFollow(wanted, rosters);
-    const channels = visibleChannels(db);
+    // One read: which providers are off, and the channels that leaves.
+    const { off, channels } = db.transaction(() => ({ off: providersOff(), channels: visibleChannels(db) }))();
     if (decorateChannels) decorateChannels(channels);
     channelHealth.applyHealth(channels, Date.now(), { blank: true }); // #348: 'blank' only orders; C-I never sends health
     // #265 step 2 (D-65): the measured quality, where the audit or a play has measured the channel.
@@ -641,7 +642,7 @@ function buildEvents({ from, follow: keywords, decorateChannels } = {} as { from
     // OVERRUN_MAX (#191): kept for the sport surfaces' overrun rule (leagueEvents `ended`), never in C-I's answer.
     const events = eventsFromProgrammes(channels, progs, follow, fixturesByLeague, from)
         .filter(ev => ev.end > from || (ev.kind === 'event' && ev.end > from - OVERRUN_MAX));
-    return { from, events, channelCount: channels.length, programmeCount: progs.length };
+    return { from, off, events, channelCount: channels.length, programmeCount: progs.length };
 }
 
 /**
@@ -836,7 +837,7 @@ function startWorker() {
         // the events name their channels by key: put the shared objects back
         for (const ev of pending.events) ev.channels = ev.channels.map(key => pending.channels.get(key as string)!);
         pending.resolve({
-            built: { from: done!.from, events: pending.events as SportEvent[], channelCount: done!.channelCount, programmeCount: done!.programmeCount },
+            built: { from: done!.from, off: done!.off, events: pending.events as SportEvent[], channelCount: done!.channelCount, programmeCount: done!.programmeCount },
             buildMs: done!.buildMs
         });
     });
@@ -929,9 +930,8 @@ async function runJob(job: Job) {
     try {
         const { built, buildMs } = await computeBuild(job.bucket, getFollow().slice());
         await decorateBuilt(built, lastDecorateChannels);
-        built.off = job.off;
         await prepareBuilt(built); // after the logos: the serialised channels carry them
-        if (job.generation === generation) { // not reset() meanwhile
+        if (job.generation === generation && built.off === job.off) { // not reset() meanwhile, nor a provider switched before it read
             cache = { key: job.key, bucket: job.bucket, built }; // atomically replaces the previous result
             stats.builds++;
             stats.revision++;
@@ -998,7 +998,7 @@ function cachedEvents(now: number, decorateChannels?: Decorate): Promise<Built> 
             const old = cache.built;
             return currentBuild(now).catch((err: any) => {
                 console.error('[Sport] The rebuild a request waited for failed:', err.message);
-                if (old.off !== providersOff()) throw err;
+                if (!hidesAllOff(old)) throw err;
                 return old;
             });
         }
@@ -1006,6 +1006,12 @@ function cachedEvents(now: number, decorateChannels?: Decorate): Promise<Built> 
         return Promise.resolve(cache.built);
     }
     return currentBuild(now);
+}
+
+/** Whether every provider that is off now was off in this build: it may lack a provider's channels, but shows none it must not. */
+function hidesAllOff(built: Built): boolean {
+    const then = new Set((built.off ?? '').split(','));
+    return disabledProviders(getDb()).every(id => then.has(String(id)));
 }
 
 /** A build made with the providers that are on when it is answered: one switched while it ran means building again. */
