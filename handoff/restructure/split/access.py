@@ -30,7 +30,7 @@ def bodies(t):
             i=j+1; head=i if t[i:i+1]!=b')' else head; continue
         if c==b'(':
             j=paren(t,i); w=bytes(o[max(0,i-60):i])
-            if not re.search(rb'(@[\w.]+|\b(private|fileprivate|internal|package|public|nonisolated|unowned))$',w): blank(i+1,j)
+            if not re.search(rb'(@[\w.]+\s*|\b(private|fileprivate|internal|package|public|nonisolated|unowned))$',w): blank(i+1,j)
             i=j+1; continue
         if c==b'}': head=i+1
         if c==b';': head=i+1
@@ -105,6 +105,8 @@ def parse(path,src,retry=False):
     # every #if branch made active: directives blanked, offsets kept (the parser leaves #if members out of its dump)
     t=re.sub(rb'(?m)^[ \t]*#(if|elseif|else|endif)\b[^\n]*',lambda m:b' '*len(m[0]),src)
     t=bodies(t)
+    # a function type's attribute after `=` breaks the dump (what follows nests inside the alias): any type will do here
+    t=re.sub(rb'(?m)^([ \t]*(?:\w+ )*typealias [^=\n]*= )([^\n]{3,})$',lambda m:m[1]+b'Int'+b' '*(len(m[2])-3),t)
     if retry: t=noinit(t)
     p='/tmp/split/w/%d.swift'%os.getpid(); os.makedirs('/tmp/split/w',exist_ok=True); open(p,'wb').write(t)
     r=subprocess.run([SW,'-frontend','-target','arm64-apple-tvos26.5','-dump-parse','-dump-ast-format','json',p],capture_output=True)
@@ -140,7 +142,7 @@ def collect(tree,ins,structs,src,only):
                 if keep and only is not None and ctx is None and nm(m) not in only: continue
                 if keep and a is None: ins.add(m['range']['start'])
                 if keep and k!='protocol': members(m.get('members') or [],m)
-                if keep and k=='struct_decl': structs.append(m)
+                if keep and k in('struct_decl','class_decl'): structs.append(m)
             elif k=='extension_decl':
                 if acc(m) in('private','fileprivate'): continue
                 if only is not None and m.get('extended_type','').split('.')[0].split('<')[0] not in only: continue
@@ -198,6 +200,7 @@ def active(src,pos,tv):
     return all(a for a,_ in st)
 def memberwise(m,src,path,warn,tv):
     if any(x['_kind']=='constructor_decl' and not x.get('implicit') for x in m.get('members') or []): return None
+    if m['_kind']=='class_decl': return [],[]   # a class's implicit init takes nothing
     ps=[];body=[]
     vars_={v['range']['start']:v for v in m['members'] if v['_kind']=='var_decl'}
     for b in m['members']:

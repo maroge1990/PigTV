@@ -16,8 +16,16 @@ code=collections.defaultdict(str)
 for i,o in enumerate(L.items): code[t[i]]+=o['s']+'\n'
 inits=set()
 for i,o in enumerate(L.items):
-    for m in re.finditer(r'(?m)^ *((?:\w+(?:\(\w+\))? |@[\w.]+(?:\([^)]*\))? )*)struct (\w+)',o['s']):
+    for m in re.finditer(r'(?m)^ *((?:\w+(?:\(\w+\))? |@[\w.]+(?:\([^)]*\))? )*)(?:struct|class) (\w+)',o['s']):
         if 'private' in m[1]: continue
         if any(x!=t[i] and re.search(r'\b'+m[2]+r'\(',c) for x,c in code.items()): inits.add(m[2])
+calls=[(t[i],set(re.findall(r'(?:^|,)\s*(\w+):',m[1]))) for i,o in enumerate(L.items) for m in re.finditer(r'(?<![\w)\]])\.init\(((?:[^()]|\([^()]*\))*)\)?',o['s'])]
+for i,o in enumerate(L.items):
+    for m in re.finditer(r'(?m)^( *)((?:\w+(?:\(\w+\))? |@[\w.]+(?:\([^)]*\))? )*)struct (\w+)[^{\n]*\{',o['s']):
+        if 'private' in m[2]: continue
+        q=o['s'].find('\n'+m[1]+'}',m.end()); line=o['s'][m.end():o['s'].find('\n',m.end())]
+        body=line if '}' in line else o['s'][m.end():q]
+        fs=set(re.findall(r'\b(?:let|var) (\w+)',body))
+        if any(x!=t[i] and ls and ls<=fs for x,ls in calls): inits.add(m[3])
 json.dump(spec,open('/tmp/split/spec.json','w')); json.dump(sorted(inits),open('/tmp/split/inits.json','w'))
 print(len(spec),'files',sum(v is None for v in spec.values()),'whole',len(inits),'inits')
