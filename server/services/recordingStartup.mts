@@ -38,6 +38,11 @@ const endSegmentCapture = (...a: Parameters<EngineSteps['endSegmentCapture']>) =
 const followEvent = (...a: Parameters<EngineSteps['followEvent']>) => engine!.followEvent(...a);
 const stopTimeOf = (...a: Parameters<EngineSteps['stopTimeOf']>) => engine!.stopTimeOf(...a);
 
+/** A part's folder is made before its feed is awaited, so one with nothing in it is no sign that the capture ever ran. */
+function isEmpty(dir: string): boolean {
+    try { return fs.readdirSync(dir).length === 0; } catch (e) { return false; }
+}
+
 /** Its window passed while appdata could not take it: failed (and notified as such), not missed. True when that was so. */
 function failedForAppdata(schedule: ScheduledRow): boolean {
     if (schedule.status !== 'waiting' || !String(schedule.error || '').startsWith(APPDATA_WAIT)) return false;
@@ -169,7 +174,7 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
         engine!.continuations.set(schedule.id, {
             schedule, lostAt: Math.min(now, lostAt ?? now), starting: false, waitingLogged: false, newGap,
             outageSince: outageSince === null ? null : Math.min(now, outageSince),
-            notStarted: !segments.epochs(rec.work_dir).length,
+            notStarted: segments.epochs(rec.work_dir).every(e => isEmpty(e.dir)),
             resume: { recordingId: rec.id, workDir: rec.work_dir, resumes: 0, why: 'the server restarted' }
         });
         return true;

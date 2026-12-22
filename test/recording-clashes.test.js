@@ -209,6 +209,23 @@ test('a first part that could not start waits for a slot at the limit, or joins 
     await until(() => engine._activeEntry(other.id), 'and records once the slot is free');
 });
 
+// Codex round 3 (medium): the folder is made before the feed is awaited; a crash in that wait left an empty one, taken for a start.
+test('after a restart, a recording with only an empty part folder still waits for a slot', async () => {
+    const segments = load('services/recordingSegments.mts');
+    const s = schedule('pos_2', 'fl');
+    const rec = recordings.create({ scheduled_id: s.id, title: s.title, channel_name: s.channel_name, channel_logo: null, source_id: A.id,
+        channel_item_id: 'pos_2', file_path: '', started_at: Date.now(), part: 1 });
+    const workDir = segments.workDirFor(rec.id);
+    fs.mkdirSync(path.join(workDir, 'e1'), { recursive: true });
+    recordings.setSegmentFields(rec.id, { work_dir: workDir, file_path: path.join(workDir, 'recording.m3u8'), segment_state: 'capturing' });
+    scheduled.setStatus(s.id, 'recording', { recording_id: rec.id });
+    engine._reconcileOnStartup();
+    assert.equal(engine._continuations.get(s.id).notStarted, true);
+    fs.writeFileSync(path.join(workDir, 'e1', 'a000000.ts.tmp'), 'x');
+    engine._reconcileOnStartup();
+    assert.equal(engine._continuations.get(s.id).notStarted, false, 'one that wrote something had started');
+});
+
 test('a recording held for the slot all programme is missed with that reason', async () => {
     const one = schedule('pos_1', 'ff', { lengthMs: 120000 });
     await until(() => recordings.listBySchedule(one.id)[0]?.status === 'recording', 'first');
