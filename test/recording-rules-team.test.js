@@ -853,6 +853,31 @@ test('disabling a provider neither cancels nor moves what a rule booked on it, a
         rules.remove(rule.id);
     }
 
+    // the game moves to the other provider's channel, which is disabled after the pass read it: the booking is kept
+    {
+        const start = NOW + 16 * H, title = 'AFL: Port Adelaide v Hobart';
+        dashboard.store().ingest([game('espn:australian-football/afl:891', 'AFL', start, 'Port Adelaide', 'Hobart')], Date.now() - 150);
+        air('ff', start, title);
+        sportsEvents.reset();
+        const { rule } = rules.create({ kind: 'team', match: 'Port Adelaide', sport: 'Australian football' }, user.id);
+        await rules.evaluate({ fresh: true });
+        const mine = () => scheduled.listUpcoming().filter(s => s.rule_id === rule.id && s.title.includes('Hobart')).map(s => [s.id, s.source_id, s.status]);
+        const booked = mine();
+        assert.equal(booked.length, 1);
+        d.prepare('DELETE FROM epg_programs WHERE title = ?').run(title);
+        air('of', start, title);
+        sportsEvents.reset();
+        await sportsEvents.eventsFor({ hours: 72 }); // read with both providers on
+        const flip = async () => { await db.sources.toggleEnabled(other.id); bumpLibraryRev(); };
+        const candidates = await rules.teamCandidates(rule, Date.now());
+        assert.ok(candidates.some(c => c.sourceId === other.id));
+        await flip();
+        await rules._pairGames(rule, candidates);
+        assert.deepEqual(mine(), booked);
+        await flip();
+        rules.remove(rule.id);
+    }
+
     // disabled after the pass read the channels, before the booking is written
     const start = NOW + 15 * H;
     dashboard.store().ingest([game('espn:australian-football/afl:890', 'AFL', start, 'Port Adelaide', 'Gold Coast')], Date.now() - 100);

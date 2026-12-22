@@ -706,7 +706,7 @@ async function pairGames(rule, candidates, priorHit) {
     for (const c of candidates) {
         const prior = priorHit.get(rule.id, c.identity);
         const s = prior && scheduledDb.getById(prior.schedule_id);
-        if (!s) continue;
+        if (!s || providerOff(c.sourceId)) continue; // its new channel's provider disabled since this pass read it: nothing to move to
         if (['scheduled', 'waiting'].includes(s.status) && s.rule_id === rule.id && !sameChannel(c, s) && !providerOff(s.source_id)) {
             // #377: made again below, or by a later pass should the game be called off before that: no viewer cancelled it, so
             // every rule's hit on it goes with it, in one transaction (a team rule may share a one-game rule's booking)
@@ -1125,4 +1125,4 @@ try {
     });
 } catch (e) { /* no collector here (a sandbox) */ }
 
-module.exports = { followsStopped, checkOffGames, offBooking, teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
+module.exports = { followsStopped, checkOffGames, offBooking, teamMatcher, sharedIds, _pairEvents: (c, now) => pairEvents(c, now), _pairGames: (rule, c) => pairGames(rule, c, db().prepare('SELECT schedule_id FROM recording_rule_hits WHERE rule_id = ? AND identity = ?')), list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf, create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS };
