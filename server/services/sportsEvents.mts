@@ -140,7 +140,7 @@ interface Pending {
     channels: Map<string, EventChannel>; events: WireEvent[];
 }
 interface Job {
-    key: string; bucket: number; generation: number; off: string; promise: Promise<Built>;
+    key: string; gens: string; bucket: number; generation: number; off: string; promise: Promise<Built>;
     resolve: (built: Built | PromiseLike<Built>) => void; reject: (err: unknown) => void;
 }
 
@@ -934,7 +934,7 @@ async function runJob(job: Job) {
     loopDelay.reset();
     loopDelay.enable();
     try {
-        const { built, buildMs } = await computeBuild(job.bucket, getFollow().slice());
+        const { built, buildMs } = await stubs.computeBuild(job.bucket, getFollow().slice());
         await decorateBuilt(built, lastDecorateChannels);
         await prepareBuilt(built); // after the logos: the serialised channels carry them
         await indexLive(built);
@@ -946,8 +946,10 @@ async function runJob(job: Job) {
             stats.lastBuildMs = buildMs;
             stats.lastTotalMs = Number(process.hrtime.bigint() - t0) / 1e6;
             if (job.key === wantedKey) staleSince = 0;
+            listedGens = job.gens;
         }
         job.resolve(built);
+        guideListed();
     } catch (err) {
         job.reject(err);
     } finally {
@@ -979,7 +981,7 @@ function buildFor(now: number): Promise<Built> {
     if (cache && cache.key === key) return Promise.resolve(cache.built);
     if (running && running.key === key && running.generation === generation) return running.promise;
     if (queued && queued.key === key) return queued.promise;
-    const job = { key, bucket, generation, off: providersOff() } as Job;
+    const job = { key, bucket, generation, off: providersOff(), gens: epgGenerations() } as Job;
     job.promise = new Promise<Built>((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
     if (queued) queued.resolve(job.promise);
     queued = job;
@@ -1044,6 +1046,43 @@ function scheduleRebuild(now = Date.now(), decorateChannels: Decorate | null = l
     return buildFor(now).then(() => {}, (err: any) => {
         console.error('[Sport] Background rebuild failed:', err.message);
     });
+}
+
+/**
+ * `then` is called once the published list is made from the guide that has just landed, or a newer one (syncService: the
+ * rule pass). Codex on 4.4.0 (round 2, high): a rebuild that failed counted as made. One caller waits at a time, the
+ * latest: another sync before it replaces it. A failed rebuild is tried again for a few minutes, and any other that
+ * publishes counts; after the last try, or one that never answers, it is called all the same (a series rule reads the
+ * guide itself), as it is on the first failure.
+ */
+const RETRY_LIST_MS = [15e3, 60e3, 180e3];
+let listedGens: string | null = null; // the guide the published list is made from
+let onListed: { then: () => void; timer: NodeJS.Timeout | null } | null = null;
+function guideListed(): void {
+    if (!onListed || !cache || listedGens !== epgGenerations()) return;
+    const { then, timer } = onListed;
+    if (timer) clearTimeout(timer);
+    onListed = null;
+    then();
+}
+function afterGuide(then: () => void): void {
+    if (onListed?.timer) clearTimeout(onListed.timer);
+    const mine: NonNullable<typeof onListed> = onListed = { then, timer: null };
+    const attempt = (tries: number): void => {
+        void scheduleRebuild().then(() => {
+            if (onListed !== mine) return;
+            guideListed();
+            if (onListed === mine && tries === 0) then();
+        });
+        mine.timer = setTimeout(() => {
+            if (onListed !== mine) return;
+            if (tries + 1 < RETRY_LIST_MS.length) return attempt(tries + 1);
+            onListed = null;
+            then();
+        }, stubs.retryList[tries]);
+        mine.timer.unref?.();
+    };
+    attempt(0);
 }
 
 /**
@@ -1603,12 +1642,15 @@ function reset() {
     queued = null;
     staleSince = 0;
     wantedKey = null;
+    listedGens = null;
+    if (onListed?.timer) clearTimeout(onListed.timer);
+    onListed = null;
 }
 
 export const responseCacheSize = () => ({ entries: responses.size, bytes: responseBytes });
 export const clearResponses = () => { responses.clear(); responseBytes = 0; };
 /** What a test replaces (a module's own exports cannot be replaced): the exported names call through it. */
-export const stubs = { eventsResponse, eventsFor, dvrEvents, followsChanged, endedEvents, leagueEvents };
+export const stubs = { eventsResponse, eventsFor, dvrEvents, followsChanged, endedEvents, leagueEvents, retryList: RETRY_LIST_MS, computeBuild };
 const eventsResponseExport = (...args: Parameters<typeof eventsResponse>) => stubs.eventsResponse(...args);
 const eventsForExport = (...args: Parameters<typeof eventsFor>) => stubs.eventsFor(...args);
 const dvrEventsExport = (...args: Parameters<typeof dvrEvents>) => stubs.dvrEvents(...args);
@@ -1619,6 +1661,6 @@ export {
     categoryCounts, epgGenerations, CATEGORY_LIMIT, classify, compileFollow, followedKeyword, normaliseTitle,
     qualityLabel as qualityFromName, leagueFromCategories, visibleChannels, liveAirings, liveEventFor, _useBuilt,
     getFollow, followsChangedExport as followsChanged, eventsForExport as eventsFor, dvrEventsExport as dvrEvents, leagueEventsExport as leagueEvents, endedEventsExport as endedEvents, buildEvents, clampHours, stats,
-    eventsResponseExport as eventsResponse, eventsFromProgrammes, DEFAULT_HOURS, MAX_HOURS, REACH_HOURS, reset, scheduleRebuild,
+    eventsResponseExport as eventsResponse, eventsFromProgrammes, DEFAULT_HOURS, MAX_HOURS, REACH_HOURS, reset, scheduleRebuild, afterGuide,
     startBackgroundRebuilds, stopBackgroundRebuilds, rebuildPass, status, idle, shutdown, stopWorker, _buildInline
 };

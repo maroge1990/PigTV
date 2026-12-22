@@ -56,6 +56,23 @@ test('a game first listed ten minutes before it starts is booked by the sync tha
     assert.ok(await booked('Collingwood v Carlton'));
 });
 
+test('and when the first rebuild of the list fails: the next one that is made, whoever asks for it', async () => {
+    const { stubs } = sportsEvents, build = stubs.computeBuild, waits = stubs.retryList;
+    for (const [n, a, b, by] of [[3, 'Fremantle', 'Essendon', 'the retry'], [4, 'Hawthorn', 'Melbourne', 'a request']]) {
+        const start = Date.now() + 10 * M;
+        game(n, start, a, b);
+        let fails = 1;
+        stubs.computeBuild = async (...args) => { if (fails-- > 0) throw new Error('the worker died'); return build(...args); };
+        stubs.retryList = by === 'the retry' ? [100, 100, 100] : [60 * M, 60 * M, 60 * M];
+        try {
+            await sync1(programme(`AFL: ${a} v ${b}`, start));
+            await sportsEvents.idle();
+            if (by === 'a request') { await new Promise(r => setTimeout(r, 200)); await sportsEvents.scheduleRebuild(); }
+            assert.ok(await booked(`${a} v ${b}`), by);
+        } finally { stubs.computeBuild = build; stubs.retryList = waits; }
+    }
+});
+
 test('and when a rule pass is already under way as the guide lands', async () => {
     const start = Date.now() + 10 * M;
     game(2, start, 'Sydney', 'Geelong');
