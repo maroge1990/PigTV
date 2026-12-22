@@ -255,9 +255,9 @@ test('#297: a game still being played past its guide slot stays in /events, live
         assert.equal(packers(await ev.eventsFor({ hours: 6, pastSlot: true, userId: adminUser.id, now: minute + 3 * M })), undefined, 'not fresh: gone');
         // the collector off: as before
         store.ingest([card('live', ['17', '14'])], minute + 4 * M - 30000);
-        process.env.PIGTV_SPORTS_DASHBOARD = '0';
+        process.env.PIGTV_SPORT_FIXTURES = '0';
         try { assert.equal(packers(await ev.eventsFor({ hours: 6, pastSlot: true, userId: adminUser.id, now: minute + 4 * M })), undefined, 'collector off'); }
-        finally { delete process.env.PIGTV_SPORTS_DASHBOARD; }
+        finally { delete process.env.PIGTV_SPORT_FIXTURES; }
     } finally {
         d.prepare('DELETE FROM epg_programs WHERE id = ?').run(row);
         store.forget(['espn:football/nfl:297001']);

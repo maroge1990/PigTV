@@ -7,9 +7,9 @@ const path = require('node:path');
 // 0161-0163 (C-I): ESPN's free public scoreboard JSON as the source of truth for real
 // kickoff/session times, so sportsClassify.resolveLive does not have to guess live vs replay
 // from the guide alone. services/sportsFixturesEspn.mts is the ESPN provider (fetch only);
-// services/sportsFixtures.mts fetches only the leagues that matter, stores them in SQLite,
-// refreshes every 30 min and after an EPG sync, and turns stored rows into the snapshot
-// resolveLive's new first rule (fixtureVerdict) reads. The old code has none of this: no
+// services/sportsFixtures.mts turns stored games into the snapshot resolveLive's first rule (fixtureVerdict) reads: here
+// from the rows an older build left (storedLeague: a league the score collector has not answered yet); from the
+// collector's own store in test/sport-facts-from-catalog.test.js. The old code has none of this: no
 // sport_fixtures table, no ESPN rule, and every league is on the heuristics regardless of
 // what a fixture would say.
 //
@@ -40,24 +40,16 @@ after(() => {
 
 const FX = path.join(__dirname, 'fixtures/espn');
 const readFx = (name) => JSON.parse(fs.readFileSync(path.join(FX, `${name}.json`), 'utf8'));
-// #195 (D-41): the International cricket groups take a series by its matches' international class; the captured panel
-// kept no events, so its first series (24377) is given a men's T20I here, as an international tour's would have.
-const intl = (id, classId = 3) => ({ leagues: [{ id, name: `Series ${id}` }], events: [{ competitions: [{ class: { internationalClassId: String(classId) } }] }] });
-function cricketPanel() {
-    const panel = readFx('cricket-scorepanel');
-    panel.scores[0].events = intl('24377').events;
-    for (const block of panel.scores.slice(1)) block.events = intl('0', 0).events; // the others: domestic, so neither group's
-    return panel;
-}
+const intl = (classId) => [{ competitions: [{ class: { internationalClassId: String(classId) } }] }]; // #195: a match's international class
 const H = 60 * 60 * 1000;
 const M = 60 * 1000;
-// #272 (0551): while the score collector is on, snapshot() reads its store (test/sport-facts-from-catalog.test.js); this
-// file pins the fixture refresh's own store, which is what snapshot() reads with the collector off (PIGTV_SPORTS_DASHBOARD=0).
-function legacySnapshot(leagues) {
-    const was = process.env.PIGTV_SPORTS_DASHBOARD;
-    process.env.PIGTV_SPORTS_DASHBOARD = '0';
-    try { return fixtures.snapshot(leagues); } finally { if (was === undefined) delete process.env.PIGTV_SPORTS_DASHBOARD; else process.env.PIGTV_SPORTS_DASHBOARD = was; }
-}
+// The recorded scoreboards as an older build stored them (helpers/oldFixtureStore.js); no league here has been answered by
+// the score collector, so snapshot() reads these rows.
+const { oldRecords, storeOldFixtures } = require('./helpers/oldFixtureStore');
+const nflTeams = () => espn.teamsFromScoreboard({ teams: readFx('teams-nfl').sports[0].leagues[0].teams.map(e => e.team) });
+const storeNfl = (now) => storeOldFixtures(sqlite.getDb(), 'NFL', oldRecords(readFx('nfl-20260927'), 'football/nfl'), { now, teams: nflTeams() });
+const storeF1 = (now, board = readFx('f1-scoreboard')) => storeOldFixtures(sqlite.getDb(), 'F1', oldRecords(board, 'racing/f1'), { now });
+const storeCricket = (now) => storeOldFixtures(sqlite.getDb(), 'Cricket', oldRecords(readFx('cricket-24377-20260927'), 'cricket/24377'), { now });
 
 /** Serve `handlers[urlSubstring] = json` (first match wins) from global.fetch, restoring it after `fn`. */
 async function withEspn(handlers, fn) {
@@ -76,64 +68,11 @@ async function withEspn(handlers, fn) {
 
 // ---- the ESPN provider, on real recorded responses -------------------------------------------
 
-test('recordsFromScoreboard: one record per event, several for F1 (one per session)', () => {
-    const nfl = espn.recordsFromScoreboard(readFx('nfl-20260927'));
-    assert.equal(nfl.length, 4);
-    const lacBuf = nfl.find(r => r.id === '401872953');
-    assert.equal(lacBuf.start, Date.parse('2026-09-27T17:00Z'));
-    assert.equal(lacBuf.sessionAbbr, 'STD', 'stored, but toFixture() ignores it once real teams are present');
-    assert.deepEqual(lacBuf.teams.map(t => t.displayName).sort(), ['Buffalo Bills', 'Los Angeles Chargers']);
-
-    const f1 = espn.recordsFromScoreboard(readFx('f1-scoreboard'));
-    assert.equal(f1.length, 5, 'FP1, FP2, FP3, Qual, Race');
-    assert.deepEqual(f1.map(r => r.sessionAbbr), ['FP1', 'FP2', 'FP3', 'Qual', 'Race']);
-    assert.equal(f1[0].eventName, 'Qatar Airways Azerbaijan Grand Prix');
-    assert.equal(f1[4].start, Date.parse('2026-09-26T11:00Z'));
-    assert.equal(f1[0].teams, null, 'athletes, not teams - never mistaken for a match-up');
-});
-
-test('a multi-day cricket match keeps its real endDate; a same-day one has none', () => {
-    const [test19] = espn.recordsFromScoreboard(readFx('cricket-24377-20260927'));
-    assert.equal(test19.start, Date.parse('2026-09-27T04:00Z'));
-    assert.equal(test19.end, Date.parse('2026-10-01T23:59Z'));
-    assert.deepEqual(test19.teams.map(t => t.displayName).sort(), ['Australia Under-19s', 'India Under-19s']);
-
-    const [nba] = espn.recordsFromScoreboard(readFx('nba-20261003'));
-    assert.equal(nba.end, null);
-});
-
 test('teamsFromScoreboard: cricket carries its own team list; other sports are read from the competitors', () => {
     const ipl = espn.teamsFromScoreboard(readFx('ipl-scoreboard'));
     assert.ok(ipl.some(t => t.displayName === 'Chennai Super Kings'));
     const nfl = espn.teamsFromScoreboard(readFx('nfl-20260927'));
     assert.ok(nfl.some(t => t.displayName === 'Buffalo Bills' && t.abbreviation === 'BUF'));
-});
-
-test('fetchScoreboard: one request per UTC day the window touches, malformed/missing fields never throw', async () => {
-    await withEspn({ 'dates=20260927': readFx('nfl-20260927') }, async () => {
-        const r = await espn.fetchScoreboard('football/nfl', Date.parse('2026-09-27T00:00Z'), Date.parse('2026-09-27T23:00Z'));
-        assert.equal(r.ok, true);
-        assert.equal(r.records.length, 4);
-        assert.ok(r.teams.some(t => t.displayName === 'Buffalo Bills'));
-    });
-    // one day 404s, the other answers: the good day is still returned (defensive: one bad day
-    // never loses the others)
-    await withEspn({ 'dates=20260927': readFx('nfl-20260927') }, async () => {
-        const r = await espn.fetchScoreboard('football/nfl', Date.parse('2026-09-26T00:00Z'), Date.parse('2026-09-27T23:00Z'));
-        assert.equal(r.ok, true);
-        assert.equal(r.records.length, 4);
-    });
-    // every day fails
-    await withEspn({}, async () => {
-        const r = await espn.fetchScoreboard('football/nfl', Date.parse('2026-09-27T00:00Z'), Date.parse('2026-09-27T23:00Z'));
-        assert.equal(r.ok, false);
-    });
-    // garbage shapes: never throws
-    await withEspn({ 'dates=20260927': { events: [{ id: 1, competitions: 'nope' }, null, { competitions: [{ date: 'not-a-date' }] }] } }, async () => {
-        const r = await espn.fetchScoreboard('football/nfl', Date.parse('2026-09-27T00:00Z'), Date.parse('2026-09-27T23:00Z'));
-        assert.equal(r.ok, true);
-        assert.deepEqual(r.records, []);
-    });
 });
 
 test('fetchTeams: the /teams shape; a cricket league 404s there (real ESPN behaviour), reported as a plain failure', async () => {
@@ -145,14 +84,6 @@ test('fetchTeams: the /teams shape; a cricket league 404s there (real ESPN behav
     await withEspn({}, async () => {
         const r = await espn.fetchTeams('cricket/8048');
         assert.equal(r.ok, false);
-    });
-});
-
-test('discoverCricketSeries: today\'s active series and their league ids, from the scorepanel', async () => {
-    await withEspn({ scorepanel: cricketPanel() }, async () => {
-        const r = await espn.discoverCricketSeries();
-        assert.equal(r.ok, true);
-        assert.ok(r.series.some(s => s.id === '24377'));
     });
 });
 
@@ -170,11 +101,10 @@ test('neededLeagues: only the followed leagues that have a feed (ESPN, or #196 t
     assert.deepEqual([...fixtures.neededLeagues()], []);
 });
 
-test('refreshLeague: stores fixtures and teams, and snapshot() turns them into what resolveLive needs', async () => {
-    await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': readFx('teams-nfl') }, () =>
-        fixtures.refreshLeague('NFL', { now: Date.parse('2026-09-27T12:00Z') }));
+test('snapshot() turns an older build\'s stored fixtures and teams into what resolveLive needs', () => {
+    storeNfl(Date.parse('2026-09-27T12:00Z'));
 
-    const snap = legacySnapshot(new Set(['NFL']));
+    const snap = fixtures.snapshot(new Set(['NFL']));
     const nfl = snap.get('NFL');
     assert.ok(nfl, 'NFL is in the snapshot');
     assert.equal(nfl.fixtures.length, 4);
@@ -189,40 +119,15 @@ test('refreshLeague: stores fixtures and teams, and snapshot() turns them into w
     assert.ok(nflStatus.lastSuccessAt);
 });
 
-test('a failed league keeps its last good fixtures, and status carries the error', async () => {
-    await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': readFx('teams-nfl') }, () =>
-        fixtures.refreshLeague('NFL', { now: Date.parse('2026-09-27T12:00Z') }));
-    await withEspn({}, () => fixtures.refreshLeague('NFL', { now: Date.parse('2026-09-27T13:00Z') }));
-
-    const snap = legacySnapshot(new Set(['NFL']));
-    assert.equal(snap.get('NFL').fixtures.length, 4, 'the last good fetch is still there');
-    const status = fixtures.statusSummary().leagues.find(l => l.league === 'NFL');
-    assert.ok(status.lastError, 'the failure is recorded');
-});
-
-test('F1: sessions from the ESPN abbreviation, location from the event name via the guide\'s own title parser', async () => {
-    await withEspn({ 'racing/f1/scoreboard': readFx('f1-scoreboard') }, () =>
-        fixtures.refreshLeague('F1', { now: Date.parse('2026-09-25T00:00Z') }));
-    const f1 = legacySnapshot(new Set(['F1'])).get('F1');
+test('F1: sessions from the ESPN abbreviation, location from the event name via the guide\'s own title parser', () => {
+    storeF1(Date.parse('2026-09-25T00:00Z'));
+    const f1 = fixtures.snapshot(new Set(['F1'])).get('F1');
     assert.equal(f1.fixtures.length, 5);
     const race = f1.fixtures.find(f => f.session.id === 'race');
     assert.equal(race.session.label, 'Race');
     assert.deepEqual(race.location, ['qatar', 'airways', 'azerbaijan']);
     const fp2 = f1.fixtures.find(f => f.session.id === 'practice 2');
     assert.ok(fp2);
-});
-
-test('international cricket: series discovered from the scorepanel, merged under the league \'Cricket\'', async () => {
-    await withEspn({
-        scorepanel: cricketPanel(),
-        'cricket/24377/scoreboard': readFx('cricket-24377-20260927'),
-        // the other series in the fixture's scorepanel answer 404 (never fetched by this test) or empty
-        'cricket/22547/scoreboard': { events: [] }, 'cricket/18479/scoreboard': { events: [] }, 'cricket/8656/scoreboard': { events: [] }
-    }, () => fixtures.refreshCricket({ now: Date.parse('2026-09-27T12:00Z') }));
-    const cricket = legacySnapshot(new Set(['Cricket'])).get('Cricket');
-    assert.ok(cricket, 'Cricket is in the snapshot');
-    assert.equal(cricket.fixtures.length, 1);
-    assert.equal(cricket.fixtures[0].end, Date.parse('2026-10-01T23:59Z'), 'the real multi-day end is kept');
 });
 
 test('PIGTV_SPORT_FIXTURES=0 turns it off completely: no fetch, an empty snapshot, status says so', async () => {
@@ -234,7 +139,7 @@ test('PIGTV_SPORT_FIXTURES=0 turns it off completely: no fetch, an empty snapsho
         global.fetch = async () => { fetched = true; return { ok: true, json: async () => ({}) }; };
         try { await fixtures.refreshAll(); } finally { global.fetch = original; load('services/espnRequestPolicy.mts').reset(); }
         assert.equal(fetched, false, 'no request went out');
-        assert.deepEqual(legacySnapshot(new Set(['NFL'])), new Map());
+        assert.deepEqual(fixtures.snapshot(new Set(['NFL'])), new Map());
         assert.equal(fixtures.statusSummary().enabled, false);
     } finally {
         delete process.env.PIGTV_SPORT_FIXTURES;
@@ -257,11 +162,10 @@ function airing(title, start, { hours = 3, league, channel = `Channel ${order}` 
 // a background refresh; tests that need to check staleness pass a `now` further from it instead.
 const resolve = (snap, now, ...list) => { classify.resolveLive(list, snap, now); return list.map(a => `${a.kind}: ${a.why}`); };
 
-test('matched: live at the real kickoff, replay a long way later, with the ESPN wording', async () => {
+test('matched: live at the real kickoff, replay a long way later, with the ESPN wording', () => {
     const refreshedAt = Date.parse('2026-09-27T12:00Z');
-    await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': readFx('teams-nfl') }, () =>
-        fixtures.refreshLeague('NFL', { now: refreshedAt }));
-    const snap = legacySnapshot(new Set(['NFL']));
+    storeNfl(refreshedAt);
+    const snap = fixtures.snapshot(new Set(['NFL']));
     const kickoff = Date.parse('2026-09-27T17:00Z'); // Chargers at Bills
 
     // NFL's live hours are New York's (LIVE_HOURS); 17:00 UTC on 27 Sept 2026 is EDT 1 pm
@@ -286,11 +190,10 @@ test('matched: live at the real kickoff, replay a long way later, with the ESPN 
     assert.equal(stillLive, 'event: a match-up, ESPN: the game started Sun 1:00 pm');
 });
 
-test('not matched, but both teams are known to the league: ESPN says there is no such game now (a replay from last week, inside league hours)', async () => {
+test('not matched, but both teams are known to the league: ESPN says there is no such game now (a replay from last week, inside league hours)', () => {
     const refreshedAt = Date.parse('2026-09-27T12:00Z');
-    await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': readFx('teams-nfl') }, () =>
-        fixtures.refreshLeague('NFL', { now: refreshedAt }));
-    const snap = legacySnapshot(new Set(['NFL']));
+    storeNfl(refreshedAt);
+    const snap = fixtures.snapshot(new Set(['NFL']));
     // Cardinals v Cowboys: real NFL teams (in the roster), but not one of this window's fixtures -
     // the old heuristics would call this live if it falls inside NFL's live hours (LIVE_HOURS).
     const insideHours = Date.parse('2026-09-27T18:00Z'); // 2 pm New York, inside NFL hours
@@ -298,11 +201,10 @@ test('not matched, but both teams are known to the league: ESPN says there is no
     assert.equal(replay, 'replay: ESPN has no such game at this time');
 });
 
-test('0162: stale or out-of-window fixture data must never manufacture a replay for a real, unlisted game', async () => {
+test('0162: stale or out-of-window fixture data must never manufacture a replay for a real, unlisted game', () => {
     const refreshedAt = Date.parse('2026-09-27T12:00Z');
-    await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': readFx('teams-nfl') }, () =>
-        fixtures.refreshLeague('NFL', { now: refreshedAt }));
-    const snap = legacySnapshot(new Set(['NFL']));
+    storeNfl(refreshedAt);
+    const snap = fixtures.snapshot(new Set(['NFL']));
     const insideHours = Date.parse('2026-09-27T18:00Z'); // inside NFL hours; both teams known; not a fixture
 
     // ESPN's last successful fetch was 2 days before "now": too stale to trust an ABSENCE of a
@@ -323,11 +225,10 @@ test('0162: stale or out-of-window fixture data must never manufacture a replay 
     assert.equal(fresh, 'replay: ESPN has no such game at this time');
 });
 
-test('not matched, and the teams are not ones ESPN knows for this league: falls through to the heuristics unchanged', async () => {
+test('not matched, and the teams are not ones ESPN knows for this league: falls through to the heuristics unchanged', () => {
     const refreshedAt = Date.parse('2026-09-27T12:00Z');
-    await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': readFx('teams-nfl') }, () =>
-        fixtures.refreshLeague('NFL', { now: refreshedAt }));
-    const snap = legacySnapshot(new Set(['NFL']));
+    storeNfl(refreshedAt);
+    const snap = fixtures.snapshot(new Set(['NFL']));
     const insideHours = Date.parse('2026-09-27T18:00Z');
     const [event] = resolve(snap, refreshedAt, airing('NFL: Rhinos v Sharks', insideHours, { league: 'NFL' }));
     assert.equal(event, 'event: a match-up', 'no ESPN verdict; (d) league hours decides, as before 0161');
@@ -344,11 +245,10 @@ test('a league fixtures never fetched (or ESPN down): every rule is exactly the 
     assert.equal(list[0].why, 'outside MLB hours (07:00 America/New_York)');
 });
 
-test('F1: practice is told from the race by session, matched to the right Grand Prix by location', async () => {
+test('F1: practice is told from the race by session, matched to the right Grand Prix by location', () => {
     const refreshedAt = Date.parse('2026-09-25T00:00Z');
-    await withEspn({ 'racing/f1/scoreboard': readFx('f1-scoreboard') }, () =>
-        fixtures.refreshLeague('F1', { now: refreshedAt }));
-    const snap = legacySnapshot(new Set(['F1']));
+    storeF1(refreshedAt);
+    const snap = fixtures.snapshot(new Set(['F1']));
     const raceStart = Date.parse('2026-09-26T11:00Z');
     const fp2Start = Date.parse('2026-09-24T12:00Z');
 
@@ -367,11 +267,11 @@ test('F1: practice is told from the race by session, matched to the right Grand 
     assert.equal(qual, 'event: a session (Qualifying), ESPN: the session started Fri 12:00 pm');
 });
 
-test('0185: last weekend\'s grand prix shown again midweek is a replay, when ESPN has no F1 session anywhere near it', async () => {
+test('0185: last weekend\'s grand prix shown again midweek is a replay, when ESPN has no F1 session anywhere near it', () => {
     // Wednesday after the race: ESPN's window holds no F1 session at all.
     const refreshedAt = Date.parse('2026-09-30T00:00Z');
-    await withEspn({ 'racing/f1/scoreboard': { events: [] } }, () => fixtures.refreshLeague('F1', { now: refreshedAt }));
-    const quiet = legacySnapshot(new Set(['F1']));
+    storeF1(refreshedAt, { events: [] });
+    const quiet = fixtures.snapshot(new Set(['F1']));
     const midweek = Date.parse('2026-09-30T10:00Z');
     assert.deepEqual(resolve(quiet, refreshedAt, airing('F1: Azerbaijan GP', midweek, { league: 'F1' })),
         ['replay: ESPN has no F1 session at this time']);
@@ -385,44 +285,24 @@ test('0185: last weekend\'s grand prix shown again midweek is a replay, when ESP
     // During a race weekend a session named for somewhere else is left alone: ESPN does have
     // F1 on at that time, and the guide may simply word the place differently.
     const weekend = Date.parse('2026-09-25T00:00Z');
-    await withEspn({ 'racing/f1/scoreboard': readFx('f1-scoreboard') }, () => fixtures.refreshLeague('F1', { now: weekend }));
-    const busy = legacySnapshot(new Set(['F1']));
+    storeF1(weekend);
+    const busy = fixtures.snapshot(new Set(['F1']));
     const [other] = resolve(busy, weekend, airing('F1: Baku City Circuit Race', Date.parse('2026-09-26T11:00Z'), { league: 'F1' }));
     assert.match(other, /^event: /);
 });
 
-test('0185: more leagues have ESPN fixtures; a league with several feeds (#195: Internationals) merges them', async () => {
+test('0185: more leagues have ESPN fixtures', () => {
     for (const league of ['EPL', 'Championship', 'FA Cup', 'Champions League', 'Europa League', 'Conference League', 'League Cup',
         'Scottish Premiership', 'Eredivisie', 'WSL', 'A-League Women', 'Internationals', "Women's Internationals", 'La Liga', 'Bundesliga', 'Serie A', 'Ligue 1', 'MLS', 'A-League', 'NHL', 'WNBA', 'NBL', 'NRL', 'Super Rugby']) {
         assert.ok(fixtures.ESPN_LEAGUE_PATHS[league], league);
         assert.equal(classify.canonicalLeague(league), league, `${league} can be followed by name`);
     }
-    const now = Date.parse('2026-09-27T12:00Z');
-    const game = (id, home, away) => ({ events: [{ id, date: '2026-09-27T19:00Z', name: `${away} at ${home}`, competitions: [{ id, date: '2026-09-27T19:00Z',
-        competitors: [{ team: { displayName: home } }, { team: { displayName: away } }] }] }] });
-    const paths = fixtures.ESPN_LEAGUE_PATHS.Internationals;
-    const answers = (down = []) => Object.fromEntries(paths.flatMap(p => [[`${p}/scoreboard`, down.includes(p) ? null
-        : p === 'soccer/fifa.worldq.afc' ? game('1', 'Australia', 'Japan') : p === 'soccer/fifa.friendly' ? game('2', 'England', 'Wales') : { events: [] }],
-        [`${p}/teams`, null]]));
-    await withEspn(answers(), () => fixtures.refreshLeague('Internationals', { now }));
-    const intl = legacySnapshot(new Set(['Internationals'])).get('Internationals');
-    assert.equal(intl.fixtures.length, 2, 'both competitions');
-    // One feed down: the others' answers are used, and (S5, 0248) the down feed's games are kept, not
-    // dropped as if ESPN had said there were none.
-    await withEspn(answers(['soccer/fifa.friendly']), () => fixtures.refreshLeague('Internationals', { now: now + H }));
-    const after = legacySnapshot(new Set(['Internationals'])).get('Internationals');
-    assert.equal(after.fixtures.length, 2);
-    assert.equal(after.coverage.at, now, 'coverage still dates from the last complete refresh');
 });
 
-test('a multi-day cricket Test: day 3 of a still-running match is live, not a replay', async () => {
+test('a multi-day cricket Test: day 3 of a still-running match is live, not a replay', () => {
     const refreshedAt = Date.parse('2026-09-27T12:00Z');
-    await withEspn({
-        scorepanel: cricketPanel(),
-        'cricket/24377/scoreboard': readFx('cricket-24377-20260927'),
-        'cricket/22547/scoreboard': { events: [] }, 'cricket/18479/scoreboard': { events: [] }, 'cricket/8656/scoreboard': { events: [] }
-    }, () => fixtures.refreshCricket({ now: refreshedAt }));
-    const snap = legacySnapshot(new Set(['Cricket']));
+    storeCricket(refreshedAt);
+    const snap = fixtures.snapshot(new Set(['Cricket']));
     // the match: India U19 v Australia U19, 2026-09-27T04:00Z to 2026-10-01T23:59Z
     const day1 = Date.parse('2026-09-27T04:00Z');
     const day3 = Date.parse('2026-09-29T04:00Z');
@@ -436,12 +316,8 @@ test('a multi-day cricket Test: day 3 of a still-running match is live, not a re
     // a later refresh (as if a day had passed) covers a window reaching past the match's real end,
     // so an airing well after it can be told a replay - matched-branch logic, no recency needed
     const laterRefresh = Date.parse('2026-09-30T12:00Z');
-    await withEspn({
-        scorepanel: cricketPanel(),
-        'cricket/24377/scoreboard': readFx('cricket-24377-20260927'),
-        'cricket/22547/scoreboard': { events: [] }, 'cricket/18479/scoreboard': { events: [] }, 'cricket/8656/scoreboard': { events: [] }
-    }, () => fixtures.refreshCricket({ now: laterRefresh }));
-    const laterSnap = legacySnapshot(new Set(['Cricket']));
+    storeCricket(laterRefresh);
+    const laterSnap = fixtures.snapshot(new Set(['Cricket']));
     const afterEnd = Date.parse('2026-10-02T02:00Z'); // just over 2 h after the match's real end
     const [after] = resolve(laterSnap, laterRefresh, airing('India U19 v Australia U19', afterEnd, { league: 'Cricket', hours: 3 }));
     assert.match(after, /^replay: ESPN: the game started/, 'once the Test has finished, a later airing is a replay');
@@ -449,11 +325,10 @@ test('a multi-day cricket Test: day 3 of a still-running match is live, not a re
 
 // ---- performance: the fixture rule must not add noticeable time to the sport build -----------
 
-test('performance: matching against a full league of fixtures does not slow resolveLive down', perf, async () => {
+test('performance: matching against a full league of fixtures does not slow resolveLive down', perf, () => {
     const refreshedAt = Date.parse('2026-09-27T12:00Z');
-    await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': readFx('teams-nfl') }, () =>
-        fixtures.refreshLeague('NFL', { now: refreshedAt }));
-    const snap = legacySnapshot(new Set(['NFL']));
+    storeNfl(refreshedAt);
+    const snap = fixtures.snapshot(new Set(['NFL']));
     const teamNames = ['Bills', 'Chargers', 'Panthers', 'Browns', 'Jets', 'Lions', 'Texans', 'Colts', 'Cowboys', 'Cardinals'];
     const list = [];
     for (let i = 0; i < 2000; i++) {
@@ -473,164 +348,11 @@ test('performance: matching against a full league of fixtures does not slow reso
     assert.ok(withMs < 200, `resolveLive with fixtures took ${withMs} ms`);
 });
 
-// ---- S5 (0248): a partial refresh never becomes complete coverage --------------------------------
-
-const lacBuf = () => ({ league: 'NFL', start: Date.parse('2026-09-27T17:00Z'), end: Date.parse('2026-09-27T20:00Z'), parsed: classify.parseTitle('NFL: Chargers v Bills') });
-async function nflKnown(now) {
-    await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': readFx('teams-nfl') }, () => fixtures.refreshLeague('NFL', { now }));
-    assert.equal(classify.fixtureVerdict(lacBuf(), legacySnapshot(new Set(['NFL'])).get('NFL'), now).live, true);
-}
-
-for (const [label, gameDay] of [['the game\'s day fails (503)', null], ['the game\'s day answers without an events list', { nope: true }]]) {
-    test(`S5: ${label}, the other days answer empty - the game is kept and is not called a replay`, async () => {
-        const now = Date.parse('2026-09-27T12:00Z');
-        await nflKnown(now);
-        await withEspn({ 'dates=20260927': gameDay, 'football/nfl/scoreboard': { events: [] }, 'football/nfl/teams': readFx('teams-nfl') },
-            () => fixtures.refreshLeague('NFL', { now: now + 1000 }));
-        const nfl = legacySnapshot(new Set(['NFL'])).get('NFL');
-        assert.ok(nfl.fixtures.some(f => f.start === Date.parse('2026-09-27T17:00Z')), 'the game from the last complete answer stays');
-        const verdict = classify.fixtureVerdict(lacBuf(), nfl, now + 1000);
-        assert.notEqual(verdict && verdict.why, 'ESPN has no such game at this time');
-        assert.equal(nfl.coverage.at, now, 'coverage was not renewed by the partial answer');
-        assert.match(fixtures.statusSummary().leagues.find(l => l.league === 'NFL').lastError, /partial/);
-    });
-}
-
-test('S5: a complete answer that no longer lists the game does remove it (a real postponement)', async () => {
-    const now = Date.parse('2026-09-27T12:00Z');
-    await nflKnown(now);
-    await withEspn({ 'football/nfl/scoreboard': { events: [] }, 'football/nfl/teams': readFx('teams-nfl') }, () => fixtures.refreshLeague('NFL', { now: now + 1000 }));
-    const nfl = legacySnapshot(new Set(['NFL'])).get('NFL');
-    assert.equal(nfl.fixtures.length, 0);
-    assert.equal(classify.fixtureVerdict(lacBuf(), nfl, now + 1000).why, 'ESPN has no such game at this time');
-});
-
-test('S5: a cricket series that fails keeps its games; the league\'s coverage is not renewed', async () => {
-    const at = Date.parse('2026-09-27T12:00Z');
-    const handlers = {
-        scorepanel: cricketPanel(),
-        'cricket/24377/scoreboard': readFx('cricket-24377-20260927'),
-        'cricket/22547/scoreboard': { events: [] }, 'cricket/18479/scoreboard': { events: [] }, 'cricket/8656/scoreboard': { events: [] }
-    };
-    await withEspn(handlers, () => fixtures.refreshCricket({ now: at }));
-    assert.equal(legacySnapshot(new Set(['Cricket'])).get('Cricket').fixtures.length, 1);
-    await withEspn({ ...handlers, 'cricket/24377/scoreboard': null }, () => fixtures.refreshCricket({ now: at + 1000 }));
-    const cricket = legacySnapshot(new Set(['Cricket'])).get('Cricket');
-    assert.equal(cricket.fixtures.length, 1, 'the failed series\' match is kept');
-    assert.equal(cricket.coverage.at, at);
-});
-
-// ---- R-S5 (0255): the discovery step must not turn a bad answer into "no cricket" ----------------
-
-const cricketHandlers = () => ({
-    scorepanel: cricketPanel(),
-    'cricket/24377/scoreboard': readFx('cricket-24377-20260927'),
-    'cricket/22547/scoreboard': { events: [] }, 'cricket/18479/scoreboard': { events: [] }, 'cricket/8656/scoreboard': { events: [] }
-});
-
-for (const [label, body] of [['an empty object', {}], ['scores that is not a list', { scores: 'none' }], ['a bare list', []]]) {
-    test(`R-S5: a cricket discovery answer of ${label} is a failure - the games and their coverage are kept`, async () => {
-        const at = Date.parse('2026-09-27T12:00Z');
-        await withEspn(cricketHandlers(), () => fixtures.refreshCricket({ now: at }));
-        assert.equal(legacySnapshot(new Set(['Cricket'])).get('Cricket').fixtures.length, 1);
-        await withEspn({ ...cricketHandlers(), scorepanel: body }, () => fixtures.refreshCricket({ now: at + 1000 }));
-        const cricket = legacySnapshot(new Set(['Cricket'])).get('Cricket');
-        assert.equal(cricket.fixtures.length, 1, 'the known match is kept');
-        assert.equal(cricket.coverage.at, at, 'coverage is not renewed');
-        const status = sqlite.getDb().prepare("SELECT last_success_at, last_error FROM sport_fixture_status WHERE league = 'Cricket'").get();
-        assert.equal(status.last_success_at, at);
-        assert.match(status.last_error, /scorepanel/);
-    });
-}
-
-test('R-S5: a well-formed discovery with no active series is a real, complete answer (the games go)', async () => {
-    const at = Date.parse('2026-09-27T12:00Z');
-    await withEspn(cricketHandlers(), () => fixtures.refreshCricket({ now: at }));
-    await withEspn({ ...cricketHandlers(), scorepanel: { scores: [] } }, () => fixtures.refreshCricket({ now: at + 1000 }));
-    const cricket = legacySnapshot(new Set(['Cricket'])).get('Cricket');
-    assert.equal(cricket.fixtures.length, 0);
-    assert.equal(cricket.coverage.at, at + 1000);
-});
-
-test('R-S5: more series than are fetched (the cap) is a partial refresh - a series left out keeps its games', async () => {
-    const at = Date.parse('2026-09-27T12:00Z');
-    await withEspn(cricketHandlers(), () => fixtures.refreshCricket({ now: at }));
-    // 20 other series first, so the one that has the known match is past the cap.
-    const others = Array.from({ length: 20 }, (_, i) => intl(String(90000 + i)));
-    const handlers = { scorepanel: { scores: [...others, ...cricketPanel().scores] } };
-    for (let i = 0; i < 20; i++) handlers[`cricket/${90000 + i}/scoreboard`] = { events: [] };
-    await withEspn(handlers, () => fixtures.refreshCricket({ now: at + 1000 }));
-    const cricket = legacySnapshot(new Set(['Cricket'])).get('Cricket');
-    assert.equal(cricket.fixtures.length, 1, 'the series that was not fetched keeps its match');
-    assert.equal(cricket.coverage.at, at, 'and the league is not claimed complete');
-});
-
-// ---- R4-S1 (0258): an entry of the discovery that cannot say which series it is proves nothing ----
-
-for (const [label, scores] of [
-    ['leagues that is not a list', [{ leagues: 'unavailable' }]],
-    ['an entry that is not an object', [null]],
-    ['a league without an id', [{ leagues: [{ name: 'Australia v South Africa' }] }]]
-]) {
-    test(`R4-S1: a discovery whose only entry is unreadable (${label}) is a failure - the games and their coverage are kept`, async () => {
-        const at = Date.parse('2026-09-27T12:00Z');
-        await withEspn(cricketHandlers(), () => fixtures.refreshCricket({ now: at }));
-        await withEspn({ ...cricketHandlers(), scorepanel: { scores } }, () => fixtures.refreshCricket({ now: at + 1000 }));
-        const cricket = legacySnapshot(new Set(['Cricket'])).get('Cricket');
-        assert.equal(cricket.fixtures.length, 1, 'the known match is kept');
-        assert.equal(cricket.coverage.at, at, 'coverage is not renewed');
-        const status = sqlite.getDb().prepare("SELECT last_success_at, last_error FROM sport_fixture_status WHERE league = 'Cricket'").get();
-        assert.equal(status.last_success_at, at);
-        assert.match(status.last_error, /unreadable/);
-    });
-}
-
-test('R4-S1: a discovery with readable and unreadable entries is partial - a series it could not read keeps its games', async () => {
-    const at = Date.parse('2026-09-27T12:00Z');
-    await withEspn(cricketHandlers(), () => fixtures.refreshCricket({ now: at }));
-    // Another series is readable (and empty); the entry that would have been 24377 is not.
-    const handlers = { scorepanel: { scores: [{ leagues: [{ id: 90001, name: 'Other' }] }, { leagues: 'unavailable' }] },
-        'cricket/90001/scoreboard': { events: [] } };
-    await withEspn(handlers, () => fixtures.refreshCricket({ now: at + 1000 }));
-    const cricket = legacySnapshot(new Set(['Cricket'])).get('Cricket');
-    assert.equal(cricket.fixtures.length, 1, 'the unread series keeps its match');
-    assert.equal(cricket.coverage.at, at, 'and the league is not claimed complete');
-    const status = sqlite.getDb().prepare("SELECT last_error FROM sport_fixture_status WHERE league = 'Cricket'").get();
-    assert.match(status.last_error, /^partial: .*unreadable/);
-});
-
-
-test('#195 (D-41): the International cricket groups split ESPN\'s series by class; a fixed or domestic series is neither\'s', async () => {
-    const espn = load('services/sportsFixturesEspn.mts');
-    assert.equal(espn.cricketGroupOf(intl('1', 1).events), 'Cricket');
-    assert.equal(espn.cricketGroupOf(intl('1', 9).events), "Women's Cricket");
-    assert.equal(espn.cricketGroupOf([{ competitions: [{ class: { internationalClassId: '0' } }] }]), null);
-    const at = Date.parse('2026-11-01T02:00Z');
-    const match = (id, home, away) => ({ events: [{ id, date: '2026-11-02T03:00Z', competitions: [{ id, date: '2026-11-02T03:00Z',
-        competitors: [{ team: { displayName: home } }, { team: { displayName: away } }] }] }] });
-    const panel = { scores: [intl('24273', 3), intl('24563', 10), intl('21284', 0), intl('8043', 0)] };
-    await withEspn({ scorepanel: panel, 'cricket/24273/scoreboard': match('1', 'Australia', 'England'),
-        'cricket/24563/scoreboard': match('2', 'Australia Women', 'South Africa Women'), 'cricket/21284/scoreboard': match('3', 'Sydney Thunder Women', 'Brisbane Heat Women') }, async () => {
-        await fixtures.refreshCricket({ now: at });
-        await fixtures.refreshCricket({ now: at, league: "Women's Cricket" });
-    });
-    const snap = legacySnapshot(new Set(['Cricket', "Women's Cricket"]));
-    assert.equal(snap.get('Cricket').fixtures.length, 1, 'the men\'s tour only: not the WBBL (its own league) nor the Shield');
-    assert.equal(snap.get("Women's Cricket").fixtures.length, 1, 'the women\'s tour');
-});
-
-// 0400 (0397 Codex round 1, high): a discovery entry without its class made the refresh replace the group's games.
-test('0400: a series whose class is missing makes the discovery partial: the group keeps its stored games', async () => {
-    const at = Date.parse('2026-11-01T02:00Z');
-    const match = (id) => ({ events: [{ id, date: '2026-11-02T03:00Z', competitions: [{ id, date: '2026-11-02T03:00Z',
-        competitors: [{ team: { displayName: 'Australia' } }, { team: { displayName: 'England' } }] }] }] });
-    await withEspn({ scorepanel: { scores: [intl('24273', 3)] }, 'cricket/24273/scoreboard': match('1') }, () => fixtures.refreshCricket({ now: at }));
-    assert.equal(legacySnapshot(new Set(['Cricket'])).get('Cricket').fixtures.length, 1);
-    await withEspn({ scorepanel: { scores: [{ leagues: [{ id: '24273', name: 'England tour of Australia' }] }] } },
-        () => fixtures.refreshCricket({ now: at + H }));
-    const after = legacySnapshot(new Set(['Cricket'])).get('Cricket');
-    assert.equal(after.fixtures.length, 1, 'kept');
-    assert.equal(after.coverage.at, at, 'coverage not renewed by a partial answer');
+test('#195 (D-41): an International cricket group takes ESPN\'s series by class; a domestic one is neither\'s, no class unknown', () => {
+    assert.equal(espn.cricketGroupOf(intl(1)), 'Cricket');
+    assert.equal(espn.cricketGroupOf(intl(9)), "Women's Cricket");
+    assert.equal(espn.cricketGroupOf(intl(0)), null);
+    assert.equal(espn.cricketGroupOf([{ competitions: [{}] }]), undefined, '0400: no class is not "no group"');
 });
 
 // #213/#223: a roster an older build saved (no team ids, and before 0433 no badges) is read again at once, not a day later
@@ -641,14 +363,13 @@ test('#213/#223: a stored roster without team ids is fetched again on the next r
     sqlite.getDb().prepare('INSERT OR REPLACE INTO sport_fixture_teams (league, data, updated_at) VALUES (?, ?, ?)').run('NFL', JSON.stringify(old), now - H);
     const teams = readFx('teams-nfl');
     for (const e of teams.sports[0].leagues[0].teams) e.team.logos = [{ href: `https://a.espncdn.com/i/teamlogos/nfl/500/${e.team.abbreviation}.png` }];
-    await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': teams }, () => fixtures.refreshLeague('NFL', { now }));
+    await withEspn({ 'football/nfl/teams': teams }, () => fixtures.refreshRoster('NFL', { now }));
     const roster = fixtures.teamsOf('NFL');
     assert.ok(roster.length >= 30);
     assert.ok(roster.every(t => /^\d+$/.test(t.id)), 'each team has its ESPN id');
     assert.ok(roster.every(t => /^https:\/\/a\.espncdn\.com\//.test(t.logo)), 'and its badge');
     // a roster with ids is kept for its day, as before
-    await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': { sports: [{ leagues: [{ teams: [] }] }] } },
-        () => fixtures.refreshLeague('NFL', { now: now + H }));
+    await withEspn({ 'football/nfl/teams': { sports: [{ leagues: [{ teams: [] }] }] } }, () => fixtures.refreshRoster('NFL', { now: now + H }));
     assert.equal(fixtures.teamsOf('NFL').length, roster.length);
 });
 
@@ -704,13 +425,10 @@ test('0964: a guide title whose place is only a sponsor ("Pirelli Grand Prix") i
     assert.equal(classify.samePlace('F1', place('MSC Cruises Barcelona GP'), place('MSC Cruises Barcelona-Catalunya Grand Prix')), true);
 });
 
-test('#282: the schedule read\'s games carry the collector\'s ids, teams with ids and badges, and no state', async () => {
+test('#282: an older build\'s stored games carry the collector\'s ids, teams with ids and badges, and no state', () => {
     const now = Date.parse('2026-09-27T12:00Z');
-    await withEspn({ 'football/nfl/scoreboard': readFx('nfl-20260927'), 'football/nfl/teams': readFx('teams-nfl'),
-        'racing/f1/scoreboard': readFx('f1-scoreboard') }, async () => {
-        await fixtures.refreshLeague('NFL', { now });
-        await fixtures.refreshLeague('F1', { now: Date.parse('2026-09-25T00:00Z') });
-    });
+    storeNfl(now);
+    storeF1(Date.parse('2026-09-25T00:00Z'));
     const db = sqlite.getDb();
     const scores = load('services/sportsScoresEspn.mts');
     const games = fixtures.scheduleGames(db, new Set(['NFL', 'F1']));
@@ -727,9 +445,6 @@ test('#282: the schedule read\'s games carry the collector\'s ids, teams with id
     assert.deepEqual(nfl.competitors.map(c => c.shortName), collected.competitors.map(c => c.shortName));
     assert.ok(games.filter(g => g.league === 'F1').every(g => g.session && g.competitors.length === 0));
     assert.ok(games.every(g => !('snapshot' in g) && !('scores' in g)), 'no state');
-    const store = fixtures.scheduleStore(db, new Set(['NFL']));
-    assert.deepEqual(store.view().selected, new Map());
-    assert.equal(store.view().catalog.length, games.filter(g => g.league === 'NFL').length);
 
     // A row stored before #282 has no path: fine in a league of one path, left out in a league of several.
     const row = db.prepare('SELECT fixture_id, data FROM sport_fixtures WHERE league = ? LIMIT 1').get('NFL');
@@ -748,6 +463,8 @@ test('#282: the schedule read\'s games carry the collector\'s ids, teams with id
 // week's games (byes left out) over the full roster. Fails on 1003: the roster becomes the partial one, renewed for a day.
 test('504 S1: a failed /teams never replaces a full roster with the teams one window names; it is asked again next pass', async () => {
     const db = sqlite.getDb();
+    // the teams the collector's last whole window names (sports_dashboard_coverage)
+    const windowNames = (teams) => load('services/sportsDashboard.mts').store().putCoverage('NFL', { from: now - 36 * H, to: now + 72 * H, at: now, listed: [], teams });
     const full = readFx('teams-nfl');
     const now = Date.parse('2026-12-10T12:00Z');
     db.prepare('DELETE FROM sport_fixture_teams WHERE league = ?').run('NFL');
@@ -757,7 +474,8 @@ test('504 S1: a failed /teams never replaces a full roster with the teams one wi
     const stamp = db.prepare('SELECT updated_at FROM sport_fixture_teams WHERE league = ?').get('NFL').updated_at;
     db.prepare('UPDATE sport_fixture_teams SET updated_at = ? WHERE league = ?').run(now - 2 * 24 * H, 'NFL');
     const week = before.filter(t => t.displayName !== 'Arizona Cardinals').slice(0, 20); // a week's games: no Arizona
-    await withEspn({ 'football/nfl/teams': null }, () => fixtures.refreshRoster('NFL', { now, db, fallback: week }));
+    windowNames(week);
+    await withEspn({ 'football/nfl/teams': null }, () => fixtures.refreshRoster('NFL', { now, db }));
     const after = fixtures.teamsOf('NFL');
     assert.equal(after.length, before.length, 'the full roster stays');
     assert.ok(after.some(t => t.displayName === 'Arizona Cardinals'));
@@ -767,7 +485,8 @@ test('504 S1: a failed /teams never replaces a full roster with the teams one wi
 
     // A team the window names that the stored roster lacks is merged in, never at the others' expense.
     const extra = { id: '999001', displayName: 'Expansion Team', name: 'Expansion', abbreviation: 'EXP', logo: null };
-    await withEspn({ 'football/nfl/teams': null }, () => fixtures.refreshRoster('NFL', { now, db, fallback: [...week, extra] }));
+    windowNames([...week, extra]);
+    await withEspn({ 'football/nfl/teams': null }, () => fixtures.refreshRoster('NFL', { now, db }));
     const merged = fixtures.teamsOf('NFL');
     assert.equal(merged.length, before.length + 1);
     assert.ok(merged.some(t => t.displayName === 'Arizona Cardinals'));

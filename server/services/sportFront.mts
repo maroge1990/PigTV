@@ -456,11 +456,10 @@ async function front({ userId, events, ended = null, now = Date.now(), matches =
     // #195: the International groups in which a followed name is one of the group's nations.
     const groups = sportGroups;
     const nations = prefs.sports.flatMap(s => s.leagues.filter(l => groups.isGroup(l) && groups.followsNation(l, s.teams)));
-    // 0503 (D-54): with the collector off, never the collector's catalogue (frozen when it was on before, with old scores);
-    // badges from the stored ESPN roster only. #282: with ESPN fixtures on, every game of the schedule read is a card drawn
-    // like a future game (scheduleFront); with them off too, the follows and leagues alone, no card. Nothing is fetched.
+    // 0503 (D-54): with ESPN fixtures off (PIGTV_SPORT_FIXTURES=0) the collector is off: never its catalogue (frozen when it
+    // was on before, with old scores); the follows and leagues alone, no card, badges from the stored ESPN roster only.
+    // Nothing is fetched.
     if (!dashboard.collectorEnabled()) {
-        if (sportsFixtures.enabled()) return scheduleFront({ userId, prefs, leagues, nations, timezone, events, now, matches });
         const response: DashboardResponse = { now, timezone, games: [], followMatches: {} };
         return { ...arrange(response, prefs, { logoFor: followLogos(null, { catalogue: false }), competitionLogoFor: leagueLogos(null) }), rails: [] };
     }
@@ -646,37 +645,6 @@ async function withRecordings(games: Card[], { userId = null, now = Date.now() }
         const rules = recordingRules.gameRules();
         for (const g of games) if (!g.recording && rules.get(g.id)?.waiting) g.recordWhenListed = { ruleId: rules.get(g.id)!.id };
     } catch (err) { console.warn('[Sports] recordings on the front page:', (err as Error).message); } // the page without them
-}
-
-/**
- * #282 (Mark, 10 Nov 2026): the front page with the score collector off and ESPN fixtures on. Every game of the schedule
- * read (sportsFixtures.scheduleStore: sport_fixtures, the 30-minute read) in the followed leagues is a card, joined to the
- * guide's channels exactly as the collector's are (buildDashboard on its worker; D-41: a guide listing alone never
- * becomes a card), and drawn like a future game: `status: "scheduled"`, `freshness: "unavailable"`, `observedAt` null,
- * `progress` {}, no `scores`, `situation` or `breakLabel`; `scores: "unavailable"` for the page. A game that has started
- * stays while its own end (else its start plus the sport's typical length, finishEstimate) is ahead or it is on air now.
- * Never reads the collector's tables and never makes a request: the schedule is what the background read last stored.
- * Leagues with their own feed (sportFeeds: AFLW, NRLW, netball, MotoGP, Supercars) and the whole-event ones (tennis,
- * golf, UFC, IndyCar, NASCAR) are not in it, so they have no cards here.
- */
-async function scheduleFront({ userId, prefs, leagues, nations, timezone, events, now, matches = null }: {
-    userId: number; prefs: Prefs; leagues: Set<string>; nations: unknown[]; timezone: string; events: EventsSource; now: number;
-    matches?: Record<string, FollowMatch[]> | null;
-}) {
-    const dashboard = sportsDashboard;
-    const cached = await events();
-    const response = await dashboard.response({ eventsBody: cached.body, options: { now, userId, timezone, nations,
-        league: null, leagues, follow: null, broadLeagues: new Set(), keepFinishedToday: false,
-        teams: sportPagePrefs.view(prefs).teams, spoilerFree: prefs.spoilerFree, channelTimes: true,
-        upcomingHours: 72, endedEvents: [], guideCards: false, schedule: true } }) as DashboardResponse;
-    response.games = response.games
-        .filter(g => g.start > now || finishEstimate(g) > now || g.broadcastStatus === 'on-tv')
-        .map(({ scores, situation, breakLabel, overrun, ...g }) => ({ ...g, status: 'scheduled', freshness: 'unavailable',
-            observedAt: null, progress: {} }))
-        .sort(byStart);
-    await withRecordings(response.games, { userId, now });
-    if (matches) Object.assign(matches, response.followMatches || {});
-    return { ...arrange(response, prefs, { logoFor: followLogos(null, { catalogue: false }), competitionLogoFor: leagueLogos(null) }), scores: 'unavailable' };
 }
 
 /**

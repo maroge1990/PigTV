@@ -84,7 +84,7 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
             sportsEvents: true,
             // 1161: GET /api/sports/dashboard (C-O, opt-in) is retired, so this is false for the older builds that read it.
             sportsDashboard: false,
-            // 0381 (D-39): GET /api/sports/front, whenever the score collector runs (on by default).
+            // 0381 (D-39): GET /api/sports/front, whenever the score collector runs (unless ESPN fixtures are off).
             sportFront: lazyRequire('../services/sportsDashboard').collectorEnabled(),
             // #21 (C-Z): GET /api/sports/front/banners, a banner per follow for the Sport front page (answers either way).
             sportFrontBanners: true,

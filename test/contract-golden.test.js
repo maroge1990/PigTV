@@ -22,7 +22,6 @@ fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'pac
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.env.JWT_SECRET = 'test-only-golden-signing-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
-delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 delete process.env.PIGTV_BUILD; delete process.env.PIGTV_COMMIT; delete process.env.PIGTV_BUILT_AT;
 // The whole run starts on a fixed clock (#377): the fake provider's guide is made relative to the time it is asked for

@@ -72,8 +72,8 @@ function withEndView(rows) {
 /**
  * 1.3.1 (C-M, additive): each row's `teams`, the two sides of the game it records (`gameId`) in the card's order, each
  * `{ name, logo }` with the badge through the logo cache (null without one); null for a row with no game, or a game the
- * server never held two sides for. From what the server holds now (the score catalogue, else the fixture schedule read,
- * #282; the other way round with the collector off), a badge it lacks kept from the saved copy, then from the other source; else the saved copy (`sport_game_teams`: the
+ * server never held two sides for. From what the server holds now (the score catalogue, else a game an
+ * older build's fixture refresh stored, #282), a badge it lacks kept from the saved copy, then from the other source; else the saved copy (`sport_game_teams`: the
  * catalogue prunes a game 8 days on, a recording outlives it). Codex 1.3.1 round 1: a copy is saved only when it changed,
  * every change in one transaction, and a failed save still answers with the sides found. Never throws.
  * #448 (3.15.0, C-M additive): a side also carries `color` / `alternateColor` (six hex, as C-R `competitors[]`) when known,
@@ -136,7 +136,7 @@ function withTeams(rows) {
         const fromFixtures = () => {
             const unheld = wanting();
             if (!unheld.length) return;
-            // #282: the schedule read's games, projected as the front page's cards are (the same ids and sides)
+            // #282: the games an older build's fixture refresh stored, as catalogue games (the same ids and sides)
             const tails = unheld.map(id => id.slice(id.lastIndexOf(':') + 1));
             const leagues = read(`SELECT DISTINCT league FROM sport_fixtures WHERE fixture_id IN (${marks(tails)})`, tails).map(r => r.league);
             if (leagues.length) {
@@ -146,11 +146,8 @@ function withTeams(rows) {
                 } catch (e) { /* no fixtures: as none */ }
             }
         };
-        // The front page's own precedence (sportFront.front): with the collector off its catalogue is frozen, so the
-        // schedule read is the current one
-        let frozen = false;
-        try { frozen = !require('./sportsDashboard').collectorEnabled() && require('./sportsFixtures').enabled(); } catch (e) { frozen = false; }
-        for (const source of frozen ? [fromFixtures, fromCatalogue] : [fromCatalogue, fromFixtures]) source();
+        fromCatalogue();
+        fromFixtures();
         // #448: a game no source was read for (its sides held already) still wants its league
         const leagueless = ids.filter(id => !leagueNow.has(id) && !meta.get(id)?.league);
         if (leagueless.length) {

@@ -1184,7 +1184,7 @@ function overrunning(built: Built, minute: number, delay: number | null | undefi
             return minute - seen!.observedAt <= delay * 1000 + allowance;
         }).map(g => g.id));
         if (!ongoing.size) return out;
-        const joined = dashboard.matchBroadcasts(games, [...ended, ...current]);
+        const joined = dashboard.matchForPages(games, [...ended, ...current]);
         const end = overrunEnd(minute, true, minute);
         for (const id of ongoing) {
             const airings = joined.get(id) || [];

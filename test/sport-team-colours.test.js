@@ -47,28 +47,24 @@ test('#421: a stored side colour that is not six hex digits never reaches a card
     assert.ok(!('color' in card.competitors[1]), 'upper case is not what the feed stores');
 });
 
-// Codex R1 (medium): with the score collector off, /front serves ESPN cards from the schedule read (scheduleStore), whose
-// records come through sportsFixturesEspn.teamFields, which dropped the colours. Fails before the fix: no colours there.
-test('#421 Codex R1: the schedule-only cards (collector off) keep ESPN team colours too', () => {
-    const espnFixtures = require('../server/services/sportsFixturesEspn.mts');
+// Codex R1 (medium): the records an older build stored (sport_fixtures) came through sportsFixturesEspn.teamFields, which
+// dropped the colours; a recording's sides still read them (recordingRows). Fails before the fix: no colours there.
+test('#421 Codex R1: a stored fixture game (sport_fixtures) keeps ESPN team colours too', () => {
     const fixtures = require('../server/services/sportsFixtures.mts');
     const p = structuredClone(sample('NFL-final'));
     const [a, b] = p.events[0].competitions[0].competitors;
     a.team.color = '97233F'; a.team.alternateColor = '#000000'; delete b.team.color; delete b.team.alternateColor;
-    const [rec] = espnFixtures.recordsFromScoreboard(p);
+    const [rec] = require('./helpers/oldFixtureStore').oldRecords(p, 'football/nfl');
     assert.equal(rec.teams[0].color, '97233f');
     assert.equal(rec.teams[0].alternateColor, '000000');
     assert.ok(!('color' in rec.teams[1]));
     const db = new Database(':memory:'); databases.push(db);
     db.exec('CREATE TABLE sport_fixtures (league TEXT, fixture_id TEXT, start INTEGER, data TEXT)');
     db.prepare('INSERT INTO sport_fixtures (league, fixture_id, start, data) VALUES (?, ?, ?, ?)')
-        .run('NFL', rec.id, rec.start, JSON.stringify({ ...rec, source: 'football/nfl' }));
+        .run('NFL', rec.id, rec.start, JSON.stringify(rec));
     const [g] = fixtures.scheduleGames(db, new Set(['NFL']));
     assert.ok(g, 'the schedule game');
     assert.equal(g.competitors[0].color, '97233f');
     assert.equal(g.competitors[0].alternateColor, '000000');
     assert.ok(!('color' in g.competitors[1]));
-    const card = dashboard.buildDashboard(fixtures.scheduleStore(db, new Set(['NFL'])), { now: rec.start - H, userId: '1', events: [] })
-        .games.find(x => x.id === g.id);
-    assert.equal(card?.competitors[0].color, '97233f', 'and on the card');
 });

@@ -31,14 +31,13 @@ before(async()=>{
 after(async()=>{dashboard.stop();load('services/sportsEvents.mts').shutdown();if(server?.listening) await new Promise(r=>server.close(r));load('db/sqlite').getDb().close();fs.rmSync(sandbox,{recursive:true,force:true});});
 async function request(url,token=one,body){const r=await fetch(base+url,{method:body?'PUT':'GET',headers:{...(token?{authorization:`Bearer ${token}`} : {}),'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,cache:r.headers.get('cache-control'),text:await r.text()};}
 
-test('preferences authenticate and are open while the collector runs; with PIGTV_SPORTS_DASHBOARD=0 no collector starts',async()=>{
+test('preferences authenticate and are open while the collector runs; with PIGTV_SPORT_FIXTURES=0 no collector starts',async()=>{
     // 0381 (D-39): the collector runs by default (the front page). 1161: the legacy /dashboard route is retired.
-    delete process.env.PIGTV_SPORTS_DASHBOARD;
     assert.equal(dashboard.collectorEnabled(),true);
     // 0446: the front page applies the score delay, so its preferences are open whenever the collector runs.
     assert.equal((await request('/api/sports/preferences')).status,200);
     assert.equal((await request('/api/sports/preferences',null)).status,401);
-    process.env.PIGTV_SPORTS_DASHBOARD='0';
+    process.env.PIGTV_SPORT_FIXTURES='0';
     // Count every kind of work start() or a request could begin: score fetches, the 30 s timer and the worker.
     const espn=load('services/sportsScoresEspn.mts'),worker=load('services/sportsDashboardResponse.mts');
     const original={fetchJson:espn.stubs.fetchJson,response:worker.stubs.response,setInterval:global.setInterval},work=[];
@@ -50,10 +49,9 @@ test('preferences authenticate and are open while the collector runs; with PIGTV
         assert.equal((await request('/api/sports/preferences')).status,404);
         await new Promise(setImmediate);
         assert.deepEqual(work,[]);
-    } finally { dashboard.stop();Object.assign(espn.stubs, {fetchJson:original.fetchJson});worker.stubs.response =original.response;global.setInterval=original.setInterval; }
+    } finally { delete process.env.PIGTV_SPORT_FIXTURES;dashboard.stop();Object.assign(espn.stubs, {fetchJson:original.fetchJson});worker.stubs.response =original.response;global.setInterval=original.setInterval; }
 });
 test('two devices for one account share preferences; other accounts cannot read/write them',async()=>{
-    delete process.env.PIGTV_SPORTS_DASHBOARD;
     const a=await request('/api/sports/preferences');assert.equal(a.status,200);assert.match(a.cache,/private.*no-store/);
     const revision=JSON.parse(a.text).revision;
     assert.equal((await request('/api/sports/preferences',one,{avoidSpoilers:true,revision})).status,200);
@@ -70,7 +68,6 @@ test('two devices for one account share preferences; other accounts cannot read/
 });
 test('the front page projects scores for the authenticated preference, on its worker, and never a provider secret',async()=>{
     // 1161: was the legacy /dashboard's test; the same projection (sportsDashboardResponse) serves the front page.
-    delete process.env.PIGTV_SPORTS_DASHBOARD;
     assert.equal((await request('/api/sports/follows',one,{spoilerFree:true})).status,200); // the front page's Hide scores (C-R)
     const hidden=await request('/api/sports/front');assert.equal(hidden.status,200,hidden.text);assert.match(hidden.cache,/private.*no-store/);
     assert.doesNotMatch(hidden.text,/must-not-project/);
@@ -82,13 +79,11 @@ test('the front page projects scores for the authenticated preference, on its wo
     const shown=JSON.parse((await request('/api/sports/front',two)).text).games.find(g=>g.id==='espn:football/nfl:1');
     assert.deepEqual(shown?.scores,['17','14']);
 });
-test('preferences stay open with PIGTV_SPORTS_DASHBOARD=1 and fixtures off: the name searches still apply the saved delay',async()=>{
+test('D-87: PIGTV_SPORTS_DASHBOARD=1 no longer opens the preferences with fixtures off',async()=>{
     process.env.PIGTV_SPORTS_DASHBOARD='1';process.env.PIGTV_SPORT_FIXTURES='0';
     try {
         assert.equal(dashboard.collectorEnabled(),false);
-        const r=await request('/api/sports/preferences');assert.equal(r.status,200);
-        const {revision}=JSON.parse(r.text);
-        assert.equal((await request('/api/sports/preferences',one,{scoreDelaySeconds:120,revision})).status,200);
+        assert.equal((await request('/api/sports/preferences')).status,404);
         assert.equal((await request('/api/sports/dashboard')).status,404,'the dashboard itself stays retired');
     } finally { delete process.env.PIGTV_SPORTS_DASHBOARD;delete process.env.PIGTV_SPORT_FIXTURES; }
 });

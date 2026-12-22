@@ -116,13 +116,14 @@ const ch = (id, start, end) => ({ sourceId: 1, id, name: `C${id}`, start, end })
 
 test('F1 page: a live session\'s ended airing is extended; a done session\'s ended airing is not listed', () => {
     const at = NOW - 2 * H;
+    const grandPrix = 'Mexico City Grand Prix'; // the join compares the weekend's place
     const session = (status) => [{ id: 'race', name: 'Race', start: at, end: at + 2 * H, status }];
     const events = [{ league: 'F1', kind: 'event', title: 'Mexico City Grand Prix', start: at - 30 * MIN, end: NOW - 15 * MIN,
         channels: [ch('a', at - 30 * MIN, NOW - 15 * MIN)] }];
-    const got = f1.channelsForSessions(session('live'), events, { now: NOW, observedAt: NOW - MIN });
+    const got = f1.channelsForSessions(session('live'), events, { now: NOW, observedAt: NOW - MIN, grandPrix });
     assert.deepEqual(got.get('race').map(c => [c.id, c.start, c.end, c.overrun]), [['a', at - 30 * MIN, NOW + 10 * MIN, true]]);
-    assert.equal(f1.channelsForSessions(session('done'), events, { now: NOW, observedAt: NOW - MIN }).get('race'), undefined);
-    assert.equal(f1.channelsForSessions(session('live'), events, { now: NOW, observedAt: NOW - 16 * MIN }).get('race'), undefined,
+    assert.equal(f1.channelsForSessions(session('done'), events, { now: NOW, observedAt: NOW - MIN, grandPrix }).get('race'), undefined);
+    assert.equal(f1.channelsForSessions(session('live'), events, { now: NOW, observedAt: NOW - 16 * MIN, grandPrix }).get('race'), undefined,
         'a live status from an answer over 15 min old does not extend');
 });
 
@@ -138,7 +139,8 @@ test('NFL page: a live game\'s ended airing is extended; a finished game\'s is n
 });
 
 test('Cricket page: a day in play past its slot keeps its channel; stumps (not in play) does not', () => {
-    const airing = (inPlay) => [{ id: 'm1', start: NOW - 8 * H, end: NOW + H, teams: ['Australia', 'India'], inPlay }];
+    const airing = (inPlay) => [{ id: 'm1', start: NOW - 8 * H, end: NOW + H, teams: ['Australia', 'India'], inPlay,
+        league: 'Cricket', format: 'test', matchStart: NOW - 7 * H, aliases: [['Australia', 'AUS'], ['India', 'IND']] }]; // what the join reads of the match
     const events = [{ league: 'Cricket', kind: 'event', title: 'Cricket: Australia v India', aliases: [], start: NOW - 7 * H, end: NOW - 40 * MIN,
         channels: [ch('fox', NOW - 7 * H, NOW - 40 * MIN)] }];
     const got = cricket.channelsForMatches(airing(true), events, { now: NOW, observedAt: NOW - MIN });

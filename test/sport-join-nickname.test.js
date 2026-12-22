@@ -1,7 +1,8 @@
 // #296: the shared game↔guide join (sportsDashboard.matchBroadcasts, used by the Sport front page, the League pages, the
 // recording rules and a recording's game link) found no channel for a game whose guide title is only in another language
-// ("Packers de Green Bay c. Bears de Chicago", as RDS lists a game), where the NFL page's own matcher (sportPageNFL
-// .channelsForGames, unchanged) does. The shared join now also accepts a title naming both teams by a nickname of theirs.
+// ("Packers de Green Bay c. Bears de Chicago", as RDS lists a game), where the NFL page's own matcher did. The shared join
+// now also accepts a title naming both teams by a nickname of theirs. Since Mark's decision of 22 Dec (both teams named, on
+// every page) the NFL page (sportPageNFL.channelsForGames) uses the shared join, so the two columns here are the same.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -56,7 +57,7 @@ function compare(form, window) {
     return [shared, page, wrong];
 }
 
-test('#296: the fixture comparison of the shared join and the NFL page\'s matcher, each difference named', () => {
+test('#296: the fixture comparison of the shared join and the NFL page: the same on every title form', () => {
     assert.equal(pairs.length, 28);
     assert.ok(pairs.every(p => p.game), 'every page game is in the catalogue');
     // [shared join, NFL page, airings joined to another game]. Before #296 the shared join found French 0, French RDS
@@ -64,10 +65,9 @@ test('#296: the fixture comparison of the shared join and the NFL page\'s matche
     const expected = {
         nickname: [28, 28, 0], full: [28, 28, 0], 'NFL: full vs': [28, 28, 0], 'NFL Football - full': [28, 28, 0],
         'home first': [28, 28, 0], 'show prefix': [28, 28, 0], 'NFL Live: full': [28, 28, 0],
-        // the differences that stay: abbreviations the shared join only (not "SF @ ATL": "SF" reads as a semi-final);
-        // city-only titles, in any language, and one team alone the NFL page only (not Los Angeles or New York, #183;
-        // its one-team rule)
-        abbreviation: [27, 0, 0], 'city only': [0, 27, 0], 'Spanish, cities': [0, 27, 0], 'one team': [0, 28, 0],
+        // abbreviations join (not "SF @ ATL": "SF" reads as a semi-final); city-only titles, in any language, and one team
+        // alone do not (the NFL page's own matcher was the other way round: 0, 27, 27 and 28)
+        abbreviation: [27, 27, 0], 'city only': [0, 0, 0], 'Spanish, cities': [0, 0, 0], 'one team': [0, 0, 0],
         // #296: names in another language, the nicknames kept
         French: [28, 28, 0], 'French, RDS prefix': [28, 28, 0], 'French sentence': [28, 28, 0], 'dash between': [28, 28, 0]
     };
@@ -75,9 +75,9 @@ test('#296: the fixture comparison of the shared join and the NFL page\'s matche
     assert.deepEqual(got, expected);
 });
 
-test('#296: the timing differences that stay: the NFL page\'s 2-hour early coverage, the shared join\'s 75-minute late start', () => {
-    assert.deepEqual(compare(FORMS.French, { from: -120, to: 120 }), [0, 28, 0], 'coverage from 2 h before kick-off: the NFL page only');
-    assert.deepEqual(compare(FORMS.French, { from: 75, to: 240 }), [28, 0, 0], 'an airing from 75 min after kick-off: the shared join only');
+test('#296: the same times on both: no coverage from 2 hours before kick-off, a start 75 minutes late joins', () => {
+    assert.deepEqual(compare(FORMS.French, { from: -120, to: 120 }), [0, 0, 0], 'coverage from 2 h before kick-off (the NFL page\'s own matcher took it)');
+    assert.deepEqual(compare(FORMS.French, { from: 75, to: 240 }), [28, 28, 0], 'an airing from 75 min after kick-off');
 });
 
 const french = (g) => FORMS.French(teams.get(g.away.abbr), teams.get(g.home.abbr));

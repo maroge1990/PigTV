@@ -868,12 +868,31 @@ const placeWords = (location: string[]) => location.map(w => foldText(w));
 // GP" names no place, "MSC Cruises Barcelona GP" Barcelona
 const SPONSOR_RE = / (?:\S+ (?:airways|airlines|air)|saudi aramco|aramco|msc cruises|heineken|crypto com|lenovo|pirelli|moet chandon|aws|tag heuer|stc) /g;
 const unsponsored = (words: string[]) => ` ${words.join(' ')} `.replace(SPONSOR_RE, '  ').replace(SPONSOR_RE, '  ').split(' ').filter(Boolean);
-function placeGroups(words: string[]): Set<number> {
+function placeGroups(words: string[], places: string[][] = F1_PLACES): Set<number> {
     const said = ` ${words.join(' ')} `;
-    return new Set(F1_PLACES.flatMap((names, i) => names.some(n => said.includes(` ${n} `)) ? [i] : []));
+    return new Set(places.flatMap((names, i) => names.some(n => said.includes(` ${n} `)) ? [i] : []));
 }
 /** #377: an F1 location as samePlace compares it: folded, sponsors dropped ("qatar airways" alone is no place). */
 const f1PlaceWords = (location: string[]) => unsponsored(placeWords(location));
+// The F1 page's refusals only, never a join: places F1_PLACES leaves out (two races in a country, or a new venue)
+const F1_PAGE_PLACES = [...F1_PLACES, ['miami'], ['spain', 'spanish grand prix', 'spanish gp', 'espana', 'madrid', 'madring'],
+    ['barcelona', 'catalunya', 'catalonia'], ['emilia romagna', 'imola'], ['portugal', 'portuguese', 'portimao']];
+// the groups that are a country with a second race ("united states" is also Austin's own name)
+const F1_SHARED = ['united states', 'italy', 'spain'].map(name => F1_PAGE_PLACES.findIndex(g => g.includes(name)));
+/**
+ * The F1 page: `title` names a Grand Prix place that is not the weekend's (`grandPrix`): a known place, or another race
+ * of the season's calendar (`season`, its titles). One naming no place is not another's.
+ */
+function f1OtherPlace(grandPrix: string | null | undefined, title: unknown, season: readonly string[] = []): boolean {
+    if (!grandPrix) return false;
+    const groups = (text: unknown) => placeGroups(f1PlaceWords(normText(text).split(' ')), F1_PAGE_PLACES);
+    const ours = groups(grandPrix), said = groups(title);
+    // a venue decides over the country it shares with another race ("United States Miami GP" is Miami's)
+    if (said.size > 1) for (const i of F1_SHARED) said.delete(i);
+    if (said.size) return ![...said].some(g => ours.has(g));
+    const at = (text: unknown) => parseTitle(text).location, location = at(title);
+    return !placeJoin('F1', at(grandPrix), location) && season.some(race => placeJoin('F1', at(race), location));
+}
 /**
  * #377 (Codex round 11): THE session join's place test (sportsDashboard.sameGame, and the F1 season guard through
  * sportsDashboard.placeJoinTitles): both sides name a place once cleaned (F1: sponsors dropped), and samePlace joins them.
@@ -1201,5 +1220,5 @@ export {
     parseSide, parseDates, teamMatch, pairMatch, clubNameMatch, classifyKind, channelTokens, loopedProgrammes,
     mergeAirings, cleanTitle, WOMENS_LEAGUES, FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock,
     resolveLive, sessionMatch, locationMatch, fixtureVerdict, espnWhen, fixtureAt, foldText, samePlace,
-    f1PlaceWords, placeJoin, replayOrHighlights
+    f1PlaceWords, placeJoin, f1OtherPlace, replayOrHighlights
 };
