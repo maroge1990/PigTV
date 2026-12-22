@@ -5,7 +5,7 @@ sys.dont_write_bytecode=True; R='/tmp/sp3'
 sp=importlib.util.spec_from_file_location('t',R+'/Tools/test-impact.py'); T=importlib.util.module_from_spec(sp); sp.loader.exec_module(T)
 g=lambda *a:subprocess.run(['git','-C','/tmp/swift',*a],capture_output=True,text=True).stdout
 table,pr=T.load_areas(T.DEFAULT_AREAS); assert table,pr
-M=T.load_map(T.DEFAULT_MAP); U=T.ui_suites(); EX=T.plan_skipped_suites(U); _n=T.area_name(table,T.area_users(T.package_sources(),table['uses']))
+M=T.load_map(T.DEFAULT_MAP); U=T.ui_suites(); EX=T.plan_skipped_suites(U); _n=T.area_name(table,T.area_users(T.package_sources(),table['uses'],table['shared']))
 name=lambda x:(lambda k:[k] if isinstance(k,str) else k)(_n(x))
 item={}
 for p in glob.glob(R+'/PigKit/Sources/*/*.swift'):

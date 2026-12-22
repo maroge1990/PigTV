@@ -52,7 +52,7 @@ def choose(root):
     table, problem = ti.load_areas(os.path.join(root, "Tools", "test-areas.json"))
     assert table, problem
     suites = ti.ui_suites(root); excluded = ti.plan_skipped_suites(suites, root=root)
-    name_of = ti.area_name(table, ti.area_users(ti.package_sources(), table["uses"]))
+    name_of = ti.area_name(table, ti.area_users(ti.package_sources(), table["uses"], table["shared"]))
     bad = 0
     for name, kind, f, old, new, ui, unit in FAULTS:
         n = text(root, f).count(old)
