@@ -42,6 +42,15 @@ test('every script and stylesheet is linked once, and every link has its file', 
     assert.deepEqual(files.filter(f => !own.includes(f)), [], 'a file no page loads');
 });
 
+// 4.3.1 to 4.3.7 had pages/sport/PageView.js, which EasyPrivacy's general rule `/pageview.js` blocks: PigTV never started in a browser
+// with a blocker on. These are the words such lists stop in a file's own name, wherever the site is.
+test('no script has a name that ad and tracking blockers stop', () => {
+    const blocked = /^(pageviews?|trackpageview|track(er|ing)?|analytics|stats?|metrics|beacon|telemetry|ads?|adverts?|banners?|fingerprint)\.js$/i;
+    for (const page of ['index.html', 'login.html']) {
+        assert.deepEqual(scripts(page).filter(f => blocked.test(path.basename(f))), [], page);
+    }
+});
+
 test('no part defines a method or name that its main file or another part already has', () => {
     const { loadUi } = require('./helpers/webUi');
     const { createDocument } = require('./helpers/fakeDom');
