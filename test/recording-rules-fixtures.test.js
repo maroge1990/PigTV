@@ -442,6 +442,25 @@ test('a moved game whose new time the guide lists at the last moment: its bookin
     assert.deepEqual(booked(r.id).map(s => [s.id, s.program_start]), [[first.id, T + 5 * H]]);
 });
 
+// Codex on 4.4.0, round 3 (M3)
+test('a booking an older build made is held too when its game has moved; before a rollback the held ones are cancelled', async () => {
+    const d = sqlite.getDb(), hold = async () => { forget(); d.prepare('DELETE FROM sport_games').run();
+        fixture(AFL, T, 'Collingwood', 'Carlton');
+        const r = every(); events = [listing('AFL: Collingwood v Carlton', T)];
+        await rules.evaluate({ now: NOW });
+        return r; };
+    const r = await hold();
+    d.prepare('DELETE FROM schedule_fixture').run(); // as the older build leaves it
+    fixture(AFL, T + 48 * H, 'Collingwood', 'Carlton');
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.equal(rules.offBooking(booked(r.id)[0]), 'moved');
+    assert.equal(rules.settleForRollback(), 1);
+    assert.deepEqual(booked(r.id), []);
+    const still = await hold();
+    assert.equal(rules.settleForRollback(), 0, 'one whose game is on stays');
+    assert.equal(booked(still.id).length, 1);
+});
+
 // Codex on 4.4.0, round 3 (H10)
 test('a rule whose guide could not be read is tried again within a minute, not at the next quarter of an hour', async () => {
     fixture(AFL, T, 'Collingwood', 'Carlton');

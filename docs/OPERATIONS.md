@@ -40,6 +40,9 @@ Back on 3.8.0 or later, press Record on each again. On the older server, Record 
 (the catalogue holds it, a week or so ahead).
 Rolling back below server 3.16.2: the older build deletes a postponed game's rule 36 h after its old date and does not record it
 if it is played meanwhile. Nothing to do first: the rule comes back by itself once 3.16.2 or later runs again (table `postponed_rules`).
+Rolling back below server 4.4.0: first run `docker exec PigTV node scripts/settle-moved-games.js`. It cancels the recordings
+that wait for a moved game's new time, which the older build would record at the old one. Each is booked again once the guide
+lists the new time.
 
 **Stream renewal (D-81):** on by default since 0924. To turn it off without a rollback: Settings → Playback → Stream
 recovery → untick "Renew timeline after a reconnect" (applies to new plays; plays then recover as at 0903). On an upgrade it goes by the stored value only: a stored off

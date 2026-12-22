@@ -164,6 +164,7 @@ function cancelOffGame(rule: Rule): void {
  */
 function checkOffGames(now = Date.now()): number {
     restorePostponed();
+    noteOlder();
     for (const rule of db().prepare<[], Rule>("SELECT * FROM recording_rules WHERE enabled = 1 AND kind IN ('game', 'team', 'sport')").all()) {
         if (rule.kind === 'game') notePostponed(rule, now);
         releasePostponed(rule, now);
@@ -171,6 +172,13 @@ function checkOffGames(now = Date.now()): number {
     return pendingMade().filter(s => calledOff(s.game) && engine.cancelOffBooking(s.id, s.rule_id)).length + settleMoved(now);
 }
 
+/**
+ * Codex on 4.4.0 (round 3): a game's booking made before bookings kept the start they were made from (an older build, here
+ * or after a rollback): it was made within the join's reach of that start, so its own time stands for it.
+ */
+const noteOlder = (): void => { db().prepare(`INSERT OR IGNORE INTO schedule_fixture (schedule_id, game_id, start)
+    SELECT s.id, s.sport_game_id, s.program_start FROM scheduled_recordings s JOIN schedule_rule_made m ON m.schedule_id = s.id AND m.rule_id = s.rule_id
+    WHERE s.sport_game_id IS NOT NULL AND s.status IN ('scheduled', 'waiting') AND s.id NOT IN (SELECT schedule_id FROM schedule_fixture)`).run(); };
 /** A booking a rule made: its official game, and the start that game had when it was last booked from (null: not known). */
 interface MadeBooking { id: number; rule_id: number; game: string; booked: number | null; program_start: number; program_end: number; pre_buffer_min: number }
 const MADE = `SELECT s.id, s.rule_id, COALESCE(f.game_id, s.sport_game_id) AS game, f.start AS booked, s.program_start, s.program_end, s.pre_buffer_min FROM scheduled_recordings s
@@ -229,6 +237,11 @@ function settleMoved(now: number): number {
     }
     return cancelled;
 }
+/**
+ * Before a rollback to a build that does not know a game can move (scripts/settle-moved-games.js): it would record every
+ * booking held here at the old time, so they are cancelled now. Each game is booked afresh once its new time is listed. -> how many
+ */
+const settleForRollback = (): number => pendingMade().filter(s => movedAway(s) && engine.cancelOffBooking(s.id, s.rule_id)).length;
 /** When the recorder starts it (recordingsDb.findDueToStart). */
 const dueAt = (s: MadeBooking): number => s.program_start - s.pre_buffer_min * 60e3;
 const noteFixture = (scheduleId: number, c: AiringCandidate): void => {
@@ -1209,7 +1222,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
     running = (async () => {
         const made: Made[] = [];
         let rules: Rule[] = [], failed = false;
-        try { restorePostponed(); } catch (e) { /* no table (a partial test db) */ }
+        try { restorePostponed(); noteOlder(); } catch (e) { /* no table (a partial test db) */ }
         try { rules = db().prepare<[], Rule>('SELECT * FROM recording_rules WHERE enabled = 1 ORDER BY id').all(); } catch (e) { return made; }
         // #234: a game rule is spent once its game is long over (or gone from the catalogue a week on): removed, its
         // recording kept (nothing pending is left by then). 1.4.3 item 19: a rule made from the team schedule, weeks
@@ -1410,6 +1423,6 @@ try {
 export const _pairGames = (rule: Rule, c: AiringCandidate[]): Promise<Pairing> => pairGames(rule, c, priorHits());
 export const _pairEvents = (c: AiringCandidate[], now: number): Pairing => pairEvents(c, now);
 export {
-    followsStopped, checkOffGames, offBooking, teamMatcher, sharedIds, list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf,
+    followsStopped, checkOffGames, offBooking, settleForRollback, teamMatcher, sharedIds, list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf,
     create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, recordingLeagues, minutes, KINDS, NEAR_MS
 };
