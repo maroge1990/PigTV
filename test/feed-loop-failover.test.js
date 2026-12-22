@@ -454,3 +454,28 @@ test('when a looping feed that played on stops repeating, Status no longer says 
         feed.leave();
     } finally { out.restore(); }
 });
+
+// #485: a standby that took over is the viewer's stream, so a clip repeating on it is judged for that viewer too.
+test('a repeating clip on a promoted standby is judged for the viewer, whose own connection the provider\'s other feed may take', { skip }, async () => {
+    gate = new Promise(r => { releaseGate = r; }); // the first feed never gets to its loop
+    const usual = routing.plan;
+    const out = captureLog();
+    try {
+        const { session: front, settings } = await startPlay(candA);
+        const followed = relay.adopt(front, { sourceId: A.id, channelId: 'pos_504', capabilities: { segmentedDelivery: true }, settings, ffprobePath: FFPROBE,
+            owner: 'device:tv', channelName: 'FOX Footy', primaryKey: 'fox-footy', candidate: candA });
+        followed.standbyAt = 0;
+        await until(() => followed.standbyReady(), 'the standby is ready');
+        front.emit('lost', { how: 'exit', providerReason: true });
+        await until(() => followed.active.candidate.providerId === B.id, 'the standby took over');
+        const feed = followed.active.session.feed.ingest;
+        // The only other feed is that same provider's: just the viewer's own stream stands in its way.
+        const sibling = { ...candB, via: 'sibling', url: `${base}/live2.ts`, channelKey: '505' };
+        replaceExport(routing, 'plan', async () => ({ candidates: [candB, sibling], primaryKey: 'fox-footy', channelName: 'FOX Footy' }));
+        followed.standbyOn = false;
+        await until(() => !transcodeSession.peekSession(front.id), 'the first leg is gone');
+        feed.onLoop({ periodSec: 24, runSec: 60, keyframes: 12, audio: 'same' });
+        await until(() => !feed.loopDeciding, 'decided');
+        assert.equal(feed.closed, true, 'the feed ended: the provider\'s other feed can take over');
+    } finally { out.restore(); releaseGate(); replaceExport(routing, 'plan', usual); }
+});

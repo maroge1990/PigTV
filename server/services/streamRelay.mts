@@ -916,6 +916,8 @@ class Relay {
         s.session.options.standby = false;
         s.session.options.relayTimeline = this.renewalEnabled();
         s.session.options.owner = this.ctx.owner;
+        // #485: the shared feed judges a repeating clip for its viewers, so it is told this reader is one now.
+        if (s.session.feed) s.session.feed.info = { purpose: 'viewer', owner: this.ctx.owner };
         s.session.touch();
         s.lastSeq = s.tail[0]!.seq - 1;
         if (s.targetDuration) this.targetDuration = Math.max(this.targetDuration, s.targetDuration);
