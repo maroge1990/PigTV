@@ -48,7 +48,7 @@ const TINY_FS_BYTES = 1 * GB;
  *   'not-writable'  dir exists but a probe file could not be written and removed
  *   'tiny'          the filesystem's total size is under 1 GB (almost certainly
  *                   an unmounted network share or a Docker tmpfs stand-in)
- *   'low-space'     free space is below `minFreeGB`
+ *   'low-space'     free space is below `minFreeGB`, or there was none for the probe file
  *   null            ok is true
  *
  * Never throws: every failure becomes a problem in the result, because this is
@@ -73,23 +73,34 @@ function checkRecordingsFolder(dir: string | null | undefined, minFreeGB = 10): 
         // checks that need it rather than treating that as failure.
     }
 
+    const probe = path.join(dir, `.pigtv-write-test-${process.pid}-${Date.now()}`);
+    let full = false;
     try {
-        const probe = path.join(dir, `.pigtv-write-test-${process.pid}-${Date.now()}`);
         fs.writeFileSync(probe, 'pigtv');
         fs.unlinkSync(probe);
     } catch (e) {
-        return { ok: false, problem: 'not-writable', freeBytes, totalBytes };
+        try { fs.unlinkSync(probe); } catch (gone) { /* never made */ }
+        full = isDiskFull(e);
+        if (!full) return { ok: false, problem: 'not-writable', freeBytes, totalBytes };
     }
 
     if (totalBytes !== null && totalBytes < TINY_FS_BYTES) {
         return { ok: false, problem: 'tiny', freeBytes, totalBytes };
     }
 
-    if (freeBytes !== null && minFreeGB > 0 && freeBytes < minFreeGB * GB) {
+    if (full || (freeBytes !== null && minFreeGB > 0 && freeBytes < minFreeGB * GB)) {
         return { ok: false, problem: 'low-space', freeBytes, totalBytes };
     }
 
     return { ok: true, problem: null, freeBytes, totalBytes };
+}
+
+const isDiskFull = (err: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes((err as NodeJS.ErrnoException)?.code || '');
+async function writeTest(dir: string, share: FolderIo): Promise<'ok' | 'full' | 'refused'> {
+    try { return (await share.writeProbe(dir)) ? 'ok' : 'refused'; } catch (e) {
+        if (isDiskFull(e)) return 'full';
+        throw e;
+    }
 }
 
 /**
@@ -107,9 +118,10 @@ async function checkRecordingsFolderAsync(dir: string | null | undefined, minFre
         } catch (e) {
             if ((e as ShareError).code === 'SHARE_UNRESPONSIVE') throw e;
         }
-        if (!(await share.writeProbe(dir))) return { ok: false, problem: 'not-writable', freeBytes, totalBytes };
+        const written = await writeTest(dir, share);
+        if (written === 'refused') return { ok: false, problem: 'not-writable', freeBytes, totalBytes };
         if (totalBytes !== null && totalBytes < TINY_FS_BYTES) return { ok: false, problem: 'tiny', freeBytes, totalBytes };
-        if (freeBytes !== null && minFreeGB > 0 && freeBytes < minFreeGB * GB) return { ok: false, problem: 'low-space', freeBytes, totalBytes };
+        if (written === 'full' || (freeBytes !== null && minFreeGB > 0 && freeBytes < minFreeGB * GB)) return { ok: false, problem: 'low-space', freeBytes, totalBytes };
         return { ok: true, problem: null, freeBytes, totalBytes };
     } catch (e) {
         return { ok: false, problem: (e as ShareError).code === 'SHARE_UNRESPONSIVE' ? 'unresponsive' : 'missing', freeBytes: null, totalBytes: null };
@@ -161,6 +173,7 @@ function refusalMessage(check: Pick<FolderCheck, 'problem' | 'freeBytes'>, dir: 
         return `The recordings folder isn't reachable: only ${formatBytes(check.freeBytes)} free at ${dir}. Is the network share connected?`;
     }
     if (check.problem === 'low-space') {
+        if (aboveMinimum(check, minFreeGB)) return `The recordings folder is full: ${dir}`;
         return `Only ${formatBytes(check.freeBytes)} free at ${dir}, below the ${minFreeGB} GB minimum`;
     }
     return `The recordings folder is not usable: ${dir}`;
@@ -168,10 +181,11 @@ function refusalMessage(check: Pick<FolderCheck, 'problem' | 'freeBytes'>, dir: 
 
 /** Why a due recording waits when appdata cannot take it: the same words each time, so the row changes once. */
 const APPDATA_WAIT = 'Appdata ';
+/** Full by its own word, though the free space it reports is above the minimum (no room for another file or folder, a quota). */
+const aboveMinimum = (check: Pick<FolderCheck, 'freeBytes'>, minFreeGB: number): boolean => check.freeBytes !== null && check.freeBytes >= minFreeGB * GB;
 function appdataWait(check: Pick<FolderCheck, 'problem' | 'freeBytes'>, minFreeGB: number): string {
-    // A volume with nothing left refuses the test file too ('not-writable'): the room is what is missing.
-    const short = check.problem === 'low-space' || (check.freeBytes !== null && check.freeBytes < minFreeGB * GB);
-    return APPDATA_WAIT + (short ? `has less than ${minFreeGB} GB free.` : 'cannot be written to.');
+    if (check.problem !== 'low-space') return `${APPDATA_WAIT}cannot be written to.`;
+    return APPDATA_WAIT + (minFreeGB > 0 && !aboveMinimum(check, minFreeGB) ? `has less than ${minFreeGB} GB free.` : 'is full.');
 }
 
 /**
@@ -203,8 +217,9 @@ async function validatePath(dir: string, share: FolderIo): Promise<PathCheck> {
         return { ok: false, reason: `The recordings folder must be a full path starting with /, for example /app/recordings/SERVER01_Video/Recordings (got "${dir}")` };
     }
     if (await share.exists(dir)) {
-        if (!(await share.writeProbe(dir))) {
-            return { ok: false, reason: `The recordings folder is not writable: ${dir}` };
+        const written = await writeTest(dir, share);
+        if (written !== 'ok') {
+            return { ok: false, reason: `The recordings folder is ${written === 'full' ? 'full' : 'not writable'}: ${dir}` };
         }
         if (await onTinyFilesystem(dir, share)) {
             return { ok: false, reason: `The recordings folder isn't on a real volume (under 1 GB in total): ${dir}. Is the network share connected?` };
@@ -223,6 +238,6 @@ async function validatePath(dir: string, share: FolderIo): Promise<PathCheck> {
 }
 
 export {
-    checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, appdataWait, APPDATA_WAIT, formatBytes, validateRecordingsPathSetting,
+    checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, isDiskFull, appdataWait, APPDATA_WAIT, formatBytes, validateRecordingsPathSetting,
     onTinyFilesystem, TINY_FS_BYTES, GB, MB
 };

@@ -52,6 +52,8 @@ export interface Airing {
     kind: Kind; why: string; parsed: ParsedTitle;
     order?: number; rule?: Rule; generic?: boolean; flags?: number;
     channel?: { name?: string };
+    /** Live by the guide's flag alone while ESPN lists no game of its competition at all (FixtureVerdict.unlisted). */
+    unlisted?: boolean;
 }
 /** An ESPN game or session (services/sportsFixtures.mts's snapshot); a team is each of its names, parsed. */
 export interface Fixture {
@@ -60,12 +62,17 @@ export interface Fixture {
     over?: number | null;
     /** Cricket: played over several days (a Test, first-class); absent when the feed gives no format. */
     days?: boolean;
+    /** ESPN's ids of the two teams, in teamsAliases' order. */
+    teamIds?: (string | null)[];
 }
 export interface LeagueFixtures {
-    fixtures?: Fixture[]; teamsAliases?: Side[][]; coverage?: { from: number; to: number; at: number | null } | null;
+    fixtures?: Fixture[]; teamsAliases?: Side[][];
+    /** ESPN's id of each team of teamsAliases. */
+    teamIds?: (string | null)[];
+    coverage?: { from: number; to: number; at: number | null } | null;
 }
 export type FixturesByLeague = ReadonlyMap<string, LeagueFixtures>;
-export interface FixtureVerdict { live: boolean; why: string; absence?: boolean }
+export interface FixtureVerdict { live: boolean; why: string; absence?: boolean; unlisted?: boolean }
 /** Airings of one game, as mergeAirings groups them; `title`, `aliases` and `key` are set by finishItem. */
 export interface MergedItem<A extends Airing = Airing> {
     kind: Kind; why: string; league: string; start: number; end: number; airings: A[];
@@ -811,6 +818,7 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
                 const verdict = fixtureVerdict(a, fixturesByLeague.get(a.league), now);
                 // #23: "no such game" is an absence; the guide's explicit live flag outweighs it (rule (a) decides).
                 // A "Live" title does not: a rebroadcast often copies it.
+                if (verdict?.unlisted) a.unlisted = true;
                 if (verdict && !(verdict.absence && (flags & FLAGS.LIVE))) {
                     if (verdict.live) { a.why = `${a.why}, ${verdict.why}`; first = a; } else { replay(a, verdict.why); }
                     continue;
@@ -983,9 +991,9 @@ function matchDay(title: unknown): number | null {
 function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerdict {
     const tz = liveHoursFor(a.league)?.tz;
     // An airing that starts once the game is over is a replay, whatever its flags or ESPN's envelope end say (a Test won on
-    // its fifth day kept an end a day later, and the next day's replays read as play). A finish seen before
-    // the start is no finish of this game.
-    const over = Number.isFinite(best.over) && best.over! > best.start && a.start >= best.over!;
+    // its fifth day kept an end a day later, and the next day's replays read as play). A finish seen
+    // before the start, or within the half hour an airing of it may start late, is no finish of this game.
+    const over = Number.isFinite(best.over) && best.over! > best.start + ESPN_GRACE_MS && a.start >= best.over!;
     const near = a.start <= best.start + ESPN_GRACE_MS && a.end > best.start;
     // ESPN gives one-day games an envelope end too (a T20's next day): only a match of several days has days of play
     const multiDaySpan = sportCatalog.isCricket(a.league) && best.days !== false && best.end && best.end > best.start + DAY_MS
@@ -996,7 +1004,9 @@ function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerd
     const titleDay = multiDaySpan ? matchDay(a.title) : null;
     const otherDay = titleDay !== null && titleDay !== Math.round((a.start - best.start) / DAY_MS) + 1;
     const multiDay = multiDaySpan && ((a.flags! & FLAGS.LIVE) || (dailyPlay && !otherDay));
-    if (!over && (near || multiDay)) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}` };
+    // a one-day match not finished on its day goes on the next (its reserve day): inside ESPN's end, when the guide flags it live
+    const resumed = sportCatalog.isCricket(a.league) && best.days === false && best.end && a.start > best.start && a.start < best.end && (a.flags! & FLAGS.LIVE);
+    if (!over && (near || multiDay || resumed)) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}` };
     const deltaMs = a.start - best.start;
     const later = deltaMs >= 0;
     return {
@@ -1043,8 +1053,11 @@ function fixtureVerdict(a: Airing, leagueData: LeagueFixtures | null | undefined
     if (p.teams) {
         // A side that is exactly one of the league's teams is that team, never another one's abbreviation by its letters
         // ("South Africa" holds the letters of Sri Lanka's "SRI").
-        const known = p.teams.map(side => (leagueData.teamsAliases || []).filter(aliases => aliasExact(aliases, side))).filter(teams => teams.length);
-        const plays = (f: Fixture, teams: Side[][]) => f.teamsAliases!.some(side => teams.some(aliases => aliases.some(alias => aliasExact(side, alias))));
+        // Two names for one club (Lyon, Olympique Lyonnais) are one team by ESPN's id, whatever each list calls it.
+        const roster = (leagueData.teamsAliases || []).map((aliases, i) => ({ aliases, id: leagueData.teamIds?.[i] ?? null }));
+        const known = p.teams.map(side => roster.filter(t => aliasExact(t.aliases, side))).filter(teams => teams.length);
+        const plays = (f: Fixture, teams: typeof roster) => f.teamsAliases!.some((side, i) => teams.some(t => (t.id !== null && t.id === f.teamIds?.[i])
+            || t.aliases.some(alias => aliasExact(side, alias))));
         const candidates = (leagueData.fixtures || []).filter(f => f.teamsAliases && fixtureTeamsMatch(f.teamsAliases[0]!, f.teamsAliases[1]!, p.teams!)
             && known.every(teams => plays(f, teams)));
         if (candidates.length) {
@@ -1060,10 +1073,12 @@ function fixtureVerdict(a: Airing, leagueData: LeagueFixtures | null | undefined
         if (recent && widelyEnoughCovered) {
             const teamsAliases = leagueData.teamsAliases || [];
             if (teamIsKnown(p.teams[0], teamsAliases) && teamIsKnown(p.teams[1], teamsAliases)) {
-                // Off season: a round or a final of a competition with no game at all in the window is a repeat, even one the
-                // guide flags live (Fox Footy flags its archive games so). Not cricket, whose groups ESPN lists in part.
+                // Off season: a round or a final of a competition with no game at all in the window is most likely an archive
+                // game (Fox Footy flags its own live). Codex on 4.2.1 (high): the list may also lack a real one (a final
+                // moved, a first round not listed yet), so the guide's live flag still wins: `unlisted` only keeps it off a
+                // viewer's list until it starts (sportsEvents), never from a recording rule. Not cricket, listed in part.
                 if (!(leagueData.fixtures || []).length && !sportCatalog.isCricket(a.league) && (p.session || SEASON_ROUND_RE.test(a.title))) {
-                    return { live: false, why: `ESPN has no ${a.league} game at all around this time` };
+                    return { live: false, absence: true, unlisted: true, why: `ESPN has no ${a.league} game at all around this time` };
                 }
                 return { live: false, absence: true, why: 'ESPN has no such game at this time' };
             }

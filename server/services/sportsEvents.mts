@@ -80,10 +80,13 @@ export interface SportEvent {
     rule: Rule; match: string; channels: EventChannel[];
     /** Channel key -> [start, end] of that channel's own airing. */
     airingTimes: Record<string, [number, number]>;
+    /** Only the guide's flag calls it live, and ESPN lists no game of its competition at all (sportsClassify). */
+    unlisted?: boolean;
 }
 /** What a build makes; `rev`, `prep` and `overrun` are added on the serving thread. */
 export interface Built {
     from: number; events: SportEvent[]; channelCount?: number; programmeCount?: number;
+    off?: string; // the providers switched off when its channels were read (providersOff)
     rev?: number; prep?: Prep; overrun?: { minute: number; byDelay: Map<number, Map<SportEvent, number>> };
 }
 /** A channel of an event as C-I answers it. */
@@ -128,7 +131,7 @@ export interface WorkerRequest { id: number; from: number; follow: string[] }
 type WireEvent = Omit<SportEvent, 'channels'> & { channels: Array<EventChannel | string> };
 interface WorkerReply {
     id: number; channels?: EventChannel[]; events?: WireEvent[]; error?: string;
-    done?: { from: number; channelCount: number; programmeCount: number; buildMs: number };
+    done?: { from: number; channelCount: number; programmeCount: number; off: string; buildMs: number };
 }
 interface BuildResult { built: Built; buildMs: number }
 interface Pending {
@@ -153,6 +156,8 @@ export interface CategoryCount { category: string; programmes: number }
 export interface EventsOptions {
     hours?: unknown; userId?: UserId; now?: number; withRule?: boolean; include?: string | undefined; reach?: boolean;
     decorateChannels?: Decorate; pastSlot?: boolean;
+    /** Also games to come that ESPN does not list (offList): the recording rules' reading. */
+    unlisted?: boolean;
 }
 export interface ResponseOptions {
     hours?: unknown; userId?: UserId; now?: number; include?: string | undefined; decorateChannels?: Decorate;
@@ -619,7 +624,8 @@ function buildEvents({ from, follow: keywords, decorateChannels } = {} as { from
     const rosterLeagues = new Set([...wanted.map(sportsClassify.canonicalLeague).filter(Boolean) as string[], ...stored]);
     const rosters = new Map([...rosterLeagues].map(league => [league, sportsFixtures.teamsOf(league, db)]));
     const follow = compileFollow(wanted, rosters);
-    const channels = visibleChannels(db);
+    // One read: which providers are off, and the channels that leaves.
+    const { off, channels } = db.transaction(() => ({ off: providersOff(), channels: visibleChannels(db) }))();
     if (decorateChannels) decorateChannels(channels);
     channelHealth.applyHealth(channels, Date.now(), { blank: true }); // #348: 'blank' only orders; C-I never sends health
     // #265 step 2 (D-65): the measured quality, where the audit or a play has measured the channel.
@@ -640,7 +646,7 @@ function buildEvents({ from, follow: keywords, decorateChannels } = {} as { from
     // OVERRUN_MAX (#191): kept for the sport surfaces' overrun rule (leagueEvents `ended`), never in C-I's answer.
     const events = eventsFromProgrammes(channels, progs, follow, fixturesByLeague, from)
         .filter(ev => ev.end > from || (ev.kind === 'event' && ev.end > from - OVERRUN_MAX));
-    return { from, events, channelCount: channels.length, programmeCount: progs.length };
+    return { from, off, events, channelCount: channels.length, programmeCount: progs.length };
 }
 
 /**
@@ -751,7 +757,8 @@ function finishEvent(item: MergedItem<EventAiring>, keywordOrder: Map<string, nu
         rule: best.rule,
         match: best.match,
         channels,
-        airingTimes
+        airingTimes,
+        ...(item.airings.every(a => a.unlisted) ? { unlisted: true } : {})
     };
 }
 
@@ -776,7 +783,7 @@ function finishEvent(item: MergedItem<EventAiring>, keywordOrder: Map<string, nu
 // If the worker cannot be used (it will not start or dies) the build
 // runs inline as it did before R09 - correct, but it blocks the loop - and a warning says so.
 
-let cache: { key: string; bucket: number; off: string; built: Built } | null = null; // { key, bucket, off, built }, replaced whole: a reader sees the old result or the new, never a mix
+let cache: { key: string; bucket: number; built: Built } | null = null; // { key, bucket, built }, replaced whole: a reader sees the old result or the new, never a mix
 let running: Job | null = null; // the job being built
 let queued: Job | null = null; // the job waiting for it: only the latest key is kept
 let generation = 0; // bumped by reset(): a result from before it is not published
@@ -793,7 +800,7 @@ const stats = {
 
 function buildKeyFor(now: number) {
     const bucket = Math.floor(now / BUILD_EVERY_MS) * BUILD_EVERY_MS;
-    return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}` };
+    return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}|${providersOff()}` };
 }
 
 /** Which providers are switched off, as one string: a list built with another set shows channels it must not, or lacks some. */
@@ -835,7 +842,7 @@ function startWorker() {
         // the events name their channels by key: put the shared objects back
         for (const ev of pending.events) ev.channels = ev.channels.map(key => pending.channels.get(key as string)!);
         pending.resolve({
-            built: { from: done!.from, events: pending.events as SportEvent[], channelCount: done!.channelCount, programmeCount: done!.programmeCount },
+            built: { from: done!.from, off: done!.off, events: pending.events as SportEvent[], channelCount: done!.channelCount, programmeCount: done!.programmeCount },
             buildMs: done!.buildMs
         });
     });
@@ -929,8 +936,8 @@ async function runJob(job: Job) {
         const { built, buildMs } = await computeBuild(job.bucket, getFollow().slice());
         await decorateBuilt(built, lastDecorateChannels);
         await prepareBuilt(built); // after the logos: the serialised channels carry them
-        if (job.generation === generation) { // not reset() meanwhile
-            cache = { key: job.key, bucket: job.bucket, off: job.off, built }; // atomically replaces the previous result
+        if (job.generation === generation && built.off === job.off) { // not reset() meanwhile, nor a provider switched before it read
+            cache = { key: job.key, bucket: job.bucket, built }; // atomically replaces the previous result
             stats.builds++;
             stats.revision++;
             built.rev = stats.revision;
@@ -991,15 +998,34 @@ function cachedEvents(now: number, decorateChannels?: Decorate): Promise<Built> 
         // #272: the 5-minute timer keeps the served list at most a bucket or two old; after an idle spell (passes
         // skipped) it can be hours old, and a request must not be answered with that as if it were current: wait for
         // the build, as the very first request does (if it fails, the old list is still better than none).
-        // Nor with one from before a provider was disabled or enabled.
-        if ((Number.isFinite(cache.bucket) && buildKeyFor(now).bucket - cache.bucket > STALE_SERVE_MS) || cache.off !== providersOff()) {
-            const old = cache;
-            return buildFor(now).catch((err: any) => { console.error('[Sport] The rebuild a request waited for failed:', err.message); return old.built; });
+        // Nor with one from before a provider was disabled or enabled, not even when the build fails.
+        if ((Number.isFinite(cache.bucket) && buildKeyFor(now).bucket - cache.bucket > STALE_SERVE_MS) || cache.built.off !== providersOff()) {
+            const old = cache.built;
+            return currentBuild(now).catch((err: any) => {
+                console.error('[Sport] The rebuild a request waited for failed:', err.message);
+                if (!hidesAllOff(old)) throw err;
+                return old;
+            });
         }
         scheduleRebuild(now);
         return Promise.resolve(cache.built);
     }
-    return buildFor(now);
+    return currentBuild(now);
+}
+
+/** Whether every provider that is off now was off in this build: it may lack a provider's channels, but shows none it must not. */
+function hidesAllOff(built: Built): boolean {
+    const then = new Set((built.off ?? '').split(','));
+    return disabledProviders(getDb()).every(id => then.has(String(id)));
+}
+
+/** A build made with the providers that are on when it is answered: one switched while it ran means building again. */
+async function currentBuild(now: number): Promise<Built> {
+    for (let tries = 0; tries < 5; tries++) {
+        const built = await buildFor(now);
+        if (built.off === providersOff()) return built;
+    }
+    throw new Error('the providers kept changing while the sport list was built');
 }
 
 /**
@@ -1078,7 +1104,8 @@ function liveEventFor({ sourceId, stableId = null, itemId = null, eventId = null
 
 /** For tests: answer from this build, as if it were the last one. */
 function _useBuilt(built: Built | null) {
-    cache = built ? { key: 'test', bucket: Date.now(), off: providersOff(), built } : null;
+    if (built) built.off = providersOff();
+    cache = built ? { key: 'test', bucket: Date.now(), built } : null;
 }
 
 /** Resolves once no build is running or waiting (tests; a clean shutdown). */
@@ -1141,6 +1168,8 @@ function favouriteKeys(userId: UserId): Set<string> {
 }
 
 const DEFAULT_KINDS = new Set(['event', 'replay']);
+/** #458: a viewer's list leaves out a game to come that ESPN does not list; once it starts it is shown, as the guide says. */
+const offList = (ev: SportEvent, now: number) => ev.unlisted === true && ev.start > now;
 const KIND_ORDER: Record<Kind, number> = { event: 0, replay: 1, show: 2, placeholder: 3 };
 
 function favouriteTest(userId: UserId): FavTest {
@@ -1285,7 +1314,7 @@ async function endedEvents({ leagues, userId, now = Date.now(), decorateChannels
  * adds `rule` and `match` (how it was recognised) and `kindRule` (why it is that kind;
  * the admin preview).
  */
-async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false, reach = false }: EventsOptions = {}) {
+async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false, reach = false, unlisted = false }: EventsOptions = {}) {
     const span = (reach ? REACH_HOURS : clampHours(hours)) * HOUR_MS; // `reach`: the server's own readers, never a query
     const built = await cachedEvents(now, decorateChannels);
     const isFav = favouriteTest(userId);
@@ -1299,7 +1328,7 @@ async function eventsFor({ hours, userId, now = Date.now(), withRule = false, in
     for (const ev of built.events) {
         if (!all && !DEFAULT_KINDS.has(ev.kind)) continue;
         if (past.has(ev)) { events.push(overrunOut(ev, now, isFav, past.get(ev)!, withRule)); continue; }
-        if (!(ev.end > now && ev.start < now + span && ev.end > after)) continue;
+        if (!(ev.end > now && ev.start < now + span && ev.end > after) || (!all && !unlisted && offList(ev, now))) continue;
         events.push(eventOut(ev, now, isFav, withRule));
     }
     events.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
@@ -1317,7 +1346,7 @@ let dvrCache: { key: string; promise: Promise<Built> } | null = null; // { key, 
 async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false }: { hours?: unknown; now?: number; leagues?: string[]; reach?: boolean } = {}) {
     const follow = getFollow();
     const extra = [...new Set(leagues)].filter(l => typeof l === 'string' && l && !follow.includes(l)).sort();
-    if (!extra.length) return eventsFor({ hours, now, reach });
+    if (!extra.length) return eventsFor({ hours, now, reach, unlisted: true });
     const { bucket, key } = buildKeyFor(now);
     const wanted = `${key}|${extra.join('\u0001')}`;
     if (!dvrCache || dvrCache.key !== wanted) {
@@ -1451,7 +1480,7 @@ function assemble(prep: Prep, tails: Map<PrepEntry, string>, minute: number, spa
     for (const entry of prep.entries) {
         const ev = entry.ev;
         if (!all && !DEFAULT_KINDS.has(ev.kind)) continue;
-        if (!(ev.end > minute && ev.start < end)) continue;
+        if (!(ev.end > minute && ev.start < end) || (!all && offList(ev, minute))) continue;
         const live = ev.start <= minute && minute < ev.end;
         lanes[entry.kind * 2 + (live ? 0 : 1)]!.push(entry);
     }
@@ -1506,7 +1535,7 @@ async function eventsResponse({ hours, userId, now = Date.now(), include, decora
     const isFav = (ch: EventChannel) => favs.has(`${ch.sourceId}:${ch.stableId || ch.id}`) || favs.has(`${ch.sourceId}:${ch.id}`);
     const body = assemble(prep, favs.size ? favouriteTails(prep, favs, favSig) : new Map(), minute, hrs * HOUR_MS, all,
         [...past.keys()].filter(ev => all || DEFAULT_KINDS.has(ev.kind)), (ev) => JSON.stringify(overrunOut(ev, minute, isFav, past.get(ev)!)));
-    const etag = `W/"${bootNonce}-${built.rev || 'x'}-${crypto.createHash('sha1').update(key).digest('hex').slice(0, 12)}"`;
+    const etag = `W/"${bootNonce}-${built.rev || 'x'}-${crypto.createHash('sha1').update(built.rev ? key : body).digest('hex').slice(0, 12)}"`; // no revision: only the answer tells two builds apart
     const entry = { rev: built.rev, minute, bytes: body.length } as ResponseEntry;
     let gz: Promise<Buffer> | null = null;
     entry.out = {

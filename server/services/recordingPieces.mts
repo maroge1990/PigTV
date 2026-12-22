@@ -100,6 +100,35 @@ function isRelisted(epochDir: string): boolean {
     try { return fs.readFileSync(path.join(epochDir, 'archive.m3u8'), 'utf8').includes(RELISTED); } catch (err) { return !missing(err); }
 }
 
+/** May nothing be taken out of this part? Its list was made again, lacks pieces that are there, or cannot be read. */
+function inDoubt(epochDir: string): boolean {
+    try { return isRelisted(epochDir) || readPart(epochDir).unlisted.length > 0; } catch (e) { return true; }
+}
+
+// The mark in a work folder of a capture that is over though the database could not be told: a restart must not go on with
+// it. Its name alone says so; what it holds, if anything, is why. It is the `running` mark, made before the capture starts,
+// under another name: a completely full disk takes no new file, but does take a rename. Without either mark (a capture an
+// older version began, one whose folder was never made) nothing is known to have ended.
+const RUNNING = 'running';
+const ENDED = 'ended';
+/** Before a part's capture starts. Throws when it cannot be made: the part is not started then, as without its folder. */
+function markRunning(workDir: string): void {
+    fs.closeSync(fs.openSync(path.join(workDir, RUNNING), 'a'));
+}
+function markEnded(workDir: string, why: string | null): void {
+    const ended = path.join(workDir, ENDED);
+    try { fs.renameSync(path.join(workDir, RUNNING), ended); } catch (e) { /* none: made below */ }
+    try { fs.mkdirSync(workDir, { recursive: true }); fs.writeFileSync(ended, why || ''); } catch (err) {
+        if (!fs.existsSync(ended)) console.error(`[Recordings] ${path.basename(workDir)}: that it ended could not be noted (${(err as Error).message})`);
+    }
+}
+/** Was the capture marked as over? -> { why } (null when it was not said), or null. */
+function markedEnded(workDir: string): { why: string | null } | null {
+    const file = path.join(workDir, ENDED);
+    if (!fs.existsSync(file)) return null;
+    try { return { why: fs.readFileSync(file, 'utf8') || null }; } catch (e) { return { why: null }; }
+}
+
 /** True while a work folder may hold footage that no list names, or cannot be read: nothing in it may be deleted then. */
 function footageLeft(workDir: string): boolean {
     try {
@@ -107,4 +136,4 @@ function footageLeft(workDir: string): boolean {
     } catch (err) { return !missing(err); }
 }
 
-export { FINAL, isRelisted, relist, secondsIn, footageLeft };
+export { FINAL, inDoubt, relist, secondsIn, footageLeft, markRunning, markEnded, markedEnded };

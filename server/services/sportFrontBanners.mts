@@ -303,17 +303,19 @@ async function scheduleOf(league: string, teamId: string | number | null | undef
         const r = await fetcher.get(`${base}${path}/teams/${teamId}/schedule`);
         if (!r?.ok || !Array.isArray(r.json?.events)) return null;
         const answer: ScheduleAnswer = { json: r.json, path, teamId: teamId as string, league };
-        return nextSeason && !startsOf(r.json).some(t => t > now) ? withNextSeason(base, answer, now) : answer;
+        return nextSeason && !aheadIn(r.json, now).length ? withNextSeason(base, answer, now) : answer;
     });
 }
 
-/** Every start (ms) in a team schedule answer. */
-const startsOf = (json: Raw): number[] => (json.events as Raw[]).map(e => Date.parse(e?.competitions?.[0]?.date || e?.date || '')).filter(Number.isFinite);
+/** The starts (ms) after `now` in a team schedule answer, soonest first: games still to be played, not one postponed or cancelled. */
+const aheadIn = (json: Raw, now: number): number[] => (json.events as Raw[])
+    .filter(e => !['postponed', 'cancelled'].includes(espnStateModule.espnState(e?.competitions?.[0]?.status || e?.status).state))
+    .map(e => Date.parse(e?.competitions?.[0]?.date || e?.date || '')).filter(t => t > now).sort((a, b) => a - b);
 
 /**
  * #458: between seasons ESPN's plain team schedule is still the season played (AFL in December: 2026's 25 games, none
  * ahead, while `?season=2027` lists all 23). The answer with the games of this calendar year's season, else next year's,
- * whichever first has one after `now`. A season ESPN refuses (4xx) is not published yet; any other failed read leaves the
+ * whichever first has one after `now`. A season ESPN does not know (400, 404) is not published yet; any other failed read leaves the
  * games ahead unknown (`aheadKnown: false`), as football's does.
  */
 async function withNextSeason(base: string, answer: ScheduleAnswer, now: number): Promise<ScheduleAnswer> {
@@ -321,8 +323,8 @@ async function withNextSeason(base: string, answer: ScheduleAnswer, now: number)
     for (const season of [year, year + 1]) {
         const r = await fetcher.get(`${base}${answer.path}/teams/${answer.teamId}/schedule?season=${season}`);
         if (r?.ok && Array.isArray(r.json?.events)) {
-            if (startsOf(r.json).some(t => t > now)) return { ...answer, json: r.json };
-        } else if (!(r?.status && r.status >= 400 && r.status < 500 && r.status !== 429)) return { ...answer, aheadKnown: false };
+            if (aheadIn(r.json, now).length) return { ...answer, json: r.json };
+        } else if (r?.status !== 400 && r?.status !== 404) return { ...answer, aheadKnown: false };
     }
     return answer;
 }
@@ -365,7 +367,7 @@ async function nextSeasonStart(answer: ScheduleAnswer | null | undefined, now: n
         const entry = await schedules.get(`${answer.path}|${answer.teamId}|${season}`, now, async () => {
             const r = await fetcher.get(`${base}${answer.path}/teams/${answer.teamId}/schedule?season=${season}`);
             if (!r?.ok || !Array.isArray(r.json?.events)) return null;
-            return { first: startsOf(r.json).filter(t => t > now).sort((a, b) => a - b)[0] ?? null };
+            return { first: aheadIn(r.json, now)[0] ?? null };
         });
         if (Number.isFinite(entry?.value?.first)) return entry!.value.first;
     }

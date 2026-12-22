@@ -525,3 +525,18 @@ test('#207: between two channels\' staggered starts, the rule records the channe
     assert.deepEqual([s.channel_item_id, s.program_start, s.program_end], ['pos_2', NOW + 30 * 60000, NOW + 3.5 * H]);
     events = [];
 });
+
+test('an airing of a provider disabled since the sport list was read never moves a booking on another provider', async () => {
+    const other = await db.sources.create({ type: 'm3u', name: 'Second', url: 'http://provider.invalid/second.m3u' });
+    const r = rule();
+    events = [ev(NOW + 2 * H)];
+    await rules.evaluate({ now: NOW });
+    const hits = () => sqlite.getDb().prepare('SELECT identity, schedule_id FROM recording_rule_hits').all();
+    const booked = ofRule(r.id), hit = hits();
+    assert.equal(booked.length, 1);
+    await db.sources.toggleEnabled(other.id);
+    events = [{ ...ev(NOW + 5 * H), channels: [{ sourceId: other.id, id: 'pos_9', name: 'Second Footy' }] }]; // the list from before
+    assert.deepEqual(await rules.evaluate({ now: NOW }), []);
+    assert.deepEqual([ofRule(r.id), hits()], [booked, hit], 'the booking keeps its time, and its hit');
+    events = [];
+});

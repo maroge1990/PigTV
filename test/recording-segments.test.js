@@ -1392,7 +1392,11 @@ test('pieces whose list cannot be made again (appdata still full) are kept, and 
     fs.writeFileSync = (p, ...a) => { if (/archive\.m3u8\.tmp$/.test(p)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return real(p, ...a); };
     try {
         engine._reconcileOnStartup();
+        const from = logLines.length;
+        await engine._owners.whenSwept();
         for (let i = 0; i < 5; i++) { await segments.processQueue(); await sleep(20); }
+        const said = logLines.slice(from).filter(l => /ENOSPC/.test(l));
+        assert.equal(said.length, 1, `once, not at every try: ${said.join(' | ')}`); // Codex round 3 (low)
         assert.equal(pieceNames(workDir).length, 3, 'nothing is deleted');
         assert.equal(recordings.getById(rec.id).segment_state, 'finishing', 'it waits');
     } finally { fs.writeFileSync = real; }
@@ -1477,6 +1481,24 @@ test('a share without room for the finished file: it waits, others are finished 
     } finally { restore(); }
 });
 
+// Codex round 3 (high): with nothing free at all the write test fails, and the share counted as read-only, not as full.
+test('a last-resort copy waits for a share with nothing free at all, and goes there once there is room', async () => {
+    const { rec, workDir, mp4 } = finishingRow();
+    recordings.setSegmentFields(rec.id, { segment_attempts: 3 });
+    const shareFs = load('services/shareFs.mts');
+    const full = async () => { throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); };
+    for (const op of ['writeProbe', 'mkdir']) {
+        const real = shareFs[op], exists = shareFs.exists;
+        replaceExport(shareFs, op, full);
+        if (op === 'mkdir') replaceExport(shareFs, 'exists', async (f, ...a) => (f === path.dirname(mp4) ? false : exists(f, ...a)));
+        try { await segments.finishOne(recordings.getById(rec.id)); } finally { replaceExport(shareFs, op, real); replaceExport(shareFs, 'exists', exists); }
+        assert.equal(recordings.getById(rec.id).segment_state, 'finishing', `${op}: ${recordings.getById(rec.id).error}`);
+    }
+    assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000001.ts')));
+    await segments.finishOne(recordings.getById(rec.id));
+    assert.equal(recordings.getById(rec.id).status, 'completed');
+});
+
 test('a share that fills up during the remux, or during the last-resort copy, does not use up the tries', async () => {
     const full = { code: 1, tail: ['av_interleaved_write_frame(): No space left on device', 'Conversion failed!', 'x', 'y', 'z'] };
     const { rec, workDir, mp4 } = finishingRow();
@@ -1495,6 +1517,82 @@ test('a share that fills up during the remux, or during the last-resort copy, do
     assert.equal(recordings.getById(rec.id).status, 'completed');
     assert.equal(recordings.getById(rec.id).file_path, mp4.replace(/mp4$/, 'ts'));
 });
+
+// Codex round 3: a list that could not be made again, but a shorter one could: the placeholder clean-up marked that one final.
+test('nothing is taken out of a part while pieces of it are not listed, or it cannot be read', () => {
+    const { rec, workDir } = withLostList({ list: CUT_LIST.replace(/#EXTINF:4\.0$/, '#EXTINF:4.000000,\na000001.ts\n') });
+    const e1 = path.join(workDir, 'e1'), list = () => fs.readFileSync(path.join(e1, 'archive.m3u8'), 'utf8');
+    const before = list();
+    const real = fs.writeFileSync;
+    fs.writeFileSync = (p, text, ...a) => { if (/a000002/.test(text)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return real(p, text, ...a); };
+    try { segments.sealEpoch(e1); } finally { fs.writeFileSync = real; }
+    const readdir = fs.readdirSync;
+    for (const unreadable of [false, true]) {
+        if (unreadable) fs.readdirSync = (p, ...a) => { if (p === e1) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }); return readdir(p, ...a); };
+        try {
+            assert.equal(segments.trimEpoch(e1, 1), false);
+            assert.equal(segments.discardEpoch(rec.id, e1), false);
+        } finally { fs.readdirSync = readdir; }
+    }
+    assert.equal(pieceNames(workDir).length, 3, 'nothing is deleted');
+    assert.ok(list().startsWith(before.trimEnd()), 'and its list is as it was');
+    segments.sealEpoch(e1);
+    assert.equal(segments.epochSegmentCount(e1), 3, 'all are listed once there is room');
+    recordings.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed' });
+});
+
+// Codex round 3 (high): both rows still said recording, so a restart went on with a capture that had been stopped.
+test('a capture stopped while the database refused its end is finished after a restart, not gone on with', async () => {
+    tuning.endGraceMs = 0;
+    const { s, rec, workDir } = leftByACrash({ windowMs: 20000 });
+    engine._reconcileOnStartup();
+    const accept = refuseWrites('recordings', 'segment_state');
+    try {
+        await db.settings.update({ minFreeSpaceGB: 1e9 });
+        engine._continuations.get(s.id).starting = true; // between its parts, waiting for a provider
+        await engine.tick(); // stopped for low space
+        assert.equal(recordings.getById(rec.id).segment_state, 'capturing');
+        assert.equal(scheduled.getById(s.id).status, 'recording');
+    } finally { accept(); await db.settings.update({ minFreeSpaceGB: 0 }); }
+    assert.ok(fs.existsSync(workDir));
+    const before = captures().length;
+    engine._unended?.clear(); // the restart: what was in memory is gone
+    engine._reconcileOnStartup();
+    assert.ok(!engine._continuations.has(s.id), 'not queued to go on');
+    await until(() => recordings.getById(rec.id).status === 'completed', 'its MP4 is made', 10000);
+    assert.equal(captures().length, before, 'the provider is not opened again');
+    assert.match(scheduled.getById(s.id).error, /^Stopped early: free space in appdata ran low/);
+});
+
+// Codex round 4 (high): on a completely full disk no new file can be made either, so the stop was known in memory only.
+for (const marked of [true, false]) {
+    test(`a capture stopped while neither the database nor the disk takes anything new ${marked ? 'is finished after a restart' : 'by an older version (no mark) goes on, as before'}`, async () => {
+        tuning.endGraceMs = 0;
+        const s = due({ windowMs: 20000 });
+        await until(() => captures().length === 1 && rowsOf(s.id).length === 1, 'recording');
+        await sleep(300);
+        const rec = rowsOf(s.id)[0];
+        if (!marked) fs.rmSync(path.join(rec.work_dir, 'running'), { force: true });
+        const accept = refuseWrites('recordings', 'segment_state');
+        const real = { writeFileSync: fs.writeFileSync, openSync: fs.openSync };
+        const full = (name) => (p, ...a) => {
+            if (String(p).startsWith(rec.work_dir) && !fs.existsSync(p)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+            return real[name](p, ...a);
+        };
+        for (const k of Object.keys(real)) fs[k] = full(k);
+        try {
+            await engine.stopAllActive(3000);
+            assert.equal(recordings.getById(rec.id).segment_state, 'capturing');
+            assert.equal(scheduled.getById(s.id).status, 'recording');
+        } finally { Object.assign(fs, real); accept(); }
+        engine._unended?.clear(); // the restart: what was in memory is gone
+        engine._reconcileOnStartup();
+        assert.equal(engine._continuations.has(s.id), !marked, marked ? 'not gone on with' : 'gone on with');
+        if (!marked) return engine.cancelScheduled(s.id);
+        await until(() => recordings.getById(rec.id).status === 'completed', 'its MP4 is made', 10000);
+        assert.equal(captures().length, 1, 'the provider is not opened again');
+    });
+}
 
 // Codex round 2 (high): an end that could not be saved was kept in memory only, so a restart lost it.
 for (const status of ['cancelled', 'completed', 'failed', null]) {

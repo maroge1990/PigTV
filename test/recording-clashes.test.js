@@ -177,6 +177,17 @@ async function whileNoEpochFolder(run) {
     try { await run(() => refused); } finally { fs.mkdirSync = real; }
 }
 
+// Codex round 3 (medium): a first start still opened the feed before it knew that its folder could be made.
+test('a recording whose folders cannot be made waits without opening the provider, and starts once they can', async () => {
+    const s = schedule();
+    const real = fs.mkdirSync;
+    fs.mkdirSync = (p, ...a) => { if (/[\\/]e1$/.test(p)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return real(p, ...a); };
+    try { await engine.tick(); await engine.tick(); } finally { fs.mkdirSync = real; }
+    assert.equal(connections['/ff.ts'] || 0, 0, 'the provider is not opened');
+    assert.equal(scheduled.getById(s.id).error, 'Appdata is full.');
+    await until(() => engine._activeEntry(s.id), 'it starts');
+});
+
 test('a first part that could not start is tried again in a later tick, its folder made before its feed is opened', async () => {
     const one = schedule();
     await whileNoEpochFolder(async (refused) => {
@@ -207,6 +218,23 @@ test('a first part that could not start waits for a slot at the limit, or joins 
     await engine.cancelScheduled(one.id);
     await engine.cancelScheduled(same.id);
     await until(() => engine._activeEntry(other.id), 'and records once the slot is free');
+});
+
+// Codex round 3 (medium): the folder is made before the feed is awaited; a crash in that wait left an empty one, taken for a start.
+test('after a restart, a recording with only an empty part folder still waits for a slot', async () => {
+    const segments = load('services/recordingSegments.mts');
+    const s = schedule('pos_2', 'fl');
+    const rec = recordings.create({ scheduled_id: s.id, title: s.title, channel_name: s.channel_name, channel_logo: null, source_id: A.id,
+        channel_item_id: 'pos_2', file_path: '', started_at: Date.now(), part: 1 });
+    const workDir = segments.workDirFor(rec.id);
+    fs.mkdirSync(path.join(workDir, 'e1'), { recursive: true });
+    recordings.setSegmentFields(rec.id, { work_dir: workDir, file_path: path.join(workDir, 'recording.m3u8'), segment_state: 'capturing' });
+    scheduled.setStatus(s.id, 'recording', { recording_id: rec.id });
+    engine._reconcileOnStartup();
+    assert.equal(engine._continuations.get(s.id).notStarted, true);
+    fs.writeFileSync(path.join(workDir, 'e1', 'a000000.ts.tmp'), 'x');
+    engine._reconcileOnStartup();
+    assert.equal(engine._continuations.get(s.id).notStarted, false, 'one that wrote something had started');
 });
 
 test('a recording held for the slot all programme is missed with that reason', async () => {

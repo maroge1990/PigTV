@@ -61,3 +61,12 @@ test('a channel by its position, and what a hide or show writes to a category, a
     for (const sql of [`SELECT * FROM playlist_items WHERE source_id = ? AND type = 'live' AND item_id = ?`,
         `UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND type = ? AND category_id = ?`]) assert.deepEqual(wholeList(sql), [], sql);
 });
+
+test('where a starred channel sits now is an exact match too', () => {
+    const d = sqlite.getDb(), real = d.prepare, seen = [];
+    const { source_id: sourceId } = d.prepare('SELECT source_id FROM playlist_items').get();
+    d.prepare = function (sql) { seen.push(sql); return real.call(this, sql); };
+    try { assert.equal(sqlite.favorites.currentItemId(sourceId, 's1'), 'pos_1'); } finally { delete d.prepare; }
+    assert.equal(seen.length, 1);
+    assert.deepEqual(wholeList(seen[0]), [], seen[0]);
+});

@@ -12,6 +12,8 @@ import { getDb } from '../db/sqlite.mts';
 import * as shareFs from './shareFs.mts';
 import { compressionTargetPath, nativePlaybackTargetPath, verifiedNativeFiles } from './recordingMedia.mts';
 import * as media from './recordingMedia.mts';
+import { markedEnded } from './recordingPieces.mts';
+import { APPDATA_WAIT } from './recordingsFolder.mts';
 import * as segments from './recordingSegments.mts';
 import * as owners from './recordingOwners.mts';
 import { failoverTuning } from './recordingCapture.mts';
@@ -35,6 +37,18 @@ const setScheduleStatus = (...a: Parameters<EngineSteps['setScheduleStatus']>) =
 const endSegmentCapture = (...a: Parameters<EngineSteps['endSegmentCapture']>) => engine!.endSegmentCapture(...a);
 const followEvent = (...a: Parameters<EngineSteps['followEvent']>) => engine!.followEvent(...a);
 const stopTimeOf = (...a: Parameters<EngineSteps['stopTimeOf']>) => engine!.stopTimeOf(...a);
+
+/** A part's folder is made before its feed is awaited, so one with nothing in it is no sign that the capture ever ran. */
+function isEmpty(dir: string): boolean {
+    try { return fs.readdirSync(dir).length === 0; } catch (e) { return false; }
+}
+
+/** Its window passed while appdata could not take it: failed (and notified as such), not missed. True when that was so. */
+function failedForAppdata(schedule: ScheduledRow): boolean {
+    if (schedule.status !== 'waiting' || !String(schedule.error || '').startsWith(APPDATA_WAIT)) return false;
+    setScheduleStatus(schedule.id, 'failed', { error: `Not recorded. ${schedule.error}` });
+    return true;
+}
 
 /**
  * Called once at startup. Any schedule left in status 'recording' means the
@@ -85,6 +99,7 @@ function reconcileOnStartup(): Promise<void[]> {
 
     const missed = scheduledDb.findMissed(Date.now());
     for (const schedule of missed) {
+        if (failedForAppdata(schedule)) continue;
         setScheduleStatus(schedule.id, 'missed', { error: 'Server was not running when this recording was due.' });
     }
 
@@ -145,6 +160,12 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
         } catch (e) { outageSince = lostAt; }
     }
     segments.sealAll(rec.work_dir);
+    const ended = markedEnded(rec.work_dir);
+    if (ended) { // it was stopped, or its time was over, and only the database did not know
+        console.warn(`[Recordings] Schedule #${schedule.id} had ended when the server stopped; making the MP4 of what it recorded`);
+        endSegmentCapture(schedule.id, rec.id, ended.why ? { why: ended.why } : {});
+        return true;
+    }
     const now = Date.now();
     // #217 (0440 Codex round 1, high): its game is checked before its stored stop decides whether it resumes.
     if (followEvent(schedule.id, now)) schedule = scheduledDb.getById(schedule.id) || schedule;
@@ -153,7 +174,7 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
         engine!.continuations.set(schedule.id, {
             schedule, lostAt: Math.min(now, lostAt ?? now), starting: false, waitingLogged: false, newGap,
             outageSince: outageSince === null ? null : Math.min(now, outageSince),
-            notStarted: !segments.epochs(rec.work_dir).length,
+            notStarted: segments.epochs(rec.work_dir).every(e => isEmpty(e.dir)),
             resume: { recordingId: rec.id, workDir: rec.work_dir, resumes: 0, why: 'the server restarted' }
         });
         return true;
@@ -214,5 +235,5 @@ function reconcileJobsOnStartup(): Promise<void> {
 }
 
 export {
-    wire, reconcileOnStartup, reconcileJobsOnStartup
+    wire, failedForAppdata, reconcileOnStartup, reconcileJobsOnStartup
 };

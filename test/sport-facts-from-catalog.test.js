@@ -128,12 +128,13 @@ test('a game\'s end as the collector saw it reaches the classifier: a finish see
     const [card] = load('services/sportsScoresEspn.mts').normalize(readFx('nba-20261003'), 'NBA', 'basketball/nba');
     const at = Date.parse('2026-10-03T12:00Z');
     const see = (id, state, when) => store.ingest([{ ...card, id, snapshot: { ...card.snapshot, state } }], when);
-    see('espn:basketball/nba:1', 'live', at); see('espn:basketball/nba:1', 'finished', at + H);
+    see('espn:basketball/nba:1', 'live', at); see('espn:basketball/nba:1', 'finished', at + H); see('espn:basketball/nba:1', 'finished', at + H + 15 * 60e3);
     see('espn:basketball/nba:2', 'finished', at); see('espn:basketball/nba:2', 'finished', at + 2 * H);
     see('espn:basketball/nba:3', 'finished', at); see('espn:basketball/nba:3', 'live', at + H);
     see('espn:basketball/nba:4', 'scheduled', at);
-    store.putCoverage('NBA', { from: 0, to: at + 72 * H, at, listed: [1, 2, 3, 4].map(n => `espn:basketball/nba:${n}`) });
-    assert.deepEqual(fixtures.snapshot(new Set(['NBA'])).get('NBA').fixtures.map(f => f.over), [at + H, at, null, null]);
+    see('espn:basketball/nba:5', 'live', at); see('espn:basketball/nba:5', 'finished', at + H); // said once: not yet believed
+    store.putCoverage('NBA', { from: 0, to: at + 72 * H, at, listed: [1, 2, 3, 4, 5].map(n => `espn:basketball/nba:${n}`) });
+    assert.deepEqual(fixtures.snapshot(new Set(['NBA'])).get('NBA').fixtures.map(f => f.over), [at + H, at, null, null, null]);
 });
 
 test('a card stored before 0550 (no ESPN facts) is read with its own end; a league never wholly answered reads the old store, else is left out', async () => {

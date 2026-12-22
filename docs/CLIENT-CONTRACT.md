@@ -136,7 +136,9 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   with that identity (and, since Codex r8, a favourite saved before the source's first sync, with no identity, at the
   position the server resolves for it). A `POST` answers 200 only once the favourite exists; another favourite still
   recorded at that position from before a reorder is moved to where its own channel is now. Without `stableId` (the
-  Apple apps today) the bare id is used exactly as before.
+  Apple apps today) the bare id means the channel at that position now. Since 1166 such a `POST` is saved by that channel's
+  identity too, and answers **409** `{error, code: "favourite-not-saved"}` when another favourite, whose channel is not
+  listed at the moment, still holds the position: that one is kept (1170, 1171).
 - `POST /api/playback/resolve` names a channel, `sourceId` + `channelId`; without both it answers **400** `{error}`. Since
   1136 a `url` in the body is not read (no client sent one).
 - `POST /api/playback/resolve` may also carry the channel's `stableId` (Codex r8, #377; optional, additive) next to
@@ -314,7 +316,8 @@ rule) only once its `play-end` says `watchedSec` ≥ 20; a failed start counts h
 Sport is recognised per **programme**, not per channel. How recognition, kinds, merging, live-or-replay and ESPN fixtures
 work is in `docs/architecture/sports.md` › Recognition; the shape the client relies on:
 
-- `GET /api/sports/events?hours=N[&include=all]` (any user; default 6, max 72) →
+- `GET /api/sports/events?hours=N[&include=all]` (any user; default 6, max 72; since 4.2.1 without `include`, not a
+  round or final to come of a competition ESPN lists no game of) →
   `{ now, events: [ { id, title, league, start, end, live, kind, aliases, channels: [ { sourceId, id, stableId, name, number, logo, quality, start, end } ] } ] }`
   - `kind`: `"event"` | `"replay"` | `"show"` | `"placeholder"`; absent means `"event"` (an older server).
   - Default: events and replays; `include=all` adds shows and placeholders after them.
@@ -488,7 +491,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   up to ten other schedules it clashes with (more connections at once than the recording limit or its provider allows;
   with shared ingest on, schedules of one channel share a connection and never clash). Absent when there is none. `POST
   /recordings/schedule` answers with the same field. A `waiting` row's `error` says why it waits (a viewer, or "Another
-  recording is using the recording slot."; since 4.2.0 also "Appdata has less than N GB free." or "Appdata cannot be
+  recording is using the recording slot."; since 4.2.0 also "Appdata has less than N GB free.", "Appdata is full." or "Appdata cannot be
   written to.": it starts once that is put right, else it is `failed` with "Not recorded. " before that; it used to be
   `failed` at once).
 - **Who wins a clash (0410, additive; #12, D-42).** The recording scheduled first wins and keeps the connection: a

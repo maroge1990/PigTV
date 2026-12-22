@@ -84,7 +84,7 @@ interface Dashboard {
 }
 interface Events {
     compileFollow(words: string[]): unknown; followedKeyword(follow: unknown, title: string, aliases: string[], leagues: string[]): unknown;
-    eventsFor(ask: { now: number; reach: true }): Promise<{ events: SportEvent[] }>; dvrEvents(ask: { reach: true; now: number; leagues: string[] }): Promise<{ events: SportEvent[] }>;
+    eventsFor(ask: { now: number; reach: true; unlisted: true }): Promise<{ events: SportEvent[] }>; dvrEvents(ask: { reach: true; now: number; leagues: string[] }): Promise<{ events: SportEvent[] }>;
     visibleChannels(db: ReturnType<typeof getDb>): { sourceId: number; id: string; stableId: string | null; tvgId: string | null; name: string; logo?: string | null }[];
 }
 interface Catalogue { sport(name: unknown): { sport: string; leagues: string[] } | null | undefined; sportOf(league: unknown): string | null; isCricket(league: unknown): boolean }
@@ -649,7 +649,7 @@ async function sportCandidates(rule: Rule, now: number): Promise<AiringCandidate
     const follow = sportsEvents.compileFollow([rule.match]);
     const follows = (title: string, others: unknown[], league: string | null | undefined): boolean => Boolean(sportsEvents.followedKeyword(follow, title,
         others.filter((x): x is string => typeof x === 'string'), league ? [league] : []));
-    const { events } = await sportsEvents.eventsFor({ reach: true, now });
+    const { events } = await sportsEvents.eventsFor({ reach: true, now, unlisted: true });
     const catalogue = gamesAhead(now);
     const joined = dashboard.matchBroadcasts(catalogue, events, undefined, undefined, undefined, catalogue);
     const wanted = catalogue.filter(g => joined.get(g.id)?.length && (follows(g.title || '', (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])]), g.league)
@@ -775,7 +775,7 @@ async function teamCandidates(rule: Rule, now: number, { games = null, events = 
     const mine = only ? catalogue.filter(g => g.start > now - 12 * 3600 * 1000)
         : catalogue.filter(g => leagues.includes(g.league) && g.start > now - 12 * 3600 * 1000 && (g.competitors || []).some(c => isTeam(c, g)));
     if (!mine.length) return [];
-    const airings = events || (await sportsEvents.eventsFor({ reach: true, now })).events;
+    const airings = events || (await sportsEvents.eventsFor({ reach: true, now, unlisted: true })).events;
     // Codex review of #296 (high): the nickname join sees the whole catalogue's teams, not only this team's games
     const joined = dashboard.matchBroadcasts(mine, airings, undefined, undefined, undefined, catalogue);
     return gameAirings(only ? mine.filter(x => x.id === only) : mine, joined, now);
@@ -1105,6 +1105,8 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
                 console.warn(`[Rules] Rule #${rule.id} could not be evaluated: ${(err as Error).message}`);
                 continue;
             }
+            // An airing of a provider disabled since the lists were read neither pairs with a booking nor moves it.
+            candidates = candidates.filter(c => !providerOff(c.sourceId));
             // Episodes first (their identity), then everything else by instance (pairInstances).
             const episodes: Episodes = rule.kind === 'series' ? resolveEpisodes(rule.id, candidates, now) : { resolved: new Map(), taken: new Set(), ownerOf: new Map(), namedBy: new Map() };
             // 1.16.0 (Codex 1096 fix check, high): a rule switched off or removed while this pass awaited its reads makes
@@ -1145,7 +1147,7 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
                     // #329 (Codex round 1, high): only this rule's own schedule: one it found already set (a viewer's, or
                     // another rule's, by game or programme) is never changed by it.
                     const own = existing.rule_id === rule.id;
-                    if (own && ['scheduled', 'waiting'].includes(existing.status) && !existing.cancelling && !providerOff(existing.source_id)
+                    if (own && ['scheduled', 'waiting'].includes(existing.status) && !existing.cancelling && !providerOff(existing.source_id) && !providerOff(c.sourceId)
                         && Math.abs(existing.program_start - c.start) > NEAR_MS) {
                         // #347 (Codex sign-off): one game, one active schedule per airing, as every other path: never moved onto
                         // an airing another active schedule of its game overlaps (it stays where it is, still this rule's)

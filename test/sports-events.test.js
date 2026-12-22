@@ -845,6 +845,8 @@ test('#24: a roster never overrides a followed competition, another competition\
     assert.equal(league('Live EFL Cup: Man City v Brighton', ['EFL Cup', 'EPL'], [['EPL', epl]]), 'League Cup', 'its canonical name since #195');
     // A title naming another competition is not re-assigned by a roster.
     assert.equal(league('Eredivisie Soccer - PSV vs. Feyenoord', ['Champions League'], [['Champions League', uefa]]), null);
+    const nations = [t('Australia', 'Australia', null, 'AUS'), t('New Zealand', 'New Zealand', null, 'NZ')];
+    assert.equal(league('Constellation Cup: Australia v New Zealand', ['Cricket'], [['Cricket', nations]]), null, 'netball, not cricket');
     assert.equal(league('TBA : Round 21 CAR v BRI', ['FA Cup', 'AFL'], [['FA Cup', faCup]]), null, 'a round number is AFL/NRL, not a cup tie');
     // #155: every round marker parseSide drops, and a code with a trailing full stop.
     for (const title of ['Rd21 CAR v BRI', 'Rd 21 CAR v BRI', 'R21 CAR v BRI', 'Round 21 CAR v BRI.']) {

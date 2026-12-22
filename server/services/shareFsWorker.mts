@@ -197,7 +197,12 @@ function run(op: string, file: string, extra: Extra = {}): unknown {
         case 'mkdir': fs.mkdirSync(file); return true;
         case 'writeProbe': {
             const probe = path.join(file, `.pigtv-write-test-${process.pid}-${Date.now()}`);
-            try { fs.writeFileSync(probe, 'pigtv'); fs.unlinkSync(probe); } catch (e) { return false; }
+            try { fs.writeFileSync(probe, 'pigtv'); fs.unlinkSync(probe); } catch (e) {
+                // A full disk is not a read-only one: said as it is. The write may have made the (empty) file first.
+                try { fs.unlinkSync(probe); } catch (gone) { /* never made */ }
+                if (['ENOSPC', 'EDQUOT'].includes((e as NodeJS.ErrnoException).code || '')) throw e;
+                return false;
+            }
             removeStaleProbes(file, probe);
             return true;
         }

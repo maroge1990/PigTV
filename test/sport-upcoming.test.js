@@ -168,6 +168,10 @@ test('between seasons: a team with nothing ahead gets the next season\'s fixture
     const failed = await run({ ok: false, error: 'HTTP 503', status: 503 });
     assert.deepEqual(ids(failed.out), []);
     assert.equal(failed.out.complete, false, 'the games ahead are not known');
+    const refused = await run({ ok: false, error: 'HTTP 403', status: 403 });
+    assert.equal(refused.out.complete, false, 'an error is not "not published yet"');
+    PLAYED.events.push(nflEvent(602, NOW + 3 * DAY, { name: 'STATUS_POSTPONED' }));
+    assert.deepEqual(ids((await run({ ok: true, json: NEXT })).out), ['espn:football/nfl:701', 'espn:football/nfl:702'], 'a postponed game is nothing ahead');
     const during = espnSeam();
     load('services/sportUpcoming.mts').reset();
     await upcoming({ prefs, games: [], matches: {}, query: { limit: '100' } });

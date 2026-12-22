@@ -33,7 +33,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import * as media from './recordingMedia.mts';
 import hlsPlaylist from './hlsPlaylist.js';
-import { checkRecordingsFolderAsync } from './recordingsFolder.mts';
+import { checkRecordingsFolderAsync, isDiskFull } from './recordingsFolder.mts';
 import * as shareFs from './shareFs.mts'; // #8
 import * as pieces from './recordingPieces.mts';
 import { uniqueFilePathAsync } from './recordingNames.mts';
@@ -144,9 +144,18 @@ function archiveSegmentCount(workDir: string): number {
     return epochs(workDir).reduce((t, e) => t + archiveOf(e.dir).segments.length, 0);
 }
 
+/** Why a recording's folders cannot be made, or null when they can. (A disk can take a file and still refuse a folder.) */
+function folderProblem(): 'low-space' | 'not-writable' | null {
+    const dir = path.join(workRoot(), `.pigtv-folder-test-${process.pid}`);
+    try { fs.mkdirSync(path.join(dir, 'e1'), { recursive: true }); return null; } catch (e) { return isDiskFull(e) ? 'low-space' : 'not-writable'; } finally {
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* the next test has the same name */ }
+    }
+}
+
 /** A new epoch folder after the last one, and where its timeline starts. */
 function nextEpoch(workDir: string): { n: number; dir: string; offsetSec: number } {
     fs.mkdirSync(workDir, { recursive: true });
+    pieces.markRunning(workDir);
     const all = epochs(workDir);
     const n = all.length ? all[all.length - 1]!.n + 1 : 1;
     const dir = path.join(workDir, `e${n}`);
@@ -247,16 +256,20 @@ function captureGrowth(epochDir: string, state: Growth): number {
  * An epoch whose ffmpeg is gone (it was stopped, it died, the server restarted) is complete: a
  * graceful stop ends the playlist itself; anything else leaves it open, which a follower would
  * wait on for ever. Pieces its list lost (a full disk) are listed again. Idempotent.
+ * -> why they could not be (logged here unless `quiet`: the finishing queue says it once), or null.
  */
-function sealEpoch(epochDir: string): void {
+function sealEpoch(epochDir: string, { quiet = false }: { quiet?: boolean } = {}): string | null {
+    let why: string | null = null;
     try { pieces.relist(epochDir); } catch (err) {
-        console.error(`[Recordings] ${path.basename(path.dirname(epochDir))}: its list could not be made again yet (${(err as Error).message}); its pieces are kept`);
+        why = (err as Error).message;
+        if (!quiet) console.error(`[Recordings] ${path.basename(path.dirname(epochDir))}: its list could not be made again yet (${why}); its pieces are kept`);
     }
     const file = path.join(epochDir, 'archive.m3u8');
     try {
         const text = fs.readFileSync(file, 'utf8');
         if (!text.includes('#EXT-X-ENDLIST')) fs.appendFileSync(file, `${text.endsWith('\n') ? '' : '\n'}#EXT-X-ENDLIST\n`);
     } catch (e) { /* nothing was written in this epoch */ }
+    return why;
 }
 
 /** #333: an epoch's listed media seconds, or null when nothing is listed (or its playlist cannot be read). */
@@ -291,7 +304,7 @@ function trailingLowRate(epochDir: string, limitKbps: number): { trailing: numbe
  */
 function trimEpoch(epochDir: string, count: number): boolean {
     const listed = archiveOf(epochDir).segments;
-    if (!(count > 0) || count >= listed.length || pieces.isRelisted(epochDir)) return false;
+    if (!(count > 0) || count >= listed.length || pieces.inDoubt(epochDir)) return false;
     const keep = listed.slice(0, listed.length - count);
     try {
         const file = path.join(epochDir, 'archive.m3u8');
@@ -324,7 +337,7 @@ function epochKbps(epochDir: string): number | null {
  */
 function discardEpoch(recordingId: number, epochDir: string): boolean {
     const m = EPOCH_RE.exec(path.basename(String(epochDir || '')));
-    if (!m || pieces.isRelisted(epochDir)) return false;
+    if (!m || pieces.inDoubt(epochDir)) return false;
     // Fail closed (Codex sign-off): the playlist is emptied first; if that cannot be done nothing is deleted or stopped.
     try {
         const file = path.join(epochDir, 'archive.m3u8');
@@ -352,8 +365,8 @@ function discardEpoch(recordingId: number, epochDir: string): boolean {
     return true;
 }
 
-function sealAll(workDir: string): void {
-    for (const e of epochs(workDir)) sealEpoch(e.dir);
+function sealAll(workDir: string, opts: { quiet?: boolean } = {}): string | null {
+    return epochs(workDir).map(e => sealEpoch(e.dir, opts)).find(Boolean) ?? null;
 }
 
 /** Every epoch's archive segments as one VOD playlist (recording.m3u8), for the remux. */
@@ -636,7 +649,7 @@ const unresponsive = (err: unknown): boolean => Boolean(err && (err as ShareErro
 const FULL = /No space left on device|Disk quota exceeded/i;
 /** `checked`: found before anything was written, so looking again at every tick costs nothing. */
 const noRoom = (message: string, checked = false): Error => Object.assign(new Error(message), { code: 'ENOSPC', checked });
-const isFull = (err: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes((err as ShareError)?.code || '') || FULL.test(String((err as Error)?.message || ''));
+const isFull = (err: unknown): boolean => isDiskFull(err) || FULL.test(String((err as Error)?.message || ''));
 /** Recordings waiting to be finished: when each was last put off, and until when. The queue takes the others first. */
 const finishHeld: Map<number, { at: number; until: number; why: string }> = new Map();
 const FULL_RETRY_MS = 5 * 60 * 1000; // after a remux or copy that ran into the end of the disk
@@ -663,12 +676,12 @@ function piecesSize(rec: RecordingRow): number {
 /** The share's channel folder for this recording ({ dir }), or { dir: null, problem } when the share cannot take it (a file of `need` bytes) now. */
 async function shareFolderCheck(rec: RecordingRow, need = 0): Promise<{ dir: string; problem: null } | { dir: null; problem: string | null }> {
     let root;
-    try { root = await deps.recordingsRoot(); } catch (e) { return { dir: null, problem: shareFs.unresponsive() ? 'unresponsive' : 'missing' }; }
+    try { root = await deps.recordingsRoot(); } catch (e) { return { dir: null, problem: shareFs.unresponsive() ? 'unresponsive' : isDiskFull(e) ? 'no-room' : 'missing' }; }
     const check = await checkRecordingsFolderAsync(root, await deps.minFreeGB()); // #8: never blocks on a hung share
     if (!check.ok) return { dir: null, problem: check.problem };
     if (check.freeBytes !== null && check.freeBytes < need) return { dir: null, problem: 'no-room' };
     const dir = path.join(root, rec.segment_folder || 'Unknown Channel');
-    try { if (!(await shareFs.exists(dir))) await shareFs.mkdir(dir); } catch (e) { return { dir: null, problem: unresponsive(e) ? 'unresponsive' : 'missing' }; }
+    try { if (!(await shareFs.exists(dir))) await shareFs.mkdir(dir); } catch (e) { return { dir: null, problem: unresponsive(e) ? 'unresponsive' : isDiskFull(e) ? 'no-room' : 'missing' }; }
     return { dir, problem: null };
 }
 
@@ -849,9 +862,9 @@ async function exclusive<T>(id: number, work: () => Promise<T>): Promise<T | und
 const finishOne = (rec: RecordingRow): Promise<void> => exclusive(rec.id, () => finishNow(rec));
 async function finishNow(rec: RecordingRow): Promise<void> {
     await owners.whenSwept(); // 0279
-    sealAll(rec.work_dir!);
+    const unsealed = sealAll(rec.work_dir!, { quiet: true });
     // Pieces no list names (appdata still full, say): made now, the MP4 would lack them and they would go with the folder.
-    if (pieces.footageLeft(rec.work_dir!)) throw new Error('its pieces are not all listed yet');
+    if (pieces.footageLeft(rec.work_dir!)) throw new Error(`its pieces are not all listed yet (${unsealed || 'its folder cannot be read'})`);
     const stitched = stitchArchive(rec.work_dir!);
     if (stitched.segments === 0) {
         recordingsDb.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed', error: rec.error || 'Nothing was recorded.' });
@@ -1239,7 +1252,7 @@ function status() {
 }
 
 export {
-    SEGMENT_SEC, workRoot, ioFor, workDirFor, isWorkDir, epochs, nextEpoch, captureInput, captureArgs, captureBytes,
+    SEGMENT_SEC, workRoot, ioFor, workDirFor, isWorkDir, epochs, folderProblem, nextEpoch, captureInput, captureArgs, captureBytes,
     captureGrowth, sealEpoch, sealAll, stitchArchive, recordedSeconds, archiveSegmentCount, epochSegmentCount, discardEpoch,
     epochKbps, epochSeconds, trailingLowRate, trimEpoch, viewArgs, _resetFreeBytes, partInput as _partInput,
     refreshPartInput as _refreshPartInput, nextPart as _nextPart, ensureView, stopFollowers, viewPlaylist, probeVideoInfo,
