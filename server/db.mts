@@ -311,6 +311,8 @@ export const sources = {
         const current = parseRow<Source>(read.get(p.id));
         if (!current) continue;
         const now = new Date().toISOString();
+        // A row that keeps its place is not written: a provider about to be deleted would read as edited.
+        if (p.id !== removing && (current.role || 'primary') === p.role && (current.priority ?? null) === (p.priority ?? null)) continue;
         const { removing: mark, ...rest } = current;
         const going = p.role === 'backup' && (p.id === removing || (!!mark && mark === current.updated_at));
         save.run(JSON.stringify({ ...rest, role: p.role, priority: p.priority, updated_at: now, ...(going ? { removing: now } : {}) }), p.id);

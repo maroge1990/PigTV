@@ -129,7 +129,7 @@ test('#15: the preview is for a backup, by an admin', async () => {
 // Here the syncs the order starts fail (the providers' addresses do not resolve), so the plan stays pending.
 test('#180: a pending plan survives order saves that keep its target first; another primary gets one of its own; the old one back drops it', async () => {
     const d = sqlite.getDb();
-    const plan = () => d.prepare('SELECT from_source_id AS f, to_source_id AS t FROM provider_promotions').all();
+    const plan = () => d.prepare('SELECT from_source_id AS f, to_source_id AS t FROM provider_switch').all();
     const put = (ids) => fetch(`${base}/api/sources/order`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ ids }) });
     let r = await put([backup.id, primary.id, other.id]);

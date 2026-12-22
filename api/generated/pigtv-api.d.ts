@@ -6370,7 +6370,7 @@ export interface operations {
     deleteSources: {
         parameters: {
             query?: {
-                /** @description `1` deletes it at once. Without it, the primary (or one whose lineup is still moving) is answered `removing: true`, becomes a backup and is deleted once its lineup has moved. */
+                /** @description `1` deletes it at once. Without it, the primary (or one whose lineup is still moving) is answered `removing: true`: it stays the primary until the next provider's channels are in, and is deleted once its lineup has moved there. */
                 now?: string;
             };
             header?: never;

@@ -165,7 +165,7 @@ test('0182: the first provider added is the primary; later ones are backups at t
     for (const s of (await call('GET', '/api/sources')).body) await call('DELETE', `/api/sources/${s.id}`);
 });
 
-test('0182: PUT /api/sources/order makes the first the primary and numbers the backups; only changed roles sync', async () => {
+test('0182: PUT /api/sources/order makes the first the primary, once its channels are in, and numbers the backups; only the new primary syncs', async () => {
     const ids = [];
     for (const name of ['A', 'B', 'C']) ids.push((await call('POST', '/api/sources', { type: 'xtream', name, url: `http://${name}.invalid`, username: 'u', password: 'p' })).body.id);
     const [a, b, c] = ids;
@@ -192,16 +192,15 @@ test('0182: PUT /api/sources/order makes the first the primary and numbers the b
     const { promotion, ...rest } = r.body;
     assert.deepEqual(rest, { success: true, primaryChanged: true });
     assert.equal(promotion?.toSourceId, c, '#15 (0374): a backup made the primary answers with what of the lineup carries over');
-    assert.deepEqual(await roles(), { [c]: ['primary', null], [a]: ['backup', 1], [b]: ['backup', 2] });
-    await until(() => syncs >= 2, 'both syncs');
-    assert.equal(syncs, 2, 'the old and the new primary are synced');
+    assert.deepEqual(await roles(), { [a]: ['primary', null], [c]: ['backup', 1], [b]: ['backup', 2] }, 'nothing changes until its channels are in');
+    assert.deepEqual((await call('GET', '/api/sources/providers')).body.map(p => [p.id, p.takingOver]), [[a, undefined], [b, undefined], [c, 'waiting']]);
+    await until(() => syncs >= 1, 'the sync');
+    assert.equal(syncs, 1, 'the new primary is synced');
 
-    // Deleting the primary closes the cards up: the first backup takes its place.
-    syncs = 0;
+    // Deleting the one that was to take over closes the cards up, and the primary stays.
     assert.equal((await call('DELETE', `/api/sources/${c}`)).status, 200);
     assert.deepEqual(await roles(), { [a]: ['primary', null], [b]: ['backup', 1] });
-    await until(() => syncs >= 1, 'the sync');
-    assert.equal(syncs, 1, 'the promoted provider is synced');
+    assert.equal(syncs, 1);
     assert.equal((await call('DELETE', `/api/sources/${b}`)).status, 200);
     assert.deepEqual(await roles(), { [a]: ['primary', null] });
     await call('DELETE', `/api/sources/${a}`);
