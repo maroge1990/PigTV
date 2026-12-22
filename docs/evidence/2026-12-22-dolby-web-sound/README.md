@@ -27,6 +27,14 @@ Apple TV 4K (tvOS 27.0), iPhone 18 Pro Max and iPad Pro 13-inch (iOS 27.0) simul
 
 So no layout with two visible tracks keeps Dolby everywhere (a real device may choose otherwise than its simulator; not measured).
 What ships hides the AAC track: its box is named `free`, and only `stereo.mp4` names it `trak` again.
-The shipped file (sha256 f1d3ab04…, `media.mp4` above) with AVPlayer on the four: to be added before release.
+
+**What ships, on the same four:** made by the server's own `makeMp4` (e01f890c; its output is unchanged since).
+
+| File | macOS | tvOS | iPhone | iPad |
+|---|---|---|---|---|
+| as it is on disk (`media.mp4`) | E-AC-3 (1) | E-AC-3 (1) | E-AC-3 (1) | E-AC-3 (1) |
+| with the two names switched (`stereo.mp4`) | AAC (1) | AAC (1) | AAC (1) | AAC (1) |
+
+The first has one sound track to AVPlayer, as the E-AC-3-only file does. Simulators, not devices, except macOS.
 
 ffmpeg's grouping is `per_stream_grouping` in `libavformat/movenc.c`, set when more than one track of a kind is enabled.
