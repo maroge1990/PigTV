@@ -122,10 +122,10 @@ test('services never require a router', () => {
 test('the recording engine\'s parts never load the engine', () => {
     const g = graph();
     const engine = node(g, 'services/recordingEngine');
-    for (const part of ['recordingRoute', 'recordingCapture', 'recordingStartup', 'recordingClash', 'recordingSchedules', 'recordingRows', 'recordingFolderHealth']) {
+    for (const part of ['recordingRoute', 'recordingCapture', 'recordingStartup', 'recordingClash', 'recordingSchedules', 'recordingRemoval', 'recordingRows', 'recordingFolderHealth']) {
         assert.equal(reach(g, node(g, `services/${part}`)).has(engine), false, `${part} reaches recordingEngine`);
     }
     const file = ['.js', '.mts'].map(x => path.join(SERVER, `${engine}${x}`)).find(f => fs.existsSync(f));
     const lines = fs.readFileSync(file, 'utf8').split('\n').length;
-    assert.ok(lines < 1450, `recordingEngine is ${lines} lines: split it rather than grow it back`);
+    assert.ok(lines < 1260, `recordingEngine is ${lines} lines: split it rather than grow it back`);
 });

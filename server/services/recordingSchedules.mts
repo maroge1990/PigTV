@@ -293,14 +293,14 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
         // airing another active schedule of the same game overlaps
         const same = validGameId(row.sport_game_id) ? scheduledDb.findActiveByGame(row.sport_game_id, programStart, programEnd, id) : null;
         if (same) return { status: 409, error: `This game is already set to record on ${same.channel_name || 'another channel'} at that time.` };
-        // #409: no longer the rule's, so no longer the rule's own making either (an unfollow leaves it)
-        getDb().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(id);
         // the new programme's own guide slot: an end the guide moved for the old one (program_end_original) goes with it
         getDb().prepare(`UPDATE scheduled_recordings SET source_id = ?, channel_item_id = ?, channel_stable_id = ?, guide_id = ?, channel_name = ?,
             channel_logo = ?, program_start = ?, program_end = ?, program_end_original = NULL, image_url = ?, rule_id = NULL, status = 'scheduled', error = NULL,
             chosen_at = NULL, clash_winner = NULL WHERE id = ?`)
             .run(sourceId, channelItemId, stableId || channelIdentity(sourceId, channelItemId), listed ? listed.guideId : null, target.channelName || null,
                 channelLogo(target.channelLogo), programStart, programEnd, programmeImage(sourceId, channelItemId, programStart), id);
+        // #409: no longer the rule's, so no longer the rule's own making either (an unfollow leaves it)
+        getDb().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(id);
         return { from: row, to: scheduledDb.getById(id) };
     })();
     if (result.error) return result;
@@ -351,6 +351,12 @@ function stopTimeOf(schedule: WindowRow): number {
     return stopOf(schedule); // 0442: capped at the current floor + 4 h
 }
 
+/** #347 (Codex): the schedule as it is now, while it is still the tick's to start (pending, not being cancelled), else null. */
+function stillPending(id: number): ScheduledRow | null {
+    const now = scheduledDb.getById(id);
+    return now && ['scheduled', 'waiting'].includes(now.status) && !now.cancelling ? now : null;
+}
+
 /** #12 (D-42): why a schedule that loses its clash waits, naming the one that wins it. */
 function clashReason(winner: ScheduledRow): string {
     const how = winner.status === 'recording' ? 'which is recording' : winner.status === 'completed' ? 'which recorded instead'
@@ -388,6 +394,6 @@ function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null 
 }
 
 export {
-    wire, scheduleFromProgram, linkGame, chooseScheduled, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stopTimeOf,
+    wire, scheduleFromProgram, linkGame, chooseScheduled, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
     clashReason, CLASH_PREFIX, choiceEpoch, holds, holderOf
 };
