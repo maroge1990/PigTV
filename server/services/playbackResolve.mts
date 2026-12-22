@@ -201,6 +201,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
         let chosen: Candidate | null = null;
         let failedOver = false;
         let lastError: PlaybackError | null = null;
+        let placeTaken = false;
         // R12: this owner warmed this very channel earlier and the session is still running (and
         // is not needed by anybody else): it becomes the viewer's session, with no new start.
         // Otherwise a warm session for something else ends first.
@@ -250,8 +251,12 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                     out.chosen = candidate;
                     return true;
                 },
-                // Its connection went to someone else (a newer play of its own login, say): asked again, it would take it back.
-                cancelled: () => { throw playbackStrategy.supersededError(); },
+                // Its connection went to someone else. To a newer play of its own login: asked again, it would take it back.
+                // To another viewer: the next provider is tried, then this one is asked about them, forced or not.
+                cancelled: () => {
+                    if (isSuperseded(owner, generation) || clientGone()) throw playbackStrategy.supersededError();
+                    placeTaken = true;
+                },
                 failed: (err, candidate, i) => {
                     // 0180: stopped on request (or overtaken), not a provider failure: nothing
                     // is noted and no later candidate is started.
@@ -309,7 +314,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
             const left = () => clientGone() || (String(owner).startsWith('device:') && isSuperseded(owner, generation));
             for (let attempt = 1; !decision; attempt++) {
                 const verdict = await coordinator.admitViewer({
-                    force: force === true,
+                    force: force === true && !placeTaken,
                     settings,
                     owner,
                     providerId: first.providerId,

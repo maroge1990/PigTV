@@ -81,7 +81,7 @@ export interface Walk<C, R> {
  *   2. ask(candidate, i)             the admission request (force:false is the caller's to set).
  *   3. coordinator.canAdmitWithoutDisturbing(ask)   false: next candidate.
  *   4. await coordinator.admitViewer(ask)           not allowed: next candidate. When its place was given to someone else
- *      meanwhile, cancelled() is asked first and may throw to end the walk.
+ *      meanwhile, cancelled() is called first and may throw to end the walk.
  *      A throw from 3 or 4 (the running recordings could not be read) goes to
  *      admissionFailed(err) when given, which ends the walk (null); otherwise it propagates.
  *      No lease exists yet at this point.

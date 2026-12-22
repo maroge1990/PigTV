@@ -570,6 +570,20 @@ test('#520: of two tabs of one login the newer play wins, also when it takes the
     }
 });
 
+test('#520: a viewer whose place another device takes meanwhile is asked about it, and never takes it back unasked', async () => {
+    for (const force of [false, true]) {
+        await play('pos_1', 'TV');
+        let tv, phone;
+        await at(transcodeSession, 'removeSession', {}, async () => { phone = await play('pos_4', 'Phone', { force: true }); }, async () => { tv = await play('pos_2', 'TV', { force }); });
+        assert.deepEqual([tv.status, phone.status], [409, 200], `force: ${force}`);
+        assert.deepEqual(sessionsNow().map(s => s.url.slice(base.length)), ['/4.ts'], 'the phone plays on');
+        assert.equal(peak, 1);
+        for (const s of sessionsNow()) await transcodeSession.removeSession(s.id);
+        ingest.closeAll('over');
+        await until(() => openNow() === 0, 'over');
+    }
+});
+
 test('both viewers of a shared feed that is taken over are told so', async () => {
     for (const device of ['tv', 'ipad']) assert.equal((await play('pos_1', device)).status, 200);
     const were = coordinator.activeStreams();
