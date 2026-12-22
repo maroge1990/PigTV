@@ -2158,6 +2158,33 @@ test('#34: a copy that died after the last piece ends without ffmpeg once the ar
     assert.equal(view.segments, 4, 'and the next epoch shows');
 });
 
+// Codex on the file split: the watch copies are stopped while one is still reading its first piece's codecs; it then
+// started ffmpeg with nothing left to stop it, on a folder about to be deleted.
+test('a watch copy stopped while its codecs are read is never started, nor the next epoch\'s, nor one asked for later', async () => {
+    const work = fs.mkdtempSync(path.join(sandbox, 'stopped-')), e1 = path.join(work, 'e1');
+    for (const e of [e1, path.join(work, 'e2')]) {
+        fs.mkdirSync(e);
+        fs.writeFileSync(path.join(e, 'a000000.ts'), 'a');
+        fs.writeFileSync(path.join(e, 'archive.m3u8'), '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.000000,\na000000.ts\n');
+    }
+    const real = engine._nativeTools.codecs, before = starts().length;
+    let answer;
+    engine._nativeTools.codecs = () => (answer ? Promise.resolve({ video: 'h264', audio: 'aac' }) : new Promise(r => { answer = () => r({ video: 'h264', audio: 'aac' }); }));
+    try {
+        const view = segments.ensureView({ id: 777002, work_dir: work });
+        assert.equal(segments._followers.get('777002:1').proc, 'starting');
+        segments.stopFollowers(777002);
+        answer();
+        await view;
+        await sleep(300);
+        assert.equal(starts().length, before, 'no ffmpeg');
+        await segments.ensureView({ id: 777002, work_dir: work }); // asked for while its folder is being removed
+        await sleep(300);
+        assert.equal(starts().length, before, 'nor one asked for later');
+        assert.deepEqual([...segments._followers.keys()].filter(k => k.startsWith('777002:')), []);
+    } finally { engine._nativeTools.codecs = real; }
+});
+
 // #288 (Opus M3): an epoch whose ffmpeg was refused before its first segment writes no archive.m3u8, so it read as not
 // ended and the watch playlist stopped at it: a capturing recording could not be watched past an outage.
 test('#288: watching a capturing recording goes on past an epoch that was refused before it wrote anything', async () => {
