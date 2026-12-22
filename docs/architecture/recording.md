@@ -199,7 +199,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
     start ESPN soon corrects costs nothing; in the last hour before it would begin it is cancelled (`cancelMoved`), by the
     fixtures at that moment and a settled guide (no sync under way or failed, none landed since the pass read it). Never one a viewer
     made, chose in a clash or changed (`isKept`): that follows its game on its own channel, with its paddings, and is left to
-    the viewer when the new listing is on another. One whose game is called off is cancelled as before (`checkOffGames`).
+    the viewer, as a recording of its own slot, when the new listing is on another, which then goes first in a clash (`letGo`). Nor one
+    whose game is only late enough for the recording to wait for it (`ON_AIR_LEAD` past its end and Finish late). One whose game is called off is cancelled as before (`checkOffGames`).
   - A capture under way is never stopped or shortened. When it is not of its game after all, the game is booked beside it
     (`releaseHits`). Known limit: begun before ESPN corrected the time, it can keep the game waiting when there is one slot.
 

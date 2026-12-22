@@ -37,6 +37,7 @@ import * as pagePrefs from './sportPagePrefs.mts';
 import * as sportsCatalogue from './sportCatalog.mts';
 import { MATCH_HOURS } from './sportCatalog.mts';
 import * as sportsClassify from './sportsClassify.mts';
+import { ON_AIR_LEAD } from './sportOnAir.mts';
 import * as sportDemand from './sportDemand.mts';
 import * as eventList from './sportsEvents.mts';
 import * as textFold from './textFold.mts';
@@ -173,9 +174,9 @@ function checkOffGames(now = Date.now(), { tick = false }: { tick?: boolean } = 
 }
 
 /** A booking a rule made, with its official game and its programme's own guide slot. */
-interface MadeBooking { id: number; rule_id: number; game: string; program_start: number; slot_end: number; pre_buffer_min: number }
+interface MadeBooking { id: number; rule_id: number; game: string; program_start: number; program_end: number; slot_end: number; pre_buffer_min: number; post_buffer_min: number }
 const SLOT_END = 'COALESCE(s.program_end_original, s.program_end)'; // not an end moved since (recordingGuideEnd)
-const MADE = `SELECT s.id, s.rule_id, COALESCE(s.sport_game_id, f.game_id) AS game, s.program_start, ${SLOT_END} AS slot_end, s.pre_buffer_min FROM scheduled_recordings s
+const MADE = `SELECT s.id, s.rule_id, COALESCE(s.sport_game_id, f.game_id) AS game, s.program_start, s.program_end, ${SLOT_END} AS slot_end, s.pre_buffer_min, s.post_buffer_min FROM scheduled_recordings s
     JOIN schedule_rule_made m ON m.schedule_id = s.id AND m.rule_id = s.rule_id LEFT JOIN schedule_fixture f ON f.schedule_id = s.id
     WHERE COALESCE(s.sport_game_id, f.game_id) IS NOT NULL`;
 const pendingMade = (): MadeBooking[] => db().prepare<[], MadeBooking>(`${MADE} AND s.status IN ('scheduled', 'waiting') AND COALESCE(s.cancelling, 0) = 0`).all();
@@ -197,6 +198,17 @@ function settledGuide(): string | null {
     return db().prepare<[], { source_id: number; active_gen: number }>('SELECT source_id, active_gen FROM epg_state ORDER BY source_id').all().map(r => `${r.source_id}:${r.active_gen}`).join(',');
 }
 
+/**
+ * A booking the viewer keeps, its game booked anew (`to`): the viewer's from now on, a recording of its own slot. It gives up its game,
+ * or it would record on until that ends, and its place in a clash to the new one: with one slot for both, the game's is recorded.
+ */
+function letGo(id: number, ruleId: number, to: number): void {
+    db().transaction(() => {
+        const left = db().prepare('UPDATE scheduled_recordings SET rule_id = NULL, sport_game_id = NULL, chosen_at = NULL WHERE id = ? AND rule_id = ?').run(id, ruleId).changes;
+        if (left) scheduledDb.choose(to);
+    })();
+}
+
 const LAST_LOOK_MS = 60 * 60 * 1000;
 /**
  * #458: a game that was given another time leaves its booking at one it is not played at. A pass that has its new listing
@@ -204,12 +216,15 @@ const LAST_LOOK_MS = 60 * 60 * 1000;
  * so ESPN has the time to correct itself, and is then cancelled as one whose game is off (the pass that sees the new
  * listing books it), by what the fixtures say at that moment and the guide this pass read (`guide`), when that is still
  * the settled one. Never one the pass `found` where it is, one a viewer chose or changed, nor one of a rule whose guide
- * could not be read (`failed`).
+ * could not be read (`failed`); nor one whose game is only late, and begins before the recording has stopped waiting for
+ * it (its end, Finish late and sportOverrun's lead): it records on until the game ends.
  */
 function cancelMoved(now: number, guide: string | null, found: Set<number>, failed: Set<number>): void {
     if (guide === null || guide !== settledGuide()) return;
     for (const s of pendingMade()) {
         if (found.has(s.id) || failed.has(s.rule_id) || s.program_start - s.pre_buffer_min * 60e3 - now > LAST_LOOK_MS) continue;
+        const start = officialGames.game(s.game)?.start ?? 0;
+        if (start >= s.program_start && start <= s.program_end + s.post_buffer_min * 60e3 + ON_AIR_LEAD) continue;
         if (notOfGame(s.game, s.program_start, s.slot_end) && !scheduledDb.isKept(s.id)) engine.cancelOffBooking(s.id, s.rule_id, 'game is played at another time');
     }
 }
@@ -1347,7 +1362,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                     // Codex fix check on 1118 (high): made here: its rule_id and its schedule_rule_made entry were written with the insert (a found row
                     // that is already this rule's is left as it is; no row is ever stamped afterwards)
                     hit(rule.id, c.identity, schedule.id);
-                    if (leaves?.has(c)) db().prepare('UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ? AND rule_id = ?').run(leaves.get(c)!, rule.id); // the viewer's from now on
+                    if (leaves?.has(c)) letGo(leaves.get(c)!, rule.id, schedule.id);
                     noteFixture(schedule.id, c);
                     made.push({ ruleId: rule.id, scheduleId: schedule.id, title: c.title, start: c.start });
                     console.log(`[Rules] Rule #${rule.id} scheduled "${c.title}" (${c.channelName}) #${schedule.id}`);
