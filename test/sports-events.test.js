@@ -893,6 +893,7 @@ test('#524: one shared nickname is read by the other side; two that the same spo
     }
     assert.equal(league('Panthers v Sharks', [nrl]), 'Sport', 'ice hockey has both too');
     assert.equal(league('Tigers v Giants', [afl]), 'Sport', 'baseball has both too');
+    for (const title of ['Bulldogs v Eagles', 'Eagles v Tigers', 'Bulldogs v Tigers']) assert.equal(league(title, [['AFL', nick('Bulldogs', 'Eagles', 'Tigers')]]), 'Sport', `${title}: the NRL has both too`);
     assert.equal(league('Broncos v Storm', [nfl]), 'Sport', 'an NRL game is not NFL');
 });
 
