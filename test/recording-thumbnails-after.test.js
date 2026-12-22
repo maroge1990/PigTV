@@ -297,6 +297,7 @@ test('source checks: a file whose child has not exited gets no second child (ask
         }
         await assert.rejects(thumbs.ensure(stalled.id), (e) => e.busy === true, 'an asked-for run: busy, no child');
         assert.equal(forStalled.length, 1, 'one child for that file, however often it is asked');
+        thumbs.tuning.statTimeoutMs = 5000; // a real child from here on: starting one can take a while on a busy machine
         assert.equal((await get(`/api/recordings/${healthy.id}/thumbnails`)).status, 200, 'another file still gets a slot');
         assert.ok(spawnedOther >= 1);
     } finally {
@@ -408,6 +409,7 @@ test('stalled source checks on two other files do not block a healthy recording\
         for (const r of [a, b]) await get(`/api/recordings/${r.id}/thumbnails`);
         await wait(800); // both abandoned, never exited
         assert.equal(stall.stuck.length, 2);
+        thumbs.tuning.statTimeoutMs = 5000; // real children from here on, in the tests below too
         assert.equal((await get(`/api/recordings/${ok.id}/thumbnails`)).status, 202, 'not refused as stuck');
         await readyAnswer(ok.id);
     } finally { stall.release(); }

@@ -334,9 +334,11 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   list and unnumbered (`PRIMARY_SQL`), and one transaction (`arrived`) then sets the roles, shows the carried channels, hides every
   other, and moves numbers, favourites, guide matches, series rules and pending recordings. **No other source syncs from the backup read to that
   transaction** (`syncService.turnToSwitch`); those asked for meanwhile run after it, once per source, and its guide is read after it. The old guide leaves in the write that puts the new one on screen (`guideGoesLive`),
-  also a guide source's when the new one has no guide, and the guide matches with it.
+  also a guide source's when the new one has no guide, and the guide matches
+  with it (`withGuideMatches`, also when a guide is removed; matches that cannot be written keep the guide as it was).
   A failed matching step holds the change. What was matched at an
-  earlier read (`promised`) only makes it wait for a channel that is not listed; another address or login drops it. An edit by an older version drops the wish (`provider_switch.seen`; this version's
+  earlier read (`promised`) only makes it wait for a channel that is not listed; another address or login drops it.
+  A match moves something only onto a channel that still has the name it was matched under (`fits`); a renamed one waits, then stays behind. An edit by an older version drops the wish (`provider_switch.seen`; this version's
   own edits go through `keeping`). A provider disabled or edited while it is read does not take over from that list. A list with none of the matched channels is refused and tried again for 30 days (`takingOver: waiting`,
   then `failed`). A provider that was the primary before (its own `hidden_channels` record, or the `was_primary` mark of one
   that hid nothing) keeps its own choice instead, so

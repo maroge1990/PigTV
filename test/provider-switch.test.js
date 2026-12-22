@@ -1496,3 +1496,112 @@ test('syncs asked for while another provider takes over are one, with the most a
         assert.deepEqual(ran, [[primary.id, false, true, 'ended']]);
     } finally { sync._syncSource = real; }
 });
+
+test('a channel that has the id of the one that was matched, under another name, is another channel: the match waits', async () => {
+    const other = list(entry(9100, 'Somebody else', 'Intl'), entry(9101, 'Second', 'Intl'));
+    const real = playlists['/b.m3u'];
+    const place = (b) => [promotion.currentPrimary() === b.id, stars(b.id)]; // the old provider keeps its own star too
+    // It is there at the first of the two reads that make it the primary, and another has its id at the second.
+    let { backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    let reads = 0;
+    playlists['/b.m3u'] = () => (++reads === 1 ? real() : other());
+    try {
+        await stopped(() => putFirst(backup));
+        await stopped(() => sync.syncSource(backup.id));
+        assert.deepEqual(place(backup), [true, []]);
+        assert.equal(q(`SELECT is_hidden AS h FROM playlist_items WHERE source_id = ? AND stable_id = 's9100'`, backup.id)[0].h, 1, 'nor is it shown');
+        playlists['/b.m3u'] = real;
+        await sync.syncSource(backup.id);
+        assert.deepEqual(place(backup), [true, ['s9100']], 'it is back');
+        await clean();
+        // It is missing at first, and another has its id later.
+        ({ backup } = await lineup([['s100', '9100'], ['s101', '9101']]));
+        await stopped(() => putFirst(backup));
+        playlists['/b.m3u'] = list(entry(9101, 'Second', 'Intl'));
+        await stopped(() => sync.syncSource(backup.id));
+        playlists['/b.m3u'] = other;
+        await sync.syncSource(backup.id);
+        assert.deepEqual(place(backup), [true, []]);
+        playlists['/b.m3u'] = real;
+        await sync.syncSource(backup.id);
+        assert.deepEqual(place(backup), [true, ['s9100']]);
+    } finally { playlists['/b.m3u'] = real; }
+});
+
+test('a booking takes in one other at most, and never another episode', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9100'], ['s102', '9101']]);
+    const d = sqlite.getDb(), now = Date.now();
+    d.prepare('DELETE FROM scheduled_recordings').run();
+    const add = (src, key, title, status, from, episode) => {
+        const id = d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, status, created_at)
+            VALUES (?, ?, 'pos_1', ?, 'x', ?, ?, ?, 1)`).run(title, src, key, now + from, now + from + 3600e3, status).lastInsertRowid;
+        if (episode) d.prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, 1)').run(id, `ep:${title}|${episode}`, id);
+        return id;
+    };
+    const gone = [], kept = [];
+    gone.push(add(primary.id, 's100', 'Live football', 'scheduled', 3600e3));
+    kept.push(add(primary.id, 's101', 'Live football', 'scheduled', 3600e3), add(backup.id, 's9100', 'Live football', 'scheduled', 3600e3));
+    gone.push(add(primary.id, 's100', 'Cricket', 'scheduled', 60e3));
+    kept.push(add(primary.id, 's101', 'Cricket', 'scheduled', 60e3), add(backup.id, 's9100', 'Cricket', 'recording', 60e3)); // one running there
+    kept.push(add(primary.id, 's102', 'A series', 'scheduled', 7 * 3600e3, 's1e1'), add(backup.id, 's9101', 'A series', 'scheduled', 7 * 3600e3, 's1e2'));
+    gone.push(add(primary.id, 's102', 'A series', 'scheduled', 9 * 3600e3, 's1e3'));
+    kept.push(add(backup.id, 's9101', 'A series', 'scheduled', 9 * 3600e3, 's1e3'));
+    await putFirst(backup);
+    await replaced(primary.id);
+    assert.deepEqual(q('SELECT id FROM scheduled_recordings ORDER BY id').map(r => r.id), kept);
+});
+
+test('the short programme after the one recorded before the move is booked, whether the new guide knows episodes or not', async () => {
+    for (const known of [true, false]) {
+        const { primary, backup } = await lineup([['s101', '9101']]);
+        const rules = load('services/recordingRules.mts'), d = sqlite.getDb(), min = 60e3, now = Date.now();
+        d.prepare('DELETE FROM scheduled_recordings').run();
+        d.prepare(`UPDATE recording_rules SET match = 'Short'`).run();
+        const id = d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, status, created_at, rule_id)
+            VALUES ('Short', ?, 'pos_2', 's101', 'Channel B', ?, ?, 'recording', 1, (SELECT id FROM recording_rules))`).run(primary.id, now - 5 * min, now + 5 * min).lastInsertRowid;
+        await putFirst(backup);
+        await replaced(primary.id);
+        const gen = q('SELECT active_gen AS g FROM epg_state WHERE source_id = ?', backup.id)[0].g;
+        const add = (from, to, episode) => d.prepare(`INSERT INTO epg_programs (source_id, channel_id, title, start_time, end_time, gen, flags, data) VALUES (?, 'B.uk', 'Short', ?, ?, ?, 0, ?)`)
+            .run(backup.id, now + from * min, now + to * min, gen, JSON.stringify(known ? { ep: episode } : {}));
+        add(-5, 5, 'S1E1'); add(5, 15, 'S1E2');
+        await rules.evaluate({ fresh: true });
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual(q('SELECT id, source_id AS s, status, program_start AS at FROM scheduled_recordings ORDER BY id').map(r => [r.id === id, r.s, r.status, Math.round((r.at - now) / min)]),
+            [[true, primary.id, 'recording', -5], [false, backup.id, 'scheduled', 5]], `episodes: ${known}`);
+        await clean();
+    }
+});
+
+test('the guide matches an older version reads change with an old guide that is removed, too', async () => {
+    const { primary, backup } = await lineup([['s101', '9101']]);
+    await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` });
+    await sync.syncSource(primary.id);
+    // The new one has no guide of its own: a guide source is on already, with its channel's own guide id.
+    spare = withOwnId;
+    await db.sources.update(backup.id, { epgUrl: null });
+    const own = xmltv('Second.uk');
+    playlists['/own.xml'] = () => own;
+    const guide = await db.sources.create({ type: 'epg', name: 'A guide', url: `${providerBase}/own.xml` });
+    const inOldTable = () => q('SELECT tvg_id AS t FROM epg_mappings WHERE source_id = ? AND mirrored IS NOT NULL', backup.id).map(r => r.t);
+    const inherit = (id, place) => sqlite.getDb().prepare('INSERT OR REPLACE INTO epg_inherited (source_id, channel_key, tvg_id, place, updated_at) VALUES (?, ?, ?, ?, 1)').run(backup.id, 's9101', id, place);
+    try {
+        await stopped(() => putFirst(backup));
+        await stopped(() => sync.syncSource(backup.id));
+        spare = null; // without the guide id now
+        await stopped(() => sync.syncSource(backup.id));
+        inherit('B.uk', 0); inherit('Second.uk', 1); // the first only in the old provider's guide, the next in the guide source
+        sync.mirrorGuideMatches();
+        await sync.syncSource(guide.id);
+        // Both guides on, as when the guide source was there first.
+        sqlite.getDb().prepare(`INSERT INTO epg_programs (source_id, channel_id, title, start_time, end_time, gen, flags) VALUES (?, 'B.uk', 'On now', ?, ?, 1, 0)`).run(primary.id, Date.now() - 600e3, Date.now() + 3600e3);
+        sqlite.getDb().prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, 1)').run(primary.id);
+        epgMapping.reset(); sync.mirrorGuideMatches();
+        assert.deepEqual(inOldTable(), ['B.uk']);
+        const real = sync.purgeEpgRows;
+        let then;
+        sync.purgeEpgRows = async function (...args) { then ??= inOldTable(); return real.apply(this, args); }; // stopped right after it is off
+        try { await sync.dropGuide(primary.id); } finally { sync.purgeEpgRows = real; }
+        assert.deepEqual(then, ['Second.uk']);
+    } finally { delete playlists['/own.xml']; }
+});

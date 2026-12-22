@@ -874,18 +874,24 @@ class SyncService {
     guideGoesLive(sourceId: number, gen: number): number[] {
         const db: Db = getDb();
         const show = db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, ?)');
+        return this.withGuideMatches(() => {
+            show.run(sourceId, gen);
+            if (!this.guideIsTheMains(sourceId)) return [];
+            const old = sources.listParsed().filter(s => s.role === 'backup' && s.type !== 'epg').map(s => s.id)
+                .filter(id => db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(id));
+            for (const id of old) show.run(id, -1);
+            return old;
+        });
+    }
+
+    /** Change which guides are on screen (`work`), and in the same write the guide matches they decide: a version put back right after it would look in the old one. */
+    withGuideMatches<T>(work: () => T): T {
         try {
-            return db.transaction(() => {
-                show.run(sourceId, gen);
-                let old: number[] = [];
-                if (this.guideIsTheMains(sourceId)) {
-                    old = sources.listParsed().filter(s => s.role === 'backup' && s.type !== 'epg').map(s => s.id)
-                        .filter(id => db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(id));
-                    for (const id of old) show.run(id, -1);
-                }
+            return getDb().transaction(() => {
+                const result = work();
                 epgMapping.reset(); // which guide ids have programmes
-                epgMapping.mirror(); // with the guide, or a version put back right after it looks in the old one
-                return old;
+                epgMapping.mirror();
+                return result;
             })();
         } finally { epgMapping.reset(); }
     }
@@ -909,7 +915,7 @@ class SyncService {
         db.prepare(`DELETE FROM sync_status WHERE source_id = ? AND type = 'epg'`).run(sourceId);
         feedCheck.forget(sourceId, 'guide');
         if (!had) { db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId); return; }
-        db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, -1)').run(sourceId); // off the lists at once
+        this.withGuideMatches(() => db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, -1)').run(sourceId)); // off the lists at once
         const removed = await this.purgeEpgRows(sourceId, '<>', -1);
         db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId);
         epgMapping.reset();

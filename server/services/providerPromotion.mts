@@ -30,6 +30,7 @@ import { LISTED_SQL, VISIBLE_SQL } from './channelNumbers.mts';
 import { bumpLineupRev } from './libraryRev.mts';
 import * as hiddenChannels from './hiddenChannels.mts';
 import * as epgMapping from './epgMapping.mts';
+import { rawNameKey } from './channelLinks.mts';
 
 const { getDb } = sqlite;
 
@@ -41,7 +42,7 @@ const keyOf = (streamId: unknown) => (/^\d+$/.test(String(streamId)) ? `s${strea
 
 /**
  * What making `toId` the primary in place of `fromId` would carry over. Pure read.
- * Returns { report, mapping } (mapping: old key -> new key, for the shown channels that carry).
+ * Returns { report, mapping, pairs } (mapping: old key -> new key, for the shown channels that carry; pairs: with the new one's name).
  */
 function plan(fromId: number, toId: number, db: Db = getDb()) {
     fromId = Number(fromId); toId = Number(toId);
@@ -52,10 +53,10 @@ function plan(fromId: number, toId: number, db: Db = getDb()) {
             ORDER BY COALESCE(p.sort_order, 999999999), p.name, p.id`).all(fromId) as any[]) {
         if (!listed.has(r.k)) listed.set(r.k, r.name);
     }
-    const mapping = new Map();
+    const mapping = new Map(), names = new Map<string, string | null>();
     let listingUnknown = false;
     let notInPlaylist = 0;
-    const links = db.prepare(`SELECT l.primary_key AS k, l.backup_stream_id AS stream, b.listed, b.stream_id AS present
+    const links = db.prepare(`SELECT l.primary_key AS k, l.backup_stream_id AS stream, b.listed, b.name, b.stream_id AS present
         FROM channel_links l
         LEFT JOIN backup_channels b ON b.source_id = l.backup_source_id AND b.stream_id = l.backup_stream_id
         WHERE l.primary_source_id = ? AND l.backup_source_id = ? AND l.status IN ${USABLE}
@@ -66,6 +67,7 @@ function plan(fromId: number, toId: number, db: Db = getDb()) {
         if (l.listed === 0) { outside.add(l.k); continue; }
         if (l.listed == null) listingUnknown = true;
         mapping.set(l.k, keyOf(l.stream));
+        names.set(keyOf(l.stream), l.name);
     }
     for (const k of outside) if (!mapping.has(k)) notInPlaylist++;
 
@@ -103,7 +105,7 @@ function plan(fromId: number, toId: number, db: Db = getDb()) {
         waiting: stillWaiting(db, fromId, toId, mapping),
         listingUnknown
     };
-    return { report, mapping };
+    return { report, mapping, pairs: [...mapping].map(([from, to]): Pairs[number] => [from, to, names.get(to) ?? null]) };
 }
 
 /** What is on a provider before `fromId`, waiting to move there (lineup_left), and has no match on `toId` either. */
@@ -159,11 +161,11 @@ const LEFT_KEPT_MS = 30 * 24 * 60 * 60 * 1000; // as long as a channel number is
 
 /**
  * - provider_switch: the backup that is to be the primary (one row). `places`: the order asked for. `promised`: the
- *   channels matched since it was asked for, old key to new: one that a later list lacks is waited for.
+ *   channels matched since it was asked for, old key to new and its name: one that a later list lacks is waited for.
  *   `seen`: when the two were last edited (`lastEdits`).
  * - lineup_left: matched channels the new primary did not list yet, and (`user_id`) one person's star that found its
  *   place taken, or (RULES, kept for as long as it takes) the series rules on a channel that is hidden there. `show`: the
- *   channel is put on screen when it comes.
+ *   channel is put on screen when it comes. `name`: the channel's; its id under another name is another channel.
  * - recording_moves: where a recording that was running at the move can carry on, and until its programme ends what a
  *   series rule goes by, so that it is not booked again there.
  * - provider_promotions: written by versions before this one, for a primary that has not imported yet; only read here.
@@ -176,17 +178,19 @@ function ensure(db: Db) {
         promised TEXT NOT NULL, created_at INTEGER NOT NULL, seen TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS lineup_left (
         to_source_id INTEGER NOT NULL, from_source_id INTEGER NOT NULL, old_key TEXT NOT NULL, new_key TEXT NOT NULL, user_id INTEGER NOT NULL DEFAULT 0,
-        show INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (to_source_id, from_source_id, old_key, user_id));
+        show INTEGER NOT NULL, created_at INTEGER NOT NULL, name TEXT, PRIMARY KEY (to_source_id, from_source_id, old_key, user_id));
     CREATE TABLE IF NOT EXISTS recording_moves (
         schedule_id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, stable_id TEXT NOT NULL, item_id TEXT NOT NULL)`);
     // #182: whether the target had its own earlier lineup, decided when the plan is stored (an import can make a record).
     try { db.exec('ALTER TABLE provider_promotions ADD COLUMN own_record INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* present */ }
 }
 
-type Pairs = [oldKey: string, newKey: string][];
+/** `name`: the new channel's when it was matched; a move is only onto a channel of that name (`fits`). Without one (an older version's) any is taken. */
+type Pairs = [oldKey: string, newKey: string, name?: string | null | undefined][];
+type Promised = Record<string, [newKey: string, name: string | null]>;
 
 /** A change of primary that waits for the new one's channel list. `expired`: it was given up, and the primary stays. */
-export interface Switch { fromId: number; toId: number; places: number[]; promised: Record<string, string>; since: number; expired: boolean }
+export interface Switch { fromId: number; toId: number; places: number[]; promised: Promised; since: number; expired: boolean }
 
 /** When these two were last edited, as `provider_switch.seen` has it: another time is an edit an older version made, which knows nothing of the change asked for. */
 const lastEdits = (db: Db, ...ids: number[]) => JSON.stringify(ids.map(id => db.prepare<[number], { at: string | null }>(`SELECT json_extract(data, '$.updated_at') AS at FROM app_sources WHERE id = ?`).get(id)?.at ?? null));
@@ -198,7 +202,7 @@ function pending(db: Db = getDb()): Switch | null {
         'SELECT from_source_id AS fromId, to_source_id AS toId, places, promised, created_at AS since, seen FROM provider_switch').get();
     if (!row) return null;
     if (currentPrimary(db) !== row.fromId || !backupIds(db).includes(row.toId) || row.seen !== lastEdits(db, row.fromId, row.toId)) { clear(db); return null; }
-    return { ...row, places: JSON.parse(row.places) as number[], promised: JSON.parse(row.promised) as Record<string, string>, expired: row.since < Date.now() - LEFT_KEPT_MS };
+    return { ...row, places: JSON.parse(row.places) as number[], promised: JSON.parse(row.promised) as Promised, expired: row.since < Date.now() - LEFT_KEPT_MS };
 }
 
 /** The backup whose next complete channel list makes it the primary, or null. */
@@ -209,29 +213,32 @@ function arriving(db: Db = getDb()): number | null {
 
 /**
  * What is matched for the change: as the links are now, and what they were since it was asked for where the new list lacks
- * the channel. An earlier match alone moves nothing onto a channel that is listed (`known` counts it): its id may be another channel's by now.
+ * the channel, or has another under its id. An earlier match alone moves nothing onto one that is listed (`known` counts it).
  */
-function matched(db: Db, { fromId, toId, promised }: Switch, itemOf: Map<string, string>): { pairs: Pairs; known: number } {
-    const { mapping } = plan(fromId, toId, db);
-    let known = mapping.size;
+function matched(db: Db, { fromId, toId, promised }: Switch, listed: Listed): { pairs: Pairs; known: number } {
+    const { mapping, pairs } = plan(fromId, toId, db);
+    let known = pairs.length;
     const settled = new Set([ // hidden (every copy of it), or the match turned down, since
         ...db.prepare<[number], { k: string }>(`SELECT p.stable_id AS k FROM playlist_items p WHERE p.source_id = ? AND p.type = 'live' AND p.stable_id IS NOT NULL GROUP BY p.stable_id HAVING NOT MAX(${LISTED_SQL})`).all(fromId),
         ...db.prepare<[number, number], { k: string }>(`SELECT primary_key AS k FROM channel_links WHERE primary_source_id = ? AND backup_source_id = ? AND status = 'rejected'`).all(fromId, toId)
     ].map(r => r.k));
-    for (const [from, to] of Object.entries(promised)) {
+    for (const [from, [to, name]] of Object.entries(promised)) {
         if (mapping.has(from) || settled.has(from)) continue;
         known++;
-        if (!itemOf.has(to)) mapping.set(from, to);
+        if (!fits(listed, [from, to, name])) pairs.push([from, to, name]);
     }
-    return { pairs: [...mapping.entries()], known };
+    return { pairs, known };
 }
+
+/** Whether the channel is listed, and is still the one that was matched. */
+const fits = ({ names }: Listed, [, to, name]: Pairs[number]) => !!names.get(to)?.some(n => name == null || rawNameKey(n) === rawNameKey(name));
+const toPromised = (pairs: Pairs): Promised => Object.fromEntries(pairs.map(([from, to, name]) => [from, [to, name ?? null]]));
 
 /** The coming primary has been read as a backup and matched: what is matched now is waited for, whatever its next lists lack. */
 function remember(toId: number, db: Db = getDb()) {
     const change = pending(db);
     if (change?.toId !== toId) return;
-    const { mapping } = plan(change.fromId, toId, db);
-    db.prepare('UPDATE provider_switch SET promised = ?').run(JSON.stringify({ ...change.promised, ...Object.fromEntries(mapping) }));
+    db.prepare('UPDATE provider_switch SET promised = ?').run(JSON.stringify({ ...change.promised, ...toPromised(plan(change.fromId, toId, db).pairs) }));
 }
 
 /** Whose channels each provider lists: at another address or login the same channel id may be another channel. */
@@ -276,10 +283,10 @@ function request(ids: number[], db: Db = getDb()): Report | null {
     ensure(db);
     const fromId = currentPrimary(db), toId = ids[0]!;
     if (fromId === null || fromId === toId || !backupIds(db).includes(toId)) { clear(db); return null; }
-    const { report, mapping } = plan(fromId, toId, db), was = pending(db);
+    const { report, pairs } = plan(fromId, toId, db), was = pending(db);
     const same = was?.toId === toId && !was.expired;
     db.prepare('INSERT OR REPLACE INTO provider_switch (one, from_source_id, to_source_id, places, promised, created_at, seen) VALUES (1, ?, ?, ?, ?, ?, ?)')
-        .run(fromId, toId, JSON.stringify(ids), JSON.stringify({ ...(same ? was.promised : {}), ...Object.fromEntries(mapping) }), same ? was.since : Date.now(), lastEdits(db, fromId, toId));
+        .run(fromId, toId, JSON.stringify(ids), JSON.stringify({ ...(same ? was.promised : {}), ...toPromised(pairs) }), same ? was.since : Date.now(), lastEdits(db, fromId, toId));
     return report;
 }
 
@@ -298,19 +305,20 @@ const hasChannels = (db: Db, sourceId: number) => !!db.prepare(`SELECT 1 FROM pl
 
 /** Keep matches for a later import of `toId`; `userId`: only that person's star. */
 function leave(db: Db, toId: number, fromId: number, pairs: Pairs, show: boolean, userId = 0, since = Date.now()) {
-    const insert = db.prepare('INSERT OR REPLACE INTO lineup_left (to_source_id, from_source_id, old_key, new_key, user_id, show, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
-    for (const [from, to] of pairs) insert.run(toId, fromId, from, to, userId, show ? 1 : 0, since);
+    const insert = db.prepare('INSERT OR REPLACE INTO lineup_left (to_source_id, from_source_id, old_key, new_key, user_id, show, created_at, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const [from, to, name] of pairs) insert.run(toId, fromId, from, to, userId, show ? 1 : 0, since, name ?? null);
 }
 
-interface Left { fromId: number; old_key: string; new_key: string; user_id: number; show: number; since: number }
-const leftFor = (db: Db, toId: number) => db.prepare<[number], Left>('SELECT from_source_id AS fromId, old_key, new_key, user_id, show, created_at AS since FROM lineup_left WHERE to_source_id = ?').all(toId);
+interface Left { fromId: number; old_key: string; new_key: string; user_id: number; show: number; since: number; name: string | null }
+const leftFor = (db: Db, toId: number) => db.prepare<[number], Left>('SELECT from_source_id AS fromId, old_key, new_key, user_id, show, created_at AS since, name FROM lineup_left WHERE to_source_id = ?').all(toId);
 
 /** The primary is `toId` now, not `fromId`: what still waited to move to that one waits for this one, where its channel is matched here. */
-function passOn(db: Db, fromId: number, toId: number, mapping: Map<string, string>) {
+function passOn(db: Db, fromId: number, toId: number, pairs: Pairs) {
+    const next = new Map(pairs.map(p => [p[0], p]));
     for (const l of leftFor(db, fromId)) {
-        const to = mapping.get(l.new_key);
+        const to = next.get(l.new_key);
         if (!to || l.fromId === toId) continue;
-        leave(db, toId, l.fromId, [[l.old_key, to]], l.show === 1, l.user_id, l.since);
+        leave(db, toId, l.fromId, [[l.old_key, to[1], to[2]]], l.show === 1, l.user_id, l.since);
         dropLeft(db, 'to_source_id = ? AND from_source_id = ? AND old_key = ? AND user_id = ?', fromId, l.fromId, l.old_key, l.user_id);
     }
 }
@@ -363,24 +371,28 @@ function bookingWaits(schedule: { source_id: number; channel_item_id: string; ch
 /** What a move did. */
 interface Moved { visibility: 'own' | 'carried'; shown: number; hidden: number; numbers: number; favourites: number; favouritesLeft: number; seriesRules: number; schedules: number }
 
-/** The new primary's live channels as an import left them. */
-interface Listed { toId: number; rows: { id: string; k: string; category_id: string | null; is_hidden: number }[]; itemOf: Map<string, string> }
+/** The new primary's live channels as an import left them. `used`: the bookings that came to it, or took one in: each is one programme already. */
+interface Listed { used: Set<number>; names: Map<string, string[]>; toId: number; rows: { id: string; k: string; category_id: string | null; is_hidden: number }[]; itemOf: Map<string, string> }
 
 function listedNow(db: Db, toId: number): Listed {
-    const rows = db.prepare<[number], { id: string; item_id: string; k: string; category_id: string | null; is_hidden: number }>(`SELECT id, item_id, COALESCE(stable_id, item_id) AS k, category_id, is_hidden FROM playlist_items
+    const rows = db.prepare<[number], { id: string; item_id: string; k: string; name: string; category_id: string | null; is_hidden: number }>(`SELECT id, item_id, COALESCE(stable_id, item_id) AS k, name, category_id, is_hidden FROM playlist_items
         WHERE source_id = ? AND type = 'live' ORDER BY COALESCE(sort_order, 999999999), id`).all(toId);
     const itemOf = new Map<string, string>();
-    for (const r of rows) if (!itemOf.has(r.k)) itemOf.set(r.k, r.item_id);
-    return { toId, rows, itemOf };
+    const names = new Map<string, string[]>();
+    for (const r of rows) {
+        if (!itemOf.has(r.k)) { itemOf.set(r.k, r.item_id); names.set(r.k, []); }
+        names.get(r.k)!.push(r.name);
+    }
+    return { toId, rows, itemOf, names, used: new Set() };
 }
 
 /**
  * Move what belongs to these channels (all listed now). `late`: the new primary has been in use since, so this only adds: a
  * channel that has a number keeps it.
  */
-function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs: Pairs, moved: Moved, { late, show, since }: { late: boolean; show: boolean; since?: Map<string, number> }) {
-    const now = Date.now();
-    const mapping = new Map(pairs);
+function movePairs(db: Db, fromId: number, listed: Listed, pairs: Pairs, moved: Moved, { late, show, since }: { late: boolean; show: boolean; since?: Map<string, number> }) {
+    const now = Date.now(), { toId, rows, itemOf } = listed;
+    const mapping = new Map(pairs.map(([from, to]) => [from, to]));
     // Numbers: the old channel's number moves; a key that already took one keeps it (two channels linked to one).
     const taken = new Set<string>();
     const numberOf = (sourceId: number, key: string) => db.prepare<[number, string], { number: number }>('SELECT number FROM channel_numbers WHERE source_id = ? AND channel_key = ?').get(sourceId, key)?.number;
@@ -394,7 +406,7 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
         taken.add(to);
     }
     for (const f of db.prepare<[number], { user_id: number; k: string }>(`SELECT user_id, COALESCE(stable_id, item_id) AS k FROM favorites WHERE source_id = ? AND item_type = 'channel'`).all(fromId)) {
-        if (mapping.has(f.k)) moveStar(db, fromId, { toId, itemOf }, [f.k, mapping.get(f.k)!], f.user_id, moved, since?.get(f.k));
+        if (mapping.has(f.k)) moveStar(db, fromId, listed, [f.k, mapping.get(f.k)!], f.user_id, moved, since?.get(f.k));
     }
     // Its guide matches, then those it had itself taken over, then any already here: the first with programmes stands in
     // where the new primary's own guide id has none (epgMapping.effectiveTvgId), so nothing here waits for its guide.
@@ -418,11 +430,11 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
             goOn.run(r.id, toId, to, itemOf.get(to));
             if (r.status !== 'recording') continue;
             // The same airing, set to record on the new channel as well, is this recording.
-            const [running] = bookingsOn(db, 'id = ?', r.id), same = sameAiring(running!, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting')`, toId, to));
-            if (same) merge(db, same, running!);
+            const [running] = bookingsOn(db, 'id = ?', r.id), same = sameAiring(db, running!, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting')`, toId, to));
+            if (same) { merge(db, same, running!); listed.used.add(r.id); }
         }
     }
-    moved.schedules += moveBookings(db, fromId, { toId, itemOf }, mapping);
+    moved.schedules += moveBookings(db, fromId, listed, mapping);
     if (show) {
         // New here, so hidden by nobody. A hidden group is opened for it, with the group's other channels hidden one by one.
         const targets = new Set(mapping.values()), groups = new Set<string>();
@@ -439,11 +451,11 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
             row.is_hidden = hidden;
         }
     }
-    moveRules(db, fromId, toId, mapping, moved);
+    moveRules(db, fromId, listed, mapping, moved);
 }
 
 /** The series rules on these channels, once their channel is on screen: a rule sees no other. One on a hidden channel waits until it is shown. */
-function moveRules(db: Db, fromId: number, toId: number, mapping: Map<string, string>, moved: Moved) {
+function moveRules(db: Db, fromId: number, { toId, names }: Listed, mapping: Map<string, string>, moved: Moved) {
     if (!tableExists(db, 'recording_rules')) return;
     const update = db.prepare('UPDATE recording_rules SET source_id = ?, channel_stable_id = ?, channel_item_id = ? WHERE id = ?');
     // Any copy of the channel that is on screen; each by an indexed column, since this runs per rule.
@@ -454,7 +466,7 @@ function moveRules(db: Db, fromId: number, toId: number, mapping: Map<string, st
         if (!to) continue;
         const row = visible[0]!.get(toId, to) || visible[1]!.get(toId, to);
         if (row) moved.seriesRules += update.run(toId, to, row.id, r.id).changes;
-        else leave(db, toId, fromId, [[r.k, to]], false, RULES);
+        else leave(db, toId, fromId, [[r.k, to, names.get(to)?.[0]]], false, RULES);
     }
 }
 
@@ -469,12 +481,16 @@ const bookingsOn = (db: Db, where: string, ...args: (string | number)[]) => db.p
 /**
  * The one of these bookings, on the channel `b`'s is matched with, that is certainly of the same airing: the same title (or
  * the same game), starting within 15 minutes, as two guides differ, and on together for more than half of the shorter one
- * (a short programme shown twice in a row is two airings). In doubt both stay: one recording too many can be deleted.
+ * (a short programme shown twice in a row is two airings), and series rules do not know them as two episodes. In doubt both
+ * stay: one recording too many can be deleted.
  */
-function sameAiring(b: Booking, others: Booking[]): Booking | undefined {
+function sameAiring(db: Db, b: Booking, others: Booking[]): Booking | undefined {
+    const episodesOf = db.prepare<[number], { e: string }>(`SELECT substr(identity, instr(identity, '|') + 1) AS e FROM recording_rule_hits WHERE schedule_id = ? AND identity LIKE 'ep:%|%'`);
+    const episodes = (x: Booking) => episodesOf.all(x.id).map(r => r.e), mine = episodes(b);
+    const another = (o: Booking) => { const its = episodes(o); return mine.length > 0 && its.length > 0 && !its.some(e => mine.includes(e)); };
     const title = (x: Booking) => x.title.trim().toLowerCase(), gap = (o: Booking) => Math.abs(o.start - b.start);
     const together = (o: Booking) => Math.min(o.end, b.end) - Math.max(o.start, b.start) > Math.min(o.end - o.start, b.end - b.start) / 2;
-    return others.filter(o => o.id !== b.id && gap(o) <= SAME_AIRING_MS && together(o) && (b.sport_game_id && o.sport_game_id ? o.sport_game_id === b.sport_game_id : title(o) === title(b))).sort((x, y) => gap(x) - gap(y))[0];
+    return others.filter(o => o.id !== b.id && gap(o) <= SAME_AIRING_MS && together(o) && (b.sport_game_id && o.sport_game_id ? o.sport_game_id === b.sport_game_id : title(o) === title(b) && !another(o))).sort((x, y) => gap(x) - gap(y))[0];
 }
 
 /** `b` is the airing `into` records: one is left, for all the time either had, and a viewer's own stays a viewer's. */
@@ -492,17 +508,17 @@ function merge(db: Db, b: Booking, into: Booking) {
  * set to record there for the same airing (`sameAiring`) is left as the one. What
  * a series rule has acted on follows its channel too (recording_rule_hits names it `air:<provider>:<channel>|<time>`).
  */
-function moveBookings(db: Db, fromId: number, { toId, itemOf }: Pick<Listed, 'toId' | 'itemOf'>, mapping: Map<string, string>): number {
+function moveBookings(db: Db, fromId: number, { toId, itemOf, used }: Listed, mapping: Map<string, string>): number {
     if (!tableExists(db, 'scheduled_recordings')) return 0;
     const update = db.prepare('UPDATE scheduled_recordings SET source_id = ?, channel_stable_id = ?, channel_item_id = ? WHERE id = ?');
-    const moved = new Set<number>(); // two channels matched with one: what was booked on each of them is two programmes
     let n = 0;
     for (const b of bookingsOn(db, "source_id = ? AND (status IN ('scheduled', 'waiting') OR (status = 'cancelled' AND rule_id IS NOT NULL AND program_end > ?))", fromId, Date.now())) {
         const to = mapping.get(b.k);
         if (!to) continue;
-        const same = b.status === 'cancelled' || b.cancelling ? undefined : sameAiring(b, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting', 'recording')`, toId, to).filter(o => !moved.has(o.id)));
+        const same = b.status === 'cancelled' || b.cancelling ? undefined : sameAiring(db, b, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting', 'recording')`, toId, to).filter(o => !used.has(o.id))); // two channels matched with one: what was booked on each is two programmes
         if (same) merge(db, b, same);
-        else { update.run(toId, to, itemOf.get(to), b.id); moved.add(b.id); }
+        else update.run(toId, to, itemOf.get(to), b.id);
+        used.add(same ? same.id : b.id);
         if (b.status !== 'cancelled') n++;
     }
     const own = `air:${fromId}:`;
@@ -515,10 +531,10 @@ function moveBookings(db: Db, fromId: number, { toId, itemOf }: Pick<Listed, 'to
 }
 
 /** One person's star, by identity (another may still be stored at that position from before a reorder); kept for later when its place is taken. */
-function moveStar(db: Db, fromId: number, { toId, itemOf }: Pick<Listed, 'toId' | 'itemOf'>, pair: Pairs[number], userId: number, moved: Moved, since?: number) {
+function moveStar(db: Db, fromId: number, { toId, itemOf, names }: Listed, pair: Pairs[number], userId: number, moved: Moved, since?: number) {
     if (sqlite.favorites.addIdentified(userId, toId, pair[1], itemOf.get(pair[1])!, 'channel', { keepUnlisted: true }).ok) { moved.favourites++; return; }
     moved.favouritesLeft++;
-    leave(db, toId, fromId, [pair], false, userId, since);
+    leave(db, toId, fromId, [[pair[0], pair[1], names.get(pair[1])?.[0]]], false, userId, since);
 }
 
 /** Show these channels of the new primary (`shown`) and hide every other. */
@@ -538,9 +554,9 @@ function showOnly(db: Db, { toId, rows }: Listed, shown: Set<string>) {
 
 /** What waited in lineup_left for channels that are listed now. Returns the first provider something moved from. */
 function moveLeft(db: Db, listed: Listed, moved: Moved): { fromId: number | undefined; showed: boolean } {
-    const { toId, itemOf } = listed;
+    const { toId } = listed;
     let fromId: number | undefined, showed = false;
-    const left = leftFor(db, toId).filter(l => itemOf.has(l.new_key));
+    const left = leftFor(db, toId).filter(l => fits(listed, [l.old_key, l.new_key, l.name]));
     const channels = new Map<string, { fromId: number; show: boolean; pairs: Pairs; since: Map<string, number> }>(); // moved together: each move reads the whole list
     for (const l of left) {
         if (!l.user_id) {
@@ -552,7 +568,7 @@ function moveLeft(db: Db, listed: Listed, moved: Moved): { fromId: number | unde
         }
         dropLeft(db, 'to_source_id = ? AND from_source_id = ? AND old_key = ? AND user_id = ?', toId, l.fromId, l.old_key, l.user_id);
         const before = moved.favourites + moved.seriesRules;
-        if (l.user_id === RULES) moveRules(db, l.fromId, toId, new Map([[l.old_key, l.new_key]]), moved);
+        if (l.user_id === RULES) moveRules(db, l.fromId, listed, new Map([[l.old_key, l.new_key]]), moved);
         const kept = db.prepare(`SELECT 1 FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = 'channel' AND COALESCE(stable_id, item_id) = ?`).get(l.user_id, l.fromId, l.old_key);
         if (kept) moveStar(db, l.fromId, listed, [l.old_key, l.new_key], l.user_id, moved, l.since); // its 30 days go on
         if (moved.favourites + moved.seriesRules > before) fromId ??= l.fromId;
@@ -573,14 +589,14 @@ function moveLeft(db: Db, listed: Listed, moved: Moved): { fromId: number | unde
  */
 function arrived(db: Db, sourceId: number | string) {
     const listed = listedNow(db, Number(sourceId));
-    const { toId, rows, itemOf } = listed;
+    const { toId, rows } = listed;
     if (!rows.length) return null;
     const change = arriving(db) === toId ? pending(db) : null;
     if (!change && currentPrimary(db) !== toId) return null;
     const old = change ? undefined : db.prepare<[number], { fromId: number; mapping: string; own: number }>('SELECT from_source_id AS fromId, mapping, own_record AS own FROM provider_promotions WHERE to_source_id = ?').get(toId);
-    const match = change ? matched(db, change, itemOf) : undefined;
+    const match = change ? matched(db, change, listed) : undefined;
     const pairs: Pairs = match ? match.pairs : old ? JSON.parse(old.mapping) : [];
-    const isListed = ([, to]: Pairs[number]) => itemOf.has(to), known = match ? match.known : pairs.length;
+    const isListed = (p: Pairs[number]) => fits(listed, p), known = match ? match.known : pairs.length;
     if (known && !pairs.some(isListed)) return { fromSourceId: (change || old)!.fromId, unmatched: known };
     // Its own record (already re-applied by hiddenChannels.after) decides what a former primary shows: moving back
     // restores it exactly. Otherwise the carried channels are shown and every other one is hidden.
@@ -595,8 +611,8 @@ function arrived(db: Db, sourceId: number | string) {
         // It has a lineup of its own from now on, for when it is put first again.
         db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(wasPrimaryKey(toId), String(Date.now()));
         const carries = pairs.length > 0 && !own;
-        if (carries) showOnly(db, listed, new Set(pairs.map(([, to]) => to)));
-        if (change) passOn(db, change.fromId, toId, new Map(pairs));
+        if (carries) showOnly(db, listed, new Set(pairs.filter(isListed).map(([, to]) => to)));
+        if (change) passOn(db, change.fromId, toId, pairs);
         const left = moveLeft(db, listed, moved); // before this one's: what this import leaves is for the next
         if (pairs.length) {
             movePairs(db, fromId!, listed, pairs.filter(isListed), moved, { late: false, show: false });
