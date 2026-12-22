@@ -350,6 +350,12 @@ function stopTimeOf(schedule: WindowRow): number {
     return stopOf(schedule); // 0442: capped at the current floor + 4 h
 }
 
+/** #347 (Codex): the schedule as it is now, while it is still the tick's to start (pending, not being cancelled), else null. */
+function stillPending(id: number): ScheduledRow | null {
+    const now = scheduledDb.getById(id);
+    return now && ['scheduled', 'waiting'].includes(now.status) && !now.cancelling ? now : null;
+}
+
 /** #12 (D-42): why a schedule that loses its clash waits, naming the one that wins it. */
 function clashReason(winner: ScheduledRow): string {
     const how = winner.status === 'recording' ? 'which is recording' : winner.status === 'completed' ? 'which recorded instead'
@@ -387,6 +393,6 @@ function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null 
 }
 
 export {
-    wire, scheduleFromProgram, linkGame, chooseScheduled, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stopTimeOf,
+    wire, scheduleFromProgram, linkGame, chooseScheduled, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
     clashReason, CLASH_PREFIX, choiceEpoch, holds, holderOf
 };
