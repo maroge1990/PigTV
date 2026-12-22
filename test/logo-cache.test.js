@@ -40,7 +40,7 @@ before(async () => {
     const app = express();
     // No ffmpegPath set: exercises the "keep the original" path without
     // depending on ffmpeg being installed in the test environment.
-    app.use('/api/logo', load('routes/logo'));
+    app.use('/api/logo', load('routes/logo.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -122,7 +122,7 @@ test('a non-image response is refused rather than cached', async () => {
 
 // ---- S6 (0249): the download's deadline covers the body; the conversion is bounded too ----------
 
-const logoRoute = () => load('routes/logo');
+const logoRoute = () => load('routes/logo.mts').default;
 for (const [label, write] of [['headers, then nothing', () => {}], ['headers and a few bytes, then nothing', (res) => res.write(PNG_BYTES)]]) {
     test(`S6: ${label} - the request answers by the deadline and the upstream connection is closed`, async () => {
         const timeouts = logoRoute().timeouts || {}; // (absent before 0249: the old code then simply never answers)

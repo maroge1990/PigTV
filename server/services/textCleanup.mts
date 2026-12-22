@@ -25,9 +25,9 @@ const BADGE_SUFFIX_RE = /[ᴀ-ᶿʰ-˿ɐ-ʯ  ]+$/;
  * @returns {string|null|undefined} the input with any trailing badge removed;
  *   non-strings and empty strings are returned unchanged.
  */
-function stripBadgeSuffix(s) {
+function stripBadgeSuffix<T>(s: T): T | string {
     if (!s || typeof s !== 'string') return s;
     return s.replace(BADGE_SUFFIX_RE, '').trim();
 }
 
-module.exports = { stripBadgeSuffix };
+export { stripBadgeSuffix };

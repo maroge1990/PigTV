@@ -26,7 +26,7 @@ const sqlite = load('db/sqlite');
 const sportsEvents = load('services/sportsEvents');
 const rules = load('services/recordingRules');
 const { scheduled, initSchema } = load('db/recordingsDb');
-const { programmeData } = load('services/syncService');
+const { programmeData } = load('services/syncService.mts').default;
 
 const H = 60 * 60 * 1000;
 const M = 60 * 1000;

@@ -40,7 +40,7 @@ before(async () => {
     imageBase = `http://127.0.0.1:${imageServer.address().port}`;
 
     const app = express();
-    app.use('/api/logo', load('routes/logo'));
+    app.use('/api/logo', load('routes/logo.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

@@ -71,7 +71,7 @@ before(async () => {
 
     const app = express();
     app.locals.ffmpegPath = haveFfmpeg ? 'ffmpeg' : null;
-    app.use('/api/logo', load('routes/logo'));
+    app.use('/api/logo', load('routes/logo.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -139,7 +139,7 @@ test('?size=640 is at most 640 px wide, made once from the original; a narrower 
 
 test('without ffmpeg, every size is the original', async () => {
     const app = express();
-    app.use('/api/logo', load('routes/logo'));
+    app.use('/api/logo', load('routes/logo.mts').default);
     const bare = app.listen(0, '127.0.0.1');
     await once(bare, 'listening');
     try {
@@ -191,9 +191,9 @@ test('a cache-version change drops the originals and the 640 px copies with the 
     await get(`${p}?size=640`);
     assert.ok(fs.existsSync(path.join(logosDir, `${key}.orig`)) && fs.existsSync(path.join(logosDir, `${key}.640`)));
     db.prepare("DELETE FROM meta WHERE key = 'logo_cache_version'").run();
-    delete require.cache[require.resolve(path.join(sandbox, 'server', 'routes', 'logo'))];
+    load('routes/logo.mts')._resetVersionCheck(); // as after a restart
     const app = express();
-    app.use('/api/logo', load('routes/logo'));
+    app.use('/api/logo', load('routes/logo.mts').default);
     const fresh = app.listen(0, '127.0.0.1');
     await once(fresh, 'listening');
     try {
@@ -251,19 +251,15 @@ test('#201: a raster at ?size=3840 is never upscaled; a broken SVG is a 404, not
     assert.equal(first.status, 404);
     const marker = path.join(logosDir, `${keyForUrl(`${imageBase}/broken.svg`)}.3840.fail`);
     assert.ok(fs.existsSync(marker), 'the failure is remembered');
-    const raster = load('services/svgRaster'), real = raster.draw;
-    let draws = 0;
-    raster.draw = async (...a) => { draws++; return real(...a); };
-    try {
-        assert.equal((await get(`${p}?size=3840`)).status, 404);
-        assert.equal(draws, 0, 'not drawn again within a day');
-    } finally { raster.draw = real; }
+    const raster = load('services/svgRaster.mts'), drawn = raster.stats.workers;
+    assert.equal((await get(`${p}?size=3840`)).status, 404);
+    assert.equal(raster.stats.workers, drawn, 'not drawn again within a day');
 });
 
 // 0425 (0424 Codex round 1, high): any registered SVG, a provider's channel logo too, reaches the draw; only its width
 // was bounded, so width="1" height="100" asked for a 3840 x 384000 RGBA render (~5.9 GB) on the main thread.
 test('0425: an extreme aspect-ratio SVG is refused before rendering, fast, and the server keeps answering', async () => {
-    const raster = load('services/svgRaster');
+    const raster = load('services/svgRaster.mts');
     // 1 x 2: 3840 x 7680, taller than 4320 (drawable, so the old code answered it 200 after rendering 118 MB of pixels).
     const p = logo('tall.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="2"><rect width="1" height="2"/></svg>'), 'image/svg+xml');
     const began = Date.now();
@@ -278,7 +274,7 @@ test('0425: an extreme aspect-ratio SVG is refused before rendering, fast, and t
 });
 
 test('0425: a draw past the deadline is terminated and answers 404', async () => {
-    const raster = load('services/svgRaster');
+    const raster = load('services/svgRaster.mts');
     const saved = raster.limits.timeoutMs;
     raster.limits.timeoutMs = 1; // shorter than a worker takes to start
     try {
@@ -289,7 +285,7 @@ test('0425: a draw past the deadline is terminated and answers 404', async () =>
 });
 
 test('0425: two requests at once for the same key draw once; too many waiting is 503 and not remembered', async () => {
-    const raster = load('services/svgRaster');
+    const raster = load('services/svgRaster.mts');
     const p = logo('twice.svg', TRACK, 'image/svg+xml');
     const before = raster.stats.workers;
     const [a, b] = await Promise.all([get(`${p}?size=3840`), get(`${p}?size=3840`)]);
@@ -310,7 +306,7 @@ test('0425: two requests at once for the same key draw once; too many waiting is
 // 0426 (0425 Codex round 2, high): an embedded bitmap is decoded in WASM memory, outside the worker's heap limit and
 // the canvas bound (a 64 KB SVG holding a 6000 x 6000 PNG grew the process by ~230 MB), so such an SVG is never drawn.
 test('0426: an SVG that embeds or links content is refused before any worker starts', async () => {
-    const raster = load('services/svgRaster');
+    const raster = load('services/svgRaster.mts');
     const inner = png(20, 10).toString('base64');
     const embedded = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="160" height="96">'
         + `<image width="160" height="96" xlink:href="data:image/png;base64,${inner}"/></svg>`);

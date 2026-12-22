@@ -21,7 +21,7 @@ load('services/sportsEvents')._buildInline(true); // this thread's LIVE_HOURS ch
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 const { keyForUrl } = load('services/logoCache');
 
 const H = 3600000;
@@ -55,7 +55,7 @@ before(async () => {
 
     const app = express();
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/library', load('routes/library'));
+    app.use('/api/library', load('routes/library.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -110,7 +110,7 @@ test('#56: a live sport game\'s airing is live, its replay is not (from the buil
 });
 
 test('#56: episode text from the forms <episode-num> takes', () => {
-    const { episodeText } = load('services/programmeFields');
+    const { episodeText } = load('services/programmeFields.mts');
     assert.equal(episodeText('S02E05'), 'S2 E5');
     assert.equal(episodeText('S2 E5'), 'S2 E5');
     assert.equal(episodeText('Season 3 Episode 12'), 'S3 E12');

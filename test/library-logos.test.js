@@ -18,8 +18,8 @@ const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const db = load('db');
 const auth = load('auth');
-const sync = load('services/syncService');
-const libraryRouter = load('routes/library');
+const sync = load('services/syncService.mts').default;
+const libraryRouter = load('routes/library.mts').default;
 const { keyForUrl } = load('services/logoCache');
 
 let server, base, token, source, epg;

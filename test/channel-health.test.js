@@ -75,7 +75,7 @@ before(async () => {
     app.use(express.json());
     app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
     app.use('/api/info', load('routes/info'));
-    app.use('/api/library', load('routes/library'));
+    app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/playback', load('routes/playback'));
     app.use('/api/status', load('routes/status'));
     server = app.listen(0, '127.0.0.1');

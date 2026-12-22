@@ -3,10 +3,13 @@
  * Parses EXTM3U format playlists and extracts channel information line-by-line
  */
 
-const readline = require('readline');
-const { Readable } = require('stream');
-const { stripBadgeSuffix } = require('./textCleanup');
-const { providerFetch } = require('./providerFetch'); // #106: deadline and the configured User-Agent
+import readline from 'readline';
+import streamApi from 'stream';
+import { stripBadgeSuffix } from './textCleanup.mts';
+import { providerFetch } from './providerFetch.mts'; // #106: deadline and the configured User-Agent
+import fs from 'fs';
+
+const { Readable } = streamApi;
 
 /**
  * Generate a simple stable ID from name and group
@@ -14,7 +17,9 @@ const { providerFetch } = require('./providerFetch'); // #106: deadline and the 
  * @param {string} group - Group title
  * @returns {string} Stable ID
  */
-function generateStableId(name, group) {
+interface Extinf { duration: number; tvgId: string | null; tvgName: string | null; tvgLogo: string | null; groupTitle: string | null; name: string | null }
+
+function generateStableId(name: string | null, group: string | null) {
     const str = `${name || 'unknown'}:${group || 'unknown'}`;
     // Simple hash function
     let hash = 0;
@@ -31,8 +36,8 @@ function generateStableId(name, group) {
  * @param {string} line - EXTINF line
  * @returns {Object} Parsed channel info
  */
-function parseExtinf(line) {
-    const info = {
+function parseExtinf(line: string) {
+    const info: Extinf = {
         duration: -1,
         tvgId: null,
         tvgName: null,
@@ -45,8 +50,8 @@ function parseExtinf(line) {
     const match = line.match(/#EXTINF:(-?\d+\.?\d*)\s*(.*)/);
     if (!match) return info;
 
-    info.duration = parseFloat(match[1]);
-    const rest = match[2];
+    info.duration = parseFloat(match[1]!);
+    const rest = match[2]!;
 
     // Extract attributes using regex
     const attrPatterns = {
@@ -59,7 +64,7 @@ function parseExtinf(line) {
     for (const [key, pattern] of Object.entries(attrPatterns)) {
         const attrMatch = rest.match(pattern);
         if (attrMatch) {
-            info[key] = attrMatch[1];
+            info[key as 'tvgId'] = attrMatch[1]!;
         }
     }
 
@@ -89,8 +94,8 @@ function parseExtinf(line) {
  * @param {Readable|string} input - M3U content as Stream or String
  * @returns {Promise<{ channels: Array, groups: Array }>}
  */
-async function parse(input) {
-    const channels = [];
+async function parse(input: string | NodeJS.ReadableStream) {
+    const channels: any[] = [];
     const groupsSet = new Set();
     let currentInfo = null;
     let currentGroup = null;
@@ -149,7 +154,7 @@ async function parse(input) {
     const groups = Array.from(groupsSet).map((name, index) => ({
         id: `group_${index}`,
         name,
-        channelCount: channels.filter(c => c.groupTitle === name).length
+        channelCount: channels.filter((c: any) => c.groupTitle === name).length
     }));
 
     return { channels, groups };
@@ -160,16 +165,16 @@ async function parse(input) {
  * @param {string} url - M3U playlist URL
  * @returns {Promise<{ channels: Array, groups: Array }>}
  */
-async function fetchAndParse(url) {
+async function fetchAndParse(url: string) {
     const response = await providerFetch(url, 'playlist');
     if (!response.ok) {
         throw new Error(`Failed to fetch M3U: ${response.status} ${response.statusText}`);
     }
 
     // Check if body is a Node.js stream (undici/node-fetch) or web stream
-    let stream;
-    if (response.body && typeof response.body.pipe === 'function') {
-        stream = response.body;
+    let stream: any;
+    if (response.body && typeof (response.body as any).pipe === 'function') {
+        stream = response.body as any;
     } else if (response.body) {
         // Convert Web Stream to Node Readable for readline
         stream = Readable.fromWeb(response.body);
@@ -189,7 +194,7 @@ async function fetchAndParse(url) {
  * @param {number} batchSize - Number of channels per batch (default: 500)
  * @yields {{ channels: Array, groups: Set, isLast: boolean }}
  */
-async function* parseStreaming(input, batchSize = 500) {
+async function* parseStreaming(input: string | NodeJS.ReadableStream, batchSize = 500) {
     const groupsSet = new Set();
     let currentInfo = null;
     let currentGroup = null;
@@ -265,15 +270,15 @@ async function* parseStreaming(input, batchSize = 500) {
  * @param {number} batchSize - Number of channels per batch
  * @yields {{ channels: Array, groups: Set, isLast: boolean }}
  */
-async function* fetchAndParseStreaming(url, batchSize = 500) {
+async function* fetchAndParseStreaming(url: string, batchSize = 500) {
     const response = await providerFetch(url, 'playlist');
     if (!response.ok) {
         throw new Error(`Failed to fetch M3U: ${response.status} ${response.statusText}`);
     }
 
-    let stream;
-    if (response.body && typeof response.body.pipe === 'function') {
-        stream = response.body;
+    let stream: any;
+    if (response.body && typeof (response.body as any).pipe === 'function') {
+        stream = response.body as any;
     } else if (response.body) {
         stream = Readable.fromWeb(response.body);
     } else {
@@ -283,9 +288,9 @@ async function* fetchAndParseStreaming(url, batchSize = 500) {
     yield* parseStreaming(stream, batchSize);
 }
 
-/** #237: the same parse over a playlist already downloaded to `file` (feedCheck.js). */
-async function* parseFileStreaming(file, batchSize = 500) {
-    yield* parseStreaming(require('fs').createReadStream(file), batchSize);
+/** #237: the same parse over a playlist already downloaded to `file` (feedCheck.mts). */
+async function* parseFileStreaming(file: string, batchSize = 500) {
+    yield* parseStreaming(fs.createReadStream(file), batchSize);
 }
 
 /**
@@ -294,16 +299,16 @@ async function* parseFileStreaming(file, batchSize = 500) {
  * @param {string} url - URL of the M3U playlist
  * @returns {Promise<number>} Number of entries
  */
-async function countEntries(url) {
+async function countEntries(url: string) {
     const response = await providerFetch(url, 'playlist');
 
     if (!response.ok) {
         throw new Error(`Failed to fetch playlist: ${response.status}`);
     }
 
-    let stream;
-    if (response.body && typeof response.body.pipe === 'function') {
-        stream = response.body;
+    let stream: any;
+    if (response.body && typeof (response.body as any).pipe === 'function') {
+        stream = response.body as any;
     } else if (response.body) {
         stream = Readable.fromWeb(response.body);
     } else {
@@ -312,7 +317,7 @@ async function countEntries(url) {
 
     return new Promise((resolve, reject) => {
         let count = 0;
-        const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+        const rl = readline.createInterface({ input: stream!, crlfDelay: Infinity });
 
         rl.on('line', (line) => {
             if (line.startsWith('#EXTINF:')) {
@@ -325,5 +330,5 @@ async function countEntries(url) {
     });
 }
 
-module.exports = { parse, parseExtinf, fetchAndParse, parseStreaming, fetchAndParseStreaming, parseFileStreaming, countEntries };
+export { parse, parseExtinf, fetchAndParse, parseStreaming, fetchAndParseStreaming, parseFileStreaming, countEntries };
 

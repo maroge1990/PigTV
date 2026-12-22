@@ -21,8 +21,8 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
-const backupChannels = load('services/backupChannels');
+const sync = load('services/syncService.mts').default;
+const backupChannels = load('services/backupChannels.mts');
 const links = load('services/channelLinks.mts');
 
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/providers', name), 'utf8'));
@@ -94,8 +94,8 @@ before(async () => {
     app.use(express.json());
     app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
     app.use('/api/links', load('routes/links.mts').default);
-    app.use('/api/sources', load('routes/sources'));
-    app.use('/api/library', load('routes/library'));
+    app.use('/api/sources', load('routes/sources.mts').default);
+    app.use('/api/library', load('routes/library.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -326,7 +326,7 @@ test('a linked "(Backup)" sibling is not listed: guide, channels and counts (sim
 });
 
 test('a sibling whose link is rejected is listed again, and the guide version moves only when that set changes', async () => {
-    const { currentGuideVersion } = load('services/libraryRev');
+    const { currentGuideVersion } = load('services/libraryRev.mts');
     const { VISIBLE_SQL } = load('services/channelNumbers.mts');
     const listed = (key) => sqlite.getDb().prepare(`SELECT 1 FROM playlist_items p WHERE ${VISIBLE_SQL} AND COALESCE(p.stable_id, p.item_id) = ?`).get(key) !== undefined;
     // Hiding a linked sibling must not hide it from the linker: every relink sees the same
@@ -351,7 +351,7 @@ test('a sibling whose link is rejected is listed again, and the guide version mo
 });
 
 test('S7: rejecting or approving a sibling link through the API moves the guide version; other decisions do not', async () => {
-    const { currentGuideVersion } = load('services/libraryRev');
+    const { currentGuideVersion } = load('services/libraryRev.mts');
     const { VISIBLE_SQL } = load('services/channelNumbers.mts');
     const listed = (key) => sqlite.getDb().prepare(`SELECT 1 FROM playlist_items p WHERE ${VISIBLE_SQL} AND COALESCE(p.stable_id, p.item_id) = ?`).get(key) !== undefined;
     const number = (key) => sqlite.getDb().prepare('SELECT number FROM channel_numbers WHERE channel_key = ?').get(key)?.number ?? null;

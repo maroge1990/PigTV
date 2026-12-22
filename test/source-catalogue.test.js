@@ -56,7 +56,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
-    app.use('/api/sources', load('routes/sources'));
+    app.use('/api/sources', load('routes/sources.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

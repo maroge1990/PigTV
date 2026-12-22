@@ -21,7 +21,7 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 
 let server, base, token, source;
 
@@ -52,7 +52,7 @@ before(async () => {
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
     app.use('/api/favorites', load('routes/favorites.mts').default);
-    app.use('/api/library', load('routes/library'));
+    app.use('/api/library', load('routes/library.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

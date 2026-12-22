@@ -24,7 +24,7 @@ const { loadUi } = require('./helpers/webUi');
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 
 let server, base, adminToken, viewerToken, source;
 
@@ -71,8 +71,8 @@ before(async () => {
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
     app.use('/api/info', load('routes/info'));
-    app.use('/api/library', load('routes/library'));
-    app.use('/api/sources', load('routes/sources'));
+    app.use('/api/library', load('routes/library.mts').default);
+    app.use('/api/sources', load('routes/sources.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

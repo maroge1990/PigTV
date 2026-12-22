@@ -18,7 +18,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const db = load('db');
 const auth = load('auth');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 
 const H = 3600000;
 let server, base, token, source;
@@ -50,7 +50,7 @@ before(async () => {
 
     const app = express();
     app.use('/api/auth', load('routes/auth')); // registers the JWT strategy
-    app.use('/api/library', load('routes/library'));
+    app.use('/api/library', load('routes/library.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

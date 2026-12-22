@@ -13,7 +13,7 @@ fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.j
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
-const raw = load('services/rawChannels');
+const raw = load('services/rawChannels.mts');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* closed */ }

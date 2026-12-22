@@ -3,11 +3,15 @@
  * Parses XMLTV format EPG data and extracts channel/programme information using streaming XML parser
  */
 
-const sax = require('sax');
-const zlib = require('zlib');
-const { Readable } = require('stream');
-const { stripBadgeSuffix } = require('./textCleanup');
-const { providerFetch } = require('./providerFetch'); // #106: deadline and the configured User-Agent
+// @ts-expect-error: sax ships no type declarations
+import sax from 'sax';
+import zlib from 'zlib';
+import streamApi from 'stream';
+import { stripBadgeSuffix } from './textCleanup.mts';
+import { providerFetch } from './providerFetch.mts'; // #106: deadline and the configured User-Agent
+import fs from 'fs';
+
+const { Readable } = streamApi;
 
 // 0152: XMLTV programme flags, as a bitmask (the same bits as sportsClassify.FLAGS; stored in
 // epg_programs.flags): <previously-shown/> (with or without a start), <premiere/>, <new/>, and
@@ -16,8 +20,11 @@ const PROGRAMME_FLAGS = { 'previously-shown': 1, premiere: 2, new: 4, live: 8 };
 const LIVE_CATEGORY_RE = /^\s*live(?:\s+event)?\s*$/i;
 
 /** Set a flag on a programme being parsed (a channel has no flags). */
-function markFlag(obj, tag) {
-    if (obj && obj.flags !== undefined && PROGRAMME_FLAGS[tag]) obj.flags |= PROGRAMME_FLAGS[tag];
+/** A channel or programme being read from the XML: its fields are filled tag by tag. */
+type XmlObject = any;
+
+function markFlag(obj: XmlObject, tag: string) {
+    if (obj && obj.flags !== undefined && PROGRAMME_FLAGS[tag as keyof typeof PROGRAMME_FLAGS]) obj.flags |= PROGRAMME_FLAGS[tag as keyof typeof PROGRAMME_FLAGS];
 }
 
 /**
@@ -25,7 +32,7 @@ function markFlag(obj, tag) {
  * @param {string} dateStr - XMLTV format date string
  * @returns {Date}
  */
-function parseXmltvDate(dateStr) {
+function parseXmltvDate(dateStr: string | null | undefined) {
     if (!dateStr) return null;
 
     // Format: 20231225120000 +0000
@@ -54,25 +61,25 @@ function parseXmltvDate(dateStr) {
  * @param {Readable|string} input - XMLTV content as Stream or String
  * @returns {Promise<{ channels: Array, programmes: Array }>}
  */
-function parse(input) {
+function parse(input: string | NodeJS.ReadableStream) {
     return new Promise((resolve, reject) => {
-        const channels = [];
-        const programmes = [];
+        const channels: XmlObject[] = [];
+        const programmes: XmlObject[] = [];
 
         const saxStream = sax.createStream(true, { trim: true, normalize: true }); // strict mode
 
         let currentTag = null;
-        let currentObject = null;
+        let currentObject: XmlObject = null;
         let textBuffer = '';
 
-        saxStream.on('error', function (e) {
+        saxStream.on('error', function (this: any, e: Error) {
             // clear the error
             this._parser.error = null;
             this._parser.resume();
             console.warn('XML Parse Warning:', e.message);
         });
 
-        saxStream.on('opentag', function (node) {
+        saxStream.on('opentag', function (node: any) {
             currentTag = node.name;
             const attr = node.attributes;
 
@@ -107,15 +114,15 @@ function parse(input) {
             textBuffer = '';
         });
 
-        saxStream.on('text', function (text) {
+        saxStream.on('text', function (text: string) {
             textBuffer += text;
         });
 
-        saxStream.on('cdata', function (text) {
+        saxStream.on('cdata', function (text: string) {
             textBuffer += text;
         });
 
-        saxStream.on('closetag', function (tagName) {
+        saxStream.on('closetag', function (tagName: string) {
             if (tagName === 'channel') {
                 if (currentObject) channels.push(currentObject);
                 currentObject = null;
@@ -173,14 +180,14 @@ function parse(input) {
 /**
  * Fetch and parse XMLTV from URL
  */
-async function fetchAndParse(url) {
+async function fetchAndParse(url: string) {
     const response = await providerFetch(url, 'guide');
     if (!response.ok) {
         throw new Error(`Failed to fetch EPG: ${response.status} ${response.statusText}`);
     }
 
-    let stream;
-    if (response.body && typeof response.body.pipe === 'function') {
+    let stream: any;
+    if (response.body && typeof (response.body as any).pipe === 'function') {
         stream = response.body;
     } else if (response.body) {
         stream = Readable.fromWeb(response.body);
@@ -223,14 +230,14 @@ async function fetchAndParse(url) {
  * @param {number} batchSize - Number of programmes per batch (default: 1000)
  * @yields {{ channels: Array|null, programmes: Array, isLast: boolean }}
  */
-async function* fetchAndParseStreaming(url, batchSize = 1000) {
+async function* fetchAndParseStreaming(url: string, batchSize = 1000) {
     const response = await providerFetch(url, 'guide');
     if (!response.ok) {
         throw new Error(`Failed to fetch EPG: ${response.status} ${response.statusText}`);
     }
 
-    let stream;
-    if (response.body && typeof response.body.pipe === 'function') {
+    let stream: any;
+    if (response.body && typeof (response.body as any).pipe === 'function') {
         stream = response.body;
     } else if (response.body) {
         stream = Readable.fromWeb(response.body);
@@ -245,7 +252,7 @@ async function* fetchAndParseStreaming(url, batchSize = 1000) {
         // #166: pipe() does not carry an upstream error (a download deadline) on to the gunzip; the parser below
         // listens to the stream it is given, so the failure has to reach it.
         const body = stream;
-        body.on('error', (err) => gunzip.destroy(err));
+        body.on('error', (err: Error) => gunzip.destroy(err));
         body.pipe(gunzip);
         stream = gunzip;
     }
@@ -255,19 +262,22 @@ async function* fetchAndParseStreaming(url, batchSize = 1000) {
 }
 
 /**
- * #237: the same parse over a guide already downloaded to `file` (feedCheck.js), with the same gzip rule as above.
+ * #237: the same parse over a guide already downloaded to `file` (feedCheck.mts), with the same gzip rule as above.
  */
-async function* parseFileStreaming(file, url, contentType = '', batchSize = 1000) {
-    let stream = require('fs').createReadStream(file);
+async function* parseFileStreaming(file: string, url: string, contentType = '', batchSize = 1000) {
+    let stream: any = fs.createReadStream(file);
     if (url.endsWith('.gz') || contentType.includes('gzip')) {
         const gunzip = zlib.createGunzip();
         const body = stream;
-        body.on('error', (err) => gunzip.destroy(err));
+        body.on('error', (err: Error) => gunzip.destroy(err));
         body.pipe(gunzip);
         stream = gunzip;
     }
     yield* parseStreaming(stream, batchSize);
 }
+
+/** What parseStreaming yields: the channels once (with the first batch), and programmes by the batchful. */
+interface Batch { channels: XmlObject[] | null; programmes: XmlObject[]; isLast: boolean }
 
 /**
  * Parse XMLTV as streaming async generator
@@ -275,9 +285,9 @@ async function* parseFileStreaming(file, url, contentType = '', batchSize = 1000
  * @param {number} batchSize - Number of programmes per batch
  * @yields {{ channels: Array|null, programmes: Array, isLast: boolean }}
  */
-async function* parseStreaming(input, batchSize = 1000) {
-    const channels = [];
-    let programmeBatch = [];
+async function* parseStreaming(input: any, batchSize = 1000): AsyncGenerator<Batch> {
+    const channels: XmlObject[] = [];
+    let programmeBatch: XmlObject[] = [];
     let channelsYielded = false;
 
     // How many completed-but-not-yet-yielded batches can pile up before the
@@ -288,30 +298,30 @@ async function* parseStreaming(input, batchSize = 1000) {
     // line - just a channel that silently "has no EPG today". A real queue
     // fixes the loss on its own; this limit is what keeps that queue from
     // growing unboundedly if the consumer (a synchronous DB insert per
-    // batch, in syncService.js) is ever slower than parsing, which bursty
+    // batch, in syncService.mts) is ever slower than parsing, which bursty
     // gzip input can otherwise outrun by a wide margin.
     const BATCH_QUEUE_LIMIT = 3;
 
     const saxStream = sax.createStream(true, { trim: true, normalize: true });
 
     let currentTag = null;
-    let currentObject = null;
+    let currentObject: XmlObject = null;
     let textBuffer = '';
-    let resolveNext = null;
-    let rejectNext = null;
-    const batchQueue = [];
+    let resolveNext: ((batch: Batch) => void) | null = null;
+    let rejectNext: ((err: unknown) => void) | null = null;
+    const batchQueue: Batch[] = [];
     let ended = false;
     // #166: a failed download (its deadline, a reset connection, broken gzip) ends the sync with that error,
     // instead of an uncaught stream 'error' and a generator waiting forever.
-    let failure = null;
-    input.on('error', (err) => {
+    let failure: unknown = null;
+    input.on('error', (err: unknown) => {
         if (failure) return;
         failure = err;
         try { input.unpipe(saxStream); } catch { /* not piped yet */ }
         if (rejectNext) { const reject = rejectNext; resolveNext = null; rejectNext = null; reject(err); }
     });
 
-    function enqueueBatch(batch) {
+    function enqueueBatch(batch: Batch) {
         if (resolveNext) {
             resolveNext(batch);
             resolveNext = null;
@@ -337,13 +347,13 @@ async function* parseStreaming(input, batchSize = 1000) {
     // the resume() below and turning a warning into a failed sync, after
     // programmes had already been deleted and partially re-inserted. One
     // handler, one behaviour.)
-    saxStream.on('error', function (e) {
+    saxStream.on('error', function (this: any, e: Error) {
         this._parser.error = null;
         this._parser.resume();
         console.warn('XML Parse Warning:', e.message);
     });
 
-    saxStream.on('opentag', function (node) {
+    saxStream.on('opentag', function (node: any) {
         currentTag = node.name;
         const attr = node.attributes;
 
@@ -378,15 +388,15 @@ async function* parseStreaming(input, batchSize = 1000) {
         textBuffer = '';
     });
 
-    saxStream.on('text', function (text) {
+    saxStream.on('text', function (text: string) {
         textBuffer += text;
     });
 
-    saxStream.on('cdata', function (text) {
+    saxStream.on('cdata', function (text: string) {
         textBuffer += text;
     });
 
-    saxStream.on('closetag', function (tagName) {
+    saxStream.on('closetag', function (tagName: string) {
         if (tagName === 'channel') {
             if (currentObject) channels.push(currentObject);
             currentObject = null;
@@ -470,7 +480,7 @@ async function* parseStreaming(input, batchSize = 1000) {
     while (!ended || batchQueue.length > 0) {
         if (failure) throw failure;
         if (batchQueue.length > 0) {
-            const batch = batchQueue.shift();
+            const batch = batchQueue.shift()!;
             if (batchQueue.length < BATCH_QUEUE_LIMIT && typeof input.resume === 'function' && typeof input.isPaused === 'function' && input.isPaused()) {
                 input.resume();
             }
@@ -478,7 +488,7 @@ async function* parseStreaming(input, batchSize = 1000) {
             if (batch.isLast) break;
         } else if (!ended) {
             // Wait for next batch
-            const batch = await new Promise((resolve, reject) => {
+            const batch = await new Promise<Batch>((resolve, reject) => {
                 if (failure) return reject(failure);
                 resolveNext = resolve;
                 rejectNext = reject;
@@ -495,7 +505,7 @@ async function* parseStreaming(input, batchSize = 1000) {
     }
 }
 
-module.exports = {
+export {
     PROGRAMME_FLAGS,
     parse,
     parseXmltvDate,

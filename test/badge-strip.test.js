@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { stripBadgeSuffix } = require('../server/services/textCleanup');
-const epgParser = require('../server/services/epgParser');
-const m3uParser = require('../server/services/m3uParser');
+const { stripBadgeSuffix } = require('../server/services/textCleanup.mts');
+const epgParser = require('../server/services/epgParser.mts');
+const m3uParser = require('../server/services/m3uParser.mts');
 
 // The badge as it arrives in the provider's data: small-caps / modifier-letter
 // glyphs, not ASCII "LIVE". U+1D38 U+026A U+1D20 U+1D07.

@@ -123,8 +123,8 @@ test('the crash log stays data/crashes.jsonl when crashLog.js moves', () => {
     assertNotUnderMoved(seen);
 });
 
-test('the logo cache stays data/logos when routes/logo.js moves', () => {
-    const seen = pathsTouched(() => loadMoved('routes/logo.js'));
+test('the logo cache is data/logos (routes/logo.mts takes its root from appRoot.js)', () => {
+    const seen = pathsTouched(() => require(path.join(sandbox, 'server', 'routes', 'logo.mts')));
     assert.ok(seen.includes(path.join(DATA, 'logos')), 'ensures data/logos exists');
     assertNotUnderMoved(seen);
 });
@@ -162,6 +162,8 @@ test('no server module uses __dirname or process.cwd() but appRoot.js; workers a
             if (!/\.[cm]?[jt]s$/.test(e.name) || full === path.join(REPO, 'server', 'appRoot.js')) continue;
             fs.readFileSync(full, 'utf8').split('\n').forEach((line, i) => {
                 if (/^\s*(\/\/|\*)/.test(line)) return;
+                // A TypeScript module's late require (docs/architecture/typescript.md): a require, not a data path.
+                if (line === 'const lazyRequire = createRequire(import.meta.url);') return;
                 if (/__dirname|__filename|import\.meta\.(dirname|filename|url)|process\.cwd\(/.test(line)) {
                     offenders.push(`${path.relative(REPO, full)}:${i + 1}: ${line.trim()}`);
                 }

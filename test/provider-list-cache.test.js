@@ -43,7 +43,7 @@ function oldDirectory() {
     const LEGACY_DIRECTORY = Object.freeze({ multi: false, primary: null, backups: new Map() });
     try {
         if (typeof sqlite.isOpen !== 'function' || !sqlite.isOpen()) return LEGACY_DIRECTORY;
-        const { withDefaults } = load('services/providerFields');
+        const { withDefaults } = load('services/providerFields.mts');
         const all = sqlite.getDb().prepare('SELECT data FROM app_sources ORDER BY id').all()
             .map(r => { try { return withDefaults(JSON.parse(r.data)); } catch (e) { return null; } })
             .filter(src => src && src.type !== 'epg');

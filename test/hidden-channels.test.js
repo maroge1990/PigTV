@@ -19,7 +19,7 @@ process.env.JWT_SECRET = 'test-only-hidden-channels-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
 const db = load('db');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 const auth = load('auth');
 
 const line = (name, group, id) => [`#EXTINF:-1 tvg-id="${id}" group-title="${group}",${name}`, `http://p.invalid/live/u/p/${id}.ts`];

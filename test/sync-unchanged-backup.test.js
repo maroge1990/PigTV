@@ -18,7 +18,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 process.env.PIGTV_DB_BACKUPS = '0';
 const db = load('db');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 
 const streamsOf = (prefix, ids) => ids.map(i => ({ stream_id: i, name: `${prefix} ${i}`, category_id: '1',
     epg_channel_id: `${prefix}${i}.x`, stream_icon: '', tv_archive: 0 }));

@@ -131,7 +131,7 @@ print('  \u2713 compress helpers on recordings object' if ok else '  \u2717 MISS
 sys.exit(0 if ok else 1)
 PYCHK
 [ $? -eq 0 ] || FAIL=1
-if grep -q "cache.get('epg'" server/services/syncService.js; then
+if grep -q "cache.get('epg'" server/services/syncService.mts; then
     echo "  \u2717 MISSING: still reads the phantom epg cache"; FAIL=1
 else
     echo "  \u2713 phantom epg cache check removed"
@@ -526,7 +526,7 @@ import subprocess, sys
 # holds under that load, only that a queue-shaped variable exists.
 script = '''
 const { Readable } = require("stream");
-const epgParser = require("./server/services/epgParser.js");
+const epgParser = require("./server/services/epgParser.mts");
 const COUNT = 300;
 let xml = "<?xml version=\\"1.0\\"?><tv><channel id=\\"c\\"><display-name>C</display-name></channel>";
 for (let i = 0; i < COUNT; i++) {
@@ -565,7 +565,7 @@ import subprocess, sys
 # exercises the case where saxStream's own 'end' would never fire.
 script = '''
 const { Readable } = require("stream");
-const epgParser = require("./server/services/epgParser.js");
+const epgParser = require("./server/services/epgParser.mts");
 let xml = "<?xml version=\\"1.0\\"?><tv><channel id=\\"c\\"><display-name>C</display-name></channel>";
 xml += "<programme channel=\\"c\\" start=\\"20260101000000 +0000\\" stop=\\"20260101000000 +0000\\"><title>Bad & Broken</title></programme>";
 xml += "<programme channel=\\"c\\" start=\\"20260101010000 +0000\\" stop=\\"20260101010000 +0000\\"><title>After</title></programme>";
@@ -659,10 +659,10 @@ check_absent server/services/streamCoordinator.js "soft" "no soft mode (0122: it
 
 echo "=== 0056: Atomic EPG swap (P1-5) ==="
 # The bug being fixed: the live guide was deleted before the new feed loaded.
-check_absent server/services/syncService.js "DELETE FROM epg_programs WHERE source_id = ?').run(sourceId)" "sync no longer empties the live guide up front"
-check_absent server/services/syncService.js "JSON.stringify(p)" "full programme JSON is no longer stored"
+check_absent server/services/syncService.mts "DELETE FROM epg_programs WHERE source_id = ?').run(sourceId)" "sync no longer empties the live guide up front"
+check_absent server/services/syncService.mts "JSON.stringify(p)" "full programme JSON is no longer stored"
 # Every reader must go through the view, or it shows two generations at once.
-for f in server/routes/library.js server/routes/proxy.js; do
+for f in server/routes/library.mts server/routes/proxy.js; do
   check_absent "$f" "FROM epg_programs" "$f reads epg_live, not the raw table"
 done
 
@@ -691,7 +691,7 @@ fi
 
 echo "=== 0060: Guide query bounds + item index (P2-3) ==="
 # Both EPG queries in this file need the lower bound, or one of them still walks the feed.
-if [ "$(grep -c 'start_time > ? AND end_time > ? AND start_time < ?' server/routes/library.js)" = "2" ]; then
+if [ "$(grep -c 'start_time > ? AND end_time > ? AND start_time < ?' server/routes/library.mts)" = "2" ]; then
   echo "  ✓ both EPG queries (guide, now/next) bound start_time from below"
 else
   echo "  ✗ MISSING: every EPG query in library.js must bound start_time from below"; FAIL=1
@@ -718,7 +718,7 @@ echo "=== 0067: EPG icon fallback in the library API ==="
 # Both places that build channel rows must apply it, or the guide and the channel
 # list disagree about what a channel looks like.
 # Defined once in services/epgLogoFallback.js (so sportsEvents.js need not load the router); the router calls it twice.
-if [ "$(grep -c '^function fillMissingLogos(' server/services/epgLogoFallback.js)" = "1" ] && [ "$(grep -c 'fillMissingLogos(' server/routes/library.js)" = "2" ]; then
+if [ "$(grep -c '^function fillMissingLogos(' server/services/epgLogoFallback.mts)" = "1" ] && [ "$(grep -c 'fillMissingLogos(' server/routes/library.mts)" = "2" ]; then
   echo "  ✓ decorate() (channels, favourites) and the guide both apply it"
 else
   echo "  ✗ MISSING: fillMissingLogos must be defined once (epgLogoFallback.js) and called from decorate() and the guide"; FAIL=1
@@ -933,7 +933,7 @@ import subprocess, sys
 # leave the badge in place. This pins the actual behaviour.
 badge = 'ᴸɪᴠᴇ'  # "ᴸɪᴠᴇ"
 script = '''
-const { stripBadgeSuffix } = require('./server/services/textCleanup.js');
+const { stripBadgeSuffix } = require('./server/services/textCleanup.mts');
 const B = '%s';
 const cases = [
     [`NFL 16 ${B}`, 'NFL 16'],
@@ -1032,7 +1032,7 @@ echo "=== 0115: frame-rate-aware master playlist for every session ==="
 check_absent server/services/transcodeSession.js "CODECS=" "the master playlist still carries no CODECS"
 
 echo "=== 0117: channel numbers (C-A) ==="
-check_absent server/routes/library.js "GUIDE_NUMBER_KEY" "dead number-keyed cursor code removed in 0164 (numbers are labels only since 0139)"
+check_absent server/routes/library.mts "GUIDE_NUMBER_KEY" "dead number-keyed cursor code removed in 0164 (numbers are labels only since 0139)"
 
 echo "=== 0118: resolve errors use the client's allowed wording (C-B) ==="
 check_absent server/services/transcodeSession.js "could not find this channel" "the old 404 wording is gone"
@@ -1043,7 +1043,7 @@ echo "=== 0119: opaque playback handles (C-D) and redacted logs ==="
 check_absent server/services/playbackStrategy.js "const encoded = encodeURIComponent(url)" "not the provider URL (except under the rollback switch)"
 
 echo "=== 0120: source catalogue for the Sources picker ==="
-awk '/^router.use\(requireAdmin\);/{a=NR} /router.get\(.\/:id\/catalogue./{c=NR} END{exit !(a && c && a < c)}' server/routes/sources.js \
+awk '/^router.use\(requireAdmin\);/{a=NR} /router.get\(.\/:id\/catalogue./{c=NR} END{exit !(a && c && a < c)}' server/routes/sources.mts \
   && echo "  ✓ the catalogue is declared after router.use(requireAdmin) (admin only)" \
   || { echo "  ✗ MISSING: the catalogue route must come after router.use(requireAdmin)"; FAIL=1; }
 
@@ -1076,7 +1076,7 @@ echo "=== 0130: a recording's own tuner uses the Apple TV's default capabilities
 check_absent server/services/playbackStrategy.js "ac3: true, eac3: true, flac: false, heaac: true" "no heaac in RECORDING_CAPABILITIES"
 
 echo "=== 0134: EPG matching (S4.2) ==="
-check_absent server/services/syncService.js "epg_mappings" "the sync never touches the mappings"
+check_absent server/services/syncService.mts "epg_mappings" "the sync never touches the mappings"
 
 echo "=== 0135: sources, settings and users in SQLite (S4.3a) ==="
 check_absent server/db.js "structuredClone" "no clone of the store on reads"
@@ -1093,7 +1093,7 @@ check package.json '"express": "^5.' "express 5"
 check_absent server/index.js "app.get('\*'" "not the Express 4 '*'"
 
 echo "=== 0139: channel numbers are labels; the guide keeps the provider's order ==="
-check_absent server/routes/library.js "const numbered = false" "dead numbered variable removed in 0164 (kept guide in provider order per 0139)"
+check_absent server/routes/library.mts "const numbered = false" "dead numbered variable removed in 0164 (kept guide in provider order per 0139)"
 
 echo "=== 0145: the playback report shows the client wait ==="
 check scripts/playback-report.js "clientWaitSec: wait !== null && wait >= 0" "client wait = first picture minus resolve, per play"
@@ -1142,7 +1142,7 @@ check docs/CLIENT-CONTRACT.md "### C-J. Provider on resolve" "C-J is written dow
 echo "=== 0182-0187: one Providers section, six tabs, sport lists, the build number ==="
 python3 - <<'PY' || FAIL=1
 import sys
-s = open('server/routes/sources.js').read()
+s = open('server/routes/sources.mts').read()
 if s.index("router.put('/order'") > s.index("router.put('/:id'"):
     print("  ✗ PUT /order is registered after PUT /:id, which would swallow it"); sys.exit(1)
 print("  ✓ PUT /order is registered before PUT /:id")
@@ -1247,8 +1247,8 @@ for retired in public/js/auth.js public/js/login.js; do
 done
 check_absent server/auth.js "verifyToken" "retired verifyToken stays gone"
 check_absent server/auth.js "requireRole" "retired requireRole stays gone"
-check_absent server/services/epgParser.js "getCurrentAndUpcoming" "retired getCurrentAndUpcoming stays gone"
-check_absent server/services/epgParser.js "getProgrammesForChannel" "retired getProgrammesForChannel stays gone"
+check_absent server/services/epgParser.mts "getCurrentAndUpcoming" "retired getCurrentAndUpcoming stays gone"
+check_absent server/services/epgParser.mts "getProgrammesForChannel" "retired getProgrammesForChannel stays gone"
 check_absent server/services/streamCoordinator.js "releaseOwnerElsewhere" "retired releaseOwnerElsewhere stays gone"
 check_absent server/services/streamCoordinator.js "liveViewers" "retired liveViewers stays gone"
 check_absent server/services/streamCoordinator.js "staleStreams" "retired staleStreams stays gone"

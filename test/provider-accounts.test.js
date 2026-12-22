@@ -21,8 +21,8 @@ const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
 const accounts = load('services/providerAccounts');
-const m3uParser = load('services/m3uParser');
-load('services/syncService').syncSource = async () => {};
+const m3uParser = load('services/m3uParser.mts');
+load('services/syncService.mts').default.syncSource = async () => {};
 
 const DAY = 24 * 60 * 60 * 1000;
 const UTC = (y, m, d) => Date.UTC(y, m - 1, d, 23, 59, 59, 999);
@@ -57,7 +57,7 @@ before(async () => {
     app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/sources', load('routes/sources'));
+    app.use('/api/sources', load('routes/sources.mts').default);
     app.use('/api/providers', load('routes/providers'));
     app.use('/api/info', load('routes/info'));
     server = app.listen(0, '127.0.0.1');

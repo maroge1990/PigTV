@@ -130,11 +130,11 @@ The `channelNumbers` flag is always sent (its off switch went in 0204).
 **Guide and library.**
 - Query **`epg_live`**, never `epg_programs`. A sync loads generation active+1, flips it in one statement, then deletes the old
   one in slices; a failed feed leaves the guide untouched.
-- **Search** (#57, C-Y, `programmeSearch.js`, `librarySearch.js`): an FTS5 table `epg_search` (rowid = programme id) over the
+- **Search** (#57, C-Y, `programmeSearch.mts`, `librarySearch.mts`): an FTS5 table `epg_search` (rowid = programme id) over the
   active generations' programmes not yet ended, rebuilt whole in the background at each guide swap (written as
   `epg_search_next` in slices, then renamed in), and on the first search when meta `epg_search_sig` (each source's active
   generation and newest id) no longer matches. Hits are joined back to `epg_live`, so a stale row never shows.
-- **An unchanged feed is not rewritten** (#237, `feedCheck.js`): the playlist (M3U) and guide are downloaded to a temp file
+- **An unchanged feed is not rewritten** (#237, `feedCheck.mts`): the playlist (M3U) and guide are downloaded to a temp file
   and fingerprinted first (the host's ETag / Last-Modified, asked back as a conditional request, and a SHA-256), stored in
   `meta` `feed:<id>:<kind>` after a good write. The scheduled and start-up syncs skip a feed that matches, with one log line;
   **Sync now** and **Sync all** always write. A global sync relinks backups once, after the last source.
@@ -148,7 +148,7 @@ The `channelNumbers` flag is always sent (its off switch went in 0204).
   reaching under half as far ahead, is not applied. The sync row says `held` with the counts (Status, Providers); the next
   sync at the usual size applies, or **Accept the smaller list…** (`POST /api/sources/:id/sync {acceptSmaller: true}`).
 - Queries bound `start_time > from − 24 h`.
-- **The guide's order is kept in memory** (0888, #361, `guideIndex.js`): id, sort key, name and category of every visible
+- **The guide's order is kept in memory** (0888, #361, `guideIndex.mts`): id, sort key, name and category of every visible
   channel in guide order, built on the first page of a guide version (`currentGuideVersion()`) and database handle; `total`
   and each page's ids come from it, then only the page's rows are read. Keyed also by the **lineup revision** (0894,
   `libraryRev.bumpLineupRev`, in memory): every committed write to playlist rows, categories' visibility or sibling links
@@ -175,7 +175,7 @@ gains the column and its `epg_live` view is **dropped and recreated** (a view ke
 0147 has categories: **Sync now** after deploying. `GET /api/sports/categories` (admin, top 200, cached per EPG generation) =
 the Status page's "Guide categories" panel (loaded once per visit, not on the 5 s refresh).
 
-**EPG matching** (0134, `epgMapping.js`, table `epg_mappings`, Settings → EPG matching): an admin's tvg-id per identity,
+**EPG matching** (0134, `epgMapping.mts`, table `epg_mappings`, Settings → EPG matching): an admin's tvg-id per identity,
 applied **at query time** over `playlist_items.tvg_id` (guide programmes, now/next, logo fallback), because every sync
 rewrites that column. `GET /api/epg/unmatched` = visible channels with no programmes in the next 24 h + 5 name-scored
 candidates that do have programmes. **R10 (0222):** a candidate whose id's country suffix (`.au`, `.uk`, …) matches the
@@ -209,7 +209,7 @@ programme artwork it has seen runs no statement. A full memory drops its oldest 
 dropped URL is looked up on its next page (a read), and only keys the table lacks are written, one transaction per page.
 It starts empty for a new database handle; nothing deletes `logo_cache` rows.
 
-**Cold logos** (0891, `routes/logo.js`): one upstream fetch per key at a time (every request for it waits on that one), at
+**Cold logos** (0891, `routes/logo.mts`): one upstream fetch per key at a time (every request for it waits on that one), at
 most 6 at once with up to 96 queued (0894; beyond that 503, nothing remembered); a queued fetch waits at most 8 s for a
 slot (then 503) and is dropped if every request for it went away, and a key whose fetch failed answers 502 for
 5 minutes without a new fetch (at most 5,000 keys remembered, oldest dropped). Keyed by the logo key; no URL is logged.
@@ -313,7 +313,7 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   ([`architecture/recording.md`](architecture/recording.md) › Segmented recordings).
 
 - A sibling-link decision that changes what is listed bumps the guide version (0250).
-- **Making a backup the primary keeps the lineup** (#15, 0372–0378, `providerPromotion.js`). The lineup is keyed on the
+- **Making a backup the primary keeps the lineup** (#15, 0372–0378, `providerPromotion.mts`). The lineup is keyed on the
   primary's identities, so the links carry it: per shown channel the best usable link to a channel in the backup's own
   playlist (`backup_channels.listed`: not the extra channels an M3U backup takes from the provider's whole list) gives
   its key as a primary channel (`s<stream id>`, else the hash). `GET /api/sources/:id/promotion-preview` is the dry run

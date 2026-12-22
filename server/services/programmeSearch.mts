@@ -12,15 +12,18 @@
  * A query is its words, each a prefix ("doc wh" finds "Doctor Who"), all of them required. A query with no word in it
  * ("%%", "++") falls back to a LIKE on the title with % and _ escaped.
  */
-const { getDb } = require('../db/sqlite');
+import sqlite from '../db/sqlite.js';
+import type { Db } from '../db/types.mts';
+
+const { getDb } = sqlite;
 
 const SLICE = 5000;
 const SIG_KEY = 'epg_search_sig';
 const AHEAD_MS = 8 * 24 * 3600 * 1000; // the LIKE fallback looks this far ahead
-let building = null; // the running build's promise
+let building: Promise<void> | null = null; // the running build's promise
 const stats = { builds: 0, lastBuildMs: 0, lastRows: 0, queries: 0 };
 
-const FTS_SQL = (name) => `CREATE VIRTUAL TABLE ${name} USING fts5(title, subtitle, tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')`;
+const FTS_SQL = (name: string) => `CREATE VIRTUAL TABLE ${name} USING fts5(title, subtitle, tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')`;
 
 /** What the index must have been built from to be current. */
 function signature(db = getDb()) {
@@ -42,13 +45,13 @@ function signature(db = getDb()) {
     }).join(',');
 }
 
-function hasTable(db, name) {
+function hasTable(db: Db, name: string) {
     return !!db.prepare(`SELECT 1 FROM sqlite_master WHERE name = ? AND type = 'table'`).get(name);
 }
 
-function builtSig(db) {
+function builtSig(db: Db) {
     if (!hasTable(db, 'epg_search')) return null;
-    return db.prepare('SELECT value FROM meta WHERE key = ?').get(SIG_KEY)?.value ?? null;
+    return (db.prepare('SELECT value FROM meta WHERE key = ?').get(SIG_KEY) as { value: string } | undefined)?.value ?? null;
 }
 
 function isCurrent(db = getDb()) {
@@ -113,17 +116,17 @@ async function ensureIndex() {
 }
 
 /** The query's words (letters and digits), at most 8. */
-function words(q) {
+function words(q: unknown) {
     return (String(q).normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || []).slice(0, 8);
 }
 
 /** `"word"*` for each word, all required. */
-function ftsQuery(list) {
-    return list.map(w => `"${w.replace(/"/g, '""')}"*`).join(' ');
+function ftsQuery(list: string[]) {
+    return list.map((w: string) => `"${w.replace(/"/g, '""')}"*`).join(' ');
 }
 
 /** A LIKE pattern for `text` anywhere, with % _ and \ taken literally (ESCAPE '\'). */
-function likeAnywhere(text) {
+function likeAnywhere(text: unknown) {
     return `%${String(text).replace(/[\\%_]/g, c => `\\${c}`)}%`;
 }
 
@@ -132,7 +135,7 @@ function likeAnywhere(text) {
  * ended at `now`, soonest first, as one statement's iterator: the caller reads only as far as it needs (and a `break`
  * ends the statement). Builds the index first if it has to. `stats.queries` counts the statements run.
  */
-async function matches(q, { now = Date.now() } = {}) {
+async function matches(q: unknown, { now = Date.now() } = {}) {
     const db = getDb();
     const list = words(q);
     stats.queries++;
@@ -148,4 +151,5 @@ async function matches(q, { now = Date.now() } = {}) {
         ORDER BY p.start_time ASC, p.id ASC`).iterate(ftsQuery(list), now);
 }
 
-module.exports = { matches, scheduleRebuild, ensureIndex, isCurrent, signature, words, likeAnywhere, stats, _building: () => building };
+const _building = () => building;
+export { matches, scheduleRebuild, ensureIndex, isCurrent, signature, words, likeAnywhere, stats, _building };

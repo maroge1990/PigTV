@@ -18,7 +18,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession');
-const syncService = load('services/syncService');
+const syncService = load('services/syncService.mts').default;
 const ingest = load('services/ingest');
 const recordingEngine = load('services/recordingEngine');
 const { stripUrls } = load('redact');
@@ -106,12 +106,9 @@ test('#315: an error text that quotes the address (a refused shared ingest) carr
 
 test('#315: a failed sync logs and stores no host or port', async () => {
     const source = await db.sources.create({ type: 'm3u', name: 'Household', url: `http://${HOST}:${PORT}/get.php?username=u&password=pw` });
-    const m3uParser = load('services/m3uParser');
-    const feedCheck = load('services/feedCheck');
-    const saved = { stream: m3uParser.fetchAndParseStreaming, feed: feedCheck.fetchFeed };
+    const fetchFeed = syncService._fetchFeed;
     const boom = () => { throw new Error(`Failed to fetch ${source.url}: ${LOUD.join('; ')}`); };
-    m3uParser.fetchAndParseStreaming = async function* () { boom(); };
-    feedCheck.fetchFeed = async () => boom();
+    syncService._fetchFeed = async () => boom();
     try {
         const lines = await captured(() => syncService.syncSource(source.id));
         assert.ok(lines.some(l => /Failed sync/.test(l)), lines.join('\n'));
@@ -120,8 +117,7 @@ test('#315: a failed sync logs and stores no host or port', async () => {
         assert.ok(row && row.error, 'the failure is still recorded');
         noAddress([row.error], 'the stored sync error');
     } finally {
-        Object.assign(m3uParser, { fetchAndParseStreaming: saved.stream });
-        feedCheck.fetchFeed = saved.feed;
+        syncService._fetchFeed = fetchFeed;
         await db.sources.delete(source.id);
     }
 });

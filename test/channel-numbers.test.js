@@ -23,7 +23,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 
 let server, base, adminToken, viewerToken, source;
 
@@ -65,7 +65,7 @@ before(async () => {
     app.use(express.json());
     app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
     app.use('/api/info', load('routes/info'));
-    app.use('/api/library', load('routes/library'));
+    app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/lineup', load('routes/lineup.mts').default);
     app.use('/api/channels', auth.requireAuth, load('routes/channels.mts').default);
     server = app.listen(0, '127.0.0.1');

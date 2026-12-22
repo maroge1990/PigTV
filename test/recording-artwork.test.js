@@ -19,7 +19,7 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const engine = load('services/recordingEngine');
 const { keyForUrl } = load('services/logoCache');
-const { programmeData } = load('services/syncService');
+const { programmeData } = load('services/syncService.mts').default;
 const { recordings, initSchema } = load('db/recordingsDb');
 
 const IMG = 'https://images.example.invalid/afl/round-7.jpg';

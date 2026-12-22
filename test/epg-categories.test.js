@@ -46,7 +46,7 @@ const { loadUi } = require('./helpers/webUi');
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 
 let server, base, adminToken, viewerToken, epgSource, xtreamSource;
 

@@ -74,3 +74,4 @@ together roughly **15–20 working days**, domain by domain (plan 3.3 order), ea
 | Area | Modules | Proof |
 |---|---|---|
 | Channels | `stableIds`, `channelNumbers`, `hiddenChannels`, `guideCategories`, `importFilters`, `channelLinks`; routes `channels`, `lineup`, `links`, `favorites` (`channelIds` follows the recording fixes, which touch its callers) | its tests, `verify-build.sh`, the workflow replay (docs/TESTING.md) |
+| Sources, guide and library | routes `epg`, `library`, `logo`, `sources`; `backupChannels`, `epgLogoFallback`, `epgMapping`, `epgParser`, `feedCheck`, `guideIndex`, `libraryRev`, `librarySearch`, `m3uParser`, `programmeFields`, `programmeSearch`, `providerFetch`, `providerFields`, `providerPromotion`, `rawChannels`, `sourceTest`, `svgRaster`, `syncService`, `textCleanup`, `xtreamApi` (`logoCache` follows the security and recording fixes) | its tests, `verify-build.sh`, the workflow replay |

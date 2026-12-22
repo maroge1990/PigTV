@@ -10,19 +10,23 @@
  * The fingerprint is stored in `meta` under `feed:<sourceId>:<kind>`, with a hash of whatever else decides the result
  * (the address; for a playlist, the groups never imported): change either and the next sync is a full one.
  */
-const crypto = require('crypto');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { Readable } = require('stream');
-const { pipeline } = require('stream/promises');
-const { getDb } = require('../db/sqlite');
-const { providerFetch } = require('./providerFetch');
+import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import streamApi from 'stream';
+import streamPromises from 'stream/promises';
+import sqlite from '../db/sqlite.js';
+import { providerFetch } from './providerFetch.mts';
 
-const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
-const metaKey = (sourceId, kind) => `feed:${sourceId}:${kind}`;
+const { Readable } = streamApi;
+const { pipeline } = streamPromises;
+const { getDb } = sqlite;
 
-function stored(sourceId, kind) {
+const sha = (s: unknown) => crypto.createHash('sha256').update(String(s)).digest('hex');
+const metaKey = (sourceId: number | string, kind: string) => `feed:${sourceId}:${kind}`;
+
+function stored(sourceId: number | string, kind: string) {
     try {
         const row = getDb().prepare('SELECT value FROM meta WHERE key = ?').get(metaKey(sourceId, kind));
         return row ? JSON.parse(row.value) : null;
@@ -30,7 +34,7 @@ function stored(sourceId, kind) {
 }
 
 /** Forget a feed's fingerprint (its rows were removed): the next sync is a full one. */
-function forget(sourceId, kind) {
+function forget(sourceId: number | string, kind: string) {
     const keys = kind ? [metaKey(sourceId, kind)] : [metaKey(sourceId, 'playlist'), metaKey(sourceId, 'guide')];
     for (const key of keys) getDb().prepare('DELETE FROM meta WHERE key = ?').run(key);
 }
@@ -41,12 +45,12 @@ function forget(sourceId, kind) {
  * `kind` had the same hash; `remember` is called only after that write succeeded (and `forget` before it starts, so
  * a write that dies part-way is never taken for the last good one).
  */
-const fingerprint = (value) => sha(JSON.stringify(value));
-function matches(sourceId, kind, hash) {
+const fingerprint = (value: unknown) => sha(JSON.stringify(value));
+function matches(sourceId: number | string, kind: string, hash: string) {
     const last = stored(sourceId, kind);
     return !!last && last.sha256 === hash;
 }
-function remember(sourceId, kind, hash) {
+function remember(sourceId: number | string, kind: string, hash: string) {
     getDb().prepare(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
         .run(metaKey(sourceId, kind), JSON.stringify({ sha256: hash }));
 }
@@ -58,11 +62,11 @@ function remember(sourceId, kind, hash) {
  * `hasRows`: whether the rows this feed wrote are still there (a fingerprint without them must not skip).
  * Resolves to { unchanged: true, how } or { unchanged: false, file, contentType, commit(), discard() }.
  */
-async function fetchFeed({ sourceId, kind, url, scope = '', compare = false, hasRows = true }) {
+async function fetchFeed({ sourceId, kind, url, scope = '', compare = false, hasRows = true }: { sourceId: number | string; kind: 'playlist' | 'guide'; url: string; scope?: string; compare?: boolean; hasRows?: boolean }) {
     const scopeHash = sha(`${url}\n${scope}`);
     const last = compare && hasRows ? stored(sourceId, kind) : null;
     const usable = last && last.scope === scopeHash ? last : null;
-    const headers = {};
+    const headers: Record<string, string> = {};
     if (usable && usable.etag) headers['If-None-Match'] = usable.etag;
     if (usable && usable.lastModified) headers['If-Modified-Since'] = usable.lastModified;
 
@@ -81,9 +85,9 @@ async function fetchFeed({ sourceId, kind, url, scope = '', compare = false, has
     const hash = crypto.createHash('sha256');
     try {
         const body = response.body
-            ? (typeof response.body.pipe === 'function' ? response.body : Readable.fromWeb(response.body))
+            ? (typeof (response.body as any).pipe === 'function' ? (response.body as any) : Readable.fromWeb(response.body as any))
             : Readable.from([]);
-        body.on('data', (chunk) => hash.update(chunk));
+        body.on('data', (chunk: Buffer) => hash.update(chunk));
         await pipeline(body, fs.createWriteStream(file));
     } catch (e) {
         discard();
@@ -114,4 +118,4 @@ async function fetchFeed({ sourceId, kind, url, scope = '', compare = false, has
     };
 }
 
-module.exports = { fetchFeed, forget, metaKey, fingerprint, matches, remember };
+export { fetchFeed, forget, metaKey, fingerprint, matches, remember };
