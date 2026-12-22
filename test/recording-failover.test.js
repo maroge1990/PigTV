@@ -501,6 +501,22 @@ test('a recording that never had room in appdata has failed when its time is ove
     assert.equal(scheduled.getById(s.id).error, 'Not recorded. Appdata has less than 1000000000 GB free.');
 });
 
+// Codex round 3 (medium): a viewer asked before the disk ran low stayed asked, and a restart after the window said "missed".
+test('a viewer already asked is asked no more once a recording waits for appdata, and a restart after its time says why it failed', async () => {
+    for (const src of [A, B, C]) await viewerOn(src.id);
+    const s = due({ windowMs: 1200 });
+    await engine.tick();
+    assert.ok(coordinator._prompts.has(s.id), 'a viewer is asked');
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    await engine.tick();
+    assert.match(scheduled.getById(s.id).error, /^Appdata has less than/);
+    assert.equal(coordinator._prompts.has(s.id), false, 'and no more');
+    await sleep(1300);
+    engine._reconcileOnStartup();
+    assert.equal(scheduled.getById(s.id).status, 'failed');
+    assert.match(scheduled.getById(s.id).error, /^Not recorded\. Appdata has less than/);
+});
+
 // #286 (Opus L6, L7): the low-disk pass looked only at running captures, so a recording waiting between parts (for hours
 // in an outage, #288) was left to start its next part into a full appdata; and the notice gave the count before the stops.
 test('#286: low disk space also ends a recording waiting between parts, and the notice counts every one stopped', async () => {
