@@ -371,8 +371,8 @@ function bookingWaits(schedule: { source_id: number; channel_item_id: string; ch
 /** What a move did. */
 interface Moved { visibility: 'own' | 'carried'; shown: number; hidden: number; numbers: number; favourites: number; favouritesLeft: number; seriesRules: number; schedules: number }
 
-/** The new primary's live channels as an import left them. */
-interface Listed { names: Map<string, string[]>; toId: number; rows: { id: string; k: string; category_id: string | null; is_hidden: number }[]; itemOf: Map<string, string> }
+/** The new primary's live channels as an import left them. `used`: the bookings that came to it, or took one in: each is one programme already. */
+interface Listed { used: Set<number>; names: Map<string, string[]>; toId: number; rows: { id: string; k: string; category_id: string | null; is_hidden: number }[]; itemOf: Map<string, string> }
 
 function listedNow(db: Db, toId: number): Listed {
     const rows = db.prepare<[number], { id: string; item_id: string; k: string; name: string; category_id: string | null; is_hidden: number }>(`SELECT id, item_id, COALESCE(stable_id, item_id) AS k, name, category_id, is_hidden FROM playlist_items
@@ -383,7 +383,7 @@ function listedNow(db: Db, toId: number): Listed {
         if (!itemOf.has(r.k)) { itemOf.set(r.k, r.item_id); names.set(r.k, []); }
         names.get(r.k)!.push(r.name);
     }
-    return { toId, rows, itemOf, names };
+    return { toId, rows, itemOf, names, used: new Set() };
 }
 
 /**
@@ -430,8 +430,8 @@ function movePairs(db: Db, fromId: number, listed: Listed, pairs: Pairs, moved: 
             goOn.run(r.id, toId, to, itemOf.get(to));
             if (r.status !== 'recording') continue;
             // The same airing, set to record on the new channel as well, is this recording.
-            const [running] = bookingsOn(db, 'id = ?', r.id), same = sameAiring(running!, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting')`, toId, to));
-            if (same) merge(db, same, running!);
+            const [running] = bookingsOn(db, 'id = ?', r.id), same = sameAiring(db, running!, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting')`, toId, to));
+            if (same) { merge(db, same, running!); listed.used.add(r.id); }
         }
     }
     moved.schedules += moveBookings(db, fromId, listed, mapping);
@@ -481,12 +481,16 @@ const bookingsOn = (db: Db, where: string, ...args: (string | number)[]) => db.p
 /**
  * The one of these bookings, on the channel `b`'s is matched with, that is certainly of the same airing: the same title (or
  * the same game), starting within 15 minutes, as two guides differ, and on together for more than half of the shorter one
- * (a short programme shown twice in a row is two airings). In doubt both stay: one recording too many can be deleted.
+ * (a short programme shown twice in a row is two airings), and series rules do not know them as two episodes. In doubt both
+ * stay: one recording too many can be deleted.
  */
-function sameAiring(b: Booking, others: Booking[]): Booking | undefined {
+function sameAiring(db: Db, b: Booking, others: Booking[]): Booking | undefined {
+    const episodesOf = db.prepare<[number], { e: string }>(`SELECT substr(identity, instr(identity, '|') + 1) AS e FROM recording_rule_hits WHERE schedule_id = ? AND identity LIKE 'ep:%|%'`);
+    const episodes = (x: Booking) => episodesOf.all(x.id).map(r => r.e), mine = episodes(b);
+    const another = (o: Booking) => { const its = episodes(o); return mine.length > 0 && its.length > 0 && !its.some(e => mine.includes(e)); };
     const title = (x: Booking) => x.title.trim().toLowerCase(), gap = (o: Booking) => Math.abs(o.start - b.start);
     const together = (o: Booking) => Math.min(o.end, b.end) - Math.max(o.start, b.start) > Math.min(o.end - o.start, b.end - b.start) / 2;
-    return others.filter(o => o.id !== b.id && gap(o) <= SAME_AIRING_MS && together(o) && (b.sport_game_id && o.sport_game_id ? o.sport_game_id === b.sport_game_id : title(o) === title(b))).sort((x, y) => gap(x) - gap(y))[0];
+    return others.filter(o => o.id !== b.id && gap(o) <= SAME_AIRING_MS && together(o) && (b.sport_game_id && o.sport_game_id ? o.sport_game_id === b.sport_game_id : title(o) === title(b) && !another(o))).sort((x, y) => gap(x) - gap(y))[0];
 }
 
 /** `b` is the airing `into` records: one is left, for all the time either had, and a viewer's own stays a viewer's. */
@@ -504,17 +508,17 @@ function merge(db: Db, b: Booking, into: Booking) {
  * set to record there for the same airing (`sameAiring`) is left as the one. What
  * a series rule has acted on follows its channel too (recording_rule_hits names it `air:<provider>:<channel>|<time>`).
  */
-function moveBookings(db: Db, fromId: number, { toId, itemOf }: Listed, mapping: Map<string, string>): number {
+function moveBookings(db: Db, fromId: number, { toId, itemOf, used }: Listed, mapping: Map<string, string>): number {
     if (!tableExists(db, 'scheduled_recordings')) return 0;
     const update = db.prepare('UPDATE scheduled_recordings SET source_id = ?, channel_stable_id = ?, channel_item_id = ? WHERE id = ?');
-    const moved = new Set<number>(); // two channels matched with one: what was booked on each of them is two programmes
     let n = 0;
     for (const b of bookingsOn(db, "source_id = ? AND (status IN ('scheduled', 'waiting') OR (status = 'cancelled' AND rule_id IS NOT NULL AND program_end > ?))", fromId, Date.now())) {
         const to = mapping.get(b.k);
         if (!to) continue;
-        const same = b.status === 'cancelled' || b.cancelling ? undefined : sameAiring(b, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting', 'recording')`, toId, to).filter(o => !moved.has(o.id)));
+        const same = b.status === 'cancelled' || b.cancelling ? undefined : sameAiring(db, b, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting', 'recording')`, toId, to).filter(o => !used.has(o.id))); // two channels matched with one: what was booked on each is two programmes
         if (same) merge(db, b, same);
-        else { update.run(toId, to, itemOf.get(to), b.id); moved.add(b.id); }
+        else update.run(toId, to, itemOf.get(to), b.id);
+        used.add(same ? same.id : b.id);
         if (b.status !== 'cancelled') n++;
     }
     const own = `air:${fromId}:`;

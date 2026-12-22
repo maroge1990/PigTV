@@ -1527,3 +1527,26 @@ test('a channel that has the id of the one that was matched, under another name,
         assert.deepEqual(place(backup), [true, ['s9100']]);
     } finally { playlists['/b.m3u'] = real; }
 });
+
+test('a booking takes in one other at most, and never another episode', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9100'], ['s102', '9101']]);
+    const d = sqlite.getDb(), now = Date.now();
+    d.prepare('DELETE FROM scheduled_recordings').run();
+    const add = (src, key, title, status, from, episode) => {
+        const id = d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, status, created_at)
+            VALUES (?, ?, 'pos_1', ?, 'x', ?, ?, ?, 1)`).run(title, src, key, now + from, now + from + 3600e3, status).lastInsertRowid;
+        if (episode) d.prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, 1)').run(id, `ep:${title}|${episode}`, id);
+        return id;
+    };
+    const gone = [], kept = [];
+    gone.push(add(primary.id, 's100', 'Live football', 'scheduled', 3600e3));
+    kept.push(add(primary.id, 's101', 'Live football', 'scheduled', 3600e3), add(backup.id, 's9100', 'Live football', 'scheduled', 3600e3));
+    gone.push(add(primary.id, 's100', 'Cricket', 'scheduled', 60e3));
+    kept.push(add(primary.id, 's101', 'Cricket', 'scheduled', 60e3), add(backup.id, 's9100', 'Cricket', 'recording', 60e3)); // one running there
+    kept.push(add(primary.id, 's102', 'A series', 'scheduled', 7 * 3600e3, 's1e1'), add(backup.id, 's9101', 'A series', 'scheduled', 7 * 3600e3, 's1e2'));
+    gone.push(add(primary.id, 's102', 'A series', 'scheduled', 9 * 3600e3, 's1e3'));
+    kept.push(add(backup.id, 's9101', 'A series', 'scheduled', 9 * 3600e3, 's1e3'));
+    await putFirst(backup);
+    await replaced(primary.id);
+    assert.deepEqual(q('SELECT id FROM scheduled_recordings ORDER BY id').map(r => r.id), kept);
+});
