@@ -259,7 +259,7 @@ async function cancelScheduled(id: number, { cancelOnly = false }: { cancelOnly?
 }
 
 /**
- * #377: a rule's booking, not started, whose game is off, or that is to be made again on another channel (`why`;
+ * #377: a booking a rule made (never a viewer's it found), not started, whose game is off, or that is to be made again on another channel (`why`;
  * recordingRules): cancelled, no longer the rule's, and every rule's hit on it cleared (no viewer cancelled it), so the
  * game is booked afresh. One transaction (Codex round 1): a
  * restart between a cancel and its clean-up would leave it looking like a viewer's no to the game. -> whether it was
@@ -268,6 +268,8 @@ function cancelOffBooking(id: number, ruleId: number | null, why = 'game is off'
     const row = getDb().transaction(() => {
         const live = stillPending(id);
         if (!live || live.rule_id !== ruleId) return null;
+        // made by the rule, not only found by it: older builds put a rule's id on a viewer's own booking
+        if (!getDb().prepare('SELECT 1 FROM schedule_rule_made WHERE schedule_id = ? AND rule_id = ?').get(id, ruleId)) return null;
         getDb().prepare("UPDATE scheduled_recordings SET status = 'cancelled', rule_id = NULL WHERE id = ?").run(id);
         getDb().prepare('DELETE FROM recording_rule_hits WHERE schedule_id = ?').run(id);
         return live;

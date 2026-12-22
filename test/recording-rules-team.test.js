@@ -639,6 +639,27 @@ test('#377: a postponement heard as a rule books the game leaves no hit behind',
     rules.remove(made.id);
 });
 
+// Codex: older builds put a rule's id on a booking the viewer had made. The rules' pass cancelled that too when the game was off.
+test('#377: the rules\' pass cancels what the rule booked for a postponed game, never a viewer\'s booking an older build gave its id', async () => {
+    const rules = load('services/recordingRules.mts'), d = sqlite.getDb(), gid = 'espn:soccer/eng.fa:740031', start = NOW + 30 * H;
+    const x = game(gid, 'FA Cup', start, 'Morecambe', 'Southport');
+    dashboard.store().ingest([x], Date.now() - 2000);
+    const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
+    const book = (item, ruleId) => scheduled.create({ title: 'FA Cup', description: null, source_id: source.id, channel_item_id: item, channel_stable_id: null, channel_name: item, channel_logo: null,
+        program_start: start, program_end: start + 2 * H, pre_buffer_min: 0, post_buffer_min: 0, created_by: user.id, created_at: Date.now(), rule_id: ruleId });
+    const own = book('pos_901', null), made = book('pos_902', rule.id);
+    d.prepare('UPDATE scheduled_recordings SET rule_id = ? WHERE id = ?').run(rule.id, own.id);
+    const hit = d.prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, ?)');
+    hit.run(rule.id, `game:${gid}`, own.id, Date.now());
+    dashboard.store().ingest([{ ...x, snapshot: { ...x.snapshot, state: 'postponed' } }], Date.now() - 1000);
+    await rules.evaluate({ fresh: true });
+    assert.equal(scheduled.getById(made.id).status, 'cancelled', 'the rule\'s own');
+    assert.equal(scheduled.getById(own.id).status, 'scheduled', 'the viewer\'s stays');
+    assert.equal(d.prepare('SELECT COUNT(*) AS n FROM recording_rule_hits WHERE schedule_id = ?').get(own.id).n, 1, 'and still answers for the game');
+    rules.remove(rule.id);
+    d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(own.id);
+});
+
 test('#377: a rule already marked postponed gets its league and its copy; one removed never comes back, even cut off', () => {
     const rules = load('services/recordingRules.mts'), d = sqlite.getDb(), gid = 'espn:soccer/eng.fa:740021';
     const x = game(gid, 'FA Cup', Date.now() + 30 * H, 'Barnet', 'Yeovil');
