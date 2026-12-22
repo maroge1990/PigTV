@@ -134,7 +134,11 @@ function partInput(epochDir: string, plan: PartPlan): PartPlan {
     return { part: plan.part, from: 0, input, mirrorFrom: plan.from };
 }
 
+/** Recordings whose watch copies are stopped for good (their work folder is going): none starts again, also one asked for meanwhile. */
+const stopped: Set<number> = new Set();
+
 async function startFollower(recordingId: number, epoch: Epoch): Promise<boolean> {
+    if (stopped.has(Number(recordingId))) return false;
     const key = `${recordingId}:${epoch.n}`;
     const first = archiveOf(epoch.dir).segments[0];
     if (!first) return false;
@@ -159,6 +163,7 @@ async function startFollower(recordingId: number, epoch: Epoch): Promise<boolean
     followers.set(key, entry);
     entry.proc = 'starting';
     const codecs = await media.nativeTools.codecs(path.join(epoch.dir, first.name));
+    if (followers.get(key) !== entry) return false; // stopped while they were read: nothing would stop a copy started now
     let proc;
     try {
         var plan = partInput(epoch.dir, nextPart(epoch.dir));
@@ -200,7 +205,9 @@ async function ensureView(rec: RecordingRow | null | undefined): Promise<void> {
     }
 }
 
+/** Before the recording's work folder is removed; final. */
 function stopFollowers(recordingId: number): void {
+    stopped.add(Number(recordingId));
     for (const [key, entry] of followers) {
         if (!key.startsWith(`${recordingId}:`)) continue;
         if (entry.proc && entry.proc !== 'starting') { try { entry.proc.kill('SIGKILL'); } catch (e) { /* gone */ } }

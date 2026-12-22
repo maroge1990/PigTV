@@ -87,7 +87,8 @@ const API = {
         getById: (id) => API.request('GET', `/sources/${id}`),
         create: (data) => API.request('POST', '/sources', data),
         update: (id, data) => API.request('PUT', `/sources/${id}`, data),
-        delete: (id) => API.request('DELETE', `/sources/${id}`),
+        delete: (id, losing = '') => (losing ? API.request('DELETE', `/sources/${id}?losing=${encodeURIComponent(losing)}`) : API.request('DELETE', `/sources/${id}`)),
+        deletePreview: (id) => API.request('GET', `/sources/${encodeURIComponent(id)}/delete-preview`), // #15: what is only on it
         toggle: (id) => API.request('POST', `/sources/${id}/toggle`),
         test: (id) => API.request('POST', `/sources/${id}/test`),
         testDetails: (details) => API.request('POST', '/sources/test', details), // #330: before a provider is saved

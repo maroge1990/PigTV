@@ -185,13 +185,14 @@ async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[]): P
             share(of, listings, (p, l) => { joined.get(p.game.id)!.push(l.event); loose.delete(l.event); });
     }
     // #533: the guide calls a match of no listed competition only "cricket": an international by its league, so what no
-    // international took is asked of the other matches
+    // international took is asked of the other matches. So is what no other cricket competition took: England and South Africa
+    // have a "One-Day Cup" too, not only Australia
     const other = (gamesIn.get(catalog.OTHER_CRICKET) || []).filter(g => !isUnset(g));
     if (other.length) {
         const taken = new Set([...joined.values()].flat());
         const join = gameJoin.guideJoin<E>(gameJoin.withNicknames(other)), given = new Map<E, E>(), of = new Map(other.map(g => [g.id, g]));
         for (const [event, league] of leagues) {
-            if (!catalog.CRICKET_GROUPS.includes(league) || taken.has(event)) continue;
+            if (!catalog.isCricket(league) || taken.has(event)) continue;
             // as its own competition's listings are: without the day, on any day of the match
             const copy = { ...gameJoin.withoutDay({ ...event, league }), league: catalog.OTHER_CRICKET };
             given.set(copy, event);

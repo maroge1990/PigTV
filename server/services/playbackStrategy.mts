@@ -314,10 +314,15 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
         throw supersededError();
     }
 
+    // #510: let in to join a feed another viewer then took: it is asked about again, and told what is in the way.
+    const stoppedStart = (): PlaybackError => (ingestSource?.joinOnly != null && streamCoordinator.terminalStatus(session.id, owner) === 'taken-over'
+        ? Object.assign(new Error('Shared ingest not used: the feed to join was taken over'), { ingestJoinGone: true, providerReason: false })
+        : supersededError());
     const sessionStartedAt = Date.now();
     try {
         await session.start();
     } catch (err: any) {
+        if (err.superseded) throw stoppedStart();
         if (err.ingestJoinGone) {
             // #371: the feed it was to join went before its session read it: the session goes, nothing else is opened.
             try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
@@ -338,7 +343,7 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
     if (session.stopRequested || (session.plannedRestart && !ready)) {
         console.log(`[Playback] start superseded: session ${session.id} was stopped on request before it produced a playlist`);
         try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
-        throw supersededError();
+        throw stoppedStart();
     }
     // A retry inside the session found the feed it was let in to join gone: as when its first start does.
     if (!ready && session.joinGone) {

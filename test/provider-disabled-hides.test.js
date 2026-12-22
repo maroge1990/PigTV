@@ -194,3 +194,19 @@ test('two Sport lists that were never published have different ETags', async () 
     assert.notEqual(await tag('Lakers v Celtics'), await tag(null));
     sport.reset();
 });
+
+test('Sport is built again when another provider is made the main one, not a quarter of an hour later', async () => {
+    const sport = load('services/sportsEvents.mts'), d = sqlite.getDb();
+    const role = (r, id) => d.prepare(`UPDATE app_sources SET data = json_set(data, '$.enabled', json('true'), '$.role', ?) WHERE id = ?`).run(r, id);
+    const from = async () => [...new Set((await sport.eventsFor({ hours: 24, decorateChannels: () => {} })).events.flatMap(e => e.channels.map(c => c.sourceId)))];
+    const other = d.prepare('SELECT DISTINCT source_id AS id FROM playlist_items WHERE source_id <> ?').get(source.id).id;
+    role('primary', source.id); role('backup', other);
+    sport.reset();
+    assert.deepEqual(await from(), [source.id]);
+    const spare = d.prepare(`INSERT INTO app_sources (data) VALUES ('{"type":"m3u","name":"New","role":"backup","enabled":true}')`).run().lastInsertRowid;
+    const failing = await sport.eventsFor({ hours: 24, decorateChannels: () => { throw new Error('no build'); } });
+    assert.equal(failing.events.length, 1, 'a backup just added hides nothing of the list there is');
+    d.prepare('DELETE FROM app_sources WHERE id = ?').run(spare);
+    role('backup', source.id); role('primary', other);
+    assert.deepEqual(await from(), [other]);
+});

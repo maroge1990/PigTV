@@ -8,13 +8,15 @@
  * month; date ranges answer HTTP 400. NBA, MLB and NHL pass 1,000 a year, so they are read by month. A month's answer
  * can miss a game on its last day (AFL, NRL), so every other competition is read by year.
  *
- * Not here: competitions with their own feed (sportFeeds.mts gives their whole season already), and tennis, golf, UFC,
- * IndyCar and NASCAR (sportIndividual.mts), which keep the collector's reach.
+ * Cricket's series, tennis, golf, UFC, IndyCar and NASCAR are read by month (seasonTours.mts, #530). Not here: competitions
+ * with their own feed (sportFeeds.mts gives their whole season already).
  */
 import * as sqlite from '../db/sqlite.mts';
 import * as officialGames from './officialGames.mts';
+import * as seasonTours from './seasonTours.mts';
 import { offIds, openIds } from './sportsScoresEspn.mts';
 import type { Raw } from './sportFetch.mts';
+import type { Answer } from './seasonTours.mts';
 import type { CollectorGame } from './sportsScoresEspn.mts';
 
 const HOUR = 3600e3, DAY = 24 * HOUR;
@@ -27,33 +29,59 @@ const MONTHS_AHEAD = 10;
 /** From July the next calendar year is read too: seasons that cross it are out, and the next ones start to appear. */
 const NEXT_YEAR_FROM = 6;
 
-export interface Part { league: string; source: string; dates: string }
+/** One answer: `also`: the other competitions it is for as well. */
+export interface Part { league: string; source: string; dates: string; also?: string[] }
 
 const attempted = new Map<string, number>(); // part -> the last time this run asked for it
 const partKey = (p: Part) => `${p.league}|${p.source}|${p.dates}`;
+const leaguesOf = (p: Part): string[] => [p.league, ...(p.also ?? [])];
+
+const months = (now: number): string[] => {
+    const at = new Date(now);
+    return Array.from({ length: MONTHS_AHEAD }, (_, i) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + i, 1)).toISOString().slice(0, 7).replace('-', ''));
+};
 
 /** The answers a competition's games to come are in. */
 function partsOf(league: string, source: string, now: number): Part[] {
     const at = new Date(now), year = at.getUTCFullYear(), month = at.getUTCMonth();
     const dates = BY_MONTH.has(source)
-        ? Array.from({ length: MONTHS_AHEAD }, (_, i) => new Date(Date.UTC(year, month + i, 1)).toISOString().slice(0, 7).replace('-', ''))
+        ? months(now)
         : [String(year), ...(month >= NEXT_YEAR_FROM ? [String(year + 1)] : [])];
     return dates.map(d => ({ league, source, dates: d }));
 }
 
-/** The part most in need of a read, or null: never read first, then the oldest. `sources`: [league, ESPN path]. */
-function nextPart(sources: [string, string][], now: number): Part | null {
+/**
+ * The part most in need of a read, or null: the one longest neither read nor asked for (so one that keeps failing never
+ * holds up the rest), the nearest days first. `sources`: [league, ESPN path]; `wanted`:
+ * every competition in use, for the tours (one of them not read yet, newly followed, has its months read again).
+ */
+function pick(sources: [string, string][], now: number, wanted: Iterable<string>): Part | null {
     const read = new Map(sqlite.getDb().prepare<[], { league: string; source: string; dates: string; read_at: number }>(
         'SELECT league, source, dates, read_at FROM sport_season_reads').all().map(r => [partKey(r), r.read_at]));
     let best: Part | null = null, oldest = Infinity;
-    for (const [league, source] of sources) for (const part of partsOf(league, source, now)) {
-        const key = partKey(part), at = read.get(key) ?? 0;
-        if (now - at < READ_EVERY_MS || now - (attempted.get(key) ?? -Infinity) < RETRY_MS) continue;
-        if (at < oldest) { best = part; oldest = at; }
+    const parts = sources.flatMap(([league, source]) => partsOf(league, source, now));
+    const today = new Date(now).toISOString().slice(0, 10).replaceAll('-', '');
+    for (const { source, leagues: [league, ...also] } of seasonTours.tours(wanted)) {
+        const days = [...read.keys()].map(key => key.split('|') as [string, string, string]).filter(([l, s, d]) => l === league && s === source && d.length === 8 && d >= today).map(([, , d]) => d);
+        for (const dates of [...months(now), ...days]) parts.push({ league: league!, source, dates, also });
     }
-    if (best) attempted.set(partKey(best), now);
+    for (const part of parts) {
+        const key = partKey(part), at = Math.min(...leaguesOf(part).map(league => read.get(partKey({ ...part, league })) ?? 0));
+        if (now - at < READ_EVERY_MS || now - (attempted.get(key) ?? -Infinity) < RETRY_MS) continue;
+        const last = Math.max(at, attempted.get(key) ?? 0);
+        if (last < oldest || (last === oldest && daysOf(part) < daysOf(best!))) { best = part; oldest = last; }
+    }
     return best;
 }
+const daysOf = (p: Part): string => p.dates.padEnd(8, '0');
+/** The same, noted as asked for now. */
+function nextPart(sources: [string, string][], now: number, wanted: Iterable<string> = []): Part | null {
+    const part = pick(sources, now, wanted);
+    if (part) attempted.set(partKey(part), now);
+    return part;
+}
+/** Whether there is one: the collector then keeps a request of its pass for it. */
+const isDue = (sources: [string, string][], now: number, wanted: Iterable<string>): boolean => pick(sources, now, wanted) !== null;
 
 /**
  * The games of an answer whose time is not settled (full ids). ESPN flags most (openIds). AFL rounds not yet
@@ -82,11 +110,26 @@ function openGames(json: Raw, league: string, source: string): Set<string> {
  * unless the guide lists those two sides then, and goes a week after its day.
  */
 function save(part: Part, json: Raw, games: CollectorGame[], now: number, asked: number): void {
-    const db = sqlite.getDb(), open = openGames(json, part.league, part.source), read = new Set(games.map(g => g.id));
-    const facts = games.map(g => officialGames.factOf(g, asked, !open.has(g.id)));
-    for (const [id, state] of offIds(json, part.league, part.source)) if (!read.has(id)) facts.push({ id, league: part.league, asked, state }); // off, though its date or a side cannot be read
+    write(part, json, [{ league: part.league, source: part.source, json, games }], now, asked);
+}
+/** The same of an answer as it came, for every competition it was asked for; one that cannot be read leaves the part due. */
+function keep(part: Part, json: Raw, now: number, asked: number): void {
+    if (seasonTours.readable(part.source, json)) write(part, json, seasonTours.answersOf(part.source, leaguesOf(part), json), now, asked);
+}
+function write(part: Part, answer: Raw, answers: Answer[], now: number, asked: number): void {
+    const db = sqlite.getDb(), facts: officialGames.Fact[] = [];
+    for (const { league, source, json, games, open: unset } of answers) {
+        const open = unset ?? openGames(json, league, source), read = new Set(games.map(g => g.id));
+        for (const g of games) facts.push(officialGames.factOf(g, asked, !open.has(g.id)));
+        if (!unset) for (const [id, state] of offIds(json, league, source)) if (!read.has(id)) facts.push({ id, league, asked, state }); // off, though its date or a side cannot be read
+    }
     const news = db.transaction(() => {
-        db.prepare('INSERT OR REPLACE INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, ?)').run(part.league, part.source, part.dates, now);
+        const mark = db.prepare('INSERT OR REPLACE INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, ?)');
+        const rest = seasonTours.restOf(part.source, part.dates, answer), due = db.prepare('INSERT OR IGNORE INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, 0)');
+        for (const league of leaguesOf(part)) {
+            mark.run(league, part.source, part.dates, now);
+            for (const day of rest) due.run(league, part.source, day); // a month cut short: these days are read one by one (nextPart)
+        }
         return officialGames.take(db, facts, now);
     })();
     officialGames.tell(news);
@@ -99,8 +142,12 @@ function prune(leagues: Set<string>, now: number): void {
     for (const { league } of db.prepare<[], { league: string }>('SELECT DISTINCT league FROM sport_season_reads').all()) {
         if (!leagues.has(league)) db.prepare('DELETE FROM sport_season_reads WHERE league = ?').run(league);
     }
+    db.prepare('DELETE FROM sport_season_reads WHERE length(dates) = 8 AND dates < ?').run(new Date(now - DAY).toISOString().slice(0, 10).replaceAll('-', ''));
 }
 
 function _reset(): void { attempted.clear(); }
 
-export { nextPart, partsOf, save, prune, MAX_BYTES, _reset };
+/** The address a part is asked at. */
+const urlOf = (part: Part): string => seasonTours.urlOf(part.source, part.dates);
+
+export { nextPart, isDue, partsOf, urlOf, save, keep, prune, MAX_BYTES, _reset };

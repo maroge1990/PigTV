@@ -9,6 +9,7 @@ import * as streamCoordinator from './streamCoordinator.mts';
 import * as routing from './providerRouting.mts';
 import * as sharedIngest from './ingest.mts';
 import { bookingWaits, followMove } from './providerPromotion.mts';
+import { getDb } from '../db/sqlite.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
 
 // What this module asks of modules not converted yet.
@@ -19,7 +20,7 @@ export interface Coordinator {
     requestForRecording(schedule: ScheduledRow, settings: Settings, providerId?: number): Promise<Verdict>;
     clearPrompt(scheduleId: number, onlyFor?: ScheduledRow): void; announceUpcoming(schedule: ScheduledRow, settings: Settings, providerId: number): void;
     pausePrompt(scheduleId: number): void;
-    releaseLease(lease: Lease | null | undefined): void; leaseAlive(lease: Lease): boolean; bindLeaseToRecording(lease: Lease, recordingId: number): void;
+    releaseLease(lease: Lease | null | undefined): void; leaseAlive(lease: Lease): boolean; takeoverDecided(lease: Lease | null): Promise<void>; bindLeaseToRecording(lease: Lease, recordingId: number): void;
     setRecordingsSource(list: () => unknown[]): void; DEFAULT_PROMPT_LEAD_MIN: number;
 }
 /** Provider routing (providerRouting.js), as the recordings use it. */
@@ -28,6 +29,8 @@ export interface Router {
     channelIdentity(sourceId: number | string, channelItemId: string): { stableId?: string | null } | null;
     channelRow(sourceId: number, channelId: string | null, stableId: string | null): { item_id: string } | null | undefined;
     lists(sourceId: number, stableId: string): boolean;
+    backupUrl(source: { type?: string }, streamId: string): string | null;
+    siblingUrl(source: { type?: string }, identity: string): string | null;
     streamUrlFor(ask: { sourceId: number; channelId: string; stableId: string | null; buildUnlistedXtream: boolean }): Promise<string>;
     plan(sourceId: number, channelId: string, now: number, opts: { keepTrying: boolean }): Promise<Plan>;
     lastFailedAt(candidate: Candidate, now: number): number;
@@ -117,23 +120,63 @@ function currentItemId(source: { type?: string } | null | undefined, schedule: S
 /**
  * { candidates: [{ providerId, providerName, role, via, url, channelKey }], primaryKey, multi }.
  * Throws what resolveStreamUrl throws (the schedule then fails, as before).
+ * `before`: the ways its last part had, when it goes on in a new one. Only a channel that moved to another provider needs
+ * them: the links that named them are gone (#527). They are kept in memory, so a restart goes by the links there are.
  */
-async function routeFor(row: ScheduledRow): Promise<Route> {
+async function routeFor(row: ScheduledRow, before: Candidate[] = []): Promise<Route> {
     const moved = followMove(row); // under way when its channel moved to another provider: it goes on there, unless that one has dropped it
-    if (moved === row || !providerRouting.lists(moved.source_id, moved.channel_stable_id!)) return routeOf(row);
-    let route: Route, own: Candidate;
-    try { route = await routeOf(moved); } catch (e) { return routeOf(row); }
-    // It has not run there yet, so the channel it did run on stays a way to go on: what is not held back first, then the one that failed longest ago.
+    if (moved === row) return routeOf(row);
+    const carried = await stillAWay(before, [row, moved]);
+    if (providerRouting.lists(moved.source_id, moved.channel_stable_id!)) {
+        let route: Route | null = null;
+        try { route = await routeOf(moved); } catch (e) { /* the booked one, below */ }
+        // It has not run there yet, so the channel it did run on stays a way to go on: what is not held back first, then the one that failed longest ago.
+        if (route) return withAlso(route, [await ownCandidate(row, route), ...carried], moved.channel_stable_id);
+    }
+    try { return withAlso(await routeOf(row), carried, row.channel_stable_id); } catch (err) {
+        if (!carried.length) throw err; // else the booked channel is gone too, and what it ran on is left
+        return withAlso({ candidates: [], primaryKey: null, multi: true, oneProvider: false }, carried, row.channel_stable_id);
+    }
+}
+
+/** The channel the schedule was booked on, or null when it cannot be played now. */
+async function ownCandidate(row: ScheduledRow, route: Route): Promise<Candidate | null> {
     try {
         const source = await sourcesDb.getById(row.source_id);
-        if (!source?.enabled) return route;
+        if (!source?.enabled) return null;
         const ref = route.candidates[0]!.channelRef;
-        own = { providerId: row.source_id, providerName: source.name, role: 'backup', via: 'backup', channelKey: row.channel_stable_id || row.channel_item_id,
+        return { providerId: row.source_id, providerName: source.name, role: 'backup', via: 'backup', channelKey: row.channel_stable_id || row.channel_item_id,
             ...(ref ? { channelRef: ref } : {}), url: await resolveStreamUrl(row.source_id, row.channel_item_id, row.channel_stable_id || null) };
-    } catch (e) { return route; }
-    if (route.candidates.some(c => c.url === own.url)) return route;
-    const now = Date.now(), failedAt = new Map([...route.candidates, own].map(c => [c, providerRouting.lastFailedAt(c, now)]));
-    return { candidates: [...failedAt.keys()].sort((a, b) => failedAt.get(a)! - failedAt.get(b)!), primaryKey: route.primaryKey ?? moved.channel_stable_id ?? null, multi: true, oneProvider: false };
+    } catch (e) { return null; }
+}
+
+/**
+ * Of the ways a part had, those that can still be taken, at their address now: the provider is on, and nobody has said since
+ * that it is the wrong channel. The booked and the new provider have their own way, so of theirs only another copy of the channel.
+ */
+async function stillAWay(before: Candidate[], channels: ScheduledRow[]): Promise<Candidate[]> {
+    const kept: Candidate[] = [];
+    for (const c of before) {
+        if (c.providerId == null || (c.via !== 'sibling' && c.via !== 'copy' && channels.some(x => x.source_id === c.providerId))) continue;
+        try {
+            const source = await sourcesDb.getById(c.providerId);
+            const id = c.channelKey?.replace(/^s(?=\d+$)/, '') ?? null; // an identity names its stream id
+            const rejected = getDb().prepare("SELECT 1 FROM channel_links WHERE primary_source_id = ? AND primary_key = ? AND backup_source_id = ? AND backup_stream_id IN (?, ?) AND status = 'rejected'");
+            if (!source?.enabled || channels.some(x => rejected.get(x.source_id, x.channel_stable_id ?? x.channel_item_id, c.providerId, c.channelKey, id))) continue; // a sibling's link names its identity
+            const url = id === null ? c.url : providerRouting.siblingUrl(source, c.channelKey!) || providerRouting.backupUrl(source, id);
+            if (url) kept.push({ ...c, url });
+        } catch (e) { /* not a way to go on */ }
+    }
+    return kept;
+}
+
+/** The route with other ways to go on added, each stream once. */
+function withAlso(route: Route, also: (Candidate | null)[], primaryKey: string | null): Route {
+    const all = [...route.candidates];
+    for (const c of also) if (c && !all.some(o => o.url === c.url)) all.push(c);
+    if (all.length === route.candidates.length) return route;
+    const now = Date.now(), failedAt = new Map(all.map(c => [c, providerRouting.lastFailedAt(c, now)]));
+    return { candidates: all.sort((a, b) => failedAt.get(a)! - failedAt.get(b)!), primaryKey: route.primaryKey ?? primaryKey ?? null, multi: true, oneProvider: false };
 }
 
 async function routeOf(schedule: ScheduledRow): Promise<Route> {
@@ -202,7 +245,8 @@ function recordingWouldUse(route: Route | null, c: Candidate | null, settings: S
  * candidate's stream, or null for today's path (the switch is off, or the ingest was refused:
  * not MPEG-TS, or the first connection failed - the usual path then meets the same answer).
  */
-async function feedFor(settings: Settings, candidate: Candidate, route: Route | null, schedule: ScheduledRow, joinOnly: number | null = null): Promise<Feed | null> {
+async function feedFor(settings: Settings, candidate: Candidate, route: Route | null, schedule: ScheduledRow, joinOnly: number | null = null,
+    { noteTaken = () => {} }: { noteTaken?: () => void } = {}): Promise<Feed | null> {
     if (!ingest.enabled(settings) || !candidate || !/^https?:/i.test(String(candidate.url || ''))) return null;
     try {
         const feed = await ingest.subscribe({ pool: coordinator.poolOf(candidate.providerId), url: candidate.url, channelKey: candidate.channelKey ?? null,
@@ -214,6 +258,7 @@ async function feedFor(settings: Settings, candidate: Candidate, route: Route | 
         return feed;
     } catch (err) {
         console.warn(`[Recordings] Shared ingest not used for this recording: ${stripUrls((err as Error).message, [candidate.url])}`);
+        if ((err as { ingestCancelled?: boolean }).ingestCancelled === true) noteTaken();
         if ((err as { finite?: boolean }).finite === true) finiteAnswers.add(candidate); // #333: the direct capture's answer is likely a file too
         return null;
     }

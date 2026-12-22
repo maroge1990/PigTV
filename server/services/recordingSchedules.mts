@@ -96,7 +96,8 @@ async function scheduleFromProgram({
     const write = getDb().transaction((): MadeSchedule => {
         // 1.16.0 (Codex 1100 fix check, high): `guard` (recordingRules: is the rule still eligible?) is asked inside the
         // transaction, after the settings await: false finds and writes nothing
-        if (guard && !guard()) return { refused: true } as const;
+        // Nor is anything booked for a rule on a provider that was deleted since it read the channels.
+        if (guard && (!getDb().prepare('SELECT 1 FROM app_sources WHERE id = ?').get(Number(sourceId)) || !guard())) return { refused: true } as const;
         // Codex on 4.4.0 (high): the old channel's booking goes only with the new one made: a refusal, a failure or a
         // restart in between leaves it. One that has started, is no longer the rule's, or a viewer has just chosen or changed stays as it is.
         if (replaces && (scheduledDb.isKept(replaces) || !(replaced = unbook(replaces, ruleId)))) return { refused: true } as const;

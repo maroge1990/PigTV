@@ -3247,6 +3247,11 @@ paths:
           required: true
           schema:
             type: string
+        - name: losing
+          in: query
+          description: The `token` of the delete preview, once the admin has agreed to lose what it lists.
+          schema:
+            type: string
       responses:
         "200":
           description: OK
@@ -3259,6 +3264,26 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+        "409":
+          description: It is recording now (`recording`), or something is only on it that `losing` does not stand for (`still_on_it`)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - error
+                  - code
+                  - report
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                    enum:
+                      - recording
+                      - still_on_it
+                  report:
+                    $ref: "#/components/schemas/ProviderRemoval"
         "500":
           $ref: "#/components/responses/Error"
   /api/sources/{id}/account:
@@ -3448,6 +3473,35 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
+          $ref: "#/components/responses/Error"
+  /api/sources/{id}/delete-preview:
+    get:
+      operationId: getSourcesDeletePreview
+      tags:
+        - Admin
+      x-pigtv-clients:
+        - web
+      x-pigtv-admin: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderRemoval"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "500":
           $ref: "#/components/responses/Error"
   /api/sources/{id}/disable-preview:
     get:
@@ -4297,6 +4351,13 @@ paths:
           in: query
           schema:
             type: integer
+        - name: whole
+          in: query
+          schema:
+            type: string
+            enum:
+              - "1"
+          description: 1 also lists the games of a followed competition with no followed team in it (scope following)
         - name: cursor
           in: query
           schema:
@@ -4520,6 +4581,77 @@ paths:
                 $ref: "#/components/schemas/Version"
 components:
   schemas:
+    ProviderRemovalItems:
+      type: object
+      required:
+        - count
+        - names
+      properties:
+        count:
+          type: integer
+        names:
+          type: array
+          description: The first 20 different names.
+          items:
+            type: string
+    ProviderRemoval:
+      type: object
+      description: What is on a provider and nowhere else.
+      required:
+        - role
+        - next
+        - recording
+        - favourites
+        - seriesRules
+        - bookings
+        - channels
+        - unsure
+        - takingOver
+        - guide
+        - clear
+        - token
+      properties:
+        role:
+          type: string
+          enum:
+            - primary
+            - backup
+        next:
+          type:
+            - object
+            - "null"
+          required:
+            - id
+            - name
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+        recording:
+          type: array
+          items:
+            type: string
+        favourites:
+          $ref: "#/components/schemas/ProviderRemovalItems"
+        seriesRules:
+          $ref: "#/components/schemas/ProviderRemovalItems"
+        bookings:
+          $ref: "#/components/schemas/ProviderRemovalItems"
+        channels:
+          $ref: "#/components/schemas/ProviderRemovalItems"
+        unsure:
+          type: boolean
+        takingOver:
+          type:
+            - integer
+            - "null"
+        guide:
+          type: boolean
+        clear:
+          type: boolean
+        token:
+          type: string
     Category:
       type: object
       properties:
@@ -9777,6 +9909,8 @@ components:
             type: object
         freshness:
           type: string
+        wholeCompetition:
+          type: boolean
         timeValid:
           type: boolean
       required:

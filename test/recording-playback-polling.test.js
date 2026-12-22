@@ -131,6 +131,10 @@ test('#514: ?audio=1 adds the sound of the file that plays; without it, and when
         }
         next(async () => { throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }); });
         assert.deepEqual([(await full('&audio=1')).status, (await full('&audio=1')).body], [503, { error: 'The recordings folder is not responding' }]);
+        // #526: a recording deleted between the two looks is not a share that does not answer.
+        next(async () => { throw Object.assign(new Error('ENOENT: no such file or directory, open'), { code: 'ENOENT' }); });
+        assert.deepEqual([(await full('&audio=1')).status, (await full('&audio=1')).body], [200, plain]);
+        assert.ok(media.limits.soundFailedMs >= 3 * 3000, 'a failed read is still known at the web\'s next ask, 3 s later, on a slow round too');
         assert.deepEqual(await ask(''), plain);
         const version0 = shareFs.version;
         replaceExport(shareFs, 'version', async () => { throw Object.assign(new Error('hung'), { code: 'SHARE_UNRESPONSIVE' }); });

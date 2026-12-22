@@ -34,6 +34,8 @@ const WAS_MS = 15 * 60e3;
 export interface OfficialGame extends GameMeta { state: string; startKnown: boolean; was: number[] }
 /** What one answer says of a game. `asked`: its request's number; `settled` undefined: it cannot tell (the row's own holds while the start does; another start is not settled). */
 export interface Fact { id: string; league: string; asked: number; start?: number; settled?: boolean | undefined; state?: string | undefined; data?: string }
+/** Games and the starts to suppose for them. */
+export type Moves = [id: string, start: number][];
 /** What changed, among the games near enough: `on`: a new game, or one on again, or with another start, or sides; `off`: one is off now; `appeared`: ids not known before, however far ahead. */
 export interface News { on: boolean; off: boolean; appeared: string[] }
 interface Row {
@@ -162,6 +164,29 @@ function take(db: Db, facts: Fact[], now: number): News {
     })();
 }
 
+/** A game as stored, with what an answer must be newer than: `asked`, its start's request; `seenAt`, when anything newer was last said of it. */
+export interface Held { game: OfficialGame; asked: number; seenAt: number }
+const held = (db: Db, league: string): Held[] => db.prepare<[string], Row>('SELECT * FROM sport_games WHERE league = ? AND start IS NOT NULL AND data IS NOT NULL').all(league)
+    .map(r => ({ game: gameOf(r), asked: r.start_asked, seenAt: r.seen_at }));
+
+/**
+ * #532: another list's time for a game while its own fixtures are out of reach (fixtureBackup.mts), unless they have
+ * answered since (`asked` is no longer the row's). The row keeps its number and its age, so whatever they say next wins,
+ * even an answer to a request already on its way. null: nothing changed.
+ */
+function correct(db: Db, { id, asked, start }: { id: string; asked: number; start: number }, now: number): News | null {
+    return db.transaction((): News | null => {
+        const row = db.prepare<[string], Row>('SELECT * FROM sport_games WHERE id = ?').get(id);
+        if (!row || row.start === null || row.start_asked !== asked || isOff(row.state) || isPlayed(row.state)) return null;
+        const was = JSON.parse(row.was) as number[], moved = Math.abs(row.start - start) >= SAME_MS;
+        if (moved && row.settled && !was.some(w => Math.abs(w - row.start!) < WAS_MS)) was.push(row.start);
+        db.prepare('UPDATE sport_games SET start = ?, settled = 1, was = ? WHERE id = ?').run(start, JSON.stringify(was), id);
+        const near = Math.min(row.start, start) < now + NEAR_MS;
+        if (near) count(db, 'revision');
+        return { on: near, off: false, appeared: [] };
+    })();
+}
+
 let listener: ((news: News) => void) | null = null;
 /** `heard(news)`, once written: recordingRules acts on it then, not only at the recorder's next look (one listener). */
 function onChange(heard: ((news: News) => void) | null): void { listener = heard; }
@@ -192,11 +217,14 @@ function game(id: string | null | undefined): OfficialGame | null {
 /**
  * The games of a league with a settled start from `from` to `to`, and those of `ids` wherever they are now: by plain reads,
  * for the event list's build, which has a read-only connection (sportsFixtures.snapshot). None before the table is there.
+ * `moves`: games as they would be at other starts, nothing stored (#532).
  */
-function settledGames(db: Db, league: string, from: number, to: number, ids: string): OfficialGame[] {
+function settledGames(db: Db, league: string, from: number, to: number, ids: string, moves: Moves = []): OfficialGame[] {
+    const at = new Map(moves);
     try {
-        return db.prepare<unknown[], Row>(`SELECT * FROM sport_games WHERE league = ? AND settled = 1 AND data IS NOT NULL
-            AND ((start BETWEEN ? AND ? AND state NOT IN ('postponed', 'cancelled')) OR id IN (SELECT value FROM json_each(?)))`).all(league, from, to, ids).map(gameOf);
+        return db.prepare<unknown[], Row>(`SELECT * FROM sport_games WHERE league = ? AND data IS NOT NULL AND ((settled = 1
+            AND ((start BETWEEN ? AND ? AND state NOT IN ('postponed', 'cancelled')) OR id IN (SELECT value FROM json_each(?)))) OR id IN (SELECT value FROM json_each(?)))`)
+            .all(league, from, to, ids, JSON.stringify([...at.keys()])).map(gameOf).map(g => (at.has(g.id) ? { ...g, start: at.get(g.id)!, startKnown: true } : g));
     } catch { return []; }
 }
 
@@ -225,4 +253,4 @@ function revision(): number {
     try { return getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; }
 }
 
-export { WAS_MS, getDb, game, stateOf, games, settledGames, isOff, undecided, revision, onChange, tell, take, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };
+export { WAS_MS, getDb, game, stateOf, games, settledGames, isOff, undecided, revision, onChange, tell, take, held, correct, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };

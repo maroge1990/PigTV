@@ -1592,6 +1592,33 @@ for (const [label, fail] of [
     });
 }
 
+test('#522: a full share still holding an earlier copy of the recording is said to, until the call that never answered has ended', async () => {
+    const shareFs = load('services/shareFs.mts'), hide = shareFs.hideStereo;
+    const { rec, workDir, mp4 } = finishingRow();
+    let free = 1e9, settle;
+    const settled = new Promise(r => { settle = r; }), restore = [recordingsDisk(), shareHasRoom(() => free)], partials = [], from = logLines.length;
+    const said = () => logLines.slice(from).filter(l => l.includes(`#${rec.id} waits to be finished`));
+    replaceExport(shareFs, 'hideStereo', async () => { throw Object.assign(new Error('did not answer'), { code: 'SHARE_UNRESPONSIVE', sent: true, settled }); });
+    try {
+        await withTools({ codecs: DOLBY, ffmpeg: async (args) => { partials.push(args.at(-1)); fs.writeFileSync(args.at(-1), 'an MP4'); return { code: 0, tail: [] }; } }, async () => {
+            await segments.finishOne(recordings.getById(rec.id));
+            free = 100; // the first copy took the rest
+            await segments.finishOne(recordings.getById(rec.id));
+            assert.equal(recordings.getById(rec.id).segment_state, 'finishing');
+            assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000001.ts')), 'its pieces are kept');
+            assert.match(said().at(-1), /too little free space for it, and an earlier copy of it stays there until a call the recordings folder never answered has ended;/);
+            settle();
+            await until(() => !fs.existsSync(partials[0]), 'the first copy goes', 5000);
+            await sleep(20);
+            await segments.finishOne(recordings.getById(rec.id));
+            assert.doesNotMatch(said().at(-1), /earlier copy/);
+            free = 1e9;
+            await segments.finishOne(recordings.getById(rec.id));
+        });
+        assert.equal(recordings.getById(rec.id).file_path, mp4);
+    } finally { settle(); for (const r of restore) r(); replaceExport(shareFs, 'hideStereo', hide); }
+});
+
 // #514, Codex's check of round 2 (high): the default Compose folders are one disk, and the stereo track took the captures' space.
 for (const [label, answer] of [
     ["the captures' own disk", null],
@@ -2129,6 +2156,33 @@ test('#34: a copy that died after the last piece ends without ffmpeg once the ar
     const view = segments.viewPlaylist(work, { captureOver: true });
     assert.equal(view.ended, true, 'the copy is ended');
     assert.equal(view.segments, 4, 'and the next epoch shows');
+});
+
+// Codex on the file split: the watch copies are stopped while one is still reading its first piece's codecs; it then
+// started ffmpeg with nothing left to stop it, on a folder about to be deleted.
+test('a watch copy stopped while its codecs are read is never started, nor the next epoch\'s, nor one asked for later', async () => {
+    const work = fs.mkdtempSync(path.join(sandbox, 'stopped-')), e1 = path.join(work, 'e1');
+    for (const e of [e1, path.join(work, 'e2')]) {
+        fs.mkdirSync(e);
+        fs.writeFileSync(path.join(e, 'a000000.ts'), 'a');
+        fs.writeFileSync(path.join(e, 'archive.m3u8'), '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.000000,\na000000.ts\n');
+    }
+    const real = engine._nativeTools.codecs, before = starts().length;
+    let answer;
+    engine._nativeTools.codecs = () => (answer ? Promise.resolve({ video: 'h264', audio: 'aac' }) : new Promise(r => { answer = () => r({ video: 'h264', audio: 'aac' }); }));
+    try {
+        const view = segments.ensureView({ id: 777002, work_dir: work });
+        assert.equal(segments._followers.get('777002:1').proc, 'starting');
+        segments.stopFollowers(777002);
+        answer();
+        await view;
+        await sleep(300);
+        assert.equal(starts().length, before, 'no ffmpeg');
+        await segments.ensureView({ id: 777002, work_dir: work }); // asked for while its folder is being removed
+        await sleep(300);
+        assert.equal(starts().length, before, 'nor one asked for later');
+        assert.deepEqual([...segments._followers.keys()].filter(k => k.startsWith('777002:')), []);
+    } finally { engine._nativeTools.codecs = real; }
 });
 
 // #288 (Opus M3): an epoch whose ffmpeg was refused before its first segment writes no archive.m3u8, so it read as not

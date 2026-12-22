@@ -101,8 +101,8 @@ function compressionTargetPath(originalPath: string): string {
 }
 
 /** How long an ffprobe may take, and how long the decode check may go without getting further (tests shorten them). */
-// soundWaitMs (#514): how long /playback waits for a slow index before it says to ask again; soundFailedMs: how long a failed read answers for.
-const limits = { soundWaitMs: 5000, soundFailedMs: 5000, probeMs: 30 * 1000, decodeStallMs: 10 * 60 * 1000 };
+// soundWaitMs (#514): how long /playback waits for a slow index before it says to ask again; soundFailedMs: how long a failed read answers for (the web asks again after 3 s, and one slow round must not miss it).
+const limits = { soundWaitMs: 5000, soundFailedMs: 10000, probeMs: 30 * 1000, decodeStallMs: 10 * 60 * 1000 };
 
 /** A file's length in seconds, or null when it cannot be read (or not within `limits.probeMs`). */
 function probeDuration(filePath: string, { signal = null }: Signal = {}): Promise<number | null> {
@@ -554,6 +554,7 @@ async function playableSound(rec: RecordingRow): Promise<Sound | null | 'reading
     } catch (err) {
         const { code, message } = err as ShareError;
         if (!code || code === 'SHARE_ERROR') return null; // read, and not an MP4 as expected
+        if (code === 'ENOENT') return null; // gone since its version was read (deleted, or moved): the share did answer
         console.error(`[Recordings] The sound tracks of #${rec.id} could not be read: ${message}`);
         throw Object.assign(new Error('The recordings folder is not responding'), { code: 'SHARE_UNRESPONSIVE' });
     } finally { clearTimeout(timer); }

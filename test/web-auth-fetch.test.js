@@ -105,3 +105,68 @@ test('the app checks the sign-in through API.authFetch', async () => {
     assert.deepEqual(via, ['/api/auth/me']);
     assert.equal(app.currentUser.role, 'admin');
 });
+
+/** checkAuth against a server that gives `answers` in turn ('down' = no connection); no real waiting. */
+async function signInCheck(answers, { press = false } = {}) {
+    const store = new Map([['authToken', 'tok']]);
+    const went = [];
+    const splash = { textContent: 'Loading PigTV…', lines: [], appendChild(line) { this.lines.push(line); } };
+    const element = () => ({ children: [], appendChild(x) { this.children.push(x); }, addEventListener(type, run) { this[type] = run; } });
+    const { ctx } = context({
+        document: { addEventListener() {}, querySelector: (s) => (s === '#app-splash .splash-text' ? splash : null), querySelectorAll: () => [], createElement: element },
+        localStorage: { getItem: (k) => store.get(k) ?? null, removeItem: (k) => store.delete(k) },
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        setTimeout: (run) => setImmediate(run), location: { replace: (u) => went.push(u) }
+    });
+    vm.runInContext(read('js/app.js'), ctx);
+    const left = [...answers];
+    const signals = [];
+    vm.runInContext('API', ctx).authFetch = async (url, options) => {
+        signals.push(options?.signal?.ms);
+        if (press && splash.lines.length) splash.lines[0].children[0].click();
+        const status = left.shift();
+        if (status === 'down') throw new TypeError('Failed to fetch');
+        if (typeof status === 'object') return { ok: false, status: status.status, json: async () => { if (!status.body) throw new SyntaxError('not JSON'); return status.body; } };
+        return { ok: status === 200, status, json: async () => ({ id: 1, role: 'viewer' }) };
+    };
+    const app = Object.create(vm.runInContext('App', ctx).prototype);
+    app.addLogoutButton = () => {};
+    await app.checkAuth();
+    return { app, signedIn: store.has('authToken'), went, splash: splash.textContent, left, offers: splash.lines.map(l => l.children[0].textContent), signals };
+}
+
+test('a page opened while the server restarts keeps the sign-in and goes on once the server answers', async () => {
+    const r = await signInCheck(['down', 502, 503, 200]);
+    assert.equal(r.signedIn, true, 'the sign-in is still there');
+    assert.deepEqual(r.went, [], 'and nobody is sent to the sign-in page');
+    assert.equal(r.app.currentUser.role, 'viewer');
+    assert.match(r.splash, /isn’t answering/, 'the splash said what it was waiting for');
+    assert.deepEqual(r.left, []);
+});
+
+test('a sign-in the server refuses still ends at the sign-in page', async () => {
+    for (const answer of [{ status: 401, body: { error: 'Invalid token' } }, { status: 404, body: { error: 'User not found' } }]) {
+        const r = await signInCheck([answer]);
+        assert.equal(r.signedIn, false, `${answer.status}`);
+        assert.deepEqual(r.went, ['/login.html'], `${answer.status}`);
+    }
+});
+
+test('a proxy that answers for the server while it restarts signs nobody out', async () => {
+    const r = await signInCheck([{ status: 404 }, { status: 403 }, { status: 404, body: { error: 'no such service' } }, 200]);
+    assert.equal(r.signedIn, true);
+    assert.deepEqual(r.went, []);
+    assert.deepEqual(r.left, []);
+});
+
+test('a server that never gives a usable answer: each try has a limit, and signing in again is offered after a few', async () => {
+    const short = await signInCheck(['down', 502, 200]);
+    assert.deepEqual(short.offers, [], 'not for a short restart');
+    const long = await signInCheck([500, 500, 500, 500, 500, 200]);
+    assert.deepEqual(long.offers, ['Sign in again'], 'offered once');
+    assert.equal(long.signedIn, true, 'the sign-in is kept until it is pressed');
+    assert.deepEqual(new Set(long.signals), new Set([10000]));
+    const pressed = await signInCheck([500, 500, 500, 401], { press: true });
+    assert.equal(pressed.signedIn, false);
+    assert.equal(pressed.went[0], '/login.html');
+});

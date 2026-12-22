@@ -19,10 +19,10 @@ class GuidePage {
         if (!this.app.epgGuide.loaded) {
             await this.app.epgGuide.loadEpg();
         } else {
-            // The cached guide at once (updates time position), then a version check if one
-            // is due (F7): a return after a while does not show stale data for 5 minutes.
+            // The cached guide at once (updates time position), then the version check (F7): what
+            // changed meanwhile (a provider disabled, a channel hidden) shows now, not in 5 minutes.
             this.app.epgGuide.render();
-            this.app.epgGuide.refreshTick();
+            this.app.epgGuide.refreshTick({ arriving: true });
             // #62: what is scheduled may have changed on the Recordings page since the guide was drawn.
             this.app.epgGuide.loadSchedules?.().then((ok) => { if (ok) this.app.epgGuide.syncRecordingMarks(); });
         }

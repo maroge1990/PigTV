@@ -24,7 +24,7 @@ exists, not built).
 | Live TV | One playback path: the server probes a channel and starts an HLS session that copies what the client can decode and re-encodes only what it cannot; HDR and frame rate declared so an Apple TV switches mode | ✓ | ✓ | ✓ | shipped |
 | Guide | XMLTV guide in the provider's channel order, with channel numbers as labels, logos, channel health and EPG matching; categories each person shows, hides and orders, synced across devices (tvOS since 1.2.0) | ✓ | ✓ (UIKit grid) | ✓ (grid on iPad, On now list on iPhone) | shipped |
 | Home | Continue watching, favourites on now, starting soon, sport now and next | — (the web has no Home: it opens on Live TV, favourites first in the channel list; the Guide's group menu has Favourites) | ✓ (opens first) | ✓ | shipped |
-| Providers and failover | A primary provider with ordered backups, cross-provider channel links, failover at start; a new provider's details are tested before it is saved and synced ("Save anyway" after a failed test); disabling the primary hides its channels until it is enabled, what is booked still records (D-88) | admin | — | — | shipped |
+| Providers and failover | A primary provider with ordered backups, cross-provider channel links, failover at start; a new provider's details are tested before it is saved and synced ("Save anyway" after a failed test); disabling the primary hides its channels until it is enabled, what is booked still records (D-88); before a provider is deleted, what only it has is named, and one that records is not deleted | admin | — | — | shipped |
 | Shared provider connection | One connection per stream, shared by viewers, recordings, the probe, relay legs and standbys | — | — | — | shipped (on by default) |
 | In-stream recovery and hot standby | A relay that splices a new leg or a ready standby into a play when the feed stops | — | ✓ | ✓ | gated (Settings → Playback) |
 | Relay timeline renewal | A fresh leg after a shared-connection reconnect | — | — | — | on by default since 0924 when in-stream recovery is on (D-81) |
@@ -231,6 +231,7 @@ Problems a user would notice. Technical limits are on each area's page under ARC
 - Rules (R5) see as far as the guide does (sport 72 h, series 7 days); a series rule is per channel.
 - When the main provider changes, a programme booked on both is one recording only when that is certain: the same title (or game), at nearly
   the same time, not known as two episodes. Guides that name it differently leave two bookings, and both record.
+- A favourite taken off on the main provider that took over with server 4.3.9 or 4.4.0 still counts as being on the old one when that is deleted; those versions did not note what moved.
 - The recordings folder must be on a volume Docker sees live (§1 Deployment). The server checks it at startup and every
   15 min and warns on Status, but it can't fix a Docker mapping.
 - A viewer who chose "Keep watching" blocks a due recording for the whole programme (an unanswered prompt hands over after

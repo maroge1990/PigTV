@@ -16,7 +16,8 @@ afterEach(()=>{fixtures.stopBackgroundRefresh();policy.reset();});
 const events=load('services/sportsEvents.mts');
 after(async()=>{fixtures.stopBackgroundRefresh();await events.idle();events.shutdown();db.close();memory.forEach(d=>d.close());fs.rmSync(sandbox,{recursive:true,force:true});});
 function follows(){db.prepare('DELETE FROM sport_fixture_status').run();prefs.setFollows(1,{sports:[{sport:'American football',leagues:['NFL']},{sport:'Basketball',leagues:['NBA']},{sport:'Baseball',leagues:['MLB']}]},db);}
-function fixtureFetch(calls){let failed=false;return async url=>{calls.push(String(url));if(!failed){failed=true;return {ok:false,status:503,headers:{get:()=>null}};}return {ok:true,status:200,headers:{get:()=>null},json:async()=>({events:[],sports:[]})};};}
+// the first request fails at both of ESPN's addresses (#531)
+function fixtureFetch(calls){let failed=0;return async url=>{calls.push(String(url));if(failed<2){failed++;return {ok:false,status:503,headers:{get:()=>null}};}return {ok:true,status:200,headers:{get:()=>null},json:async()=>({events:[],sports:[]})};};}
 
 test('N1: a 503 on the first league defers the rest of the fixture pass',async()=>{
     const old=global.fetch;follows();const calls=[];

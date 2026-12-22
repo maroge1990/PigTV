@@ -17,6 +17,7 @@ import * as feedCheck from './feedCheck.mts';
 import * as channelLinks from './channelLinks.mts';
 import * as importFilters from './importFilters.mts';
 import * as rawChannels from './rawChannels.mts';
+import { dropRows } from './providerRemoval.mts';
 import * as providerPromotion from './providerPromotion.mts';
 import * as epgMapping from './epgMapping.mts';
 import { SHRINK, checkBackupSize, checkPlaylistSize, debugSync, heldError, logMemory, rememberBackupSize, rememberPlaylistSize } from './syncChecks.mts';
@@ -581,6 +582,10 @@ class SyncService {
             if (ran) {
                 try { await this.settleRelinkDebt(relinkRunsBefore); } catch (e) { console.warn('[Sync] Owed relink failed:', stripUrls(e && (e as Error).message)); }
             }
+            // Deleted while it was read: what this sync wrote since is no provider's, and would be listed.
+            try {
+                if (ran && !await sources.getById(sourceId)) { dropRows(sourceId); bumpLibraryRev(); }
+            } catch (e) { console.warn(`[Sync] The rows of deleted source ${sourceId} were not removed:`, (e as Error).message); }
             activeSyncs.delete(sourceId);
             if (ran) this.mirrorGuideMatches();
             // Edited while it was read as the coming primary: what was read is not used, and the edit's own sync found this one running.

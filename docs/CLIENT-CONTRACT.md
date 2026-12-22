@@ -13,6 +13,12 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
   channel missing from the lists is not deleted: keep what is stored for it. Its recordings and its bookings stay in
   `recordings*`, still record, and can be cancelled. `GET /api/sources/:id/disable-preview` (admin) counts the bookings still to
   come plus what is recording now, cancelled ones left out.
+- **Deleting a provider (admin).** `GET /api/sources/:id/delete-preview` lists what is on it and nowhere else (favourites, series
+  rules, bookings, channels still to come, the guide on screen), what records from it now, and who is the primary `next`. `DELETE
+  /api/sources/:id` deletes it when `clear`; else 409 `still_on_it` with that report, until `?losing=` is the `token` of the present
+  one. 409 `recording` while it records. Its bookings are then `cancelled`, and its
+  series rules and favourites gone; what such a rule had booked on another provider still records, as a viewer's own, and a team, sport or game rule
+  may book a cancelled game again on another provider. `unsure`: some favourites may be on the primary too; `takingOver`: the backup about to be the primary.
 - **Pairing (since 4.1.0, D-89).** `pairing` (an integer, `1` now; a server that does not send it is `0`) also answers in the fallback.
   It moves only when the app and the server need each other's newer build. An app built for a higher number says to update the
   server, one built for a lower number says to update the app; nothing is inferred from version numbers.
@@ -132,7 +138,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   `/download` show every player the Dolby track alone, as before. With `?audio=1` (the web) `/playback` adds `audioCodecs`, the
   tracks at `url`, when they could be read, and `stereoUrl` (`/api/recordings/{id}/stereo.mp4`) when there is a copy: the same
   file with AAC-LC stereo in place of the Dolby track, with ranges and an ETag of its own. With `audio=1` it also answers 202 `preparing` for up to about 20 s
-  while a slow share is read, then 503, and 503 at once when the share does not answer. Without `audio=1` the answer is unchanged.
+  (longer when other reads are stuck) while a slow share is read, then 503, and 503 at once when the share does not answer. Without `audio=1` the answer is unchanged.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
   Since #377 (Codex r7) the body may also carry the channel's `stableId` (optional, additive). With it the server writes
   the channel that has that identity **now** (a reorder recycles bare M3U position ids, so the bare id a client holds may
@@ -792,7 +798,7 @@ dates poll at 30 seconds, including the date whose scoreboard actually listed th
 date, so a game after 00:00Z is usually listed under the previous UTC date); other catalog dates use 15 minutes and budget-deferred work rotates through later ticks.
 Three request slots are reserved for eligible least-recent non-hot work, including dated discovery, so busy sources
 cannot indefinitely starve future catalogs; unused capacity can serve either lane. A shared
-429/5xx cooldown also pauses fixture requests, the sport page builders and every other ESPN request (one fetch since 0547). Deferred leagues are not marked as failed and a coalesced pass retries
+429/5xx cooldown (since #531 a 5xx pauses only the ESPN address that gave it, and the other is asked) also pauses fixture requests, the sport page builders and every other ESPN request (one fetch since 0547). Deferred leagues are not marked as failed and a coalesced pass retries
 after the cooldown (cancelled if another successful pass already completed).
 Catalog/history writes are batched once per tick, retaining each response's observation timestamp. Cricket endDate
 hints are not treated as actual match ends; joins use format-bounded windows and retain ambiguous ties as unmatched. Failure leaves catalog/history
@@ -1897,6 +1903,12 @@ client that gets 404 keeps building Upcoming from `/front` as before.
   - `league`: a canonical league name (C-U); only that league's cards.
   - `team`: a followed name exactly as `teams[league]` gives it; only cards with that name as a side, or, for a driver or
     player, the calendar of their series or tour.
+  - `whole`: `1` (additive, #543): `scope=following` also lists the near window's games of each followed competition with
+    no followed team or person in it (the BBL beside a follow of Australia), each with `wholeCompetition: true` and
+    `followed: false`. Any other value, or none: cards with `followed: true` only, as before. An older server ignores it.
+    With `scope=all` it only adds the mark. A driver or player is "in" a series or tour while a near card names them, so a
+    tour's event they have not entered is listed whole; a cricket team followed without an ESPN id counts once it has a
+    game near.
   - `limit`: 1–100, default 40; a value outside is clamped (one that is not a number reads as 40).
   - `cursor`: the previous page's `nextCursor`, unchanged (opaque). A bad one answers 400 `{ error: "badCursor" }`.
 - Order: `start`, then `id`. A page holds the items strictly after its cursor's item, so a card that moves (a new time at

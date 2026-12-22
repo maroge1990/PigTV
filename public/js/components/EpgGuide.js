@@ -172,7 +172,7 @@ class EpgGuide {
      * minutes, only when the browser tab is visible and the page on screen shows guide data
      * (Guide, or Live TV's now/next): ask /api/library/guide/version first, and download the
      * guide again only when that changed or the hour (the window) moved. Elsewhere nothing
-     * runs; coming back to the tab or the page catches up at once if a check is due.
+     * runs; coming back to the tab catches up at once if a check is due, and opening the page always asks.
      */
     startBackgroundRefresh() {
         if (this._backgroundRefreshTimer) return;
@@ -188,12 +188,15 @@ class EpgGuide {
         return page === 'guide' || page === 'live';
     }
 
-    /** One refresh check, if one is due and the guide is on screen. Resolves true when new data was drawn. */
-    async refreshTick({ now = Date.now() } = {}) {
+    /**
+     * One refresh check, if one is due and the guide is on screen. Resolves true when new data was drawn.
+     * `arriving`: the page was just opened. Always due: a provider may have been disabled or a channel hidden a moment ago.
+     */
+    async refreshTick({ now = Date.now(), arriving = false } = {}) {
         if (!this.loaded || !this.guideOnScreen()) return false;
-        if (this._lastCheck && now - this._lastCheck < EpgGuide.REFRESH_MS - 1000) return false;
-        // #62: the record marks follow the recordings (only the Guide draws them).
-        if (window.app?.currentPage === 'guide') this.loadSchedules().then((ok) => { if (ok) this.syncRecordingMarks(); });
+        if (!arriving && this._lastCheck && now - this._lastCheck < EpgGuide.REFRESH_MS - 1000) return false;
+        // #62: the record marks follow the recordings (only the Guide draws them, and asks for them itself when opened).
+        if (!arriving && window.app?.currentPage === 'guide') this.loadSchedules().then((ok) => { if (ok) this.syncRecordingMarks(); });
         try {
             const changed = await this.refreshIfChanged();
             if (!changed) return false;
@@ -201,10 +204,12 @@ class EpgGuide {
                 window.app.channelList.clearProgramInfoCache();
                 window.app.channelList.updateVisibleEpgInfo?.();
             }
-            if (window.app?.currentPage === 'guide') this.render();
+            if (window.app?.currentPage === 'guide') this.render({ keepScroll: true });
             return true;
         } catch (err) {
             console.error('[EPG] Display refresh failed:', err);
+            // This check may have overtaken a move to other hours, which then drew nothing: show the hours asked for.
+            if (window.app?.currentPage === 'guide' && this.startTime && this.startTime.getTime() !== this.renderWindow().start) this.render({ keepScroll: true });
             return false;
         }
     }
@@ -219,7 +224,7 @@ class EpgGuide {
         try { version = (await API.library.guideVersion())?.version || null; } catch { /* reload as before */ }
         const { start } = this.renderWindow();
         if (!force && version && version === this.loadedVersion && this.window && this.window.start === start) return false;
-        const published = await this.fetchEpgData();
+        const published = await this.fetchEpgData({ version });
         if (published) {
             this.loadedVersion = version;
         }
@@ -232,9 +237,10 @@ class EpgGuide {
     async loadEpg() {
         try {
             UI.setState(this.container, 'loading', 'Loading the TV Guide…');
-            await this.refreshIfChanged({ force: true });
+            const published = await this.refreshIfChanged({ force: true });
             await this.loadSchedules();
-            this.render();
+            if (published || this.loaded) this.render();
+            else this.drawWhenLoaded(); // overtaken by a newer load, which may be Live TV's: that one never draws
 
             // The channel list's "now" line can use the loaded window from here on
             if (window.app?.channelList) {
@@ -245,8 +251,23 @@ class EpgGuide {
             // Keep the data fresh while the app is open
             this.startBackgroundRefresh();
         } catch (err) {
-            console.error('Error loading EPG:', err);
-            UI.setState(this.container, 'error', 'The TV Guide could not be loaded.', { run: () => this.loadEpg() });
+            this.showLoadError(err);
+        }
+    }
+
+    showLoadError(err) {
+        console.error('Error loading EPG:', err);
+        UI.setState(this.container, 'error', 'The TV Guide could not be loaded.', { run: () => this.loadEpg() });
+    }
+
+    /** "Loading" is on screen and another load took over: draw what it brings, or say that it failed. */
+    async drawWhenLoaded() {
+        try {
+            while (!this.loaded && this._guideLoad) await this._guideLoad.promise;
+            if (!this.loaded) throw new Error('the load that took over brought nothing');
+            this.render();
+        } catch (err) {
+            this.showLoadError(err);
         }
     }
 
@@ -295,15 +316,20 @@ class EpgGuide {
      * five-minute refresh overlapping a move, used to let the slower, older response replace
      * the newer window. Resolves true when this call's data is what the guide now holds,
      * false when a newer load superseded it. A failure throws and keeps the previous data.
+     *
+     * `version`: the guide version just read, if one was. A load that began under another version may hold what was there
+     * before (a provider disabled meanwhile), so it is superseded, never shared and taken for the new version.
      */
-    fetchEpgData() {
+    fetchEpgData({ version = null } = {}) {
         const { start, end } = this.renderWindow();
-        if (this._guideLoad && this._guideLoad.start === start) return this._guideLoad.promise;
+        const running = this._guideLoad;
+        if (running && running.start === start && (!version || running.version === version)) return running.promise;
         const generation = (this._guideGeneration || 0) + 1;
         this._guideGeneration = generation;
         const promise = this.loadGuideWindow(start, end, generation)
+            .catch((err) => { if (generation !== this._guideGeneration) return false; throw err; }) // nobody waits for it now
             .finally(() => { if (this._guideLoad?.promise === promise) this._guideLoad = null; });
-        this._guideLoad = { start, promise };
+        this._guideLoad = { start, promise, version: version || this.loadedVersion || null };
         return promise;
     }
 
@@ -467,9 +493,12 @@ class EpgGuide {
     }
 
     /**
-     * Render the EPG grid
+     * Render the EPG grid. `keepScroll`: new data under somebody who is looking at it, so the grid stays where they
+     * scrolled to (sideways only while it starts at the same hour).
      */
-    render() {
+    render({ keepScroll = false } = {}) {
+        const at = keepScroll && this.scrollContainer
+            ? { top: this.scrollContainer.scrollTop, left: this.scrollContainer.scrollLeft, start: this.startTime?.getTime(), group: this.selectedGroup } : null;
         const allChannels = this.rows || [];
         // W2 (0239): the markup is rebuilt; keyboard focus goes back to the same channel or
         // programme (by identity, not by node), or the nearest row if that one has gone.
@@ -564,6 +593,11 @@ class EpgGuide {
         this.scrollContainer = this.container.querySelector('.epg-scroll-container');
         this.epgSpacer = this.container.querySelector('.epg-spacer');
         this.epgContainer = this.container.querySelector('.epg-channel-rows');
+
+        if (at && at.group === this.selectedGroup) {
+            this.scrollContainer.scrollTop = at.top;
+            if (at.start === win.start) this.scrollContainer.scrollLeft = at.left;
+        }
 
         // Clear visible rows cache
         this.visibleRows.clear();

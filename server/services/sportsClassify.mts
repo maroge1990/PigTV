@@ -837,6 +837,8 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
                 // one-day format is not
                 const nextDay = sportCatalog.isLongCricket(a.league) && !ONE_DAY_RE.test(a.title);
                 if (gap >= NEXT_GAME_MS && (nextDay || (hours().hours && hours().inside))) {
+                    // play starts at about the same time each day: a repeat of the last day shortly before it is not the next one
+                    if (nextDay && nearerADay(g.list, a, first.start)) { replay(a, `aired first ${minutesText(gap)} earlier, before the next day of play`); continue; }
                     a.why = `${a.why}, a day after the last airing${nextDay ? ' (the next day of play)' : ` and within ${a.league} hours (the next game)`}`;
                     first = a;
                     continue;
@@ -854,6 +856,14 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
     return airings;
 }
 
+/**
+ * Whether play itself follows `a`: a later airing, once `a` is over, at the last day's hour (`from`), which the guide does not
+ * call shown before. One further off (play after lunch, a replay in the break) leaves a day that starts early its own start.
+ */
+function nearerADay(list: { start: number; flags?: number | null | undefined }[], a: { start: number; end: number }, from: number): boolean {
+    const off = (start: number): number => Math.abs(start - from - DAY_MS);
+    return list.some(b => b.start >= a.end && b.start - a.start > SAME_AIRING_MS && off(b.start) <= SAME_AIRING_MS && !((b.flags! | 0) & FLAGS.PREVIOUSLY_SHOWN) && off(b.start) < off(a.start));
+}
 const ONE_DAY_RE = /\b(?:t20i?s?|twenty ?20|odis?|one[- ]day)\b/i;
 
 // ---- merging --------------------------------------------------------------------------------

@@ -40,7 +40,7 @@ import crypto from 'crypto';
 import path from 'path';
 import { Worker } from 'worker_threads';
 import { monitorEventLoopDelay } from 'perf_hooks';
-import { NUMBER_JOIN, VISIBLE_SQL, CHANNEL_KEY_SQL, disabledProviders } from './channelNumbers.mts';
+import { NUMBER_JOIN, VISIBLE_SQL, CHANNEL_KEY_SQL, unlistedProviders } from './channelNumbers.mts';
 import * as channelHealth from './channelHealth.mts';
 import * as epgMapping from './epgMapping.mts';
 import * as sportCategories from './sportCategories.mts';
@@ -63,6 +63,7 @@ import * as fixtureListings from './fixtureListings.mts';
 import * as sportIndividual from './sportIndividual.mts';
 import zlib from 'zlib';
 import type { Db } from '../db/types.mts';
+import type { Moves } from './officialGames.mts';
 import type { FixturesByLeague, Kind, LeagueFixtures, MergedItem, Airing, Pair, Rule } from './sportsClassify.mts';
 import type { ProgrammeRow } from './eventChannels.mts';
 
@@ -131,7 +132,7 @@ interface EventAiring extends Airing {
 }
 
 /** The main thread's ask of the build worker, and its answers (in parts). */
-export interface WorkerRequest { id: number; from: number; follow: string[] }
+export interface WorkerRequest { id: number; from: number; follow: string[]; moves?: Moves | undefined }
 type WireEvent = Omit<SportEvent, 'channels'> & { channels: Array<EventChannel | string> };
 interface WorkerReply {
     id: number; channels?: EventChannel[]; events?: WireEvent[]; error?: string;
@@ -266,9 +267,18 @@ function compileFollow(keywords: readonly string[], rosters: ReadonlyMap<string,
 
 // Inferring a league needs stronger evidence than matching a known fixture. A city is shared
 // across sports, and a subset match (Sydney inside Sydney FC) is not a team identity.
-// #82 (FR-18): nicknames football codes share (NRL and NFL; AFL and NFL): a title of two of them names no league.
-const SHARED_NICKNAMES = new Set(['panthers', 'broncos', 'cowboys', 'titans', 'raiders', 'dolphins', 'lions', 'eagles', 'giants', 'saints']);
-const sharedNickname: (side: Pair[number]) => boolean = side => side.tokens.length === 1 && SHARED_NICKNAMES.has(side.tokens[0]!);
+// #82 (FR-18), #524: the nicknames two sports share. A title of two that the same two sports share names no league, whether
+// or not the other sport's roster is stored ("Panthers v Broncos": NRL or NFL). With one of them, the other side tells.
+const SHARED_NICKNAMES = [
+    ['panthers', 'broncos', 'cowboys', 'titans', 'raiders', 'dolphins', 'eagles', 'bears'], // NFL and NRL
+    ['lions', 'eagles', 'giants', 'saints'], // NFL and AFL
+    ['cardinals', 'giants'], // NFL and MLB
+    ['panthers', 'jets'], // NFL and NHL
+    ['panthers', 'sharks'], // NRL and NHL
+    ['tigers', 'giants'], // AFL and MLB
+    ['bulldogs', 'eagles', 'tigers'] // AFL and NRL
+].map(names => new Set(names));
+const sharedPairing = (pair: Pair): boolean => SHARED_NICKNAMES.some(names => pair.every(side => side.tokens.length === 1 && names.has(side.tokens[0]!)));
 // #24: a title that names a competition says which one it is, even one PigTV does not know.
 const OTHER_COMPETITION_RE = /\b(?:eredivisie|la ?liga|serie a|bundesliga|ligue 1|mls|a-?league|scottish premiership|carabao cup|league cup|copa|constellation cup)\b/i;
 // #24, #154: a round number with two bare codes ("Round 21 CAR v BRI": AFL's Carlton v Brisbane) is too weak to infer a
@@ -436,7 +446,7 @@ function classify({ title, categories = [], sportChannel = false, channelName = 
     // checked against every stored roster, followed or not; the one league it infers must be followed.
     if (!titleLeague && !OTHER_COMPETITION_RE.test(text) && follow.rosters?.size) {
         const pair = sportsClassify.parseMatchup(text);
-        if (pair && !pair.some(sharedNickname) && !(ROUND_RE.test(text) && pair.every(bareCode))) {
+        if (pair && !sharedPairing(pair) && !(ROUND_RE.test(text) && pair.every(bareCode))) {
             const matches: string[] = [];
             const possible = new Set<string>();
             const keys = pair.map(rosterSideKey);
@@ -621,7 +631,7 @@ const RULE_RANK: Record<Rule, number> = { keyword: 0, category: 1, sportChannel:
  * the worker is unavailable. `follow` is the keyword list (the worker has no follow cache of
  * its own to trust); `decorateChannels`, if given, is applied here (the worker has none).
  */
-function buildEvents({ from, follow: keywords, decorateChannels } = {} as { from: number; follow?: string[]; decorateChannels?: Decorate }) {
+function buildEvents({ from, follow: keywords, decorateChannels, moves } = {} as { from: number; follow?: string[]; decorateChannels?: Decorate; moves?: Moves | undefined }) {
     const db: Db = getDb();
     const wanted = keywords || getFollow();
     // #24: every stored roster (ambiguity is judged across all of them), plus the followed leagues' own.
@@ -647,7 +657,7 @@ function buildEvents({ from, follow: keywords, decorateChannels } = {} as { from
     // are classified). Read here, in the DB-touching build, and handed down as plain data - so
     // eventsFromProgrammes below stays the pure part of a build its own comment promises: no
     // caller of it (a test, sportsClassify's own tests) is silently made to open a database.
-    const fixturesByLeague = sportsFixtures.snapshot(sportsFixtures.neededLeagues(db));
+    const fixturesByLeague = sportsFixtures.snapshot(sportsFixtures.neededLeagues(db), moves);
     // Items that ended before this minute were only read to find first airings, except a game's airings that ended within
     // OVERRUN_MAX (#191): kept for the sport surfaces' overrun rule (leagueEvents `ended`), never in C-I's answer.
     const events = eventsFromProgrammes(channels, progs, follow, fixturesByLeague, from)
@@ -809,8 +819,8 @@ function buildKeyFor(now: number) {
     return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}|${providersOff()}|${officialGames.revision()}` };
 }
 
-/** Which providers are switched off, as one string: a list built with another set shows channels it must not, or lacks some. */
-const providersOff = (): string => disabledProviders(getDb()).join(',');
+/** Which providers' channels are in no list (switched off, or a backup), as one string: a list built with another set shows channels it must not, or lacks some. */
+const providersOff = (): string => unlistedProviders(getDb()).join(',');
 
 /** The numbers for the Status page: stats, plus how long the served result has been out of date. */
 function status() {
@@ -864,13 +874,13 @@ function startWorker() {
     return w;
 }
 
-function buildInWorker(from: number, follow: string[]): Promise<BuildResult> {
+function buildInWorker(from: number, follow: string[], moves?: Moves): Promise<BuildResult> {
     if (!worker) worker = startWorker();
     return new Promise((resolve, reject) => {
         const id = nextMessageId++;
         waiting.set(id, { resolve, reject, channels: new Map(), events: [] });
         worker!.ref(); // a build is pending: the process stays up for it
-        worker!.postMessage({ id, from, follow });
+        worker!.postMessage({ id, from, follow, moves });
     });
 }
 
@@ -888,10 +898,10 @@ function shutdown() {
 }
 
 let warnedInline = false;
-async function computeBuild(from: number, follow: string[]): Promise<BuildResult> {
+async function computeBuild(from: number, follow: string[], moves?: Moves): Promise<BuildResult> {
     if (workerEnabled()) {
         try {
-            return await buildInWorker(from, follow);
+            return await buildInWorker(from, follow, moves);
         } catch (err: any) {
             console.warn('[Sport] The build worker failed, building on the main thread this once:', err.message);
         }
@@ -901,7 +911,7 @@ async function computeBuild(from: number, follow: string[]): Promise<BuildResult
     }
     stats.inlineBuilds++;
     const t0 = process.hrtime.bigint();
-    const built = buildEvents({ from, follow });
+    const built = buildEvents({ from, follow, moves });
     return { built, buildMs: Number(process.hrtime.bigint() - t0) / 1e6 };
 }
 
@@ -1022,10 +1032,10 @@ function cachedEvents(now: number, decorateChannels?: Decorate): Promise<Built> 
     return currentBuild(now);
 }
 
-/** Whether every provider that is off now was off in this build: it may lack a provider's channels, but shows none it must not. */
+/** Whether no channel of this build is on a provider that is in no list now: it may lack a provider's channels, but shows none it must not. */
 function hidesAllOff(built: Built): boolean {
-    const then = new Set((built.off ?? '').split(','));
-    return disabledProviders(getDb()).every(id => then.has(String(id)));
+    const off = new Set(unlistedProviders(getDb()));
+    return !built.events.some(ev => (ev.channels || []).some(ch => off.has(Number(ch.sourceId))));
 }
 
 /** A build made with the providers that are on when it is answered: one switched while it ran means building again. */
@@ -1388,15 +1398,16 @@ async function eventsFor({ hours, userId, now = Date.now(), withRule = false, in
  * (the enabled game rules' leagues), so an uncategorised "FA Cup: Arsenal v Crystal Palace" on an unmarked channel is an
  * event for a household that follows only the EPL. Built apart from C-I's cache (same worker, same key, plus the extra
  * leagues), so the public shelves never change; no extra league is C-I's own list. -> { now, events } as eventsFor.
+ * `moves` (#532): the guide as it would read with these games at those starts, built for this one question and not kept.
  */
 let dvrCache: { key: string; promise: Promise<Built> } | null = null; // { key, promise } of the one extra-league build
-async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false }: { hours?: unknown; now?: number; leagues?: string[]; reach?: boolean } = {}) {
+async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false, moves }: { hours?: unknown; now?: number; leagues?: string[]; reach?: boolean; moves?: Moves } = {}) {
     const follow = getFollow();
     const extra = [...new Set(leagues)].filter(l => typeof l === 'string' && l && !follow.includes(l)).sort();
-    if (!extra.length) return eventsFor({ hours, now, reach, unlisted: true, current: true });
+    if (!extra.length && !moves) return eventsFor({ hours, now, reach, unlisted: true, current: true });
     const { bucket, key } = buildKeyFor(now);
     const wanted = `${key}|${extra.join('\u0001')}`;
-    if (!dvrCache || dvrCache.key !== wanted) {
+    if (!moves && (!dvrCache || dvrCache.key !== wanted)) {
         const entry = { key: wanted } as { key: string; promise: Promise<Built> };
         entry.promise = (async () => {
             const { built } = await computeBuild(bucket, [...follow, ...extra].sort());
@@ -1406,7 +1417,7 @@ async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false 
         entry.promise.catch(() => { if (dvrCache === entry) dvrCache = null; });
         dvrCache = entry;
     }
-    const built = await dvrCache.promise;
+    const built = moves ? (await computeBuild(bucket, [...follow, ...extra].sort(), moves)).built : await dvrCache!.promise;
     const span = (reach ? REACH_HOURS : clampHours(hours)) * HOUR_MS, after = keptFrom(built), isFav = favouriteTest(null);
     const events = built.events.filter(ev => DEFAULT_KINDS.has(ev.kind) && ev.end > now && ev.start < now + span && ev.end > after)
         .map(ev => eventOut(ev, now, isFav));

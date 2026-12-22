@@ -223,6 +223,146 @@ test('F7: an unchanged guide is not downloaded again; a changed one is, and the 
     assert.deepEqual(calls, ['version', 'guide', 'render']);
 });
 
+test('Opening the Guide or Live TV asks at once whether the guide changed, however recent the last check', async () => {
+    const { epg, calls, server, c } = guideWithServer();
+    vm.runInContext(js('pages/Guide.js') + '\n' + js('pages/LivePage.js'), c);
+    let schedules = 0;
+    Object.assign(epg, { setNowIndicatorActive() {}, startBackgroundRefresh() {}, loadSchedules: async () => { schedules++; return false; } });
+    await epg.refreshIfChanged({ force: true });
+    epg.loaded = true;
+    const channelList = { channels: [1], setEpgRefreshActive() {}, clearProgramInfoCache() {} };
+    const app = { epgGuide: epg, channelList };
+    for (const [page, name, version] of [['guide', 'GuidePage', 'v2'], ['live', 'LivePage', 'v3']]) {
+        calls.length = 0;
+        c.window.app.currentPage = page;
+        server.version = version; // the main provider disabled in Settings a moment after the last check
+        await new c.window[name](app).show();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(calls.filter(x => x !== 'render'), ['version', 'guide'], name);
+    }
+    assert.equal(schedules, 1, 'opening the Guide asks once for what is scheduled');
+});
+
+test('a guide load begun before a provider was disabled is not taken for the new guide', async () => {
+    const { epg, calls, server, c } = guideWithServer();
+    const answers = [];
+    c.API.library.guide = () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); });
+    Object.assign(epg, { startBackgroundRefresh() {}, loadSchedules: async () => false });
+    const answer = (n, id) => answers[n].resolve({ channels: [{ id, sourceId: 1, name: id }], nextCursor: null });
+    const settled = () => new Promise(resolve => setImmediate(resolve));
+
+    const opening = epg.loadEpg();                    // the Guide loads...
+    await settled();
+    server.version = 'v2';                            // ...a provider is disabled, and the Guide opened again
+    const again = epg.loadEpg();
+    await settled();
+    assert.equal(answers.length, 2, 'the guide is asked for again');
+    answer(0, 'old');
+    await opening;
+    assert.ok(!calls.includes('render'), 'the overtaken load draws no empty guide');
+    answer(1, 'new');
+    await again;
+    assert.deepEqual([...epg.rows.map(r => r.id)], ['new']);
+    assert.equal(epg.loadedVersion, 'v2');
+
+    server.version = 'v3';
+    const third = epg.refreshIfChanged();
+    await settled();
+    const shared = epg.refreshIfChanged();            // the same version: one download
+    await settled();
+    assert.equal(answers.length, 3);
+    server.version = 'v4';
+    const fourth = epg.refreshIfChanged();
+    await settled();
+    answer(3, 'v4');
+    await fourth;
+    answers[2].reject(new Error('no answer'));
+    assert.deepEqual([await third, await shared], [false, false], 'an overtaken load that fails says nothing');
+    assert.deepEqual([...epg.rows.map(r => r.id)], ['v4']);
+});
+
+test('Live TV, left while it loads, overtakes the Guide\'s first load: the Guide still draws, or says it failed', async () => {
+    for (const works of [true, false]) {
+        const { epg, calls, server, c } = guideWithServer({ page: 'live' });
+        vm.runInContext(js('pages/Guide.js') + '\n' + js('pages/LivePage.js'), c);
+        const answers = [], states = [];
+        vm.runInContext('UI', c).setState = (el, kind) => states.push(kind);
+        c.API.library.guide = () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); });
+        Object.assign(epg, { setNowIndicatorActive() {}, startBackgroundRefresh() {}, loadSchedules: async () => false });
+        const settled = () => new Promise(resolve => setImmediate(resolve));
+        let channelsIn;
+        const app = { epgGuide: epg, channelList: { channels: [], setEpgRefreshActive() {}, clearProgramInfoCache() {},
+            loadSources: async () => {}, loadChannels: () => new Promise(resolve => { channelsIn = resolve; }) } };
+        const livePage = new c.window.LivePage(app);
+        livePage.updateProgramInfo = () => {};
+        const live = livePage.show();                    // Live TV loads its channels...
+        await settled();
+        c.window.app.currentPage = 'guide';              // ...the Guide is opened and starts its first load...
+        const guide = new c.window.GuidePage(app).show();
+        await settled();
+        server.version = 'v2';                           // ...the guide changes, and Live TV's channels arrive
+        channelsIn();
+        await settled();
+        assert.equal(answers.length, 2, 'Live TV asks for the new guide');
+        answers[0].resolve({ channels: [], nextCursor: null });
+        await guide;
+        assert.ok(!calls.includes('render'));
+        if (works) answers[1].resolve({ channels: [], nextCursor: null }); else answers[1].reject(new Error('no answer'));
+        await live;
+        await settled();
+        assert.deepEqual([calls.filter(x => x === 'render').length, states], works ? [1, ['loading']] : [0, ['loading', 'error']], `the newer load ${works ? 'works' : 'fails'}`);
+    }
+});
+
+test('Later, overtaken by a check that then fails, still moves the grid to the hours asked for', async () => {
+    const { epg, calls, server, c } = guideWithServer();
+    Object.assign(epg, { loadSchedules: async () => false, timeOffset: 0, renderWindow() { const start = 1000 + this.timeOffset * 3600000; return { start, end: start + 86400000 }; } });
+    epg.render = function () { calls.push('render'); this.startTime = new Date(this.renderWindow().start); };
+    await epg.refreshIfChanged({ force: true });
+    epg.render();
+    const answers = [];
+    c.API.library.guide = () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); });
+    const settled = () => new Promise(resolve => setImmediate(resolve));
+    const later = epg.navigate(3);
+    await settled();
+    server.version = 'v2';
+    const check = epg.refreshTick({ arriving: true });
+    await settled();
+    answers[0].resolve({ channels: [], nextCursor: null });
+    answers[1].reject(new Error('no answer'));
+    await Promise.all([later, check]);
+    assert.equal(epg.startTime.getTime(), 1000 + 3 * 3600000);
+    calls.length = 0;
+    c.API.library.guide = async () => { throw new Error('no answer'); };
+    await epg.refreshTick({ arriving: true });
+    assert.ok(!calls.includes('render'), 'a failed check alone redraws nothing');
+});
+
+test('new guide data under somebody scrolling leaves the grid where it was; opening the Guide starts at the top', async () => {
+    const { epg, server, c } = guideWithServer();
+    delete epg.render; // the real one
+    loadUi(c);
+    let start = 3600000;
+    epg.renderWindow = () => ({ start, end: start + 86400000 });
+    c.API.library.guide = async () => ({ channels: [{ id: 'a', sourceId: 1, name: 'A' }], nextCursor: null });
+    let grid = null; // each redraw makes a new one, at the top left
+    const node = () => ({ scrollTop: 0, scrollLeft: 0, addEventListener() {}, removeEventListener() {} });
+    epg.container = { set innerHTML(html) { grid = node(); }, querySelector: (q) => (q === '.epg-scroll-container' ? grid : node()), contains: () => false };
+    Object.assign(epg, { visibleRows: new Map(), selectedGroup: '', favorites: new Set(), categories: [], rowHeight: 60, pixelsPerMinute: 5, timeOffset: 0,
+        updateVisibleRows() {}, updateDateDisplay() {}, syncHeaderCornerWidth() {}, updateNowIndicator() {}, syncNowIndicatorTimer() {}, loadSchedules: async () => false });
+    await epg.refreshIfChanged({ force: true });
+    epg.render();
+    const change = async (version) => { server.version = version; Object.assign(grid, { scrollTop: 5000, scrollLeft: 600 }); assert.equal(await epg.refreshTick({ arriving: true }), true); };
+    await change('v2');
+    assert.deepEqual([grid.scrollTop, grid.scrollLeft], [5000, 600]);
+    start += 3600000;
+    await change('v3');
+    assert.deepEqual([grid.scrollTop, grid.scrollLeft], [5000, 0], 'the grid starts at a later hour: sideways it starts again');
+    Object.assign(grid, { scrollTop: 5000 });
+    epg.render();
+    assert.equal(grid.scrollTop, 0, 'as before for every other redraw');
+});
+
 test('F7: nothing runs while another page is showing or the browser tab is hidden', async () => {
     for (const setup of [{ page: 'recordings' }, { page: 'settings' }, { page: 'guide', visibility: 'hidden' }]) {
         const { epg, calls, c } = guideWithServer(setup);
