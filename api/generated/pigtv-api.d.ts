@@ -1209,7 +1209,7 @@ export interface paths {
         /** Turn a rule on or off */
         put: operations["putRecordingsRules"];
         post?: never;
-        /** Delete a rule and cancel its schedules */
+        /** Delete a rule and cancel its schedules, but for those another rule wants too */
         delete: operations["deleteRecordingsRules"];
         options?: never;
         head?: never;

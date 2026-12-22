@@ -2627,7 +2627,7 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: deleteRecordingsRules
-      summary: Delete a rule and cancel its schedules
+      summary: Delete a rule and cancel its schedules, but for those another rule wants too
       tags:
         - Recordings
       x-pigtv-clients:

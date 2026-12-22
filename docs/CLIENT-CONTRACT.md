@@ -498,8 +498,9 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     (a cold read), or since 1146 any of them fails to (an ESPN error, or a football schedule without its games ahead;
     before, 400), the POST answers 503 with `Retry-After` and `{ error }` and saves no rule: try again.
 - `PUT /api/recordings/rules/:id` `{enabled?, newOnly?, preBufferMin?, postBufferMin?}` → the rule; 404 unknown.
-- `DELETE /api/recordings/rules/:id` → `{success, cancelled}`: its schedules that have not started are cancelled; one
-  recording now, and everything recorded, stays.
+- `DELETE /api/recordings/rules/:id` → `{success, cancelled}`: its schedules that have not started are cancelled (`cancelled`:
+  how many), but for those another rule that is on wants too: they stay, as that rule's. One recording now, and everything
+  recorded, stays.
 - `recordings/scheduled` rows carry `rule_id` (null for a one-off). Two rules never record the same programme twice.
 - **Clashes (0324, additive, no flag; #12, D-28).** An upcoming `recordings/scheduled` row may carry `conflictsWith: [id]`,
   up to ten other schedules it clashes with (more connections at once than the recording limit or its provider allows;
