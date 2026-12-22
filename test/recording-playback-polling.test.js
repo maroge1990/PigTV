@@ -101,6 +101,8 @@ test('#514: ?audio=1 adds the sound tracks of the file that plays; without it, a
     engine._nativeTools.codecs = async (file) => (file.endsWith('.mp4') ? { video: 'h264', audio: 'eac3', audioTracks: ['eac3', 'aac'] } : { video: 'h264', audio: 'eac3', audioTracks: ['eac3'] });
     assert.deepEqual((await get(`/api/recordings/${r.id}/playback?async=1&audio=1`)).body.audioCodecs, ['eac3', 'aac']);
     assert.equal('audioCodecs' in (await get(`/api/recordings/${r.id}/playback?async=1`)).body, false);
+    engine._nativeTools.codecs = async () => ({ video: 'h264', audio: 'eac3', audioTracks: ['eac3'] }); // replaced at the same name
+    assert.deepEqual((await get(`/api/recordings/${r.id}/playback?async=1&audio=1`)).body.audioCodecs, ['eac3']);
     const other = makeRecording();
     engine._nativeTools.codecs = async () => ({ video: null, audio: null });
     const res = await get(`/api/recordings/${other.id}/playback?async=1&audio=1`);

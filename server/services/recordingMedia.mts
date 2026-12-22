@@ -526,20 +526,14 @@ async function pollNativePlayback(rec: RecordingRow): Promise<NativeState> {
     return { state: 'idle' };
 }
 
-const soundTracks: Map<string, string[]> = new Map(); // the file served -> its sound tracks' codecs (a published file never changes)
-
 /**
  * #514: the codecs of the sound tracks in the file this recording plays from, for a client that must know whether it can
- * play any of them (a browser drops a Dolby track without an error). null when it cannot be told: never a reason not to play.
+ * play any of them (a browser drops a Dolby track without an error). Read each time: a file can be replaced at its name. null when it cannot be told: never a reason not to play.
  */
 async function playableSound(rec: RecordingRow): Promise<string[] | null> {
     const file = await readyNativePlaybackPath(rec).catch(() => null) || nativePlaybackTargetPath(rec.file_path);
-    const known = soundTracks.get(file);
-    if (known) return known;
     const { audio, audioTracks } = await nativeTools.codecs(file);
-    const found = audioTracks || (audio ? [audio] : null);
-    if (found) soundTracks.set(file, found);
-    return found;
+    return audioTracks || (audio ? [audio] : null);
 }
 
 /**
